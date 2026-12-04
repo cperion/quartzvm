@@ -972,6 +972,7 @@ static Val lang_loadfile_fn(Val *a, int n, GcRoots *roots);
 static Val lang_load_fn(Val *a, int n, GcRoots *roots);
 Program *lang_load_for_obs(const char *path, uint64_t *out_imp_hash, uint32_t *out_nimp);
 Program *lang_load(const char *path, FILE *qasm);
+int qz_load_file(void *vm, const char *path);
 static inline FileBytes FileBytes_new(int stk);
 static inline FileMap FileMap_new(int stk, int32_t cap);
 static inline const char **FileMap_get_ptr(FileMap *m, const char *k);
@@ -28938,44 +28939,18 @@ static void finish_fn(int32_t f) {
       bool is_stmt_last = (lp->k == N_PRINT) || (lp->k == N_LET) || (lp->k == N_MLET) || (lp->k == N_SETF) || (lp->k == N_SETI) || (lp->k == N_PUSH) || (lp->k == N_ASSIGN) || (lp->k == N_HASSIGN) || (lp->k == N_MASSIGN) || ((lp->k == N_LOOP) && (lp->nvars == 0));
       if (is_stmt_last) {
         gen(f, last, 0);
-      } else {
-        int lskip = label();
-        int ldone = label();
-        gen(f, last, 1);
-        (void)(f);
-        vbuf_op((int)BC_DUP, (int32_t)0);
-        push(f);
         (void)(f);
         vbuf_op((int)BC_PUSH_NIL, (int32_t)0);
         push(f);
-        (void)(f);
-        vbuf_op((int)BC_EQ_S, (int32_t)0);
-        pop(f, 1);
-        (void)(f);
-        vbuf_jmp((int)BC_JT, (int)lskip + 1);
-        pop(f, 1);
-        (void)(f);
-        vbuf_op((int)BC_PRINT, (int32_t)0);
-        pop(f, 1);
-        (void)(f);
-        vbuf_jmp((int)BC_JMP, (int)ldone + 1);
-        put_label(f, lskip);
-        fp->sd = 1;
-        (void)(f);
-        vbuf_op((int)BC_DROP, (int32_t)0);
-        pop(f, 1);
-        put_label(f, ldone);
+      } else {
+        gen(f, last, 1);
       }
+    } else {
+      (void)(f);
+      vbuf_op((int)BC_PUSH_NIL, (int32_t)0);
+      push(f);
     }
-    (void)(f);
-    vbuf_preg((int)BC_MOVI_R, (int)0, (int32_t)0);
-    Fn *fp_1 = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
-    int i = fp_1->sa_nopen - 1;
-    while (i >= 0) {
-      vbuf_pinl(BC_SCOPE_EXIT, (int32_t)((int)fp_1->sa_open[i] * 2 + (((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_D == 1) ? 1 : 0)));
-      i = i - 1;
-    }
-    vbuf_op(BC_RET, (int32_t)0);
+    ret_top(f);
   } else {
     gen_tail(f, fp->body);
   }
@@ -29902,6 +29877,37 @@ Program *lang_load(const char *path, FILE *qasm) {
     asm_dump(p_1, qasm);
   }
   return p_1;
+}
+
+int qz_load_file(void *vm, const char *path) {
+  (void)vm;
+  int st = qz_begin_load(path);
+  if (st != 0) {
+    return st;
+  }
+  Program *prog = NULL;
+  int failed = 0;
+  int quiet0 = g_err_quiet;
+  g_err_quiet = 1;
+  lang_nope = 1;
+  gc_enabled = 0;
+  gc_set_loading(1);
+  CatchFrame cf;
+  vm_catch_enter(&cf);
+  if (setjmp(cf.jb) != 0) {
+    vm_catch_restore(&cf);
+    failed = 1;
+  } else {
+    prog = lang_load(path, NULL);
+  }
+  vm_catch_leave(&cf);
+  gc_set_loading(0);
+  gc_enabled = 1;
+  g_err_quiet = quiet0;
+  if ((failed != 0) || (prog == NULL)) {
+    return qz_set_error(vm_last_error());
+  }
+  return qz_start_program(prog);
 }
 
 static inline FileBytes FileBytes_new(int stk) {

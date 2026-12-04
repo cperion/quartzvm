@@ -32,7 +32,7 @@ fun emit_rt_resolve () = c.within do
     let start = g_jit.code_cur
     var JitState js = undef; js_copy(ref js, kp)
     let nv = vcount(ref js, js.pc)
-    if js.entry == u8 0 and nv[0] >= u8 CAP then
+    if js.entry == u8 0 and int (nv[0]) >= jit_cap then
       var Ctx wc = zero; wc.js = ref js
       widen_generic (ref wc); normalize (ref js); g_jit.st.generic = g_jit.st.generic + u64 1
       let ve = vlookup_entry (ref js)
@@ -256,6 +256,10 @@ fun emit_rt_resolve () = c.within do
             copy_frames_to (ref sjs) (g_jit.err_frames_n) (g_jit.err_frames)
             vm_error_hole ()
           end
+          case(SK_ERR_NULL) do
+            copy_frames_to (ref sjs) (g_jit.err_frames_n) (g_jit.err_frames)
+            vm_error "ffi.read: NULL pointer"
+          end
           default do
             var (ptr u8) target = null; var int inplace = 0
             g_jit.vec_entry = null
@@ -363,6 +367,9 @@ fun emit_rt () = c.within do
 
   export fun jit_init(): void =
     if jit_ready != 0 then return end
+    -- version counts are bytes: the cap stays within 1..CAP
+    if jit_cap < 1 then jit_cap = 1 end
+    if jit_cap > CAP then jit_cap = CAP end
     jit_ctx_ensure ()
     g_jit.main_tls_base = tls_base ()
     rt_init_addrs ()
@@ -450,13 +457,17 @@ fun emit_rt () = c.within do
     emit_vm_enter_tier0 (q.entry) cfp a
   end
 
+  -- An error in the run goes to the enclosing boundary when there is one (a host's catch frame);
+  -- the outermost entry (CLI main, an actor thread) owns the process and exits.
   export fun jit_run_closure(clo: ptr ObjClosure, args: ptr (const Val), nargs: int): Val =
-    gc_clear_roots ()
-    var jmp_buf jb = undef
     let prev_jmp = t_errjmp; let prev_unw = t_err_unw
+    if prev_jmp == null then gc_clear_roots () end
+    var jmp_buf jb = undef
     t_errjmp = ref jb; t_err_unw = t_unwind
     if setjmp jb != 0 then
-      t_errjmp = prev_jmp; t_err_unw = prev_unw; gc_clear_roots (); fflush stdout; exit 1
+      t_errjmp = prev_jmp; t_err_unw = prev_unw
+      if prev_jmp != null then vm_longjmp(prev_jmp, prev_unw, 1) end
+      gc_clear_roots (); fflush stdout; exit 1
     end
     let q = (ptr Proto) (clo.proto)
     let dstack = t_data_stack; let cstack = t_call_stack
@@ -476,12 +487,14 @@ fun emit_rt () = c.within do
 
   export fun jit_run(p: ptr Program): Val =
     g_hook_call = jit_hook_call
-    gc_clear_roots ()
-    var jmp_buf jb = undef
     let prev_jmp = t_errjmp; let prev_unw = t_err_unw
+    if prev_jmp == null then gc_clear_roots () end
+    var jmp_buf jb = undef
     t_errjmp = ref jb; t_err_unw = t_unwind
     if setjmp jb != 0 then
-      t_errjmp = prev_jmp; t_err_unw = prev_unw; gc_clear_roots (); fflush stdout; exit 1
+      t_errjmp = prev_jmp; t_err_unw = prev_unw
+      if prev_jmp != null then vm_longjmp(prev_jmp, prev_unw, 1) end
+      gc_clear_roots (); fflush stdout; exit 1
     end
     g_vm.cf_limit = ref (t_call_stack[int CALL_STACK_DEPTH - 1])
     g_vm.stack_limit = t_data_stack + int DATA_STACK_SLOTS - 1024

@@ -1541,6 +1541,33 @@ fun emit_ops_calls () = c.within do
     if pred == "int" then
       let t = want_tag(cx, i, u32 0)
       r = select(t == 0, 0, select(t == TG_INT, 1, -1))
+    else if pred == "cptr" then
+      let t = want_tag(cx, i, u32 0)
+      r = select(t == 0, 0, select(t == TG_CPTR, 1, -1))
+    else if pred == "ctype" then
+      -- a C type id with an inline load (`c_read`'s CT_U8 / CT_I32 / CT_F64): a constant, or the value
+      -- observed at run time, guarded, so the call site is specialized on it (a site sees one type id)
+      let js = cx.js
+      var Val kv = u64 0; var int kp = 0
+      if js.v[i].loc == u8 LOC_CONST then kv = js.v[i].kval; r = 1
+      else if peek_slot_val(cx, i, ref kv, ref kp) == 0 then defer_compile cx; r = 0
+      else r = 2 end end
+      if r != 0 then
+        var int ok_ct = 0
+        if kp == 0 and is_int kv then
+          let ct = int (as_int kv)
+          ok_ct = int (ct == CT_U8 or ct == CT_I32 or ct == CT_F64)
+        end
+        if ok_ct == 0 then r = -1
+        else if r == 2 then
+          let rb = to_box(cx, i, u32 0)
+          touch_state cx
+          tK (U1 UOP_GUARD_EQ_K rb) kv
+          bind_stub BAIL (bail_stub cx)
+          set_vconst(cx, i, kv)
+          r = 1
+        end end
+      end
     else if pred == "u8grow" then
       let js = cx.js
       if js.v[i].loc == u8 LOC_VOBJ then r = -1
@@ -1553,7 +1580,7 @@ fun emit_ops_calls () = c.within do
           r = select(gk == 0, 0, select(gk == 1 and (ga & u32 255) == u32 GK_U8, 1, -1))
         end end
       end
-    end end
+    end end end end
     r
   end
 
@@ -1565,6 +1592,39 @@ fun emit_ops_calls () = c.within do
       let p1 = to_ptr(cx, 1, u32 1 << p0)
       touch_state cx
       tGC (U2 UOP_GROW_APPEND_U8 p0 p1) js 0 0
+      1
+    end end,
+    -- `c_read(p, off, ct)`: one typed load from `p + off` into the call's result slot
+    c_read = fun cx do c.within do
+      let js = cx.js; let top = int REG_T0 + int (js.depth)
+      let ct = int (as_int (js.v[2].kval))
+      let rp = ensure_gpr(cx, 0, 0, u32 0)
+      let ro = ensure_gpr(cx, 1, 0, u32 1 << rp)
+      let want_f = int (ct == CT_F64)
+      let rd = pick_dst_reg(cx, 0, want_f, (u32 1 << rp) | (u32 1 << ro), top)
+      var int res = 0
+      if not (want_f != 0 and FHOME[rd] < i8 0) then
+        let bs = new_stub(SK_ERR_NULL, js)
+        if want_f != 0 then
+          t0 (UFGG UOP_CPTR_GET_F64 (int (FHOME[rd])) rp ro); bind_stub BAIL bs
+          commit_dst_reg(cx, 0, top, rd, u8 REP_F, fk_typed TG_DBL)
+        else
+          t0 (U3 (select(ct == CT_U8, UOP_CPTR_GET_U8, UOP_CPTR_GET_I32)) rd rp ro); bind_stub BAIL bs
+          commit_dst_reg(cx, 0, top, rd, u8 REP_INT, fk_typed TG_INT)
+        end
+        res = 1
+      end
+      res
+    end end,
+    -- `c_ptr_add(p, off)`: the address `p + off` as a cptr
+    c_ptr_add = fun cx do c.within do
+      let js = cx.js; let top = int REG_T0 + int (js.depth)
+      let rp = ensure_gpr(cx, 0, 0, u32 0)
+      let ro = ensure_gpr(cx, 1, 0, u32 1 << rp)
+      let rd = pick_dst_reg(cx, 0, 0, (u32 1 << rp) | (u32 1 << ro), top)
+      touch_state cx
+      t0 (U3 UOP_CPTR_ADD rd rp ro)
+      commit_dst_reg(cx, 0, top, rd, u8 REP_BOX, fk_typed TG_CPTR)
       1
     end end
   ]

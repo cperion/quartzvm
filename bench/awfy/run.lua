@@ -2,7 +2,9 @@
 -- Run and compare all 14 Are We Fast Yet benchmarks (best of N full process runs, ms):
 --   - Quartz --tier=interp (+/- superinstructions) vs luajit -joff
 --   - Quartz JIT           (+/- superinstructions) vs luajit
--- usage: luajit bench/awfy/run.lua [runs]
+-- usage: luajit bench/awfy/run.lua [runs] [scale]
+--   scale (default 1) multiplies every benchmark's iterations on both sides, so steady state outweighs
+--   process startup and compilation
 
 local ffi = require("ffi")
 local bit = require("bit")
@@ -94,6 +96,7 @@ local BENCHMARKS = {
 }
 
 local runs = tonumber(arg[1]) or 3
+local scale = tonumber(arg[2]) or 1
 local function exists(p) local f = io.open(p); if f then f:close() end; return f ~= nil end
 local has_lj = os.execute("command -v luajit >/dev/null 2>&1")
 has_lj = (has_lj == 0 or has_lj == true) and exists(AWFY_LUA .. "/harness.lua")
@@ -107,15 +110,17 @@ local int_sups, int_ljo, jit_sups, jit_lj = {}, {}, {}, {}
 for _, b in ipairs(BENCHMARKS) do
   local name, lclass, lnum, linner = b[1], b[2], b[3], b[4]
   local qz = AWFY_QZ .. "/" .. name .. ".qz"
-  local in_ = bench_cmd({ QUARTZ, "--tier=interp", "--no-super", qz }, nil, runs, true)
-  local is_ = bench_cmd({ QUARTZ, "--tier=interp", qz }, nil, runs, true)
-  local jn = bench_cmd({ QUARTZ, "--no-super", qz }, nil, runs, true)
-  local js = bench_cmd({ QUARTZ, qz }, nil, runs, true)
+  local sc = tostring(scale)
+  local in_ = bench_cmd({ QUARTZ, "--tier=interp", "--no-super", qz, sc }, nil, runs, true)
+  local is_ = bench_cmd({ QUARTZ, "--tier=interp", qz, sc }, nil, runs, true)
+  local jn = bench_cmd({ QUARTZ, "--no-super", qz, sc }, nil, runs, true)
+  local js = bench_cmd({ QUARTZ, qz, sc }, nil, runs, true)
   local ig, jg = in_ / is_, jn / js
   int_sups[#int_sups + 1] = ig; jit_sups[#jit_sups + 1] = jg
   if has_lj then
-    local ljo = bench_cmd({ "luajit", "-joff", "harness.lua", lclass, tostring(lnum), tostring(linner) }, AWFY_LUA, runs)
-    local lj = bench_cmd({ "luajit", "harness.lua", lclass, tostring(lnum), tostring(linner) }, AWFY_LUA, runs)
+    local ln = tostring(lnum * scale)
+    local ljo = bench_cmd({ "luajit", "-joff", "harness.lua", lclass, ln, tostring(linner) }, AWFY_LUA, runs)
+    local lj = bench_cmd({ "luajit", "harness.lua", lclass, ln, tostring(linner) }, AWFY_LUA, runs)
     local ri, rj = ljo / is_, lj / js
     int_ljo[#int_ljo + 1] = ri; jit_lj[#jit_lj + 1] = rj
     print(("%-11s | %6.1fm %6.1fm %4.2fx | %6.1fm %6.2fx || %6.1fm %6.1fm %4.2fx | %6.1fm %6.2fx"):format(

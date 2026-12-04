@@ -59220,6 +59220,17 @@ Val VM_CC ih_GUARD_ACTOR_K__r7(VM_IARGS);
 Val VM_CC ih_GUARD_ACTOR_K__t0(VM_IARGS);
 Val VM_CC ih_GUARD_ACTOR_K__t1(VM_IARGS);
 Val VM_CC ih_GUARD_ACTOR_K__t2(VM_IARGS);
+Val VM_CC ih_GUARD_EQ_K__r0(VM_IARGS);
+Val VM_CC ih_GUARD_EQ_K__r1(VM_IARGS);
+Val VM_CC ih_GUARD_EQ_K__r2(VM_IARGS);
+Val VM_CC ih_GUARD_EQ_K__r3(VM_IARGS);
+Val VM_CC ih_GUARD_EQ_K__r4(VM_IARGS);
+Val VM_CC ih_GUARD_EQ_K__r5(VM_IARGS);
+Val VM_CC ih_GUARD_EQ_K__r6(VM_IARGS);
+Val VM_CC ih_GUARD_EQ_K__r7(VM_IARGS);
+Val VM_CC ih_GUARD_EQ_K__t0(VM_IARGS);
+Val VM_CC ih_GUARD_EQ_K__t1(VM_IARGS);
+Val VM_CC ih_GUARD_EQ_K__t2(VM_IARGS);
 Val VM_CC ih_CALL_SYSV_I(VM_IARGS);
 Val VM_CC ih_CALL_SYSV_F(VM_IARGS);
 Val VM_CC ih_CALL_SYSV_F32(VM_IARGS);
@@ -66768,6 +66779,4967 @@ Val VM_CC ih_PGET_CPTR__t2__r7(VM_IARGS);
 Val VM_CC ih_PGET_CPTR__t2__t0(VM_IARGS);
 Val VM_CC ih_PGET_CPTR__t2__t1(VM_IARGS);
 Val VM_CC ih_PGET_CPTR__t2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r3__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r3__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r3__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r3__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r3__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r3__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r3__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r3__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r3__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r3__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r3__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r4__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r4__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r4__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r4__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r4__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r4__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r4__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r4__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r4__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r4__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r4__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r5__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r5__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r5__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r5__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r5__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r5__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r5__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r5__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r5__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r5__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r5__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r6__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r6__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r6__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r6__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r6__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r6__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r6__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r6__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r6__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r6__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r6__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r7__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r7__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r7__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r7__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r7__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r7__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r7__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r7__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r7__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r7__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__r7__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__t0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__t0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__t0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__t0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__t0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__t0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__t0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__t0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__t0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__t0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__t0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__t1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__t1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__t1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__t1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__t1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__t1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__t1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__t1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__t1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__t1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__t1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__t2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__t2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__t2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__t2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__t2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__t2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__t2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__t2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__t2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__t2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r0__t2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r3__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r3__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r3__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r3__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r3__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r3__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r3__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r3__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r3__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r3__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r3__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r4__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r4__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r4__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r4__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r4__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r4__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r4__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r4__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r4__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r4__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r4__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r5__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r5__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r5__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r5__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r5__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r5__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r5__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r5__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r5__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r5__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r5__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r6__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r6__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r6__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r6__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r6__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r6__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r6__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r6__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r6__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r6__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r6__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r7__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r7__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r7__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r7__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r7__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r7__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r7__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r7__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r7__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r7__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__r7__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__t0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__t0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__t0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__t0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__t0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__t0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__t0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__t0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__t0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__t0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__t0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__t1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__t1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__t1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__t1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__t1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__t1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__t1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__t1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__t1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__t1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__t1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__t2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__t2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__t2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__t2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__t2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__t2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__t2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__t2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__t2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__t2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r1__t2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r3__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r3__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r3__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r3__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r3__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r3__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r3__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r3__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r3__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r3__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r3__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r4__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r4__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r4__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r4__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r4__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r4__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r4__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r4__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r4__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r4__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r4__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r5__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r5__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r5__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r5__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r5__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r5__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r5__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r5__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r5__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r5__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r5__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r6__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r6__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r6__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r6__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r6__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r6__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r6__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r6__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r6__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r6__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r6__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r7__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r7__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r7__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r7__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r7__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r7__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r7__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r7__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r7__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r7__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__r7__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__t0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__t0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__t0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__t0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__t0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__t0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__t0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__t0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__t0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__t0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__t0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__t1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__t1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__t1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__t1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__t1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__t1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__t1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__t1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__t1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__t1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__t1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__t2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__t2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__t2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__t2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__t2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__t2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__t2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__t2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__t2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__t2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r2__t2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r3__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r3__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r3__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r3__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r3__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r3__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r3__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r3__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r3__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r3__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r3__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r4__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r4__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r4__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r4__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r4__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r4__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r4__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r4__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r4__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r4__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r4__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r5__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r5__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r5__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r5__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r5__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r5__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r5__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r5__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r5__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r5__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r5__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r6__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r6__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r6__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r6__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r6__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r6__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r6__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r6__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r6__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r6__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r6__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r7__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r7__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r7__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r7__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r7__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r7__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r7__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r7__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r7__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r7__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__r7__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__t0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__t0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__t0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__t0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__t0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__t0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__t0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__t0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__t0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__t0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__t0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__t1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__t1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__t1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__t1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__t1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__t1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__t1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__t1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__t1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__t1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__t1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__t2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__t2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__t2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__t2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__t2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__t2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__t2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__t2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__t2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__t2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r3__t2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r3__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r3__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r3__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r3__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r3__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r3__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r3__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r3__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r3__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r3__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r3__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r4__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r4__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r4__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r4__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r4__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r4__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r4__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r4__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r4__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r4__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r4__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r5__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r5__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r5__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r5__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r5__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r5__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r5__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r5__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r5__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r5__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r5__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r6__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r6__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r6__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r6__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r6__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r6__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r6__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r6__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r6__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r6__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r6__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r7__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r7__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r7__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r7__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r7__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r7__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r7__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r7__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r7__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r7__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__r7__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__t0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__t0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__t0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__t0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__t0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__t0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__t0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__t0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__t0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__t0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__t0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__t1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__t1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__t1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__t1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__t1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__t1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__t1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__t1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__t1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__t1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__t1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__t2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__t2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__t2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__t2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__t2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__t2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__t2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__t2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__t2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__t2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r4__t2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r3__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r3__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r3__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r3__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r3__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r3__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r3__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r3__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r3__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r3__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r3__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r4__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r4__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r4__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r4__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r4__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r4__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r4__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r4__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r4__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r4__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r4__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r5__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r5__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r5__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r5__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r5__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r5__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r5__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r5__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r5__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r5__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r5__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r6__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r6__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r6__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r6__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r6__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r6__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r6__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r6__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r6__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r6__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r6__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r7__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r7__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r7__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r7__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r7__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r7__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r7__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r7__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r7__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r7__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__r7__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__t0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__t0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__t0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__t0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__t0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__t0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__t0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__t0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__t0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__t0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__t0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__t1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__t1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__t1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__t1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__t1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__t1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__t1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__t1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__t1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__t1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__t1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__t2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__t2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__t2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__t2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__t2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__t2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__t2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__t2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__t2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__t2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r5__t2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r3__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r3__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r3__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r3__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r3__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r3__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r3__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r3__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r3__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r3__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r3__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r4__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r4__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r4__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r4__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r4__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r4__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r4__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r4__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r4__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r4__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r4__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r5__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r5__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r5__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r5__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r5__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r5__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r5__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r5__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r5__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r5__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r5__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r6__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r6__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r6__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r6__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r6__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r6__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r6__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r6__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r6__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r6__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r6__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r7__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r7__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r7__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r7__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r7__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r7__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r7__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r7__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r7__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r7__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__r7__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__t0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__t0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__t0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__t0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__t0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__t0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__t0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__t0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__t0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__t0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__t0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__t1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__t1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__t1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__t1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__t1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__t1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__t1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__t1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__t1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__t1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__t1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__t2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__t2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__t2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__t2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__t2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__t2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__t2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__t2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__t2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__t2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r6__t2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r3__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r3__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r3__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r3__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r3__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r3__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r3__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r3__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r3__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r3__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r3__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r4__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r4__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r4__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r4__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r4__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r4__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r4__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r4__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r4__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r4__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r4__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r5__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r5__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r5__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r5__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r5__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r5__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r5__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r5__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r5__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r5__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r5__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r6__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r6__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r6__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r6__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r6__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r6__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r6__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r6__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r6__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r6__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r6__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r7__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r7__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r7__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r7__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r7__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r7__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r7__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r7__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r7__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r7__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__r7__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__t0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__t0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__t0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__t0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__t0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__t0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__t0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__t0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__t0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__t0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__t0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__t1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__t1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__t1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__t1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__t1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__t1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__t1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__t1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__t1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__t1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__t1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__t2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__t2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__t2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__t2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__t2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__t2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__t2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__t2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__t2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__t2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__r7__t2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r3__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r3__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r3__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r3__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r3__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r3__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r3__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r3__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r3__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r3__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r3__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r4__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r4__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r4__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r4__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r4__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r4__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r4__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r4__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r4__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r4__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r4__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r5__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r5__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r5__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r5__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r5__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r5__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r5__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r5__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r5__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r5__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r5__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r6__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r6__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r6__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r6__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r6__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r6__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r6__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r6__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r6__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r6__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r6__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r7__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r7__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r7__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r7__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r7__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r7__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r7__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r7__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r7__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r7__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__r7__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__t0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__t0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__t0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__t0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__t0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__t0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__t0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__t0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__t0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__t0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__t0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__t1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__t1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__t1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__t1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__t1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__t1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__t1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__t1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__t1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__t1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__t1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__t2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__t2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__t2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__t2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__t2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__t2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__t2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__t2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__t2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__t2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t0__t2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r3__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r3__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r3__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r3__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r3__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r3__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r3__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r3__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r3__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r3__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r3__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r4__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r4__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r4__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r4__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r4__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r4__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r4__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r4__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r4__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r4__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r4__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r5__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r5__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r5__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r5__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r5__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r5__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r5__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r5__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r5__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r5__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r5__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r6__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r6__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r6__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r6__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r6__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r6__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r6__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r6__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r6__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r6__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r6__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r7__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r7__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r7__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r7__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r7__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r7__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r7__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r7__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r7__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r7__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__r7__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__t0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__t0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__t0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__t0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__t0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__t0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__t0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__t0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__t0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__t0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__t0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__t1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__t1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__t1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__t1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__t1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__t1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__t1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__t1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__t1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__t1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__t1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__t2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__t2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__t2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__t2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__t2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__t2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__t2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__t2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__t2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__t2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t1__t2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r3__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r3__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r3__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r3__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r3__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r3__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r3__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r3__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r3__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r3__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r3__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r4__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r4__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r4__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r4__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r4__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r4__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r4__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r4__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r4__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r4__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r4__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r5__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r5__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r5__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r5__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r5__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r5__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r5__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r5__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r5__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r5__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r5__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r6__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r6__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r6__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r6__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r6__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r6__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r6__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r6__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r6__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r6__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r6__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r7__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r7__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r7__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r7__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r7__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r7__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r7__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r7__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r7__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r7__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__r7__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__t0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__t0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__t0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__t0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__t0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__t0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__t0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__t0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__t0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__t0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__t0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__t1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__t1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__t1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__t1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__t1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__t1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__t1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__t1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__t1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__t1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__t1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__t2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__t2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__t2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__t2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__t2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__t2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__t2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__t2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__t2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__t2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_U8__t2__t2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r3__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r3__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r3__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r3__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r3__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r3__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r3__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r3__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r3__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r3__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r3__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r4__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r4__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r4__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r4__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r4__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r4__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r4__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r4__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r4__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r4__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r4__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r5__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r5__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r5__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r5__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r5__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r5__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r5__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r5__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r5__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r5__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r5__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r6__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r6__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r6__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r6__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r6__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r6__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r6__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r6__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r6__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r6__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r6__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r7__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r7__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r7__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r7__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r7__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r7__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r7__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r7__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r7__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r7__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__r7__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__t0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__t0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__t0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__t0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__t0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__t0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__t0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__t0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__t0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__t0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__t0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__t1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__t1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__t1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__t1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__t1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__t1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__t1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__t1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__t1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__t1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__t1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__t2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__t2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__t2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__t2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__t2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__t2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__t2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__t2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__t2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__t2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r0__t2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r3__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r3__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r3__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r3__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r3__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r3__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r3__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r3__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r3__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r3__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r3__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r4__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r4__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r4__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r4__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r4__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r4__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r4__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r4__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r4__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r4__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r4__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r5__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r5__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r5__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r5__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r5__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r5__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r5__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r5__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r5__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r5__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r5__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r6__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r6__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r6__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r6__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r6__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r6__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r6__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r6__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r6__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r6__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r6__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r7__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r7__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r7__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r7__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r7__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r7__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r7__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r7__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r7__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r7__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__r7__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__t0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__t0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__t0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__t0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__t0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__t0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__t0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__t0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__t0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__t0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__t0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__t1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__t1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__t1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__t1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__t1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__t1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__t1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__t1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__t1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__t1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__t1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__t2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__t2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__t2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__t2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__t2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__t2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__t2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__t2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__t2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__t2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r1__t2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r3__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r3__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r3__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r3__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r3__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r3__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r3__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r3__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r3__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r3__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r3__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r4__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r4__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r4__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r4__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r4__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r4__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r4__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r4__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r4__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r4__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r4__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r5__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r5__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r5__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r5__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r5__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r5__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r5__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r5__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r5__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r5__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r5__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r6__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r6__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r6__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r6__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r6__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r6__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r6__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r6__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r6__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r6__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r6__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r7__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r7__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r7__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r7__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r7__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r7__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r7__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r7__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r7__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r7__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__r7__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__t0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__t0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__t0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__t0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__t0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__t0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__t0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__t0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__t0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__t0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__t0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__t1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__t1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__t1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__t1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__t1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__t1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__t1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__t1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__t1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__t1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__t1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__t2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__t2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__t2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__t2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__t2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__t2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__t2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__t2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__t2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__t2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r2__t2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r3__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r3__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r3__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r3__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r3__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r3__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r3__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r3__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r3__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r3__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r3__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r4__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r4__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r4__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r4__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r4__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r4__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r4__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r4__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r4__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r4__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r4__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r5__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r5__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r5__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r5__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r5__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r5__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r5__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r5__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r5__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r5__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r5__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r6__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r6__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r6__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r6__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r6__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r6__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r6__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r6__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r6__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r6__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r6__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r7__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r7__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r7__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r7__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r7__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r7__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r7__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r7__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r7__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r7__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__r7__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__t0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__t0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__t0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__t0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__t0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__t0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__t0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__t0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__t0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__t0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__t0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__t1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__t1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__t1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__t1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__t1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__t1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__t1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__t1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__t1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__t1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__t1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__t2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__t2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__t2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__t2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__t2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__t2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__t2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__t2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__t2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__t2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r3__t2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r3__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r3__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r3__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r3__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r3__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r3__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r3__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r3__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r3__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r3__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r3__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r4__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r4__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r4__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r4__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r4__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r4__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r4__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r4__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r4__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r4__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r4__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r5__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r5__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r5__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r5__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r5__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r5__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r5__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r5__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r5__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r5__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r5__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r6__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r6__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r6__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r6__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r6__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r6__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r6__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r6__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r6__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r6__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r6__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r7__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r7__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r7__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r7__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r7__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r7__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r7__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r7__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r7__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r7__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__r7__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__t0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__t0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__t0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__t0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__t0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__t0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__t0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__t0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__t0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__t0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__t0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__t1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__t1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__t1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__t1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__t1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__t1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__t1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__t1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__t1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__t1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__t1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__t2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__t2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__t2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__t2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__t2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__t2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__t2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__t2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__t2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__t2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r4__t2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r3__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r3__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r3__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r3__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r3__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r3__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r3__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r3__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r3__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r3__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r3__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r4__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r4__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r4__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r4__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r4__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r4__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r4__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r4__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r4__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r4__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r4__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r5__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r5__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r5__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r5__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r5__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r5__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r5__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r5__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r5__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r5__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r5__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r6__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r6__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r6__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r6__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r6__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r6__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r6__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r6__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r6__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r6__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r6__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r7__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r7__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r7__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r7__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r7__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r7__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r7__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r7__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r7__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r7__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__r7__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__t0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__t0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__t0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__t0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__t0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__t0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__t0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__t0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__t0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__t0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__t0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__t1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__t1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__t1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__t1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__t1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__t1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__t1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__t1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__t1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__t1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__t1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__t2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__t2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__t2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__t2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__t2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__t2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__t2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__t2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__t2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__t2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r5__t2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r3__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r3__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r3__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r3__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r3__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r3__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r3__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r3__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r3__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r3__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r3__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r4__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r4__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r4__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r4__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r4__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r4__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r4__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r4__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r4__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r4__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r4__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r5__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r5__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r5__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r5__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r5__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r5__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r5__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r5__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r5__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r5__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r5__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r6__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r6__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r6__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r6__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r6__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r6__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r6__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r6__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r6__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r6__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r6__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r7__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r7__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r7__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r7__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r7__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r7__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r7__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r7__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r7__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r7__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__r7__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__t0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__t0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__t0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__t0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__t0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__t0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__t0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__t0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__t0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__t0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__t0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__t1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__t1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__t1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__t1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__t1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__t1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__t1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__t1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__t1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__t1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__t1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__t2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__t2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__t2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__t2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__t2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__t2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__t2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__t2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__t2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__t2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r6__t2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r3__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r3__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r3__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r3__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r3__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r3__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r3__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r3__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r3__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r3__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r3__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r4__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r4__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r4__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r4__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r4__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r4__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r4__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r4__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r4__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r4__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r4__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r5__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r5__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r5__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r5__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r5__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r5__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r5__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r5__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r5__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r5__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r5__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r6__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r6__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r6__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r6__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r6__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r6__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r6__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r6__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r6__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r6__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r6__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r7__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r7__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r7__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r7__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r7__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r7__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r7__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r7__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r7__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r7__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__r7__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__t0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__t0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__t0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__t0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__t0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__t0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__t0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__t0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__t0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__t0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__t0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__t1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__t1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__t1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__t1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__t1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__t1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__t1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__t1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__t1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__t1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__t1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__t2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__t2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__t2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__t2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__t2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__t2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__t2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__t2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__t2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__t2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__r7__t2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r3__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r3__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r3__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r3__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r3__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r3__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r3__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r3__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r3__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r3__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r3__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r4__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r4__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r4__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r4__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r4__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r4__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r4__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r4__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r4__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r4__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r4__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r5__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r5__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r5__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r5__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r5__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r5__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r5__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r5__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r5__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r5__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r5__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r6__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r6__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r6__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r6__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r6__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r6__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r6__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r6__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r6__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r6__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r6__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r7__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r7__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r7__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r7__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r7__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r7__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r7__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r7__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r7__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r7__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__r7__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__t0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__t0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__t0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__t0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__t0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__t0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__t0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__t0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__t0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__t0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__t0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__t1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__t1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__t1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__t1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__t1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__t1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__t1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__t1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__t1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__t1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__t1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__t2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__t2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__t2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__t2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__t2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__t2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__t2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__t2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__t2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__t2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t0__t2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r3__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r3__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r3__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r3__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r3__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r3__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r3__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r3__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r3__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r3__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r3__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r4__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r4__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r4__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r4__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r4__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r4__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r4__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r4__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r4__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r4__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r4__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r5__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r5__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r5__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r5__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r5__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r5__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r5__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r5__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r5__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r5__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r5__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r6__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r6__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r6__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r6__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r6__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r6__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r6__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r6__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r6__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r6__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r6__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r7__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r7__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r7__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r7__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r7__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r7__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r7__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r7__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r7__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r7__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__r7__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__t0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__t0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__t0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__t0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__t0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__t0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__t0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__t0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__t0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__t0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__t0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__t1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__t1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__t1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__t1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__t1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__t1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__t1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__t1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__t1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__t1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__t1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__t2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__t2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__t2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__t2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__t2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__t2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__t2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__t2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__t2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__t2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t1__t2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r3__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r3__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r3__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r3__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r3__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r3__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r3__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r3__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r3__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r3__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r3__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r4__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r4__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r4__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r4__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r4__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r4__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r4__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r4__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r4__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r4__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r4__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r5__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r5__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r5__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r5__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r5__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r5__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r5__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r5__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r5__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r5__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r5__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r6__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r6__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r6__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r6__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r6__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r6__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r6__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r6__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r6__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r6__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r6__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r7__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r7__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r7__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r7__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r7__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r7__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r7__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r7__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r7__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r7__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__r7__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__t0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__t0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__t0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__t0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__t0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__t0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__t0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__t0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__t0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__t0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__t0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__t1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__t1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__t1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__t1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__t1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__t1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__t1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__t1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__t1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__t1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__t1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__t2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__t2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__t2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__t2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__t2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__t2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__t2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__t2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__t2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__t2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_I32__t2__t2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r3__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r3__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r3__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r3__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r3__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r3__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r3__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r3__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r3__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r3__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r3__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r4__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r4__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r4__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r4__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r4__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r4__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r4__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r4__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r4__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r4__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r4__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r5__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r5__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r5__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r5__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r5__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r5__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r5__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r5__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r5__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r5__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r5__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r6__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r6__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r6__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r6__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r6__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r6__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r6__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r6__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r6__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r6__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r6__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r7__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r7__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r7__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r7__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r7__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r7__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r7__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r7__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r7__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r7__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__r7__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__t0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__t0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__t0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__t0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__t0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__t0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__t0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__t0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__t0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__t0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__t0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__t1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__t1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__t1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__t1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__t1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__t1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__t1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__t1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__t1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__t1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__t1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__t2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__t2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__t2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__t2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__t2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__t2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__t2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__t2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__t2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__t2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f0__t2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r3__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r3__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r3__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r3__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r3__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r3__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r3__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r3__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r3__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r3__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r3__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r4__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r4__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r4__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r4__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r4__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r4__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r4__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r4__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r4__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r4__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r4__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r5__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r5__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r5__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r5__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r5__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r5__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r5__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r5__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r5__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r5__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r5__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r6__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r6__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r6__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r6__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r6__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r6__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r6__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r6__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r6__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r6__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r6__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r7__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r7__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r7__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r7__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r7__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r7__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r7__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r7__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r7__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r7__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__r7__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__t0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__t0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__t0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__t0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__t0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__t0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__t0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__t0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__t0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__t0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__t0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__t1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__t1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__t1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__t1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__t1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__t1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__t1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__t1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__t1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__t1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__t1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__t2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__t2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__t2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__t2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__t2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__t2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__t2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__t2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__t2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__t2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f1__t2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r3__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r3__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r3__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r3__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r3__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r3__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r3__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r3__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r3__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r3__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r3__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r4__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r4__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r4__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r4__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r4__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r4__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r4__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r4__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r4__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r4__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r4__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r5__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r5__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r5__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r5__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r5__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r5__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r5__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r5__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r5__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r5__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r5__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r6__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r6__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r6__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r6__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r6__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r6__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r6__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r6__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r6__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r6__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r6__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r7__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r7__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r7__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r7__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r7__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r7__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r7__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r7__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r7__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r7__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__r7__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__t0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__t0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__t0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__t0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__t0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__t0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__t0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__t0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__t0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__t0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__t0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__t1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__t1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__t1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__t1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__t1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__t1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__t1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__t1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__t1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__t1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__t1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__t2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__t2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__t2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__t2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__t2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__t2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__t2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__t2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__t2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__t2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f2__t2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r3__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r3__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r3__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r3__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r3__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r3__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r3__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r3__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r3__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r3__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r3__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r4__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r4__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r4__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r4__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r4__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r4__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r4__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r4__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r4__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r4__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r4__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r5__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r5__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r5__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r5__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r5__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r5__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r5__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r5__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r5__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r5__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r5__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r6__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r6__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r6__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r6__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r6__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r6__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r6__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r6__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r6__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r6__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r6__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r7__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r7__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r7__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r7__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r7__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r7__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r7__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r7__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r7__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r7__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__r7__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__t0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__t0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__t0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__t0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__t0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__t0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__t0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__t0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__t0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__t0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__t0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__t1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__t1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__t1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__t1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__t1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__t1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__t1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__t1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__t1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__t1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__t1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__t2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__t2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__t2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__t2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__t2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__t2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__t2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__t2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__t2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__t2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f3__t2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r3__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r3__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r3__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r3__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r3__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r3__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r3__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r3__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r3__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r3__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r3__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r4__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r4__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r4__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r4__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r4__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r4__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r4__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r4__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r4__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r4__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r4__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r5__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r5__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r5__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r5__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r5__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r5__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r5__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r5__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r5__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r5__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r5__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r6__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r6__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r6__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r6__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r6__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r6__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r6__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r6__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r6__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r6__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r6__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r7__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r7__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r7__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r7__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r7__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r7__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r7__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r7__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r7__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r7__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__r7__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__t0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__t0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__t0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__t0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__t0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__t0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__t0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__t0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__t0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__t0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__t0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__t1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__t1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__t1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__t1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__t1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__t1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__t1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__t1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__t1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__t1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__t1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__t2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__t2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__t2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__t2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__t2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__t2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__t2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__t2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__t2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__t2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f4__t2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r3__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r3__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r3__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r3__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r3__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r3__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r3__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r3__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r3__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r3__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r3__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r4__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r4__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r4__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r4__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r4__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r4__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r4__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r4__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r4__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r4__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r4__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r5__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r5__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r5__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r5__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r5__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r5__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r5__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r5__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r5__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r5__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r5__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r6__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r6__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r6__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r6__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r6__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r6__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r6__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r6__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r6__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r6__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r6__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r7__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r7__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r7__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r7__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r7__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r7__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r7__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r7__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r7__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r7__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__r7__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__t0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__t0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__t0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__t0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__t0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__t0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__t0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__t0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__t0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__t0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__t0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__t1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__t1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__t1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__t1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__t1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__t1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__t1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__t1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__t1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__t1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__t1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__t2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__t2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__t2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__t2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__t2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__t2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__t2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__t2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__t2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__t2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f5__t2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r3__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r3__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r3__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r3__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r3__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r3__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r3__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r3__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r3__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r3__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r3__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r4__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r4__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r4__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r4__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r4__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r4__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r4__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r4__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r4__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r4__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r4__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r5__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r5__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r5__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r5__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r5__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r5__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r5__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r5__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r5__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r5__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r5__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r6__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r6__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r6__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r6__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r6__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r6__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r6__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r6__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r6__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r6__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r6__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r7__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r7__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r7__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r7__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r7__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r7__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r7__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r7__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r7__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r7__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__r7__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__t0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__t0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__t0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__t0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__t0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__t0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__t0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__t0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__t0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__t0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__t0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__t1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__t1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__t1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__t1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__t1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__t1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__t1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__t1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__t1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__t1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__t1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__t2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__t2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__t2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__t2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__t2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__t2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__t2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__t2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__t2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__t2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f6__t2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r3__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r3__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r3__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r3__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r3__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r3__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r3__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r3__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r3__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r3__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r3__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r4__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r4__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r4__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r4__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r4__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r4__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r4__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r4__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r4__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r4__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r4__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r5__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r5__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r5__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r5__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r5__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r5__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r5__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r5__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r5__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r5__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r5__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r6__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r6__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r6__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r6__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r6__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r6__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r6__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r6__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r6__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r6__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r6__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r7__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r7__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r7__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r7__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r7__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r7__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r7__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r7__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r7__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r7__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__r7__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__t0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__t0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__t0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__t0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__t0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__t0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__t0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__t0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__t0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__t0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__t0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__t1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__t1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__t1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__t1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__t1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__t1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__t1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__t1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__t1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__t1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__t1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__t2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__t2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__t2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__t2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__t2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__t2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__t2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__t2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__t2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__t2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_GET_F64__f7__t2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r3__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r3__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r3__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r3__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r3__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r3__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r3__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r3__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r3__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r3__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r3__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r4__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r4__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r4__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r4__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r4__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r4__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r4__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r4__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r4__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r4__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r4__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r5__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r5__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r5__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r5__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r5__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r5__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r5__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r5__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r5__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r5__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r5__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r6__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r6__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r6__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r6__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r6__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r6__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r6__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r6__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r6__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r6__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r6__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r7__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r7__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r7__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r7__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r7__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r7__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r7__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r7__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r7__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r7__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__r7__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__t0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__t0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__t0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__t0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__t0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__t0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__t0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__t0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__t0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__t0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__t0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__t1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__t1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__t1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__t1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__t1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__t1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__t1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__t1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__t1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__t1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__t1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__t2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__t2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__t2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__t2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__t2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__t2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__t2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__t2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__t2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__t2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r0__t2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r3__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r3__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r3__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r3__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r3__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r3__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r3__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r3__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r3__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r3__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r3__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r4__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r4__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r4__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r4__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r4__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r4__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r4__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r4__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r4__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r4__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r4__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r5__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r5__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r5__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r5__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r5__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r5__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r5__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r5__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r5__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r5__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r5__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r6__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r6__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r6__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r6__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r6__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r6__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r6__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r6__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r6__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r6__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r6__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r7__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r7__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r7__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r7__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r7__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r7__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r7__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r7__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r7__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r7__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__r7__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__t0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__t0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__t0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__t0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__t0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__t0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__t0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__t0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__t0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__t0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__t0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__t1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__t1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__t1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__t1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__t1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__t1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__t1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__t1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__t1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__t1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__t1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__t2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__t2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__t2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__t2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__t2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__t2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__t2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__t2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__t2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__t2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r1__t2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r3__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r3__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r3__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r3__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r3__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r3__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r3__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r3__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r3__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r3__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r3__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r4__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r4__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r4__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r4__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r4__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r4__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r4__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r4__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r4__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r4__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r4__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r5__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r5__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r5__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r5__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r5__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r5__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r5__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r5__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r5__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r5__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r5__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r6__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r6__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r6__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r6__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r6__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r6__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r6__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r6__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r6__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r6__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r6__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r7__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r7__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r7__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r7__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r7__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r7__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r7__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r7__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r7__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r7__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__r7__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__t0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__t0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__t0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__t0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__t0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__t0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__t0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__t0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__t0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__t0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__t0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__t1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__t1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__t1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__t1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__t1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__t1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__t1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__t1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__t1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__t1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__t1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__t2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__t2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__t2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__t2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__t2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__t2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__t2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__t2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__t2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__t2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r2__t2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r3__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r3__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r3__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r3__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r3__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r3__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r3__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r3__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r3__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r3__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r3__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r4__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r4__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r4__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r4__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r4__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r4__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r4__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r4__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r4__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r4__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r4__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r5__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r5__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r5__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r5__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r5__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r5__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r5__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r5__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r5__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r5__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r5__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r6__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r6__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r6__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r6__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r6__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r6__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r6__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r6__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r6__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r6__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r6__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r7__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r7__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r7__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r7__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r7__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r7__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r7__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r7__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r7__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r7__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__r7__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__t0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__t0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__t0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__t0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__t0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__t0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__t0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__t0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__t0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__t0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__t0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__t1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__t1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__t1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__t1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__t1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__t1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__t1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__t1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__t1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__t1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__t1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__t2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__t2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__t2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__t2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__t2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__t2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__t2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__t2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__t2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__t2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r3__t2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r3__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r3__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r3__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r3__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r3__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r3__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r3__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r3__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r3__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r3__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r3__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r4__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r4__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r4__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r4__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r4__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r4__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r4__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r4__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r4__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r4__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r4__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r5__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r5__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r5__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r5__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r5__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r5__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r5__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r5__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r5__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r5__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r5__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r6__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r6__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r6__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r6__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r6__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r6__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r6__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r6__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r6__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r6__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r6__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r7__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r7__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r7__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r7__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r7__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r7__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r7__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r7__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r7__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r7__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__r7__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__t0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__t0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__t0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__t0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__t0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__t0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__t0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__t0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__t0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__t0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__t0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__t1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__t1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__t1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__t1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__t1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__t1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__t1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__t1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__t1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__t1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__t1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__t2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__t2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__t2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__t2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__t2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__t2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__t2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__t2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__t2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__t2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r4__t2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r3__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r3__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r3__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r3__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r3__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r3__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r3__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r3__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r3__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r3__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r3__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r4__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r4__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r4__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r4__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r4__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r4__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r4__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r4__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r4__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r4__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r4__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r5__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r5__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r5__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r5__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r5__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r5__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r5__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r5__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r5__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r5__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r5__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r6__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r6__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r6__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r6__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r6__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r6__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r6__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r6__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r6__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r6__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r6__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r7__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r7__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r7__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r7__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r7__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r7__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r7__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r7__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r7__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r7__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__r7__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__t0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__t0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__t0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__t0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__t0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__t0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__t0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__t0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__t0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__t0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__t0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__t1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__t1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__t1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__t1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__t1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__t1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__t1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__t1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__t1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__t1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__t1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__t2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__t2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__t2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__t2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__t2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__t2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__t2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__t2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__t2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__t2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r5__t2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r3__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r3__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r3__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r3__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r3__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r3__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r3__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r3__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r3__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r3__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r3__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r4__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r4__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r4__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r4__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r4__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r4__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r4__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r4__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r4__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r4__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r4__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r5__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r5__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r5__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r5__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r5__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r5__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r5__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r5__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r5__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r5__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r5__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r6__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r6__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r6__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r6__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r6__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r6__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r6__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r6__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r6__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r6__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r6__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r7__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r7__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r7__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r7__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r7__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r7__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r7__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r7__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r7__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r7__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__r7__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__t0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__t0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__t0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__t0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__t0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__t0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__t0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__t0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__t0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__t0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__t0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__t1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__t1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__t1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__t1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__t1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__t1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__t1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__t1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__t1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__t1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__t1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__t2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__t2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__t2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__t2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__t2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__t2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__t2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__t2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__t2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__t2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r6__t2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r3__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r3__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r3__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r3__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r3__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r3__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r3__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r3__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r3__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r3__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r3__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r4__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r4__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r4__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r4__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r4__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r4__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r4__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r4__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r4__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r4__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r4__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r5__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r5__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r5__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r5__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r5__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r5__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r5__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r5__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r5__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r5__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r5__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r6__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r6__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r6__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r6__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r6__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r6__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r6__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r6__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r6__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r6__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r6__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r7__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r7__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r7__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r7__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r7__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r7__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r7__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r7__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r7__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r7__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__r7__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__t0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__t0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__t0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__t0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__t0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__t0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__t0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__t0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__t0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__t0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__t0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__t1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__t1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__t1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__t1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__t1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__t1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__t1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__t1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__t1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__t1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__t1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__t2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__t2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__t2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__t2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__t2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__t2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__t2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__t2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__t2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__t2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__r7__t2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r3__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r3__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r3__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r3__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r3__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r3__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r3__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r3__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r3__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r3__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r3__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r4__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r4__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r4__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r4__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r4__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r4__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r4__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r4__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r4__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r4__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r4__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r5__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r5__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r5__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r5__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r5__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r5__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r5__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r5__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r5__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r5__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r5__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r6__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r6__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r6__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r6__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r6__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r6__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r6__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r6__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r6__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r6__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r6__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r7__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r7__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r7__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r7__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r7__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r7__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r7__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r7__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r7__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r7__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__r7__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__t0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__t0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__t0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__t0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__t0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__t0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__t0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__t0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__t0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__t0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__t0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__t1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__t1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__t1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__t1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__t1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__t1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__t1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__t1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__t1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__t1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__t1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__t2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__t2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__t2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__t2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__t2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__t2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__t2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__t2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__t2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__t2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t0__t2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r3__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r3__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r3__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r3__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r3__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r3__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r3__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r3__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r3__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r3__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r3__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r4__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r4__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r4__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r4__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r4__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r4__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r4__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r4__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r4__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r4__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r4__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r5__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r5__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r5__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r5__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r5__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r5__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r5__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r5__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r5__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r5__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r5__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r6__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r6__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r6__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r6__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r6__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r6__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r6__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r6__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r6__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r6__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r6__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r7__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r7__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r7__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r7__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r7__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r7__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r7__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r7__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r7__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r7__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__r7__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__t0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__t0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__t0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__t0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__t0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__t0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__t0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__t0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__t0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__t0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__t0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__t1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__t1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__t1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__t1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__t1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__t1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__t1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__t1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__t1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__t1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__t1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__t2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__t2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__t2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__t2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__t2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__t2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__t2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__t2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__t2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__t2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t1__t2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r2__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r3__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r3__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r3__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r3__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r3__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r3__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r3__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r3__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r3__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r3__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r3__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r4__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r4__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r4__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r4__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r4__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r4__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r4__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r4__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r4__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r4__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r4__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r5__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r5__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r5__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r5__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r5__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r5__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r5__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r5__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r5__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r5__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r5__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r6__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r6__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r6__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r6__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r6__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r6__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r6__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r6__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r6__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r6__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r6__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r7__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r7__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r7__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r7__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r7__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r7__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r7__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r7__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r7__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r7__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__r7__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__t0__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__t0__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__t0__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__t0__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__t0__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__t0__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__t0__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__t0__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__t0__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__t0__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__t0__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__t1__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__t1__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__t1__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__t1__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__t1__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__t1__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__t1__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__t1__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__t1__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__t1__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__t1__t2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__t2__r0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__t2__r1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__t2__r2(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__t2__r3(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__t2__r4(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__t2__r5(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__t2__r6(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__t2__r7(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__t2__t0(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__t2__t1(VM_IARGS);
+Val VM_CC ih_CPTR_ADD__t2__t2__t2(VM_IARGS);
 Val VM_CC ih_PSET_I8__r0__r0(VM_IARGS);
 Val VM_CC ih_PSET_I8__r0__r1(VM_IARGS);
 Val VM_CC ih_PSET_I8__r0__r2(VM_IARGS);
@@ -176524,6 +181496,17 @@ const void* const uop_handler[] = {
 (const void*)ih_GUARD_ACTOR_K__t0,
 (const void*)ih_GUARD_ACTOR_K__t1,
 (const void*)ih_GUARD_ACTOR_K__t2,
+(const void*)ih_GUARD_EQ_K__r0,
+(const void*)ih_GUARD_EQ_K__r1,
+(const void*)ih_GUARD_EQ_K__r2,
+(const void*)ih_GUARD_EQ_K__r3,
+(const void*)ih_GUARD_EQ_K__r4,
+(const void*)ih_GUARD_EQ_K__r5,
+(const void*)ih_GUARD_EQ_K__r6,
+(const void*)ih_GUARD_EQ_K__r7,
+(const void*)ih_GUARD_EQ_K__t0,
+(const void*)ih_GUARD_EQ_K__t1,
+(const void*)ih_GUARD_EQ_K__t2,
 (const void*)ih_CALL_SYSV_I,
 (const void*)ih_CALL_SYSV_F,
 (const void*)ih_CALL_SYSV_F32,
@@ -184072,6 +189055,4967 @@ const void* const uop_handler[] = {
 (const void*)ih_PGET_CPTR__t2__t0,
 (const void*)ih_PGET_CPTR__t2__t1,
 (const void*)ih_PGET_CPTR__t2__t2,
+(const void*)ih_CPTR_GET_U8__r0__r0__r0,
+(const void*)ih_CPTR_GET_U8__r0__r0__r1,
+(const void*)ih_CPTR_GET_U8__r0__r0__r2,
+(const void*)ih_CPTR_GET_U8__r0__r0__r3,
+(const void*)ih_CPTR_GET_U8__r0__r0__r4,
+(const void*)ih_CPTR_GET_U8__r0__r0__r5,
+(const void*)ih_CPTR_GET_U8__r0__r0__r6,
+(const void*)ih_CPTR_GET_U8__r0__r0__r7,
+(const void*)ih_CPTR_GET_U8__r0__r0__t0,
+(const void*)ih_CPTR_GET_U8__r0__r0__t1,
+(const void*)ih_CPTR_GET_U8__r0__r0__t2,
+(const void*)ih_CPTR_GET_U8__r0__r1__r0,
+(const void*)ih_CPTR_GET_U8__r0__r1__r1,
+(const void*)ih_CPTR_GET_U8__r0__r1__r2,
+(const void*)ih_CPTR_GET_U8__r0__r1__r3,
+(const void*)ih_CPTR_GET_U8__r0__r1__r4,
+(const void*)ih_CPTR_GET_U8__r0__r1__r5,
+(const void*)ih_CPTR_GET_U8__r0__r1__r6,
+(const void*)ih_CPTR_GET_U8__r0__r1__r7,
+(const void*)ih_CPTR_GET_U8__r0__r1__t0,
+(const void*)ih_CPTR_GET_U8__r0__r1__t1,
+(const void*)ih_CPTR_GET_U8__r0__r1__t2,
+(const void*)ih_CPTR_GET_U8__r0__r2__r0,
+(const void*)ih_CPTR_GET_U8__r0__r2__r1,
+(const void*)ih_CPTR_GET_U8__r0__r2__r2,
+(const void*)ih_CPTR_GET_U8__r0__r2__r3,
+(const void*)ih_CPTR_GET_U8__r0__r2__r4,
+(const void*)ih_CPTR_GET_U8__r0__r2__r5,
+(const void*)ih_CPTR_GET_U8__r0__r2__r6,
+(const void*)ih_CPTR_GET_U8__r0__r2__r7,
+(const void*)ih_CPTR_GET_U8__r0__r2__t0,
+(const void*)ih_CPTR_GET_U8__r0__r2__t1,
+(const void*)ih_CPTR_GET_U8__r0__r2__t2,
+(const void*)ih_CPTR_GET_U8__r0__r3__r0,
+(const void*)ih_CPTR_GET_U8__r0__r3__r1,
+(const void*)ih_CPTR_GET_U8__r0__r3__r2,
+(const void*)ih_CPTR_GET_U8__r0__r3__r3,
+(const void*)ih_CPTR_GET_U8__r0__r3__r4,
+(const void*)ih_CPTR_GET_U8__r0__r3__r5,
+(const void*)ih_CPTR_GET_U8__r0__r3__r6,
+(const void*)ih_CPTR_GET_U8__r0__r3__r7,
+(const void*)ih_CPTR_GET_U8__r0__r3__t0,
+(const void*)ih_CPTR_GET_U8__r0__r3__t1,
+(const void*)ih_CPTR_GET_U8__r0__r3__t2,
+(const void*)ih_CPTR_GET_U8__r0__r4__r0,
+(const void*)ih_CPTR_GET_U8__r0__r4__r1,
+(const void*)ih_CPTR_GET_U8__r0__r4__r2,
+(const void*)ih_CPTR_GET_U8__r0__r4__r3,
+(const void*)ih_CPTR_GET_U8__r0__r4__r4,
+(const void*)ih_CPTR_GET_U8__r0__r4__r5,
+(const void*)ih_CPTR_GET_U8__r0__r4__r6,
+(const void*)ih_CPTR_GET_U8__r0__r4__r7,
+(const void*)ih_CPTR_GET_U8__r0__r4__t0,
+(const void*)ih_CPTR_GET_U8__r0__r4__t1,
+(const void*)ih_CPTR_GET_U8__r0__r4__t2,
+(const void*)ih_CPTR_GET_U8__r0__r5__r0,
+(const void*)ih_CPTR_GET_U8__r0__r5__r1,
+(const void*)ih_CPTR_GET_U8__r0__r5__r2,
+(const void*)ih_CPTR_GET_U8__r0__r5__r3,
+(const void*)ih_CPTR_GET_U8__r0__r5__r4,
+(const void*)ih_CPTR_GET_U8__r0__r5__r5,
+(const void*)ih_CPTR_GET_U8__r0__r5__r6,
+(const void*)ih_CPTR_GET_U8__r0__r5__r7,
+(const void*)ih_CPTR_GET_U8__r0__r5__t0,
+(const void*)ih_CPTR_GET_U8__r0__r5__t1,
+(const void*)ih_CPTR_GET_U8__r0__r5__t2,
+(const void*)ih_CPTR_GET_U8__r0__r6__r0,
+(const void*)ih_CPTR_GET_U8__r0__r6__r1,
+(const void*)ih_CPTR_GET_U8__r0__r6__r2,
+(const void*)ih_CPTR_GET_U8__r0__r6__r3,
+(const void*)ih_CPTR_GET_U8__r0__r6__r4,
+(const void*)ih_CPTR_GET_U8__r0__r6__r5,
+(const void*)ih_CPTR_GET_U8__r0__r6__r6,
+(const void*)ih_CPTR_GET_U8__r0__r6__r7,
+(const void*)ih_CPTR_GET_U8__r0__r6__t0,
+(const void*)ih_CPTR_GET_U8__r0__r6__t1,
+(const void*)ih_CPTR_GET_U8__r0__r6__t2,
+(const void*)ih_CPTR_GET_U8__r0__r7__r0,
+(const void*)ih_CPTR_GET_U8__r0__r7__r1,
+(const void*)ih_CPTR_GET_U8__r0__r7__r2,
+(const void*)ih_CPTR_GET_U8__r0__r7__r3,
+(const void*)ih_CPTR_GET_U8__r0__r7__r4,
+(const void*)ih_CPTR_GET_U8__r0__r7__r5,
+(const void*)ih_CPTR_GET_U8__r0__r7__r6,
+(const void*)ih_CPTR_GET_U8__r0__r7__r7,
+(const void*)ih_CPTR_GET_U8__r0__r7__t0,
+(const void*)ih_CPTR_GET_U8__r0__r7__t1,
+(const void*)ih_CPTR_GET_U8__r0__r7__t2,
+(const void*)ih_CPTR_GET_U8__r0__t0__r0,
+(const void*)ih_CPTR_GET_U8__r0__t0__r1,
+(const void*)ih_CPTR_GET_U8__r0__t0__r2,
+(const void*)ih_CPTR_GET_U8__r0__t0__r3,
+(const void*)ih_CPTR_GET_U8__r0__t0__r4,
+(const void*)ih_CPTR_GET_U8__r0__t0__r5,
+(const void*)ih_CPTR_GET_U8__r0__t0__r6,
+(const void*)ih_CPTR_GET_U8__r0__t0__r7,
+(const void*)ih_CPTR_GET_U8__r0__t0__t0,
+(const void*)ih_CPTR_GET_U8__r0__t0__t1,
+(const void*)ih_CPTR_GET_U8__r0__t0__t2,
+(const void*)ih_CPTR_GET_U8__r0__t1__r0,
+(const void*)ih_CPTR_GET_U8__r0__t1__r1,
+(const void*)ih_CPTR_GET_U8__r0__t1__r2,
+(const void*)ih_CPTR_GET_U8__r0__t1__r3,
+(const void*)ih_CPTR_GET_U8__r0__t1__r4,
+(const void*)ih_CPTR_GET_U8__r0__t1__r5,
+(const void*)ih_CPTR_GET_U8__r0__t1__r6,
+(const void*)ih_CPTR_GET_U8__r0__t1__r7,
+(const void*)ih_CPTR_GET_U8__r0__t1__t0,
+(const void*)ih_CPTR_GET_U8__r0__t1__t1,
+(const void*)ih_CPTR_GET_U8__r0__t1__t2,
+(const void*)ih_CPTR_GET_U8__r0__t2__r0,
+(const void*)ih_CPTR_GET_U8__r0__t2__r1,
+(const void*)ih_CPTR_GET_U8__r0__t2__r2,
+(const void*)ih_CPTR_GET_U8__r0__t2__r3,
+(const void*)ih_CPTR_GET_U8__r0__t2__r4,
+(const void*)ih_CPTR_GET_U8__r0__t2__r5,
+(const void*)ih_CPTR_GET_U8__r0__t2__r6,
+(const void*)ih_CPTR_GET_U8__r0__t2__r7,
+(const void*)ih_CPTR_GET_U8__r0__t2__t0,
+(const void*)ih_CPTR_GET_U8__r0__t2__t1,
+(const void*)ih_CPTR_GET_U8__r0__t2__t2,
+(const void*)ih_CPTR_GET_U8__r1__r0__r0,
+(const void*)ih_CPTR_GET_U8__r1__r0__r1,
+(const void*)ih_CPTR_GET_U8__r1__r0__r2,
+(const void*)ih_CPTR_GET_U8__r1__r0__r3,
+(const void*)ih_CPTR_GET_U8__r1__r0__r4,
+(const void*)ih_CPTR_GET_U8__r1__r0__r5,
+(const void*)ih_CPTR_GET_U8__r1__r0__r6,
+(const void*)ih_CPTR_GET_U8__r1__r0__r7,
+(const void*)ih_CPTR_GET_U8__r1__r0__t0,
+(const void*)ih_CPTR_GET_U8__r1__r0__t1,
+(const void*)ih_CPTR_GET_U8__r1__r0__t2,
+(const void*)ih_CPTR_GET_U8__r1__r1__r0,
+(const void*)ih_CPTR_GET_U8__r1__r1__r1,
+(const void*)ih_CPTR_GET_U8__r1__r1__r2,
+(const void*)ih_CPTR_GET_U8__r1__r1__r3,
+(const void*)ih_CPTR_GET_U8__r1__r1__r4,
+(const void*)ih_CPTR_GET_U8__r1__r1__r5,
+(const void*)ih_CPTR_GET_U8__r1__r1__r6,
+(const void*)ih_CPTR_GET_U8__r1__r1__r7,
+(const void*)ih_CPTR_GET_U8__r1__r1__t0,
+(const void*)ih_CPTR_GET_U8__r1__r1__t1,
+(const void*)ih_CPTR_GET_U8__r1__r1__t2,
+(const void*)ih_CPTR_GET_U8__r1__r2__r0,
+(const void*)ih_CPTR_GET_U8__r1__r2__r1,
+(const void*)ih_CPTR_GET_U8__r1__r2__r2,
+(const void*)ih_CPTR_GET_U8__r1__r2__r3,
+(const void*)ih_CPTR_GET_U8__r1__r2__r4,
+(const void*)ih_CPTR_GET_U8__r1__r2__r5,
+(const void*)ih_CPTR_GET_U8__r1__r2__r6,
+(const void*)ih_CPTR_GET_U8__r1__r2__r7,
+(const void*)ih_CPTR_GET_U8__r1__r2__t0,
+(const void*)ih_CPTR_GET_U8__r1__r2__t1,
+(const void*)ih_CPTR_GET_U8__r1__r2__t2,
+(const void*)ih_CPTR_GET_U8__r1__r3__r0,
+(const void*)ih_CPTR_GET_U8__r1__r3__r1,
+(const void*)ih_CPTR_GET_U8__r1__r3__r2,
+(const void*)ih_CPTR_GET_U8__r1__r3__r3,
+(const void*)ih_CPTR_GET_U8__r1__r3__r4,
+(const void*)ih_CPTR_GET_U8__r1__r3__r5,
+(const void*)ih_CPTR_GET_U8__r1__r3__r6,
+(const void*)ih_CPTR_GET_U8__r1__r3__r7,
+(const void*)ih_CPTR_GET_U8__r1__r3__t0,
+(const void*)ih_CPTR_GET_U8__r1__r3__t1,
+(const void*)ih_CPTR_GET_U8__r1__r3__t2,
+(const void*)ih_CPTR_GET_U8__r1__r4__r0,
+(const void*)ih_CPTR_GET_U8__r1__r4__r1,
+(const void*)ih_CPTR_GET_U8__r1__r4__r2,
+(const void*)ih_CPTR_GET_U8__r1__r4__r3,
+(const void*)ih_CPTR_GET_U8__r1__r4__r4,
+(const void*)ih_CPTR_GET_U8__r1__r4__r5,
+(const void*)ih_CPTR_GET_U8__r1__r4__r6,
+(const void*)ih_CPTR_GET_U8__r1__r4__r7,
+(const void*)ih_CPTR_GET_U8__r1__r4__t0,
+(const void*)ih_CPTR_GET_U8__r1__r4__t1,
+(const void*)ih_CPTR_GET_U8__r1__r4__t2,
+(const void*)ih_CPTR_GET_U8__r1__r5__r0,
+(const void*)ih_CPTR_GET_U8__r1__r5__r1,
+(const void*)ih_CPTR_GET_U8__r1__r5__r2,
+(const void*)ih_CPTR_GET_U8__r1__r5__r3,
+(const void*)ih_CPTR_GET_U8__r1__r5__r4,
+(const void*)ih_CPTR_GET_U8__r1__r5__r5,
+(const void*)ih_CPTR_GET_U8__r1__r5__r6,
+(const void*)ih_CPTR_GET_U8__r1__r5__r7,
+(const void*)ih_CPTR_GET_U8__r1__r5__t0,
+(const void*)ih_CPTR_GET_U8__r1__r5__t1,
+(const void*)ih_CPTR_GET_U8__r1__r5__t2,
+(const void*)ih_CPTR_GET_U8__r1__r6__r0,
+(const void*)ih_CPTR_GET_U8__r1__r6__r1,
+(const void*)ih_CPTR_GET_U8__r1__r6__r2,
+(const void*)ih_CPTR_GET_U8__r1__r6__r3,
+(const void*)ih_CPTR_GET_U8__r1__r6__r4,
+(const void*)ih_CPTR_GET_U8__r1__r6__r5,
+(const void*)ih_CPTR_GET_U8__r1__r6__r6,
+(const void*)ih_CPTR_GET_U8__r1__r6__r7,
+(const void*)ih_CPTR_GET_U8__r1__r6__t0,
+(const void*)ih_CPTR_GET_U8__r1__r6__t1,
+(const void*)ih_CPTR_GET_U8__r1__r6__t2,
+(const void*)ih_CPTR_GET_U8__r1__r7__r0,
+(const void*)ih_CPTR_GET_U8__r1__r7__r1,
+(const void*)ih_CPTR_GET_U8__r1__r7__r2,
+(const void*)ih_CPTR_GET_U8__r1__r7__r3,
+(const void*)ih_CPTR_GET_U8__r1__r7__r4,
+(const void*)ih_CPTR_GET_U8__r1__r7__r5,
+(const void*)ih_CPTR_GET_U8__r1__r7__r6,
+(const void*)ih_CPTR_GET_U8__r1__r7__r7,
+(const void*)ih_CPTR_GET_U8__r1__r7__t0,
+(const void*)ih_CPTR_GET_U8__r1__r7__t1,
+(const void*)ih_CPTR_GET_U8__r1__r7__t2,
+(const void*)ih_CPTR_GET_U8__r1__t0__r0,
+(const void*)ih_CPTR_GET_U8__r1__t0__r1,
+(const void*)ih_CPTR_GET_U8__r1__t0__r2,
+(const void*)ih_CPTR_GET_U8__r1__t0__r3,
+(const void*)ih_CPTR_GET_U8__r1__t0__r4,
+(const void*)ih_CPTR_GET_U8__r1__t0__r5,
+(const void*)ih_CPTR_GET_U8__r1__t0__r6,
+(const void*)ih_CPTR_GET_U8__r1__t0__r7,
+(const void*)ih_CPTR_GET_U8__r1__t0__t0,
+(const void*)ih_CPTR_GET_U8__r1__t0__t1,
+(const void*)ih_CPTR_GET_U8__r1__t0__t2,
+(const void*)ih_CPTR_GET_U8__r1__t1__r0,
+(const void*)ih_CPTR_GET_U8__r1__t1__r1,
+(const void*)ih_CPTR_GET_U8__r1__t1__r2,
+(const void*)ih_CPTR_GET_U8__r1__t1__r3,
+(const void*)ih_CPTR_GET_U8__r1__t1__r4,
+(const void*)ih_CPTR_GET_U8__r1__t1__r5,
+(const void*)ih_CPTR_GET_U8__r1__t1__r6,
+(const void*)ih_CPTR_GET_U8__r1__t1__r7,
+(const void*)ih_CPTR_GET_U8__r1__t1__t0,
+(const void*)ih_CPTR_GET_U8__r1__t1__t1,
+(const void*)ih_CPTR_GET_U8__r1__t1__t2,
+(const void*)ih_CPTR_GET_U8__r1__t2__r0,
+(const void*)ih_CPTR_GET_U8__r1__t2__r1,
+(const void*)ih_CPTR_GET_U8__r1__t2__r2,
+(const void*)ih_CPTR_GET_U8__r1__t2__r3,
+(const void*)ih_CPTR_GET_U8__r1__t2__r4,
+(const void*)ih_CPTR_GET_U8__r1__t2__r5,
+(const void*)ih_CPTR_GET_U8__r1__t2__r6,
+(const void*)ih_CPTR_GET_U8__r1__t2__r7,
+(const void*)ih_CPTR_GET_U8__r1__t2__t0,
+(const void*)ih_CPTR_GET_U8__r1__t2__t1,
+(const void*)ih_CPTR_GET_U8__r1__t2__t2,
+(const void*)ih_CPTR_GET_U8__r2__r0__r0,
+(const void*)ih_CPTR_GET_U8__r2__r0__r1,
+(const void*)ih_CPTR_GET_U8__r2__r0__r2,
+(const void*)ih_CPTR_GET_U8__r2__r0__r3,
+(const void*)ih_CPTR_GET_U8__r2__r0__r4,
+(const void*)ih_CPTR_GET_U8__r2__r0__r5,
+(const void*)ih_CPTR_GET_U8__r2__r0__r6,
+(const void*)ih_CPTR_GET_U8__r2__r0__r7,
+(const void*)ih_CPTR_GET_U8__r2__r0__t0,
+(const void*)ih_CPTR_GET_U8__r2__r0__t1,
+(const void*)ih_CPTR_GET_U8__r2__r0__t2,
+(const void*)ih_CPTR_GET_U8__r2__r1__r0,
+(const void*)ih_CPTR_GET_U8__r2__r1__r1,
+(const void*)ih_CPTR_GET_U8__r2__r1__r2,
+(const void*)ih_CPTR_GET_U8__r2__r1__r3,
+(const void*)ih_CPTR_GET_U8__r2__r1__r4,
+(const void*)ih_CPTR_GET_U8__r2__r1__r5,
+(const void*)ih_CPTR_GET_U8__r2__r1__r6,
+(const void*)ih_CPTR_GET_U8__r2__r1__r7,
+(const void*)ih_CPTR_GET_U8__r2__r1__t0,
+(const void*)ih_CPTR_GET_U8__r2__r1__t1,
+(const void*)ih_CPTR_GET_U8__r2__r1__t2,
+(const void*)ih_CPTR_GET_U8__r2__r2__r0,
+(const void*)ih_CPTR_GET_U8__r2__r2__r1,
+(const void*)ih_CPTR_GET_U8__r2__r2__r2,
+(const void*)ih_CPTR_GET_U8__r2__r2__r3,
+(const void*)ih_CPTR_GET_U8__r2__r2__r4,
+(const void*)ih_CPTR_GET_U8__r2__r2__r5,
+(const void*)ih_CPTR_GET_U8__r2__r2__r6,
+(const void*)ih_CPTR_GET_U8__r2__r2__r7,
+(const void*)ih_CPTR_GET_U8__r2__r2__t0,
+(const void*)ih_CPTR_GET_U8__r2__r2__t1,
+(const void*)ih_CPTR_GET_U8__r2__r2__t2,
+(const void*)ih_CPTR_GET_U8__r2__r3__r0,
+(const void*)ih_CPTR_GET_U8__r2__r3__r1,
+(const void*)ih_CPTR_GET_U8__r2__r3__r2,
+(const void*)ih_CPTR_GET_U8__r2__r3__r3,
+(const void*)ih_CPTR_GET_U8__r2__r3__r4,
+(const void*)ih_CPTR_GET_U8__r2__r3__r5,
+(const void*)ih_CPTR_GET_U8__r2__r3__r6,
+(const void*)ih_CPTR_GET_U8__r2__r3__r7,
+(const void*)ih_CPTR_GET_U8__r2__r3__t0,
+(const void*)ih_CPTR_GET_U8__r2__r3__t1,
+(const void*)ih_CPTR_GET_U8__r2__r3__t2,
+(const void*)ih_CPTR_GET_U8__r2__r4__r0,
+(const void*)ih_CPTR_GET_U8__r2__r4__r1,
+(const void*)ih_CPTR_GET_U8__r2__r4__r2,
+(const void*)ih_CPTR_GET_U8__r2__r4__r3,
+(const void*)ih_CPTR_GET_U8__r2__r4__r4,
+(const void*)ih_CPTR_GET_U8__r2__r4__r5,
+(const void*)ih_CPTR_GET_U8__r2__r4__r6,
+(const void*)ih_CPTR_GET_U8__r2__r4__r7,
+(const void*)ih_CPTR_GET_U8__r2__r4__t0,
+(const void*)ih_CPTR_GET_U8__r2__r4__t1,
+(const void*)ih_CPTR_GET_U8__r2__r4__t2,
+(const void*)ih_CPTR_GET_U8__r2__r5__r0,
+(const void*)ih_CPTR_GET_U8__r2__r5__r1,
+(const void*)ih_CPTR_GET_U8__r2__r5__r2,
+(const void*)ih_CPTR_GET_U8__r2__r5__r3,
+(const void*)ih_CPTR_GET_U8__r2__r5__r4,
+(const void*)ih_CPTR_GET_U8__r2__r5__r5,
+(const void*)ih_CPTR_GET_U8__r2__r5__r6,
+(const void*)ih_CPTR_GET_U8__r2__r5__r7,
+(const void*)ih_CPTR_GET_U8__r2__r5__t0,
+(const void*)ih_CPTR_GET_U8__r2__r5__t1,
+(const void*)ih_CPTR_GET_U8__r2__r5__t2,
+(const void*)ih_CPTR_GET_U8__r2__r6__r0,
+(const void*)ih_CPTR_GET_U8__r2__r6__r1,
+(const void*)ih_CPTR_GET_U8__r2__r6__r2,
+(const void*)ih_CPTR_GET_U8__r2__r6__r3,
+(const void*)ih_CPTR_GET_U8__r2__r6__r4,
+(const void*)ih_CPTR_GET_U8__r2__r6__r5,
+(const void*)ih_CPTR_GET_U8__r2__r6__r6,
+(const void*)ih_CPTR_GET_U8__r2__r6__r7,
+(const void*)ih_CPTR_GET_U8__r2__r6__t0,
+(const void*)ih_CPTR_GET_U8__r2__r6__t1,
+(const void*)ih_CPTR_GET_U8__r2__r6__t2,
+(const void*)ih_CPTR_GET_U8__r2__r7__r0,
+(const void*)ih_CPTR_GET_U8__r2__r7__r1,
+(const void*)ih_CPTR_GET_U8__r2__r7__r2,
+(const void*)ih_CPTR_GET_U8__r2__r7__r3,
+(const void*)ih_CPTR_GET_U8__r2__r7__r4,
+(const void*)ih_CPTR_GET_U8__r2__r7__r5,
+(const void*)ih_CPTR_GET_U8__r2__r7__r6,
+(const void*)ih_CPTR_GET_U8__r2__r7__r7,
+(const void*)ih_CPTR_GET_U8__r2__r7__t0,
+(const void*)ih_CPTR_GET_U8__r2__r7__t1,
+(const void*)ih_CPTR_GET_U8__r2__r7__t2,
+(const void*)ih_CPTR_GET_U8__r2__t0__r0,
+(const void*)ih_CPTR_GET_U8__r2__t0__r1,
+(const void*)ih_CPTR_GET_U8__r2__t0__r2,
+(const void*)ih_CPTR_GET_U8__r2__t0__r3,
+(const void*)ih_CPTR_GET_U8__r2__t0__r4,
+(const void*)ih_CPTR_GET_U8__r2__t0__r5,
+(const void*)ih_CPTR_GET_U8__r2__t0__r6,
+(const void*)ih_CPTR_GET_U8__r2__t0__r7,
+(const void*)ih_CPTR_GET_U8__r2__t0__t0,
+(const void*)ih_CPTR_GET_U8__r2__t0__t1,
+(const void*)ih_CPTR_GET_U8__r2__t0__t2,
+(const void*)ih_CPTR_GET_U8__r2__t1__r0,
+(const void*)ih_CPTR_GET_U8__r2__t1__r1,
+(const void*)ih_CPTR_GET_U8__r2__t1__r2,
+(const void*)ih_CPTR_GET_U8__r2__t1__r3,
+(const void*)ih_CPTR_GET_U8__r2__t1__r4,
+(const void*)ih_CPTR_GET_U8__r2__t1__r5,
+(const void*)ih_CPTR_GET_U8__r2__t1__r6,
+(const void*)ih_CPTR_GET_U8__r2__t1__r7,
+(const void*)ih_CPTR_GET_U8__r2__t1__t0,
+(const void*)ih_CPTR_GET_U8__r2__t1__t1,
+(const void*)ih_CPTR_GET_U8__r2__t1__t2,
+(const void*)ih_CPTR_GET_U8__r2__t2__r0,
+(const void*)ih_CPTR_GET_U8__r2__t2__r1,
+(const void*)ih_CPTR_GET_U8__r2__t2__r2,
+(const void*)ih_CPTR_GET_U8__r2__t2__r3,
+(const void*)ih_CPTR_GET_U8__r2__t2__r4,
+(const void*)ih_CPTR_GET_U8__r2__t2__r5,
+(const void*)ih_CPTR_GET_U8__r2__t2__r6,
+(const void*)ih_CPTR_GET_U8__r2__t2__r7,
+(const void*)ih_CPTR_GET_U8__r2__t2__t0,
+(const void*)ih_CPTR_GET_U8__r2__t2__t1,
+(const void*)ih_CPTR_GET_U8__r2__t2__t2,
+(const void*)ih_CPTR_GET_U8__r3__r0__r0,
+(const void*)ih_CPTR_GET_U8__r3__r0__r1,
+(const void*)ih_CPTR_GET_U8__r3__r0__r2,
+(const void*)ih_CPTR_GET_U8__r3__r0__r3,
+(const void*)ih_CPTR_GET_U8__r3__r0__r4,
+(const void*)ih_CPTR_GET_U8__r3__r0__r5,
+(const void*)ih_CPTR_GET_U8__r3__r0__r6,
+(const void*)ih_CPTR_GET_U8__r3__r0__r7,
+(const void*)ih_CPTR_GET_U8__r3__r0__t0,
+(const void*)ih_CPTR_GET_U8__r3__r0__t1,
+(const void*)ih_CPTR_GET_U8__r3__r0__t2,
+(const void*)ih_CPTR_GET_U8__r3__r1__r0,
+(const void*)ih_CPTR_GET_U8__r3__r1__r1,
+(const void*)ih_CPTR_GET_U8__r3__r1__r2,
+(const void*)ih_CPTR_GET_U8__r3__r1__r3,
+(const void*)ih_CPTR_GET_U8__r3__r1__r4,
+(const void*)ih_CPTR_GET_U8__r3__r1__r5,
+(const void*)ih_CPTR_GET_U8__r3__r1__r6,
+(const void*)ih_CPTR_GET_U8__r3__r1__r7,
+(const void*)ih_CPTR_GET_U8__r3__r1__t0,
+(const void*)ih_CPTR_GET_U8__r3__r1__t1,
+(const void*)ih_CPTR_GET_U8__r3__r1__t2,
+(const void*)ih_CPTR_GET_U8__r3__r2__r0,
+(const void*)ih_CPTR_GET_U8__r3__r2__r1,
+(const void*)ih_CPTR_GET_U8__r3__r2__r2,
+(const void*)ih_CPTR_GET_U8__r3__r2__r3,
+(const void*)ih_CPTR_GET_U8__r3__r2__r4,
+(const void*)ih_CPTR_GET_U8__r3__r2__r5,
+(const void*)ih_CPTR_GET_U8__r3__r2__r6,
+(const void*)ih_CPTR_GET_U8__r3__r2__r7,
+(const void*)ih_CPTR_GET_U8__r3__r2__t0,
+(const void*)ih_CPTR_GET_U8__r3__r2__t1,
+(const void*)ih_CPTR_GET_U8__r3__r2__t2,
+(const void*)ih_CPTR_GET_U8__r3__r3__r0,
+(const void*)ih_CPTR_GET_U8__r3__r3__r1,
+(const void*)ih_CPTR_GET_U8__r3__r3__r2,
+(const void*)ih_CPTR_GET_U8__r3__r3__r3,
+(const void*)ih_CPTR_GET_U8__r3__r3__r4,
+(const void*)ih_CPTR_GET_U8__r3__r3__r5,
+(const void*)ih_CPTR_GET_U8__r3__r3__r6,
+(const void*)ih_CPTR_GET_U8__r3__r3__r7,
+(const void*)ih_CPTR_GET_U8__r3__r3__t0,
+(const void*)ih_CPTR_GET_U8__r3__r3__t1,
+(const void*)ih_CPTR_GET_U8__r3__r3__t2,
+(const void*)ih_CPTR_GET_U8__r3__r4__r0,
+(const void*)ih_CPTR_GET_U8__r3__r4__r1,
+(const void*)ih_CPTR_GET_U8__r3__r4__r2,
+(const void*)ih_CPTR_GET_U8__r3__r4__r3,
+(const void*)ih_CPTR_GET_U8__r3__r4__r4,
+(const void*)ih_CPTR_GET_U8__r3__r4__r5,
+(const void*)ih_CPTR_GET_U8__r3__r4__r6,
+(const void*)ih_CPTR_GET_U8__r3__r4__r7,
+(const void*)ih_CPTR_GET_U8__r3__r4__t0,
+(const void*)ih_CPTR_GET_U8__r3__r4__t1,
+(const void*)ih_CPTR_GET_U8__r3__r4__t2,
+(const void*)ih_CPTR_GET_U8__r3__r5__r0,
+(const void*)ih_CPTR_GET_U8__r3__r5__r1,
+(const void*)ih_CPTR_GET_U8__r3__r5__r2,
+(const void*)ih_CPTR_GET_U8__r3__r5__r3,
+(const void*)ih_CPTR_GET_U8__r3__r5__r4,
+(const void*)ih_CPTR_GET_U8__r3__r5__r5,
+(const void*)ih_CPTR_GET_U8__r3__r5__r6,
+(const void*)ih_CPTR_GET_U8__r3__r5__r7,
+(const void*)ih_CPTR_GET_U8__r3__r5__t0,
+(const void*)ih_CPTR_GET_U8__r3__r5__t1,
+(const void*)ih_CPTR_GET_U8__r3__r5__t2,
+(const void*)ih_CPTR_GET_U8__r3__r6__r0,
+(const void*)ih_CPTR_GET_U8__r3__r6__r1,
+(const void*)ih_CPTR_GET_U8__r3__r6__r2,
+(const void*)ih_CPTR_GET_U8__r3__r6__r3,
+(const void*)ih_CPTR_GET_U8__r3__r6__r4,
+(const void*)ih_CPTR_GET_U8__r3__r6__r5,
+(const void*)ih_CPTR_GET_U8__r3__r6__r6,
+(const void*)ih_CPTR_GET_U8__r3__r6__r7,
+(const void*)ih_CPTR_GET_U8__r3__r6__t0,
+(const void*)ih_CPTR_GET_U8__r3__r6__t1,
+(const void*)ih_CPTR_GET_U8__r3__r6__t2,
+(const void*)ih_CPTR_GET_U8__r3__r7__r0,
+(const void*)ih_CPTR_GET_U8__r3__r7__r1,
+(const void*)ih_CPTR_GET_U8__r3__r7__r2,
+(const void*)ih_CPTR_GET_U8__r3__r7__r3,
+(const void*)ih_CPTR_GET_U8__r3__r7__r4,
+(const void*)ih_CPTR_GET_U8__r3__r7__r5,
+(const void*)ih_CPTR_GET_U8__r3__r7__r6,
+(const void*)ih_CPTR_GET_U8__r3__r7__r7,
+(const void*)ih_CPTR_GET_U8__r3__r7__t0,
+(const void*)ih_CPTR_GET_U8__r3__r7__t1,
+(const void*)ih_CPTR_GET_U8__r3__r7__t2,
+(const void*)ih_CPTR_GET_U8__r3__t0__r0,
+(const void*)ih_CPTR_GET_U8__r3__t0__r1,
+(const void*)ih_CPTR_GET_U8__r3__t0__r2,
+(const void*)ih_CPTR_GET_U8__r3__t0__r3,
+(const void*)ih_CPTR_GET_U8__r3__t0__r4,
+(const void*)ih_CPTR_GET_U8__r3__t0__r5,
+(const void*)ih_CPTR_GET_U8__r3__t0__r6,
+(const void*)ih_CPTR_GET_U8__r3__t0__r7,
+(const void*)ih_CPTR_GET_U8__r3__t0__t0,
+(const void*)ih_CPTR_GET_U8__r3__t0__t1,
+(const void*)ih_CPTR_GET_U8__r3__t0__t2,
+(const void*)ih_CPTR_GET_U8__r3__t1__r0,
+(const void*)ih_CPTR_GET_U8__r3__t1__r1,
+(const void*)ih_CPTR_GET_U8__r3__t1__r2,
+(const void*)ih_CPTR_GET_U8__r3__t1__r3,
+(const void*)ih_CPTR_GET_U8__r3__t1__r4,
+(const void*)ih_CPTR_GET_U8__r3__t1__r5,
+(const void*)ih_CPTR_GET_U8__r3__t1__r6,
+(const void*)ih_CPTR_GET_U8__r3__t1__r7,
+(const void*)ih_CPTR_GET_U8__r3__t1__t0,
+(const void*)ih_CPTR_GET_U8__r3__t1__t1,
+(const void*)ih_CPTR_GET_U8__r3__t1__t2,
+(const void*)ih_CPTR_GET_U8__r3__t2__r0,
+(const void*)ih_CPTR_GET_U8__r3__t2__r1,
+(const void*)ih_CPTR_GET_U8__r3__t2__r2,
+(const void*)ih_CPTR_GET_U8__r3__t2__r3,
+(const void*)ih_CPTR_GET_U8__r3__t2__r4,
+(const void*)ih_CPTR_GET_U8__r3__t2__r5,
+(const void*)ih_CPTR_GET_U8__r3__t2__r6,
+(const void*)ih_CPTR_GET_U8__r3__t2__r7,
+(const void*)ih_CPTR_GET_U8__r3__t2__t0,
+(const void*)ih_CPTR_GET_U8__r3__t2__t1,
+(const void*)ih_CPTR_GET_U8__r3__t2__t2,
+(const void*)ih_CPTR_GET_U8__r4__r0__r0,
+(const void*)ih_CPTR_GET_U8__r4__r0__r1,
+(const void*)ih_CPTR_GET_U8__r4__r0__r2,
+(const void*)ih_CPTR_GET_U8__r4__r0__r3,
+(const void*)ih_CPTR_GET_U8__r4__r0__r4,
+(const void*)ih_CPTR_GET_U8__r4__r0__r5,
+(const void*)ih_CPTR_GET_U8__r4__r0__r6,
+(const void*)ih_CPTR_GET_U8__r4__r0__r7,
+(const void*)ih_CPTR_GET_U8__r4__r0__t0,
+(const void*)ih_CPTR_GET_U8__r4__r0__t1,
+(const void*)ih_CPTR_GET_U8__r4__r0__t2,
+(const void*)ih_CPTR_GET_U8__r4__r1__r0,
+(const void*)ih_CPTR_GET_U8__r4__r1__r1,
+(const void*)ih_CPTR_GET_U8__r4__r1__r2,
+(const void*)ih_CPTR_GET_U8__r4__r1__r3,
+(const void*)ih_CPTR_GET_U8__r4__r1__r4,
+(const void*)ih_CPTR_GET_U8__r4__r1__r5,
+(const void*)ih_CPTR_GET_U8__r4__r1__r6,
+(const void*)ih_CPTR_GET_U8__r4__r1__r7,
+(const void*)ih_CPTR_GET_U8__r4__r1__t0,
+(const void*)ih_CPTR_GET_U8__r4__r1__t1,
+(const void*)ih_CPTR_GET_U8__r4__r1__t2,
+(const void*)ih_CPTR_GET_U8__r4__r2__r0,
+(const void*)ih_CPTR_GET_U8__r4__r2__r1,
+(const void*)ih_CPTR_GET_U8__r4__r2__r2,
+(const void*)ih_CPTR_GET_U8__r4__r2__r3,
+(const void*)ih_CPTR_GET_U8__r4__r2__r4,
+(const void*)ih_CPTR_GET_U8__r4__r2__r5,
+(const void*)ih_CPTR_GET_U8__r4__r2__r6,
+(const void*)ih_CPTR_GET_U8__r4__r2__r7,
+(const void*)ih_CPTR_GET_U8__r4__r2__t0,
+(const void*)ih_CPTR_GET_U8__r4__r2__t1,
+(const void*)ih_CPTR_GET_U8__r4__r2__t2,
+(const void*)ih_CPTR_GET_U8__r4__r3__r0,
+(const void*)ih_CPTR_GET_U8__r4__r3__r1,
+(const void*)ih_CPTR_GET_U8__r4__r3__r2,
+(const void*)ih_CPTR_GET_U8__r4__r3__r3,
+(const void*)ih_CPTR_GET_U8__r4__r3__r4,
+(const void*)ih_CPTR_GET_U8__r4__r3__r5,
+(const void*)ih_CPTR_GET_U8__r4__r3__r6,
+(const void*)ih_CPTR_GET_U8__r4__r3__r7,
+(const void*)ih_CPTR_GET_U8__r4__r3__t0,
+(const void*)ih_CPTR_GET_U8__r4__r3__t1,
+(const void*)ih_CPTR_GET_U8__r4__r3__t2,
+(const void*)ih_CPTR_GET_U8__r4__r4__r0,
+(const void*)ih_CPTR_GET_U8__r4__r4__r1,
+(const void*)ih_CPTR_GET_U8__r4__r4__r2,
+(const void*)ih_CPTR_GET_U8__r4__r4__r3,
+(const void*)ih_CPTR_GET_U8__r4__r4__r4,
+(const void*)ih_CPTR_GET_U8__r4__r4__r5,
+(const void*)ih_CPTR_GET_U8__r4__r4__r6,
+(const void*)ih_CPTR_GET_U8__r4__r4__r7,
+(const void*)ih_CPTR_GET_U8__r4__r4__t0,
+(const void*)ih_CPTR_GET_U8__r4__r4__t1,
+(const void*)ih_CPTR_GET_U8__r4__r4__t2,
+(const void*)ih_CPTR_GET_U8__r4__r5__r0,
+(const void*)ih_CPTR_GET_U8__r4__r5__r1,
+(const void*)ih_CPTR_GET_U8__r4__r5__r2,
+(const void*)ih_CPTR_GET_U8__r4__r5__r3,
+(const void*)ih_CPTR_GET_U8__r4__r5__r4,
+(const void*)ih_CPTR_GET_U8__r4__r5__r5,
+(const void*)ih_CPTR_GET_U8__r4__r5__r6,
+(const void*)ih_CPTR_GET_U8__r4__r5__r7,
+(const void*)ih_CPTR_GET_U8__r4__r5__t0,
+(const void*)ih_CPTR_GET_U8__r4__r5__t1,
+(const void*)ih_CPTR_GET_U8__r4__r5__t2,
+(const void*)ih_CPTR_GET_U8__r4__r6__r0,
+(const void*)ih_CPTR_GET_U8__r4__r6__r1,
+(const void*)ih_CPTR_GET_U8__r4__r6__r2,
+(const void*)ih_CPTR_GET_U8__r4__r6__r3,
+(const void*)ih_CPTR_GET_U8__r4__r6__r4,
+(const void*)ih_CPTR_GET_U8__r4__r6__r5,
+(const void*)ih_CPTR_GET_U8__r4__r6__r6,
+(const void*)ih_CPTR_GET_U8__r4__r6__r7,
+(const void*)ih_CPTR_GET_U8__r4__r6__t0,
+(const void*)ih_CPTR_GET_U8__r4__r6__t1,
+(const void*)ih_CPTR_GET_U8__r4__r6__t2,
+(const void*)ih_CPTR_GET_U8__r4__r7__r0,
+(const void*)ih_CPTR_GET_U8__r4__r7__r1,
+(const void*)ih_CPTR_GET_U8__r4__r7__r2,
+(const void*)ih_CPTR_GET_U8__r4__r7__r3,
+(const void*)ih_CPTR_GET_U8__r4__r7__r4,
+(const void*)ih_CPTR_GET_U8__r4__r7__r5,
+(const void*)ih_CPTR_GET_U8__r4__r7__r6,
+(const void*)ih_CPTR_GET_U8__r4__r7__r7,
+(const void*)ih_CPTR_GET_U8__r4__r7__t0,
+(const void*)ih_CPTR_GET_U8__r4__r7__t1,
+(const void*)ih_CPTR_GET_U8__r4__r7__t2,
+(const void*)ih_CPTR_GET_U8__r4__t0__r0,
+(const void*)ih_CPTR_GET_U8__r4__t0__r1,
+(const void*)ih_CPTR_GET_U8__r4__t0__r2,
+(const void*)ih_CPTR_GET_U8__r4__t0__r3,
+(const void*)ih_CPTR_GET_U8__r4__t0__r4,
+(const void*)ih_CPTR_GET_U8__r4__t0__r5,
+(const void*)ih_CPTR_GET_U8__r4__t0__r6,
+(const void*)ih_CPTR_GET_U8__r4__t0__r7,
+(const void*)ih_CPTR_GET_U8__r4__t0__t0,
+(const void*)ih_CPTR_GET_U8__r4__t0__t1,
+(const void*)ih_CPTR_GET_U8__r4__t0__t2,
+(const void*)ih_CPTR_GET_U8__r4__t1__r0,
+(const void*)ih_CPTR_GET_U8__r4__t1__r1,
+(const void*)ih_CPTR_GET_U8__r4__t1__r2,
+(const void*)ih_CPTR_GET_U8__r4__t1__r3,
+(const void*)ih_CPTR_GET_U8__r4__t1__r4,
+(const void*)ih_CPTR_GET_U8__r4__t1__r5,
+(const void*)ih_CPTR_GET_U8__r4__t1__r6,
+(const void*)ih_CPTR_GET_U8__r4__t1__r7,
+(const void*)ih_CPTR_GET_U8__r4__t1__t0,
+(const void*)ih_CPTR_GET_U8__r4__t1__t1,
+(const void*)ih_CPTR_GET_U8__r4__t1__t2,
+(const void*)ih_CPTR_GET_U8__r4__t2__r0,
+(const void*)ih_CPTR_GET_U8__r4__t2__r1,
+(const void*)ih_CPTR_GET_U8__r4__t2__r2,
+(const void*)ih_CPTR_GET_U8__r4__t2__r3,
+(const void*)ih_CPTR_GET_U8__r4__t2__r4,
+(const void*)ih_CPTR_GET_U8__r4__t2__r5,
+(const void*)ih_CPTR_GET_U8__r4__t2__r6,
+(const void*)ih_CPTR_GET_U8__r4__t2__r7,
+(const void*)ih_CPTR_GET_U8__r4__t2__t0,
+(const void*)ih_CPTR_GET_U8__r4__t2__t1,
+(const void*)ih_CPTR_GET_U8__r4__t2__t2,
+(const void*)ih_CPTR_GET_U8__r5__r0__r0,
+(const void*)ih_CPTR_GET_U8__r5__r0__r1,
+(const void*)ih_CPTR_GET_U8__r5__r0__r2,
+(const void*)ih_CPTR_GET_U8__r5__r0__r3,
+(const void*)ih_CPTR_GET_U8__r5__r0__r4,
+(const void*)ih_CPTR_GET_U8__r5__r0__r5,
+(const void*)ih_CPTR_GET_U8__r5__r0__r6,
+(const void*)ih_CPTR_GET_U8__r5__r0__r7,
+(const void*)ih_CPTR_GET_U8__r5__r0__t0,
+(const void*)ih_CPTR_GET_U8__r5__r0__t1,
+(const void*)ih_CPTR_GET_U8__r5__r0__t2,
+(const void*)ih_CPTR_GET_U8__r5__r1__r0,
+(const void*)ih_CPTR_GET_U8__r5__r1__r1,
+(const void*)ih_CPTR_GET_U8__r5__r1__r2,
+(const void*)ih_CPTR_GET_U8__r5__r1__r3,
+(const void*)ih_CPTR_GET_U8__r5__r1__r4,
+(const void*)ih_CPTR_GET_U8__r5__r1__r5,
+(const void*)ih_CPTR_GET_U8__r5__r1__r6,
+(const void*)ih_CPTR_GET_U8__r5__r1__r7,
+(const void*)ih_CPTR_GET_U8__r5__r1__t0,
+(const void*)ih_CPTR_GET_U8__r5__r1__t1,
+(const void*)ih_CPTR_GET_U8__r5__r1__t2,
+(const void*)ih_CPTR_GET_U8__r5__r2__r0,
+(const void*)ih_CPTR_GET_U8__r5__r2__r1,
+(const void*)ih_CPTR_GET_U8__r5__r2__r2,
+(const void*)ih_CPTR_GET_U8__r5__r2__r3,
+(const void*)ih_CPTR_GET_U8__r5__r2__r4,
+(const void*)ih_CPTR_GET_U8__r5__r2__r5,
+(const void*)ih_CPTR_GET_U8__r5__r2__r6,
+(const void*)ih_CPTR_GET_U8__r5__r2__r7,
+(const void*)ih_CPTR_GET_U8__r5__r2__t0,
+(const void*)ih_CPTR_GET_U8__r5__r2__t1,
+(const void*)ih_CPTR_GET_U8__r5__r2__t2,
+(const void*)ih_CPTR_GET_U8__r5__r3__r0,
+(const void*)ih_CPTR_GET_U8__r5__r3__r1,
+(const void*)ih_CPTR_GET_U8__r5__r3__r2,
+(const void*)ih_CPTR_GET_U8__r5__r3__r3,
+(const void*)ih_CPTR_GET_U8__r5__r3__r4,
+(const void*)ih_CPTR_GET_U8__r5__r3__r5,
+(const void*)ih_CPTR_GET_U8__r5__r3__r6,
+(const void*)ih_CPTR_GET_U8__r5__r3__r7,
+(const void*)ih_CPTR_GET_U8__r5__r3__t0,
+(const void*)ih_CPTR_GET_U8__r5__r3__t1,
+(const void*)ih_CPTR_GET_U8__r5__r3__t2,
+(const void*)ih_CPTR_GET_U8__r5__r4__r0,
+(const void*)ih_CPTR_GET_U8__r5__r4__r1,
+(const void*)ih_CPTR_GET_U8__r5__r4__r2,
+(const void*)ih_CPTR_GET_U8__r5__r4__r3,
+(const void*)ih_CPTR_GET_U8__r5__r4__r4,
+(const void*)ih_CPTR_GET_U8__r5__r4__r5,
+(const void*)ih_CPTR_GET_U8__r5__r4__r6,
+(const void*)ih_CPTR_GET_U8__r5__r4__r7,
+(const void*)ih_CPTR_GET_U8__r5__r4__t0,
+(const void*)ih_CPTR_GET_U8__r5__r4__t1,
+(const void*)ih_CPTR_GET_U8__r5__r4__t2,
+(const void*)ih_CPTR_GET_U8__r5__r5__r0,
+(const void*)ih_CPTR_GET_U8__r5__r5__r1,
+(const void*)ih_CPTR_GET_U8__r5__r5__r2,
+(const void*)ih_CPTR_GET_U8__r5__r5__r3,
+(const void*)ih_CPTR_GET_U8__r5__r5__r4,
+(const void*)ih_CPTR_GET_U8__r5__r5__r5,
+(const void*)ih_CPTR_GET_U8__r5__r5__r6,
+(const void*)ih_CPTR_GET_U8__r5__r5__r7,
+(const void*)ih_CPTR_GET_U8__r5__r5__t0,
+(const void*)ih_CPTR_GET_U8__r5__r5__t1,
+(const void*)ih_CPTR_GET_U8__r5__r5__t2,
+(const void*)ih_CPTR_GET_U8__r5__r6__r0,
+(const void*)ih_CPTR_GET_U8__r5__r6__r1,
+(const void*)ih_CPTR_GET_U8__r5__r6__r2,
+(const void*)ih_CPTR_GET_U8__r5__r6__r3,
+(const void*)ih_CPTR_GET_U8__r5__r6__r4,
+(const void*)ih_CPTR_GET_U8__r5__r6__r5,
+(const void*)ih_CPTR_GET_U8__r5__r6__r6,
+(const void*)ih_CPTR_GET_U8__r5__r6__r7,
+(const void*)ih_CPTR_GET_U8__r5__r6__t0,
+(const void*)ih_CPTR_GET_U8__r5__r6__t1,
+(const void*)ih_CPTR_GET_U8__r5__r6__t2,
+(const void*)ih_CPTR_GET_U8__r5__r7__r0,
+(const void*)ih_CPTR_GET_U8__r5__r7__r1,
+(const void*)ih_CPTR_GET_U8__r5__r7__r2,
+(const void*)ih_CPTR_GET_U8__r5__r7__r3,
+(const void*)ih_CPTR_GET_U8__r5__r7__r4,
+(const void*)ih_CPTR_GET_U8__r5__r7__r5,
+(const void*)ih_CPTR_GET_U8__r5__r7__r6,
+(const void*)ih_CPTR_GET_U8__r5__r7__r7,
+(const void*)ih_CPTR_GET_U8__r5__r7__t0,
+(const void*)ih_CPTR_GET_U8__r5__r7__t1,
+(const void*)ih_CPTR_GET_U8__r5__r7__t2,
+(const void*)ih_CPTR_GET_U8__r5__t0__r0,
+(const void*)ih_CPTR_GET_U8__r5__t0__r1,
+(const void*)ih_CPTR_GET_U8__r5__t0__r2,
+(const void*)ih_CPTR_GET_U8__r5__t0__r3,
+(const void*)ih_CPTR_GET_U8__r5__t0__r4,
+(const void*)ih_CPTR_GET_U8__r5__t0__r5,
+(const void*)ih_CPTR_GET_U8__r5__t0__r6,
+(const void*)ih_CPTR_GET_U8__r5__t0__r7,
+(const void*)ih_CPTR_GET_U8__r5__t0__t0,
+(const void*)ih_CPTR_GET_U8__r5__t0__t1,
+(const void*)ih_CPTR_GET_U8__r5__t0__t2,
+(const void*)ih_CPTR_GET_U8__r5__t1__r0,
+(const void*)ih_CPTR_GET_U8__r5__t1__r1,
+(const void*)ih_CPTR_GET_U8__r5__t1__r2,
+(const void*)ih_CPTR_GET_U8__r5__t1__r3,
+(const void*)ih_CPTR_GET_U8__r5__t1__r4,
+(const void*)ih_CPTR_GET_U8__r5__t1__r5,
+(const void*)ih_CPTR_GET_U8__r5__t1__r6,
+(const void*)ih_CPTR_GET_U8__r5__t1__r7,
+(const void*)ih_CPTR_GET_U8__r5__t1__t0,
+(const void*)ih_CPTR_GET_U8__r5__t1__t1,
+(const void*)ih_CPTR_GET_U8__r5__t1__t2,
+(const void*)ih_CPTR_GET_U8__r5__t2__r0,
+(const void*)ih_CPTR_GET_U8__r5__t2__r1,
+(const void*)ih_CPTR_GET_U8__r5__t2__r2,
+(const void*)ih_CPTR_GET_U8__r5__t2__r3,
+(const void*)ih_CPTR_GET_U8__r5__t2__r4,
+(const void*)ih_CPTR_GET_U8__r5__t2__r5,
+(const void*)ih_CPTR_GET_U8__r5__t2__r6,
+(const void*)ih_CPTR_GET_U8__r5__t2__r7,
+(const void*)ih_CPTR_GET_U8__r5__t2__t0,
+(const void*)ih_CPTR_GET_U8__r5__t2__t1,
+(const void*)ih_CPTR_GET_U8__r5__t2__t2,
+(const void*)ih_CPTR_GET_U8__r6__r0__r0,
+(const void*)ih_CPTR_GET_U8__r6__r0__r1,
+(const void*)ih_CPTR_GET_U8__r6__r0__r2,
+(const void*)ih_CPTR_GET_U8__r6__r0__r3,
+(const void*)ih_CPTR_GET_U8__r6__r0__r4,
+(const void*)ih_CPTR_GET_U8__r6__r0__r5,
+(const void*)ih_CPTR_GET_U8__r6__r0__r6,
+(const void*)ih_CPTR_GET_U8__r6__r0__r7,
+(const void*)ih_CPTR_GET_U8__r6__r0__t0,
+(const void*)ih_CPTR_GET_U8__r6__r0__t1,
+(const void*)ih_CPTR_GET_U8__r6__r0__t2,
+(const void*)ih_CPTR_GET_U8__r6__r1__r0,
+(const void*)ih_CPTR_GET_U8__r6__r1__r1,
+(const void*)ih_CPTR_GET_U8__r6__r1__r2,
+(const void*)ih_CPTR_GET_U8__r6__r1__r3,
+(const void*)ih_CPTR_GET_U8__r6__r1__r4,
+(const void*)ih_CPTR_GET_U8__r6__r1__r5,
+(const void*)ih_CPTR_GET_U8__r6__r1__r6,
+(const void*)ih_CPTR_GET_U8__r6__r1__r7,
+(const void*)ih_CPTR_GET_U8__r6__r1__t0,
+(const void*)ih_CPTR_GET_U8__r6__r1__t1,
+(const void*)ih_CPTR_GET_U8__r6__r1__t2,
+(const void*)ih_CPTR_GET_U8__r6__r2__r0,
+(const void*)ih_CPTR_GET_U8__r6__r2__r1,
+(const void*)ih_CPTR_GET_U8__r6__r2__r2,
+(const void*)ih_CPTR_GET_U8__r6__r2__r3,
+(const void*)ih_CPTR_GET_U8__r6__r2__r4,
+(const void*)ih_CPTR_GET_U8__r6__r2__r5,
+(const void*)ih_CPTR_GET_U8__r6__r2__r6,
+(const void*)ih_CPTR_GET_U8__r6__r2__r7,
+(const void*)ih_CPTR_GET_U8__r6__r2__t0,
+(const void*)ih_CPTR_GET_U8__r6__r2__t1,
+(const void*)ih_CPTR_GET_U8__r6__r2__t2,
+(const void*)ih_CPTR_GET_U8__r6__r3__r0,
+(const void*)ih_CPTR_GET_U8__r6__r3__r1,
+(const void*)ih_CPTR_GET_U8__r6__r3__r2,
+(const void*)ih_CPTR_GET_U8__r6__r3__r3,
+(const void*)ih_CPTR_GET_U8__r6__r3__r4,
+(const void*)ih_CPTR_GET_U8__r6__r3__r5,
+(const void*)ih_CPTR_GET_U8__r6__r3__r6,
+(const void*)ih_CPTR_GET_U8__r6__r3__r7,
+(const void*)ih_CPTR_GET_U8__r6__r3__t0,
+(const void*)ih_CPTR_GET_U8__r6__r3__t1,
+(const void*)ih_CPTR_GET_U8__r6__r3__t2,
+(const void*)ih_CPTR_GET_U8__r6__r4__r0,
+(const void*)ih_CPTR_GET_U8__r6__r4__r1,
+(const void*)ih_CPTR_GET_U8__r6__r4__r2,
+(const void*)ih_CPTR_GET_U8__r6__r4__r3,
+(const void*)ih_CPTR_GET_U8__r6__r4__r4,
+(const void*)ih_CPTR_GET_U8__r6__r4__r5,
+(const void*)ih_CPTR_GET_U8__r6__r4__r6,
+(const void*)ih_CPTR_GET_U8__r6__r4__r7,
+(const void*)ih_CPTR_GET_U8__r6__r4__t0,
+(const void*)ih_CPTR_GET_U8__r6__r4__t1,
+(const void*)ih_CPTR_GET_U8__r6__r4__t2,
+(const void*)ih_CPTR_GET_U8__r6__r5__r0,
+(const void*)ih_CPTR_GET_U8__r6__r5__r1,
+(const void*)ih_CPTR_GET_U8__r6__r5__r2,
+(const void*)ih_CPTR_GET_U8__r6__r5__r3,
+(const void*)ih_CPTR_GET_U8__r6__r5__r4,
+(const void*)ih_CPTR_GET_U8__r6__r5__r5,
+(const void*)ih_CPTR_GET_U8__r6__r5__r6,
+(const void*)ih_CPTR_GET_U8__r6__r5__r7,
+(const void*)ih_CPTR_GET_U8__r6__r5__t0,
+(const void*)ih_CPTR_GET_U8__r6__r5__t1,
+(const void*)ih_CPTR_GET_U8__r6__r5__t2,
+(const void*)ih_CPTR_GET_U8__r6__r6__r0,
+(const void*)ih_CPTR_GET_U8__r6__r6__r1,
+(const void*)ih_CPTR_GET_U8__r6__r6__r2,
+(const void*)ih_CPTR_GET_U8__r6__r6__r3,
+(const void*)ih_CPTR_GET_U8__r6__r6__r4,
+(const void*)ih_CPTR_GET_U8__r6__r6__r5,
+(const void*)ih_CPTR_GET_U8__r6__r6__r6,
+(const void*)ih_CPTR_GET_U8__r6__r6__r7,
+(const void*)ih_CPTR_GET_U8__r6__r6__t0,
+(const void*)ih_CPTR_GET_U8__r6__r6__t1,
+(const void*)ih_CPTR_GET_U8__r6__r6__t2,
+(const void*)ih_CPTR_GET_U8__r6__r7__r0,
+(const void*)ih_CPTR_GET_U8__r6__r7__r1,
+(const void*)ih_CPTR_GET_U8__r6__r7__r2,
+(const void*)ih_CPTR_GET_U8__r6__r7__r3,
+(const void*)ih_CPTR_GET_U8__r6__r7__r4,
+(const void*)ih_CPTR_GET_U8__r6__r7__r5,
+(const void*)ih_CPTR_GET_U8__r6__r7__r6,
+(const void*)ih_CPTR_GET_U8__r6__r7__r7,
+(const void*)ih_CPTR_GET_U8__r6__r7__t0,
+(const void*)ih_CPTR_GET_U8__r6__r7__t1,
+(const void*)ih_CPTR_GET_U8__r6__r7__t2,
+(const void*)ih_CPTR_GET_U8__r6__t0__r0,
+(const void*)ih_CPTR_GET_U8__r6__t0__r1,
+(const void*)ih_CPTR_GET_U8__r6__t0__r2,
+(const void*)ih_CPTR_GET_U8__r6__t0__r3,
+(const void*)ih_CPTR_GET_U8__r6__t0__r4,
+(const void*)ih_CPTR_GET_U8__r6__t0__r5,
+(const void*)ih_CPTR_GET_U8__r6__t0__r6,
+(const void*)ih_CPTR_GET_U8__r6__t0__r7,
+(const void*)ih_CPTR_GET_U8__r6__t0__t0,
+(const void*)ih_CPTR_GET_U8__r6__t0__t1,
+(const void*)ih_CPTR_GET_U8__r6__t0__t2,
+(const void*)ih_CPTR_GET_U8__r6__t1__r0,
+(const void*)ih_CPTR_GET_U8__r6__t1__r1,
+(const void*)ih_CPTR_GET_U8__r6__t1__r2,
+(const void*)ih_CPTR_GET_U8__r6__t1__r3,
+(const void*)ih_CPTR_GET_U8__r6__t1__r4,
+(const void*)ih_CPTR_GET_U8__r6__t1__r5,
+(const void*)ih_CPTR_GET_U8__r6__t1__r6,
+(const void*)ih_CPTR_GET_U8__r6__t1__r7,
+(const void*)ih_CPTR_GET_U8__r6__t1__t0,
+(const void*)ih_CPTR_GET_U8__r6__t1__t1,
+(const void*)ih_CPTR_GET_U8__r6__t1__t2,
+(const void*)ih_CPTR_GET_U8__r6__t2__r0,
+(const void*)ih_CPTR_GET_U8__r6__t2__r1,
+(const void*)ih_CPTR_GET_U8__r6__t2__r2,
+(const void*)ih_CPTR_GET_U8__r6__t2__r3,
+(const void*)ih_CPTR_GET_U8__r6__t2__r4,
+(const void*)ih_CPTR_GET_U8__r6__t2__r5,
+(const void*)ih_CPTR_GET_U8__r6__t2__r6,
+(const void*)ih_CPTR_GET_U8__r6__t2__r7,
+(const void*)ih_CPTR_GET_U8__r6__t2__t0,
+(const void*)ih_CPTR_GET_U8__r6__t2__t1,
+(const void*)ih_CPTR_GET_U8__r6__t2__t2,
+(const void*)ih_CPTR_GET_U8__r7__r0__r0,
+(const void*)ih_CPTR_GET_U8__r7__r0__r1,
+(const void*)ih_CPTR_GET_U8__r7__r0__r2,
+(const void*)ih_CPTR_GET_U8__r7__r0__r3,
+(const void*)ih_CPTR_GET_U8__r7__r0__r4,
+(const void*)ih_CPTR_GET_U8__r7__r0__r5,
+(const void*)ih_CPTR_GET_U8__r7__r0__r6,
+(const void*)ih_CPTR_GET_U8__r7__r0__r7,
+(const void*)ih_CPTR_GET_U8__r7__r0__t0,
+(const void*)ih_CPTR_GET_U8__r7__r0__t1,
+(const void*)ih_CPTR_GET_U8__r7__r0__t2,
+(const void*)ih_CPTR_GET_U8__r7__r1__r0,
+(const void*)ih_CPTR_GET_U8__r7__r1__r1,
+(const void*)ih_CPTR_GET_U8__r7__r1__r2,
+(const void*)ih_CPTR_GET_U8__r7__r1__r3,
+(const void*)ih_CPTR_GET_U8__r7__r1__r4,
+(const void*)ih_CPTR_GET_U8__r7__r1__r5,
+(const void*)ih_CPTR_GET_U8__r7__r1__r6,
+(const void*)ih_CPTR_GET_U8__r7__r1__r7,
+(const void*)ih_CPTR_GET_U8__r7__r1__t0,
+(const void*)ih_CPTR_GET_U8__r7__r1__t1,
+(const void*)ih_CPTR_GET_U8__r7__r1__t2,
+(const void*)ih_CPTR_GET_U8__r7__r2__r0,
+(const void*)ih_CPTR_GET_U8__r7__r2__r1,
+(const void*)ih_CPTR_GET_U8__r7__r2__r2,
+(const void*)ih_CPTR_GET_U8__r7__r2__r3,
+(const void*)ih_CPTR_GET_U8__r7__r2__r4,
+(const void*)ih_CPTR_GET_U8__r7__r2__r5,
+(const void*)ih_CPTR_GET_U8__r7__r2__r6,
+(const void*)ih_CPTR_GET_U8__r7__r2__r7,
+(const void*)ih_CPTR_GET_U8__r7__r2__t0,
+(const void*)ih_CPTR_GET_U8__r7__r2__t1,
+(const void*)ih_CPTR_GET_U8__r7__r2__t2,
+(const void*)ih_CPTR_GET_U8__r7__r3__r0,
+(const void*)ih_CPTR_GET_U8__r7__r3__r1,
+(const void*)ih_CPTR_GET_U8__r7__r3__r2,
+(const void*)ih_CPTR_GET_U8__r7__r3__r3,
+(const void*)ih_CPTR_GET_U8__r7__r3__r4,
+(const void*)ih_CPTR_GET_U8__r7__r3__r5,
+(const void*)ih_CPTR_GET_U8__r7__r3__r6,
+(const void*)ih_CPTR_GET_U8__r7__r3__r7,
+(const void*)ih_CPTR_GET_U8__r7__r3__t0,
+(const void*)ih_CPTR_GET_U8__r7__r3__t1,
+(const void*)ih_CPTR_GET_U8__r7__r3__t2,
+(const void*)ih_CPTR_GET_U8__r7__r4__r0,
+(const void*)ih_CPTR_GET_U8__r7__r4__r1,
+(const void*)ih_CPTR_GET_U8__r7__r4__r2,
+(const void*)ih_CPTR_GET_U8__r7__r4__r3,
+(const void*)ih_CPTR_GET_U8__r7__r4__r4,
+(const void*)ih_CPTR_GET_U8__r7__r4__r5,
+(const void*)ih_CPTR_GET_U8__r7__r4__r6,
+(const void*)ih_CPTR_GET_U8__r7__r4__r7,
+(const void*)ih_CPTR_GET_U8__r7__r4__t0,
+(const void*)ih_CPTR_GET_U8__r7__r4__t1,
+(const void*)ih_CPTR_GET_U8__r7__r4__t2,
+(const void*)ih_CPTR_GET_U8__r7__r5__r0,
+(const void*)ih_CPTR_GET_U8__r7__r5__r1,
+(const void*)ih_CPTR_GET_U8__r7__r5__r2,
+(const void*)ih_CPTR_GET_U8__r7__r5__r3,
+(const void*)ih_CPTR_GET_U8__r7__r5__r4,
+(const void*)ih_CPTR_GET_U8__r7__r5__r5,
+(const void*)ih_CPTR_GET_U8__r7__r5__r6,
+(const void*)ih_CPTR_GET_U8__r7__r5__r7,
+(const void*)ih_CPTR_GET_U8__r7__r5__t0,
+(const void*)ih_CPTR_GET_U8__r7__r5__t1,
+(const void*)ih_CPTR_GET_U8__r7__r5__t2,
+(const void*)ih_CPTR_GET_U8__r7__r6__r0,
+(const void*)ih_CPTR_GET_U8__r7__r6__r1,
+(const void*)ih_CPTR_GET_U8__r7__r6__r2,
+(const void*)ih_CPTR_GET_U8__r7__r6__r3,
+(const void*)ih_CPTR_GET_U8__r7__r6__r4,
+(const void*)ih_CPTR_GET_U8__r7__r6__r5,
+(const void*)ih_CPTR_GET_U8__r7__r6__r6,
+(const void*)ih_CPTR_GET_U8__r7__r6__r7,
+(const void*)ih_CPTR_GET_U8__r7__r6__t0,
+(const void*)ih_CPTR_GET_U8__r7__r6__t1,
+(const void*)ih_CPTR_GET_U8__r7__r6__t2,
+(const void*)ih_CPTR_GET_U8__r7__r7__r0,
+(const void*)ih_CPTR_GET_U8__r7__r7__r1,
+(const void*)ih_CPTR_GET_U8__r7__r7__r2,
+(const void*)ih_CPTR_GET_U8__r7__r7__r3,
+(const void*)ih_CPTR_GET_U8__r7__r7__r4,
+(const void*)ih_CPTR_GET_U8__r7__r7__r5,
+(const void*)ih_CPTR_GET_U8__r7__r7__r6,
+(const void*)ih_CPTR_GET_U8__r7__r7__r7,
+(const void*)ih_CPTR_GET_U8__r7__r7__t0,
+(const void*)ih_CPTR_GET_U8__r7__r7__t1,
+(const void*)ih_CPTR_GET_U8__r7__r7__t2,
+(const void*)ih_CPTR_GET_U8__r7__t0__r0,
+(const void*)ih_CPTR_GET_U8__r7__t0__r1,
+(const void*)ih_CPTR_GET_U8__r7__t0__r2,
+(const void*)ih_CPTR_GET_U8__r7__t0__r3,
+(const void*)ih_CPTR_GET_U8__r7__t0__r4,
+(const void*)ih_CPTR_GET_U8__r7__t0__r5,
+(const void*)ih_CPTR_GET_U8__r7__t0__r6,
+(const void*)ih_CPTR_GET_U8__r7__t0__r7,
+(const void*)ih_CPTR_GET_U8__r7__t0__t0,
+(const void*)ih_CPTR_GET_U8__r7__t0__t1,
+(const void*)ih_CPTR_GET_U8__r7__t0__t2,
+(const void*)ih_CPTR_GET_U8__r7__t1__r0,
+(const void*)ih_CPTR_GET_U8__r7__t1__r1,
+(const void*)ih_CPTR_GET_U8__r7__t1__r2,
+(const void*)ih_CPTR_GET_U8__r7__t1__r3,
+(const void*)ih_CPTR_GET_U8__r7__t1__r4,
+(const void*)ih_CPTR_GET_U8__r7__t1__r5,
+(const void*)ih_CPTR_GET_U8__r7__t1__r6,
+(const void*)ih_CPTR_GET_U8__r7__t1__r7,
+(const void*)ih_CPTR_GET_U8__r7__t1__t0,
+(const void*)ih_CPTR_GET_U8__r7__t1__t1,
+(const void*)ih_CPTR_GET_U8__r7__t1__t2,
+(const void*)ih_CPTR_GET_U8__r7__t2__r0,
+(const void*)ih_CPTR_GET_U8__r7__t2__r1,
+(const void*)ih_CPTR_GET_U8__r7__t2__r2,
+(const void*)ih_CPTR_GET_U8__r7__t2__r3,
+(const void*)ih_CPTR_GET_U8__r7__t2__r4,
+(const void*)ih_CPTR_GET_U8__r7__t2__r5,
+(const void*)ih_CPTR_GET_U8__r7__t2__r6,
+(const void*)ih_CPTR_GET_U8__r7__t2__r7,
+(const void*)ih_CPTR_GET_U8__r7__t2__t0,
+(const void*)ih_CPTR_GET_U8__r7__t2__t1,
+(const void*)ih_CPTR_GET_U8__r7__t2__t2,
+(const void*)ih_CPTR_GET_U8__t0__r0__r0,
+(const void*)ih_CPTR_GET_U8__t0__r0__r1,
+(const void*)ih_CPTR_GET_U8__t0__r0__r2,
+(const void*)ih_CPTR_GET_U8__t0__r0__r3,
+(const void*)ih_CPTR_GET_U8__t0__r0__r4,
+(const void*)ih_CPTR_GET_U8__t0__r0__r5,
+(const void*)ih_CPTR_GET_U8__t0__r0__r6,
+(const void*)ih_CPTR_GET_U8__t0__r0__r7,
+(const void*)ih_CPTR_GET_U8__t0__r0__t0,
+(const void*)ih_CPTR_GET_U8__t0__r0__t1,
+(const void*)ih_CPTR_GET_U8__t0__r0__t2,
+(const void*)ih_CPTR_GET_U8__t0__r1__r0,
+(const void*)ih_CPTR_GET_U8__t0__r1__r1,
+(const void*)ih_CPTR_GET_U8__t0__r1__r2,
+(const void*)ih_CPTR_GET_U8__t0__r1__r3,
+(const void*)ih_CPTR_GET_U8__t0__r1__r4,
+(const void*)ih_CPTR_GET_U8__t0__r1__r5,
+(const void*)ih_CPTR_GET_U8__t0__r1__r6,
+(const void*)ih_CPTR_GET_U8__t0__r1__r7,
+(const void*)ih_CPTR_GET_U8__t0__r1__t0,
+(const void*)ih_CPTR_GET_U8__t0__r1__t1,
+(const void*)ih_CPTR_GET_U8__t0__r1__t2,
+(const void*)ih_CPTR_GET_U8__t0__r2__r0,
+(const void*)ih_CPTR_GET_U8__t0__r2__r1,
+(const void*)ih_CPTR_GET_U8__t0__r2__r2,
+(const void*)ih_CPTR_GET_U8__t0__r2__r3,
+(const void*)ih_CPTR_GET_U8__t0__r2__r4,
+(const void*)ih_CPTR_GET_U8__t0__r2__r5,
+(const void*)ih_CPTR_GET_U8__t0__r2__r6,
+(const void*)ih_CPTR_GET_U8__t0__r2__r7,
+(const void*)ih_CPTR_GET_U8__t0__r2__t0,
+(const void*)ih_CPTR_GET_U8__t0__r2__t1,
+(const void*)ih_CPTR_GET_U8__t0__r2__t2,
+(const void*)ih_CPTR_GET_U8__t0__r3__r0,
+(const void*)ih_CPTR_GET_U8__t0__r3__r1,
+(const void*)ih_CPTR_GET_U8__t0__r3__r2,
+(const void*)ih_CPTR_GET_U8__t0__r3__r3,
+(const void*)ih_CPTR_GET_U8__t0__r3__r4,
+(const void*)ih_CPTR_GET_U8__t0__r3__r5,
+(const void*)ih_CPTR_GET_U8__t0__r3__r6,
+(const void*)ih_CPTR_GET_U8__t0__r3__r7,
+(const void*)ih_CPTR_GET_U8__t0__r3__t0,
+(const void*)ih_CPTR_GET_U8__t0__r3__t1,
+(const void*)ih_CPTR_GET_U8__t0__r3__t2,
+(const void*)ih_CPTR_GET_U8__t0__r4__r0,
+(const void*)ih_CPTR_GET_U8__t0__r4__r1,
+(const void*)ih_CPTR_GET_U8__t0__r4__r2,
+(const void*)ih_CPTR_GET_U8__t0__r4__r3,
+(const void*)ih_CPTR_GET_U8__t0__r4__r4,
+(const void*)ih_CPTR_GET_U8__t0__r4__r5,
+(const void*)ih_CPTR_GET_U8__t0__r4__r6,
+(const void*)ih_CPTR_GET_U8__t0__r4__r7,
+(const void*)ih_CPTR_GET_U8__t0__r4__t0,
+(const void*)ih_CPTR_GET_U8__t0__r4__t1,
+(const void*)ih_CPTR_GET_U8__t0__r4__t2,
+(const void*)ih_CPTR_GET_U8__t0__r5__r0,
+(const void*)ih_CPTR_GET_U8__t0__r5__r1,
+(const void*)ih_CPTR_GET_U8__t0__r5__r2,
+(const void*)ih_CPTR_GET_U8__t0__r5__r3,
+(const void*)ih_CPTR_GET_U8__t0__r5__r4,
+(const void*)ih_CPTR_GET_U8__t0__r5__r5,
+(const void*)ih_CPTR_GET_U8__t0__r5__r6,
+(const void*)ih_CPTR_GET_U8__t0__r5__r7,
+(const void*)ih_CPTR_GET_U8__t0__r5__t0,
+(const void*)ih_CPTR_GET_U8__t0__r5__t1,
+(const void*)ih_CPTR_GET_U8__t0__r5__t2,
+(const void*)ih_CPTR_GET_U8__t0__r6__r0,
+(const void*)ih_CPTR_GET_U8__t0__r6__r1,
+(const void*)ih_CPTR_GET_U8__t0__r6__r2,
+(const void*)ih_CPTR_GET_U8__t0__r6__r3,
+(const void*)ih_CPTR_GET_U8__t0__r6__r4,
+(const void*)ih_CPTR_GET_U8__t0__r6__r5,
+(const void*)ih_CPTR_GET_U8__t0__r6__r6,
+(const void*)ih_CPTR_GET_U8__t0__r6__r7,
+(const void*)ih_CPTR_GET_U8__t0__r6__t0,
+(const void*)ih_CPTR_GET_U8__t0__r6__t1,
+(const void*)ih_CPTR_GET_U8__t0__r6__t2,
+(const void*)ih_CPTR_GET_U8__t0__r7__r0,
+(const void*)ih_CPTR_GET_U8__t0__r7__r1,
+(const void*)ih_CPTR_GET_U8__t0__r7__r2,
+(const void*)ih_CPTR_GET_U8__t0__r7__r3,
+(const void*)ih_CPTR_GET_U8__t0__r7__r4,
+(const void*)ih_CPTR_GET_U8__t0__r7__r5,
+(const void*)ih_CPTR_GET_U8__t0__r7__r6,
+(const void*)ih_CPTR_GET_U8__t0__r7__r7,
+(const void*)ih_CPTR_GET_U8__t0__r7__t0,
+(const void*)ih_CPTR_GET_U8__t0__r7__t1,
+(const void*)ih_CPTR_GET_U8__t0__r7__t2,
+(const void*)ih_CPTR_GET_U8__t0__t0__r0,
+(const void*)ih_CPTR_GET_U8__t0__t0__r1,
+(const void*)ih_CPTR_GET_U8__t0__t0__r2,
+(const void*)ih_CPTR_GET_U8__t0__t0__r3,
+(const void*)ih_CPTR_GET_U8__t0__t0__r4,
+(const void*)ih_CPTR_GET_U8__t0__t0__r5,
+(const void*)ih_CPTR_GET_U8__t0__t0__r6,
+(const void*)ih_CPTR_GET_U8__t0__t0__r7,
+(const void*)ih_CPTR_GET_U8__t0__t0__t0,
+(const void*)ih_CPTR_GET_U8__t0__t0__t1,
+(const void*)ih_CPTR_GET_U8__t0__t0__t2,
+(const void*)ih_CPTR_GET_U8__t0__t1__r0,
+(const void*)ih_CPTR_GET_U8__t0__t1__r1,
+(const void*)ih_CPTR_GET_U8__t0__t1__r2,
+(const void*)ih_CPTR_GET_U8__t0__t1__r3,
+(const void*)ih_CPTR_GET_U8__t0__t1__r4,
+(const void*)ih_CPTR_GET_U8__t0__t1__r5,
+(const void*)ih_CPTR_GET_U8__t0__t1__r6,
+(const void*)ih_CPTR_GET_U8__t0__t1__r7,
+(const void*)ih_CPTR_GET_U8__t0__t1__t0,
+(const void*)ih_CPTR_GET_U8__t0__t1__t1,
+(const void*)ih_CPTR_GET_U8__t0__t1__t2,
+(const void*)ih_CPTR_GET_U8__t0__t2__r0,
+(const void*)ih_CPTR_GET_U8__t0__t2__r1,
+(const void*)ih_CPTR_GET_U8__t0__t2__r2,
+(const void*)ih_CPTR_GET_U8__t0__t2__r3,
+(const void*)ih_CPTR_GET_U8__t0__t2__r4,
+(const void*)ih_CPTR_GET_U8__t0__t2__r5,
+(const void*)ih_CPTR_GET_U8__t0__t2__r6,
+(const void*)ih_CPTR_GET_U8__t0__t2__r7,
+(const void*)ih_CPTR_GET_U8__t0__t2__t0,
+(const void*)ih_CPTR_GET_U8__t0__t2__t1,
+(const void*)ih_CPTR_GET_U8__t0__t2__t2,
+(const void*)ih_CPTR_GET_U8__t1__r0__r0,
+(const void*)ih_CPTR_GET_U8__t1__r0__r1,
+(const void*)ih_CPTR_GET_U8__t1__r0__r2,
+(const void*)ih_CPTR_GET_U8__t1__r0__r3,
+(const void*)ih_CPTR_GET_U8__t1__r0__r4,
+(const void*)ih_CPTR_GET_U8__t1__r0__r5,
+(const void*)ih_CPTR_GET_U8__t1__r0__r6,
+(const void*)ih_CPTR_GET_U8__t1__r0__r7,
+(const void*)ih_CPTR_GET_U8__t1__r0__t0,
+(const void*)ih_CPTR_GET_U8__t1__r0__t1,
+(const void*)ih_CPTR_GET_U8__t1__r0__t2,
+(const void*)ih_CPTR_GET_U8__t1__r1__r0,
+(const void*)ih_CPTR_GET_U8__t1__r1__r1,
+(const void*)ih_CPTR_GET_U8__t1__r1__r2,
+(const void*)ih_CPTR_GET_U8__t1__r1__r3,
+(const void*)ih_CPTR_GET_U8__t1__r1__r4,
+(const void*)ih_CPTR_GET_U8__t1__r1__r5,
+(const void*)ih_CPTR_GET_U8__t1__r1__r6,
+(const void*)ih_CPTR_GET_U8__t1__r1__r7,
+(const void*)ih_CPTR_GET_U8__t1__r1__t0,
+(const void*)ih_CPTR_GET_U8__t1__r1__t1,
+(const void*)ih_CPTR_GET_U8__t1__r1__t2,
+(const void*)ih_CPTR_GET_U8__t1__r2__r0,
+(const void*)ih_CPTR_GET_U8__t1__r2__r1,
+(const void*)ih_CPTR_GET_U8__t1__r2__r2,
+(const void*)ih_CPTR_GET_U8__t1__r2__r3,
+(const void*)ih_CPTR_GET_U8__t1__r2__r4,
+(const void*)ih_CPTR_GET_U8__t1__r2__r5,
+(const void*)ih_CPTR_GET_U8__t1__r2__r6,
+(const void*)ih_CPTR_GET_U8__t1__r2__r7,
+(const void*)ih_CPTR_GET_U8__t1__r2__t0,
+(const void*)ih_CPTR_GET_U8__t1__r2__t1,
+(const void*)ih_CPTR_GET_U8__t1__r2__t2,
+(const void*)ih_CPTR_GET_U8__t1__r3__r0,
+(const void*)ih_CPTR_GET_U8__t1__r3__r1,
+(const void*)ih_CPTR_GET_U8__t1__r3__r2,
+(const void*)ih_CPTR_GET_U8__t1__r3__r3,
+(const void*)ih_CPTR_GET_U8__t1__r3__r4,
+(const void*)ih_CPTR_GET_U8__t1__r3__r5,
+(const void*)ih_CPTR_GET_U8__t1__r3__r6,
+(const void*)ih_CPTR_GET_U8__t1__r3__r7,
+(const void*)ih_CPTR_GET_U8__t1__r3__t0,
+(const void*)ih_CPTR_GET_U8__t1__r3__t1,
+(const void*)ih_CPTR_GET_U8__t1__r3__t2,
+(const void*)ih_CPTR_GET_U8__t1__r4__r0,
+(const void*)ih_CPTR_GET_U8__t1__r4__r1,
+(const void*)ih_CPTR_GET_U8__t1__r4__r2,
+(const void*)ih_CPTR_GET_U8__t1__r4__r3,
+(const void*)ih_CPTR_GET_U8__t1__r4__r4,
+(const void*)ih_CPTR_GET_U8__t1__r4__r5,
+(const void*)ih_CPTR_GET_U8__t1__r4__r6,
+(const void*)ih_CPTR_GET_U8__t1__r4__r7,
+(const void*)ih_CPTR_GET_U8__t1__r4__t0,
+(const void*)ih_CPTR_GET_U8__t1__r4__t1,
+(const void*)ih_CPTR_GET_U8__t1__r4__t2,
+(const void*)ih_CPTR_GET_U8__t1__r5__r0,
+(const void*)ih_CPTR_GET_U8__t1__r5__r1,
+(const void*)ih_CPTR_GET_U8__t1__r5__r2,
+(const void*)ih_CPTR_GET_U8__t1__r5__r3,
+(const void*)ih_CPTR_GET_U8__t1__r5__r4,
+(const void*)ih_CPTR_GET_U8__t1__r5__r5,
+(const void*)ih_CPTR_GET_U8__t1__r5__r6,
+(const void*)ih_CPTR_GET_U8__t1__r5__r7,
+(const void*)ih_CPTR_GET_U8__t1__r5__t0,
+(const void*)ih_CPTR_GET_U8__t1__r5__t1,
+(const void*)ih_CPTR_GET_U8__t1__r5__t2,
+(const void*)ih_CPTR_GET_U8__t1__r6__r0,
+(const void*)ih_CPTR_GET_U8__t1__r6__r1,
+(const void*)ih_CPTR_GET_U8__t1__r6__r2,
+(const void*)ih_CPTR_GET_U8__t1__r6__r3,
+(const void*)ih_CPTR_GET_U8__t1__r6__r4,
+(const void*)ih_CPTR_GET_U8__t1__r6__r5,
+(const void*)ih_CPTR_GET_U8__t1__r6__r6,
+(const void*)ih_CPTR_GET_U8__t1__r6__r7,
+(const void*)ih_CPTR_GET_U8__t1__r6__t0,
+(const void*)ih_CPTR_GET_U8__t1__r6__t1,
+(const void*)ih_CPTR_GET_U8__t1__r6__t2,
+(const void*)ih_CPTR_GET_U8__t1__r7__r0,
+(const void*)ih_CPTR_GET_U8__t1__r7__r1,
+(const void*)ih_CPTR_GET_U8__t1__r7__r2,
+(const void*)ih_CPTR_GET_U8__t1__r7__r3,
+(const void*)ih_CPTR_GET_U8__t1__r7__r4,
+(const void*)ih_CPTR_GET_U8__t1__r7__r5,
+(const void*)ih_CPTR_GET_U8__t1__r7__r6,
+(const void*)ih_CPTR_GET_U8__t1__r7__r7,
+(const void*)ih_CPTR_GET_U8__t1__r7__t0,
+(const void*)ih_CPTR_GET_U8__t1__r7__t1,
+(const void*)ih_CPTR_GET_U8__t1__r7__t2,
+(const void*)ih_CPTR_GET_U8__t1__t0__r0,
+(const void*)ih_CPTR_GET_U8__t1__t0__r1,
+(const void*)ih_CPTR_GET_U8__t1__t0__r2,
+(const void*)ih_CPTR_GET_U8__t1__t0__r3,
+(const void*)ih_CPTR_GET_U8__t1__t0__r4,
+(const void*)ih_CPTR_GET_U8__t1__t0__r5,
+(const void*)ih_CPTR_GET_U8__t1__t0__r6,
+(const void*)ih_CPTR_GET_U8__t1__t0__r7,
+(const void*)ih_CPTR_GET_U8__t1__t0__t0,
+(const void*)ih_CPTR_GET_U8__t1__t0__t1,
+(const void*)ih_CPTR_GET_U8__t1__t0__t2,
+(const void*)ih_CPTR_GET_U8__t1__t1__r0,
+(const void*)ih_CPTR_GET_U8__t1__t1__r1,
+(const void*)ih_CPTR_GET_U8__t1__t1__r2,
+(const void*)ih_CPTR_GET_U8__t1__t1__r3,
+(const void*)ih_CPTR_GET_U8__t1__t1__r4,
+(const void*)ih_CPTR_GET_U8__t1__t1__r5,
+(const void*)ih_CPTR_GET_U8__t1__t1__r6,
+(const void*)ih_CPTR_GET_U8__t1__t1__r7,
+(const void*)ih_CPTR_GET_U8__t1__t1__t0,
+(const void*)ih_CPTR_GET_U8__t1__t1__t1,
+(const void*)ih_CPTR_GET_U8__t1__t1__t2,
+(const void*)ih_CPTR_GET_U8__t1__t2__r0,
+(const void*)ih_CPTR_GET_U8__t1__t2__r1,
+(const void*)ih_CPTR_GET_U8__t1__t2__r2,
+(const void*)ih_CPTR_GET_U8__t1__t2__r3,
+(const void*)ih_CPTR_GET_U8__t1__t2__r4,
+(const void*)ih_CPTR_GET_U8__t1__t2__r5,
+(const void*)ih_CPTR_GET_U8__t1__t2__r6,
+(const void*)ih_CPTR_GET_U8__t1__t2__r7,
+(const void*)ih_CPTR_GET_U8__t1__t2__t0,
+(const void*)ih_CPTR_GET_U8__t1__t2__t1,
+(const void*)ih_CPTR_GET_U8__t1__t2__t2,
+(const void*)ih_CPTR_GET_U8__t2__r0__r0,
+(const void*)ih_CPTR_GET_U8__t2__r0__r1,
+(const void*)ih_CPTR_GET_U8__t2__r0__r2,
+(const void*)ih_CPTR_GET_U8__t2__r0__r3,
+(const void*)ih_CPTR_GET_U8__t2__r0__r4,
+(const void*)ih_CPTR_GET_U8__t2__r0__r5,
+(const void*)ih_CPTR_GET_U8__t2__r0__r6,
+(const void*)ih_CPTR_GET_U8__t2__r0__r7,
+(const void*)ih_CPTR_GET_U8__t2__r0__t0,
+(const void*)ih_CPTR_GET_U8__t2__r0__t1,
+(const void*)ih_CPTR_GET_U8__t2__r0__t2,
+(const void*)ih_CPTR_GET_U8__t2__r1__r0,
+(const void*)ih_CPTR_GET_U8__t2__r1__r1,
+(const void*)ih_CPTR_GET_U8__t2__r1__r2,
+(const void*)ih_CPTR_GET_U8__t2__r1__r3,
+(const void*)ih_CPTR_GET_U8__t2__r1__r4,
+(const void*)ih_CPTR_GET_U8__t2__r1__r5,
+(const void*)ih_CPTR_GET_U8__t2__r1__r6,
+(const void*)ih_CPTR_GET_U8__t2__r1__r7,
+(const void*)ih_CPTR_GET_U8__t2__r1__t0,
+(const void*)ih_CPTR_GET_U8__t2__r1__t1,
+(const void*)ih_CPTR_GET_U8__t2__r1__t2,
+(const void*)ih_CPTR_GET_U8__t2__r2__r0,
+(const void*)ih_CPTR_GET_U8__t2__r2__r1,
+(const void*)ih_CPTR_GET_U8__t2__r2__r2,
+(const void*)ih_CPTR_GET_U8__t2__r2__r3,
+(const void*)ih_CPTR_GET_U8__t2__r2__r4,
+(const void*)ih_CPTR_GET_U8__t2__r2__r5,
+(const void*)ih_CPTR_GET_U8__t2__r2__r6,
+(const void*)ih_CPTR_GET_U8__t2__r2__r7,
+(const void*)ih_CPTR_GET_U8__t2__r2__t0,
+(const void*)ih_CPTR_GET_U8__t2__r2__t1,
+(const void*)ih_CPTR_GET_U8__t2__r2__t2,
+(const void*)ih_CPTR_GET_U8__t2__r3__r0,
+(const void*)ih_CPTR_GET_U8__t2__r3__r1,
+(const void*)ih_CPTR_GET_U8__t2__r3__r2,
+(const void*)ih_CPTR_GET_U8__t2__r3__r3,
+(const void*)ih_CPTR_GET_U8__t2__r3__r4,
+(const void*)ih_CPTR_GET_U8__t2__r3__r5,
+(const void*)ih_CPTR_GET_U8__t2__r3__r6,
+(const void*)ih_CPTR_GET_U8__t2__r3__r7,
+(const void*)ih_CPTR_GET_U8__t2__r3__t0,
+(const void*)ih_CPTR_GET_U8__t2__r3__t1,
+(const void*)ih_CPTR_GET_U8__t2__r3__t2,
+(const void*)ih_CPTR_GET_U8__t2__r4__r0,
+(const void*)ih_CPTR_GET_U8__t2__r4__r1,
+(const void*)ih_CPTR_GET_U8__t2__r4__r2,
+(const void*)ih_CPTR_GET_U8__t2__r4__r3,
+(const void*)ih_CPTR_GET_U8__t2__r4__r4,
+(const void*)ih_CPTR_GET_U8__t2__r4__r5,
+(const void*)ih_CPTR_GET_U8__t2__r4__r6,
+(const void*)ih_CPTR_GET_U8__t2__r4__r7,
+(const void*)ih_CPTR_GET_U8__t2__r4__t0,
+(const void*)ih_CPTR_GET_U8__t2__r4__t1,
+(const void*)ih_CPTR_GET_U8__t2__r4__t2,
+(const void*)ih_CPTR_GET_U8__t2__r5__r0,
+(const void*)ih_CPTR_GET_U8__t2__r5__r1,
+(const void*)ih_CPTR_GET_U8__t2__r5__r2,
+(const void*)ih_CPTR_GET_U8__t2__r5__r3,
+(const void*)ih_CPTR_GET_U8__t2__r5__r4,
+(const void*)ih_CPTR_GET_U8__t2__r5__r5,
+(const void*)ih_CPTR_GET_U8__t2__r5__r6,
+(const void*)ih_CPTR_GET_U8__t2__r5__r7,
+(const void*)ih_CPTR_GET_U8__t2__r5__t0,
+(const void*)ih_CPTR_GET_U8__t2__r5__t1,
+(const void*)ih_CPTR_GET_U8__t2__r5__t2,
+(const void*)ih_CPTR_GET_U8__t2__r6__r0,
+(const void*)ih_CPTR_GET_U8__t2__r6__r1,
+(const void*)ih_CPTR_GET_U8__t2__r6__r2,
+(const void*)ih_CPTR_GET_U8__t2__r6__r3,
+(const void*)ih_CPTR_GET_U8__t2__r6__r4,
+(const void*)ih_CPTR_GET_U8__t2__r6__r5,
+(const void*)ih_CPTR_GET_U8__t2__r6__r6,
+(const void*)ih_CPTR_GET_U8__t2__r6__r7,
+(const void*)ih_CPTR_GET_U8__t2__r6__t0,
+(const void*)ih_CPTR_GET_U8__t2__r6__t1,
+(const void*)ih_CPTR_GET_U8__t2__r6__t2,
+(const void*)ih_CPTR_GET_U8__t2__r7__r0,
+(const void*)ih_CPTR_GET_U8__t2__r7__r1,
+(const void*)ih_CPTR_GET_U8__t2__r7__r2,
+(const void*)ih_CPTR_GET_U8__t2__r7__r3,
+(const void*)ih_CPTR_GET_U8__t2__r7__r4,
+(const void*)ih_CPTR_GET_U8__t2__r7__r5,
+(const void*)ih_CPTR_GET_U8__t2__r7__r6,
+(const void*)ih_CPTR_GET_U8__t2__r7__r7,
+(const void*)ih_CPTR_GET_U8__t2__r7__t0,
+(const void*)ih_CPTR_GET_U8__t2__r7__t1,
+(const void*)ih_CPTR_GET_U8__t2__r7__t2,
+(const void*)ih_CPTR_GET_U8__t2__t0__r0,
+(const void*)ih_CPTR_GET_U8__t2__t0__r1,
+(const void*)ih_CPTR_GET_U8__t2__t0__r2,
+(const void*)ih_CPTR_GET_U8__t2__t0__r3,
+(const void*)ih_CPTR_GET_U8__t2__t0__r4,
+(const void*)ih_CPTR_GET_U8__t2__t0__r5,
+(const void*)ih_CPTR_GET_U8__t2__t0__r6,
+(const void*)ih_CPTR_GET_U8__t2__t0__r7,
+(const void*)ih_CPTR_GET_U8__t2__t0__t0,
+(const void*)ih_CPTR_GET_U8__t2__t0__t1,
+(const void*)ih_CPTR_GET_U8__t2__t0__t2,
+(const void*)ih_CPTR_GET_U8__t2__t1__r0,
+(const void*)ih_CPTR_GET_U8__t2__t1__r1,
+(const void*)ih_CPTR_GET_U8__t2__t1__r2,
+(const void*)ih_CPTR_GET_U8__t2__t1__r3,
+(const void*)ih_CPTR_GET_U8__t2__t1__r4,
+(const void*)ih_CPTR_GET_U8__t2__t1__r5,
+(const void*)ih_CPTR_GET_U8__t2__t1__r6,
+(const void*)ih_CPTR_GET_U8__t2__t1__r7,
+(const void*)ih_CPTR_GET_U8__t2__t1__t0,
+(const void*)ih_CPTR_GET_U8__t2__t1__t1,
+(const void*)ih_CPTR_GET_U8__t2__t1__t2,
+(const void*)ih_CPTR_GET_U8__t2__t2__r0,
+(const void*)ih_CPTR_GET_U8__t2__t2__r1,
+(const void*)ih_CPTR_GET_U8__t2__t2__r2,
+(const void*)ih_CPTR_GET_U8__t2__t2__r3,
+(const void*)ih_CPTR_GET_U8__t2__t2__r4,
+(const void*)ih_CPTR_GET_U8__t2__t2__r5,
+(const void*)ih_CPTR_GET_U8__t2__t2__r6,
+(const void*)ih_CPTR_GET_U8__t2__t2__r7,
+(const void*)ih_CPTR_GET_U8__t2__t2__t0,
+(const void*)ih_CPTR_GET_U8__t2__t2__t1,
+(const void*)ih_CPTR_GET_U8__t2__t2__t2,
+(const void*)ih_CPTR_GET_I32__r0__r0__r0,
+(const void*)ih_CPTR_GET_I32__r0__r0__r1,
+(const void*)ih_CPTR_GET_I32__r0__r0__r2,
+(const void*)ih_CPTR_GET_I32__r0__r0__r3,
+(const void*)ih_CPTR_GET_I32__r0__r0__r4,
+(const void*)ih_CPTR_GET_I32__r0__r0__r5,
+(const void*)ih_CPTR_GET_I32__r0__r0__r6,
+(const void*)ih_CPTR_GET_I32__r0__r0__r7,
+(const void*)ih_CPTR_GET_I32__r0__r0__t0,
+(const void*)ih_CPTR_GET_I32__r0__r0__t1,
+(const void*)ih_CPTR_GET_I32__r0__r0__t2,
+(const void*)ih_CPTR_GET_I32__r0__r1__r0,
+(const void*)ih_CPTR_GET_I32__r0__r1__r1,
+(const void*)ih_CPTR_GET_I32__r0__r1__r2,
+(const void*)ih_CPTR_GET_I32__r0__r1__r3,
+(const void*)ih_CPTR_GET_I32__r0__r1__r4,
+(const void*)ih_CPTR_GET_I32__r0__r1__r5,
+(const void*)ih_CPTR_GET_I32__r0__r1__r6,
+(const void*)ih_CPTR_GET_I32__r0__r1__r7,
+(const void*)ih_CPTR_GET_I32__r0__r1__t0,
+(const void*)ih_CPTR_GET_I32__r0__r1__t1,
+(const void*)ih_CPTR_GET_I32__r0__r1__t2,
+(const void*)ih_CPTR_GET_I32__r0__r2__r0,
+(const void*)ih_CPTR_GET_I32__r0__r2__r1,
+(const void*)ih_CPTR_GET_I32__r0__r2__r2,
+(const void*)ih_CPTR_GET_I32__r0__r2__r3,
+(const void*)ih_CPTR_GET_I32__r0__r2__r4,
+(const void*)ih_CPTR_GET_I32__r0__r2__r5,
+(const void*)ih_CPTR_GET_I32__r0__r2__r6,
+(const void*)ih_CPTR_GET_I32__r0__r2__r7,
+(const void*)ih_CPTR_GET_I32__r0__r2__t0,
+(const void*)ih_CPTR_GET_I32__r0__r2__t1,
+(const void*)ih_CPTR_GET_I32__r0__r2__t2,
+(const void*)ih_CPTR_GET_I32__r0__r3__r0,
+(const void*)ih_CPTR_GET_I32__r0__r3__r1,
+(const void*)ih_CPTR_GET_I32__r0__r3__r2,
+(const void*)ih_CPTR_GET_I32__r0__r3__r3,
+(const void*)ih_CPTR_GET_I32__r0__r3__r4,
+(const void*)ih_CPTR_GET_I32__r0__r3__r5,
+(const void*)ih_CPTR_GET_I32__r0__r3__r6,
+(const void*)ih_CPTR_GET_I32__r0__r3__r7,
+(const void*)ih_CPTR_GET_I32__r0__r3__t0,
+(const void*)ih_CPTR_GET_I32__r0__r3__t1,
+(const void*)ih_CPTR_GET_I32__r0__r3__t2,
+(const void*)ih_CPTR_GET_I32__r0__r4__r0,
+(const void*)ih_CPTR_GET_I32__r0__r4__r1,
+(const void*)ih_CPTR_GET_I32__r0__r4__r2,
+(const void*)ih_CPTR_GET_I32__r0__r4__r3,
+(const void*)ih_CPTR_GET_I32__r0__r4__r4,
+(const void*)ih_CPTR_GET_I32__r0__r4__r5,
+(const void*)ih_CPTR_GET_I32__r0__r4__r6,
+(const void*)ih_CPTR_GET_I32__r0__r4__r7,
+(const void*)ih_CPTR_GET_I32__r0__r4__t0,
+(const void*)ih_CPTR_GET_I32__r0__r4__t1,
+(const void*)ih_CPTR_GET_I32__r0__r4__t2,
+(const void*)ih_CPTR_GET_I32__r0__r5__r0,
+(const void*)ih_CPTR_GET_I32__r0__r5__r1,
+(const void*)ih_CPTR_GET_I32__r0__r5__r2,
+(const void*)ih_CPTR_GET_I32__r0__r5__r3,
+(const void*)ih_CPTR_GET_I32__r0__r5__r4,
+(const void*)ih_CPTR_GET_I32__r0__r5__r5,
+(const void*)ih_CPTR_GET_I32__r0__r5__r6,
+(const void*)ih_CPTR_GET_I32__r0__r5__r7,
+(const void*)ih_CPTR_GET_I32__r0__r5__t0,
+(const void*)ih_CPTR_GET_I32__r0__r5__t1,
+(const void*)ih_CPTR_GET_I32__r0__r5__t2,
+(const void*)ih_CPTR_GET_I32__r0__r6__r0,
+(const void*)ih_CPTR_GET_I32__r0__r6__r1,
+(const void*)ih_CPTR_GET_I32__r0__r6__r2,
+(const void*)ih_CPTR_GET_I32__r0__r6__r3,
+(const void*)ih_CPTR_GET_I32__r0__r6__r4,
+(const void*)ih_CPTR_GET_I32__r0__r6__r5,
+(const void*)ih_CPTR_GET_I32__r0__r6__r6,
+(const void*)ih_CPTR_GET_I32__r0__r6__r7,
+(const void*)ih_CPTR_GET_I32__r0__r6__t0,
+(const void*)ih_CPTR_GET_I32__r0__r6__t1,
+(const void*)ih_CPTR_GET_I32__r0__r6__t2,
+(const void*)ih_CPTR_GET_I32__r0__r7__r0,
+(const void*)ih_CPTR_GET_I32__r0__r7__r1,
+(const void*)ih_CPTR_GET_I32__r0__r7__r2,
+(const void*)ih_CPTR_GET_I32__r0__r7__r3,
+(const void*)ih_CPTR_GET_I32__r0__r7__r4,
+(const void*)ih_CPTR_GET_I32__r0__r7__r5,
+(const void*)ih_CPTR_GET_I32__r0__r7__r6,
+(const void*)ih_CPTR_GET_I32__r0__r7__r7,
+(const void*)ih_CPTR_GET_I32__r0__r7__t0,
+(const void*)ih_CPTR_GET_I32__r0__r7__t1,
+(const void*)ih_CPTR_GET_I32__r0__r7__t2,
+(const void*)ih_CPTR_GET_I32__r0__t0__r0,
+(const void*)ih_CPTR_GET_I32__r0__t0__r1,
+(const void*)ih_CPTR_GET_I32__r0__t0__r2,
+(const void*)ih_CPTR_GET_I32__r0__t0__r3,
+(const void*)ih_CPTR_GET_I32__r0__t0__r4,
+(const void*)ih_CPTR_GET_I32__r0__t0__r5,
+(const void*)ih_CPTR_GET_I32__r0__t0__r6,
+(const void*)ih_CPTR_GET_I32__r0__t0__r7,
+(const void*)ih_CPTR_GET_I32__r0__t0__t0,
+(const void*)ih_CPTR_GET_I32__r0__t0__t1,
+(const void*)ih_CPTR_GET_I32__r0__t0__t2,
+(const void*)ih_CPTR_GET_I32__r0__t1__r0,
+(const void*)ih_CPTR_GET_I32__r0__t1__r1,
+(const void*)ih_CPTR_GET_I32__r0__t1__r2,
+(const void*)ih_CPTR_GET_I32__r0__t1__r3,
+(const void*)ih_CPTR_GET_I32__r0__t1__r4,
+(const void*)ih_CPTR_GET_I32__r0__t1__r5,
+(const void*)ih_CPTR_GET_I32__r0__t1__r6,
+(const void*)ih_CPTR_GET_I32__r0__t1__r7,
+(const void*)ih_CPTR_GET_I32__r0__t1__t0,
+(const void*)ih_CPTR_GET_I32__r0__t1__t1,
+(const void*)ih_CPTR_GET_I32__r0__t1__t2,
+(const void*)ih_CPTR_GET_I32__r0__t2__r0,
+(const void*)ih_CPTR_GET_I32__r0__t2__r1,
+(const void*)ih_CPTR_GET_I32__r0__t2__r2,
+(const void*)ih_CPTR_GET_I32__r0__t2__r3,
+(const void*)ih_CPTR_GET_I32__r0__t2__r4,
+(const void*)ih_CPTR_GET_I32__r0__t2__r5,
+(const void*)ih_CPTR_GET_I32__r0__t2__r6,
+(const void*)ih_CPTR_GET_I32__r0__t2__r7,
+(const void*)ih_CPTR_GET_I32__r0__t2__t0,
+(const void*)ih_CPTR_GET_I32__r0__t2__t1,
+(const void*)ih_CPTR_GET_I32__r0__t2__t2,
+(const void*)ih_CPTR_GET_I32__r1__r0__r0,
+(const void*)ih_CPTR_GET_I32__r1__r0__r1,
+(const void*)ih_CPTR_GET_I32__r1__r0__r2,
+(const void*)ih_CPTR_GET_I32__r1__r0__r3,
+(const void*)ih_CPTR_GET_I32__r1__r0__r4,
+(const void*)ih_CPTR_GET_I32__r1__r0__r5,
+(const void*)ih_CPTR_GET_I32__r1__r0__r6,
+(const void*)ih_CPTR_GET_I32__r1__r0__r7,
+(const void*)ih_CPTR_GET_I32__r1__r0__t0,
+(const void*)ih_CPTR_GET_I32__r1__r0__t1,
+(const void*)ih_CPTR_GET_I32__r1__r0__t2,
+(const void*)ih_CPTR_GET_I32__r1__r1__r0,
+(const void*)ih_CPTR_GET_I32__r1__r1__r1,
+(const void*)ih_CPTR_GET_I32__r1__r1__r2,
+(const void*)ih_CPTR_GET_I32__r1__r1__r3,
+(const void*)ih_CPTR_GET_I32__r1__r1__r4,
+(const void*)ih_CPTR_GET_I32__r1__r1__r5,
+(const void*)ih_CPTR_GET_I32__r1__r1__r6,
+(const void*)ih_CPTR_GET_I32__r1__r1__r7,
+(const void*)ih_CPTR_GET_I32__r1__r1__t0,
+(const void*)ih_CPTR_GET_I32__r1__r1__t1,
+(const void*)ih_CPTR_GET_I32__r1__r1__t2,
+(const void*)ih_CPTR_GET_I32__r1__r2__r0,
+(const void*)ih_CPTR_GET_I32__r1__r2__r1,
+(const void*)ih_CPTR_GET_I32__r1__r2__r2,
+(const void*)ih_CPTR_GET_I32__r1__r2__r3,
+(const void*)ih_CPTR_GET_I32__r1__r2__r4,
+(const void*)ih_CPTR_GET_I32__r1__r2__r5,
+(const void*)ih_CPTR_GET_I32__r1__r2__r6,
+(const void*)ih_CPTR_GET_I32__r1__r2__r7,
+(const void*)ih_CPTR_GET_I32__r1__r2__t0,
+(const void*)ih_CPTR_GET_I32__r1__r2__t1,
+(const void*)ih_CPTR_GET_I32__r1__r2__t2,
+(const void*)ih_CPTR_GET_I32__r1__r3__r0,
+(const void*)ih_CPTR_GET_I32__r1__r3__r1,
+(const void*)ih_CPTR_GET_I32__r1__r3__r2,
+(const void*)ih_CPTR_GET_I32__r1__r3__r3,
+(const void*)ih_CPTR_GET_I32__r1__r3__r4,
+(const void*)ih_CPTR_GET_I32__r1__r3__r5,
+(const void*)ih_CPTR_GET_I32__r1__r3__r6,
+(const void*)ih_CPTR_GET_I32__r1__r3__r7,
+(const void*)ih_CPTR_GET_I32__r1__r3__t0,
+(const void*)ih_CPTR_GET_I32__r1__r3__t1,
+(const void*)ih_CPTR_GET_I32__r1__r3__t2,
+(const void*)ih_CPTR_GET_I32__r1__r4__r0,
+(const void*)ih_CPTR_GET_I32__r1__r4__r1,
+(const void*)ih_CPTR_GET_I32__r1__r4__r2,
+(const void*)ih_CPTR_GET_I32__r1__r4__r3,
+(const void*)ih_CPTR_GET_I32__r1__r4__r4,
+(const void*)ih_CPTR_GET_I32__r1__r4__r5,
+(const void*)ih_CPTR_GET_I32__r1__r4__r6,
+(const void*)ih_CPTR_GET_I32__r1__r4__r7,
+(const void*)ih_CPTR_GET_I32__r1__r4__t0,
+(const void*)ih_CPTR_GET_I32__r1__r4__t1,
+(const void*)ih_CPTR_GET_I32__r1__r4__t2,
+(const void*)ih_CPTR_GET_I32__r1__r5__r0,
+(const void*)ih_CPTR_GET_I32__r1__r5__r1,
+(const void*)ih_CPTR_GET_I32__r1__r5__r2,
+(const void*)ih_CPTR_GET_I32__r1__r5__r3,
+(const void*)ih_CPTR_GET_I32__r1__r5__r4,
+(const void*)ih_CPTR_GET_I32__r1__r5__r5,
+(const void*)ih_CPTR_GET_I32__r1__r5__r6,
+(const void*)ih_CPTR_GET_I32__r1__r5__r7,
+(const void*)ih_CPTR_GET_I32__r1__r5__t0,
+(const void*)ih_CPTR_GET_I32__r1__r5__t1,
+(const void*)ih_CPTR_GET_I32__r1__r5__t2,
+(const void*)ih_CPTR_GET_I32__r1__r6__r0,
+(const void*)ih_CPTR_GET_I32__r1__r6__r1,
+(const void*)ih_CPTR_GET_I32__r1__r6__r2,
+(const void*)ih_CPTR_GET_I32__r1__r6__r3,
+(const void*)ih_CPTR_GET_I32__r1__r6__r4,
+(const void*)ih_CPTR_GET_I32__r1__r6__r5,
+(const void*)ih_CPTR_GET_I32__r1__r6__r6,
+(const void*)ih_CPTR_GET_I32__r1__r6__r7,
+(const void*)ih_CPTR_GET_I32__r1__r6__t0,
+(const void*)ih_CPTR_GET_I32__r1__r6__t1,
+(const void*)ih_CPTR_GET_I32__r1__r6__t2,
+(const void*)ih_CPTR_GET_I32__r1__r7__r0,
+(const void*)ih_CPTR_GET_I32__r1__r7__r1,
+(const void*)ih_CPTR_GET_I32__r1__r7__r2,
+(const void*)ih_CPTR_GET_I32__r1__r7__r3,
+(const void*)ih_CPTR_GET_I32__r1__r7__r4,
+(const void*)ih_CPTR_GET_I32__r1__r7__r5,
+(const void*)ih_CPTR_GET_I32__r1__r7__r6,
+(const void*)ih_CPTR_GET_I32__r1__r7__r7,
+(const void*)ih_CPTR_GET_I32__r1__r7__t0,
+(const void*)ih_CPTR_GET_I32__r1__r7__t1,
+(const void*)ih_CPTR_GET_I32__r1__r7__t2,
+(const void*)ih_CPTR_GET_I32__r1__t0__r0,
+(const void*)ih_CPTR_GET_I32__r1__t0__r1,
+(const void*)ih_CPTR_GET_I32__r1__t0__r2,
+(const void*)ih_CPTR_GET_I32__r1__t0__r3,
+(const void*)ih_CPTR_GET_I32__r1__t0__r4,
+(const void*)ih_CPTR_GET_I32__r1__t0__r5,
+(const void*)ih_CPTR_GET_I32__r1__t0__r6,
+(const void*)ih_CPTR_GET_I32__r1__t0__r7,
+(const void*)ih_CPTR_GET_I32__r1__t0__t0,
+(const void*)ih_CPTR_GET_I32__r1__t0__t1,
+(const void*)ih_CPTR_GET_I32__r1__t0__t2,
+(const void*)ih_CPTR_GET_I32__r1__t1__r0,
+(const void*)ih_CPTR_GET_I32__r1__t1__r1,
+(const void*)ih_CPTR_GET_I32__r1__t1__r2,
+(const void*)ih_CPTR_GET_I32__r1__t1__r3,
+(const void*)ih_CPTR_GET_I32__r1__t1__r4,
+(const void*)ih_CPTR_GET_I32__r1__t1__r5,
+(const void*)ih_CPTR_GET_I32__r1__t1__r6,
+(const void*)ih_CPTR_GET_I32__r1__t1__r7,
+(const void*)ih_CPTR_GET_I32__r1__t1__t0,
+(const void*)ih_CPTR_GET_I32__r1__t1__t1,
+(const void*)ih_CPTR_GET_I32__r1__t1__t2,
+(const void*)ih_CPTR_GET_I32__r1__t2__r0,
+(const void*)ih_CPTR_GET_I32__r1__t2__r1,
+(const void*)ih_CPTR_GET_I32__r1__t2__r2,
+(const void*)ih_CPTR_GET_I32__r1__t2__r3,
+(const void*)ih_CPTR_GET_I32__r1__t2__r4,
+(const void*)ih_CPTR_GET_I32__r1__t2__r5,
+(const void*)ih_CPTR_GET_I32__r1__t2__r6,
+(const void*)ih_CPTR_GET_I32__r1__t2__r7,
+(const void*)ih_CPTR_GET_I32__r1__t2__t0,
+(const void*)ih_CPTR_GET_I32__r1__t2__t1,
+(const void*)ih_CPTR_GET_I32__r1__t2__t2,
+(const void*)ih_CPTR_GET_I32__r2__r0__r0,
+(const void*)ih_CPTR_GET_I32__r2__r0__r1,
+(const void*)ih_CPTR_GET_I32__r2__r0__r2,
+(const void*)ih_CPTR_GET_I32__r2__r0__r3,
+(const void*)ih_CPTR_GET_I32__r2__r0__r4,
+(const void*)ih_CPTR_GET_I32__r2__r0__r5,
+(const void*)ih_CPTR_GET_I32__r2__r0__r6,
+(const void*)ih_CPTR_GET_I32__r2__r0__r7,
+(const void*)ih_CPTR_GET_I32__r2__r0__t0,
+(const void*)ih_CPTR_GET_I32__r2__r0__t1,
+(const void*)ih_CPTR_GET_I32__r2__r0__t2,
+(const void*)ih_CPTR_GET_I32__r2__r1__r0,
+(const void*)ih_CPTR_GET_I32__r2__r1__r1,
+(const void*)ih_CPTR_GET_I32__r2__r1__r2,
+(const void*)ih_CPTR_GET_I32__r2__r1__r3,
+(const void*)ih_CPTR_GET_I32__r2__r1__r4,
+(const void*)ih_CPTR_GET_I32__r2__r1__r5,
+(const void*)ih_CPTR_GET_I32__r2__r1__r6,
+(const void*)ih_CPTR_GET_I32__r2__r1__r7,
+(const void*)ih_CPTR_GET_I32__r2__r1__t0,
+(const void*)ih_CPTR_GET_I32__r2__r1__t1,
+(const void*)ih_CPTR_GET_I32__r2__r1__t2,
+(const void*)ih_CPTR_GET_I32__r2__r2__r0,
+(const void*)ih_CPTR_GET_I32__r2__r2__r1,
+(const void*)ih_CPTR_GET_I32__r2__r2__r2,
+(const void*)ih_CPTR_GET_I32__r2__r2__r3,
+(const void*)ih_CPTR_GET_I32__r2__r2__r4,
+(const void*)ih_CPTR_GET_I32__r2__r2__r5,
+(const void*)ih_CPTR_GET_I32__r2__r2__r6,
+(const void*)ih_CPTR_GET_I32__r2__r2__r7,
+(const void*)ih_CPTR_GET_I32__r2__r2__t0,
+(const void*)ih_CPTR_GET_I32__r2__r2__t1,
+(const void*)ih_CPTR_GET_I32__r2__r2__t2,
+(const void*)ih_CPTR_GET_I32__r2__r3__r0,
+(const void*)ih_CPTR_GET_I32__r2__r3__r1,
+(const void*)ih_CPTR_GET_I32__r2__r3__r2,
+(const void*)ih_CPTR_GET_I32__r2__r3__r3,
+(const void*)ih_CPTR_GET_I32__r2__r3__r4,
+(const void*)ih_CPTR_GET_I32__r2__r3__r5,
+(const void*)ih_CPTR_GET_I32__r2__r3__r6,
+(const void*)ih_CPTR_GET_I32__r2__r3__r7,
+(const void*)ih_CPTR_GET_I32__r2__r3__t0,
+(const void*)ih_CPTR_GET_I32__r2__r3__t1,
+(const void*)ih_CPTR_GET_I32__r2__r3__t2,
+(const void*)ih_CPTR_GET_I32__r2__r4__r0,
+(const void*)ih_CPTR_GET_I32__r2__r4__r1,
+(const void*)ih_CPTR_GET_I32__r2__r4__r2,
+(const void*)ih_CPTR_GET_I32__r2__r4__r3,
+(const void*)ih_CPTR_GET_I32__r2__r4__r4,
+(const void*)ih_CPTR_GET_I32__r2__r4__r5,
+(const void*)ih_CPTR_GET_I32__r2__r4__r6,
+(const void*)ih_CPTR_GET_I32__r2__r4__r7,
+(const void*)ih_CPTR_GET_I32__r2__r4__t0,
+(const void*)ih_CPTR_GET_I32__r2__r4__t1,
+(const void*)ih_CPTR_GET_I32__r2__r4__t2,
+(const void*)ih_CPTR_GET_I32__r2__r5__r0,
+(const void*)ih_CPTR_GET_I32__r2__r5__r1,
+(const void*)ih_CPTR_GET_I32__r2__r5__r2,
+(const void*)ih_CPTR_GET_I32__r2__r5__r3,
+(const void*)ih_CPTR_GET_I32__r2__r5__r4,
+(const void*)ih_CPTR_GET_I32__r2__r5__r5,
+(const void*)ih_CPTR_GET_I32__r2__r5__r6,
+(const void*)ih_CPTR_GET_I32__r2__r5__r7,
+(const void*)ih_CPTR_GET_I32__r2__r5__t0,
+(const void*)ih_CPTR_GET_I32__r2__r5__t1,
+(const void*)ih_CPTR_GET_I32__r2__r5__t2,
+(const void*)ih_CPTR_GET_I32__r2__r6__r0,
+(const void*)ih_CPTR_GET_I32__r2__r6__r1,
+(const void*)ih_CPTR_GET_I32__r2__r6__r2,
+(const void*)ih_CPTR_GET_I32__r2__r6__r3,
+(const void*)ih_CPTR_GET_I32__r2__r6__r4,
+(const void*)ih_CPTR_GET_I32__r2__r6__r5,
+(const void*)ih_CPTR_GET_I32__r2__r6__r6,
+(const void*)ih_CPTR_GET_I32__r2__r6__r7,
+(const void*)ih_CPTR_GET_I32__r2__r6__t0,
+(const void*)ih_CPTR_GET_I32__r2__r6__t1,
+(const void*)ih_CPTR_GET_I32__r2__r6__t2,
+(const void*)ih_CPTR_GET_I32__r2__r7__r0,
+(const void*)ih_CPTR_GET_I32__r2__r7__r1,
+(const void*)ih_CPTR_GET_I32__r2__r7__r2,
+(const void*)ih_CPTR_GET_I32__r2__r7__r3,
+(const void*)ih_CPTR_GET_I32__r2__r7__r4,
+(const void*)ih_CPTR_GET_I32__r2__r7__r5,
+(const void*)ih_CPTR_GET_I32__r2__r7__r6,
+(const void*)ih_CPTR_GET_I32__r2__r7__r7,
+(const void*)ih_CPTR_GET_I32__r2__r7__t0,
+(const void*)ih_CPTR_GET_I32__r2__r7__t1,
+(const void*)ih_CPTR_GET_I32__r2__r7__t2,
+(const void*)ih_CPTR_GET_I32__r2__t0__r0,
+(const void*)ih_CPTR_GET_I32__r2__t0__r1,
+(const void*)ih_CPTR_GET_I32__r2__t0__r2,
+(const void*)ih_CPTR_GET_I32__r2__t0__r3,
+(const void*)ih_CPTR_GET_I32__r2__t0__r4,
+(const void*)ih_CPTR_GET_I32__r2__t0__r5,
+(const void*)ih_CPTR_GET_I32__r2__t0__r6,
+(const void*)ih_CPTR_GET_I32__r2__t0__r7,
+(const void*)ih_CPTR_GET_I32__r2__t0__t0,
+(const void*)ih_CPTR_GET_I32__r2__t0__t1,
+(const void*)ih_CPTR_GET_I32__r2__t0__t2,
+(const void*)ih_CPTR_GET_I32__r2__t1__r0,
+(const void*)ih_CPTR_GET_I32__r2__t1__r1,
+(const void*)ih_CPTR_GET_I32__r2__t1__r2,
+(const void*)ih_CPTR_GET_I32__r2__t1__r3,
+(const void*)ih_CPTR_GET_I32__r2__t1__r4,
+(const void*)ih_CPTR_GET_I32__r2__t1__r5,
+(const void*)ih_CPTR_GET_I32__r2__t1__r6,
+(const void*)ih_CPTR_GET_I32__r2__t1__r7,
+(const void*)ih_CPTR_GET_I32__r2__t1__t0,
+(const void*)ih_CPTR_GET_I32__r2__t1__t1,
+(const void*)ih_CPTR_GET_I32__r2__t1__t2,
+(const void*)ih_CPTR_GET_I32__r2__t2__r0,
+(const void*)ih_CPTR_GET_I32__r2__t2__r1,
+(const void*)ih_CPTR_GET_I32__r2__t2__r2,
+(const void*)ih_CPTR_GET_I32__r2__t2__r3,
+(const void*)ih_CPTR_GET_I32__r2__t2__r4,
+(const void*)ih_CPTR_GET_I32__r2__t2__r5,
+(const void*)ih_CPTR_GET_I32__r2__t2__r6,
+(const void*)ih_CPTR_GET_I32__r2__t2__r7,
+(const void*)ih_CPTR_GET_I32__r2__t2__t0,
+(const void*)ih_CPTR_GET_I32__r2__t2__t1,
+(const void*)ih_CPTR_GET_I32__r2__t2__t2,
+(const void*)ih_CPTR_GET_I32__r3__r0__r0,
+(const void*)ih_CPTR_GET_I32__r3__r0__r1,
+(const void*)ih_CPTR_GET_I32__r3__r0__r2,
+(const void*)ih_CPTR_GET_I32__r3__r0__r3,
+(const void*)ih_CPTR_GET_I32__r3__r0__r4,
+(const void*)ih_CPTR_GET_I32__r3__r0__r5,
+(const void*)ih_CPTR_GET_I32__r3__r0__r6,
+(const void*)ih_CPTR_GET_I32__r3__r0__r7,
+(const void*)ih_CPTR_GET_I32__r3__r0__t0,
+(const void*)ih_CPTR_GET_I32__r3__r0__t1,
+(const void*)ih_CPTR_GET_I32__r3__r0__t2,
+(const void*)ih_CPTR_GET_I32__r3__r1__r0,
+(const void*)ih_CPTR_GET_I32__r3__r1__r1,
+(const void*)ih_CPTR_GET_I32__r3__r1__r2,
+(const void*)ih_CPTR_GET_I32__r3__r1__r3,
+(const void*)ih_CPTR_GET_I32__r3__r1__r4,
+(const void*)ih_CPTR_GET_I32__r3__r1__r5,
+(const void*)ih_CPTR_GET_I32__r3__r1__r6,
+(const void*)ih_CPTR_GET_I32__r3__r1__r7,
+(const void*)ih_CPTR_GET_I32__r3__r1__t0,
+(const void*)ih_CPTR_GET_I32__r3__r1__t1,
+(const void*)ih_CPTR_GET_I32__r3__r1__t2,
+(const void*)ih_CPTR_GET_I32__r3__r2__r0,
+(const void*)ih_CPTR_GET_I32__r3__r2__r1,
+(const void*)ih_CPTR_GET_I32__r3__r2__r2,
+(const void*)ih_CPTR_GET_I32__r3__r2__r3,
+(const void*)ih_CPTR_GET_I32__r3__r2__r4,
+(const void*)ih_CPTR_GET_I32__r3__r2__r5,
+(const void*)ih_CPTR_GET_I32__r3__r2__r6,
+(const void*)ih_CPTR_GET_I32__r3__r2__r7,
+(const void*)ih_CPTR_GET_I32__r3__r2__t0,
+(const void*)ih_CPTR_GET_I32__r3__r2__t1,
+(const void*)ih_CPTR_GET_I32__r3__r2__t2,
+(const void*)ih_CPTR_GET_I32__r3__r3__r0,
+(const void*)ih_CPTR_GET_I32__r3__r3__r1,
+(const void*)ih_CPTR_GET_I32__r3__r3__r2,
+(const void*)ih_CPTR_GET_I32__r3__r3__r3,
+(const void*)ih_CPTR_GET_I32__r3__r3__r4,
+(const void*)ih_CPTR_GET_I32__r3__r3__r5,
+(const void*)ih_CPTR_GET_I32__r3__r3__r6,
+(const void*)ih_CPTR_GET_I32__r3__r3__r7,
+(const void*)ih_CPTR_GET_I32__r3__r3__t0,
+(const void*)ih_CPTR_GET_I32__r3__r3__t1,
+(const void*)ih_CPTR_GET_I32__r3__r3__t2,
+(const void*)ih_CPTR_GET_I32__r3__r4__r0,
+(const void*)ih_CPTR_GET_I32__r3__r4__r1,
+(const void*)ih_CPTR_GET_I32__r3__r4__r2,
+(const void*)ih_CPTR_GET_I32__r3__r4__r3,
+(const void*)ih_CPTR_GET_I32__r3__r4__r4,
+(const void*)ih_CPTR_GET_I32__r3__r4__r5,
+(const void*)ih_CPTR_GET_I32__r3__r4__r6,
+(const void*)ih_CPTR_GET_I32__r3__r4__r7,
+(const void*)ih_CPTR_GET_I32__r3__r4__t0,
+(const void*)ih_CPTR_GET_I32__r3__r4__t1,
+(const void*)ih_CPTR_GET_I32__r3__r4__t2,
+(const void*)ih_CPTR_GET_I32__r3__r5__r0,
+(const void*)ih_CPTR_GET_I32__r3__r5__r1,
+(const void*)ih_CPTR_GET_I32__r3__r5__r2,
+(const void*)ih_CPTR_GET_I32__r3__r5__r3,
+(const void*)ih_CPTR_GET_I32__r3__r5__r4,
+(const void*)ih_CPTR_GET_I32__r3__r5__r5,
+(const void*)ih_CPTR_GET_I32__r3__r5__r6,
+(const void*)ih_CPTR_GET_I32__r3__r5__r7,
+(const void*)ih_CPTR_GET_I32__r3__r5__t0,
+(const void*)ih_CPTR_GET_I32__r3__r5__t1,
+(const void*)ih_CPTR_GET_I32__r3__r5__t2,
+(const void*)ih_CPTR_GET_I32__r3__r6__r0,
+(const void*)ih_CPTR_GET_I32__r3__r6__r1,
+(const void*)ih_CPTR_GET_I32__r3__r6__r2,
+(const void*)ih_CPTR_GET_I32__r3__r6__r3,
+(const void*)ih_CPTR_GET_I32__r3__r6__r4,
+(const void*)ih_CPTR_GET_I32__r3__r6__r5,
+(const void*)ih_CPTR_GET_I32__r3__r6__r6,
+(const void*)ih_CPTR_GET_I32__r3__r6__r7,
+(const void*)ih_CPTR_GET_I32__r3__r6__t0,
+(const void*)ih_CPTR_GET_I32__r3__r6__t1,
+(const void*)ih_CPTR_GET_I32__r3__r6__t2,
+(const void*)ih_CPTR_GET_I32__r3__r7__r0,
+(const void*)ih_CPTR_GET_I32__r3__r7__r1,
+(const void*)ih_CPTR_GET_I32__r3__r7__r2,
+(const void*)ih_CPTR_GET_I32__r3__r7__r3,
+(const void*)ih_CPTR_GET_I32__r3__r7__r4,
+(const void*)ih_CPTR_GET_I32__r3__r7__r5,
+(const void*)ih_CPTR_GET_I32__r3__r7__r6,
+(const void*)ih_CPTR_GET_I32__r3__r7__r7,
+(const void*)ih_CPTR_GET_I32__r3__r7__t0,
+(const void*)ih_CPTR_GET_I32__r3__r7__t1,
+(const void*)ih_CPTR_GET_I32__r3__r7__t2,
+(const void*)ih_CPTR_GET_I32__r3__t0__r0,
+(const void*)ih_CPTR_GET_I32__r3__t0__r1,
+(const void*)ih_CPTR_GET_I32__r3__t0__r2,
+(const void*)ih_CPTR_GET_I32__r3__t0__r3,
+(const void*)ih_CPTR_GET_I32__r3__t0__r4,
+(const void*)ih_CPTR_GET_I32__r3__t0__r5,
+(const void*)ih_CPTR_GET_I32__r3__t0__r6,
+(const void*)ih_CPTR_GET_I32__r3__t0__r7,
+(const void*)ih_CPTR_GET_I32__r3__t0__t0,
+(const void*)ih_CPTR_GET_I32__r3__t0__t1,
+(const void*)ih_CPTR_GET_I32__r3__t0__t2,
+(const void*)ih_CPTR_GET_I32__r3__t1__r0,
+(const void*)ih_CPTR_GET_I32__r3__t1__r1,
+(const void*)ih_CPTR_GET_I32__r3__t1__r2,
+(const void*)ih_CPTR_GET_I32__r3__t1__r3,
+(const void*)ih_CPTR_GET_I32__r3__t1__r4,
+(const void*)ih_CPTR_GET_I32__r3__t1__r5,
+(const void*)ih_CPTR_GET_I32__r3__t1__r6,
+(const void*)ih_CPTR_GET_I32__r3__t1__r7,
+(const void*)ih_CPTR_GET_I32__r3__t1__t0,
+(const void*)ih_CPTR_GET_I32__r3__t1__t1,
+(const void*)ih_CPTR_GET_I32__r3__t1__t2,
+(const void*)ih_CPTR_GET_I32__r3__t2__r0,
+(const void*)ih_CPTR_GET_I32__r3__t2__r1,
+(const void*)ih_CPTR_GET_I32__r3__t2__r2,
+(const void*)ih_CPTR_GET_I32__r3__t2__r3,
+(const void*)ih_CPTR_GET_I32__r3__t2__r4,
+(const void*)ih_CPTR_GET_I32__r3__t2__r5,
+(const void*)ih_CPTR_GET_I32__r3__t2__r6,
+(const void*)ih_CPTR_GET_I32__r3__t2__r7,
+(const void*)ih_CPTR_GET_I32__r3__t2__t0,
+(const void*)ih_CPTR_GET_I32__r3__t2__t1,
+(const void*)ih_CPTR_GET_I32__r3__t2__t2,
+(const void*)ih_CPTR_GET_I32__r4__r0__r0,
+(const void*)ih_CPTR_GET_I32__r4__r0__r1,
+(const void*)ih_CPTR_GET_I32__r4__r0__r2,
+(const void*)ih_CPTR_GET_I32__r4__r0__r3,
+(const void*)ih_CPTR_GET_I32__r4__r0__r4,
+(const void*)ih_CPTR_GET_I32__r4__r0__r5,
+(const void*)ih_CPTR_GET_I32__r4__r0__r6,
+(const void*)ih_CPTR_GET_I32__r4__r0__r7,
+(const void*)ih_CPTR_GET_I32__r4__r0__t0,
+(const void*)ih_CPTR_GET_I32__r4__r0__t1,
+(const void*)ih_CPTR_GET_I32__r4__r0__t2,
+(const void*)ih_CPTR_GET_I32__r4__r1__r0,
+(const void*)ih_CPTR_GET_I32__r4__r1__r1,
+(const void*)ih_CPTR_GET_I32__r4__r1__r2,
+(const void*)ih_CPTR_GET_I32__r4__r1__r3,
+(const void*)ih_CPTR_GET_I32__r4__r1__r4,
+(const void*)ih_CPTR_GET_I32__r4__r1__r5,
+(const void*)ih_CPTR_GET_I32__r4__r1__r6,
+(const void*)ih_CPTR_GET_I32__r4__r1__r7,
+(const void*)ih_CPTR_GET_I32__r4__r1__t0,
+(const void*)ih_CPTR_GET_I32__r4__r1__t1,
+(const void*)ih_CPTR_GET_I32__r4__r1__t2,
+(const void*)ih_CPTR_GET_I32__r4__r2__r0,
+(const void*)ih_CPTR_GET_I32__r4__r2__r1,
+(const void*)ih_CPTR_GET_I32__r4__r2__r2,
+(const void*)ih_CPTR_GET_I32__r4__r2__r3,
+(const void*)ih_CPTR_GET_I32__r4__r2__r4,
+(const void*)ih_CPTR_GET_I32__r4__r2__r5,
+(const void*)ih_CPTR_GET_I32__r4__r2__r6,
+(const void*)ih_CPTR_GET_I32__r4__r2__r7,
+(const void*)ih_CPTR_GET_I32__r4__r2__t0,
+(const void*)ih_CPTR_GET_I32__r4__r2__t1,
+(const void*)ih_CPTR_GET_I32__r4__r2__t2,
+(const void*)ih_CPTR_GET_I32__r4__r3__r0,
+(const void*)ih_CPTR_GET_I32__r4__r3__r1,
+(const void*)ih_CPTR_GET_I32__r4__r3__r2,
+(const void*)ih_CPTR_GET_I32__r4__r3__r3,
+(const void*)ih_CPTR_GET_I32__r4__r3__r4,
+(const void*)ih_CPTR_GET_I32__r4__r3__r5,
+(const void*)ih_CPTR_GET_I32__r4__r3__r6,
+(const void*)ih_CPTR_GET_I32__r4__r3__r7,
+(const void*)ih_CPTR_GET_I32__r4__r3__t0,
+(const void*)ih_CPTR_GET_I32__r4__r3__t1,
+(const void*)ih_CPTR_GET_I32__r4__r3__t2,
+(const void*)ih_CPTR_GET_I32__r4__r4__r0,
+(const void*)ih_CPTR_GET_I32__r4__r4__r1,
+(const void*)ih_CPTR_GET_I32__r4__r4__r2,
+(const void*)ih_CPTR_GET_I32__r4__r4__r3,
+(const void*)ih_CPTR_GET_I32__r4__r4__r4,
+(const void*)ih_CPTR_GET_I32__r4__r4__r5,
+(const void*)ih_CPTR_GET_I32__r4__r4__r6,
+(const void*)ih_CPTR_GET_I32__r4__r4__r7,
+(const void*)ih_CPTR_GET_I32__r4__r4__t0,
+(const void*)ih_CPTR_GET_I32__r4__r4__t1,
+(const void*)ih_CPTR_GET_I32__r4__r4__t2,
+(const void*)ih_CPTR_GET_I32__r4__r5__r0,
+(const void*)ih_CPTR_GET_I32__r4__r5__r1,
+(const void*)ih_CPTR_GET_I32__r4__r5__r2,
+(const void*)ih_CPTR_GET_I32__r4__r5__r3,
+(const void*)ih_CPTR_GET_I32__r4__r5__r4,
+(const void*)ih_CPTR_GET_I32__r4__r5__r5,
+(const void*)ih_CPTR_GET_I32__r4__r5__r6,
+(const void*)ih_CPTR_GET_I32__r4__r5__r7,
+(const void*)ih_CPTR_GET_I32__r4__r5__t0,
+(const void*)ih_CPTR_GET_I32__r4__r5__t1,
+(const void*)ih_CPTR_GET_I32__r4__r5__t2,
+(const void*)ih_CPTR_GET_I32__r4__r6__r0,
+(const void*)ih_CPTR_GET_I32__r4__r6__r1,
+(const void*)ih_CPTR_GET_I32__r4__r6__r2,
+(const void*)ih_CPTR_GET_I32__r4__r6__r3,
+(const void*)ih_CPTR_GET_I32__r4__r6__r4,
+(const void*)ih_CPTR_GET_I32__r4__r6__r5,
+(const void*)ih_CPTR_GET_I32__r4__r6__r6,
+(const void*)ih_CPTR_GET_I32__r4__r6__r7,
+(const void*)ih_CPTR_GET_I32__r4__r6__t0,
+(const void*)ih_CPTR_GET_I32__r4__r6__t1,
+(const void*)ih_CPTR_GET_I32__r4__r6__t2,
+(const void*)ih_CPTR_GET_I32__r4__r7__r0,
+(const void*)ih_CPTR_GET_I32__r4__r7__r1,
+(const void*)ih_CPTR_GET_I32__r4__r7__r2,
+(const void*)ih_CPTR_GET_I32__r4__r7__r3,
+(const void*)ih_CPTR_GET_I32__r4__r7__r4,
+(const void*)ih_CPTR_GET_I32__r4__r7__r5,
+(const void*)ih_CPTR_GET_I32__r4__r7__r6,
+(const void*)ih_CPTR_GET_I32__r4__r7__r7,
+(const void*)ih_CPTR_GET_I32__r4__r7__t0,
+(const void*)ih_CPTR_GET_I32__r4__r7__t1,
+(const void*)ih_CPTR_GET_I32__r4__r7__t2,
+(const void*)ih_CPTR_GET_I32__r4__t0__r0,
+(const void*)ih_CPTR_GET_I32__r4__t0__r1,
+(const void*)ih_CPTR_GET_I32__r4__t0__r2,
+(const void*)ih_CPTR_GET_I32__r4__t0__r3,
+(const void*)ih_CPTR_GET_I32__r4__t0__r4,
+(const void*)ih_CPTR_GET_I32__r4__t0__r5,
+(const void*)ih_CPTR_GET_I32__r4__t0__r6,
+(const void*)ih_CPTR_GET_I32__r4__t0__r7,
+(const void*)ih_CPTR_GET_I32__r4__t0__t0,
+(const void*)ih_CPTR_GET_I32__r4__t0__t1,
+(const void*)ih_CPTR_GET_I32__r4__t0__t2,
+(const void*)ih_CPTR_GET_I32__r4__t1__r0,
+(const void*)ih_CPTR_GET_I32__r4__t1__r1,
+(const void*)ih_CPTR_GET_I32__r4__t1__r2,
+(const void*)ih_CPTR_GET_I32__r4__t1__r3,
+(const void*)ih_CPTR_GET_I32__r4__t1__r4,
+(const void*)ih_CPTR_GET_I32__r4__t1__r5,
+(const void*)ih_CPTR_GET_I32__r4__t1__r6,
+(const void*)ih_CPTR_GET_I32__r4__t1__r7,
+(const void*)ih_CPTR_GET_I32__r4__t1__t0,
+(const void*)ih_CPTR_GET_I32__r4__t1__t1,
+(const void*)ih_CPTR_GET_I32__r4__t1__t2,
+(const void*)ih_CPTR_GET_I32__r4__t2__r0,
+(const void*)ih_CPTR_GET_I32__r4__t2__r1,
+(const void*)ih_CPTR_GET_I32__r4__t2__r2,
+(const void*)ih_CPTR_GET_I32__r4__t2__r3,
+(const void*)ih_CPTR_GET_I32__r4__t2__r4,
+(const void*)ih_CPTR_GET_I32__r4__t2__r5,
+(const void*)ih_CPTR_GET_I32__r4__t2__r6,
+(const void*)ih_CPTR_GET_I32__r4__t2__r7,
+(const void*)ih_CPTR_GET_I32__r4__t2__t0,
+(const void*)ih_CPTR_GET_I32__r4__t2__t1,
+(const void*)ih_CPTR_GET_I32__r4__t2__t2,
+(const void*)ih_CPTR_GET_I32__r5__r0__r0,
+(const void*)ih_CPTR_GET_I32__r5__r0__r1,
+(const void*)ih_CPTR_GET_I32__r5__r0__r2,
+(const void*)ih_CPTR_GET_I32__r5__r0__r3,
+(const void*)ih_CPTR_GET_I32__r5__r0__r4,
+(const void*)ih_CPTR_GET_I32__r5__r0__r5,
+(const void*)ih_CPTR_GET_I32__r5__r0__r6,
+(const void*)ih_CPTR_GET_I32__r5__r0__r7,
+(const void*)ih_CPTR_GET_I32__r5__r0__t0,
+(const void*)ih_CPTR_GET_I32__r5__r0__t1,
+(const void*)ih_CPTR_GET_I32__r5__r0__t2,
+(const void*)ih_CPTR_GET_I32__r5__r1__r0,
+(const void*)ih_CPTR_GET_I32__r5__r1__r1,
+(const void*)ih_CPTR_GET_I32__r5__r1__r2,
+(const void*)ih_CPTR_GET_I32__r5__r1__r3,
+(const void*)ih_CPTR_GET_I32__r5__r1__r4,
+(const void*)ih_CPTR_GET_I32__r5__r1__r5,
+(const void*)ih_CPTR_GET_I32__r5__r1__r6,
+(const void*)ih_CPTR_GET_I32__r5__r1__r7,
+(const void*)ih_CPTR_GET_I32__r5__r1__t0,
+(const void*)ih_CPTR_GET_I32__r5__r1__t1,
+(const void*)ih_CPTR_GET_I32__r5__r1__t2,
+(const void*)ih_CPTR_GET_I32__r5__r2__r0,
+(const void*)ih_CPTR_GET_I32__r5__r2__r1,
+(const void*)ih_CPTR_GET_I32__r5__r2__r2,
+(const void*)ih_CPTR_GET_I32__r5__r2__r3,
+(const void*)ih_CPTR_GET_I32__r5__r2__r4,
+(const void*)ih_CPTR_GET_I32__r5__r2__r5,
+(const void*)ih_CPTR_GET_I32__r5__r2__r6,
+(const void*)ih_CPTR_GET_I32__r5__r2__r7,
+(const void*)ih_CPTR_GET_I32__r5__r2__t0,
+(const void*)ih_CPTR_GET_I32__r5__r2__t1,
+(const void*)ih_CPTR_GET_I32__r5__r2__t2,
+(const void*)ih_CPTR_GET_I32__r5__r3__r0,
+(const void*)ih_CPTR_GET_I32__r5__r3__r1,
+(const void*)ih_CPTR_GET_I32__r5__r3__r2,
+(const void*)ih_CPTR_GET_I32__r5__r3__r3,
+(const void*)ih_CPTR_GET_I32__r5__r3__r4,
+(const void*)ih_CPTR_GET_I32__r5__r3__r5,
+(const void*)ih_CPTR_GET_I32__r5__r3__r6,
+(const void*)ih_CPTR_GET_I32__r5__r3__r7,
+(const void*)ih_CPTR_GET_I32__r5__r3__t0,
+(const void*)ih_CPTR_GET_I32__r5__r3__t1,
+(const void*)ih_CPTR_GET_I32__r5__r3__t2,
+(const void*)ih_CPTR_GET_I32__r5__r4__r0,
+(const void*)ih_CPTR_GET_I32__r5__r4__r1,
+(const void*)ih_CPTR_GET_I32__r5__r4__r2,
+(const void*)ih_CPTR_GET_I32__r5__r4__r3,
+(const void*)ih_CPTR_GET_I32__r5__r4__r4,
+(const void*)ih_CPTR_GET_I32__r5__r4__r5,
+(const void*)ih_CPTR_GET_I32__r5__r4__r6,
+(const void*)ih_CPTR_GET_I32__r5__r4__r7,
+(const void*)ih_CPTR_GET_I32__r5__r4__t0,
+(const void*)ih_CPTR_GET_I32__r5__r4__t1,
+(const void*)ih_CPTR_GET_I32__r5__r4__t2,
+(const void*)ih_CPTR_GET_I32__r5__r5__r0,
+(const void*)ih_CPTR_GET_I32__r5__r5__r1,
+(const void*)ih_CPTR_GET_I32__r5__r5__r2,
+(const void*)ih_CPTR_GET_I32__r5__r5__r3,
+(const void*)ih_CPTR_GET_I32__r5__r5__r4,
+(const void*)ih_CPTR_GET_I32__r5__r5__r5,
+(const void*)ih_CPTR_GET_I32__r5__r5__r6,
+(const void*)ih_CPTR_GET_I32__r5__r5__r7,
+(const void*)ih_CPTR_GET_I32__r5__r5__t0,
+(const void*)ih_CPTR_GET_I32__r5__r5__t1,
+(const void*)ih_CPTR_GET_I32__r5__r5__t2,
+(const void*)ih_CPTR_GET_I32__r5__r6__r0,
+(const void*)ih_CPTR_GET_I32__r5__r6__r1,
+(const void*)ih_CPTR_GET_I32__r5__r6__r2,
+(const void*)ih_CPTR_GET_I32__r5__r6__r3,
+(const void*)ih_CPTR_GET_I32__r5__r6__r4,
+(const void*)ih_CPTR_GET_I32__r5__r6__r5,
+(const void*)ih_CPTR_GET_I32__r5__r6__r6,
+(const void*)ih_CPTR_GET_I32__r5__r6__r7,
+(const void*)ih_CPTR_GET_I32__r5__r6__t0,
+(const void*)ih_CPTR_GET_I32__r5__r6__t1,
+(const void*)ih_CPTR_GET_I32__r5__r6__t2,
+(const void*)ih_CPTR_GET_I32__r5__r7__r0,
+(const void*)ih_CPTR_GET_I32__r5__r7__r1,
+(const void*)ih_CPTR_GET_I32__r5__r7__r2,
+(const void*)ih_CPTR_GET_I32__r5__r7__r3,
+(const void*)ih_CPTR_GET_I32__r5__r7__r4,
+(const void*)ih_CPTR_GET_I32__r5__r7__r5,
+(const void*)ih_CPTR_GET_I32__r5__r7__r6,
+(const void*)ih_CPTR_GET_I32__r5__r7__r7,
+(const void*)ih_CPTR_GET_I32__r5__r7__t0,
+(const void*)ih_CPTR_GET_I32__r5__r7__t1,
+(const void*)ih_CPTR_GET_I32__r5__r7__t2,
+(const void*)ih_CPTR_GET_I32__r5__t0__r0,
+(const void*)ih_CPTR_GET_I32__r5__t0__r1,
+(const void*)ih_CPTR_GET_I32__r5__t0__r2,
+(const void*)ih_CPTR_GET_I32__r5__t0__r3,
+(const void*)ih_CPTR_GET_I32__r5__t0__r4,
+(const void*)ih_CPTR_GET_I32__r5__t0__r5,
+(const void*)ih_CPTR_GET_I32__r5__t0__r6,
+(const void*)ih_CPTR_GET_I32__r5__t0__r7,
+(const void*)ih_CPTR_GET_I32__r5__t0__t0,
+(const void*)ih_CPTR_GET_I32__r5__t0__t1,
+(const void*)ih_CPTR_GET_I32__r5__t0__t2,
+(const void*)ih_CPTR_GET_I32__r5__t1__r0,
+(const void*)ih_CPTR_GET_I32__r5__t1__r1,
+(const void*)ih_CPTR_GET_I32__r5__t1__r2,
+(const void*)ih_CPTR_GET_I32__r5__t1__r3,
+(const void*)ih_CPTR_GET_I32__r5__t1__r4,
+(const void*)ih_CPTR_GET_I32__r5__t1__r5,
+(const void*)ih_CPTR_GET_I32__r5__t1__r6,
+(const void*)ih_CPTR_GET_I32__r5__t1__r7,
+(const void*)ih_CPTR_GET_I32__r5__t1__t0,
+(const void*)ih_CPTR_GET_I32__r5__t1__t1,
+(const void*)ih_CPTR_GET_I32__r5__t1__t2,
+(const void*)ih_CPTR_GET_I32__r5__t2__r0,
+(const void*)ih_CPTR_GET_I32__r5__t2__r1,
+(const void*)ih_CPTR_GET_I32__r5__t2__r2,
+(const void*)ih_CPTR_GET_I32__r5__t2__r3,
+(const void*)ih_CPTR_GET_I32__r5__t2__r4,
+(const void*)ih_CPTR_GET_I32__r5__t2__r5,
+(const void*)ih_CPTR_GET_I32__r5__t2__r6,
+(const void*)ih_CPTR_GET_I32__r5__t2__r7,
+(const void*)ih_CPTR_GET_I32__r5__t2__t0,
+(const void*)ih_CPTR_GET_I32__r5__t2__t1,
+(const void*)ih_CPTR_GET_I32__r5__t2__t2,
+(const void*)ih_CPTR_GET_I32__r6__r0__r0,
+(const void*)ih_CPTR_GET_I32__r6__r0__r1,
+(const void*)ih_CPTR_GET_I32__r6__r0__r2,
+(const void*)ih_CPTR_GET_I32__r6__r0__r3,
+(const void*)ih_CPTR_GET_I32__r6__r0__r4,
+(const void*)ih_CPTR_GET_I32__r6__r0__r5,
+(const void*)ih_CPTR_GET_I32__r6__r0__r6,
+(const void*)ih_CPTR_GET_I32__r6__r0__r7,
+(const void*)ih_CPTR_GET_I32__r6__r0__t0,
+(const void*)ih_CPTR_GET_I32__r6__r0__t1,
+(const void*)ih_CPTR_GET_I32__r6__r0__t2,
+(const void*)ih_CPTR_GET_I32__r6__r1__r0,
+(const void*)ih_CPTR_GET_I32__r6__r1__r1,
+(const void*)ih_CPTR_GET_I32__r6__r1__r2,
+(const void*)ih_CPTR_GET_I32__r6__r1__r3,
+(const void*)ih_CPTR_GET_I32__r6__r1__r4,
+(const void*)ih_CPTR_GET_I32__r6__r1__r5,
+(const void*)ih_CPTR_GET_I32__r6__r1__r6,
+(const void*)ih_CPTR_GET_I32__r6__r1__r7,
+(const void*)ih_CPTR_GET_I32__r6__r1__t0,
+(const void*)ih_CPTR_GET_I32__r6__r1__t1,
+(const void*)ih_CPTR_GET_I32__r6__r1__t2,
+(const void*)ih_CPTR_GET_I32__r6__r2__r0,
+(const void*)ih_CPTR_GET_I32__r6__r2__r1,
+(const void*)ih_CPTR_GET_I32__r6__r2__r2,
+(const void*)ih_CPTR_GET_I32__r6__r2__r3,
+(const void*)ih_CPTR_GET_I32__r6__r2__r4,
+(const void*)ih_CPTR_GET_I32__r6__r2__r5,
+(const void*)ih_CPTR_GET_I32__r6__r2__r6,
+(const void*)ih_CPTR_GET_I32__r6__r2__r7,
+(const void*)ih_CPTR_GET_I32__r6__r2__t0,
+(const void*)ih_CPTR_GET_I32__r6__r2__t1,
+(const void*)ih_CPTR_GET_I32__r6__r2__t2,
+(const void*)ih_CPTR_GET_I32__r6__r3__r0,
+(const void*)ih_CPTR_GET_I32__r6__r3__r1,
+(const void*)ih_CPTR_GET_I32__r6__r3__r2,
+(const void*)ih_CPTR_GET_I32__r6__r3__r3,
+(const void*)ih_CPTR_GET_I32__r6__r3__r4,
+(const void*)ih_CPTR_GET_I32__r6__r3__r5,
+(const void*)ih_CPTR_GET_I32__r6__r3__r6,
+(const void*)ih_CPTR_GET_I32__r6__r3__r7,
+(const void*)ih_CPTR_GET_I32__r6__r3__t0,
+(const void*)ih_CPTR_GET_I32__r6__r3__t1,
+(const void*)ih_CPTR_GET_I32__r6__r3__t2,
+(const void*)ih_CPTR_GET_I32__r6__r4__r0,
+(const void*)ih_CPTR_GET_I32__r6__r4__r1,
+(const void*)ih_CPTR_GET_I32__r6__r4__r2,
+(const void*)ih_CPTR_GET_I32__r6__r4__r3,
+(const void*)ih_CPTR_GET_I32__r6__r4__r4,
+(const void*)ih_CPTR_GET_I32__r6__r4__r5,
+(const void*)ih_CPTR_GET_I32__r6__r4__r6,
+(const void*)ih_CPTR_GET_I32__r6__r4__r7,
+(const void*)ih_CPTR_GET_I32__r6__r4__t0,
+(const void*)ih_CPTR_GET_I32__r6__r4__t1,
+(const void*)ih_CPTR_GET_I32__r6__r4__t2,
+(const void*)ih_CPTR_GET_I32__r6__r5__r0,
+(const void*)ih_CPTR_GET_I32__r6__r5__r1,
+(const void*)ih_CPTR_GET_I32__r6__r5__r2,
+(const void*)ih_CPTR_GET_I32__r6__r5__r3,
+(const void*)ih_CPTR_GET_I32__r6__r5__r4,
+(const void*)ih_CPTR_GET_I32__r6__r5__r5,
+(const void*)ih_CPTR_GET_I32__r6__r5__r6,
+(const void*)ih_CPTR_GET_I32__r6__r5__r7,
+(const void*)ih_CPTR_GET_I32__r6__r5__t0,
+(const void*)ih_CPTR_GET_I32__r6__r5__t1,
+(const void*)ih_CPTR_GET_I32__r6__r5__t2,
+(const void*)ih_CPTR_GET_I32__r6__r6__r0,
+(const void*)ih_CPTR_GET_I32__r6__r6__r1,
+(const void*)ih_CPTR_GET_I32__r6__r6__r2,
+(const void*)ih_CPTR_GET_I32__r6__r6__r3,
+(const void*)ih_CPTR_GET_I32__r6__r6__r4,
+(const void*)ih_CPTR_GET_I32__r6__r6__r5,
+(const void*)ih_CPTR_GET_I32__r6__r6__r6,
+(const void*)ih_CPTR_GET_I32__r6__r6__r7,
+(const void*)ih_CPTR_GET_I32__r6__r6__t0,
+(const void*)ih_CPTR_GET_I32__r6__r6__t1,
+(const void*)ih_CPTR_GET_I32__r6__r6__t2,
+(const void*)ih_CPTR_GET_I32__r6__r7__r0,
+(const void*)ih_CPTR_GET_I32__r6__r7__r1,
+(const void*)ih_CPTR_GET_I32__r6__r7__r2,
+(const void*)ih_CPTR_GET_I32__r6__r7__r3,
+(const void*)ih_CPTR_GET_I32__r6__r7__r4,
+(const void*)ih_CPTR_GET_I32__r6__r7__r5,
+(const void*)ih_CPTR_GET_I32__r6__r7__r6,
+(const void*)ih_CPTR_GET_I32__r6__r7__r7,
+(const void*)ih_CPTR_GET_I32__r6__r7__t0,
+(const void*)ih_CPTR_GET_I32__r6__r7__t1,
+(const void*)ih_CPTR_GET_I32__r6__r7__t2,
+(const void*)ih_CPTR_GET_I32__r6__t0__r0,
+(const void*)ih_CPTR_GET_I32__r6__t0__r1,
+(const void*)ih_CPTR_GET_I32__r6__t0__r2,
+(const void*)ih_CPTR_GET_I32__r6__t0__r3,
+(const void*)ih_CPTR_GET_I32__r6__t0__r4,
+(const void*)ih_CPTR_GET_I32__r6__t0__r5,
+(const void*)ih_CPTR_GET_I32__r6__t0__r6,
+(const void*)ih_CPTR_GET_I32__r6__t0__r7,
+(const void*)ih_CPTR_GET_I32__r6__t0__t0,
+(const void*)ih_CPTR_GET_I32__r6__t0__t1,
+(const void*)ih_CPTR_GET_I32__r6__t0__t2,
+(const void*)ih_CPTR_GET_I32__r6__t1__r0,
+(const void*)ih_CPTR_GET_I32__r6__t1__r1,
+(const void*)ih_CPTR_GET_I32__r6__t1__r2,
+(const void*)ih_CPTR_GET_I32__r6__t1__r3,
+(const void*)ih_CPTR_GET_I32__r6__t1__r4,
+(const void*)ih_CPTR_GET_I32__r6__t1__r5,
+(const void*)ih_CPTR_GET_I32__r6__t1__r6,
+(const void*)ih_CPTR_GET_I32__r6__t1__r7,
+(const void*)ih_CPTR_GET_I32__r6__t1__t0,
+(const void*)ih_CPTR_GET_I32__r6__t1__t1,
+(const void*)ih_CPTR_GET_I32__r6__t1__t2,
+(const void*)ih_CPTR_GET_I32__r6__t2__r0,
+(const void*)ih_CPTR_GET_I32__r6__t2__r1,
+(const void*)ih_CPTR_GET_I32__r6__t2__r2,
+(const void*)ih_CPTR_GET_I32__r6__t2__r3,
+(const void*)ih_CPTR_GET_I32__r6__t2__r4,
+(const void*)ih_CPTR_GET_I32__r6__t2__r5,
+(const void*)ih_CPTR_GET_I32__r6__t2__r6,
+(const void*)ih_CPTR_GET_I32__r6__t2__r7,
+(const void*)ih_CPTR_GET_I32__r6__t2__t0,
+(const void*)ih_CPTR_GET_I32__r6__t2__t1,
+(const void*)ih_CPTR_GET_I32__r6__t2__t2,
+(const void*)ih_CPTR_GET_I32__r7__r0__r0,
+(const void*)ih_CPTR_GET_I32__r7__r0__r1,
+(const void*)ih_CPTR_GET_I32__r7__r0__r2,
+(const void*)ih_CPTR_GET_I32__r7__r0__r3,
+(const void*)ih_CPTR_GET_I32__r7__r0__r4,
+(const void*)ih_CPTR_GET_I32__r7__r0__r5,
+(const void*)ih_CPTR_GET_I32__r7__r0__r6,
+(const void*)ih_CPTR_GET_I32__r7__r0__r7,
+(const void*)ih_CPTR_GET_I32__r7__r0__t0,
+(const void*)ih_CPTR_GET_I32__r7__r0__t1,
+(const void*)ih_CPTR_GET_I32__r7__r0__t2,
+(const void*)ih_CPTR_GET_I32__r7__r1__r0,
+(const void*)ih_CPTR_GET_I32__r7__r1__r1,
+(const void*)ih_CPTR_GET_I32__r7__r1__r2,
+(const void*)ih_CPTR_GET_I32__r7__r1__r3,
+(const void*)ih_CPTR_GET_I32__r7__r1__r4,
+(const void*)ih_CPTR_GET_I32__r7__r1__r5,
+(const void*)ih_CPTR_GET_I32__r7__r1__r6,
+(const void*)ih_CPTR_GET_I32__r7__r1__r7,
+(const void*)ih_CPTR_GET_I32__r7__r1__t0,
+(const void*)ih_CPTR_GET_I32__r7__r1__t1,
+(const void*)ih_CPTR_GET_I32__r7__r1__t2,
+(const void*)ih_CPTR_GET_I32__r7__r2__r0,
+(const void*)ih_CPTR_GET_I32__r7__r2__r1,
+(const void*)ih_CPTR_GET_I32__r7__r2__r2,
+(const void*)ih_CPTR_GET_I32__r7__r2__r3,
+(const void*)ih_CPTR_GET_I32__r7__r2__r4,
+(const void*)ih_CPTR_GET_I32__r7__r2__r5,
+(const void*)ih_CPTR_GET_I32__r7__r2__r6,
+(const void*)ih_CPTR_GET_I32__r7__r2__r7,
+(const void*)ih_CPTR_GET_I32__r7__r2__t0,
+(const void*)ih_CPTR_GET_I32__r7__r2__t1,
+(const void*)ih_CPTR_GET_I32__r7__r2__t2,
+(const void*)ih_CPTR_GET_I32__r7__r3__r0,
+(const void*)ih_CPTR_GET_I32__r7__r3__r1,
+(const void*)ih_CPTR_GET_I32__r7__r3__r2,
+(const void*)ih_CPTR_GET_I32__r7__r3__r3,
+(const void*)ih_CPTR_GET_I32__r7__r3__r4,
+(const void*)ih_CPTR_GET_I32__r7__r3__r5,
+(const void*)ih_CPTR_GET_I32__r7__r3__r6,
+(const void*)ih_CPTR_GET_I32__r7__r3__r7,
+(const void*)ih_CPTR_GET_I32__r7__r3__t0,
+(const void*)ih_CPTR_GET_I32__r7__r3__t1,
+(const void*)ih_CPTR_GET_I32__r7__r3__t2,
+(const void*)ih_CPTR_GET_I32__r7__r4__r0,
+(const void*)ih_CPTR_GET_I32__r7__r4__r1,
+(const void*)ih_CPTR_GET_I32__r7__r4__r2,
+(const void*)ih_CPTR_GET_I32__r7__r4__r3,
+(const void*)ih_CPTR_GET_I32__r7__r4__r4,
+(const void*)ih_CPTR_GET_I32__r7__r4__r5,
+(const void*)ih_CPTR_GET_I32__r7__r4__r6,
+(const void*)ih_CPTR_GET_I32__r7__r4__r7,
+(const void*)ih_CPTR_GET_I32__r7__r4__t0,
+(const void*)ih_CPTR_GET_I32__r7__r4__t1,
+(const void*)ih_CPTR_GET_I32__r7__r4__t2,
+(const void*)ih_CPTR_GET_I32__r7__r5__r0,
+(const void*)ih_CPTR_GET_I32__r7__r5__r1,
+(const void*)ih_CPTR_GET_I32__r7__r5__r2,
+(const void*)ih_CPTR_GET_I32__r7__r5__r3,
+(const void*)ih_CPTR_GET_I32__r7__r5__r4,
+(const void*)ih_CPTR_GET_I32__r7__r5__r5,
+(const void*)ih_CPTR_GET_I32__r7__r5__r6,
+(const void*)ih_CPTR_GET_I32__r7__r5__r7,
+(const void*)ih_CPTR_GET_I32__r7__r5__t0,
+(const void*)ih_CPTR_GET_I32__r7__r5__t1,
+(const void*)ih_CPTR_GET_I32__r7__r5__t2,
+(const void*)ih_CPTR_GET_I32__r7__r6__r0,
+(const void*)ih_CPTR_GET_I32__r7__r6__r1,
+(const void*)ih_CPTR_GET_I32__r7__r6__r2,
+(const void*)ih_CPTR_GET_I32__r7__r6__r3,
+(const void*)ih_CPTR_GET_I32__r7__r6__r4,
+(const void*)ih_CPTR_GET_I32__r7__r6__r5,
+(const void*)ih_CPTR_GET_I32__r7__r6__r6,
+(const void*)ih_CPTR_GET_I32__r7__r6__r7,
+(const void*)ih_CPTR_GET_I32__r7__r6__t0,
+(const void*)ih_CPTR_GET_I32__r7__r6__t1,
+(const void*)ih_CPTR_GET_I32__r7__r6__t2,
+(const void*)ih_CPTR_GET_I32__r7__r7__r0,
+(const void*)ih_CPTR_GET_I32__r7__r7__r1,
+(const void*)ih_CPTR_GET_I32__r7__r7__r2,
+(const void*)ih_CPTR_GET_I32__r7__r7__r3,
+(const void*)ih_CPTR_GET_I32__r7__r7__r4,
+(const void*)ih_CPTR_GET_I32__r7__r7__r5,
+(const void*)ih_CPTR_GET_I32__r7__r7__r6,
+(const void*)ih_CPTR_GET_I32__r7__r7__r7,
+(const void*)ih_CPTR_GET_I32__r7__r7__t0,
+(const void*)ih_CPTR_GET_I32__r7__r7__t1,
+(const void*)ih_CPTR_GET_I32__r7__r7__t2,
+(const void*)ih_CPTR_GET_I32__r7__t0__r0,
+(const void*)ih_CPTR_GET_I32__r7__t0__r1,
+(const void*)ih_CPTR_GET_I32__r7__t0__r2,
+(const void*)ih_CPTR_GET_I32__r7__t0__r3,
+(const void*)ih_CPTR_GET_I32__r7__t0__r4,
+(const void*)ih_CPTR_GET_I32__r7__t0__r5,
+(const void*)ih_CPTR_GET_I32__r7__t0__r6,
+(const void*)ih_CPTR_GET_I32__r7__t0__r7,
+(const void*)ih_CPTR_GET_I32__r7__t0__t0,
+(const void*)ih_CPTR_GET_I32__r7__t0__t1,
+(const void*)ih_CPTR_GET_I32__r7__t0__t2,
+(const void*)ih_CPTR_GET_I32__r7__t1__r0,
+(const void*)ih_CPTR_GET_I32__r7__t1__r1,
+(const void*)ih_CPTR_GET_I32__r7__t1__r2,
+(const void*)ih_CPTR_GET_I32__r7__t1__r3,
+(const void*)ih_CPTR_GET_I32__r7__t1__r4,
+(const void*)ih_CPTR_GET_I32__r7__t1__r5,
+(const void*)ih_CPTR_GET_I32__r7__t1__r6,
+(const void*)ih_CPTR_GET_I32__r7__t1__r7,
+(const void*)ih_CPTR_GET_I32__r7__t1__t0,
+(const void*)ih_CPTR_GET_I32__r7__t1__t1,
+(const void*)ih_CPTR_GET_I32__r7__t1__t2,
+(const void*)ih_CPTR_GET_I32__r7__t2__r0,
+(const void*)ih_CPTR_GET_I32__r7__t2__r1,
+(const void*)ih_CPTR_GET_I32__r7__t2__r2,
+(const void*)ih_CPTR_GET_I32__r7__t2__r3,
+(const void*)ih_CPTR_GET_I32__r7__t2__r4,
+(const void*)ih_CPTR_GET_I32__r7__t2__r5,
+(const void*)ih_CPTR_GET_I32__r7__t2__r6,
+(const void*)ih_CPTR_GET_I32__r7__t2__r7,
+(const void*)ih_CPTR_GET_I32__r7__t2__t0,
+(const void*)ih_CPTR_GET_I32__r7__t2__t1,
+(const void*)ih_CPTR_GET_I32__r7__t2__t2,
+(const void*)ih_CPTR_GET_I32__t0__r0__r0,
+(const void*)ih_CPTR_GET_I32__t0__r0__r1,
+(const void*)ih_CPTR_GET_I32__t0__r0__r2,
+(const void*)ih_CPTR_GET_I32__t0__r0__r3,
+(const void*)ih_CPTR_GET_I32__t0__r0__r4,
+(const void*)ih_CPTR_GET_I32__t0__r0__r5,
+(const void*)ih_CPTR_GET_I32__t0__r0__r6,
+(const void*)ih_CPTR_GET_I32__t0__r0__r7,
+(const void*)ih_CPTR_GET_I32__t0__r0__t0,
+(const void*)ih_CPTR_GET_I32__t0__r0__t1,
+(const void*)ih_CPTR_GET_I32__t0__r0__t2,
+(const void*)ih_CPTR_GET_I32__t0__r1__r0,
+(const void*)ih_CPTR_GET_I32__t0__r1__r1,
+(const void*)ih_CPTR_GET_I32__t0__r1__r2,
+(const void*)ih_CPTR_GET_I32__t0__r1__r3,
+(const void*)ih_CPTR_GET_I32__t0__r1__r4,
+(const void*)ih_CPTR_GET_I32__t0__r1__r5,
+(const void*)ih_CPTR_GET_I32__t0__r1__r6,
+(const void*)ih_CPTR_GET_I32__t0__r1__r7,
+(const void*)ih_CPTR_GET_I32__t0__r1__t0,
+(const void*)ih_CPTR_GET_I32__t0__r1__t1,
+(const void*)ih_CPTR_GET_I32__t0__r1__t2,
+(const void*)ih_CPTR_GET_I32__t0__r2__r0,
+(const void*)ih_CPTR_GET_I32__t0__r2__r1,
+(const void*)ih_CPTR_GET_I32__t0__r2__r2,
+(const void*)ih_CPTR_GET_I32__t0__r2__r3,
+(const void*)ih_CPTR_GET_I32__t0__r2__r4,
+(const void*)ih_CPTR_GET_I32__t0__r2__r5,
+(const void*)ih_CPTR_GET_I32__t0__r2__r6,
+(const void*)ih_CPTR_GET_I32__t0__r2__r7,
+(const void*)ih_CPTR_GET_I32__t0__r2__t0,
+(const void*)ih_CPTR_GET_I32__t0__r2__t1,
+(const void*)ih_CPTR_GET_I32__t0__r2__t2,
+(const void*)ih_CPTR_GET_I32__t0__r3__r0,
+(const void*)ih_CPTR_GET_I32__t0__r3__r1,
+(const void*)ih_CPTR_GET_I32__t0__r3__r2,
+(const void*)ih_CPTR_GET_I32__t0__r3__r3,
+(const void*)ih_CPTR_GET_I32__t0__r3__r4,
+(const void*)ih_CPTR_GET_I32__t0__r3__r5,
+(const void*)ih_CPTR_GET_I32__t0__r3__r6,
+(const void*)ih_CPTR_GET_I32__t0__r3__r7,
+(const void*)ih_CPTR_GET_I32__t0__r3__t0,
+(const void*)ih_CPTR_GET_I32__t0__r3__t1,
+(const void*)ih_CPTR_GET_I32__t0__r3__t2,
+(const void*)ih_CPTR_GET_I32__t0__r4__r0,
+(const void*)ih_CPTR_GET_I32__t0__r4__r1,
+(const void*)ih_CPTR_GET_I32__t0__r4__r2,
+(const void*)ih_CPTR_GET_I32__t0__r4__r3,
+(const void*)ih_CPTR_GET_I32__t0__r4__r4,
+(const void*)ih_CPTR_GET_I32__t0__r4__r5,
+(const void*)ih_CPTR_GET_I32__t0__r4__r6,
+(const void*)ih_CPTR_GET_I32__t0__r4__r7,
+(const void*)ih_CPTR_GET_I32__t0__r4__t0,
+(const void*)ih_CPTR_GET_I32__t0__r4__t1,
+(const void*)ih_CPTR_GET_I32__t0__r4__t2,
+(const void*)ih_CPTR_GET_I32__t0__r5__r0,
+(const void*)ih_CPTR_GET_I32__t0__r5__r1,
+(const void*)ih_CPTR_GET_I32__t0__r5__r2,
+(const void*)ih_CPTR_GET_I32__t0__r5__r3,
+(const void*)ih_CPTR_GET_I32__t0__r5__r4,
+(const void*)ih_CPTR_GET_I32__t0__r5__r5,
+(const void*)ih_CPTR_GET_I32__t0__r5__r6,
+(const void*)ih_CPTR_GET_I32__t0__r5__r7,
+(const void*)ih_CPTR_GET_I32__t0__r5__t0,
+(const void*)ih_CPTR_GET_I32__t0__r5__t1,
+(const void*)ih_CPTR_GET_I32__t0__r5__t2,
+(const void*)ih_CPTR_GET_I32__t0__r6__r0,
+(const void*)ih_CPTR_GET_I32__t0__r6__r1,
+(const void*)ih_CPTR_GET_I32__t0__r6__r2,
+(const void*)ih_CPTR_GET_I32__t0__r6__r3,
+(const void*)ih_CPTR_GET_I32__t0__r6__r4,
+(const void*)ih_CPTR_GET_I32__t0__r6__r5,
+(const void*)ih_CPTR_GET_I32__t0__r6__r6,
+(const void*)ih_CPTR_GET_I32__t0__r6__r7,
+(const void*)ih_CPTR_GET_I32__t0__r6__t0,
+(const void*)ih_CPTR_GET_I32__t0__r6__t1,
+(const void*)ih_CPTR_GET_I32__t0__r6__t2,
+(const void*)ih_CPTR_GET_I32__t0__r7__r0,
+(const void*)ih_CPTR_GET_I32__t0__r7__r1,
+(const void*)ih_CPTR_GET_I32__t0__r7__r2,
+(const void*)ih_CPTR_GET_I32__t0__r7__r3,
+(const void*)ih_CPTR_GET_I32__t0__r7__r4,
+(const void*)ih_CPTR_GET_I32__t0__r7__r5,
+(const void*)ih_CPTR_GET_I32__t0__r7__r6,
+(const void*)ih_CPTR_GET_I32__t0__r7__r7,
+(const void*)ih_CPTR_GET_I32__t0__r7__t0,
+(const void*)ih_CPTR_GET_I32__t0__r7__t1,
+(const void*)ih_CPTR_GET_I32__t0__r7__t2,
+(const void*)ih_CPTR_GET_I32__t0__t0__r0,
+(const void*)ih_CPTR_GET_I32__t0__t0__r1,
+(const void*)ih_CPTR_GET_I32__t0__t0__r2,
+(const void*)ih_CPTR_GET_I32__t0__t0__r3,
+(const void*)ih_CPTR_GET_I32__t0__t0__r4,
+(const void*)ih_CPTR_GET_I32__t0__t0__r5,
+(const void*)ih_CPTR_GET_I32__t0__t0__r6,
+(const void*)ih_CPTR_GET_I32__t0__t0__r7,
+(const void*)ih_CPTR_GET_I32__t0__t0__t0,
+(const void*)ih_CPTR_GET_I32__t0__t0__t1,
+(const void*)ih_CPTR_GET_I32__t0__t0__t2,
+(const void*)ih_CPTR_GET_I32__t0__t1__r0,
+(const void*)ih_CPTR_GET_I32__t0__t1__r1,
+(const void*)ih_CPTR_GET_I32__t0__t1__r2,
+(const void*)ih_CPTR_GET_I32__t0__t1__r3,
+(const void*)ih_CPTR_GET_I32__t0__t1__r4,
+(const void*)ih_CPTR_GET_I32__t0__t1__r5,
+(const void*)ih_CPTR_GET_I32__t0__t1__r6,
+(const void*)ih_CPTR_GET_I32__t0__t1__r7,
+(const void*)ih_CPTR_GET_I32__t0__t1__t0,
+(const void*)ih_CPTR_GET_I32__t0__t1__t1,
+(const void*)ih_CPTR_GET_I32__t0__t1__t2,
+(const void*)ih_CPTR_GET_I32__t0__t2__r0,
+(const void*)ih_CPTR_GET_I32__t0__t2__r1,
+(const void*)ih_CPTR_GET_I32__t0__t2__r2,
+(const void*)ih_CPTR_GET_I32__t0__t2__r3,
+(const void*)ih_CPTR_GET_I32__t0__t2__r4,
+(const void*)ih_CPTR_GET_I32__t0__t2__r5,
+(const void*)ih_CPTR_GET_I32__t0__t2__r6,
+(const void*)ih_CPTR_GET_I32__t0__t2__r7,
+(const void*)ih_CPTR_GET_I32__t0__t2__t0,
+(const void*)ih_CPTR_GET_I32__t0__t2__t1,
+(const void*)ih_CPTR_GET_I32__t0__t2__t2,
+(const void*)ih_CPTR_GET_I32__t1__r0__r0,
+(const void*)ih_CPTR_GET_I32__t1__r0__r1,
+(const void*)ih_CPTR_GET_I32__t1__r0__r2,
+(const void*)ih_CPTR_GET_I32__t1__r0__r3,
+(const void*)ih_CPTR_GET_I32__t1__r0__r4,
+(const void*)ih_CPTR_GET_I32__t1__r0__r5,
+(const void*)ih_CPTR_GET_I32__t1__r0__r6,
+(const void*)ih_CPTR_GET_I32__t1__r0__r7,
+(const void*)ih_CPTR_GET_I32__t1__r0__t0,
+(const void*)ih_CPTR_GET_I32__t1__r0__t1,
+(const void*)ih_CPTR_GET_I32__t1__r0__t2,
+(const void*)ih_CPTR_GET_I32__t1__r1__r0,
+(const void*)ih_CPTR_GET_I32__t1__r1__r1,
+(const void*)ih_CPTR_GET_I32__t1__r1__r2,
+(const void*)ih_CPTR_GET_I32__t1__r1__r3,
+(const void*)ih_CPTR_GET_I32__t1__r1__r4,
+(const void*)ih_CPTR_GET_I32__t1__r1__r5,
+(const void*)ih_CPTR_GET_I32__t1__r1__r6,
+(const void*)ih_CPTR_GET_I32__t1__r1__r7,
+(const void*)ih_CPTR_GET_I32__t1__r1__t0,
+(const void*)ih_CPTR_GET_I32__t1__r1__t1,
+(const void*)ih_CPTR_GET_I32__t1__r1__t2,
+(const void*)ih_CPTR_GET_I32__t1__r2__r0,
+(const void*)ih_CPTR_GET_I32__t1__r2__r1,
+(const void*)ih_CPTR_GET_I32__t1__r2__r2,
+(const void*)ih_CPTR_GET_I32__t1__r2__r3,
+(const void*)ih_CPTR_GET_I32__t1__r2__r4,
+(const void*)ih_CPTR_GET_I32__t1__r2__r5,
+(const void*)ih_CPTR_GET_I32__t1__r2__r6,
+(const void*)ih_CPTR_GET_I32__t1__r2__r7,
+(const void*)ih_CPTR_GET_I32__t1__r2__t0,
+(const void*)ih_CPTR_GET_I32__t1__r2__t1,
+(const void*)ih_CPTR_GET_I32__t1__r2__t2,
+(const void*)ih_CPTR_GET_I32__t1__r3__r0,
+(const void*)ih_CPTR_GET_I32__t1__r3__r1,
+(const void*)ih_CPTR_GET_I32__t1__r3__r2,
+(const void*)ih_CPTR_GET_I32__t1__r3__r3,
+(const void*)ih_CPTR_GET_I32__t1__r3__r4,
+(const void*)ih_CPTR_GET_I32__t1__r3__r5,
+(const void*)ih_CPTR_GET_I32__t1__r3__r6,
+(const void*)ih_CPTR_GET_I32__t1__r3__r7,
+(const void*)ih_CPTR_GET_I32__t1__r3__t0,
+(const void*)ih_CPTR_GET_I32__t1__r3__t1,
+(const void*)ih_CPTR_GET_I32__t1__r3__t2,
+(const void*)ih_CPTR_GET_I32__t1__r4__r0,
+(const void*)ih_CPTR_GET_I32__t1__r4__r1,
+(const void*)ih_CPTR_GET_I32__t1__r4__r2,
+(const void*)ih_CPTR_GET_I32__t1__r4__r3,
+(const void*)ih_CPTR_GET_I32__t1__r4__r4,
+(const void*)ih_CPTR_GET_I32__t1__r4__r5,
+(const void*)ih_CPTR_GET_I32__t1__r4__r6,
+(const void*)ih_CPTR_GET_I32__t1__r4__r7,
+(const void*)ih_CPTR_GET_I32__t1__r4__t0,
+(const void*)ih_CPTR_GET_I32__t1__r4__t1,
+(const void*)ih_CPTR_GET_I32__t1__r4__t2,
+(const void*)ih_CPTR_GET_I32__t1__r5__r0,
+(const void*)ih_CPTR_GET_I32__t1__r5__r1,
+(const void*)ih_CPTR_GET_I32__t1__r5__r2,
+(const void*)ih_CPTR_GET_I32__t1__r5__r3,
+(const void*)ih_CPTR_GET_I32__t1__r5__r4,
+(const void*)ih_CPTR_GET_I32__t1__r5__r5,
+(const void*)ih_CPTR_GET_I32__t1__r5__r6,
+(const void*)ih_CPTR_GET_I32__t1__r5__r7,
+(const void*)ih_CPTR_GET_I32__t1__r5__t0,
+(const void*)ih_CPTR_GET_I32__t1__r5__t1,
+(const void*)ih_CPTR_GET_I32__t1__r5__t2,
+(const void*)ih_CPTR_GET_I32__t1__r6__r0,
+(const void*)ih_CPTR_GET_I32__t1__r6__r1,
+(const void*)ih_CPTR_GET_I32__t1__r6__r2,
+(const void*)ih_CPTR_GET_I32__t1__r6__r3,
+(const void*)ih_CPTR_GET_I32__t1__r6__r4,
+(const void*)ih_CPTR_GET_I32__t1__r6__r5,
+(const void*)ih_CPTR_GET_I32__t1__r6__r6,
+(const void*)ih_CPTR_GET_I32__t1__r6__r7,
+(const void*)ih_CPTR_GET_I32__t1__r6__t0,
+(const void*)ih_CPTR_GET_I32__t1__r6__t1,
+(const void*)ih_CPTR_GET_I32__t1__r6__t2,
+(const void*)ih_CPTR_GET_I32__t1__r7__r0,
+(const void*)ih_CPTR_GET_I32__t1__r7__r1,
+(const void*)ih_CPTR_GET_I32__t1__r7__r2,
+(const void*)ih_CPTR_GET_I32__t1__r7__r3,
+(const void*)ih_CPTR_GET_I32__t1__r7__r4,
+(const void*)ih_CPTR_GET_I32__t1__r7__r5,
+(const void*)ih_CPTR_GET_I32__t1__r7__r6,
+(const void*)ih_CPTR_GET_I32__t1__r7__r7,
+(const void*)ih_CPTR_GET_I32__t1__r7__t0,
+(const void*)ih_CPTR_GET_I32__t1__r7__t1,
+(const void*)ih_CPTR_GET_I32__t1__r7__t2,
+(const void*)ih_CPTR_GET_I32__t1__t0__r0,
+(const void*)ih_CPTR_GET_I32__t1__t0__r1,
+(const void*)ih_CPTR_GET_I32__t1__t0__r2,
+(const void*)ih_CPTR_GET_I32__t1__t0__r3,
+(const void*)ih_CPTR_GET_I32__t1__t0__r4,
+(const void*)ih_CPTR_GET_I32__t1__t0__r5,
+(const void*)ih_CPTR_GET_I32__t1__t0__r6,
+(const void*)ih_CPTR_GET_I32__t1__t0__r7,
+(const void*)ih_CPTR_GET_I32__t1__t0__t0,
+(const void*)ih_CPTR_GET_I32__t1__t0__t1,
+(const void*)ih_CPTR_GET_I32__t1__t0__t2,
+(const void*)ih_CPTR_GET_I32__t1__t1__r0,
+(const void*)ih_CPTR_GET_I32__t1__t1__r1,
+(const void*)ih_CPTR_GET_I32__t1__t1__r2,
+(const void*)ih_CPTR_GET_I32__t1__t1__r3,
+(const void*)ih_CPTR_GET_I32__t1__t1__r4,
+(const void*)ih_CPTR_GET_I32__t1__t1__r5,
+(const void*)ih_CPTR_GET_I32__t1__t1__r6,
+(const void*)ih_CPTR_GET_I32__t1__t1__r7,
+(const void*)ih_CPTR_GET_I32__t1__t1__t0,
+(const void*)ih_CPTR_GET_I32__t1__t1__t1,
+(const void*)ih_CPTR_GET_I32__t1__t1__t2,
+(const void*)ih_CPTR_GET_I32__t1__t2__r0,
+(const void*)ih_CPTR_GET_I32__t1__t2__r1,
+(const void*)ih_CPTR_GET_I32__t1__t2__r2,
+(const void*)ih_CPTR_GET_I32__t1__t2__r3,
+(const void*)ih_CPTR_GET_I32__t1__t2__r4,
+(const void*)ih_CPTR_GET_I32__t1__t2__r5,
+(const void*)ih_CPTR_GET_I32__t1__t2__r6,
+(const void*)ih_CPTR_GET_I32__t1__t2__r7,
+(const void*)ih_CPTR_GET_I32__t1__t2__t0,
+(const void*)ih_CPTR_GET_I32__t1__t2__t1,
+(const void*)ih_CPTR_GET_I32__t1__t2__t2,
+(const void*)ih_CPTR_GET_I32__t2__r0__r0,
+(const void*)ih_CPTR_GET_I32__t2__r0__r1,
+(const void*)ih_CPTR_GET_I32__t2__r0__r2,
+(const void*)ih_CPTR_GET_I32__t2__r0__r3,
+(const void*)ih_CPTR_GET_I32__t2__r0__r4,
+(const void*)ih_CPTR_GET_I32__t2__r0__r5,
+(const void*)ih_CPTR_GET_I32__t2__r0__r6,
+(const void*)ih_CPTR_GET_I32__t2__r0__r7,
+(const void*)ih_CPTR_GET_I32__t2__r0__t0,
+(const void*)ih_CPTR_GET_I32__t2__r0__t1,
+(const void*)ih_CPTR_GET_I32__t2__r0__t2,
+(const void*)ih_CPTR_GET_I32__t2__r1__r0,
+(const void*)ih_CPTR_GET_I32__t2__r1__r1,
+(const void*)ih_CPTR_GET_I32__t2__r1__r2,
+(const void*)ih_CPTR_GET_I32__t2__r1__r3,
+(const void*)ih_CPTR_GET_I32__t2__r1__r4,
+(const void*)ih_CPTR_GET_I32__t2__r1__r5,
+(const void*)ih_CPTR_GET_I32__t2__r1__r6,
+(const void*)ih_CPTR_GET_I32__t2__r1__r7,
+(const void*)ih_CPTR_GET_I32__t2__r1__t0,
+(const void*)ih_CPTR_GET_I32__t2__r1__t1,
+(const void*)ih_CPTR_GET_I32__t2__r1__t2,
+(const void*)ih_CPTR_GET_I32__t2__r2__r0,
+(const void*)ih_CPTR_GET_I32__t2__r2__r1,
+(const void*)ih_CPTR_GET_I32__t2__r2__r2,
+(const void*)ih_CPTR_GET_I32__t2__r2__r3,
+(const void*)ih_CPTR_GET_I32__t2__r2__r4,
+(const void*)ih_CPTR_GET_I32__t2__r2__r5,
+(const void*)ih_CPTR_GET_I32__t2__r2__r6,
+(const void*)ih_CPTR_GET_I32__t2__r2__r7,
+(const void*)ih_CPTR_GET_I32__t2__r2__t0,
+(const void*)ih_CPTR_GET_I32__t2__r2__t1,
+(const void*)ih_CPTR_GET_I32__t2__r2__t2,
+(const void*)ih_CPTR_GET_I32__t2__r3__r0,
+(const void*)ih_CPTR_GET_I32__t2__r3__r1,
+(const void*)ih_CPTR_GET_I32__t2__r3__r2,
+(const void*)ih_CPTR_GET_I32__t2__r3__r3,
+(const void*)ih_CPTR_GET_I32__t2__r3__r4,
+(const void*)ih_CPTR_GET_I32__t2__r3__r5,
+(const void*)ih_CPTR_GET_I32__t2__r3__r6,
+(const void*)ih_CPTR_GET_I32__t2__r3__r7,
+(const void*)ih_CPTR_GET_I32__t2__r3__t0,
+(const void*)ih_CPTR_GET_I32__t2__r3__t1,
+(const void*)ih_CPTR_GET_I32__t2__r3__t2,
+(const void*)ih_CPTR_GET_I32__t2__r4__r0,
+(const void*)ih_CPTR_GET_I32__t2__r4__r1,
+(const void*)ih_CPTR_GET_I32__t2__r4__r2,
+(const void*)ih_CPTR_GET_I32__t2__r4__r3,
+(const void*)ih_CPTR_GET_I32__t2__r4__r4,
+(const void*)ih_CPTR_GET_I32__t2__r4__r5,
+(const void*)ih_CPTR_GET_I32__t2__r4__r6,
+(const void*)ih_CPTR_GET_I32__t2__r4__r7,
+(const void*)ih_CPTR_GET_I32__t2__r4__t0,
+(const void*)ih_CPTR_GET_I32__t2__r4__t1,
+(const void*)ih_CPTR_GET_I32__t2__r4__t2,
+(const void*)ih_CPTR_GET_I32__t2__r5__r0,
+(const void*)ih_CPTR_GET_I32__t2__r5__r1,
+(const void*)ih_CPTR_GET_I32__t2__r5__r2,
+(const void*)ih_CPTR_GET_I32__t2__r5__r3,
+(const void*)ih_CPTR_GET_I32__t2__r5__r4,
+(const void*)ih_CPTR_GET_I32__t2__r5__r5,
+(const void*)ih_CPTR_GET_I32__t2__r5__r6,
+(const void*)ih_CPTR_GET_I32__t2__r5__r7,
+(const void*)ih_CPTR_GET_I32__t2__r5__t0,
+(const void*)ih_CPTR_GET_I32__t2__r5__t1,
+(const void*)ih_CPTR_GET_I32__t2__r5__t2,
+(const void*)ih_CPTR_GET_I32__t2__r6__r0,
+(const void*)ih_CPTR_GET_I32__t2__r6__r1,
+(const void*)ih_CPTR_GET_I32__t2__r6__r2,
+(const void*)ih_CPTR_GET_I32__t2__r6__r3,
+(const void*)ih_CPTR_GET_I32__t2__r6__r4,
+(const void*)ih_CPTR_GET_I32__t2__r6__r5,
+(const void*)ih_CPTR_GET_I32__t2__r6__r6,
+(const void*)ih_CPTR_GET_I32__t2__r6__r7,
+(const void*)ih_CPTR_GET_I32__t2__r6__t0,
+(const void*)ih_CPTR_GET_I32__t2__r6__t1,
+(const void*)ih_CPTR_GET_I32__t2__r6__t2,
+(const void*)ih_CPTR_GET_I32__t2__r7__r0,
+(const void*)ih_CPTR_GET_I32__t2__r7__r1,
+(const void*)ih_CPTR_GET_I32__t2__r7__r2,
+(const void*)ih_CPTR_GET_I32__t2__r7__r3,
+(const void*)ih_CPTR_GET_I32__t2__r7__r4,
+(const void*)ih_CPTR_GET_I32__t2__r7__r5,
+(const void*)ih_CPTR_GET_I32__t2__r7__r6,
+(const void*)ih_CPTR_GET_I32__t2__r7__r7,
+(const void*)ih_CPTR_GET_I32__t2__r7__t0,
+(const void*)ih_CPTR_GET_I32__t2__r7__t1,
+(const void*)ih_CPTR_GET_I32__t2__r7__t2,
+(const void*)ih_CPTR_GET_I32__t2__t0__r0,
+(const void*)ih_CPTR_GET_I32__t2__t0__r1,
+(const void*)ih_CPTR_GET_I32__t2__t0__r2,
+(const void*)ih_CPTR_GET_I32__t2__t0__r3,
+(const void*)ih_CPTR_GET_I32__t2__t0__r4,
+(const void*)ih_CPTR_GET_I32__t2__t0__r5,
+(const void*)ih_CPTR_GET_I32__t2__t0__r6,
+(const void*)ih_CPTR_GET_I32__t2__t0__r7,
+(const void*)ih_CPTR_GET_I32__t2__t0__t0,
+(const void*)ih_CPTR_GET_I32__t2__t0__t1,
+(const void*)ih_CPTR_GET_I32__t2__t0__t2,
+(const void*)ih_CPTR_GET_I32__t2__t1__r0,
+(const void*)ih_CPTR_GET_I32__t2__t1__r1,
+(const void*)ih_CPTR_GET_I32__t2__t1__r2,
+(const void*)ih_CPTR_GET_I32__t2__t1__r3,
+(const void*)ih_CPTR_GET_I32__t2__t1__r4,
+(const void*)ih_CPTR_GET_I32__t2__t1__r5,
+(const void*)ih_CPTR_GET_I32__t2__t1__r6,
+(const void*)ih_CPTR_GET_I32__t2__t1__r7,
+(const void*)ih_CPTR_GET_I32__t2__t1__t0,
+(const void*)ih_CPTR_GET_I32__t2__t1__t1,
+(const void*)ih_CPTR_GET_I32__t2__t1__t2,
+(const void*)ih_CPTR_GET_I32__t2__t2__r0,
+(const void*)ih_CPTR_GET_I32__t2__t2__r1,
+(const void*)ih_CPTR_GET_I32__t2__t2__r2,
+(const void*)ih_CPTR_GET_I32__t2__t2__r3,
+(const void*)ih_CPTR_GET_I32__t2__t2__r4,
+(const void*)ih_CPTR_GET_I32__t2__t2__r5,
+(const void*)ih_CPTR_GET_I32__t2__t2__r6,
+(const void*)ih_CPTR_GET_I32__t2__t2__r7,
+(const void*)ih_CPTR_GET_I32__t2__t2__t0,
+(const void*)ih_CPTR_GET_I32__t2__t2__t1,
+(const void*)ih_CPTR_GET_I32__t2__t2__t2,
+(const void*)ih_CPTR_GET_F64__f0__r0__r0,
+(const void*)ih_CPTR_GET_F64__f0__r0__r1,
+(const void*)ih_CPTR_GET_F64__f0__r0__r2,
+(const void*)ih_CPTR_GET_F64__f0__r0__r3,
+(const void*)ih_CPTR_GET_F64__f0__r0__r4,
+(const void*)ih_CPTR_GET_F64__f0__r0__r5,
+(const void*)ih_CPTR_GET_F64__f0__r0__r6,
+(const void*)ih_CPTR_GET_F64__f0__r0__r7,
+(const void*)ih_CPTR_GET_F64__f0__r0__t0,
+(const void*)ih_CPTR_GET_F64__f0__r0__t1,
+(const void*)ih_CPTR_GET_F64__f0__r0__t2,
+(const void*)ih_CPTR_GET_F64__f0__r1__r0,
+(const void*)ih_CPTR_GET_F64__f0__r1__r1,
+(const void*)ih_CPTR_GET_F64__f0__r1__r2,
+(const void*)ih_CPTR_GET_F64__f0__r1__r3,
+(const void*)ih_CPTR_GET_F64__f0__r1__r4,
+(const void*)ih_CPTR_GET_F64__f0__r1__r5,
+(const void*)ih_CPTR_GET_F64__f0__r1__r6,
+(const void*)ih_CPTR_GET_F64__f0__r1__r7,
+(const void*)ih_CPTR_GET_F64__f0__r1__t0,
+(const void*)ih_CPTR_GET_F64__f0__r1__t1,
+(const void*)ih_CPTR_GET_F64__f0__r1__t2,
+(const void*)ih_CPTR_GET_F64__f0__r2__r0,
+(const void*)ih_CPTR_GET_F64__f0__r2__r1,
+(const void*)ih_CPTR_GET_F64__f0__r2__r2,
+(const void*)ih_CPTR_GET_F64__f0__r2__r3,
+(const void*)ih_CPTR_GET_F64__f0__r2__r4,
+(const void*)ih_CPTR_GET_F64__f0__r2__r5,
+(const void*)ih_CPTR_GET_F64__f0__r2__r6,
+(const void*)ih_CPTR_GET_F64__f0__r2__r7,
+(const void*)ih_CPTR_GET_F64__f0__r2__t0,
+(const void*)ih_CPTR_GET_F64__f0__r2__t1,
+(const void*)ih_CPTR_GET_F64__f0__r2__t2,
+(const void*)ih_CPTR_GET_F64__f0__r3__r0,
+(const void*)ih_CPTR_GET_F64__f0__r3__r1,
+(const void*)ih_CPTR_GET_F64__f0__r3__r2,
+(const void*)ih_CPTR_GET_F64__f0__r3__r3,
+(const void*)ih_CPTR_GET_F64__f0__r3__r4,
+(const void*)ih_CPTR_GET_F64__f0__r3__r5,
+(const void*)ih_CPTR_GET_F64__f0__r3__r6,
+(const void*)ih_CPTR_GET_F64__f0__r3__r7,
+(const void*)ih_CPTR_GET_F64__f0__r3__t0,
+(const void*)ih_CPTR_GET_F64__f0__r3__t1,
+(const void*)ih_CPTR_GET_F64__f0__r3__t2,
+(const void*)ih_CPTR_GET_F64__f0__r4__r0,
+(const void*)ih_CPTR_GET_F64__f0__r4__r1,
+(const void*)ih_CPTR_GET_F64__f0__r4__r2,
+(const void*)ih_CPTR_GET_F64__f0__r4__r3,
+(const void*)ih_CPTR_GET_F64__f0__r4__r4,
+(const void*)ih_CPTR_GET_F64__f0__r4__r5,
+(const void*)ih_CPTR_GET_F64__f0__r4__r6,
+(const void*)ih_CPTR_GET_F64__f0__r4__r7,
+(const void*)ih_CPTR_GET_F64__f0__r4__t0,
+(const void*)ih_CPTR_GET_F64__f0__r4__t1,
+(const void*)ih_CPTR_GET_F64__f0__r4__t2,
+(const void*)ih_CPTR_GET_F64__f0__r5__r0,
+(const void*)ih_CPTR_GET_F64__f0__r5__r1,
+(const void*)ih_CPTR_GET_F64__f0__r5__r2,
+(const void*)ih_CPTR_GET_F64__f0__r5__r3,
+(const void*)ih_CPTR_GET_F64__f0__r5__r4,
+(const void*)ih_CPTR_GET_F64__f0__r5__r5,
+(const void*)ih_CPTR_GET_F64__f0__r5__r6,
+(const void*)ih_CPTR_GET_F64__f0__r5__r7,
+(const void*)ih_CPTR_GET_F64__f0__r5__t0,
+(const void*)ih_CPTR_GET_F64__f0__r5__t1,
+(const void*)ih_CPTR_GET_F64__f0__r5__t2,
+(const void*)ih_CPTR_GET_F64__f0__r6__r0,
+(const void*)ih_CPTR_GET_F64__f0__r6__r1,
+(const void*)ih_CPTR_GET_F64__f0__r6__r2,
+(const void*)ih_CPTR_GET_F64__f0__r6__r3,
+(const void*)ih_CPTR_GET_F64__f0__r6__r4,
+(const void*)ih_CPTR_GET_F64__f0__r6__r5,
+(const void*)ih_CPTR_GET_F64__f0__r6__r6,
+(const void*)ih_CPTR_GET_F64__f0__r6__r7,
+(const void*)ih_CPTR_GET_F64__f0__r6__t0,
+(const void*)ih_CPTR_GET_F64__f0__r6__t1,
+(const void*)ih_CPTR_GET_F64__f0__r6__t2,
+(const void*)ih_CPTR_GET_F64__f0__r7__r0,
+(const void*)ih_CPTR_GET_F64__f0__r7__r1,
+(const void*)ih_CPTR_GET_F64__f0__r7__r2,
+(const void*)ih_CPTR_GET_F64__f0__r7__r3,
+(const void*)ih_CPTR_GET_F64__f0__r7__r4,
+(const void*)ih_CPTR_GET_F64__f0__r7__r5,
+(const void*)ih_CPTR_GET_F64__f0__r7__r6,
+(const void*)ih_CPTR_GET_F64__f0__r7__r7,
+(const void*)ih_CPTR_GET_F64__f0__r7__t0,
+(const void*)ih_CPTR_GET_F64__f0__r7__t1,
+(const void*)ih_CPTR_GET_F64__f0__r7__t2,
+(const void*)ih_CPTR_GET_F64__f0__t0__r0,
+(const void*)ih_CPTR_GET_F64__f0__t0__r1,
+(const void*)ih_CPTR_GET_F64__f0__t0__r2,
+(const void*)ih_CPTR_GET_F64__f0__t0__r3,
+(const void*)ih_CPTR_GET_F64__f0__t0__r4,
+(const void*)ih_CPTR_GET_F64__f0__t0__r5,
+(const void*)ih_CPTR_GET_F64__f0__t0__r6,
+(const void*)ih_CPTR_GET_F64__f0__t0__r7,
+(const void*)ih_CPTR_GET_F64__f0__t0__t0,
+(const void*)ih_CPTR_GET_F64__f0__t0__t1,
+(const void*)ih_CPTR_GET_F64__f0__t0__t2,
+(const void*)ih_CPTR_GET_F64__f0__t1__r0,
+(const void*)ih_CPTR_GET_F64__f0__t1__r1,
+(const void*)ih_CPTR_GET_F64__f0__t1__r2,
+(const void*)ih_CPTR_GET_F64__f0__t1__r3,
+(const void*)ih_CPTR_GET_F64__f0__t1__r4,
+(const void*)ih_CPTR_GET_F64__f0__t1__r5,
+(const void*)ih_CPTR_GET_F64__f0__t1__r6,
+(const void*)ih_CPTR_GET_F64__f0__t1__r7,
+(const void*)ih_CPTR_GET_F64__f0__t1__t0,
+(const void*)ih_CPTR_GET_F64__f0__t1__t1,
+(const void*)ih_CPTR_GET_F64__f0__t1__t2,
+(const void*)ih_CPTR_GET_F64__f0__t2__r0,
+(const void*)ih_CPTR_GET_F64__f0__t2__r1,
+(const void*)ih_CPTR_GET_F64__f0__t2__r2,
+(const void*)ih_CPTR_GET_F64__f0__t2__r3,
+(const void*)ih_CPTR_GET_F64__f0__t2__r4,
+(const void*)ih_CPTR_GET_F64__f0__t2__r5,
+(const void*)ih_CPTR_GET_F64__f0__t2__r6,
+(const void*)ih_CPTR_GET_F64__f0__t2__r7,
+(const void*)ih_CPTR_GET_F64__f0__t2__t0,
+(const void*)ih_CPTR_GET_F64__f0__t2__t1,
+(const void*)ih_CPTR_GET_F64__f0__t2__t2,
+(const void*)ih_CPTR_GET_F64__f1__r0__r0,
+(const void*)ih_CPTR_GET_F64__f1__r0__r1,
+(const void*)ih_CPTR_GET_F64__f1__r0__r2,
+(const void*)ih_CPTR_GET_F64__f1__r0__r3,
+(const void*)ih_CPTR_GET_F64__f1__r0__r4,
+(const void*)ih_CPTR_GET_F64__f1__r0__r5,
+(const void*)ih_CPTR_GET_F64__f1__r0__r6,
+(const void*)ih_CPTR_GET_F64__f1__r0__r7,
+(const void*)ih_CPTR_GET_F64__f1__r0__t0,
+(const void*)ih_CPTR_GET_F64__f1__r0__t1,
+(const void*)ih_CPTR_GET_F64__f1__r0__t2,
+(const void*)ih_CPTR_GET_F64__f1__r1__r0,
+(const void*)ih_CPTR_GET_F64__f1__r1__r1,
+(const void*)ih_CPTR_GET_F64__f1__r1__r2,
+(const void*)ih_CPTR_GET_F64__f1__r1__r3,
+(const void*)ih_CPTR_GET_F64__f1__r1__r4,
+(const void*)ih_CPTR_GET_F64__f1__r1__r5,
+(const void*)ih_CPTR_GET_F64__f1__r1__r6,
+(const void*)ih_CPTR_GET_F64__f1__r1__r7,
+(const void*)ih_CPTR_GET_F64__f1__r1__t0,
+(const void*)ih_CPTR_GET_F64__f1__r1__t1,
+(const void*)ih_CPTR_GET_F64__f1__r1__t2,
+(const void*)ih_CPTR_GET_F64__f1__r2__r0,
+(const void*)ih_CPTR_GET_F64__f1__r2__r1,
+(const void*)ih_CPTR_GET_F64__f1__r2__r2,
+(const void*)ih_CPTR_GET_F64__f1__r2__r3,
+(const void*)ih_CPTR_GET_F64__f1__r2__r4,
+(const void*)ih_CPTR_GET_F64__f1__r2__r5,
+(const void*)ih_CPTR_GET_F64__f1__r2__r6,
+(const void*)ih_CPTR_GET_F64__f1__r2__r7,
+(const void*)ih_CPTR_GET_F64__f1__r2__t0,
+(const void*)ih_CPTR_GET_F64__f1__r2__t1,
+(const void*)ih_CPTR_GET_F64__f1__r2__t2,
+(const void*)ih_CPTR_GET_F64__f1__r3__r0,
+(const void*)ih_CPTR_GET_F64__f1__r3__r1,
+(const void*)ih_CPTR_GET_F64__f1__r3__r2,
+(const void*)ih_CPTR_GET_F64__f1__r3__r3,
+(const void*)ih_CPTR_GET_F64__f1__r3__r4,
+(const void*)ih_CPTR_GET_F64__f1__r3__r5,
+(const void*)ih_CPTR_GET_F64__f1__r3__r6,
+(const void*)ih_CPTR_GET_F64__f1__r3__r7,
+(const void*)ih_CPTR_GET_F64__f1__r3__t0,
+(const void*)ih_CPTR_GET_F64__f1__r3__t1,
+(const void*)ih_CPTR_GET_F64__f1__r3__t2,
+(const void*)ih_CPTR_GET_F64__f1__r4__r0,
+(const void*)ih_CPTR_GET_F64__f1__r4__r1,
+(const void*)ih_CPTR_GET_F64__f1__r4__r2,
+(const void*)ih_CPTR_GET_F64__f1__r4__r3,
+(const void*)ih_CPTR_GET_F64__f1__r4__r4,
+(const void*)ih_CPTR_GET_F64__f1__r4__r5,
+(const void*)ih_CPTR_GET_F64__f1__r4__r6,
+(const void*)ih_CPTR_GET_F64__f1__r4__r7,
+(const void*)ih_CPTR_GET_F64__f1__r4__t0,
+(const void*)ih_CPTR_GET_F64__f1__r4__t1,
+(const void*)ih_CPTR_GET_F64__f1__r4__t2,
+(const void*)ih_CPTR_GET_F64__f1__r5__r0,
+(const void*)ih_CPTR_GET_F64__f1__r5__r1,
+(const void*)ih_CPTR_GET_F64__f1__r5__r2,
+(const void*)ih_CPTR_GET_F64__f1__r5__r3,
+(const void*)ih_CPTR_GET_F64__f1__r5__r4,
+(const void*)ih_CPTR_GET_F64__f1__r5__r5,
+(const void*)ih_CPTR_GET_F64__f1__r5__r6,
+(const void*)ih_CPTR_GET_F64__f1__r5__r7,
+(const void*)ih_CPTR_GET_F64__f1__r5__t0,
+(const void*)ih_CPTR_GET_F64__f1__r5__t1,
+(const void*)ih_CPTR_GET_F64__f1__r5__t2,
+(const void*)ih_CPTR_GET_F64__f1__r6__r0,
+(const void*)ih_CPTR_GET_F64__f1__r6__r1,
+(const void*)ih_CPTR_GET_F64__f1__r6__r2,
+(const void*)ih_CPTR_GET_F64__f1__r6__r3,
+(const void*)ih_CPTR_GET_F64__f1__r6__r4,
+(const void*)ih_CPTR_GET_F64__f1__r6__r5,
+(const void*)ih_CPTR_GET_F64__f1__r6__r6,
+(const void*)ih_CPTR_GET_F64__f1__r6__r7,
+(const void*)ih_CPTR_GET_F64__f1__r6__t0,
+(const void*)ih_CPTR_GET_F64__f1__r6__t1,
+(const void*)ih_CPTR_GET_F64__f1__r6__t2,
+(const void*)ih_CPTR_GET_F64__f1__r7__r0,
+(const void*)ih_CPTR_GET_F64__f1__r7__r1,
+(const void*)ih_CPTR_GET_F64__f1__r7__r2,
+(const void*)ih_CPTR_GET_F64__f1__r7__r3,
+(const void*)ih_CPTR_GET_F64__f1__r7__r4,
+(const void*)ih_CPTR_GET_F64__f1__r7__r5,
+(const void*)ih_CPTR_GET_F64__f1__r7__r6,
+(const void*)ih_CPTR_GET_F64__f1__r7__r7,
+(const void*)ih_CPTR_GET_F64__f1__r7__t0,
+(const void*)ih_CPTR_GET_F64__f1__r7__t1,
+(const void*)ih_CPTR_GET_F64__f1__r7__t2,
+(const void*)ih_CPTR_GET_F64__f1__t0__r0,
+(const void*)ih_CPTR_GET_F64__f1__t0__r1,
+(const void*)ih_CPTR_GET_F64__f1__t0__r2,
+(const void*)ih_CPTR_GET_F64__f1__t0__r3,
+(const void*)ih_CPTR_GET_F64__f1__t0__r4,
+(const void*)ih_CPTR_GET_F64__f1__t0__r5,
+(const void*)ih_CPTR_GET_F64__f1__t0__r6,
+(const void*)ih_CPTR_GET_F64__f1__t0__r7,
+(const void*)ih_CPTR_GET_F64__f1__t0__t0,
+(const void*)ih_CPTR_GET_F64__f1__t0__t1,
+(const void*)ih_CPTR_GET_F64__f1__t0__t2,
+(const void*)ih_CPTR_GET_F64__f1__t1__r0,
+(const void*)ih_CPTR_GET_F64__f1__t1__r1,
+(const void*)ih_CPTR_GET_F64__f1__t1__r2,
+(const void*)ih_CPTR_GET_F64__f1__t1__r3,
+(const void*)ih_CPTR_GET_F64__f1__t1__r4,
+(const void*)ih_CPTR_GET_F64__f1__t1__r5,
+(const void*)ih_CPTR_GET_F64__f1__t1__r6,
+(const void*)ih_CPTR_GET_F64__f1__t1__r7,
+(const void*)ih_CPTR_GET_F64__f1__t1__t0,
+(const void*)ih_CPTR_GET_F64__f1__t1__t1,
+(const void*)ih_CPTR_GET_F64__f1__t1__t2,
+(const void*)ih_CPTR_GET_F64__f1__t2__r0,
+(const void*)ih_CPTR_GET_F64__f1__t2__r1,
+(const void*)ih_CPTR_GET_F64__f1__t2__r2,
+(const void*)ih_CPTR_GET_F64__f1__t2__r3,
+(const void*)ih_CPTR_GET_F64__f1__t2__r4,
+(const void*)ih_CPTR_GET_F64__f1__t2__r5,
+(const void*)ih_CPTR_GET_F64__f1__t2__r6,
+(const void*)ih_CPTR_GET_F64__f1__t2__r7,
+(const void*)ih_CPTR_GET_F64__f1__t2__t0,
+(const void*)ih_CPTR_GET_F64__f1__t2__t1,
+(const void*)ih_CPTR_GET_F64__f1__t2__t2,
+(const void*)ih_CPTR_GET_F64__f2__r0__r0,
+(const void*)ih_CPTR_GET_F64__f2__r0__r1,
+(const void*)ih_CPTR_GET_F64__f2__r0__r2,
+(const void*)ih_CPTR_GET_F64__f2__r0__r3,
+(const void*)ih_CPTR_GET_F64__f2__r0__r4,
+(const void*)ih_CPTR_GET_F64__f2__r0__r5,
+(const void*)ih_CPTR_GET_F64__f2__r0__r6,
+(const void*)ih_CPTR_GET_F64__f2__r0__r7,
+(const void*)ih_CPTR_GET_F64__f2__r0__t0,
+(const void*)ih_CPTR_GET_F64__f2__r0__t1,
+(const void*)ih_CPTR_GET_F64__f2__r0__t2,
+(const void*)ih_CPTR_GET_F64__f2__r1__r0,
+(const void*)ih_CPTR_GET_F64__f2__r1__r1,
+(const void*)ih_CPTR_GET_F64__f2__r1__r2,
+(const void*)ih_CPTR_GET_F64__f2__r1__r3,
+(const void*)ih_CPTR_GET_F64__f2__r1__r4,
+(const void*)ih_CPTR_GET_F64__f2__r1__r5,
+(const void*)ih_CPTR_GET_F64__f2__r1__r6,
+(const void*)ih_CPTR_GET_F64__f2__r1__r7,
+(const void*)ih_CPTR_GET_F64__f2__r1__t0,
+(const void*)ih_CPTR_GET_F64__f2__r1__t1,
+(const void*)ih_CPTR_GET_F64__f2__r1__t2,
+(const void*)ih_CPTR_GET_F64__f2__r2__r0,
+(const void*)ih_CPTR_GET_F64__f2__r2__r1,
+(const void*)ih_CPTR_GET_F64__f2__r2__r2,
+(const void*)ih_CPTR_GET_F64__f2__r2__r3,
+(const void*)ih_CPTR_GET_F64__f2__r2__r4,
+(const void*)ih_CPTR_GET_F64__f2__r2__r5,
+(const void*)ih_CPTR_GET_F64__f2__r2__r6,
+(const void*)ih_CPTR_GET_F64__f2__r2__r7,
+(const void*)ih_CPTR_GET_F64__f2__r2__t0,
+(const void*)ih_CPTR_GET_F64__f2__r2__t1,
+(const void*)ih_CPTR_GET_F64__f2__r2__t2,
+(const void*)ih_CPTR_GET_F64__f2__r3__r0,
+(const void*)ih_CPTR_GET_F64__f2__r3__r1,
+(const void*)ih_CPTR_GET_F64__f2__r3__r2,
+(const void*)ih_CPTR_GET_F64__f2__r3__r3,
+(const void*)ih_CPTR_GET_F64__f2__r3__r4,
+(const void*)ih_CPTR_GET_F64__f2__r3__r5,
+(const void*)ih_CPTR_GET_F64__f2__r3__r6,
+(const void*)ih_CPTR_GET_F64__f2__r3__r7,
+(const void*)ih_CPTR_GET_F64__f2__r3__t0,
+(const void*)ih_CPTR_GET_F64__f2__r3__t1,
+(const void*)ih_CPTR_GET_F64__f2__r3__t2,
+(const void*)ih_CPTR_GET_F64__f2__r4__r0,
+(const void*)ih_CPTR_GET_F64__f2__r4__r1,
+(const void*)ih_CPTR_GET_F64__f2__r4__r2,
+(const void*)ih_CPTR_GET_F64__f2__r4__r3,
+(const void*)ih_CPTR_GET_F64__f2__r4__r4,
+(const void*)ih_CPTR_GET_F64__f2__r4__r5,
+(const void*)ih_CPTR_GET_F64__f2__r4__r6,
+(const void*)ih_CPTR_GET_F64__f2__r4__r7,
+(const void*)ih_CPTR_GET_F64__f2__r4__t0,
+(const void*)ih_CPTR_GET_F64__f2__r4__t1,
+(const void*)ih_CPTR_GET_F64__f2__r4__t2,
+(const void*)ih_CPTR_GET_F64__f2__r5__r0,
+(const void*)ih_CPTR_GET_F64__f2__r5__r1,
+(const void*)ih_CPTR_GET_F64__f2__r5__r2,
+(const void*)ih_CPTR_GET_F64__f2__r5__r3,
+(const void*)ih_CPTR_GET_F64__f2__r5__r4,
+(const void*)ih_CPTR_GET_F64__f2__r5__r5,
+(const void*)ih_CPTR_GET_F64__f2__r5__r6,
+(const void*)ih_CPTR_GET_F64__f2__r5__r7,
+(const void*)ih_CPTR_GET_F64__f2__r5__t0,
+(const void*)ih_CPTR_GET_F64__f2__r5__t1,
+(const void*)ih_CPTR_GET_F64__f2__r5__t2,
+(const void*)ih_CPTR_GET_F64__f2__r6__r0,
+(const void*)ih_CPTR_GET_F64__f2__r6__r1,
+(const void*)ih_CPTR_GET_F64__f2__r6__r2,
+(const void*)ih_CPTR_GET_F64__f2__r6__r3,
+(const void*)ih_CPTR_GET_F64__f2__r6__r4,
+(const void*)ih_CPTR_GET_F64__f2__r6__r5,
+(const void*)ih_CPTR_GET_F64__f2__r6__r6,
+(const void*)ih_CPTR_GET_F64__f2__r6__r7,
+(const void*)ih_CPTR_GET_F64__f2__r6__t0,
+(const void*)ih_CPTR_GET_F64__f2__r6__t1,
+(const void*)ih_CPTR_GET_F64__f2__r6__t2,
+(const void*)ih_CPTR_GET_F64__f2__r7__r0,
+(const void*)ih_CPTR_GET_F64__f2__r7__r1,
+(const void*)ih_CPTR_GET_F64__f2__r7__r2,
+(const void*)ih_CPTR_GET_F64__f2__r7__r3,
+(const void*)ih_CPTR_GET_F64__f2__r7__r4,
+(const void*)ih_CPTR_GET_F64__f2__r7__r5,
+(const void*)ih_CPTR_GET_F64__f2__r7__r6,
+(const void*)ih_CPTR_GET_F64__f2__r7__r7,
+(const void*)ih_CPTR_GET_F64__f2__r7__t0,
+(const void*)ih_CPTR_GET_F64__f2__r7__t1,
+(const void*)ih_CPTR_GET_F64__f2__r7__t2,
+(const void*)ih_CPTR_GET_F64__f2__t0__r0,
+(const void*)ih_CPTR_GET_F64__f2__t0__r1,
+(const void*)ih_CPTR_GET_F64__f2__t0__r2,
+(const void*)ih_CPTR_GET_F64__f2__t0__r3,
+(const void*)ih_CPTR_GET_F64__f2__t0__r4,
+(const void*)ih_CPTR_GET_F64__f2__t0__r5,
+(const void*)ih_CPTR_GET_F64__f2__t0__r6,
+(const void*)ih_CPTR_GET_F64__f2__t0__r7,
+(const void*)ih_CPTR_GET_F64__f2__t0__t0,
+(const void*)ih_CPTR_GET_F64__f2__t0__t1,
+(const void*)ih_CPTR_GET_F64__f2__t0__t2,
+(const void*)ih_CPTR_GET_F64__f2__t1__r0,
+(const void*)ih_CPTR_GET_F64__f2__t1__r1,
+(const void*)ih_CPTR_GET_F64__f2__t1__r2,
+(const void*)ih_CPTR_GET_F64__f2__t1__r3,
+(const void*)ih_CPTR_GET_F64__f2__t1__r4,
+(const void*)ih_CPTR_GET_F64__f2__t1__r5,
+(const void*)ih_CPTR_GET_F64__f2__t1__r6,
+(const void*)ih_CPTR_GET_F64__f2__t1__r7,
+(const void*)ih_CPTR_GET_F64__f2__t1__t0,
+(const void*)ih_CPTR_GET_F64__f2__t1__t1,
+(const void*)ih_CPTR_GET_F64__f2__t1__t2,
+(const void*)ih_CPTR_GET_F64__f2__t2__r0,
+(const void*)ih_CPTR_GET_F64__f2__t2__r1,
+(const void*)ih_CPTR_GET_F64__f2__t2__r2,
+(const void*)ih_CPTR_GET_F64__f2__t2__r3,
+(const void*)ih_CPTR_GET_F64__f2__t2__r4,
+(const void*)ih_CPTR_GET_F64__f2__t2__r5,
+(const void*)ih_CPTR_GET_F64__f2__t2__r6,
+(const void*)ih_CPTR_GET_F64__f2__t2__r7,
+(const void*)ih_CPTR_GET_F64__f2__t2__t0,
+(const void*)ih_CPTR_GET_F64__f2__t2__t1,
+(const void*)ih_CPTR_GET_F64__f2__t2__t2,
+(const void*)ih_CPTR_GET_F64__f3__r0__r0,
+(const void*)ih_CPTR_GET_F64__f3__r0__r1,
+(const void*)ih_CPTR_GET_F64__f3__r0__r2,
+(const void*)ih_CPTR_GET_F64__f3__r0__r3,
+(const void*)ih_CPTR_GET_F64__f3__r0__r4,
+(const void*)ih_CPTR_GET_F64__f3__r0__r5,
+(const void*)ih_CPTR_GET_F64__f3__r0__r6,
+(const void*)ih_CPTR_GET_F64__f3__r0__r7,
+(const void*)ih_CPTR_GET_F64__f3__r0__t0,
+(const void*)ih_CPTR_GET_F64__f3__r0__t1,
+(const void*)ih_CPTR_GET_F64__f3__r0__t2,
+(const void*)ih_CPTR_GET_F64__f3__r1__r0,
+(const void*)ih_CPTR_GET_F64__f3__r1__r1,
+(const void*)ih_CPTR_GET_F64__f3__r1__r2,
+(const void*)ih_CPTR_GET_F64__f3__r1__r3,
+(const void*)ih_CPTR_GET_F64__f3__r1__r4,
+(const void*)ih_CPTR_GET_F64__f3__r1__r5,
+(const void*)ih_CPTR_GET_F64__f3__r1__r6,
+(const void*)ih_CPTR_GET_F64__f3__r1__r7,
+(const void*)ih_CPTR_GET_F64__f3__r1__t0,
+(const void*)ih_CPTR_GET_F64__f3__r1__t1,
+(const void*)ih_CPTR_GET_F64__f3__r1__t2,
+(const void*)ih_CPTR_GET_F64__f3__r2__r0,
+(const void*)ih_CPTR_GET_F64__f3__r2__r1,
+(const void*)ih_CPTR_GET_F64__f3__r2__r2,
+(const void*)ih_CPTR_GET_F64__f3__r2__r3,
+(const void*)ih_CPTR_GET_F64__f3__r2__r4,
+(const void*)ih_CPTR_GET_F64__f3__r2__r5,
+(const void*)ih_CPTR_GET_F64__f3__r2__r6,
+(const void*)ih_CPTR_GET_F64__f3__r2__r7,
+(const void*)ih_CPTR_GET_F64__f3__r2__t0,
+(const void*)ih_CPTR_GET_F64__f3__r2__t1,
+(const void*)ih_CPTR_GET_F64__f3__r2__t2,
+(const void*)ih_CPTR_GET_F64__f3__r3__r0,
+(const void*)ih_CPTR_GET_F64__f3__r3__r1,
+(const void*)ih_CPTR_GET_F64__f3__r3__r2,
+(const void*)ih_CPTR_GET_F64__f3__r3__r3,
+(const void*)ih_CPTR_GET_F64__f3__r3__r4,
+(const void*)ih_CPTR_GET_F64__f3__r3__r5,
+(const void*)ih_CPTR_GET_F64__f3__r3__r6,
+(const void*)ih_CPTR_GET_F64__f3__r3__r7,
+(const void*)ih_CPTR_GET_F64__f3__r3__t0,
+(const void*)ih_CPTR_GET_F64__f3__r3__t1,
+(const void*)ih_CPTR_GET_F64__f3__r3__t2,
+(const void*)ih_CPTR_GET_F64__f3__r4__r0,
+(const void*)ih_CPTR_GET_F64__f3__r4__r1,
+(const void*)ih_CPTR_GET_F64__f3__r4__r2,
+(const void*)ih_CPTR_GET_F64__f3__r4__r3,
+(const void*)ih_CPTR_GET_F64__f3__r4__r4,
+(const void*)ih_CPTR_GET_F64__f3__r4__r5,
+(const void*)ih_CPTR_GET_F64__f3__r4__r6,
+(const void*)ih_CPTR_GET_F64__f3__r4__r7,
+(const void*)ih_CPTR_GET_F64__f3__r4__t0,
+(const void*)ih_CPTR_GET_F64__f3__r4__t1,
+(const void*)ih_CPTR_GET_F64__f3__r4__t2,
+(const void*)ih_CPTR_GET_F64__f3__r5__r0,
+(const void*)ih_CPTR_GET_F64__f3__r5__r1,
+(const void*)ih_CPTR_GET_F64__f3__r5__r2,
+(const void*)ih_CPTR_GET_F64__f3__r5__r3,
+(const void*)ih_CPTR_GET_F64__f3__r5__r4,
+(const void*)ih_CPTR_GET_F64__f3__r5__r5,
+(const void*)ih_CPTR_GET_F64__f3__r5__r6,
+(const void*)ih_CPTR_GET_F64__f3__r5__r7,
+(const void*)ih_CPTR_GET_F64__f3__r5__t0,
+(const void*)ih_CPTR_GET_F64__f3__r5__t1,
+(const void*)ih_CPTR_GET_F64__f3__r5__t2,
+(const void*)ih_CPTR_GET_F64__f3__r6__r0,
+(const void*)ih_CPTR_GET_F64__f3__r6__r1,
+(const void*)ih_CPTR_GET_F64__f3__r6__r2,
+(const void*)ih_CPTR_GET_F64__f3__r6__r3,
+(const void*)ih_CPTR_GET_F64__f3__r6__r4,
+(const void*)ih_CPTR_GET_F64__f3__r6__r5,
+(const void*)ih_CPTR_GET_F64__f3__r6__r6,
+(const void*)ih_CPTR_GET_F64__f3__r6__r7,
+(const void*)ih_CPTR_GET_F64__f3__r6__t0,
+(const void*)ih_CPTR_GET_F64__f3__r6__t1,
+(const void*)ih_CPTR_GET_F64__f3__r6__t2,
+(const void*)ih_CPTR_GET_F64__f3__r7__r0,
+(const void*)ih_CPTR_GET_F64__f3__r7__r1,
+(const void*)ih_CPTR_GET_F64__f3__r7__r2,
+(const void*)ih_CPTR_GET_F64__f3__r7__r3,
+(const void*)ih_CPTR_GET_F64__f3__r7__r4,
+(const void*)ih_CPTR_GET_F64__f3__r7__r5,
+(const void*)ih_CPTR_GET_F64__f3__r7__r6,
+(const void*)ih_CPTR_GET_F64__f3__r7__r7,
+(const void*)ih_CPTR_GET_F64__f3__r7__t0,
+(const void*)ih_CPTR_GET_F64__f3__r7__t1,
+(const void*)ih_CPTR_GET_F64__f3__r7__t2,
+(const void*)ih_CPTR_GET_F64__f3__t0__r0,
+(const void*)ih_CPTR_GET_F64__f3__t0__r1,
+(const void*)ih_CPTR_GET_F64__f3__t0__r2,
+(const void*)ih_CPTR_GET_F64__f3__t0__r3,
+(const void*)ih_CPTR_GET_F64__f3__t0__r4,
+(const void*)ih_CPTR_GET_F64__f3__t0__r5,
+(const void*)ih_CPTR_GET_F64__f3__t0__r6,
+(const void*)ih_CPTR_GET_F64__f3__t0__r7,
+(const void*)ih_CPTR_GET_F64__f3__t0__t0,
+(const void*)ih_CPTR_GET_F64__f3__t0__t1,
+(const void*)ih_CPTR_GET_F64__f3__t0__t2,
+(const void*)ih_CPTR_GET_F64__f3__t1__r0,
+(const void*)ih_CPTR_GET_F64__f3__t1__r1,
+(const void*)ih_CPTR_GET_F64__f3__t1__r2,
+(const void*)ih_CPTR_GET_F64__f3__t1__r3,
+(const void*)ih_CPTR_GET_F64__f3__t1__r4,
+(const void*)ih_CPTR_GET_F64__f3__t1__r5,
+(const void*)ih_CPTR_GET_F64__f3__t1__r6,
+(const void*)ih_CPTR_GET_F64__f3__t1__r7,
+(const void*)ih_CPTR_GET_F64__f3__t1__t0,
+(const void*)ih_CPTR_GET_F64__f3__t1__t1,
+(const void*)ih_CPTR_GET_F64__f3__t1__t2,
+(const void*)ih_CPTR_GET_F64__f3__t2__r0,
+(const void*)ih_CPTR_GET_F64__f3__t2__r1,
+(const void*)ih_CPTR_GET_F64__f3__t2__r2,
+(const void*)ih_CPTR_GET_F64__f3__t2__r3,
+(const void*)ih_CPTR_GET_F64__f3__t2__r4,
+(const void*)ih_CPTR_GET_F64__f3__t2__r5,
+(const void*)ih_CPTR_GET_F64__f3__t2__r6,
+(const void*)ih_CPTR_GET_F64__f3__t2__r7,
+(const void*)ih_CPTR_GET_F64__f3__t2__t0,
+(const void*)ih_CPTR_GET_F64__f3__t2__t1,
+(const void*)ih_CPTR_GET_F64__f3__t2__t2,
+(const void*)ih_CPTR_GET_F64__f4__r0__r0,
+(const void*)ih_CPTR_GET_F64__f4__r0__r1,
+(const void*)ih_CPTR_GET_F64__f4__r0__r2,
+(const void*)ih_CPTR_GET_F64__f4__r0__r3,
+(const void*)ih_CPTR_GET_F64__f4__r0__r4,
+(const void*)ih_CPTR_GET_F64__f4__r0__r5,
+(const void*)ih_CPTR_GET_F64__f4__r0__r6,
+(const void*)ih_CPTR_GET_F64__f4__r0__r7,
+(const void*)ih_CPTR_GET_F64__f4__r0__t0,
+(const void*)ih_CPTR_GET_F64__f4__r0__t1,
+(const void*)ih_CPTR_GET_F64__f4__r0__t2,
+(const void*)ih_CPTR_GET_F64__f4__r1__r0,
+(const void*)ih_CPTR_GET_F64__f4__r1__r1,
+(const void*)ih_CPTR_GET_F64__f4__r1__r2,
+(const void*)ih_CPTR_GET_F64__f4__r1__r3,
+(const void*)ih_CPTR_GET_F64__f4__r1__r4,
+(const void*)ih_CPTR_GET_F64__f4__r1__r5,
+(const void*)ih_CPTR_GET_F64__f4__r1__r6,
+(const void*)ih_CPTR_GET_F64__f4__r1__r7,
+(const void*)ih_CPTR_GET_F64__f4__r1__t0,
+(const void*)ih_CPTR_GET_F64__f4__r1__t1,
+(const void*)ih_CPTR_GET_F64__f4__r1__t2,
+(const void*)ih_CPTR_GET_F64__f4__r2__r0,
+(const void*)ih_CPTR_GET_F64__f4__r2__r1,
+(const void*)ih_CPTR_GET_F64__f4__r2__r2,
+(const void*)ih_CPTR_GET_F64__f4__r2__r3,
+(const void*)ih_CPTR_GET_F64__f4__r2__r4,
+(const void*)ih_CPTR_GET_F64__f4__r2__r5,
+(const void*)ih_CPTR_GET_F64__f4__r2__r6,
+(const void*)ih_CPTR_GET_F64__f4__r2__r7,
+(const void*)ih_CPTR_GET_F64__f4__r2__t0,
+(const void*)ih_CPTR_GET_F64__f4__r2__t1,
+(const void*)ih_CPTR_GET_F64__f4__r2__t2,
+(const void*)ih_CPTR_GET_F64__f4__r3__r0,
+(const void*)ih_CPTR_GET_F64__f4__r3__r1,
+(const void*)ih_CPTR_GET_F64__f4__r3__r2,
+(const void*)ih_CPTR_GET_F64__f4__r3__r3,
+(const void*)ih_CPTR_GET_F64__f4__r3__r4,
+(const void*)ih_CPTR_GET_F64__f4__r3__r5,
+(const void*)ih_CPTR_GET_F64__f4__r3__r6,
+(const void*)ih_CPTR_GET_F64__f4__r3__r7,
+(const void*)ih_CPTR_GET_F64__f4__r3__t0,
+(const void*)ih_CPTR_GET_F64__f4__r3__t1,
+(const void*)ih_CPTR_GET_F64__f4__r3__t2,
+(const void*)ih_CPTR_GET_F64__f4__r4__r0,
+(const void*)ih_CPTR_GET_F64__f4__r4__r1,
+(const void*)ih_CPTR_GET_F64__f4__r4__r2,
+(const void*)ih_CPTR_GET_F64__f4__r4__r3,
+(const void*)ih_CPTR_GET_F64__f4__r4__r4,
+(const void*)ih_CPTR_GET_F64__f4__r4__r5,
+(const void*)ih_CPTR_GET_F64__f4__r4__r6,
+(const void*)ih_CPTR_GET_F64__f4__r4__r7,
+(const void*)ih_CPTR_GET_F64__f4__r4__t0,
+(const void*)ih_CPTR_GET_F64__f4__r4__t1,
+(const void*)ih_CPTR_GET_F64__f4__r4__t2,
+(const void*)ih_CPTR_GET_F64__f4__r5__r0,
+(const void*)ih_CPTR_GET_F64__f4__r5__r1,
+(const void*)ih_CPTR_GET_F64__f4__r5__r2,
+(const void*)ih_CPTR_GET_F64__f4__r5__r3,
+(const void*)ih_CPTR_GET_F64__f4__r5__r4,
+(const void*)ih_CPTR_GET_F64__f4__r5__r5,
+(const void*)ih_CPTR_GET_F64__f4__r5__r6,
+(const void*)ih_CPTR_GET_F64__f4__r5__r7,
+(const void*)ih_CPTR_GET_F64__f4__r5__t0,
+(const void*)ih_CPTR_GET_F64__f4__r5__t1,
+(const void*)ih_CPTR_GET_F64__f4__r5__t2,
+(const void*)ih_CPTR_GET_F64__f4__r6__r0,
+(const void*)ih_CPTR_GET_F64__f4__r6__r1,
+(const void*)ih_CPTR_GET_F64__f4__r6__r2,
+(const void*)ih_CPTR_GET_F64__f4__r6__r3,
+(const void*)ih_CPTR_GET_F64__f4__r6__r4,
+(const void*)ih_CPTR_GET_F64__f4__r6__r5,
+(const void*)ih_CPTR_GET_F64__f4__r6__r6,
+(const void*)ih_CPTR_GET_F64__f4__r6__r7,
+(const void*)ih_CPTR_GET_F64__f4__r6__t0,
+(const void*)ih_CPTR_GET_F64__f4__r6__t1,
+(const void*)ih_CPTR_GET_F64__f4__r6__t2,
+(const void*)ih_CPTR_GET_F64__f4__r7__r0,
+(const void*)ih_CPTR_GET_F64__f4__r7__r1,
+(const void*)ih_CPTR_GET_F64__f4__r7__r2,
+(const void*)ih_CPTR_GET_F64__f4__r7__r3,
+(const void*)ih_CPTR_GET_F64__f4__r7__r4,
+(const void*)ih_CPTR_GET_F64__f4__r7__r5,
+(const void*)ih_CPTR_GET_F64__f4__r7__r6,
+(const void*)ih_CPTR_GET_F64__f4__r7__r7,
+(const void*)ih_CPTR_GET_F64__f4__r7__t0,
+(const void*)ih_CPTR_GET_F64__f4__r7__t1,
+(const void*)ih_CPTR_GET_F64__f4__r7__t2,
+(const void*)ih_CPTR_GET_F64__f4__t0__r0,
+(const void*)ih_CPTR_GET_F64__f4__t0__r1,
+(const void*)ih_CPTR_GET_F64__f4__t0__r2,
+(const void*)ih_CPTR_GET_F64__f4__t0__r3,
+(const void*)ih_CPTR_GET_F64__f4__t0__r4,
+(const void*)ih_CPTR_GET_F64__f4__t0__r5,
+(const void*)ih_CPTR_GET_F64__f4__t0__r6,
+(const void*)ih_CPTR_GET_F64__f4__t0__r7,
+(const void*)ih_CPTR_GET_F64__f4__t0__t0,
+(const void*)ih_CPTR_GET_F64__f4__t0__t1,
+(const void*)ih_CPTR_GET_F64__f4__t0__t2,
+(const void*)ih_CPTR_GET_F64__f4__t1__r0,
+(const void*)ih_CPTR_GET_F64__f4__t1__r1,
+(const void*)ih_CPTR_GET_F64__f4__t1__r2,
+(const void*)ih_CPTR_GET_F64__f4__t1__r3,
+(const void*)ih_CPTR_GET_F64__f4__t1__r4,
+(const void*)ih_CPTR_GET_F64__f4__t1__r5,
+(const void*)ih_CPTR_GET_F64__f4__t1__r6,
+(const void*)ih_CPTR_GET_F64__f4__t1__r7,
+(const void*)ih_CPTR_GET_F64__f4__t1__t0,
+(const void*)ih_CPTR_GET_F64__f4__t1__t1,
+(const void*)ih_CPTR_GET_F64__f4__t1__t2,
+(const void*)ih_CPTR_GET_F64__f4__t2__r0,
+(const void*)ih_CPTR_GET_F64__f4__t2__r1,
+(const void*)ih_CPTR_GET_F64__f4__t2__r2,
+(const void*)ih_CPTR_GET_F64__f4__t2__r3,
+(const void*)ih_CPTR_GET_F64__f4__t2__r4,
+(const void*)ih_CPTR_GET_F64__f4__t2__r5,
+(const void*)ih_CPTR_GET_F64__f4__t2__r6,
+(const void*)ih_CPTR_GET_F64__f4__t2__r7,
+(const void*)ih_CPTR_GET_F64__f4__t2__t0,
+(const void*)ih_CPTR_GET_F64__f4__t2__t1,
+(const void*)ih_CPTR_GET_F64__f4__t2__t2,
+(const void*)ih_CPTR_GET_F64__f5__r0__r0,
+(const void*)ih_CPTR_GET_F64__f5__r0__r1,
+(const void*)ih_CPTR_GET_F64__f5__r0__r2,
+(const void*)ih_CPTR_GET_F64__f5__r0__r3,
+(const void*)ih_CPTR_GET_F64__f5__r0__r4,
+(const void*)ih_CPTR_GET_F64__f5__r0__r5,
+(const void*)ih_CPTR_GET_F64__f5__r0__r6,
+(const void*)ih_CPTR_GET_F64__f5__r0__r7,
+(const void*)ih_CPTR_GET_F64__f5__r0__t0,
+(const void*)ih_CPTR_GET_F64__f5__r0__t1,
+(const void*)ih_CPTR_GET_F64__f5__r0__t2,
+(const void*)ih_CPTR_GET_F64__f5__r1__r0,
+(const void*)ih_CPTR_GET_F64__f5__r1__r1,
+(const void*)ih_CPTR_GET_F64__f5__r1__r2,
+(const void*)ih_CPTR_GET_F64__f5__r1__r3,
+(const void*)ih_CPTR_GET_F64__f5__r1__r4,
+(const void*)ih_CPTR_GET_F64__f5__r1__r5,
+(const void*)ih_CPTR_GET_F64__f5__r1__r6,
+(const void*)ih_CPTR_GET_F64__f5__r1__r7,
+(const void*)ih_CPTR_GET_F64__f5__r1__t0,
+(const void*)ih_CPTR_GET_F64__f5__r1__t1,
+(const void*)ih_CPTR_GET_F64__f5__r1__t2,
+(const void*)ih_CPTR_GET_F64__f5__r2__r0,
+(const void*)ih_CPTR_GET_F64__f5__r2__r1,
+(const void*)ih_CPTR_GET_F64__f5__r2__r2,
+(const void*)ih_CPTR_GET_F64__f5__r2__r3,
+(const void*)ih_CPTR_GET_F64__f5__r2__r4,
+(const void*)ih_CPTR_GET_F64__f5__r2__r5,
+(const void*)ih_CPTR_GET_F64__f5__r2__r6,
+(const void*)ih_CPTR_GET_F64__f5__r2__r7,
+(const void*)ih_CPTR_GET_F64__f5__r2__t0,
+(const void*)ih_CPTR_GET_F64__f5__r2__t1,
+(const void*)ih_CPTR_GET_F64__f5__r2__t2,
+(const void*)ih_CPTR_GET_F64__f5__r3__r0,
+(const void*)ih_CPTR_GET_F64__f5__r3__r1,
+(const void*)ih_CPTR_GET_F64__f5__r3__r2,
+(const void*)ih_CPTR_GET_F64__f5__r3__r3,
+(const void*)ih_CPTR_GET_F64__f5__r3__r4,
+(const void*)ih_CPTR_GET_F64__f5__r3__r5,
+(const void*)ih_CPTR_GET_F64__f5__r3__r6,
+(const void*)ih_CPTR_GET_F64__f5__r3__r7,
+(const void*)ih_CPTR_GET_F64__f5__r3__t0,
+(const void*)ih_CPTR_GET_F64__f5__r3__t1,
+(const void*)ih_CPTR_GET_F64__f5__r3__t2,
+(const void*)ih_CPTR_GET_F64__f5__r4__r0,
+(const void*)ih_CPTR_GET_F64__f5__r4__r1,
+(const void*)ih_CPTR_GET_F64__f5__r4__r2,
+(const void*)ih_CPTR_GET_F64__f5__r4__r3,
+(const void*)ih_CPTR_GET_F64__f5__r4__r4,
+(const void*)ih_CPTR_GET_F64__f5__r4__r5,
+(const void*)ih_CPTR_GET_F64__f5__r4__r6,
+(const void*)ih_CPTR_GET_F64__f5__r4__r7,
+(const void*)ih_CPTR_GET_F64__f5__r4__t0,
+(const void*)ih_CPTR_GET_F64__f5__r4__t1,
+(const void*)ih_CPTR_GET_F64__f5__r4__t2,
+(const void*)ih_CPTR_GET_F64__f5__r5__r0,
+(const void*)ih_CPTR_GET_F64__f5__r5__r1,
+(const void*)ih_CPTR_GET_F64__f5__r5__r2,
+(const void*)ih_CPTR_GET_F64__f5__r5__r3,
+(const void*)ih_CPTR_GET_F64__f5__r5__r4,
+(const void*)ih_CPTR_GET_F64__f5__r5__r5,
+(const void*)ih_CPTR_GET_F64__f5__r5__r6,
+(const void*)ih_CPTR_GET_F64__f5__r5__r7,
+(const void*)ih_CPTR_GET_F64__f5__r5__t0,
+(const void*)ih_CPTR_GET_F64__f5__r5__t1,
+(const void*)ih_CPTR_GET_F64__f5__r5__t2,
+(const void*)ih_CPTR_GET_F64__f5__r6__r0,
+(const void*)ih_CPTR_GET_F64__f5__r6__r1,
+(const void*)ih_CPTR_GET_F64__f5__r6__r2,
+(const void*)ih_CPTR_GET_F64__f5__r6__r3,
+(const void*)ih_CPTR_GET_F64__f5__r6__r4,
+(const void*)ih_CPTR_GET_F64__f5__r6__r5,
+(const void*)ih_CPTR_GET_F64__f5__r6__r6,
+(const void*)ih_CPTR_GET_F64__f5__r6__r7,
+(const void*)ih_CPTR_GET_F64__f5__r6__t0,
+(const void*)ih_CPTR_GET_F64__f5__r6__t1,
+(const void*)ih_CPTR_GET_F64__f5__r6__t2,
+(const void*)ih_CPTR_GET_F64__f5__r7__r0,
+(const void*)ih_CPTR_GET_F64__f5__r7__r1,
+(const void*)ih_CPTR_GET_F64__f5__r7__r2,
+(const void*)ih_CPTR_GET_F64__f5__r7__r3,
+(const void*)ih_CPTR_GET_F64__f5__r7__r4,
+(const void*)ih_CPTR_GET_F64__f5__r7__r5,
+(const void*)ih_CPTR_GET_F64__f5__r7__r6,
+(const void*)ih_CPTR_GET_F64__f5__r7__r7,
+(const void*)ih_CPTR_GET_F64__f5__r7__t0,
+(const void*)ih_CPTR_GET_F64__f5__r7__t1,
+(const void*)ih_CPTR_GET_F64__f5__r7__t2,
+(const void*)ih_CPTR_GET_F64__f5__t0__r0,
+(const void*)ih_CPTR_GET_F64__f5__t0__r1,
+(const void*)ih_CPTR_GET_F64__f5__t0__r2,
+(const void*)ih_CPTR_GET_F64__f5__t0__r3,
+(const void*)ih_CPTR_GET_F64__f5__t0__r4,
+(const void*)ih_CPTR_GET_F64__f5__t0__r5,
+(const void*)ih_CPTR_GET_F64__f5__t0__r6,
+(const void*)ih_CPTR_GET_F64__f5__t0__r7,
+(const void*)ih_CPTR_GET_F64__f5__t0__t0,
+(const void*)ih_CPTR_GET_F64__f5__t0__t1,
+(const void*)ih_CPTR_GET_F64__f5__t0__t2,
+(const void*)ih_CPTR_GET_F64__f5__t1__r0,
+(const void*)ih_CPTR_GET_F64__f5__t1__r1,
+(const void*)ih_CPTR_GET_F64__f5__t1__r2,
+(const void*)ih_CPTR_GET_F64__f5__t1__r3,
+(const void*)ih_CPTR_GET_F64__f5__t1__r4,
+(const void*)ih_CPTR_GET_F64__f5__t1__r5,
+(const void*)ih_CPTR_GET_F64__f5__t1__r6,
+(const void*)ih_CPTR_GET_F64__f5__t1__r7,
+(const void*)ih_CPTR_GET_F64__f5__t1__t0,
+(const void*)ih_CPTR_GET_F64__f5__t1__t1,
+(const void*)ih_CPTR_GET_F64__f5__t1__t2,
+(const void*)ih_CPTR_GET_F64__f5__t2__r0,
+(const void*)ih_CPTR_GET_F64__f5__t2__r1,
+(const void*)ih_CPTR_GET_F64__f5__t2__r2,
+(const void*)ih_CPTR_GET_F64__f5__t2__r3,
+(const void*)ih_CPTR_GET_F64__f5__t2__r4,
+(const void*)ih_CPTR_GET_F64__f5__t2__r5,
+(const void*)ih_CPTR_GET_F64__f5__t2__r6,
+(const void*)ih_CPTR_GET_F64__f5__t2__r7,
+(const void*)ih_CPTR_GET_F64__f5__t2__t0,
+(const void*)ih_CPTR_GET_F64__f5__t2__t1,
+(const void*)ih_CPTR_GET_F64__f5__t2__t2,
+(const void*)ih_CPTR_GET_F64__f6__r0__r0,
+(const void*)ih_CPTR_GET_F64__f6__r0__r1,
+(const void*)ih_CPTR_GET_F64__f6__r0__r2,
+(const void*)ih_CPTR_GET_F64__f6__r0__r3,
+(const void*)ih_CPTR_GET_F64__f6__r0__r4,
+(const void*)ih_CPTR_GET_F64__f6__r0__r5,
+(const void*)ih_CPTR_GET_F64__f6__r0__r6,
+(const void*)ih_CPTR_GET_F64__f6__r0__r7,
+(const void*)ih_CPTR_GET_F64__f6__r0__t0,
+(const void*)ih_CPTR_GET_F64__f6__r0__t1,
+(const void*)ih_CPTR_GET_F64__f6__r0__t2,
+(const void*)ih_CPTR_GET_F64__f6__r1__r0,
+(const void*)ih_CPTR_GET_F64__f6__r1__r1,
+(const void*)ih_CPTR_GET_F64__f6__r1__r2,
+(const void*)ih_CPTR_GET_F64__f6__r1__r3,
+(const void*)ih_CPTR_GET_F64__f6__r1__r4,
+(const void*)ih_CPTR_GET_F64__f6__r1__r5,
+(const void*)ih_CPTR_GET_F64__f6__r1__r6,
+(const void*)ih_CPTR_GET_F64__f6__r1__r7,
+(const void*)ih_CPTR_GET_F64__f6__r1__t0,
+(const void*)ih_CPTR_GET_F64__f6__r1__t1,
+(const void*)ih_CPTR_GET_F64__f6__r1__t2,
+(const void*)ih_CPTR_GET_F64__f6__r2__r0,
+(const void*)ih_CPTR_GET_F64__f6__r2__r1,
+(const void*)ih_CPTR_GET_F64__f6__r2__r2,
+(const void*)ih_CPTR_GET_F64__f6__r2__r3,
+(const void*)ih_CPTR_GET_F64__f6__r2__r4,
+(const void*)ih_CPTR_GET_F64__f6__r2__r5,
+(const void*)ih_CPTR_GET_F64__f6__r2__r6,
+(const void*)ih_CPTR_GET_F64__f6__r2__r7,
+(const void*)ih_CPTR_GET_F64__f6__r2__t0,
+(const void*)ih_CPTR_GET_F64__f6__r2__t1,
+(const void*)ih_CPTR_GET_F64__f6__r2__t2,
+(const void*)ih_CPTR_GET_F64__f6__r3__r0,
+(const void*)ih_CPTR_GET_F64__f6__r3__r1,
+(const void*)ih_CPTR_GET_F64__f6__r3__r2,
+(const void*)ih_CPTR_GET_F64__f6__r3__r3,
+(const void*)ih_CPTR_GET_F64__f6__r3__r4,
+(const void*)ih_CPTR_GET_F64__f6__r3__r5,
+(const void*)ih_CPTR_GET_F64__f6__r3__r6,
+(const void*)ih_CPTR_GET_F64__f6__r3__r7,
+(const void*)ih_CPTR_GET_F64__f6__r3__t0,
+(const void*)ih_CPTR_GET_F64__f6__r3__t1,
+(const void*)ih_CPTR_GET_F64__f6__r3__t2,
+(const void*)ih_CPTR_GET_F64__f6__r4__r0,
+(const void*)ih_CPTR_GET_F64__f6__r4__r1,
+(const void*)ih_CPTR_GET_F64__f6__r4__r2,
+(const void*)ih_CPTR_GET_F64__f6__r4__r3,
+(const void*)ih_CPTR_GET_F64__f6__r4__r4,
+(const void*)ih_CPTR_GET_F64__f6__r4__r5,
+(const void*)ih_CPTR_GET_F64__f6__r4__r6,
+(const void*)ih_CPTR_GET_F64__f6__r4__r7,
+(const void*)ih_CPTR_GET_F64__f6__r4__t0,
+(const void*)ih_CPTR_GET_F64__f6__r4__t1,
+(const void*)ih_CPTR_GET_F64__f6__r4__t2,
+(const void*)ih_CPTR_GET_F64__f6__r5__r0,
+(const void*)ih_CPTR_GET_F64__f6__r5__r1,
+(const void*)ih_CPTR_GET_F64__f6__r5__r2,
+(const void*)ih_CPTR_GET_F64__f6__r5__r3,
+(const void*)ih_CPTR_GET_F64__f6__r5__r4,
+(const void*)ih_CPTR_GET_F64__f6__r5__r5,
+(const void*)ih_CPTR_GET_F64__f6__r5__r6,
+(const void*)ih_CPTR_GET_F64__f6__r5__r7,
+(const void*)ih_CPTR_GET_F64__f6__r5__t0,
+(const void*)ih_CPTR_GET_F64__f6__r5__t1,
+(const void*)ih_CPTR_GET_F64__f6__r5__t2,
+(const void*)ih_CPTR_GET_F64__f6__r6__r0,
+(const void*)ih_CPTR_GET_F64__f6__r6__r1,
+(const void*)ih_CPTR_GET_F64__f6__r6__r2,
+(const void*)ih_CPTR_GET_F64__f6__r6__r3,
+(const void*)ih_CPTR_GET_F64__f6__r6__r4,
+(const void*)ih_CPTR_GET_F64__f6__r6__r5,
+(const void*)ih_CPTR_GET_F64__f6__r6__r6,
+(const void*)ih_CPTR_GET_F64__f6__r6__r7,
+(const void*)ih_CPTR_GET_F64__f6__r6__t0,
+(const void*)ih_CPTR_GET_F64__f6__r6__t1,
+(const void*)ih_CPTR_GET_F64__f6__r6__t2,
+(const void*)ih_CPTR_GET_F64__f6__r7__r0,
+(const void*)ih_CPTR_GET_F64__f6__r7__r1,
+(const void*)ih_CPTR_GET_F64__f6__r7__r2,
+(const void*)ih_CPTR_GET_F64__f6__r7__r3,
+(const void*)ih_CPTR_GET_F64__f6__r7__r4,
+(const void*)ih_CPTR_GET_F64__f6__r7__r5,
+(const void*)ih_CPTR_GET_F64__f6__r7__r6,
+(const void*)ih_CPTR_GET_F64__f6__r7__r7,
+(const void*)ih_CPTR_GET_F64__f6__r7__t0,
+(const void*)ih_CPTR_GET_F64__f6__r7__t1,
+(const void*)ih_CPTR_GET_F64__f6__r7__t2,
+(const void*)ih_CPTR_GET_F64__f6__t0__r0,
+(const void*)ih_CPTR_GET_F64__f6__t0__r1,
+(const void*)ih_CPTR_GET_F64__f6__t0__r2,
+(const void*)ih_CPTR_GET_F64__f6__t0__r3,
+(const void*)ih_CPTR_GET_F64__f6__t0__r4,
+(const void*)ih_CPTR_GET_F64__f6__t0__r5,
+(const void*)ih_CPTR_GET_F64__f6__t0__r6,
+(const void*)ih_CPTR_GET_F64__f6__t0__r7,
+(const void*)ih_CPTR_GET_F64__f6__t0__t0,
+(const void*)ih_CPTR_GET_F64__f6__t0__t1,
+(const void*)ih_CPTR_GET_F64__f6__t0__t2,
+(const void*)ih_CPTR_GET_F64__f6__t1__r0,
+(const void*)ih_CPTR_GET_F64__f6__t1__r1,
+(const void*)ih_CPTR_GET_F64__f6__t1__r2,
+(const void*)ih_CPTR_GET_F64__f6__t1__r3,
+(const void*)ih_CPTR_GET_F64__f6__t1__r4,
+(const void*)ih_CPTR_GET_F64__f6__t1__r5,
+(const void*)ih_CPTR_GET_F64__f6__t1__r6,
+(const void*)ih_CPTR_GET_F64__f6__t1__r7,
+(const void*)ih_CPTR_GET_F64__f6__t1__t0,
+(const void*)ih_CPTR_GET_F64__f6__t1__t1,
+(const void*)ih_CPTR_GET_F64__f6__t1__t2,
+(const void*)ih_CPTR_GET_F64__f6__t2__r0,
+(const void*)ih_CPTR_GET_F64__f6__t2__r1,
+(const void*)ih_CPTR_GET_F64__f6__t2__r2,
+(const void*)ih_CPTR_GET_F64__f6__t2__r3,
+(const void*)ih_CPTR_GET_F64__f6__t2__r4,
+(const void*)ih_CPTR_GET_F64__f6__t2__r5,
+(const void*)ih_CPTR_GET_F64__f6__t2__r6,
+(const void*)ih_CPTR_GET_F64__f6__t2__r7,
+(const void*)ih_CPTR_GET_F64__f6__t2__t0,
+(const void*)ih_CPTR_GET_F64__f6__t2__t1,
+(const void*)ih_CPTR_GET_F64__f6__t2__t2,
+(const void*)ih_CPTR_GET_F64__f7__r0__r0,
+(const void*)ih_CPTR_GET_F64__f7__r0__r1,
+(const void*)ih_CPTR_GET_F64__f7__r0__r2,
+(const void*)ih_CPTR_GET_F64__f7__r0__r3,
+(const void*)ih_CPTR_GET_F64__f7__r0__r4,
+(const void*)ih_CPTR_GET_F64__f7__r0__r5,
+(const void*)ih_CPTR_GET_F64__f7__r0__r6,
+(const void*)ih_CPTR_GET_F64__f7__r0__r7,
+(const void*)ih_CPTR_GET_F64__f7__r0__t0,
+(const void*)ih_CPTR_GET_F64__f7__r0__t1,
+(const void*)ih_CPTR_GET_F64__f7__r0__t2,
+(const void*)ih_CPTR_GET_F64__f7__r1__r0,
+(const void*)ih_CPTR_GET_F64__f7__r1__r1,
+(const void*)ih_CPTR_GET_F64__f7__r1__r2,
+(const void*)ih_CPTR_GET_F64__f7__r1__r3,
+(const void*)ih_CPTR_GET_F64__f7__r1__r4,
+(const void*)ih_CPTR_GET_F64__f7__r1__r5,
+(const void*)ih_CPTR_GET_F64__f7__r1__r6,
+(const void*)ih_CPTR_GET_F64__f7__r1__r7,
+(const void*)ih_CPTR_GET_F64__f7__r1__t0,
+(const void*)ih_CPTR_GET_F64__f7__r1__t1,
+(const void*)ih_CPTR_GET_F64__f7__r1__t2,
+(const void*)ih_CPTR_GET_F64__f7__r2__r0,
+(const void*)ih_CPTR_GET_F64__f7__r2__r1,
+(const void*)ih_CPTR_GET_F64__f7__r2__r2,
+(const void*)ih_CPTR_GET_F64__f7__r2__r3,
+(const void*)ih_CPTR_GET_F64__f7__r2__r4,
+(const void*)ih_CPTR_GET_F64__f7__r2__r5,
+(const void*)ih_CPTR_GET_F64__f7__r2__r6,
+(const void*)ih_CPTR_GET_F64__f7__r2__r7,
+(const void*)ih_CPTR_GET_F64__f7__r2__t0,
+(const void*)ih_CPTR_GET_F64__f7__r2__t1,
+(const void*)ih_CPTR_GET_F64__f7__r2__t2,
+(const void*)ih_CPTR_GET_F64__f7__r3__r0,
+(const void*)ih_CPTR_GET_F64__f7__r3__r1,
+(const void*)ih_CPTR_GET_F64__f7__r3__r2,
+(const void*)ih_CPTR_GET_F64__f7__r3__r3,
+(const void*)ih_CPTR_GET_F64__f7__r3__r4,
+(const void*)ih_CPTR_GET_F64__f7__r3__r5,
+(const void*)ih_CPTR_GET_F64__f7__r3__r6,
+(const void*)ih_CPTR_GET_F64__f7__r3__r7,
+(const void*)ih_CPTR_GET_F64__f7__r3__t0,
+(const void*)ih_CPTR_GET_F64__f7__r3__t1,
+(const void*)ih_CPTR_GET_F64__f7__r3__t2,
+(const void*)ih_CPTR_GET_F64__f7__r4__r0,
+(const void*)ih_CPTR_GET_F64__f7__r4__r1,
+(const void*)ih_CPTR_GET_F64__f7__r4__r2,
+(const void*)ih_CPTR_GET_F64__f7__r4__r3,
+(const void*)ih_CPTR_GET_F64__f7__r4__r4,
+(const void*)ih_CPTR_GET_F64__f7__r4__r5,
+(const void*)ih_CPTR_GET_F64__f7__r4__r6,
+(const void*)ih_CPTR_GET_F64__f7__r4__r7,
+(const void*)ih_CPTR_GET_F64__f7__r4__t0,
+(const void*)ih_CPTR_GET_F64__f7__r4__t1,
+(const void*)ih_CPTR_GET_F64__f7__r4__t2,
+(const void*)ih_CPTR_GET_F64__f7__r5__r0,
+(const void*)ih_CPTR_GET_F64__f7__r5__r1,
+(const void*)ih_CPTR_GET_F64__f7__r5__r2,
+(const void*)ih_CPTR_GET_F64__f7__r5__r3,
+(const void*)ih_CPTR_GET_F64__f7__r5__r4,
+(const void*)ih_CPTR_GET_F64__f7__r5__r5,
+(const void*)ih_CPTR_GET_F64__f7__r5__r6,
+(const void*)ih_CPTR_GET_F64__f7__r5__r7,
+(const void*)ih_CPTR_GET_F64__f7__r5__t0,
+(const void*)ih_CPTR_GET_F64__f7__r5__t1,
+(const void*)ih_CPTR_GET_F64__f7__r5__t2,
+(const void*)ih_CPTR_GET_F64__f7__r6__r0,
+(const void*)ih_CPTR_GET_F64__f7__r6__r1,
+(const void*)ih_CPTR_GET_F64__f7__r6__r2,
+(const void*)ih_CPTR_GET_F64__f7__r6__r3,
+(const void*)ih_CPTR_GET_F64__f7__r6__r4,
+(const void*)ih_CPTR_GET_F64__f7__r6__r5,
+(const void*)ih_CPTR_GET_F64__f7__r6__r6,
+(const void*)ih_CPTR_GET_F64__f7__r6__r7,
+(const void*)ih_CPTR_GET_F64__f7__r6__t0,
+(const void*)ih_CPTR_GET_F64__f7__r6__t1,
+(const void*)ih_CPTR_GET_F64__f7__r6__t2,
+(const void*)ih_CPTR_GET_F64__f7__r7__r0,
+(const void*)ih_CPTR_GET_F64__f7__r7__r1,
+(const void*)ih_CPTR_GET_F64__f7__r7__r2,
+(const void*)ih_CPTR_GET_F64__f7__r7__r3,
+(const void*)ih_CPTR_GET_F64__f7__r7__r4,
+(const void*)ih_CPTR_GET_F64__f7__r7__r5,
+(const void*)ih_CPTR_GET_F64__f7__r7__r6,
+(const void*)ih_CPTR_GET_F64__f7__r7__r7,
+(const void*)ih_CPTR_GET_F64__f7__r7__t0,
+(const void*)ih_CPTR_GET_F64__f7__r7__t1,
+(const void*)ih_CPTR_GET_F64__f7__r7__t2,
+(const void*)ih_CPTR_GET_F64__f7__t0__r0,
+(const void*)ih_CPTR_GET_F64__f7__t0__r1,
+(const void*)ih_CPTR_GET_F64__f7__t0__r2,
+(const void*)ih_CPTR_GET_F64__f7__t0__r3,
+(const void*)ih_CPTR_GET_F64__f7__t0__r4,
+(const void*)ih_CPTR_GET_F64__f7__t0__r5,
+(const void*)ih_CPTR_GET_F64__f7__t0__r6,
+(const void*)ih_CPTR_GET_F64__f7__t0__r7,
+(const void*)ih_CPTR_GET_F64__f7__t0__t0,
+(const void*)ih_CPTR_GET_F64__f7__t0__t1,
+(const void*)ih_CPTR_GET_F64__f7__t0__t2,
+(const void*)ih_CPTR_GET_F64__f7__t1__r0,
+(const void*)ih_CPTR_GET_F64__f7__t1__r1,
+(const void*)ih_CPTR_GET_F64__f7__t1__r2,
+(const void*)ih_CPTR_GET_F64__f7__t1__r3,
+(const void*)ih_CPTR_GET_F64__f7__t1__r4,
+(const void*)ih_CPTR_GET_F64__f7__t1__r5,
+(const void*)ih_CPTR_GET_F64__f7__t1__r6,
+(const void*)ih_CPTR_GET_F64__f7__t1__r7,
+(const void*)ih_CPTR_GET_F64__f7__t1__t0,
+(const void*)ih_CPTR_GET_F64__f7__t1__t1,
+(const void*)ih_CPTR_GET_F64__f7__t1__t2,
+(const void*)ih_CPTR_GET_F64__f7__t2__r0,
+(const void*)ih_CPTR_GET_F64__f7__t2__r1,
+(const void*)ih_CPTR_GET_F64__f7__t2__r2,
+(const void*)ih_CPTR_GET_F64__f7__t2__r3,
+(const void*)ih_CPTR_GET_F64__f7__t2__r4,
+(const void*)ih_CPTR_GET_F64__f7__t2__r5,
+(const void*)ih_CPTR_GET_F64__f7__t2__r6,
+(const void*)ih_CPTR_GET_F64__f7__t2__r7,
+(const void*)ih_CPTR_GET_F64__f7__t2__t0,
+(const void*)ih_CPTR_GET_F64__f7__t2__t1,
+(const void*)ih_CPTR_GET_F64__f7__t2__t2,
+(const void*)ih_CPTR_ADD__r0__r0__r0,
+(const void*)ih_CPTR_ADD__r0__r0__r1,
+(const void*)ih_CPTR_ADD__r0__r0__r2,
+(const void*)ih_CPTR_ADD__r0__r0__r3,
+(const void*)ih_CPTR_ADD__r0__r0__r4,
+(const void*)ih_CPTR_ADD__r0__r0__r5,
+(const void*)ih_CPTR_ADD__r0__r0__r6,
+(const void*)ih_CPTR_ADD__r0__r0__r7,
+(const void*)ih_CPTR_ADD__r0__r0__t0,
+(const void*)ih_CPTR_ADD__r0__r0__t1,
+(const void*)ih_CPTR_ADD__r0__r0__t2,
+(const void*)ih_CPTR_ADD__r0__r1__r0,
+(const void*)ih_CPTR_ADD__r0__r1__r1,
+(const void*)ih_CPTR_ADD__r0__r1__r2,
+(const void*)ih_CPTR_ADD__r0__r1__r3,
+(const void*)ih_CPTR_ADD__r0__r1__r4,
+(const void*)ih_CPTR_ADD__r0__r1__r5,
+(const void*)ih_CPTR_ADD__r0__r1__r6,
+(const void*)ih_CPTR_ADD__r0__r1__r7,
+(const void*)ih_CPTR_ADD__r0__r1__t0,
+(const void*)ih_CPTR_ADD__r0__r1__t1,
+(const void*)ih_CPTR_ADD__r0__r1__t2,
+(const void*)ih_CPTR_ADD__r0__r2__r0,
+(const void*)ih_CPTR_ADD__r0__r2__r1,
+(const void*)ih_CPTR_ADD__r0__r2__r2,
+(const void*)ih_CPTR_ADD__r0__r2__r3,
+(const void*)ih_CPTR_ADD__r0__r2__r4,
+(const void*)ih_CPTR_ADD__r0__r2__r5,
+(const void*)ih_CPTR_ADD__r0__r2__r6,
+(const void*)ih_CPTR_ADD__r0__r2__r7,
+(const void*)ih_CPTR_ADD__r0__r2__t0,
+(const void*)ih_CPTR_ADD__r0__r2__t1,
+(const void*)ih_CPTR_ADD__r0__r2__t2,
+(const void*)ih_CPTR_ADD__r0__r3__r0,
+(const void*)ih_CPTR_ADD__r0__r3__r1,
+(const void*)ih_CPTR_ADD__r0__r3__r2,
+(const void*)ih_CPTR_ADD__r0__r3__r3,
+(const void*)ih_CPTR_ADD__r0__r3__r4,
+(const void*)ih_CPTR_ADD__r0__r3__r5,
+(const void*)ih_CPTR_ADD__r0__r3__r6,
+(const void*)ih_CPTR_ADD__r0__r3__r7,
+(const void*)ih_CPTR_ADD__r0__r3__t0,
+(const void*)ih_CPTR_ADD__r0__r3__t1,
+(const void*)ih_CPTR_ADD__r0__r3__t2,
+(const void*)ih_CPTR_ADD__r0__r4__r0,
+(const void*)ih_CPTR_ADD__r0__r4__r1,
+(const void*)ih_CPTR_ADD__r0__r4__r2,
+(const void*)ih_CPTR_ADD__r0__r4__r3,
+(const void*)ih_CPTR_ADD__r0__r4__r4,
+(const void*)ih_CPTR_ADD__r0__r4__r5,
+(const void*)ih_CPTR_ADD__r0__r4__r6,
+(const void*)ih_CPTR_ADD__r0__r4__r7,
+(const void*)ih_CPTR_ADD__r0__r4__t0,
+(const void*)ih_CPTR_ADD__r0__r4__t1,
+(const void*)ih_CPTR_ADD__r0__r4__t2,
+(const void*)ih_CPTR_ADD__r0__r5__r0,
+(const void*)ih_CPTR_ADD__r0__r5__r1,
+(const void*)ih_CPTR_ADD__r0__r5__r2,
+(const void*)ih_CPTR_ADD__r0__r5__r3,
+(const void*)ih_CPTR_ADD__r0__r5__r4,
+(const void*)ih_CPTR_ADD__r0__r5__r5,
+(const void*)ih_CPTR_ADD__r0__r5__r6,
+(const void*)ih_CPTR_ADD__r0__r5__r7,
+(const void*)ih_CPTR_ADD__r0__r5__t0,
+(const void*)ih_CPTR_ADD__r0__r5__t1,
+(const void*)ih_CPTR_ADD__r0__r5__t2,
+(const void*)ih_CPTR_ADD__r0__r6__r0,
+(const void*)ih_CPTR_ADD__r0__r6__r1,
+(const void*)ih_CPTR_ADD__r0__r6__r2,
+(const void*)ih_CPTR_ADD__r0__r6__r3,
+(const void*)ih_CPTR_ADD__r0__r6__r4,
+(const void*)ih_CPTR_ADD__r0__r6__r5,
+(const void*)ih_CPTR_ADD__r0__r6__r6,
+(const void*)ih_CPTR_ADD__r0__r6__r7,
+(const void*)ih_CPTR_ADD__r0__r6__t0,
+(const void*)ih_CPTR_ADD__r0__r6__t1,
+(const void*)ih_CPTR_ADD__r0__r6__t2,
+(const void*)ih_CPTR_ADD__r0__r7__r0,
+(const void*)ih_CPTR_ADD__r0__r7__r1,
+(const void*)ih_CPTR_ADD__r0__r7__r2,
+(const void*)ih_CPTR_ADD__r0__r7__r3,
+(const void*)ih_CPTR_ADD__r0__r7__r4,
+(const void*)ih_CPTR_ADD__r0__r7__r5,
+(const void*)ih_CPTR_ADD__r0__r7__r6,
+(const void*)ih_CPTR_ADD__r0__r7__r7,
+(const void*)ih_CPTR_ADD__r0__r7__t0,
+(const void*)ih_CPTR_ADD__r0__r7__t1,
+(const void*)ih_CPTR_ADD__r0__r7__t2,
+(const void*)ih_CPTR_ADD__r0__t0__r0,
+(const void*)ih_CPTR_ADD__r0__t0__r1,
+(const void*)ih_CPTR_ADD__r0__t0__r2,
+(const void*)ih_CPTR_ADD__r0__t0__r3,
+(const void*)ih_CPTR_ADD__r0__t0__r4,
+(const void*)ih_CPTR_ADD__r0__t0__r5,
+(const void*)ih_CPTR_ADD__r0__t0__r6,
+(const void*)ih_CPTR_ADD__r0__t0__r7,
+(const void*)ih_CPTR_ADD__r0__t0__t0,
+(const void*)ih_CPTR_ADD__r0__t0__t1,
+(const void*)ih_CPTR_ADD__r0__t0__t2,
+(const void*)ih_CPTR_ADD__r0__t1__r0,
+(const void*)ih_CPTR_ADD__r0__t1__r1,
+(const void*)ih_CPTR_ADD__r0__t1__r2,
+(const void*)ih_CPTR_ADD__r0__t1__r3,
+(const void*)ih_CPTR_ADD__r0__t1__r4,
+(const void*)ih_CPTR_ADD__r0__t1__r5,
+(const void*)ih_CPTR_ADD__r0__t1__r6,
+(const void*)ih_CPTR_ADD__r0__t1__r7,
+(const void*)ih_CPTR_ADD__r0__t1__t0,
+(const void*)ih_CPTR_ADD__r0__t1__t1,
+(const void*)ih_CPTR_ADD__r0__t1__t2,
+(const void*)ih_CPTR_ADD__r0__t2__r0,
+(const void*)ih_CPTR_ADD__r0__t2__r1,
+(const void*)ih_CPTR_ADD__r0__t2__r2,
+(const void*)ih_CPTR_ADD__r0__t2__r3,
+(const void*)ih_CPTR_ADD__r0__t2__r4,
+(const void*)ih_CPTR_ADD__r0__t2__r5,
+(const void*)ih_CPTR_ADD__r0__t2__r6,
+(const void*)ih_CPTR_ADD__r0__t2__r7,
+(const void*)ih_CPTR_ADD__r0__t2__t0,
+(const void*)ih_CPTR_ADD__r0__t2__t1,
+(const void*)ih_CPTR_ADD__r0__t2__t2,
+(const void*)ih_CPTR_ADD__r1__r0__r0,
+(const void*)ih_CPTR_ADD__r1__r0__r1,
+(const void*)ih_CPTR_ADD__r1__r0__r2,
+(const void*)ih_CPTR_ADD__r1__r0__r3,
+(const void*)ih_CPTR_ADD__r1__r0__r4,
+(const void*)ih_CPTR_ADD__r1__r0__r5,
+(const void*)ih_CPTR_ADD__r1__r0__r6,
+(const void*)ih_CPTR_ADD__r1__r0__r7,
+(const void*)ih_CPTR_ADD__r1__r0__t0,
+(const void*)ih_CPTR_ADD__r1__r0__t1,
+(const void*)ih_CPTR_ADD__r1__r0__t2,
+(const void*)ih_CPTR_ADD__r1__r1__r0,
+(const void*)ih_CPTR_ADD__r1__r1__r1,
+(const void*)ih_CPTR_ADD__r1__r1__r2,
+(const void*)ih_CPTR_ADD__r1__r1__r3,
+(const void*)ih_CPTR_ADD__r1__r1__r4,
+(const void*)ih_CPTR_ADD__r1__r1__r5,
+(const void*)ih_CPTR_ADD__r1__r1__r6,
+(const void*)ih_CPTR_ADD__r1__r1__r7,
+(const void*)ih_CPTR_ADD__r1__r1__t0,
+(const void*)ih_CPTR_ADD__r1__r1__t1,
+(const void*)ih_CPTR_ADD__r1__r1__t2,
+(const void*)ih_CPTR_ADD__r1__r2__r0,
+(const void*)ih_CPTR_ADD__r1__r2__r1,
+(const void*)ih_CPTR_ADD__r1__r2__r2,
+(const void*)ih_CPTR_ADD__r1__r2__r3,
+(const void*)ih_CPTR_ADD__r1__r2__r4,
+(const void*)ih_CPTR_ADD__r1__r2__r5,
+(const void*)ih_CPTR_ADD__r1__r2__r6,
+(const void*)ih_CPTR_ADD__r1__r2__r7,
+(const void*)ih_CPTR_ADD__r1__r2__t0,
+(const void*)ih_CPTR_ADD__r1__r2__t1,
+(const void*)ih_CPTR_ADD__r1__r2__t2,
+(const void*)ih_CPTR_ADD__r1__r3__r0,
+(const void*)ih_CPTR_ADD__r1__r3__r1,
+(const void*)ih_CPTR_ADD__r1__r3__r2,
+(const void*)ih_CPTR_ADD__r1__r3__r3,
+(const void*)ih_CPTR_ADD__r1__r3__r4,
+(const void*)ih_CPTR_ADD__r1__r3__r5,
+(const void*)ih_CPTR_ADD__r1__r3__r6,
+(const void*)ih_CPTR_ADD__r1__r3__r7,
+(const void*)ih_CPTR_ADD__r1__r3__t0,
+(const void*)ih_CPTR_ADD__r1__r3__t1,
+(const void*)ih_CPTR_ADD__r1__r3__t2,
+(const void*)ih_CPTR_ADD__r1__r4__r0,
+(const void*)ih_CPTR_ADD__r1__r4__r1,
+(const void*)ih_CPTR_ADD__r1__r4__r2,
+(const void*)ih_CPTR_ADD__r1__r4__r3,
+(const void*)ih_CPTR_ADD__r1__r4__r4,
+(const void*)ih_CPTR_ADD__r1__r4__r5,
+(const void*)ih_CPTR_ADD__r1__r4__r6,
+(const void*)ih_CPTR_ADD__r1__r4__r7,
+(const void*)ih_CPTR_ADD__r1__r4__t0,
+(const void*)ih_CPTR_ADD__r1__r4__t1,
+(const void*)ih_CPTR_ADD__r1__r4__t2,
+(const void*)ih_CPTR_ADD__r1__r5__r0,
+(const void*)ih_CPTR_ADD__r1__r5__r1,
+(const void*)ih_CPTR_ADD__r1__r5__r2,
+(const void*)ih_CPTR_ADD__r1__r5__r3,
+(const void*)ih_CPTR_ADD__r1__r5__r4,
+(const void*)ih_CPTR_ADD__r1__r5__r5,
+(const void*)ih_CPTR_ADD__r1__r5__r6,
+(const void*)ih_CPTR_ADD__r1__r5__r7,
+(const void*)ih_CPTR_ADD__r1__r5__t0,
+(const void*)ih_CPTR_ADD__r1__r5__t1,
+(const void*)ih_CPTR_ADD__r1__r5__t2,
+(const void*)ih_CPTR_ADD__r1__r6__r0,
+(const void*)ih_CPTR_ADD__r1__r6__r1,
+(const void*)ih_CPTR_ADD__r1__r6__r2,
+(const void*)ih_CPTR_ADD__r1__r6__r3,
+(const void*)ih_CPTR_ADD__r1__r6__r4,
+(const void*)ih_CPTR_ADD__r1__r6__r5,
+(const void*)ih_CPTR_ADD__r1__r6__r6,
+(const void*)ih_CPTR_ADD__r1__r6__r7,
+(const void*)ih_CPTR_ADD__r1__r6__t0,
+(const void*)ih_CPTR_ADD__r1__r6__t1,
+(const void*)ih_CPTR_ADD__r1__r6__t2,
+(const void*)ih_CPTR_ADD__r1__r7__r0,
+(const void*)ih_CPTR_ADD__r1__r7__r1,
+(const void*)ih_CPTR_ADD__r1__r7__r2,
+(const void*)ih_CPTR_ADD__r1__r7__r3,
+(const void*)ih_CPTR_ADD__r1__r7__r4,
+(const void*)ih_CPTR_ADD__r1__r7__r5,
+(const void*)ih_CPTR_ADD__r1__r7__r6,
+(const void*)ih_CPTR_ADD__r1__r7__r7,
+(const void*)ih_CPTR_ADD__r1__r7__t0,
+(const void*)ih_CPTR_ADD__r1__r7__t1,
+(const void*)ih_CPTR_ADD__r1__r7__t2,
+(const void*)ih_CPTR_ADD__r1__t0__r0,
+(const void*)ih_CPTR_ADD__r1__t0__r1,
+(const void*)ih_CPTR_ADD__r1__t0__r2,
+(const void*)ih_CPTR_ADD__r1__t0__r3,
+(const void*)ih_CPTR_ADD__r1__t0__r4,
+(const void*)ih_CPTR_ADD__r1__t0__r5,
+(const void*)ih_CPTR_ADD__r1__t0__r6,
+(const void*)ih_CPTR_ADD__r1__t0__r7,
+(const void*)ih_CPTR_ADD__r1__t0__t0,
+(const void*)ih_CPTR_ADD__r1__t0__t1,
+(const void*)ih_CPTR_ADD__r1__t0__t2,
+(const void*)ih_CPTR_ADD__r1__t1__r0,
+(const void*)ih_CPTR_ADD__r1__t1__r1,
+(const void*)ih_CPTR_ADD__r1__t1__r2,
+(const void*)ih_CPTR_ADD__r1__t1__r3,
+(const void*)ih_CPTR_ADD__r1__t1__r4,
+(const void*)ih_CPTR_ADD__r1__t1__r5,
+(const void*)ih_CPTR_ADD__r1__t1__r6,
+(const void*)ih_CPTR_ADD__r1__t1__r7,
+(const void*)ih_CPTR_ADD__r1__t1__t0,
+(const void*)ih_CPTR_ADD__r1__t1__t1,
+(const void*)ih_CPTR_ADD__r1__t1__t2,
+(const void*)ih_CPTR_ADD__r1__t2__r0,
+(const void*)ih_CPTR_ADD__r1__t2__r1,
+(const void*)ih_CPTR_ADD__r1__t2__r2,
+(const void*)ih_CPTR_ADD__r1__t2__r3,
+(const void*)ih_CPTR_ADD__r1__t2__r4,
+(const void*)ih_CPTR_ADD__r1__t2__r5,
+(const void*)ih_CPTR_ADD__r1__t2__r6,
+(const void*)ih_CPTR_ADD__r1__t2__r7,
+(const void*)ih_CPTR_ADD__r1__t2__t0,
+(const void*)ih_CPTR_ADD__r1__t2__t1,
+(const void*)ih_CPTR_ADD__r1__t2__t2,
+(const void*)ih_CPTR_ADD__r2__r0__r0,
+(const void*)ih_CPTR_ADD__r2__r0__r1,
+(const void*)ih_CPTR_ADD__r2__r0__r2,
+(const void*)ih_CPTR_ADD__r2__r0__r3,
+(const void*)ih_CPTR_ADD__r2__r0__r4,
+(const void*)ih_CPTR_ADD__r2__r0__r5,
+(const void*)ih_CPTR_ADD__r2__r0__r6,
+(const void*)ih_CPTR_ADD__r2__r0__r7,
+(const void*)ih_CPTR_ADD__r2__r0__t0,
+(const void*)ih_CPTR_ADD__r2__r0__t1,
+(const void*)ih_CPTR_ADD__r2__r0__t2,
+(const void*)ih_CPTR_ADD__r2__r1__r0,
+(const void*)ih_CPTR_ADD__r2__r1__r1,
+(const void*)ih_CPTR_ADD__r2__r1__r2,
+(const void*)ih_CPTR_ADD__r2__r1__r3,
+(const void*)ih_CPTR_ADD__r2__r1__r4,
+(const void*)ih_CPTR_ADD__r2__r1__r5,
+(const void*)ih_CPTR_ADD__r2__r1__r6,
+(const void*)ih_CPTR_ADD__r2__r1__r7,
+(const void*)ih_CPTR_ADD__r2__r1__t0,
+(const void*)ih_CPTR_ADD__r2__r1__t1,
+(const void*)ih_CPTR_ADD__r2__r1__t2,
+(const void*)ih_CPTR_ADD__r2__r2__r0,
+(const void*)ih_CPTR_ADD__r2__r2__r1,
+(const void*)ih_CPTR_ADD__r2__r2__r2,
+(const void*)ih_CPTR_ADD__r2__r2__r3,
+(const void*)ih_CPTR_ADD__r2__r2__r4,
+(const void*)ih_CPTR_ADD__r2__r2__r5,
+(const void*)ih_CPTR_ADD__r2__r2__r6,
+(const void*)ih_CPTR_ADD__r2__r2__r7,
+(const void*)ih_CPTR_ADD__r2__r2__t0,
+(const void*)ih_CPTR_ADD__r2__r2__t1,
+(const void*)ih_CPTR_ADD__r2__r2__t2,
+(const void*)ih_CPTR_ADD__r2__r3__r0,
+(const void*)ih_CPTR_ADD__r2__r3__r1,
+(const void*)ih_CPTR_ADD__r2__r3__r2,
+(const void*)ih_CPTR_ADD__r2__r3__r3,
+(const void*)ih_CPTR_ADD__r2__r3__r4,
+(const void*)ih_CPTR_ADD__r2__r3__r5,
+(const void*)ih_CPTR_ADD__r2__r3__r6,
+(const void*)ih_CPTR_ADD__r2__r3__r7,
+(const void*)ih_CPTR_ADD__r2__r3__t0,
+(const void*)ih_CPTR_ADD__r2__r3__t1,
+(const void*)ih_CPTR_ADD__r2__r3__t2,
+(const void*)ih_CPTR_ADD__r2__r4__r0,
+(const void*)ih_CPTR_ADD__r2__r4__r1,
+(const void*)ih_CPTR_ADD__r2__r4__r2,
+(const void*)ih_CPTR_ADD__r2__r4__r3,
+(const void*)ih_CPTR_ADD__r2__r4__r4,
+(const void*)ih_CPTR_ADD__r2__r4__r5,
+(const void*)ih_CPTR_ADD__r2__r4__r6,
+(const void*)ih_CPTR_ADD__r2__r4__r7,
+(const void*)ih_CPTR_ADD__r2__r4__t0,
+(const void*)ih_CPTR_ADD__r2__r4__t1,
+(const void*)ih_CPTR_ADD__r2__r4__t2,
+(const void*)ih_CPTR_ADD__r2__r5__r0,
+(const void*)ih_CPTR_ADD__r2__r5__r1,
+(const void*)ih_CPTR_ADD__r2__r5__r2,
+(const void*)ih_CPTR_ADD__r2__r5__r3,
+(const void*)ih_CPTR_ADD__r2__r5__r4,
+(const void*)ih_CPTR_ADD__r2__r5__r5,
+(const void*)ih_CPTR_ADD__r2__r5__r6,
+(const void*)ih_CPTR_ADD__r2__r5__r7,
+(const void*)ih_CPTR_ADD__r2__r5__t0,
+(const void*)ih_CPTR_ADD__r2__r5__t1,
+(const void*)ih_CPTR_ADD__r2__r5__t2,
+(const void*)ih_CPTR_ADD__r2__r6__r0,
+(const void*)ih_CPTR_ADD__r2__r6__r1,
+(const void*)ih_CPTR_ADD__r2__r6__r2,
+(const void*)ih_CPTR_ADD__r2__r6__r3,
+(const void*)ih_CPTR_ADD__r2__r6__r4,
+(const void*)ih_CPTR_ADD__r2__r6__r5,
+(const void*)ih_CPTR_ADD__r2__r6__r6,
+(const void*)ih_CPTR_ADD__r2__r6__r7,
+(const void*)ih_CPTR_ADD__r2__r6__t0,
+(const void*)ih_CPTR_ADD__r2__r6__t1,
+(const void*)ih_CPTR_ADD__r2__r6__t2,
+(const void*)ih_CPTR_ADD__r2__r7__r0,
+(const void*)ih_CPTR_ADD__r2__r7__r1,
+(const void*)ih_CPTR_ADD__r2__r7__r2,
+(const void*)ih_CPTR_ADD__r2__r7__r3,
+(const void*)ih_CPTR_ADD__r2__r7__r4,
+(const void*)ih_CPTR_ADD__r2__r7__r5,
+(const void*)ih_CPTR_ADD__r2__r7__r6,
+(const void*)ih_CPTR_ADD__r2__r7__r7,
+(const void*)ih_CPTR_ADD__r2__r7__t0,
+(const void*)ih_CPTR_ADD__r2__r7__t1,
+(const void*)ih_CPTR_ADD__r2__r7__t2,
+(const void*)ih_CPTR_ADD__r2__t0__r0,
+(const void*)ih_CPTR_ADD__r2__t0__r1,
+(const void*)ih_CPTR_ADD__r2__t0__r2,
+(const void*)ih_CPTR_ADD__r2__t0__r3,
+(const void*)ih_CPTR_ADD__r2__t0__r4,
+(const void*)ih_CPTR_ADD__r2__t0__r5,
+(const void*)ih_CPTR_ADD__r2__t0__r6,
+(const void*)ih_CPTR_ADD__r2__t0__r7,
+(const void*)ih_CPTR_ADD__r2__t0__t0,
+(const void*)ih_CPTR_ADD__r2__t0__t1,
+(const void*)ih_CPTR_ADD__r2__t0__t2,
+(const void*)ih_CPTR_ADD__r2__t1__r0,
+(const void*)ih_CPTR_ADD__r2__t1__r1,
+(const void*)ih_CPTR_ADD__r2__t1__r2,
+(const void*)ih_CPTR_ADD__r2__t1__r3,
+(const void*)ih_CPTR_ADD__r2__t1__r4,
+(const void*)ih_CPTR_ADD__r2__t1__r5,
+(const void*)ih_CPTR_ADD__r2__t1__r6,
+(const void*)ih_CPTR_ADD__r2__t1__r7,
+(const void*)ih_CPTR_ADD__r2__t1__t0,
+(const void*)ih_CPTR_ADD__r2__t1__t1,
+(const void*)ih_CPTR_ADD__r2__t1__t2,
+(const void*)ih_CPTR_ADD__r2__t2__r0,
+(const void*)ih_CPTR_ADD__r2__t2__r1,
+(const void*)ih_CPTR_ADD__r2__t2__r2,
+(const void*)ih_CPTR_ADD__r2__t2__r3,
+(const void*)ih_CPTR_ADD__r2__t2__r4,
+(const void*)ih_CPTR_ADD__r2__t2__r5,
+(const void*)ih_CPTR_ADD__r2__t2__r6,
+(const void*)ih_CPTR_ADD__r2__t2__r7,
+(const void*)ih_CPTR_ADD__r2__t2__t0,
+(const void*)ih_CPTR_ADD__r2__t2__t1,
+(const void*)ih_CPTR_ADD__r2__t2__t2,
+(const void*)ih_CPTR_ADD__r3__r0__r0,
+(const void*)ih_CPTR_ADD__r3__r0__r1,
+(const void*)ih_CPTR_ADD__r3__r0__r2,
+(const void*)ih_CPTR_ADD__r3__r0__r3,
+(const void*)ih_CPTR_ADD__r3__r0__r4,
+(const void*)ih_CPTR_ADD__r3__r0__r5,
+(const void*)ih_CPTR_ADD__r3__r0__r6,
+(const void*)ih_CPTR_ADD__r3__r0__r7,
+(const void*)ih_CPTR_ADD__r3__r0__t0,
+(const void*)ih_CPTR_ADD__r3__r0__t1,
+(const void*)ih_CPTR_ADD__r3__r0__t2,
+(const void*)ih_CPTR_ADD__r3__r1__r0,
+(const void*)ih_CPTR_ADD__r3__r1__r1,
+(const void*)ih_CPTR_ADD__r3__r1__r2,
+(const void*)ih_CPTR_ADD__r3__r1__r3,
+(const void*)ih_CPTR_ADD__r3__r1__r4,
+(const void*)ih_CPTR_ADD__r3__r1__r5,
+(const void*)ih_CPTR_ADD__r3__r1__r6,
+(const void*)ih_CPTR_ADD__r3__r1__r7,
+(const void*)ih_CPTR_ADD__r3__r1__t0,
+(const void*)ih_CPTR_ADD__r3__r1__t1,
+(const void*)ih_CPTR_ADD__r3__r1__t2,
+(const void*)ih_CPTR_ADD__r3__r2__r0,
+(const void*)ih_CPTR_ADD__r3__r2__r1,
+(const void*)ih_CPTR_ADD__r3__r2__r2,
+(const void*)ih_CPTR_ADD__r3__r2__r3,
+(const void*)ih_CPTR_ADD__r3__r2__r4,
+(const void*)ih_CPTR_ADD__r3__r2__r5,
+(const void*)ih_CPTR_ADD__r3__r2__r6,
+(const void*)ih_CPTR_ADD__r3__r2__r7,
+(const void*)ih_CPTR_ADD__r3__r2__t0,
+(const void*)ih_CPTR_ADD__r3__r2__t1,
+(const void*)ih_CPTR_ADD__r3__r2__t2,
+(const void*)ih_CPTR_ADD__r3__r3__r0,
+(const void*)ih_CPTR_ADD__r3__r3__r1,
+(const void*)ih_CPTR_ADD__r3__r3__r2,
+(const void*)ih_CPTR_ADD__r3__r3__r3,
+(const void*)ih_CPTR_ADD__r3__r3__r4,
+(const void*)ih_CPTR_ADD__r3__r3__r5,
+(const void*)ih_CPTR_ADD__r3__r3__r6,
+(const void*)ih_CPTR_ADD__r3__r3__r7,
+(const void*)ih_CPTR_ADD__r3__r3__t0,
+(const void*)ih_CPTR_ADD__r3__r3__t1,
+(const void*)ih_CPTR_ADD__r3__r3__t2,
+(const void*)ih_CPTR_ADD__r3__r4__r0,
+(const void*)ih_CPTR_ADD__r3__r4__r1,
+(const void*)ih_CPTR_ADD__r3__r4__r2,
+(const void*)ih_CPTR_ADD__r3__r4__r3,
+(const void*)ih_CPTR_ADD__r3__r4__r4,
+(const void*)ih_CPTR_ADD__r3__r4__r5,
+(const void*)ih_CPTR_ADD__r3__r4__r6,
+(const void*)ih_CPTR_ADD__r3__r4__r7,
+(const void*)ih_CPTR_ADD__r3__r4__t0,
+(const void*)ih_CPTR_ADD__r3__r4__t1,
+(const void*)ih_CPTR_ADD__r3__r4__t2,
+(const void*)ih_CPTR_ADD__r3__r5__r0,
+(const void*)ih_CPTR_ADD__r3__r5__r1,
+(const void*)ih_CPTR_ADD__r3__r5__r2,
+(const void*)ih_CPTR_ADD__r3__r5__r3,
+(const void*)ih_CPTR_ADD__r3__r5__r4,
+(const void*)ih_CPTR_ADD__r3__r5__r5,
+(const void*)ih_CPTR_ADD__r3__r5__r6,
+(const void*)ih_CPTR_ADD__r3__r5__r7,
+(const void*)ih_CPTR_ADD__r3__r5__t0,
+(const void*)ih_CPTR_ADD__r3__r5__t1,
+(const void*)ih_CPTR_ADD__r3__r5__t2,
+(const void*)ih_CPTR_ADD__r3__r6__r0,
+(const void*)ih_CPTR_ADD__r3__r6__r1,
+(const void*)ih_CPTR_ADD__r3__r6__r2,
+(const void*)ih_CPTR_ADD__r3__r6__r3,
+(const void*)ih_CPTR_ADD__r3__r6__r4,
+(const void*)ih_CPTR_ADD__r3__r6__r5,
+(const void*)ih_CPTR_ADD__r3__r6__r6,
+(const void*)ih_CPTR_ADD__r3__r6__r7,
+(const void*)ih_CPTR_ADD__r3__r6__t0,
+(const void*)ih_CPTR_ADD__r3__r6__t1,
+(const void*)ih_CPTR_ADD__r3__r6__t2,
+(const void*)ih_CPTR_ADD__r3__r7__r0,
+(const void*)ih_CPTR_ADD__r3__r7__r1,
+(const void*)ih_CPTR_ADD__r3__r7__r2,
+(const void*)ih_CPTR_ADD__r3__r7__r3,
+(const void*)ih_CPTR_ADD__r3__r7__r4,
+(const void*)ih_CPTR_ADD__r3__r7__r5,
+(const void*)ih_CPTR_ADD__r3__r7__r6,
+(const void*)ih_CPTR_ADD__r3__r7__r7,
+(const void*)ih_CPTR_ADD__r3__r7__t0,
+(const void*)ih_CPTR_ADD__r3__r7__t1,
+(const void*)ih_CPTR_ADD__r3__r7__t2,
+(const void*)ih_CPTR_ADD__r3__t0__r0,
+(const void*)ih_CPTR_ADD__r3__t0__r1,
+(const void*)ih_CPTR_ADD__r3__t0__r2,
+(const void*)ih_CPTR_ADD__r3__t0__r3,
+(const void*)ih_CPTR_ADD__r3__t0__r4,
+(const void*)ih_CPTR_ADD__r3__t0__r5,
+(const void*)ih_CPTR_ADD__r3__t0__r6,
+(const void*)ih_CPTR_ADD__r3__t0__r7,
+(const void*)ih_CPTR_ADD__r3__t0__t0,
+(const void*)ih_CPTR_ADD__r3__t0__t1,
+(const void*)ih_CPTR_ADD__r3__t0__t2,
+(const void*)ih_CPTR_ADD__r3__t1__r0,
+(const void*)ih_CPTR_ADD__r3__t1__r1,
+(const void*)ih_CPTR_ADD__r3__t1__r2,
+(const void*)ih_CPTR_ADD__r3__t1__r3,
+(const void*)ih_CPTR_ADD__r3__t1__r4,
+(const void*)ih_CPTR_ADD__r3__t1__r5,
+(const void*)ih_CPTR_ADD__r3__t1__r6,
+(const void*)ih_CPTR_ADD__r3__t1__r7,
+(const void*)ih_CPTR_ADD__r3__t1__t0,
+(const void*)ih_CPTR_ADD__r3__t1__t1,
+(const void*)ih_CPTR_ADD__r3__t1__t2,
+(const void*)ih_CPTR_ADD__r3__t2__r0,
+(const void*)ih_CPTR_ADD__r3__t2__r1,
+(const void*)ih_CPTR_ADD__r3__t2__r2,
+(const void*)ih_CPTR_ADD__r3__t2__r3,
+(const void*)ih_CPTR_ADD__r3__t2__r4,
+(const void*)ih_CPTR_ADD__r3__t2__r5,
+(const void*)ih_CPTR_ADD__r3__t2__r6,
+(const void*)ih_CPTR_ADD__r3__t2__r7,
+(const void*)ih_CPTR_ADD__r3__t2__t0,
+(const void*)ih_CPTR_ADD__r3__t2__t1,
+(const void*)ih_CPTR_ADD__r3__t2__t2,
+(const void*)ih_CPTR_ADD__r4__r0__r0,
+(const void*)ih_CPTR_ADD__r4__r0__r1,
+(const void*)ih_CPTR_ADD__r4__r0__r2,
+(const void*)ih_CPTR_ADD__r4__r0__r3,
+(const void*)ih_CPTR_ADD__r4__r0__r4,
+(const void*)ih_CPTR_ADD__r4__r0__r5,
+(const void*)ih_CPTR_ADD__r4__r0__r6,
+(const void*)ih_CPTR_ADD__r4__r0__r7,
+(const void*)ih_CPTR_ADD__r4__r0__t0,
+(const void*)ih_CPTR_ADD__r4__r0__t1,
+(const void*)ih_CPTR_ADD__r4__r0__t2,
+(const void*)ih_CPTR_ADD__r4__r1__r0,
+(const void*)ih_CPTR_ADD__r4__r1__r1,
+(const void*)ih_CPTR_ADD__r4__r1__r2,
+(const void*)ih_CPTR_ADD__r4__r1__r3,
+(const void*)ih_CPTR_ADD__r4__r1__r4,
+(const void*)ih_CPTR_ADD__r4__r1__r5,
+(const void*)ih_CPTR_ADD__r4__r1__r6,
+(const void*)ih_CPTR_ADD__r4__r1__r7,
+(const void*)ih_CPTR_ADD__r4__r1__t0,
+(const void*)ih_CPTR_ADD__r4__r1__t1,
+(const void*)ih_CPTR_ADD__r4__r1__t2,
+(const void*)ih_CPTR_ADD__r4__r2__r0,
+(const void*)ih_CPTR_ADD__r4__r2__r1,
+(const void*)ih_CPTR_ADD__r4__r2__r2,
+(const void*)ih_CPTR_ADD__r4__r2__r3,
+(const void*)ih_CPTR_ADD__r4__r2__r4,
+(const void*)ih_CPTR_ADD__r4__r2__r5,
+(const void*)ih_CPTR_ADD__r4__r2__r6,
+(const void*)ih_CPTR_ADD__r4__r2__r7,
+(const void*)ih_CPTR_ADD__r4__r2__t0,
+(const void*)ih_CPTR_ADD__r4__r2__t1,
+(const void*)ih_CPTR_ADD__r4__r2__t2,
+(const void*)ih_CPTR_ADD__r4__r3__r0,
+(const void*)ih_CPTR_ADD__r4__r3__r1,
+(const void*)ih_CPTR_ADD__r4__r3__r2,
+(const void*)ih_CPTR_ADD__r4__r3__r3,
+(const void*)ih_CPTR_ADD__r4__r3__r4,
+(const void*)ih_CPTR_ADD__r4__r3__r5,
+(const void*)ih_CPTR_ADD__r4__r3__r6,
+(const void*)ih_CPTR_ADD__r4__r3__r7,
+(const void*)ih_CPTR_ADD__r4__r3__t0,
+(const void*)ih_CPTR_ADD__r4__r3__t1,
+(const void*)ih_CPTR_ADD__r4__r3__t2,
+(const void*)ih_CPTR_ADD__r4__r4__r0,
+(const void*)ih_CPTR_ADD__r4__r4__r1,
+(const void*)ih_CPTR_ADD__r4__r4__r2,
+(const void*)ih_CPTR_ADD__r4__r4__r3,
+(const void*)ih_CPTR_ADD__r4__r4__r4,
+(const void*)ih_CPTR_ADD__r4__r4__r5,
+(const void*)ih_CPTR_ADD__r4__r4__r6,
+(const void*)ih_CPTR_ADD__r4__r4__r7,
+(const void*)ih_CPTR_ADD__r4__r4__t0,
+(const void*)ih_CPTR_ADD__r4__r4__t1,
+(const void*)ih_CPTR_ADD__r4__r4__t2,
+(const void*)ih_CPTR_ADD__r4__r5__r0,
+(const void*)ih_CPTR_ADD__r4__r5__r1,
+(const void*)ih_CPTR_ADD__r4__r5__r2,
+(const void*)ih_CPTR_ADD__r4__r5__r3,
+(const void*)ih_CPTR_ADD__r4__r5__r4,
+(const void*)ih_CPTR_ADD__r4__r5__r5,
+(const void*)ih_CPTR_ADD__r4__r5__r6,
+(const void*)ih_CPTR_ADD__r4__r5__r7,
+(const void*)ih_CPTR_ADD__r4__r5__t0,
+(const void*)ih_CPTR_ADD__r4__r5__t1,
+(const void*)ih_CPTR_ADD__r4__r5__t2,
+(const void*)ih_CPTR_ADD__r4__r6__r0,
+(const void*)ih_CPTR_ADD__r4__r6__r1,
+(const void*)ih_CPTR_ADD__r4__r6__r2,
+(const void*)ih_CPTR_ADD__r4__r6__r3,
+(const void*)ih_CPTR_ADD__r4__r6__r4,
+(const void*)ih_CPTR_ADD__r4__r6__r5,
+(const void*)ih_CPTR_ADD__r4__r6__r6,
+(const void*)ih_CPTR_ADD__r4__r6__r7,
+(const void*)ih_CPTR_ADD__r4__r6__t0,
+(const void*)ih_CPTR_ADD__r4__r6__t1,
+(const void*)ih_CPTR_ADD__r4__r6__t2,
+(const void*)ih_CPTR_ADD__r4__r7__r0,
+(const void*)ih_CPTR_ADD__r4__r7__r1,
+(const void*)ih_CPTR_ADD__r4__r7__r2,
+(const void*)ih_CPTR_ADD__r4__r7__r3,
+(const void*)ih_CPTR_ADD__r4__r7__r4,
+(const void*)ih_CPTR_ADD__r4__r7__r5,
+(const void*)ih_CPTR_ADD__r4__r7__r6,
+(const void*)ih_CPTR_ADD__r4__r7__r7,
+(const void*)ih_CPTR_ADD__r4__r7__t0,
+(const void*)ih_CPTR_ADD__r4__r7__t1,
+(const void*)ih_CPTR_ADD__r4__r7__t2,
+(const void*)ih_CPTR_ADD__r4__t0__r0,
+(const void*)ih_CPTR_ADD__r4__t0__r1,
+(const void*)ih_CPTR_ADD__r4__t0__r2,
+(const void*)ih_CPTR_ADD__r4__t0__r3,
+(const void*)ih_CPTR_ADD__r4__t0__r4,
+(const void*)ih_CPTR_ADD__r4__t0__r5,
+(const void*)ih_CPTR_ADD__r4__t0__r6,
+(const void*)ih_CPTR_ADD__r4__t0__r7,
+(const void*)ih_CPTR_ADD__r4__t0__t0,
+(const void*)ih_CPTR_ADD__r4__t0__t1,
+(const void*)ih_CPTR_ADD__r4__t0__t2,
+(const void*)ih_CPTR_ADD__r4__t1__r0,
+(const void*)ih_CPTR_ADD__r4__t1__r1,
+(const void*)ih_CPTR_ADD__r4__t1__r2,
+(const void*)ih_CPTR_ADD__r4__t1__r3,
+(const void*)ih_CPTR_ADD__r4__t1__r4,
+(const void*)ih_CPTR_ADD__r4__t1__r5,
+(const void*)ih_CPTR_ADD__r4__t1__r6,
+(const void*)ih_CPTR_ADD__r4__t1__r7,
+(const void*)ih_CPTR_ADD__r4__t1__t0,
+(const void*)ih_CPTR_ADD__r4__t1__t1,
+(const void*)ih_CPTR_ADD__r4__t1__t2,
+(const void*)ih_CPTR_ADD__r4__t2__r0,
+(const void*)ih_CPTR_ADD__r4__t2__r1,
+(const void*)ih_CPTR_ADD__r4__t2__r2,
+(const void*)ih_CPTR_ADD__r4__t2__r3,
+(const void*)ih_CPTR_ADD__r4__t2__r4,
+(const void*)ih_CPTR_ADD__r4__t2__r5,
+(const void*)ih_CPTR_ADD__r4__t2__r6,
+(const void*)ih_CPTR_ADD__r4__t2__r7,
+(const void*)ih_CPTR_ADD__r4__t2__t0,
+(const void*)ih_CPTR_ADD__r4__t2__t1,
+(const void*)ih_CPTR_ADD__r4__t2__t2,
+(const void*)ih_CPTR_ADD__r5__r0__r0,
+(const void*)ih_CPTR_ADD__r5__r0__r1,
+(const void*)ih_CPTR_ADD__r5__r0__r2,
+(const void*)ih_CPTR_ADD__r5__r0__r3,
+(const void*)ih_CPTR_ADD__r5__r0__r4,
+(const void*)ih_CPTR_ADD__r5__r0__r5,
+(const void*)ih_CPTR_ADD__r5__r0__r6,
+(const void*)ih_CPTR_ADD__r5__r0__r7,
+(const void*)ih_CPTR_ADD__r5__r0__t0,
+(const void*)ih_CPTR_ADD__r5__r0__t1,
+(const void*)ih_CPTR_ADD__r5__r0__t2,
+(const void*)ih_CPTR_ADD__r5__r1__r0,
+(const void*)ih_CPTR_ADD__r5__r1__r1,
+(const void*)ih_CPTR_ADD__r5__r1__r2,
+(const void*)ih_CPTR_ADD__r5__r1__r3,
+(const void*)ih_CPTR_ADD__r5__r1__r4,
+(const void*)ih_CPTR_ADD__r5__r1__r5,
+(const void*)ih_CPTR_ADD__r5__r1__r6,
+(const void*)ih_CPTR_ADD__r5__r1__r7,
+(const void*)ih_CPTR_ADD__r5__r1__t0,
+(const void*)ih_CPTR_ADD__r5__r1__t1,
+(const void*)ih_CPTR_ADD__r5__r1__t2,
+(const void*)ih_CPTR_ADD__r5__r2__r0,
+(const void*)ih_CPTR_ADD__r5__r2__r1,
+(const void*)ih_CPTR_ADD__r5__r2__r2,
+(const void*)ih_CPTR_ADD__r5__r2__r3,
+(const void*)ih_CPTR_ADD__r5__r2__r4,
+(const void*)ih_CPTR_ADD__r5__r2__r5,
+(const void*)ih_CPTR_ADD__r5__r2__r6,
+(const void*)ih_CPTR_ADD__r5__r2__r7,
+(const void*)ih_CPTR_ADD__r5__r2__t0,
+(const void*)ih_CPTR_ADD__r5__r2__t1,
+(const void*)ih_CPTR_ADD__r5__r2__t2,
+(const void*)ih_CPTR_ADD__r5__r3__r0,
+(const void*)ih_CPTR_ADD__r5__r3__r1,
+(const void*)ih_CPTR_ADD__r5__r3__r2,
+(const void*)ih_CPTR_ADD__r5__r3__r3,
+(const void*)ih_CPTR_ADD__r5__r3__r4,
+(const void*)ih_CPTR_ADD__r5__r3__r5,
+(const void*)ih_CPTR_ADD__r5__r3__r6,
+(const void*)ih_CPTR_ADD__r5__r3__r7,
+(const void*)ih_CPTR_ADD__r5__r3__t0,
+(const void*)ih_CPTR_ADD__r5__r3__t1,
+(const void*)ih_CPTR_ADD__r5__r3__t2,
+(const void*)ih_CPTR_ADD__r5__r4__r0,
+(const void*)ih_CPTR_ADD__r5__r4__r1,
+(const void*)ih_CPTR_ADD__r5__r4__r2,
+(const void*)ih_CPTR_ADD__r5__r4__r3,
+(const void*)ih_CPTR_ADD__r5__r4__r4,
+(const void*)ih_CPTR_ADD__r5__r4__r5,
+(const void*)ih_CPTR_ADD__r5__r4__r6,
+(const void*)ih_CPTR_ADD__r5__r4__r7,
+(const void*)ih_CPTR_ADD__r5__r4__t0,
+(const void*)ih_CPTR_ADD__r5__r4__t1,
+(const void*)ih_CPTR_ADD__r5__r4__t2,
+(const void*)ih_CPTR_ADD__r5__r5__r0,
+(const void*)ih_CPTR_ADD__r5__r5__r1,
+(const void*)ih_CPTR_ADD__r5__r5__r2,
+(const void*)ih_CPTR_ADD__r5__r5__r3,
+(const void*)ih_CPTR_ADD__r5__r5__r4,
+(const void*)ih_CPTR_ADD__r5__r5__r5,
+(const void*)ih_CPTR_ADD__r5__r5__r6,
+(const void*)ih_CPTR_ADD__r5__r5__r7,
+(const void*)ih_CPTR_ADD__r5__r5__t0,
+(const void*)ih_CPTR_ADD__r5__r5__t1,
+(const void*)ih_CPTR_ADD__r5__r5__t2,
+(const void*)ih_CPTR_ADD__r5__r6__r0,
+(const void*)ih_CPTR_ADD__r5__r6__r1,
+(const void*)ih_CPTR_ADD__r5__r6__r2,
+(const void*)ih_CPTR_ADD__r5__r6__r3,
+(const void*)ih_CPTR_ADD__r5__r6__r4,
+(const void*)ih_CPTR_ADD__r5__r6__r5,
+(const void*)ih_CPTR_ADD__r5__r6__r6,
+(const void*)ih_CPTR_ADD__r5__r6__r7,
+(const void*)ih_CPTR_ADD__r5__r6__t0,
+(const void*)ih_CPTR_ADD__r5__r6__t1,
+(const void*)ih_CPTR_ADD__r5__r6__t2,
+(const void*)ih_CPTR_ADD__r5__r7__r0,
+(const void*)ih_CPTR_ADD__r5__r7__r1,
+(const void*)ih_CPTR_ADD__r5__r7__r2,
+(const void*)ih_CPTR_ADD__r5__r7__r3,
+(const void*)ih_CPTR_ADD__r5__r7__r4,
+(const void*)ih_CPTR_ADD__r5__r7__r5,
+(const void*)ih_CPTR_ADD__r5__r7__r6,
+(const void*)ih_CPTR_ADD__r5__r7__r7,
+(const void*)ih_CPTR_ADD__r5__r7__t0,
+(const void*)ih_CPTR_ADD__r5__r7__t1,
+(const void*)ih_CPTR_ADD__r5__r7__t2,
+(const void*)ih_CPTR_ADD__r5__t0__r0,
+(const void*)ih_CPTR_ADD__r5__t0__r1,
+(const void*)ih_CPTR_ADD__r5__t0__r2,
+(const void*)ih_CPTR_ADD__r5__t0__r3,
+(const void*)ih_CPTR_ADD__r5__t0__r4,
+(const void*)ih_CPTR_ADD__r5__t0__r5,
+(const void*)ih_CPTR_ADD__r5__t0__r6,
+(const void*)ih_CPTR_ADD__r5__t0__r7,
+(const void*)ih_CPTR_ADD__r5__t0__t0,
+(const void*)ih_CPTR_ADD__r5__t0__t1,
+(const void*)ih_CPTR_ADD__r5__t0__t2,
+(const void*)ih_CPTR_ADD__r5__t1__r0,
+(const void*)ih_CPTR_ADD__r5__t1__r1,
+(const void*)ih_CPTR_ADD__r5__t1__r2,
+(const void*)ih_CPTR_ADD__r5__t1__r3,
+(const void*)ih_CPTR_ADD__r5__t1__r4,
+(const void*)ih_CPTR_ADD__r5__t1__r5,
+(const void*)ih_CPTR_ADD__r5__t1__r6,
+(const void*)ih_CPTR_ADD__r5__t1__r7,
+(const void*)ih_CPTR_ADD__r5__t1__t0,
+(const void*)ih_CPTR_ADD__r5__t1__t1,
+(const void*)ih_CPTR_ADD__r5__t1__t2,
+(const void*)ih_CPTR_ADD__r5__t2__r0,
+(const void*)ih_CPTR_ADD__r5__t2__r1,
+(const void*)ih_CPTR_ADD__r5__t2__r2,
+(const void*)ih_CPTR_ADD__r5__t2__r3,
+(const void*)ih_CPTR_ADD__r5__t2__r4,
+(const void*)ih_CPTR_ADD__r5__t2__r5,
+(const void*)ih_CPTR_ADD__r5__t2__r6,
+(const void*)ih_CPTR_ADD__r5__t2__r7,
+(const void*)ih_CPTR_ADD__r5__t2__t0,
+(const void*)ih_CPTR_ADD__r5__t2__t1,
+(const void*)ih_CPTR_ADD__r5__t2__t2,
+(const void*)ih_CPTR_ADD__r6__r0__r0,
+(const void*)ih_CPTR_ADD__r6__r0__r1,
+(const void*)ih_CPTR_ADD__r6__r0__r2,
+(const void*)ih_CPTR_ADD__r6__r0__r3,
+(const void*)ih_CPTR_ADD__r6__r0__r4,
+(const void*)ih_CPTR_ADD__r6__r0__r5,
+(const void*)ih_CPTR_ADD__r6__r0__r6,
+(const void*)ih_CPTR_ADD__r6__r0__r7,
+(const void*)ih_CPTR_ADD__r6__r0__t0,
+(const void*)ih_CPTR_ADD__r6__r0__t1,
+(const void*)ih_CPTR_ADD__r6__r0__t2,
+(const void*)ih_CPTR_ADD__r6__r1__r0,
+(const void*)ih_CPTR_ADD__r6__r1__r1,
+(const void*)ih_CPTR_ADD__r6__r1__r2,
+(const void*)ih_CPTR_ADD__r6__r1__r3,
+(const void*)ih_CPTR_ADD__r6__r1__r4,
+(const void*)ih_CPTR_ADD__r6__r1__r5,
+(const void*)ih_CPTR_ADD__r6__r1__r6,
+(const void*)ih_CPTR_ADD__r6__r1__r7,
+(const void*)ih_CPTR_ADD__r6__r1__t0,
+(const void*)ih_CPTR_ADD__r6__r1__t1,
+(const void*)ih_CPTR_ADD__r6__r1__t2,
+(const void*)ih_CPTR_ADD__r6__r2__r0,
+(const void*)ih_CPTR_ADD__r6__r2__r1,
+(const void*)ih_CPTR_ADD__r6__r2__r2,
+(const void*)ih_CPTR_ADD__r6__r2__r3,
+(const void*)ih_CPTR_ADD__r6__r2__r4,
+(const void*)ih_CPTR_ADD__r6__r2__r5,
+(const void*)ih_CPTR_ADD__r6__r2__r6,
+(const void*)ih_CPTR_ADD__r6__r2__r7,
+(const void*)ih_CPTR_ADD__r6__r2__t0,
+(const void*)ih_CPTR_ADD__r6__r2__t1,
+(const void*)ih_CPTR_ADD__r6__r2__t2,
+(const void*)ih_CPTR_ADD__r6__r3__r0,
+(const void*)ih_CPTR_ADD__r6__r3__r1,
+(const void*)ih_CPTR_ADD__r6__r3__r2,
+(const void*)ih_CPTR_ADD__r6__r3__r3,
+(const void*)ih_CPTR_ADD__r6__r3__r4,
+(const void*)ih_CPTR_ADD__r6__r3__r5,
+(const void*)ih_CPTR_ADD__r6__r3__r6,
+(const void*)ih_CPTR_ADD__r6__r3__r7,
+(const void*)ih_CPTR_ADD__r6__r3__t0,
+(const void*)ih_CPTR_ADD__r6__r3__t1,
+(const void*)ih_CPTR_ADD__r6__r3__t2,
+(const void*)ih_CPTR_ADD__r6__r4__r0,
+(const void*)ih_CPTR_ADD__r6__r4__r1,
+(const void*)ih_CPTR_ADD__r6__r4__r2,
+(const void*)ih_CPTR_ADD__r6__r4__r3,
+(const void*)ih_CPTR_ADD__r6__r4__r4,
+(const void*)ih_CPTR_ADD__r6__r4__r5,
+(const void*)ih_CPTR_ADD__r6__r4__r6,
+(const void*)ih_CPTR_ADD__r6__r4__r7,
+(const void*)ih_CPTR_ADD__r6__r4__t0,
+(const void*)ih_CPTR_ADD__r6__r4__t1,
+(const void*)ih_CPTR_ADD__r6__r4__t2,
+(const void*)ih_CPTR_ADD__r6__r5__r0,
+(const void*)ih_CPTR_ADD__r6__r5__r1,
+(const void*)ih_CPTR_ADD__r6__r5__r2,
+(const void*)ih_CPTR_ADD__r6__r5__r3,
+(const void*)ih_CPTR_ADD__r6__r5__r4,
+(const void*)ih_CPTR_ADD__r6__r5__r5,
+(const void*)ih_CPTR_ADD__r6__r5__r6,
+(const void*)ih_CPTR_ADD__r6__r5__r7,
+(const void*)ih_CPTR_ADD__r6__r5__t0,
+(const void*)ih_CPTR_ADD__r6__r5__t1,
+(const void*)ih_CPTR_ADD__r6__r5__t2,
+(const void*)ih_CPTR_ADD__r6__r6__r0,
+(const void*)ih_CPTR_ADD__r6__r6__r1,
+(const void*)ih_CPTR_ADD__r6__r6__r2,
+(const void*)ih_CPTR_ADD__r6__r6__r3,
+(const void*)ih_CPTR_ADD__r6__r6__r4,
+(const void*)ih_CPTR_ADD__r6__r6__r5,
+(const void*)ih_CPTR_ADD__r6__r6__r6,
+(const void*)ih_CPTR_ADD__r6__r6__r7,
+(const void*)ih_CPTR_ADD__r6__r6__t0,
+(const void*)ih_CPTR_ADD__r6__r6__t1,
+(const void*)ih_CPTR_ADD__r6__r6__t2,
+(const void*)ih_CPTR_ADD__r6__r7__r0,
+(const void*)ih_CPTR_ADD__r6__r7__r1,
+(const void*)ih_CPTR_ADD__r6__r7__r2,
+(const void*)ih_CPTR_ADD__r6__r7__r3,
+(const void*)ih_CPTR_ADD__r6__r7__r4,
+(const void*)ih_CPTR_ADD__r6__r7__r5,
+(const void*)ih_CPTR_ADD__r6__r7__r6,
+(const void*)ih_CPTR_ADD__r6__r7__r7,
+(const void*)ih_CPTR_ADD__r6__r7__t0,
+(const void*)ih_CPTR_ADD__r6__r7__t1,
+(const void*)ih_CPTR_ADD__r6__r7__t2,
+(const void*)ih_CPTR_ADD__r6__t0__r0,
+(const void*)ih_CPTR_ADD__r6__t0__r1,
+(const void*)ih_CPTR_ADD__r6__t0__r2,
+(const void*)ih_CPTR_ADD__r6__t0__r3,
+(const void*)ih_CPTR_ADD__r6__t0__r4,
+(const void*)ih_CPTR_ADD__r6__t0__r5,
+(const void*)ih_CPTR_ADD__r6__t0__r6,
+(const void*)ih_CPTR_ADD__r6__t0__r7,
+(const void*)ih_CPTR_ADD__r6__t0__t0,
+(const void*)ih_CPTR_ADD__r6__t0__t1,
+(const void*)ih_CPTR_ADD__r6__t0__t2,
+(const void*)ih_CPTR_ADD__r6__t1__r0,
+(const void*)ih_CPTR_ADD__r6__t1__r1,
+(const void*)ih_CPTR_ADD__r6__t1__r2,
+(const void*)ih_CPTR_ADD__r6__t1__r3,
+(const void*)ih_CPTR_ADD__r6__t1__r4,
+(const void*)ih_CPTR_ADD__r6__t1__r5,
+(const void*)ih_CPTR_ADD__r6__t1__r6,
+(const void*)ih_CPTR_ADD__r6__t1__r7,
+(const void*)ih_CPTR_ADD__r6__t1__t0,
+(const void*)ih_CPTR_ADD__r6__t1__t1,
+(const void*)ih_CPTR_ADD__r6__t1__t2,
+(const void*)ih_CPTR_ADD__r6__t2__r0,
+(const void*)ih_CPTR_ADD__r6__t2__r1,
+(const void*)ih_CPTR_ADD__r6__t2__r2,
+(const void*)ih_CPTR_ADD__r6__t2__r3,
+(const void*)ih_CPTR_ADD__r6__t2__r4,
+(const void*)ih_CPTR_ADD__r6__t2__r5,
+(const void*)ih_CPTR_ADD__r6__t2__r6,
+(const void*)ih_CPTR_ADD__r6__t2__r7,
+(const void*)ih_CPTR_ADD__r6__t2__t0,
+(const void*)ih_CPTR_ADD__r6__t2__t1,
+(const void*)ih_CPTR_ADD__r6__t2__t2,
+(const void*)ih_CPTR_ADD__r7__r0__r0,
+(const void*)ih_CPTR_ADD__r7__r0__r1,
+(const void*)ih_CPTR_ADD__r7__r0__r2,
+(const void*)ih_CPTR_ADD__r7__r0__r3,
+(const void*)ih_CPTR_ADD__r7__r0__r4,
+(const void*)ih_CPTR_ADD__r7__r0__r5,
+(const void*)ih_CPTR_ADD__r7__r0__r6,
+(const void*)ih_CPTR_ADD__r7__r0__r7,
+(const void*)ih_CPTR_ADD__r7__r0__t0,
+(const void*)ih_CPTR_ADD__r7__r0__t1,
+(const void*)ih_CPTR_ADD__r7__r0__t2,
+(const void*)ih_CPTR_ADD__r7__r1__r0,
+(const void*)ih_CPTR_ADD__r7__r1__r1,
+(const void*)ih_CPTR_ADD__r7__r1__r2,
+(const void*)ih_CPTR_ADD__r7__r1__r3,
+(const void*)ih_CPTR_ADD__r7__r1__r4,
+(const void*)ih_CPTR_ADD__r7__r1__r5,
+(const void*)ih_CPTR_ADD__r7__r1__r6,
+(const void*)ih_CPTR_ADD__r7__r1__r7,
+(const void*)ih_CPTR_ADD__r7__r1__t0,
+(const void*)ih_CPTR_ADD__r7__r1__t1,
+(const void*)ih_CPTR_ADD__r7__r1__t2,
+(const void*)ih_CPTR_ADD__r7__r2__r0,
+(const void*)ih_CPTR_ADD__r7__r2__r1,
+(const void*)ih_CPTR_ADD__r7__r2__r2,
+(const void*)ih_CPTR_ADD__r7__r2__r3,
+(const void*)ih_CPTR_ADD__r7__r2__r4,
+(const void*)ih_CPTR_ADD__r7__r2__r5,
+(const void*)ih_CPTR_ADD__r7__r2__r6,
+(const void*)ih_CPTR_ADD__r7__r2__r7,
+(const void*)ih_CPTR_ADD__r7__r2__t0,
+(const void*)ih_CPTR_ADD__r7__r2__t1,
+(const void*)ih_CPTR_ADD__r7__r2__t2,
+(const void*)ih_CPTR_ADD__r7__r3__r0,
+(const void*)ih_CPTR_ADD__r7__r3__r1,
+(const void*)ih_CPTR_ADD__r7__r3__r2,
+(const void*)ih_CPTR_ADD__r7__r3__r3,
+(const void*)ih_CPTR_ADD__r7__r3__r4,
+(const void*)ih_CPTR_ADD__r7__r3__r5,
+(const void*)ih_CPTR_ADD__r7__r3__r6,
+(const void*)ih_CPTR_ADD__r7__r3__r7,
+(const void*)ih_CPTR_ADD__r7__r3__t0,
+(const void*)ih_CPTR_ADD__r7__r3__t1,
+(const void*)ih_CPTR_ADD__r7__r3__t2,
+(const void*)ih_CPTR_ADD__r7__r4__r0,
+(const void*)ih_CPTR_ADD__r7__r4__r1,
+(const void*)ih_CPTR_ADD__r7__r4__r2,
+(const void*)ih_CPTR_ADD__r7__r4__r3,
+(const void*)ih_CPTR_ADD__r7__r4__r4,
+(const void*)ih_CPTR_ADD__r7__r4__r5,
+(const void*)ih_CPTR_ADD__r7__r4__r6,
+(const void*)ih_CPTR_ADD__r7__r4__r7,
+(const void*)ih_CPTR_ADD__r7__r4__t0,
+(const void*)ih_CPTR_ADD__r7__r4__t1,
+(const void*)ih_CPTR_ADD__r7__r4__t2,
+(const void*)ih_CPTR_ADD__r7__r5__r0,
+(const void*)ih_CPTR_ADD__r7__r5__r1,
+(const void*)ih_CPTR_ADD__r7__r5__r2,
+(const void*)ih_CPTR_ADD__r7__r5__r3,
+(const void*)ih_CPTR_ADD__r7__r5__r4,
+(const void*)ih_CPTR_ADD__r7__r5__r5,
+(const void*)ih_CPTR_ADD__r7__r5__r6,
+(const void*)ih_CPTR_ADD__r7__r5__r7,
+(const void*)ih_CPTR_ADD__r7__r5__t0,
+(const void*)ih_CPTR_ADD__r7__r5__t1,
+(const void*)ih_CPTR_ADD__r7__r5__t2,
+(const void*)ih_CPTR_ADD__r7__r6__r0,
+(const void*)ih_CPTR_ADD__r7__r6__r1,
+(const void*)ih_CPTR_ADD__r7__r6__r2,
+(const void*)ih_CPTR_ADD__r7__r6__r3,
+(const void*)ih_CPTR_ADD__r7__r6__r4,
+(const void*)ih_CPTR_ADD__r7__r6__r5,
+(const void*)ih_CPTR_ADD__r7__r6__r6,
+(const void*)ih_CPTR_ADD__r7__r6__r7,
+(const void*)ih_CPTR_ADD__r7__r6__t0,
+(const void*)ih_CPTR_ADD__r7__r6__t1,
+(const void*)ih_CPTR_ADD__r7__r6__t2,
+(const void*)ih_CPTR_ADD__r7__r7__r0,
+(const void*)ih_CPTR_ADD__r7__r7__r1,
+(const void*)ih_CPTR_ADD__r7__r7__r2,
+(const void*)ih_CPTR_ADD__r7__r7__r3,
+(const void*)ih_CPTR_ADD__r7__r7__r4,
+(const void*)ih_CPTR_ADD__r7__r7__r5,
+(const void*)ih_CPTR_ADD__r7__r7__r6,
+(const void*)ih_CPTR_ADD__r7__r7__r7,
+(const void*)ih_CPTR_ADD__r7__r7__t0,
+(const void*)ih_CPTR_ADD__r7__r7__t1,
+(const void*)ih_CPTR_ADD__r7__r7__t2,
+(const void*)ih_CPTR_ADD__r7__t0__r0,
+(const void*)ih_CPTR_ADD__r7__t0__r1,
+(const void*)ih_CPTR_ADD__r7__t0__r2,
+(const void*)ih_CPTR_ADD__r7__t0__r3,
+(const void*)ih_CPTR_ADD__r7__t0__r4,
+(const void*)ih_CPTR_ADD__r7__t0__r5,
+(const void*)ih_CPTR_ADD__r7__t0__r6,
+(const void*)ih_CPTR_ADD__r7__t0__r7,
+(const void*)ih_CPTR_ADD__r7__t0__t0,
+(const void*)ih_CPTR_ADD__r7__t0__t1,
+(const void*)ih_CPTR_ADD__r7__t0__t2,
+(const void*)ih_CPTR_ADD__r7__t1__r0,
+(const void*)ih_CPTR_ADD__r7__t1__r1,
+(const void*)ih_CPTR_ADD__r7__t1__r2,
+(const void*)ih_CPTR_ADD__r7__t1__r3,
+(const void*)ih_CPTR_ADD__r7__t1__r4,
+(const void*)ih_CPTR_ADD__r7__t1__r5,
+(const void*)ih_CPTR_ADD__r7__t1__r6,
+(const void*)ih_CPTR_ADD__r7__t1__r7,
+(const void*)ih_CPTR_ADD__r7__t1__t0,
+(const void*)ih_CPTR_ADD__r7__t1__t1,
+(const void*)ih_CPTR_ADD__r7__t1__t2,
+(const void*)ih_CPTR_ADD__r7__t2__r0,
+(const void*)ih_CPTR_ADD__r7__t2__r1,
+(const void*)ih_CPTR_ADD__r7__t2__r2,
+(const void*)ih_CPTR_ADD__r7__t2__r3,
+(const void*)ih_CPTR_ADD__r7__t2__r4,
+(const void*)ih_CPTR_ADD__r7__t2__r5,
+(const void*)ih_CPTR_ADD__r7__t2__r6,
+(const void*)ih_CPTR_ADD__r7__t2__r7,
+(const void*)ih_CPTR_ADD__r7__t2__t0,
+(const void*)ih_CPTR_ADD__r7__t2__t1,
+(const void*)ih_CPTR_ADD__r7__t2__t2,
+(const void*)ih_CPTR_ADD__t0__r0__r0,
+(const void*)ih_CPTR_ADD__t0__r0__r1,
+(const void*)ih_CPTR_ADD__t0__r0__r2,
+(const void*)ih_CPTR_ADD__t0__r0__r3,
+(const void*)ih_CPTR_ADD__t0__r0__r4,
+(const void*)ih_CPTR_ADD__t0__r0__r5,
+(const void*)ih_CPTR_ADD__t0__r0__r6,
+(const void*)ih_CPTR_ADD__t0__r0__r7,
+(const void*)ih_CPTR_ADD__t0__r0__t0,
+(const void*)ih_CPTR_ADD__t0__r0__t1,
+(const void*)ih_CPTR_ADD__t0__r0__t2,
+(const void*)ih_CPTR_ADD__t0__r1__r0,
+(const void*)ih_CPTR_ADD__t0__r1__r1,
+(const void*)ih_CPTR_ADD__t0__r1__r2,
+(const void*)ih_CPTR_ADD__t0__r1__r3,
+(const void*)ih_CPTR_ADD__t0__r1__r4,
+(const void*)ih_CPTR_ADD__t0__r1__r5,
+(const void*)ih_CPTR_ADD__t0__r1__r6,
+(const void*)ih_CPTR_ADD__t0__r1__r7,
+(const void*)ih_CPTR_ADD__t0__r1__t0,
+(const void*)ih_CPTR_ADD__t0__r1__t1,
+(const void*)ih_CPTR_ADD__t0__r1__t2,
+(const void*)ih_CPTR_ADD__t0__r2__r0,
+(const void*)ih_CPTR_ADD__t0__r2__r1,
+(const void*)ih_CPTR_ADD__t0__r2__r2,
+(const void*)ih_CPTR_ADD__t0__r2__r3,
+(const void*)ih_CPTR_ADD__t0__r2__r4,
+(const void*)ih_CPTR_ADD__t0__r2__r5,
+(const void*)ih_CPTR_ADD__t0__r2__r6,
+(const void*)ih_CPTR_ADD__t0__r2__r7,
+(const void*)ih_CPTR_ADD__t0__r2__t0,
+(const void*)ih_CPTR_ADD__t0__r2__t1,
+(const void*)ih_CPTR_ADD__t0__r2__t2,
+(const void*)ih_CPTR_ADD__t0__r3__r0,
+(const void*)ih_CPTR_ADD__t0__r3__r1,
+(const void*)ih_CPTR_ADD__t0__r3__r2,
+(const void*)ih_CPTR_ADD__t0__r3__r3,
+(const void*)ih_CPTR_ADD__t0__r3__r4,
+(const void*)ih_CPTR_ADD__t0__r3__r5,
+(const void*)ih_CPTR_ADD__t0__r3__r6,
+(const void*)ih_CPTR_ADD__t0__r3__r7,
+(const void*)ih_CPTR_ADD__t0__r3__t0,
+(const void*)ih_CPTR_ADD__t0__r3__t1,
+(const void*)ih_CPTR_ADD__t0__r3__t2,
+(const void*)ih_CPTR_ADD__t0__r4__r0,
+(const void*)ih_CPTR_ADD__t0__r4__r1,
+(const void*)ih_CPTR_ADD__t0__r4__r2,
+(const void*)ih_CPTR_ADD__t0__r4__r3,
+(const void*)ih_CPTR_ADD__t0__r4__r4,
+(const void*)ih_CPTR_ADD__t0__r4__r5,
+(const void*)ih_CPTR_ADD__t0__r4__r6,
+(const void*)ih_CPTR_ADD__t0__r4__r7,
+(const void*)ih_CPTR_ADD__t0__r4__t0,
+(const void*)ih_CPTR_ADD__t0__r4__t1,
+(const void*)ih_CPTR_ADD__t0__r4__t2,
+(const void*)ih_CPTR_ADD__t0__r5__r0,
+(const void*)ih_CPTR_ADD__t0__r5__r1,
+(const void*)ih_CPTR_ADD__t0__r5__r2,
+(const void*)ih_CPTR_ADD__t0__r5__r3,
+(const void*)ih_CPTR_ADD__t0__r5__r4,
+(const void*)ih_CPTR_ADD__t0__r5__r5,
+(const void*)ih_CPTR_ADD__t0__r5__r6,
+(const void*)ih_CPTR_ADD__t0__r5__r7,
+(const void*)ih_CPTR_ADD__t0__r5__t0,
+(const void*)ih_CPTR_ADD__t0__r5__t1,
+(const void*)ih_CPTR_ADD__t0__r5__t2,
+(const void*)ih_CPTR_ADD__t0__r6__r0,
+(const void*)ih_CPTR_ADD__t0__r6__r1,
+(const void*)ih_CPTR_ADD__t0__r6__r2,
+(const void*)ih_CPTR_ADD__t0__r6__r3,
+(const void*)ih_CPTR_ADD__t0__r6__r4,
+(const void*)ih_CPTR_ADD__t0__r6__r5,
+(const void*)ih_CPTR_ADD__t0__r6__r6,
+(const void*)ih_CPTR_ADD__t0__r6__r7,
+(const void*)ih_CPTR_ADD__t0__r6__t0,
+(const void*)ih_CPTR_ADD__t0__r6__t1,
+(const void*)ih_CPTR_ADD__t0__r6__t2,
+(const void*)ih_CPTR_ADD__t0__r7__r0,
+(const void*)ih_CPTR_ADD__t0__r7__r1,
+(const void*)ih_CPTR_ADD__t0__r7__r2,
+(const void*)ih_CPTR_ADD__t0__r7__r3,
+(const void*)ih_CPTR_ADD__t0__r7__r4,
+(const void*)ih_CPTR_ADD__t0__r7__r5,
+(const void*)ih_CPTR_ADD__t0__r7__r6,
+(const void*)ih_CPTR_ADD__t0__r7__r7,
+(const void*)ih_CPTR_ADD__t0__r7__t0,
+(const void*)ih_CPTR_ADD__t0__r7__t1,
+(const void*)ih_CPTR_ADD__t0__r7__t2,
+(const void*)ih_CPTR_ADD__t0__t0__r0,
+(const void*)ih_CPTR_ADD__t0__t0__r1,
+(const void*)ih_CPTR_ADD__t0__t0__r2,
+(const void*)ih_CPTR_ADD__t0__t0__r3,
+(const void*)ih_CPTR_ADD__t0__t0__r4,
+(const void*)ih_CPTR_ADD__t0__t0__r5,
+(const void*)ih_CPTR_ADD__t0__t0__r6,
+(const void*)ih_CPTR_ADD__t0__t0__r7,
+(const void*)ih_CPTR_ADD__t0__t0__t0,
+(const void*)ih_CPTR_ADD__t0__t0__t1,
+(const void*)ih_CPTR_ADD__t0__t0__t2,
+(const void*)ih_CPTR_ADD__t0__t1__r0,
+(const void*)ih_CPTR_ADD__t0__t1__r1,
+(const void*)ih_CPTR_ADD__t0__t1__r2,
+(const void*)ih_CPTR_ADD__t0__t1__r3,
+(const void*)ih_CPTR_ADD__t0__t1__r4,
+(const void*)ih_CPTR_ADD__t0__t1__r5,
+(const void*)ih_CPTR_ADD__t0__t1__r6,
+(const void*)ih_CPTR_ADD__t0__t1__r7,
+(const void*)ih_CPTR_ADD__t0__t1__t0,
+(const void*)ih_CPTR_ADD__t0__t1__t1,
+(const void*)ih_CPTR_ADD__t0__t1__t2,
+(const void*)ih_CPTR_ADD__t0__t2__r0,
+(const void*)ih_CPTR_ADD__t0__t2__r1,
+(const void*)ih_CPTR_ADD__t0__t2__r2,
+(const void*)ih_CPTR_ADD__t0__t2__r3,
+(const void*)ih_CPTR_ADD__t0__t2__r4,
+(const void*)ih_CPTR_ADD__t0__t2__r5,
+(const void*)ih_CPTR_ADD__t0__t2__r6,
+(const void*)ih_CPTR_ADD__t0__t2__r7,
+(const void*)ih_CPTR_ADD__t0__t2__t0,
+(const void*)ih_CPTR_ADD__t0__t2__t1,
+(const void*)ih_CPTR_ADD__t0__t2__t2,
+(const void*)ih_CPTR_ADD__t1__r0__r0,
+(const void*)ih_CPTR_ADD__t1__r0__r1,
+(const void*)ih_CPTR_ADD__t1__r0__r2,
+(const void*)ih_CPTR_ADD__t1__r0__r3,
+(const void*)ih_CPTR_ADD__t1__r0__r4,
+(const void*)ih_CPTR_ADD__t1__r0__r5,
+(const void*)ih_CPTR_ADD__t1__r0__r6,
+(const void*)ih_CPTR_ADD__t1__r0__r7,
+(const void*)ih_CPTR_ADD__t1__r0__t0,
+(const void*)ih_CPTR_ADD__t1__r0__t1,
+(const void*)ih_CPTR_ADD__t1__r0__t2,
+(const void*)ih_CPTR_ADD__t1__r1__r0,
+(const void*)ih_CPTR_ADD__t1__r1__r1,
+(const void*)ih_CPTR_ADD__t1__r1__r2,
+(const void*)ih_CPTR_ADD__t1__r1__r3,
+(const void*)ih_CPTR_ADD__t1__r1__r4,
+(const void*)ih_CPTR_ADD__t1__r1__r5,
+(const void*)ih_CPTR_ADD__t1__r1__r6,
+(const void*)ih_CPTR_ADD__t1__r1__r7,
+(const void*)ih_CPTR_ADD__t1__r1__t0,
+(const void*)ih_CPTR_ADD__t1__r1__t1,
+(const void*)ih_CPTR_ADD__t1__r1__t2,
+(const void*)ih_CPTR_ADD__t1__r2__r0,
+(const void*)ih_CPTR_ADD__t1__r2__r1,
+(const void*)ih_CPTR_ADD__t1__r2__r2,
+(const void*)ih_CPTR_ADD__t1__r2__r3,
+(const void*)ih_CPTR_ADD__t1__r2__r4,
+(const void*)ih_CPTR_ADD__t1__r2__r5,
+(const void*)ih_CPTR_ADD__t1__r2__r6,
+(const void*)ih_CPTR_ADD__t1__r2__r7,
+(const void*)ih_CPTR_ADD__t1__r2__t0,
+(const void*)ih_CPTR_ADD__t1__r2__t1,
+(const void*)ih_CPTR_ADD__t1__r2__t2,
+(const void*)ih_CPTR_ADD__t1__r3__r0,
+(const void*)ih_CPTR_ADD__t1__r3__r1,
+(const void*)ih_CPTR_ADD__t1__r3__r2,
+(const void*)ih_CPTR_ADD__t1__r3__r3,
+(const void*)ih_CPTR_ADD__t1__r3__r4,
+(const void*)ih_CPTR_ADD__t1__r3__r5,
+(const void*)ih_CPTR_ADD__t1__r3__r6,
+(const void*)ih_CPTR_ADD__t1__r3__r7,
+(const void*)ih_CPTR_ADD__t1__r3__t0,
+(const void*)ih_CPTR_ADD__t1__r3__t1,
+(const void*)ih_CPTR_ADD__t1__r3__t2,
+(const void*)ih_CPTR_ADD__t1__r4__r0,
+(const void*)ih_CPTR_ADD__t1__r4__r1,
+(const void*)ih_CPTR_ADD__t1__r4__r2,
+(const void*)ih_CPTR_ADD__t1__r4__r3,
+(const void*)ih_CPTR_ADD__t1__r4__r4,
+(const void*)ih_CPTR_ADD__t1__r4__r5,
+(const void*)ih_CPTR_ADD__t1__r4__r6,
+(const void*)ih_CPTR_ADD__t1__r4__r7,
+(const void*)ih_CPTR_ADD__t1__r4__t0,
+(const void*)ih_CPTR_ADD__t1__r4__t1,
+(const void*)ih_CPTR_ADD__t1__r4__t2,
+(const void*)ih_CPTR_ADD__t1__r5__r0,
+(const void*)ih_CPTR_ADD__t1__r5__r1,
+(const void*)ih_CPTR_ADD__t1__r5__r2,
+(const void*)ih_CPTR_ADD__t1__r5__r3,
+(const void*)ih_CPTR_ADD__t1__r5__r4,
+(const void*)ih_CPTR_ADD__t1__r5__r5,
+(const void*)ih_CPTR_ADD__t1__r5__r6,
+(const void*)ih_CPTR_ADD__t1__r5__r7,
+(const void*)ih_CPTR_ADD__t1__r5__t0,
+(const void*)ih_CPTR_ADD__t1__r5__t1,
+(const void*)ih_CPTR_ADD__t1__r5__t2,
+(const void*)ih_CPTR_ADD__t1__r6__r0,
+(const void*)ih_CPTR_ADD__t1__r6__r1,
+(const void*)ih_CPTR_ADD__t1__r6__r2,
+(const void*)ih_CPTR_ADD__t1__r6__r3,
+(const void*)ih_CPTR_ADD__t1__r6__r4,
+(const void*)ih_CPTR_ADD__t1__r6__r5,
+(const void*)ih_CPTR_ADD__t1__r6__r6,
+(const void*)ih_CPTR_ADD__t1__r6__r7,
+(const void*)ih_CPTR_ADD__t1__r6__t0,
+(const void*)ih_CPTR_ADD__t1__r6__t1,
+(const void*)ih_CPTR_ADD__t1__r6__t2,
+(const void*)ih_CPTR_ADD__t1__r7__r0,
+(const void*)ih_CPTR_ADD__t1__r7__r1,
+(const void*)ih_CPTR_ADD__t1__r7__r2,
+(const void*)ih_CPTR_ADD__t1__r7__r3,
+(const void*)ih_CPTR_ADD__t1__r7__r4,
+(const void*)ih_CPTR_ADD__t1__r7__r5,
+(const void*)ih_CPTR_ADD__t1__r7__r6,
+(const void*)ih_CPTR_ADD__t1__r7__r7,
+(const void*)ih_CPTR_ADD__t1__r7__t0,
+(const void*)ih_CPTR_ADD__t1__r7__t1,
+(const void*)ih_CPTR_ADD__t1__r7__t2,
+(const void*)ih_CPTR_ADD__t1__t0__r0,
+(const void*)ih_CPTR_ADD__t1__t0__r1,
+(const void*)ih_CPTR_ADD__t1__t0__r2,
+(const void*)ih_CPTR_ADD__t1__t0__r3,
+(const void*)ih_CPTR_ADD__t1__t0__r4,
+(const void*)ih_CPTR_ADD__t1__t0__r5,
+(const void*)ih_CPTR_ADD__t1__t0__r6,
+(const void*)ih_CPTR_ADD__t1__t0__r7,
+(const void*)ih_CPTR_ADD__t1__t0__t0,
+(const void*)ih_CPTR_ADD__t1__t0__t1,
+(const void*)ih_CPTR_ADD__t1__t0__t2,
+(const void*)ih_CPTR_ADD__t1__t1__r0,
+(const void*)ih_CPTR_ADD__t1__t1__r1,
+(const void*)ih_CPTR_ADD__t1__t1__r2,
+(const void*)ih_CPTR_ADD__t1__t1__r3,
+(const void*)ih_CPTR_ADD__t1__t1__r4,
+(const void*)ih_CPTR_ADD__t1__t1__r5,
+(const void*)ih_CPTR_ADD__t1__t1__r6,
+(const void*)ih_CPTR_ADD__t1__t1__r7,
+(const void*)ih_CPTR_ADD__t1__t1__t0,
+(const void*)ih_CPTR_ADD__t1__t1__t1,
+(const void*)ih_CPTR_ADD__t1__t1__t2,
+(const void*)ih_CPTR_ADD__t1__t2__r0,
+(const void*)ih_CPTR_ADD__t1__t2__r1,
+(const void*)ih_CPTR_ADD__t1__t2__r2,
+(const void*)ih_CPTR_ADD__t1__t2__r3,
+(const void*)ih_CPTR_ADD__t1__t2__r4,
+(const void*)ih_CPTR_ADD__t1__t2__r5,
+(const void*)ih_CPTR_ADD__t1__t2__r6,
+(const void*)ih_CPTR_ADD__t1__t2__r7,
+(const void*)ih_CPTR_ADD__t1__t2__t0,
+(const void*)ih_CPTR_ADD__t1__t2__t1,
+(const void*)ih_CPTR_ADD__t1__t2__t2,
+(const void*)ih_CPTR_ADD__t2__r0__r0,
+(const void*)ih_CPTR_ADD__t2__r0__r1,
+(const void*)ih_CPTR_ADD__t2__r0__r2,
+(const void*)ih_CPTR_ADD__t2__r0__r3,
+(const void*)ih_CPTR_ADD__t2__r0__r4,
+(const void*)ih_CPTR_ADD__t2__r0__r5,
+(const void*)ih_CPTR_ADD__t2__r0__r6,
+(const void*)ih_CPTR_ADD__t2__r0__r7,
+(const void*)ih_CPTR_ADD__t2__r0__t0,
+(const void*)ih_CPTR_ADD__t2__r0__t1,
+(const void*)ih_CPTR_ADD__t2__r0__t2,
+(const void*)ih_CPTR_ADD__t2__r1__r0,
+(const void*)ih_CPTR_ADD__t2__r1__r1,
+(const void*)ih_CPTR_ADD__t2__r1__r2,
+(const void*)ih_CPTR_ADD__t2__r1__r3,
+(const void*)ih_CPTR_ADD__t2__r1__r4,
+(const void*)ih_CPTR_ADD__t2__r1__r5,
+(const void*)ih_CPTR_ADD__t2__r1__r6,
+(const void*)ih_CPTR_ADD__t2__r1__r7,
+(const void*)ih_CPTR_ADD__t2__r1__t0,
+(const void*)ih_CPTR_ADD__t2__r1__t1,
+(const void*)ih_CPTR_ADD__t2__r1__t2,
+(const void*)ih_CPTR_ADD__t2__r2__r0,
+(const void*)ih_CPTR_ADD__t2__r2__r1,
+(const void*)ih_CPTR_ADD__t2__r2__r2,
+(const void*)ih_CPTR_ADD__t2__r2__r3,
+(const void*)ih_CPTR_ADD__t2__r2__r4,
+(const void*)ih_CPTR_ADD__t2__r2__r5,
+(const void*)ih_CPTR_ADD__t2__r2__r6,
+(const void*)ih_CPTR_ADD__t2__r2__r7,
+(const void*)ih_CPTR_ADD__t2__r2__t0,
+(const void*)ih_CPTR_ADD__t2__r2__t1,
+(const void*)ih_CPTR_ADD__t2__r2__t2,
+(const void*)ih_CPTR_ADD__t2__r3__r0,
+(const void*)ih_CPTR_ADD__t2__r3__r1,
+(const void*)ih_CPTR_ADD__t2__r3__r2,
+(const void*)ih_CPTR_ADD__t2__r3__r3,
+(const void*)ih_CPTR_ADD__t2__r3__r4,
+(const void*)ih_CPTR_ADD__t2__r3__r5,
+(const void*)ih_CPTR_ADD__t2__r3__r6,
+(const void*)ih_CPTR_ADD__t2__r3__r7,
+(const void*)ih_CPTR_ADD__t2__r3__t0,
+(const void*)ih_CPTR_ADD__t2__r3__t1,
+(const void*)ih_CPTR_ADD__t2__r3__t2,
+(const void*)ih_CPTR_ADD__t2__r4__r0,
+(const void*)ih_CPTR_ADD__t2__r4__r1,
+(const void*)ih_CPTR_ADD__t2__r4__r2,
+(const void*)ih_CPTR_ADD__t2__r4__r3,
+(const void*)ih_CPTR_ADD__t2__r4__r4,
+(const void*)ih_CPTR_ADD__t2__r4__r5,
+(const void*)ih_CPTR_ADD__t2__r4__r6,
+(const void*)ih_CPTR_ADD__t2__r4__r7,
+(const void*)ih_CPTR_ADD__t2__r4__t0,
+(const void*)ih_CPTR_ADD__t2__r4__t1,
+(const void*)ih_CPTR_ADD__t2__r4__t2,
+(const void*)ih_CPTR_ADD__t2__r5__r0,
+(const void*)ih_CPTR_ADD__t2__r5__r1,
+(const void*)ih_CPTR_ADD__t2__r5__r2,
+(const void*)ih_CPTR_ADD__t2__r5__r3,
+(const void*)ih_CPTR_ADD__t2__r5__r4,
+(const void*)ih_CPTR_ADD__t2__r5__r5,
+(const void*)ih_CPTR_ADD__t2__r5__r6,
+(const void*)ih_CPTR_ADD__t2__r5__r7,
+(const void*)ih_CPTR_ADD__t2__r5__t0,
+(const void*)ih_CPTR_ADD__t2__r5__t1,
+(const void*)ih_CPTR_ADD__t2__r5__t2,
+(const void*)ih_CPTR_ADD__t2__r6__r0,
+(const void*)ih_CPTR_ADD__t2__r6__r1,
+(const void*)ih_CPTR_ADD__t2__r6__r2,
+(const void*)ih_CPTR_ADD__t2__r6__r3,
+(const void*)ih_CPTR_ADD__t2__r6__r4,
+(const void*)ih_CPTR_ADD__t2__r6__r5,
+(const void*)ih_CPTR_ADD__t2__r6__r6,
+(const void*)ih_CPTR_ADD__t2__r6__r7,
+(const void*)ih_CPTR_ADD__t2__r6__t0,
+(const void*)ih_CPTR_ADD__t2__r6__t1,
+(const void*)ih_CPTR_ADD__t2__r6__t2,
+(const void*)ih_CPTR_ADD__t2__r7__r0,
+(const void*)ih_CPTR_ADD__t2__r7__r1,
+(const void*)ih_CPTR_ADD__t2__r7__r2,
+(const void*)ih_CPTR_ADD__t2__r7__r3,
+(const void*)ih_CPTR_ADD__t2__r7__r4,
+(const void*)ih_CPTR_ADD__t2__r7__r5,
+(const void*)ih_CPTR_ADD__t2__r7__r6,
+(const void*)ih_CPTR_ADD__t2__r7__r7,
+(const void*)ih_CPTR_ADD__t2__r7__t0,
+(const void*)ih_CPTR_ADD__t2__r7__t1,
+(const void*)ih_CPTR_ADD__t2__r7__t2,
+(const void*)ih_CPTR_ADD__t2__t0__r0,
+(const void*)ih_CPTR_ADD__t2__t0__r1,
+(const void*)ih_CPTR_ADD__t2__t0__r2,
+(const void*)ih_CPTR_ADD__t2__t0__r3,
+(const void*)ih_CPTR_ADD__t2__t0__r4,
+(const void*)ih_CPTR_ADD__t2__t0__r5,
+(const void*)ih_CPTR_ADD__t2__t0__r6,
+(const void*)ih_CPTR_ADD__t2__t0__r7,
+(const void*)ih_CPTR_ADD__t2__t0__t0,
+(const void*)ih_CPTR_ADD__t2__t0__t1,
+(const void*)ih_CPTR_ADD__t2__t0__t2,
+(const void*)ih_CPTR_ADD__t2__t1__r0,
+(const void*)ih_CPTR_ADD__t2__t1__r1,
+(const void*)ih_CPTR_ADD__t2__t1__r2,
+(const void*)ih_CPTR_ADD__t2__t1__r3,
+(const void*)ih_CPTR_ADD__t2__t1__r4,
+(const void*)ih_CPTR_ADD__t2__t1__r5,
+(const void*)ih_CPTR_ADD__t2__t1__r6,
+(const void*)ih_CPTR_ADD__t2__t1__r7,
+(const void*)ih_CPTR_ADD__t2__t1__t0,
+(const void*)ih_CPTR_ADD__t2__t1__t1,
+(const void*)ih_CPTR_ADD__t2__t1__t2,
+(const void*)ih_CPTR_ADD__t2__t2__r0,
+(const void*)ih_CPTR_ADD__t2__t2__r1,
+(const void*)ih_CPTR_ADD__t2__t2__r2,
+(const void*)ih_CPTR_ADD__t2__t2__r3,
+(const void*)ih_CPTR_ADD__t2__t2__r4,
+(const void*)ih_CPTR_ADD__t2__t2__r5,
+(const void*)ih_CPTR_ADD__t2__t2__r6,
+(const void*)ih_CPTR_ADD__t2__t2__r7,
+(const void*)ih_CPTR_ADD__t2__t2__t0,
+(const void*)ih_CPTR_ADD__t2__t2__t1,
+(const void*)ih_CPTR_ADD__t2__t2__t2,
 (const void*)ih_PSET_I8__r0__r0,
 (const void*)ih_PSET_I8__r0__r1,
 (const void*)ih_PSET_I8__r0__r2,

@@ -50,9 +50,11 @@ type Towers = def
 end
 
 let bench = Towers:new()
+-- `quartz bench/awfy/<name>.qz [scale]`: run `scale` times the standard iterations (bench/awfy/run.lua)
+let SCALE = if @sys.args.len > 0 then (@sys.args[0]):to_int () else 1 end
 var ok = true
 var iter = 0
-for iter < 100:
+for iter < 100 * SCALE:
   if bench:benchmark() != 8191 then ok = false end
   iter = iter + 1
 end

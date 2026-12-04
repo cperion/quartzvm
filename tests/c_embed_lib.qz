@@ -1,0 +1,49 @@
+-- tests/c_embed_lib.qz — the Quartz side of tests/c_embed_host.c: plain functions, and at the end the table a
+-- C host calls them through (src/quartz.h: a program's API is the value of its top level).
+import examples.json2csv
+
+fun add(a, b) = a + b
+
+fun greet(name: str) = "hello, " .. name
+
+-- a table result: fields come back in order
+fun summary(xs: grow) =
+  var sum = 0.0
+  for x in xs do sum = sum + x end
+  [ n = xs.len, sum = sum, mean = if xs.len > 0 then sum / dbl xs.len else 0.0 end ]
+end
+
+-- a grow(f64) result
+fun scaled(xs: grow, k: dbl) =
+  let out = grow.f64 xs.len
+  var i = 0
+  for i < xs.len do
+    out[i] = xs[i] * k
+    i = i + 1
+  end
+  out
+end
+
+-- a list of mixed values
+fun pair(a, b) = [a, b]
+
+fun boom x = @error ("boom " .. str x)
+
+-- state persists across calls
+var counter = 0
+fun bump () =
+  counter = counter + 1
+  counter
+end
+
+def
+  .add
+  .greet
+  .summary
+  .scaled
+  .pair
+  .boom
+  .bump
+  .json_to_csv
+  version = 1
+end

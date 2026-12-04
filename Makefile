@@ -111,6 +111,22 @@ quartz: build/quartz_main.o build/lang.o $(VM_OBJS) $(INTO)
 	@mkdir -p build/gencheck; if timeout 30 ./$@ vm/rt/shape.qz build/gencheck >/dev/null 2>&1; then cp $@ build/quartz.gen; \
 	else echo "  WARNING: the new ./quartz cannot generate C (vm/rt/shape.qz): build/quartz.gen kept"; fi
 
+# Embedding (src/quartz.h): the VM as static libraries for C hosts. libquartz also compiles .qz source;
+# libqvm runs .qasm from `quartz emit`. Link a host with: build/libquartz.a $(LDFLAGS)
+build/libqvm.a: $(VM_OBJS) $(INTO)
+	@rm -f $@; ar rcs $@ $^
+
+build/libquartz.a: build/lang.o $(VM_OBJS) $(INTO)
+	@rm -f $@; ar rcs $@ $^
+
+build/c_embed_host: tests/c_embed_host.c src/quartz.h build/libquartz.a
+	$(CC) $(RTFLAGS) tests/c_embed_host.c build/libquartz.a -o $@ $(LDFLAGS)
+
+embed: build/libqvm.a build/libquartz.a
+
+test-embed: build/c_embed_host
+	./build/c_embed_host tests/c_embed_lib.qz
+
 # Regenerate src/gen/ from vm/ with the generator (it need not build from the current src/gen/); then `make`
 bootstrap:
 	@[ -n "$(QZGEN)" ] || $(MAKE) quartz
@@ -150,4 +166,4 @@ test-gc: quartzvm qvm quartz build/c_actor_plugin.so
 
 clean:
 	rm -rf build quartzvm qvm quartz tilevm
-.PHONY: all bootstrap bootstrap-vm seed verify-fixpoint test test-gc clean
+.PHONY: all bootstrap bootstrap-vm seed verify-fixpoint test test-gc clean embed test-embed

@@ -1,0 +1,190 @@
+-- CSV -> JSON, in plain Quartz: a reader that hands each field to a closure.
+--
+-- Input: RFC 4180 CSV — comma-separated, LF or CRLF line ends, a quoted field may hold commas and line
+-- breaks, and `""` inside quotes is a quote. The first row is the header. Output: a JSON array with one
+-- object per row (keys from the header), one object per line. Values: an empty field is null; `true` and
+-- `false` are booleans; a field that is a JSON number is that number; anything else is a string.
+--
+-- The reader knows nothing about JSON: it calls `on_field(start, stop, quoted)` for each field (the byte
+-- range of its text) and `on_row ()` at the end of each row. The converter's two closures write JSON
+-- straight from the source bytes, so a field is never copied into a string of its own.
+
+fun fail(what: str, i: int) = @error ("csv2json: " .. what .. " at byte " .. str i)
+
+-- ── The reader ──────────────────────────────────────────────────────────────
+fun scan_csv(s: str, on_field, on_row) =
+  let n = s.len
+  var i = 0
+  for i < n do
+    -- a field: quoted (its text is between the quotes) or plain (up to a comma or a line end)
+    if s[i] == 34 then
+      var j = i + 1
+      var go = true
+      for go do
+        if j >= n then fail("unterminated quoted field", i) end
+        if s[j] == 34 then
+          if j + 1 < n and s[j + 1] == 34 then j = j + 2 else go = false end
+        else
+          j = j + 1
+        end
+      end
+      on_field(i + 1, j, true)
+      i = j + 1
+    else
+      var j = i
+      for j < n and s[j] != 44 and s[j] != 10 and s[j] != 13 do j = j + 1 end
+      on_field(i, j, false)
+      i = j
+    end
+    -- what follows it: another field, the end of the row, or the end of the input
+    if i >= n then on_row ()
+    else
+      let c = s[i]
+      if c == 44 then
+        i = i + 1
+        if i == n then
+          on_field(i, i, false)                 -- a trailing comma: the last field is empty
+          on_row ()
+        end
+      else if c == 10 or c == 13 then
+        if c == 13 then i = i + 1 end
+        if i < n and s[i] == 10 then i = i + 1 end
+        on_row ()
+      else
+        fail("unexpected byte after a quoted field", i)
+      end end
+    end
+  end
+end
+
+-- ── JSON output ─────────────────────────────────────────────────────────────
+let HEX = "0123456789abcdef"
+
+-- the field's text as a JSON string; inside quotes, `""` is one quote
+fun put_string(out, s: str, a: int, b: int, quoted: bool) =
+  out:byte 34
+  var j = a
+  for j < b do
+    let c = s[j]
+    if c == 34 then
+      out:put "\\\""
+      if quoted then j = j + 1 end              -- skip the second quote of `""`
+    else if c == 92 then out:put "\\\\"
+    else if c >= 32 then out:byte c
+    else if c == 10 then out:put "\\n"
+    else if c == 13 then out:put "\\r"
+    else if c == 9 then out:put "\\t"
+    else if c == 8 then out:put "\\b"
+    else if c == 12 then out:put "\\f"
+    else
+      out:put "\\u00"
+      out:byte (HEX[c >> 4])
+      out:byte (HEX[c & 15])
+    end end end end end end end end
+    j = j + 1
+  end
+  out:byte 34
+end
+
+fun is_digit c = c >= 48 and c <= 57
+
+-- does s[a, b) follow the JSON number grammar: -?(0|[1-9][0-9]*)(.[0-9]+)?([eE][+-]?[0-9]+)?
+fun is_number(s: str, a: int, b: int): bool =
+  var j = a
+  if j < b and s[j] == 45 then j = j + 1 end
+  if j >= b or not is_digit (s[j]) then return false end
+  if s[j] == 48 then j = j + 1
+  else
+    for j < b and is_digit (s[j]) do j = j + 1 end
+  end
+  if j < b and s[j] == 46 then
+    j = j + 1
+    if j >= b or not is_digit (s[j]) then return false end
+    for j < b and is_digit (s[j]) do j = j + 1 end
+  end
+  if j < b and (s[j] == 101 or s[j] == 69) then
+    j = j + 1
+    if j < b and (s[j] == 43 or s[j] == 45) then j = j + 1 end
+    if j >= b or not is_digit (s[j]) then return false end
+    for j < b and is_digit (s[j]) do j = j + 1 end
+  end
+  j == b
+end
+
+fun is_word(s: str, a: int, b: int, w: str): bool =
+  if b - a != w.len then return false end
+  var k = 0
+  for k < w.len do
+    if s[a + k] != w[k] then return false end
+    k = k + 1
+  end
+  true
+end
+
+fun put_bytes(out, s: str, a: int, b: int) =
+  var j = a
+  for j < b do
+    out:byte (s[j])
+    j = j + 1
+  end
+end
+
+-- a field as a JSON value: empty -> null, true/false, a number as written, else a string
+fun put_value(out, s: str, a: int, b: int, quoted: bool) =
+  if a == b then out:put "null"
+  else if is_word(s, a, b, "true") or is_word(s, a, b, "false") or is_number(s, a, b) then put_bytes(out, s, a, b)
+  else put_string(out, s, a, b, quoted) end end
+end
+
+-- ── The converter ───────────────────────────────────────────────────────────
+fun csv_to_json(s: str): str =
+  let out = string:new (s.len * 2 + 16)
+  let keys = grow ()                            -- each header field, ready as `"name": `
+  let st = [ col = 0, header = true, rows = 0, line = 1 ]
+
+  fun on_field(a: int, b: int, quoted: bool) =
+    if st.header then
+      let k = string:new (b - a + 8)
+      put_string(k, s, a, b, quoted)
+      k:put ": "
+      keys:push k
+    else
+      if st.col >= keys.len then fail("row " .. str (st.line) .. " has more fields than the header", a) end
+      if st.col == 0 then out:put (if st.rows == 0 then "[\n  {" else ",\n  {" end) else out:put ", " end
+      out:put (keys[st.col])
+      put_value(out, s, a, b, quoted)
+    end
+    st.col = st.col + 1
+  end
+
+  fun on_row () =
+    if st.header then
+      st.header = false
+    else
+      if st.col != keys.len then
+        fail("row " .. str (st.line) .. " has " .. str (st.col) .. " fields, the header " .. str (keys.len), 0)
+      end
+      out:byte 125
+      st.rows = st.rows + 1
+    end
+    st.col = 0
+    st.line = st.line + 1
+  end
+
+  scan_csv(s, on_field, on_row)
+  out:put (if st.rows == 0 then "[]\n" else "\n]\n" end)
+  out
+end
+
+-- ── Command line: `./quartz examples/csv2json.qz in.csv out.json` ─────────────
+-- With no arguments (embedded in a C host, src/quartz.h), the program's value is its API.
+if @sys.args.len >= 2 then
+  let src = (@io.read_file (@sys.args[0])) def
+    fun Ok s = s
+    fun Err e = @error ("csv2json: cannot read " .. @sys.args[0] .. ": " .. str e)
+  end
+  let _ = @io.write_file (@sys.args[1]) (csv_to_json src)
+  nil
+else
+  def .csv_to_json end
+end

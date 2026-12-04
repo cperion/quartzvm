@@ -843,6 +843,84 @@ ensure(arena_guide.text.len > 0, "staged C unit emits standalone C with dual-sta
 
 See [examples/c_scope_grow.qz](examples/c_scope_grow.qz) for a complete runnable program (verified with `clang -O2 -Wall -Wextra -Werror -fsanitize=address,undefined`).
 
+### 11.2 The Plain Way Is the Fast Way
+
+For hot code—a parser, a lexer, an interpreter—write **plain functions and loops**, with the hot state in locals and parameters. No grammar compiler, no combinator layer, no runtime code generation: QuartzVM's JIT is built to see through ordinary functions, `int`s, `s[i]`, locals, and loops, and every layer added on top is either free at best or a cost that shows up later (on cold start, in the inline budget, or when a value escapes).
+
+A recursive descent parser written plainly is already a small VM: the input bytes are the program, `s[i]` is the opcode, one function dispatches on it, each grammar construct is a handler, and the host call stack is the VM's return stack. Give every handler the same parameter layout—static state first, the hot position next, extras last—so calls between handlers move nothing:
+
+```quartz
+-- `[1, [2, 3], []]`: lists of numbers. Every handler is `(s, n, i) -> position after it, or -1`
+-- (an internal hot-path protocol; the boundary, `reads_list`, answers with a `bool`).
+fun list_spaces(s: str, n: int, i: int): int =
+  var j = i
+  for j < n and s[j] == 32 do j = j + 1 end
+  j
+end
+
+fun list_number(s: str, n: int, i: int): int =
+  var j = i
+  for j < n and s[j] >= 48 and s[j] <= 57 do j = j + 1 end
+  if j == i then -1 else list_spaces(s, n, j) end
+end
+
+-- the dispatcher: the opcode is the byte at i
+fun list_item(s: str, n: int, i: int): int =
+  if i < n and s[i] == 91 then list_open(s, n, i) else list_number(s, n, i) end
+end
+
+-- nesting rides on the host call stack: `list_item` may call `list_open` again
+fun list_open(s: str, n: int, i: int): int =
+  var j = list_spaces(s, n, i + 1)
+  if j < n and s[j] == 93 then return list_spaces(s, n, j + 1) end
+  for j >= 0 do
+    j = list_item(s, n, j)
+    if j < 0 or j >= n then return -1 end
+    let sep = s[j]
+    j = list_spaces(s, n, j + 1)
+    if sep == 93 then return j end
+    if sep != 44 then return -1 end
+  end
+  -1
+end
+
+fun reads_list(src: str): bool =
+  let n = src.len
+  list_item(src, n, list_spaces(src, n, 0)) == n
+end
+
+ensure(reads_list "[1, [2, 3], []]", "plain handlers accept nested lists")
+ensure(not (reads_list "[1, [2,, 3]]") and not (reads_list "[1, 2"), "plain handlers reject malformed lists")
+```
+
+Measured on an 11 KB JSON validator (all variants verified on the same accept/reject cases):
+
+| Shape | Warm | Cold |
+|---|---|---|
+| **Plain recursive functions, one `(s, n, i)` layout** | **64 µs** | 4.9 ms |
+| The same with inconsistent signatures and `s.len` recomputed | 73 µs | 1.5 ms |
+| The same state in a `self` table, handlers as `meta` methods | 63 µs | 4.7 ms |
+| Tail-calling handlers, nesting kept in a `grow` instead of the host stack | 80 µs | 2.0 ms |
+| Continuation-passing handlers | 86–118 µs | 9.5–17 ms |
+| Closure combinators built from a grammar description | 383 µs | 14.5 ms |
+| A PEG grammar compiled lazily at run time | 162–186 µs | 235 ms |
+
+And on an AArch64 simulator (real A64 encodings, decoded at run time, 2.2 M guest instructions):
+
+| Interpreter loop | MIPS |
+|---|---|
+| **One plain function, `pc` and flags in locals** | **62** |
+| `pc` and flags in a `self` table, the loop inside a method | 49 |
+| One `exec` method per instruction on a `self` table | 35–42 |
+
+What the tables say:
+- **Plain wins.** The grammar compiler, the combinators, and CPS each cost more than the plain functions they replace; a runtime grammar compiler is the wrong kind of laziness, because its own compile-time code goes through the JIT and is paid for on every cold start.
+- **State that changes every step belongs in locals and parameters.** In the interpreter, `pc` and the flags change on every guest instruction; written to a table they become stores, and the plain loop is fastest.
+- **Nesting on the host stack is the fast default.** Keep it in a `grow` (tail-calling handlers) only when depth must be unbounded: that costs about a quarter at steady state.
+- **Closures are helpers and vocabulary words.** One passed down to a callee that inlines it stays virtual and costs nothing; continuations that must outlive a call are paid for.
+
+**A `self` table with handlers as methods** is a way to *organize* a machine—the `meta` is its definition, each table is one running machine, and while `self` stays virtual (at most 8 fields, not escaping, crossing only calls that inline) each handler holds only the fields it touches. It cost nothing in the JSON parser, where handlers are small and the position changes once per token. It is not a speed trick: in a tight dispatch loop, or behind a handler too large to inline, it is slower than the plain loop. Reach for it for structure; measure before relying on it for speed.
+
 ## 12. Connecting Behavior
 
 | Need | Quartz idiom |
@@ -855,6 +933,7 @@ See [examples/c_scope_grow.qz](examples/c_scope_grow.qz) for a complete runnable
 | Lexical scope import | `let ..vocab` or `let ..vocab in … end` |
 | Closed multi-way dispatch | `union` value applied to a handler table (`val def … end`) |
 | Compile-time code generation | `quartz emit` / `--pe` first; `lib/staged.qz` or `@` hooks when emitting source |
+| Fast parser, lexer, or interpreter | Plain functions and loops, hot state in locals and parameters, one handler layout (§11.2) |
 | Zero-GC standalone C systems code | Plain Quartz `fun`s + `lib/c_arena.qz` (`activity D:`, `scoped S0:`, `grow_vec`) behind `export fun` ABI edges (§11.1) |
 
 ---

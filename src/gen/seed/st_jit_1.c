@@ -21105,3 +21105,4188 @@ Val VM_CC st_XMUL_FFF__f7__f7__f6(VM_ARGS) {
 Val VM_CC st_XMUL_FFF__f7__f7__f7(VM_ARGS) {
   f7 = f7 * f7; NEXT();
 }
+Val VM_CC st_XMUL_FFK__f0__f0(VM_ARGS) {
+  f0 = f0 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f0__f1(VM_ARGS) {
+  f0 = f1 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f0__f2(VM_ARGS) {
+  f0 = f2 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f0__f3(VM_ARGS) {
+  f0 = f3 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f0__f4(VM_ARGS) {
+  f0 = f4 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f0__f5(VM_ARGS) {
+  f0 = f5 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f0__f6(VM_ARGS) {
+  f0 = f6 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f0__f7(VM_ARGS) {
+  f0 = f7 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f1__f0(VM_ARGS) {
+  f1 = f0 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f1__f1(VM_ARGS) {
+  f1 = f1 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f1__f2(VM_ARGS) {
+  f1 = f2 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f1__f3(VM_ARGS) {
+  f1 = f3 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f1__f4(VM_ARGS) {
+  f1 = f4 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f1__f5(VM_ARGS) {
+  f1 = f5 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f1__f6(VM_ARGS) {
+  f1 = f6 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f1__f7(VM_ARGS) {
+  f1 = f7 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f2__f0(VM_ARGS) {
+  f2 = f0 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f2__f1(VM_ARGS) {
+  f2 = f1 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f2__f2(VM_ARGS) {
+  f2 = f2 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f2__f3(VM_ARGS) {
+  f2 = f3 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f2__f4(VM_ARGS) {
+  f2 = f4 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f2__f5(VM_ARGS) {
+  f2 = f5 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f2__f6(VM_ARGS) {
+  f2 = f6 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f2__f7(VM_ARGS) {
+  f2 = f7 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f3__f0(VM_ARGS) {
+  f3 = f0 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f3__f1(VM_ARGS) {
+  f3 = f1 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f3__f2(VM_ARGS) {
+  f3 = f2 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f3__f3(VM_ARGS) {
+  f3 = f3 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f3__f4(VM_ARGS) {
+  f3 = f4 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f3__f5(VM_ARGS) {
+  f3 = f5 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f3__f6(VM_ARGS) {
+  f3 = f6 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f3__f7(VM_ARGS) {
+  f3 = f7 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f4__f0(VM_ARGS) {
+  f4 = f0 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f4__f1(VM_ARGS) {
+  f4 = f1 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f4__f2(VM_ARGS) {
+  f4 = f2 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f4__f3(VM_ARGS) {
+  f4 = f3 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f4__f4(VM_ARGS) {
+  f4 = f4 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f4__f5(VM_ARGS) {
+  f4 = f5 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f4__f6(VM_ARGS) {
+  f4 = f6 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f4__f7(VM_ARGS) {
+  f4 = f7 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f5__f0(VM_ARGS) {
+  f5 = f0 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f5__f1(VM_ARGS) {
+  f5 = f1 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f5__f2(VM_ARGS) {
+  f5 = f2 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f5__f3(VM_ARGS) {
+  f5 = f3 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f5__f4(VM_ARGS) {
+  f5 = f4 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f5__f5(VM_ARGS) {
+  f5 = f5 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f5__f6(VM_ARGS) {
+  f5 = f6 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f5__f7(VM_ARGS) {
+  f5 = f7 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f6__f0(VM_ARGS) {
+  f6 = f0 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f6__f1(VM_ARGS) {
+  f6 = f1 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f6__f2(VM_ARGS) {
+  f6 = f2 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f6__f3(VM_ARGS) {
+  f6 = f3 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f6__f4(VM_ARGS) {
+  f6 = f4 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f6__f5(VM_ARGS) {
+  f6 = f5 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f6__f6(VM_ARGS) {
+  f6 = f6 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f6__f7(VM_ARGS) {
+  f6 = f7 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f7__f0(VM_ARGS) {
+  f7 = f0 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f7__f1(VM_ARGS) {
+  f7 = f1 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f7__f2(VM_ARGS) {
+  f7 = f2 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f7__f3(VM_ARGS) {
+  f7 = f3 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f7__f4(VM_ARGS) {
+  f7 = f4 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f7__f5(VM_ARGS) {
+  f7 = f5 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f7__f6(VM_ARGS) {
+  f7 = f6 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_XMUL_FFK__f7__f7(VM_ARGS) {
+  f7 = f7 * AS_DBL(K64()); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r0__r0(VM_ARGS) {
+  r0 = DBITS(val_todbl(r0) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r0__r1(VM_ARGS) {
+  r0 = DBITS(val_todbl(r0) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r0__r2(VM_ARGS) {
+  r0 = DBITS(val_todbl(r0) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r0__r3(VM_ARGS) {
+  r0 = DBITS(val_todbl(r0) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r0__r4(VM_ARGS) {
+  r0 = DBITS(val_todbl(r0) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r0__r5(VM_ARGS) {
+  r0 = DBITS(val_todbl(r0) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r0__r6(VM_ARGS) {
+  r0 = DBITS(val_todbl(r0) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r0__r7(VM_ARGS) {
+  r0 = DBITS(val_todbl(r0) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r0__t0(VM_ARGS) {
+  r0 = DBITS(val_todbl(r0) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r0__t1(VM_ARGS) {
+  r0 = DBITS(val_todbl(r0) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r0__t2(VM_ARGS) {
+  r0 = DBITS(val_todbl(r0) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r1__r0(VM_ARGS) {
+  r0 = DBITS(val_todbl(r1) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r1__r1(VM_ARGS) {
+  r0 = DBITS(val_todbl(r1) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r1__r2(VM_ARGS) {
+  r0 = DBITS(val_todbl(r1) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r1__r3(VM_ARGS) {
+  r0 = DBITS(val_todbl(r1) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r1__r4(VM_ARGS) {
+  r0 = DBITS(val_todbl(r1) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r1__r5(VM_ARGS) {
+  r0 = DBITS(val_todbl(r1) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r1__r6(VM_ARGS) {
+  r0 = DBITS(val_todbl(r1) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r1__r7(VM_ARGS) {
+  r0 = DBITS(val_todbl(r1) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r1__t0(VM_ARGS) {
+  r0 = DBITS(val_todbl(r1) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r1__t1(VM_ARGS) {
+  r0 = DBITS(val_todbl(r1) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r1__t2(VM_ARGS) {
+  r0 = DBITS(val_todbl(r1) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r2__r0(VM_ARGS) {
+  r0 = DBITS(val_todbl(r2) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r2__r1(VM_ARGS) {
+  r0 = DBITS(val_todbl(r2) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r2__r2(VM_ARGS) {
+  r0 = DBITS(val_todbl(r2) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r2__r3(VM_ARGS) {
+  r0 = DBITS(val_todbl(r2) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r2__r4(VM_ARGS) {
+  r0 = DBITS(val_todbl(r2) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r2__r5(VM_ARGS) {
+  r0 = DBITS(val_todbl(r2) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r2__r6(VM_ARGS) {
+  r0 = DBITS(val_todbl(r2) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r2__r7(VM_ARGS) {
+  r0 = DBITS(val_todbl(r2) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r2__t0(VM_ARGS) {
+  r0 = DBITS(val_todbl(r2) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r2__t1(VM_ARGS) {
+  r0 = DBITS(val_todbl(r2) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r2__t2(VM_ARGS) {
+  r0 = DBITS(val_todbl(r2) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r3__r0(VM_ARGS) {
+  r0 = DBITS(val_todbl(r3) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r3__r1(VM_ARGS) {
+  r0 = DBITS(val_todbl(r3) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r3__r2(VM_ARGS) {
+  r0 = DBITS(val_todbl(r3) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r3__r3(VM_ARGS) {
+  r0 = DBITS(val_todbl(r3) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r3__r4(VM_ARGS) {
+  r0 = DBITS(val_todbl(r3) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r3__r5(VM_ARGS) {
+  r0 = DBITS(val_todbl(r3) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r3__r6(VM_ARGS) {
+  r0 = DBITS(val_todbl(r3) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r3__r7(VM_ARGS) {
+  r0 = DBITS(val_todbl(r3) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r3__t0(VM_ARGS) {
+  r0 = DBITS(val_todbl(r3) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r3__t1(VM_ARGS) {
+  r0 = DBITS(val_todbl(r3) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r3__t2(VM_ARGS) {
+  r0 = DBITS(val_todbl(r3) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r4__r0(VM_ARGS) {
+  r0 = DBITS(val_todbl(r4) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r4__r1(VM_ARGS) {
+  r0 = DBITS(val_todbl(r4) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r4__r2(VM_ARGS) {
+  r0 = DBITS(val_todbl(r4) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r4__r3(VM_ARGS) {
+  r0 = DBITS(val_todbl(r4) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r4__r4(VM_ARGS) {
+  r0 = DBITS(val_todbl(r4) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r4__r5(VM_ARGS) {
+  r0 = DBITS(val_todbl(r4) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r4__r6(VM_ARGS) {
+  r0 = DBITS(val_todbl(r4) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r4__r7(VM_ARGS) {
+  r0 = DBITS(val_todbl(r4) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r4__t0(VM_ARGS) {
+  r0 = DBITS(val_todbl(r4) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r4__t1(VM_ARGS) {
+  r0 = DBITS(val_todbl(r4) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r4__t2(VM_ARGS) {
+  r0 = DBITS(val_todbl(r4) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r5__r0(VM_ARGS) {
+  r0 = DBITS(val_todbl(r5) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r5__r1(VM_ARGS) {
+  r0 = DBITS(val_todbl(r5) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r5__r2(VM_ARGS) {
+  r0 = DBITS(val_todbl(r5) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r5__r3(VM_ARGS) {
+  r0 = DBITS(val_todbl(r5) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r5__r4(VM_ARGS) {
+  r0 = DBITS(val_todbl(r5) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r5__r5(VM_ARGS) {
+  r0 = DBITS(val_todbl(r5) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r5__r6(VM_ARGS) {
+  r0 = DBITS(val_todbl(r5) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r5__r7(VM_ARGS) {
+  r0 = DBITS(val_todbl(r5) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r5__t0(VM_ARGS) {
+  r0 = DBITS(val_todbl(r5) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r5__t1(VM_ARGS) {
+  r0 = DBITS(val_todbl(r5) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r5__t2(VM_ARGS) {
+  r0 = DBITS(val_todbl(r5) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r6__r0(VM_ARGS) {
+  r0 = DBITS(val_todbl(r6) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r6__r1(VM_ARGS) {
+  r0 = DBITS(val_todbl(r6) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r6__r2(VM_ARGS) {
+  r0 = DBITS(val_todbl(r6) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r6__r3(VM_ARGS) {
+  r0 = DBITS(val_todbl(r6) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r6__r4(VM_ARGS) {
+  r0 = DBITS(val_todbl(r6) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r6__r5(VM_ARGS) {
+  r0 = DBITS(val_todbl(r6) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r6__r6(VM_ARGS) {
+  r0 = DBITS(val_todbl(r6) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r6__r7(VM_ARGS) {
+  r0 = DBITS(val_todbl(r6) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r6__t0(VM_ARGS) {
+  r0 = DBITS(val_todbl(r6) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r6__t1(VM_ARGS) {
+  r0 = DBITS(val_todbl(r6) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r6__t2(VM_ARGS) {
+  r0 = DBITS(val_todbl(r6) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r7__r0(VM_ARGS) {
+  r0 = DBITS(val_todbl(r7) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r7__r1(VM_ARGS) {
+  r0 = DBITS(val_todbl(r7) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r7__r2(VM_ARGS) {
+  r0 = DBITS(val_todbl(r7) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r7__r3(VM_ARGS) {
+  r0 = DBITS(val_todbl(r7) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r7__r4(VM_ARGS) {
+  r0 = DBITS(val_todbl(r7) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r7__r5(VM_ARGS) {
+  r0 = DBITS(val_todbl(r7) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r7__r6(VM_ARGS) {
+  r0 = DBITS(val_todbl(r7) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r7__r7(VM_ARGS) {
+  r0 = DBITS(val_todbl(r7) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r7__t0(VM_ARGS) {
+  r0 = DBITS(val_todbl(r7) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r7__t1(VM_ARGS) {
+  r0 = DBITS(val_todbl(r7) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__r7__t2(VM_ARGS) {
+  r0 = DBITS(val_todbl(r7) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__t0__r0(VM_ARGS) {
+  r0 = DBITS(val_todbl(t0) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__t0__r1(VM_ARGS) {
+  r0 = DBITS(val_todbl(t0) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__t0__r2(VM_ARGS) {
+  r0 = DBITS(val_todbl(t0) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__t0__r3(VM_ARGS) {
+  r0 = DBITS(val_todbl(t0) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__t0__r4(VM_ARGS) {
+  r0 = DBITS(val_todbl(t0) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__t0__r5(VM_ARGS) {
+  r0 = DBITS(val_todbl(t0) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__t0__r6(VM_ARGS) {
+  r0 = DBITS(val_todbl(t0) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__t0__r7(VM_ARGS) {
+  r0 = DBITS(val_todbl(t0) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__t0__t0(VM_ARGS) {
+  r0 = DBITS(val_todbl(t0) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__t0__t1(VM_ARGS) {
+  r0 = DBITS(val_todbl(t0) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__t0__t2(VM_ARGS) {
+  r0 = DBITS(val_todbl(t0) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__t1__r0(VM_ARGS) {
+  r0 = DBITS(val_todbl(t1) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__t1__r1(VM_ARGS) {
+  r0 = DBITS(val_todbl(t1) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__t1__r2(VM_ARGS) {
+  r0 = DBITS(val_todbl(t1) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__t1__r3(VM_ARGS) {
+  r0 = DBITS(val_todbl(t1) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__t1__r4(VM_ARGS) {
+  r0 = DBITS(val_todbl(t1) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__t1__r5(VM_ARGS) {
+  r0 = DBITS(val_todbl(t1) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__t1__r6(VM_ARGS) {
+  r0 = DBITS(val_todbl(t1) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__t1__r7(VM_ARGS) {
+  r0 = DBITS(val_todbl(t1) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__t1__t0(VM_ARGS) {
+  r0 = DBITS(val_todbl(t1) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__t1__t1(VM_ARGS) {
+  r0 = DBITS(val_todbl(t1) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__t1__t2(VM_ARGS) {
+  r0 = DBITS(val_todbl(t1) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__t2__r0(VM_ARGS) {
+  r0 = DBITS(val_todbl(t2) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__t2__r1(VM_ARGS) {
+  r0 = DBITS(val_todbl(t2) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__t2__r2(VM_ARGS) {
+  r0 = DBITS(val_todbl(t2) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__t2__r3(VM_ARGS) {
+  r0 = DBITS(val_todbl(t2) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__t2__r4(VM_ARGS) {
+  r0 = DBITS(val_todbl(t2) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__t2__r5(VM_ARGS) {
+  r0 = DBITS(val_todbl(t2) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__t2__r6(VM_ARGS) {
+  r0 = DBITS(val_todbl(t2) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__t2__r7(VM_ARGS) {
+  r0 = DBITS(val_todbl(t2) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__t2__t0(VM_ARGS) {
+  r0 = DBITS(val_todbl(t2) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__t2__t1(VM_ARGS) {
+  r0 = DBITS(val_todbl(t2) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r0__t2__t2(VM_ARGS) {
+  r0 = DBITS(val_todbl(t2) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r0__r0(VM_ARGS) {
+  r1 = DBITS(val_todbl(r0) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r0__r1(VM_ARGS) {
+  r1 = DBITS(val_todbl(r0) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r0__r2(VM_ARGS) {
+  r1 = DBITS(val_todbl(r0) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r0__r3(VM_ARGS) {
+  r1 = DBITS(val_todbl(r0) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r0__r4(VM_ARGS) {
+  r1 = DBITS(val_todbl(r0) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r0__r5(VM_ARGS) {
+  r1 = DBITS(val_todbl(r0) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r0__r6(VM_ARGS) {
+  r1 = DBITS(val_todbl(r0) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r0__r7(VM_ARGS) {
+  r1 = DBITS(val_todbl(r0) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r0__t0(VM_ARGS) {
+  r1 = DBITS(val_todbl(r0) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r0__t1(VM_ARGS) {
+  r1 = DBITS(val_todbl(r0) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r0__t2(VM_ARGS) {
+  r1 = DBITS(val_todbl(r0) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r1__r0(VM_ARGS) {
+  r1 = DBITS(val_todbl(r1) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r1__r1(VM_ARGS) {
+  r1 = DBITS(val_todbl(r1) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r1__r2(VM_ARGS) {
+  r1 = DBITS(val_todbl(r1) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r1__r3(VM_ARGS) {
+  r1 = DBITS(val_todbl(r1) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r1__r4(VM_ARGS) {
+  r1 = DBITS(val_todbl(r1) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r1__r5(VM_ARGS) {
+  r1 = DBITS(val_todbl(r1) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r1__r6(VM_ARGS) {
+  r1 = DBITS(val_todbl(r1) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r1__r7(VM_ARGS) {
+  r1 = DBITS(val_todbl(r1) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r1__t0(VM_ARGS) {
+  r1 = DBITS(val_todbl(r1) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r1__t1(VM_ARGS) {
+  r1 = DBITS(val_todbl(r1) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r1__t2(VM_ARGS) {
+  r1 = DBITS(val_todbl(r1) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r2__r0(VM_ARGS) {
+  r1 = DBITS(val_todbl(r2) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r2__r1(VM_ARGS) {
+  r1 = DBITS(val_todbl(r2) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r2__r2(VM_ARGS) {
+  r1 = DBITS(val_todbl(r2) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r2__r3(VM_ARGS) {
+  r1 = DBITS(val_todbl(r2) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r2__r4(VM_ARGS) {
+  r1 = DBITS(val_todbl(r2) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r2__r5(VM_ARGS) {
+  r1 = DBITS(val_todbl(r2) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r2__r6(VM_ARGS) {
+  r1 = DBITS(val_todbl(r2) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r2__r7(VM_ARGS) {
+  r1 = DBITS(val_todbl(r2) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r2__t0(VM_ARGS) {
+  r1 = DBITS(val_todbl(r2) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r2__t1(VM_ARGS) {
+  r1 = DBITS(val_todbl(r2) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r2__t2(VM_ARGS) {
+  r1 = DBITS(val_todbl(r2) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r3__r0(VM_ARGS) {
+  r1 = DBITS(val_todbl(r3) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r3__r1(VM_ARGS) {
+  r1 = DBITS(val_todbl(r3) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r3__r2(VM_ARGS) {
+  r1 = DBITS(val_todbl(r3) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r3__r3(VM_ARGS) {
+  r1 = DBITS(val_todbl(r3) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r3__r4(VM_ARGS) {
+  r1 = DBITS(val_todbl(r3) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r3__r5(VM_ARGS) {
+  r1 = DBITS(val_todbl(r3) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r3__r6(VM_ARGS) {
+  r1 = DBITS(val_todbl(r3) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r3__r7(VM_ARGS) {
+  r1 = DBITS(val_todbl(r3) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r3__t0(VM_ARGS) {
+  r1 = DBITS(val_todbl(r3) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r3__t1(VM_ARGS) {
+  r1 = DBITS(val_todbl(r3) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r3__t2(VM_ARGS) {
+  r1 = DBITS(val_todbl(r3) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r4__r0(VM_ARGS) {
+  r1 = DBITS(val_todbl(r4) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r4__r1(VM_ARGS) {
+  r1 = DBITS(val_todbl(r4) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r4__r2(VM_ARGS) {
+  r1 = DBITS(val_todbl(r4) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r4__r3(VM_ARGS) {
+  r1 = DBITS(val_todbl(r4) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r4__r4(VM_ARGS) {
+  r1 = DBITS(val_todbl(r4) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r4__r5(VM_ARGS) {
+  r1 = DBITS(val_todbl(r4) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r4__r6(VM_ARGS) {
+  r1 = DBITS(val_todbl(r4) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r4__r7(VM_ARGS) {
+  r1 = DBITS(val_todbl(r4) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r4__t0(VM_ARGS) {
+  r1 = DBITS(val_todbl(r4) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r4__t1(VM_ARGS) {
+  r1 = DBITS(val_todbl(r4) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r4__t2(VM_ARGS) {
+  r1 = DBITS(val_todbl(r4) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r5__r0(VM_ARGS) {
+  r1 = DBITS(val_todbl(r5) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r5__r1(VM_ARGS) {
+  r1 = DBITS(val_todbl(r5) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r5__r2(VM_ARGS) {
+  r1 = DBITS(val_todbl(r5) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r5__r3(VM_ARGS) {
+  r1 = DBITS(val_todbl(r5) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r5__r4(VM_ARGS) {
+  r1 = DBITS(val_todbl(r5) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r5__r5(VM_ARGS) {
+  r1 = DBITS(val_todbl(r5) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r5__r6(VM_ARGS) {
+  r1 = DBITS(val_todbl(r5) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r5__r7(VM_ARGS) {
+  r1 = DBITS(val_todbl(r5) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r5__t0(VM_ARGS) {
+  r1 = DBITS(val_todbl(r5) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r5__t1(VM_ARGS) {
+  r1 = DBITS(val_todbl(r5) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r5__t2(VM_ARGS) {
+  r1 = DBITS(val_todbl(r5) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r6__r0(VM_ARGS) {
+  r1 = DBITS(val_todbl(r6) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r6__r1(VM_ARGS) {
+  r1 = DBITS(val_todbl(r6) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r6__r2(VM_ARGS) {
+  r1 = DBITS(val_todbl(r6) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r6__r3(VM_ARGS) {
+  r1 = DBITS(val_todbl(r6) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r6__r4(VM_ARGS) {
+  r1 = DBITS(val_todbl(r6) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r6__r5(VM_ARGS) {
+  r1 = DBITS(val_todbl(r6) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r6__r6(VM_ARGS) {
+  r1 = DBITS(val_todbl(r6) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r6__r7(VM_ARGS) {
+  r1 = DBITS(val_todbl(r6) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r6__t0(VM_ARGS) {
+  r1 = DBITS(val_todbl(r6) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r6__t1(VM_ARGS) {
+  r1 = DBITS(val_todbl(r6) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r6__t2(VM_ARGS) {
+  r1 = DBITS(val_todbl(r6) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r7__r0(VM_ARGS) {
+  r1 = DBITS(val_todbl(r7) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r7__r1(VM_ARGS) {
+  r1 = DBITS(val_todbl(r7) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r7__r2(VM_ARGS) {
+  r1 = DBITS(val_todbl(r7) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r7__r3(VM_ARGS) {
+  r1 = DBITS(val_todbl(r7) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r7__r4(VM_ARGS) {
+  r1 = DBITS(val_todbl(r7) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r7__r5(VM_ARGS) {
+  r1 = DBITS(val_todbl(r7) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r7__r6(VM_ARGS) {
+  r1 = DBITS(val_todbl(r7) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r7__r7(VM_ARGS) {
+  r1 = DBITS(val_todbl(r7) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r7__t0(VM_ARGS) {
+  r1 = DBITS(val_todbl(r7) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r7__t1(VM_ARGS) {
+  r1 = DBITS(val_todbl(r7) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__r7__t2(VM_ARGS) {
+  r1 = DBITS(val_todbl(r7) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__t0__r0(VM_ARGS) {
+  r1 = DBITS(val_todbl(t0) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__t0__r1(VM_ARGS) {
+  r1 = DBITS(val_todbl(t0) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__t0__r2(VM_ARGS) {
+  r1 = DBITS(val_todbl(t0) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__t0__r3(VM_ARGS) {
+  r1 = DBITS(val_todbl(t0) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__t0__r4(VM_ARGS) {
+  r1 = DBITS(val_todbl(t0) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__t0__r5(VM_ARGS) {
+  r1 = DBITS(val_todbl(t0) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__t0__r6(VM_ARGS) {
+  r1 = DBITS(val_todbl(t0) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__t0__r7(VM_ARGS) {
+  r1 = DBITS(val_todbl(t0) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__t0__t0(VM_ARGS) {
+  r1 = DBITS(val_todbl(t0) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__t0__t1(VM_ARGS) {
+  r1 = DBITS(val_todbl(t0) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__t0__t2(VM_ARGS) {
+  r1 = DBITS(val_todbl(t0) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__t1__r0(VM_ARGS) {
+  r1 = DBITS(val_todbl(t1) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__t1__r1(VM_ARGS) {
+  r1 = DBITS(val_todbl(t1) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__t1__r2(VM_ARGS) {
+  r1 = DBITS(val_todbl(t1) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__t1__r3(VM_ARGS) {
+  r1 = DBITS(val_todbl(t1) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__t1__r4(VM_ARGS) {
+  r1 = DBITS(val_todbl(t1) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__t1__r5(VM_ARGS) {
+  r1 = DBITS(val_todbl(t1) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__t1__r6(VM_ARGS) {
+  r1 = DBITS(val_todbl(t1) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__t1__r7(VM_ARGS) {
+  r1 = DBITS(val_todbl(t1) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__t1__t0(VM_ARGS) {
+  r1 = DBITS(val_todbl(t1) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__t1__t1(VM_ARGS) {
+  r1 = DBITS(val_todbl(t1) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__t1__t2(VM_ARGS) {
+  r1 = DBITS(val_todbl(t1) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__t2__r0(VM_ARGS) {
+  r1 = DBITS(val_todbl(t2) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__t2__r1(VM_ARGS) {
+  r1 = DBITS(val_todbl(t2) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__t2__r2(VM_ARGS) {
+  r1 = DBITS(val_todbl(t2) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__t2__r3(VM_ARGS) {
+  r1 = DBITS(val_todbl(t2) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__t2__r4(VM_ARGS) {
+  r1 = DBITS(val_todbl(t2) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__t2__r5(VM_ARGS) {
+  r1 = DBITS(val_todbl(t2) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__t2__r6(VM_ARGS) {
+  r1 = DBITS(val_todbl(t2) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__t2__r7(VM_ARGS) {
+  r1 = DBITS(val_todbl(t2) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__t2__t0(VM_ARGS) {
+  r1 = DBITS(val_todbl(t2) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__t2__t1(VM_ARGS) {
+  r1 = DBITS(val_todbl(t2) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r1__t2__t2(VM_ARGS) {
+  r1 = DBITS(val_todbl(t2) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r0__r0(VM_ARGS) {
+  r2 = DBITS(val_todbl(r0) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r0__r1(VM_ARGS) {
+  r2 = DBITS(val_todbl(r0) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r0__r2(VM_ARGS) {
+  r2 = DBITS(val_todbl(r0) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r0__r3(VM_ARGS) {
+  r2 = DBITS(val_todbl(r0) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r0__r4(VM_ARGS) {
+  r2 = DBITS(val_todbl(r0) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r0__r5(VM_ARGS) {
+  r2 = DBITS(val_todbl(r0) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r0__r6(VM_ARGS) {
+  r2 = DBITS(val_todbl(r0) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r0__r7(VM_ARGS) {
+  r2 = DBITS(val_todbl(r0) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r0__t0(VM_ARGS) {
+  r2 = DBITS(val_todbl(r0) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r0__t1(VM_ARGS) {
+  r2 = DBITS(val_todbl(r0) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r0__t2(VM_ARGS) {
+  r2 = DBITS(val_todbl(r0) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r1__r0(VM_ARGS) {
+  r2 = DBITS(val_todbl(r1) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r1__r1(VM_ARGS) {
+  r2 = DBITS(val_todbl(r1) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r1__r2(VM_ARGS) {
+  r2 = DBITS(val_todbl(r1) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r1__r3(VM_ARGS) {
+  r2 = DBITS(val_todbl(r1) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r1__r4(VM_ARGS) {
+  r2 = DBITS(val_todbl(r1) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r1__r5(VM_ARGS) {
+  r2 = DBITS(val_todbl(r1) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r1__r6(VM_ARGS) {
+  r2 = DBITS(val_todbl(r1) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r1__r7(VM_ARGS) {
+  r2 = DBITS(val_todbl(r1) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r1__t0(VM_ARGS) {
+  r2 = DBITS(val_todbl(r1) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r1__t1(VM_ARGS) {
+  r2 = DBITS(val_todbl(r1) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r1__t2(VM_ARGS) {
+  r2 = DBITS(val_todbl(r1) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r2__r0(VM_ARGS) {
+  r2 = DBITS(val_todbl(r2) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r2__r1(VM_ARGS) {
+  r2 = DBITS(val_todbl(r2) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r2__r2(VM_ARGS) {
+  r2 = DBITS(val_todbl(r2) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r2__r3(VM_ARGS) {
+  r2 = DBITS(val_todbl(r2) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r2__r4(VM_ARGS) {
+  r2 = DBITS(val_todbl(r2) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r2__r5(VM_ARGS) {
+  r2 = DBITS(val_todbl(r2) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r2__r6(VM_ARGS) {
+  r2 = DBITS(val_todbl(r2) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r2__r7(VM_ARGS) {
+  r2 = DBITS(val_todbl(r2) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r2__t0(VM_ARGS) {
+  r2 = DBITS(val_todbl(r2) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r2__t1(VM_ARGS) {
+  r2 = DBITS(val_todbl(r2) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r2__t2(VM_ARGS) {
+  r2 = DBITS(val_todbl(r2) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r3__r0(VM_ARGS) {
+  r2 = DBITS(val_todbl(r3) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r3__r1(VM_ARGS) {
+  r2 = DBITS(val_todbl(r3) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r3__r2(VM_ARGS) {
+  r2 = DBITS(val_todbl(r3) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r3__r3(VM_ARGS) {
+  r2 = DBITS(val_todbl(r3) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r3__r4(VM_ARGS) {
+  r2 = DBITS(val_todbl(r3) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r3__r5(VM_ARGS) {
+  r2 = DBITS(val_todbl(r3) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r3__r6(VM_ARGS) {
+  r2 = DBITS(val_todbl(r3) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r3__r7(VM_ARGS) {
+  r2 = DBITS(val_todbl(r3) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r3__t0(VM_ARGS) {
+  r2 = DBITS(val_todbl(r3) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r3__t1(VM_ARGS) {
+  r2 = DBITS(val_todbl(r3) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r3__t2(VM_ARGS) {
+  r2 = DBITS(val_todbl(r3) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r4__r0(VM_ARGS) {
+  r2 = DBITS(val_todbl(r4) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r4__r1(VM_ARGS) {
+  r2 = DBITS(val_todbl(r4) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r4__r2(VM_ARGS) {
+  r2 = DBITS(val_todbl(r4) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r4__r3(VM_ARGS) {
+  r2 = DBITS(val_todbl(r4) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r4__r4(VM_ARGS) {
+  r2 = DBITS(val_todbl(r4) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r4__r5(VM_ARGS) {
+  r2 = DBITS(val_todbl(r4) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r4__r6(VM_ARGS) {
+  r2 = DBITS(val_todbl(r4) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r4__r7(VM_ARGS) {
+  r2 = DBITS(val_todbl(r4) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r4__t0(VM_ARGS) {
+  r2 = DBITS(val_todbl(r4) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r4__t1(VM_ARGS) {
+  r2 = DBITS(val_todbl(r4) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r4__t2(VM_ARGS) {
+  r2 = DBITS(val_todbl(r4) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r5__r0(VM_ARGS) {
+  r2 = DBITS(val_todbl(r5) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r5__r1(VM_ARGS) {
+  r2 = DBITS(val_todbl(r5) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r5__r2(VM_ARGS) {
+  r2 = DBITS(val_todbl(r5) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r5__r3(VM_ARGS) {
+  r2 = DBITS(val_todbl(r5) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r5__r4(VM_ARGS) {
+  r2 = DBITS(val_todbl(r5) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r5__r5(VM_ARGS) {
+  r2 = DBITS(val_todbl(r5) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r5__r6(VM_ARGS) {
+  r2 = DBITS(val_todbl(r5) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r5__r7(VM_ARGS) {
+  r2 = DBITS(val_todbl(r5) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r5__t0(VM_ARGS) {
+  r2 = DBITS(val_todbl(r5) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r5__t1(VM_ARGS) {
+  r2 = DBITS(val_todbl(r5) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r5__t2(VM_ARGS) {
+  r2 = DBITS(val_todbl(r5) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r6__r0(VM_ARGS) {
+  r2 = DBITS(val_todbl(r6) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r6__r1(VM_ARGS) {
+  r2 = DBITS(val_todbl(r6) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r6__r2(VM_ARGS) {
+  r2 = DBITS(val_todbl(r6) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r6__r3(VM_ARGS) {
+  r2 = DBITS(val_todbl(r6) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r6__r4(VM_ARGS) {
+  r2 = DBITS(val_todbl(r6) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r6__r5(VM_ARGS) {
+  r2 = DBITS(val_todbl(r6) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r6__r6(VM_ARGS) {
+  r2 = DBITS(val_todbl(r6) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r6__r7(VM_ARGS) {
+  r2 = DBITS(val_todbl(r6) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r6__t0(VM_ARGS) {
+  r2 = DBITS(val_todbl(r6) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r6__t1(VM_ARGS) {
+  r2 = DBITS(val_todbl(r6) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r6__t2(VM_ARGS) {
+  r2 = DBITS(val_todbl(r6) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r7__r0(VM_ARGS) {
+  r2 = DBITS(val_todbl(r7) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r7__r1(VM_ARGS) {
+  r2 = DBITS(val_todbl(r7) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r7__r2(VM_ARGS) {
+  r2 = DBITS(val_todbl(r7) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r7__r3(VM_ARGS) {
+  r2 = DBITS(val_todbl(r7) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r7__r4(VM_ARGS) {
+  r2 = DBITS(val_todbl(r7) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r7__r5(VM_ARGS) {
+  r2 = DBITS(val_todbl(r7) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r7__r6(VM_ARGS) {
+  r2 = DBITS(val_todbl(r7) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r7__r7(VM_ARGS) {
+  r2 = DBITS(val_todbl(r7) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r7__t0(VM_ARGS) {
+  r2 = DBITS(val_todbl(r7) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r7__t1(VM_ARGS) {
+  r2 = DBITS(val_todbl(r7) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__r7__t2(VM_ARGS) {
+  r2 = DBITS(val_todbl(r7) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__t0__r0(VM_ARGS) {
+  r2 = DBITS(val_todbl(t0) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__t0__r1(VM_ARGS) {
+  r2 = DBITS(val_todbl(t0) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__t0__r2(VM_ARGS) {
+  r2 = DBITS(val_todbl(t0) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__t0__r3(VM_ARGS) {
+  r2 = DBITS(val_todbl(t0) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__t0__r4(VM_ARGS) {
+  r2 = DBITS(val_todbl(t0) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__t0__r5(VM_ARGS) {
+  r2 = DBITS(val_todbl(t0) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__t0__r6(VM_ARGS) {
+  r2 = DBITS(val_todbl(t0) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__t0__r7(VM_ARGS) {
+  r2 = DBITS(val_todbl(t0) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__t0__t0(VM_ARGS) {
+  r2 = DBITS(val_todbl(t0) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__t0__t1(VM_ARGS) {
+  r2 = DBITS(val_todbl(t0) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__t0__t2(VM_ARGS) {
+  r2 = DBITS(val_todbl(t0) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__t1__r0(VM_ARGS) {
+  r2 = DBITS(val_todbl(t1) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__t1__r1(VM_ARGS) {
+  r2 = DBITS(val_todbl(t1) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__t1__r2(VM_ARGS) {
+  r2 = DBITS(val_todbl(t1) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__t1__r3(VM_ARGS) {
+  r2 = DBITS(val_todbl(t1) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__t1__r4(VM_ARGS) {
+  r2 = DBITS(val_todbl(t1) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__t1__r5(VM_ARGS) {
+  r2 = DBITS(val_todbl(t1) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__t1__r6(VM_ARGS) {
+  r2 = DBITS(val_todbl(t1) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__t1__r7(VM_ARGS) {
+  r2 = DBITS(val_todbl(t1) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__t1__t0(VM_ARGS) {
+  r2 = DBITS(val_todbl(t1) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__t1__t1(VM_ARGS) {
+  r2 = DBITS(val_todbl(t1) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__t1__t2(VM_ARGS) {
+  r2 = DBITS(val_todbl(t1) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__t2__r0(VM_ARGS) {
+  r2 = DBITS(val_todbl(t2) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__t2__r1(VM_ARGS) {
+  r2 = DBITS(val_todbl(t2) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__t2__r2(VM_ARGS) {
+  r2 = DBITS(val_todbl(t2) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__t2__r3(VM_ARGS) {
+  r2 = DBITS(val_todbl(t2) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__t2__r4(VM_ARGS) {
+  r2 = DBITS(val_todbl(t2) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__t2__r5(VM_ARGS) {
+  r2 = DBITS(val_todbl(t2) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__t2__r6(VM_ARGS) {
+  r2 = DBITS(val_todbl(t2) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__t2__r7(VM_ARGS) {
+  r2 = DBITS(val_todbl(t2) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__t2__t0(VM_ARGS) {
+  r2 = DBITS(val_todbl(t2) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__t2__t1(VM_ARGS) {
+  r2 = DBITS(val_todbl(t2) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r2__t2__t2(VM_ARGS) {
+  r2 = DBITS(val_todbl(t2) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r0__r0(VM_ARGS) {
+  r3 = DBITS(val_todbl(r0) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r0__r1(VM_ARGS) {
+  r3 = DBITS(val_todbl(r0) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r0__r2(VM_ARGS) {
+  r3 = DBITS(val_todbl(r0) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r0__r3(VM_ARGS) {
+  r3 = DBITS(val_todbl(r0) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r0__r4(VM_ARGS) {
+  r3 = DBITS(val_todbl(r0) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r0__r5(VM_ARGS) {
+  r3 = DBITS(val_todbl(r0) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r0__r6(VM_ARGS) {
+  r3 = DBITS(val_todbl(r0) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r0__r7(VM_ARGS) {
+  r3 = DBITS(val_todbl(r0) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r0__t0(VM_ARGS) {
+  r3 = DBITS(val_todbl(r0) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r0__t1(VM_ARGS) {
+  r3 = DBITS(val_todbl(r0) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r0__t2(VM_ARGS) {
+  r3 = DBITS(val_todbl(r0) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r1__r0(VM_ARGS) {
+  r3 = DBITS(val_todbl(r1) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r1__r1(VM_ARGS) {
+  r3 = DBITS(val_todbl(r1) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r1__r2(VM_ARGS) {
+  r3 = DBITS(val_todbl(r1) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r1__r3(VM_ARGS) {
+  r3 = DBITS(val_todbl(r1) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r1__r4(VM_ARGS) {
+  r3 = DBITS(val_todbl(r1) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r1__r5(VM_ARGS) {
+  r3 = DBITS(val_todbl(r1) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r1__r6(VM_ARGS) {
+  r3 = DBITS(val_todbl(r1) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r1__r7(VM_ARGS) {
+  r3 = DBITS(val_todbl(r1) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r1__t0(VM_ARGS) {
+  r3 = DBITS(val_todbl(r1) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r1__t1(VM_ARGS) {
+  r3 = DBITS(val_todbl(r1) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r1__t2(VM_ARGS) {
+  r3 = DBITS(val_todbl(r1) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r2__r0(VM_ARGS) {
+  r3 = DBITS(val_todbl(r2) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r2__r1(VM_ARGS) {
+  r3 = DBITS(val_todbl(r2) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r2__r2(VM_ARGS) {
+  r3 = DBITS(val_todbl(r2) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r2__r3(VM_ARGS) {
+  r3 = DBITS(val_todbl(r2) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r2__r4(VM_ARGS) {
+  r3 = DBITS(val_todbl(r2) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r2__r5(VM_ARGS) {
+  r3 = DBITS(val_todbl(r2) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r2__r6(VM_ARGS) {
+  r3 = DBITS(val_todbl(r2) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r2__r7(VM_ARGS) {
+  r3 = DBITS(val_todbl(r2) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r2__t0(VM_ARGS) {
+  r3 = DBITS(val_todbl(r2) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r2__t1(VM_ARGS) {
+  r3 = DBITS(val_todbl(r2) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r2__t2(VM_ARGS) {
+  r3 = DBITS(val_todbl(r2) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r3__r0(VM_ARGS) {
+  r3 = DBITS(val_todbl(r3) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r3__r1(VM_ARGS) {
+  r3 = DBITS(val_todbl(r3) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r3__r2(VM_ARGS) {
+  r3 = DBITS(val_todbl(r3) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r3__r3(VM_ARGS) {
+  r3 = DBITS(val_todbl(r3) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r3__r4(VM_ARGS) {
+  r3 = DBITS(val_todbl(r3) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r3__r5(VM_ARGS) {
+  r3 = DBITS(val_todbl(r3) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r3__r6(VM_ARGS) {
+  r3 = DBITS(val_todbl(r3) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r3__r7(VM_ARGS) {
+  r3 = DBITS(val_todbl(r3) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r3__t0(VM_ARGS) {
+  r3 = DBITS(val_todbl(r3) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r3__t1(VM_ARGS) {
+  r3 = DBITS(val_todbl(r3) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r3__t2(VM_ARGS) {
+  r3 = DBITS(val_todbl(r3) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r4__r0(VM_ARGS) {
+  r3 = DBITS(val_todbl(r4) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r4__r1(VM_ARGS) {
+  r3 = DBITS(val_todbl(r4) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r4__r2(VM_ARGS) {
+  r3 = DBITS(val_todbl(r4) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r4__r3(VM_ARGS) {
+  r3 = DBITS(val_todbl(r4) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r4__r4(VM_ARGS) {
+  r3 = DBITS(val_todbl(r4) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r4__r5(VM_ARGS) {
+  r3 = DBITS(val_todbl(r4) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r4__r6(VM_ARGS) {
+  r3 = DBITS(val_todbl(r4) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r4__r7(VM_ARGS) {
+  r3 = DBITS(val_todbl(r4) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r4__t0(VM_ARGS) {
+  r3 = DBITS(val_todbl(r4) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r4__t1(VM_ARGS) {
+  r3 = DBITS(val_todbl(r4) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r4__t2(VM_ARGS) {
+  r3 = DBITS(val_todbl(r4) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r5__r0(VM_ARGS) {
+  r3 = DBITS(val_todbl(r5) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r5__r1(VM_ARGS) {
+  r3 = DBITS(val_todbl(r5) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r5__r2(VM_ARGS) {
+  r3 = DBITS(val_todbl(r5) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r5__r3(VM_ARGS) {
+  r3 = DBITS(val_todbl(r5) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r5__r4(VM_ARGS) {
+  r3 = DBITS(val_todbl(r5) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r5__r5(VM_ARGS) {
+  r3 = DBITS(val_todbl(r5) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r5__r6(VM_ARGS) {
+  r3 = DBITS(val_todbl(r5) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r5__r7(VM_ARGS) {
+  r3 = DBITS(val_todbl(r5) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r5__t0(VM_ARGS) {
+  r3 = DBITS(val_todbl(r5) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r5__t1(VM_ARGS) {
+  r3 = DBITS(val_todbl(r5) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r5__t2(VM_ARGS) {
+  r3 = DBITS(val_todbl(r5) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r6__r0(VM_ARGS) {
+  r3 = DBITS(val_todbl(r6) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r6__r1(VM_ARGS) {
+  r3 = DBITS(val_todbl(r6) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r6__r2(VM_ARGS) {
+  r3 = DBITS(val_todbl(r6) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r6__r3(VM_ARGS) {
+  r3 = DBITS(val_todbl(r6) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r6__r4(VM_ARGS) {
+  r3 = DBITS(val_todbl(r6) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r6__r5(VM_ARGS) {
+  r3 = DBITS(val_todbl(r6) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r6__r6(VM_ARGS) {
+  r3 = DBITS(val_todbl(r6) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r6__r7(VM_ARGS) {
+  r3 = DBITS(val_todbl(r6) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r6__t0(VM_ARGS) {
+  r3 = DBITS(val_todbl(r6) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r6__t1(VM_ARGS) {
+  r3 = DBITS(val_todbl(r6) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r6__t2(VM_ARGS) {
+  r3 = DBITS(val_todbl(r6) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r7__r0(VM_ARGS) {
+  r3 = DBITS(val_todbl(r7) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r7__r1(VM_ARGS) {
+  r3 = DBITS(val_todbl(r7) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r7__r2(VM_ARGS) {
+  r3 = DBITS(val_todbl(r7) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r7__r3(VM_ARGS) {
+  r3 = DBITS(val_todbl(r7) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r7__r4(VM_ARGS) {
+  r3 = DBITS(val_todbl(r7) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r7__r5(VM_ARGS) {
+  r3 = DBITS(val_todbl(r7) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r7__r6(VM_ARGS) {
+  r3 = DBITS(val_todbl(r7) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r7__r7(VM_ARGS) {
+  r3 = DBITS(val_todbl(r7) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r7__t0(VM_ARGS) {
+  r3 = DBITS(val_todbl(r7) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r7__t1(VM_ARGS) {
+  r3 = DBITS(val_todbl(r7) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__r7__t2(VM_ARGS) {
+  r3 = DBITS(val_todbl(r7) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__t0__r0(VM_ARGS) {
+  r3 = DBITS(val_todbl(t0) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__t0__r1(VM_ARGS) {
+  r3 = DBITS(val_todbl(t0) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__t0__r2(VM_ARGS) {
+  r3 = DBITS(val_todbl(t0) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__t0__r3(VM_ARGS) {
+  r3 = DBITS(val_todbl(t0) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__t0__r4(VM_ARGS) {
+  r3 = DBITS(val_todbl(t0) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__t0__r5(VM_ARGS) {
+  r3 = DBITS(val_todbl(t0) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__t0__r6(VM_ARGS) {
+  r3 = DBITS(val_todbl(t0) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__t0__r7(VM_ARGS) {
+  r3 = DBITS(val_todbl(t0) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__t0__t0(VM_ARGS) {
+  r3 = DBITS(val_todbl(t0) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__t0__t1(VM_ARGS) {
+  r3 = DBITS(val_todbl(t0) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__t0__t2(VM_ARGS) {
+  r3 = DBITS(val_todbl(t0) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__t1__r0(VM_ARGS) {
+  r3 = DBITS(val_todbl(t1) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__t1__r1(VM_ARGS) {
+  r3 = DBITS(val_todbl(t1) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__t1__r2(VM_ARGS) {
+  r3 = DBITS(val_todbl(t1) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__t1__r3(VM_ARGS) {
+  r3 = DBITS(val_todbl(t1) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__t1__r4(VM_ARGS) {
+  r3 = DBITS(val_todbl(t1) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__t1__r5(VM_ARGS) {
+  r3 = DBITS(val_todbl(t1) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__t1__r6(VM_ARGS) {
+  r3 = DBITS(val_todbl(t1) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__t1__r7(VM_ARGS) {
+  r3 = DBITS(val_todbl(t1) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__t1__t0(VM_ARGS) {
+  r3 = DBITS(val_todbl(t1) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__t1__t1(VM_ARGS) {
+  r3 = DBITS(val_todbl(t1) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__t1__t2(VM_ARGS) {
+  r3 = DBITS(val_todbl(t1) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__t2__r0(VM_ARGS) {
+  r3 = DBITS(val_todbl(t2) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__t2__r1(VM_ARGS) {
+  r3 = DBITS(val_todbl(t2) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__t2__r2(VM_ARGS) {
+  r3 = DBITS(val_todbl(t2) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__t2__r3(VM_ARGS) {
+  r3 = DBITS(val_todbl(t2) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__t2__r4(VM_ARGS) {
+  r3 = DBITS(val_todbl(t2) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__t2__r5(VM_ARGS) {
+  r3 = DBITS(val_todbl(t2) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__t2__r6(VM_ARGS) {
+  r3 = DBITS(val_todbl(t2) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__t2__r7(VM_ARGS) {
+  r3 = DBITS(val_todbl(t2) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__t2__t0(VM_ARGS) {
+  r3 = DBITS(val_todbl(t2) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__t2__t1(VM_ARGS) {
+  r3 = DBITS(val_todbl(t2) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r3__t2__t2(VM_ARGS) {
+  r3 = DBITS(val_todbl(t2) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r0__r0(VM_ARGS) {
+  r4 = DBITS(val_todbl(r0) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r0__r1(VM_ARGS) {
+  r4 = DBITS(val_todbl(r0) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r0__r2(VM_ARGS) {
+  r4 = DBITS(val_todbl(r0) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r0__r3(VM_ARGS) {
+  r4 = DBITS(val_todbl(r0) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r0__r4(VM_ARGS) {
+  r4 = DBITS(val_todbl(r0) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r0__r5(VM_ARGS) {
+  r4 = DBITS(val_todbl(r0) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r0__r6(VM_ARGS) {
+  r4 = DBITS(val_todbl(r0) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r0__r7(VM_ARGS) {
+  r4 = DBITS(val_todbl(r0) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r0__t0(VM_ARGS) {
+  r4 = DBITS(val_todbl(r0) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r0__t1(VM_ARGS) {
+  r4 = DBITS(val_todbl(r0) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r0__t2(VM_ARGS) {
+  r4 = DBITS(val_todbl(r0) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r1__r0(VM_ARGS) {
+  r4 = DBITS(val_todbl(r1) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r1__r1(VM_ARGS) {
+  r4 = DBITS(val_todbl(r1) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r1__r2(VM_ARGS) {
+  r4 = DBITS(val_todbl(r1) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r1__r3(VM_ARGS) {
+  r4 = DBITS(val_todbl(r1) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r1__r4(VM_ARGS) {
+  r4 = DBITS(val_todbl(r1) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r1__r5(VM_ARGS) {
+  r4 = DBITS(val_todbl(r1) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r1__r6(VM_ARGS) {
+  r4 = DBITS(val_todbl(r1) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r1__r7(VM_ARGS) {
+  r4 = DBITS(val_todbl(r1) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r1__t0(VM_ARGS) {
+  r4 = DBITS(val_todbl(r1) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r1__t1(VM_ARGS) {
+  r4 = DBITS(val_todbl(r1) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r1__t2(VM_ARGS) {
+  r4 = DBITS(val_todbl(r1) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r2__r0(VM_ARGS) {
+  r4 = DBITS(val_todbl(r2) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r2__r1(VM_ARGS) {
+  r4 = DBITS(val_todbl(r2) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r2__r2(VM_ARGS) {
+  r4 = DBITS(val_todbl(r2) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r2__r3(VM_ARGS) {
+  r4 = DBITS(val_todbl(r2) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r2__r4(VM_ARGS) {
+  r4 = DBITS(val_todbl(r2) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r2__r5(VM_ARGS) {
+  r4 = DBITS(val_todbl(r2) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r2__r6(VM_ARGS) {
+  r4 = DBITS(val_todbl(r2) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r2__r7(VM_ARGS) {
+  r4 = DBITS(val_todbl(r2) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r2__t0(VM_ARGS) {
+  r4 = DBITS(val_todbl(r2) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r2__t1(VM_ARGS) {
+  r4 = DBITS(val_todbl(r2) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r2__t2(VM_ARGS) {
+  r4 = DBITS(val_todbl(r2) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r3__r0(VM_ARGS) {
+  r4 = DBITS(val_todbl(r3) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r3__r1(VM_ARGS) {
+  r4 = DBITS(val_todbl(r3) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r3__r2(VM_ARGS) {
+  r4 = DBITS(val_todbl(r3) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r3__r3(VM_ARGS) {
+  r4 = DBITS(val_todbl(r3) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r3__r4(VM_ARGS) {
+  r4 = DBITS(val_todbl(r3) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r3__r5(VM_ARGS) {
+  r4 = DBITS(val_todbl(r3) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r3__r6(VM_ARGS) {
+  r4 = DBITS(val_todbl(r3) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r3__r7(VM_ARGS) {
+  r4 = DBITS(val_todbl(r3) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r3__t0(VM_ARGS) {
+  r4 = DBITS(val_todbl(r3) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r3__t1(VM_ARGS) {
+  r4 = DBITS(val_todbl(r3) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r3__t2(VM_ARGS) {
+  r4 = DBITS(val_todbl(r3) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r4__r0(VM_ARGS) {
+  r4 = DBITS(val_todbl(r4) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r4__r1(VM_ARGS) {
+  r4 = DBITS(val_todbl(r4) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r4__r2(VM_ARGS) {
+  r4 = DBITS(val_todbl(r4) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r4__r3(VM_ARGS) {
+  r4 = DBITS(val_todbl(r4) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r4__r4(VM_ARGS) {
+  r4 = DBITS(val_todbl(r4) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r4__r5(VM_ARGS) {
+  r4 = DBITS(val_todbl(r4) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r4__r6(VM_ARGS) {
+  r4 = DBITS(val_todbl(r4) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r4__r7(VM_ARGS) {
+  r4 = DBITS(val_todbl(r4) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r4__t0(VM_ARGS) {
+  r4 = DBITS(val_todbl(r4) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r4__t1(VM_ARGS) {
+  r4 = DBITS(val_todbl(r4) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r4__t2(VM_ARGS) {
+  r4 = DBITS(val_todbl(r4) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r5__r0(VM_ARGS) {
+  r4 = DBITS(val_todbl(r5) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r5__r1(VM_ARGS) {
+  r4 = DBITS(val_todbl(r5) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r5__r2(VM_ARGS) {
+  r4 = DBITS(val_todbl(r5) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r5__r3(VM_ARGS) {
+  r4 = DBITS(val_todbl(r5) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r5__r4(VM_ARGS) {
+  r4 = DBITS(val_todbl(r5) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r5__r5(VM_ARGS) {
+  r4 = DBITS(val_todbl(r5) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r5__r6(VM_ARGS) {
+  r4 = DBITS(val_todbl(r5) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r5__r7(VM_ARGS) {
+  r4 = DBITS(val_todbl(r5) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r5__t0(VM_ARGS) {
+  r4 = DBITS(val_todbl(r5) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r5__t1(VM_ARGS) {
+  r4 = DBITS(val_todbl(r5) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r5__t2(VM_ARGS) {
+  r4 = DBITS(val_todbl(r5) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r6__r0(VM_ARGS) {
+  r4 = DBITS(val_todbl(r6) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r6__r1(VM_ARGS) {
+  r4 = DBITS(val_todbl(r6) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r6__r2(VM_ARGS) {
+  r4 = DBITS(val_todbl(r6) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r6__r3(VM_ARGS) {
+  r4 = DBITS(val_todbl(r6) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r6__r4(VM_ARGS) {
+  r4 = DBITS(val_todbl(r6) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r6__r5(VM_ARGS) {
+  r4 = DBITS(val_todbl(r6) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r6__r6(VM_ARGS) {
+  r4 = DBITS(val_todbl(r6) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r6__r7(VM_ARGS) {
+  r4 = DBITS(val_todbl(r6) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r6__t0(VM_ARGS) {
+  r4 = DBITS(val_todbl(r6) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r6__t1(VM_ARGS) {
+  r4 = DBITS(val_todbl(r6) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r6__t2(VM_ARGS) {
+  r4 = DBITS(val_todbl(r6) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r7__r0(VM_ARGS) {
+  r4 = DBITS(val_todbl(r7) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r7__r1(VM_ARGS) {
+  r4 = DBITS(val_todbl(r7) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r7__r2(VM_ARGS) {
+  r4 = DBITS(val_todbl(r7) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r7__r3(VM_ARGS) {
+  r4 = DBITS(val_todbl(r7) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r7__r4(VM_ARGS) {
+  r4 = DBITS(val_todbl(r7) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r7__r5(VM_ARGS) {
+  r4 = DBITS(val_todbl(r7) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r7__r6(VM_ARGS) {
+  r4 = DBITS(val_todbl(r7) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r7__r7(VM_ARGS) {
+  r4 = DBITS(val_todbl(r7) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r7__t0(VM_ARGS) {
+  r4 = DBITS(val_todbl(r7) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r7__t1(VM_ARGS) {
+  r4 = DBITS(val_todbl(r7) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__r7__t2(VM_ARGS) {
+  r4 = DBITS(val_todbl(r7) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__t0__r0(VM_ARGS) {
+  r4 = DBITS(val_todbl(t0) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__t0__r1(VM_ARGS) {
+  r4 = DBITS(val_todbl(t0) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__t0__r2(VM_ARGS) {
+  r4 = DBITS(val_todbl(t0) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__t0__r3(VM_ARGS) {
+  r4 = DBITS(val_todbl(t0) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__t0__r4(VM_ARGS) {
+  r4 = DBITS(val_todbl(t0) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__t0__r5(VM_ARGS) {
+  r4 = DBITS(val_todbl(t0) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__t0__r6(VM_ARGS) {
+  r4 = DBITS(val_todbl(t0) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__t0__r7(VM_ARGS) {
+  r4 = DBITS(val_todbl(t0) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__t0__t0(VM_ARGS) {
+  r4 = DBITS(val_todbl(t0) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__t0__t1(VM_ARGS) {
+  r4 = DBITS(val_todbl(t0) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__t0__t2(VM_ARGS) {
+  r4 = DBITS(val_todbl(t0) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__t1__r0(VM_ARGS) {
+  r4 = DBITS(val_todbl(t1) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__t1__r1(VM_ARGS) {
+  r4 = DBITS(val_todbl(t1) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__t1__r2(VM_ARGS) {
+  r4 = DBITS(val_todbl(t1) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__t1__r3(VM_ARGS) {
+  r4 = DBITS(val_todbl(t1) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__t1__r4(VM_ARGS) {
+  r4 = DBITS(val_todbl(t1) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__t1__r5(VM_ARGS) {
+  r4 = DBITS(val_todbl(t1) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__t1__r6(VM_ARGS) {
+  r4 = DBITS(val_todbl(t1) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__t1__r7(VM_ARGS) {
+  r4 = DBITS(val_todbl(t1) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__t1__t0(VM_ARGS) {
+  r4 = DBITS(val_todbl(t1) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__t1__t1(VM_ARGS) {
+  r4 = DBITS(val_todbl(t1) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__t1__t2(VM_ARGS) {
+  r4 = DBITS(val_todbl(t1) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__t2__r0(VM_ARGS) {
+  r4 = DBITS(val_todbl(t2) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__t2__r1(VM_ARGS) {
+  r4 = DBITS(val_todbl(t2) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__t2__r2(VM_ARGS) {
+  r4 = DBITS(val_todbl(t2) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__t2__r3(VM_ARGS) {
+  r4 = DBITS(val_todbl(t2) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__t2__r4(VM_ARGS) {
+  r4 = DBITS(val_todbl(t2) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__t2__r5(VM_ARGS) {
+  r4 = DBITS(val_todbl(t2) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__t2__r6(VM_ARGS) {
+  r4 = DBITS(val_todbl(t2) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__t2__r7(VM_ARGS) {
+  r4 = DBITS(val_todbl(t2) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__t2__t0(VM_ARGS) {
+  r4 = DBITS(val_todbl(t2) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__t2__t1(VM_ARGS) {
+  r4 = DBITS(val_todbl(t2) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r4__t2__t2(VM_ARGS) {
+  r4 = DBITS(val_todbl(t2) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r0__r0(VM_ARGS) {
+  r5 = DBITS(val_todbl(r0) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r0__r1(VM_ARGS) {
+  r5 = DBITS(val_todbl(r0) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r0__r2(VM_ARGS) {
+  r5 = DBITS(val_todbl(r0) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r0__r3(VM_ARGS) {
+  r5 = DBITS(val_todbl(r0) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r0__r4(VM_ARGS) {
+  r5 = DBITS(val_todbl(r0) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r0__r5(VM_ARGS) {
+  r5 = DBITS(val_todbl(r0) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r0__r6(VM_ARGS) {
+  r5 = DBITS(val_todbl(r0) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r0__r7(VM_ARGS) {
+  r5 = DBITS(val_todbl(r0) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r0__t0(VM_ARGS) {
+  r5 = DBITS(val_todbl(r0) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r0__t1(VM_ARGS) {
+  r5 = DBITS(val_todbl(r0) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r0__t2(VM_ARGS) {
+  r5 = DBITS(val_todbl(r0) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r1__r0(VM_ARGS) {
+  r5 = DBITS(val_todbl(r1) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r1__r1(VM_ARGS) {
+  r5 = DBITS(val_todbl(r1) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r1__r2(VM_ARGS) {
+  r5 = DBITS(val_todbl(r1) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r1__r3(VM_ARGS) {
+  r5 = DBITS(val_todbl(r1) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r1__r4(VM_ARGS) {
+  r5 = DBITS(val_todbl(r1) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r1__r5(VM_ARGS) {
+  r5 = DBITS(val_todbl(r1) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r1__r6(VM_ARGS) {
+  r5 = DBITS(val_todbl(r1) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r1__r7(VM_ARGS) {
+  r5 = DBITS(val_todbl(r1) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r1__t0(VM_ARGS) {
+  r5 = DBITS(val_todbl(r1) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r1__t1(VM_ARGS) {
+  r5 = DBITS(val_todbl(r1) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r1__t2(VM_ARGS) {
+  r5 = DBITS(val_todbl(r1) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r2__r0(VM_ARGS) {
+  r5 = DBITS(val_todbl(r2) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r2__r1(VM_ARGS) {
+  r5 = DBITS(val_todbl(r2) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r2__r2(VM_ARGS) {
+  r5 = DBITS(val_todbl(r2) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r2__r3(VM_ARGS) {
+  r5 = DBITS(val_todbl(r2) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r2__r4(VM_ARGS) {
+  r5 = DBITS(val_todbl(r2) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r2__r5(VM_ARGS) {
+  r5 = DBITS(val_todbl(r2) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r2__r6(VM_ARGS) {
+  r5 = DBITS(val_todbl(r2) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r2__r7(VM_ARGS) {
+  r5 = DBITS(val_todbl(r2) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r2__t0(VM_ARGS) {
+  r5 = DBITS(val_todbl(r2) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r2__t1(VM_ARGS) {
+  r5 = DBITS(val_todbl(r2) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r2__t2(VM_ARGS) {
+  r5 = DBITS(val_todbl(r2) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r3__r0(VM_ARGS) {
+  r5 = DBITS(val_todbl(r3) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r3__r1(VM_ARGS) {
+  r5 = DBITS(val_todbl(r3) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r3__r2(VM_ARGS) {
+  r5 = DBITS(val_todbl(r3) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r3__r3(VM_ARGS) {
+  r5 = DBITS(val_todbl(r3) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r3__r4(VM_ARGS) {
+  r5 = DBITS(val_todbl(r3) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r3__r5(VM_ARGS) {
+  r5 = DBITS(val_todbl(r3) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r3__r6(VM_ARGS) {
+  r5 = DBITS(val_todbl(r3) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r3__r7(VM_ARGS) {
+  r5 = DBITS(val_todbl(r3) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r3__t0(VM_ARGS) {
+  r5 = DBITS(val_todbl(r3) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r3__t1(VM_ARGS) {
+  r5 = DBITS(val_todbl(r3) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r3__t2(VM_ARGS) {
+  r5 = DBITS(val_todbl(r3) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r4__r0(VM_ARGS) {
+  r5 = DBITS(val_todbl(r4) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r4__r1(VM_ARGS) {
+  r5 = DBITS(val_todbl(r4) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r4__r2(VM_ARGS) {
+  r5 = DBITS(val_todbl(r4) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r4__r3(VM_ARGS) {
+  r5 = DBITS(val_todbl(r4) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r4__r4(VM_ARGS) {
+  r5 = DBITS(val_todbl(r4) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r4__r5(VM_ARGS) {
+  r5 = DBITS(val_todbl(r4) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r4__r6(VM_ARGS) {
+  r5 = DBITS(val_todbl(r4) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r4__r7(VM_ARGS) {
+  r5 = DBITS(val_todbl(r4) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r4__t0(VM_ARGS) {
+  r5 = DBITS(val_todbl(r4) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r4__t1(VM_ARGS) {
+  r5 = DBITS(val_todbl(r4) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r4__t2(VM_ARGS) {
+  r5 = DBITS(val_todbl(r4) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r5__r0(VM_ARGS) {
+  r5 = DBITS(val_todbl(r5) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r5__r1(VM_ARGS) {
+  r5 = DBITS(val_todbl(r5) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r5__r2(VM_ARGS) {
+  r5 = DBITS(val_todbl(r5) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r5__r3(VM_ARGS) {
+  r5 = DBITS(val_todbl(r5) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r5__r4(VM_ARGS) {
+  r5 = DBITS(val_todbl(r5) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r5__r5(VM_ARGS) {
+  r5 = DBITS(val_todbl(r5) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r5__r6(VM_ARGS) {
+  r5 = DBITS(val_todbl(r5) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r5__r7(VM_ARGS) {
+  r5 = DBITS(val_todbl(r5) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r5__t0(VM_ARGS) {
+  r5 = DBITS(val_todbl(r5) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r5__t1(VM_ARGS) {
+  r5 = DBITS(val_todbl(r5) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r5__t2(VM_ARGS) {
+  r5 = DBITS(val_todbl(r5) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r6__r0(VM_ARGS) {
+  r5 = DBITS(val_todbl(r6) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r6__r1(VM_ARGS) {
+  r5 = DBITS(val_todbl(r6) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r6__r2(VM_ARGS) {
+  r5 = DBITS(val_todbl(r6) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r6__r3(VM_ARGS) {
+  r5 = DBITS(val_todbl(r6) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r6__r4(VM_ARGS) {
+  r5 = DBITS(val_todbl(r6) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r6__r5(VM_ARGS) {
+  r5 = DBITS(val_todbl(r6) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r6__r6(VM_ARGS) {
+  r5 = DBITS(val_todbl(r6) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r6__r7(VM_ARGS) {
+  r5 = DBITS(val_todbl(r6) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r6__t0(VM_ARGS) {
+  r5 = DBITS(val_todbl(r6) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r6__t1(VM_ARGS) {
+  r5 = DBITS(val_todbl(r6) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r6__t2(VM_ARGS) {
+  r5 = DBITS(val_todbl(r6) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r7__r0(VM_ARGS) {
+  r5 = DBITS(val_todbl(r7) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r7__r1(VM_ARGS) {
+  r5 = DBITS(val_todbl(r7) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r7__r2(VM_ARGS) {
+  r5 = DBITS(val_todbl(r7) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r7__r3(VM_ARGS) {
+  r5 = DBITS(val_todbl(r7) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r7__r4(VM_ARGS) {
+  r5 = DBITS(val_todbl(r7) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r7__r5(VM_ARGS) {
+  r5 = DBITS(val_todbl(r7) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r7__r6(VM_ARGS) {
+  r5 = DBITS(val_todbl(r7) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r7__r7(VM_ARGS) {
+  r5 = DBITS(val_todbl(r7) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r7__t0(VM_ARGS) {
+  r5 = DBITS(val_todbl(r7) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r7__t1(VM_ARGS) {
+  r5 = DBITS(val_todbl(r7) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__r7__t2(VM_ARGS) {
+  r5 = DBITS(val_todbl(r7) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__t0__r0(VM_ARGS) {
+  r5 = DBITS(val_todbl(t0) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__t0__r1(VM_ARGS) {
+  r5 = DBITS(val_todbl(t0) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__t0__r2(VM_ARGS) {
+  r5 = DBITS(val_todbl(t0) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__t0__r3(VM_ARGS) {
+  r5 = DBITS(val_todbl(t0) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__t0__r4(VM_ARGS) {
+  r5 = DBITS(val_todbl(t0) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__t0__r5(VM_ARGS) {
+  r5 = DBITS(val_todbl(t0) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__t0__r6(VM_ARGS) {
+  r5 = DBITS(val_todbl(t0) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__t0__r7(VM_ARGS) {
+  r5 = DBITS(val_todbl(t0) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__t0__t0(VM_ARGS) {
+  r5 = DBITS(val_todbl(t0) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__t0__t1(VM_ARGS) {
+  r5 = DBITS(val_todbl(t0) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__t0__t2(VM_ARGS) {
+  r5 = DBITS(val_todbl(t0) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__t1__r0(VM_ARGS) {
+  r5 = DBITS(val_todbl(t1) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__t1__r1(VM_ARGS) {
+  r5 = DBITS(val_todbl(t1) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__t1__r2(VM_ARGS) {
+  r5 = DBITS(val_todbl(t1) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__t1__r3(VM_ARGS) {
+  r5 = DBITS(val_todbl(t1) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__t1__r4(VM_ARGS) {
+  r5 = DBITS(val_todbl(t1) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__t1__r5(VM_ARGS) {
+  r5 = DBITS(val_todbl(t1) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__t1__r6(VM_ARGS) {
+  r5 = DBITS(val_todbl(t1) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__t1__r7(VM_ARGS) {
+  r5 = DBITS(val_todbl(t1) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__t1__t0(VM_ARGS) {
+  r5 = DBITS(val_todbl(t1) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__t1__t1(VM_ARGS) {
+  r5 = DBITS(val_todbl(t1) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__t1__t2(VM_ARGS) {
+  r5 = DBITS(val_todbl(t1) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__t2__r0(VM_ARGS) {
+  r5 = DBITS(val_todbl(t2) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__t2__r1(VM_ARGS) {
+  r5 = DBITS(val_todbl(t2) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__t2__r2(VM_ARGS) {
+  r5 = DBITS(val_todbl(t2) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__t2__r3(VM_ARGS) {
+  r5 = DBITS(val_todbl(t2) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__t2__r4(VM_ARGS) {
+  r5 = DBITS(val_todbl(t2) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__t2__r5(VM_ARGS) {
+  r5 = DBITS(val_todbl(t2) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__t2__r6(VM_ARGS) {
+  r5 = DBITS(val_todbl(t2) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__t2__r7(VM_ARGS) {
+  r5 = DBITS(val_todbl(t2) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__t2__t0(VM_ARGS) {
+  r5 = DBITS(val_todbl(t2) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__t2__t1(VM_ARGS) {
+  r5 = DBITS(val_todbl(t2) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r5__t2__t2(VM_ARGS) {
+  r5 = DBITS(val_todbl(t2) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r0__r0(VM_ARGS) {
+  r6 = DBITS(val_todbl(r0) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r0__r1(VM_ARGS) {
+  r6 = DBITS(val_todbl(r0) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r0__r2(VM_ARGS) {
+  r6 = DBITS(val_todbl(r0) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r0__r3(VM_ARGS) {
+  r6 = DBITS(val_todbl(r0) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r0__r4(VM_ARGS) {
+  r6 = DBITS(val_todbl(r0) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r0__r5(VM_ARGS) {
+  r6 = DBITS(val_todbl(r0) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r0__r6(VM_ARGS) {
+  r6 = DBITS(val_todbl(r0) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r0__r7(VM_ARGS) {
+  r6 = DBITS(val_todbl(r0) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r0__t0(VM_ARGS) {
+  r6 = DBITS(val_todbl(r0) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r0__t1(VM_ARGS) {
+  r6 = DBITS(val_todbl(r0) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r0__t2(VM_ARGS) {
+  r6 = DBITS(val_todbl(r0) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r1__r0(VM_ARGS) {
+  r6 = DBITS(val_todbl(r1) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r1__r1(VM_ARGS) {
+  r6 = DBITS(val_todbl(r1) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r1__r2(VM_ARGS) {
+  r6 = DBITS(val_todbl(r1) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r1__r3(VM_ARGS) {
+  r6 = DBITS(val_todbl(r1) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r1__r4(VM_ARGS) {
+  r6 = DBITS(val_todbl(r1) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r1__r5(VM_ARGS) {
+  r6 = DBITS(val_todbl(r1) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r1__r6(VM_ARGS) {
+  r6 = DBITS(val_todbl(r1) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r1__r7(VM_ARGS) {
+  r6 = DBITS(val_todbl(r1) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r1__t0(VM_ARGS) {
+  r6 = DBITS(val_todbl(r1) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r1__t1(VM_ARGS) {
+  r6 = DBITS(val_todbl(r1) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r1__t2(VM_ARGS) {
+  r6 = DBITS(val_todbl(r1) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r2__r0(VM_ARGS) {
+  r6 = DBITS(val_todbl(r2) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r2__r1(VM_ARGS) {
+  r6 = DBITS(val_todbl(r2) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r2__r2(VM_ARGS) {
+  r6 = DBITS(val_todbl(r2) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r2__r3(VM_ARGS) {
+  r6 = DBITS(val_todbl(r2) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r2__r4(VM_ARGS) {
+  r6 = DBITS(val_todbl(r2) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r2__r5(VM_ARGS) {
+  r6 = DBITS(val_todbl(r2) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r2__r6(VM_ARGS) {
+  r6 = DBITS(val_todbl(r2) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r2__r7(VM_ARGS) {
+  r6 = DBITS(val_todbl(r2) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r2__t0(VM_ARGS) {
+  r6 = DBITS(val_todbl(r2) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r2__t1(VM_ARGS) {
+  r6 = DBITS(val_todbl(r2) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r2__t2(VM_ARGS) {
+  r6 = DBITS(val_todbl(r2) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r3__r0(VM_ARGS) {
+  r6 = DBITS(val_todbl(r3) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r3__r1(VM_ARGS) {
+  r6 = DBITS(val_todbl(r3) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r3__r2(VM_ARGS) {
+  r6 = DBITS(val_todbl(r3) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r3__r3(VM_ARGS) {
+  r6 = DBITS(val_todbl(r3) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r3__r4(VM_ARGS) {
+  r6 = DBITS(val_todbl(r3) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r3__r5(VM_ARGS) {
+  r6 = DBITS(val_todbl(r3) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r3__r6(VM_ARGS) {
+  r6 = DBITS(val_todbl(r3) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r3__r7(VM_ARGS) {
+  r6 = DBITS(val_todbl(r3) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r3__t0(VM_ARGS) {
+  r6 = DBITS(val_todbl(r3) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r3__t1(VM_ARGS) {
+  r6 = DBITS(val_todbl(r3) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r3__t2(VM_ARGS) {
+  r6 = DBITS(val_todbl(r3) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r4__r0(VM_ARGS) {
+  r6 = DBITS(val_todbl(r4) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r4__r1(VM_ARGS) {
+  r6 = DBITS(val_todbl(r4) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r4__r2(VM_ARGS) {
+  r6 = DBITS(val_todbl(r4) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r4__r3(VM_ARGS) {
+  r6 = DBITS(val_todbl(r4) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r4__r4(VM_ARGS) {
+  r6 = DBITS(val_todbl(r4) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r4__r5(VM_ARGS) {
+  r6 = DBITS(val_todbl(r4) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r4__r6(VM_ARGS) {
+  r6 = DBITS(val_todbl(r4) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r4__r7(VM_ARGS) {
+  r6 = DBITS(val_todbl(r4) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r4__t0(VM_ARGS) {
+  r6 = DBITS(val_todbl(r4) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r4__t1(VM_ARGS) {
+  r6 = DBITS(val_todbl(r4) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r4__t2(VM_ARGS) {
+  r6 = DBITS(val_todbl(r4) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r5__r0(VM_ARGS) {
+  r6 = DBITS(val_todbl(r5) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r5__r1(VM_ARGS) {
+  r6 = DBITS(val_todbl(r5) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r5__r2(VM_ARGS) {
+  r6 = DBITS(val_todbl(r5) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r5__r3(VM_ARGS) {
+  r6 = DBITS(val_todbl(r5) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r5__r4(VM_ARGS) {
+  r6 = DBITS(val_todbl(r5) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r5__r5(VM_ARGS) {
+  r6 = DBITS(val_todbl(r5) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r5__r6(VM_ARGS) {
+  r6 = DBITS(val_todbl(r5) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r5__r7(VM_ARGS) {
+  r6 = DBITS(val_todbl(r5) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r5__t0(VM_ARGS) {
+  r6 = DBITS(val_todbl(r5) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r5__t1(VM_ARGS) {
+  r6 = DBITS(val_todbl(r5) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r5__t2(VM_ARGS) {
+  r6 = DBITS(val_todbl(r5) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r6__r0(VM_ARGS) {
+  r6 = DBITS(val_todbl(r6) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r6__r1(VM_ARGS) {
+  r6 = DBITS(val_todbl(r6) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r6__r2(VM_ARGS) {
+  r6 = DBITS(val_todbl(r6) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r6__r3(VM_ARGS) {
+  r6 = DBITS(val_todbl(r6) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r6__r4(VM_ARGS) {
+  r6 = DBITS(val_todbl(r6) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r6__r5(VM_ARGS) {
+  r6 = DBITS(val_todbl(r6) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r6__r6(VM_ARGS) {
+  r6 = DBITS(val_todbl(r6) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r6__r7(VM_ARGS) {
+  r6 = DBITS(val_todbl(r6) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r6__t0(VM_ARGS) {
+  r6 = DBITS(val_todbl(r6) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r6__t1(VM_ARGS) {
+  r6 = DBITS(val_todbl(r6) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r6__t2(VM_ARGS) {
+  r6 = DBITS(val_todbl(r6) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r7__r0(VM_ARGS) {
+  r6 = DBITS(val_todbl(r7) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r7__r1(VM_ARGS) {
+  r6 = DBITS(val_todbl(r7) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r7__r2(VM_ARGS) {
+  r6 = DBITS(val_todbl(r7) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r7__r3(VM_ARGS) {
+  r6 = DBITS(val_todbl(r7) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r7__r4(VM_ARGS) {
+  r6 = DBITS(val_todbl(r7) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r7__r5(VM_ARGS) {
+  r6 = DBITS(val_todbl(r7) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r7__r6(VM_ARGS) {
+  r6 = DBITS(val_todbl(r7) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r7__r7(VM_ARGS) {
+  r6 = DBITS(val_todbl(r7) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r7__t0(VM_ARGS) {
+  r6 = DBITS(val_todbl(r7) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r7__t1(VM_ARGS) {
+  r6 = DBITS(val_todbl(r7) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__r7__t2(VM_ARGS) {
+  r6 = DBITS(val_todbl(r7) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__t0__r0(VM_ARGS) {
+  r6 = DBITS(val_todbl(t0) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__t0__r1(VM_ARGS) {
+  r6 = DBITS(val_todbl(t0) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__t0__r2(VM_ARGS) {
+  r6 = DBITS(val_todbl(t0) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__t0__r3(VM_ARGS) {
+  r6 = DBITS(val_todbl(t0) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__t0__r4(VM_ARGS) {
+  r6 = DBITS(val_todbl(t0) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__t0__r5(VM_ARGS) {
+  r6 = DBITS(val_todbl(t0) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__t0__r6(VM_ARGS) {
+  r6 = DBITS(val_todbl(t0) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__t0__r7(VM_ARGS) {
+  r6 = DBITS(val_todbl(t0) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__t0__t0(VM_ARGS) {
+  r6 = DBITS(val_todbl(t0) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__t0__t1(VM_ARGS) {
+  r6 = DBITS(val_todbl(t0) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__t0__t2(VM_ARGS) {
+  r6 = DBITS(val_todbl(t0) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__t1__r0(VM_ARGS) {
+  r6 = DBITS(val_todbl(t1) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__t1__r1(VM_ARGS) {
+  r6 = DBITS(val_todbl(t1) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__t1__r2(VM_ARGS) {
+  r6 = DBITS(val_todbl(t1) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__t1__r3(VM_ARGS) {
+  r6 = DBITS(val_todbl(t1) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__t1__r4(VM_ARGS) {
+  r6 = DBITS(val_todbl(t1) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__t1__r5(VM_ARGS) {
+  r6 = DBITS(val_todbl(t1) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__t1__r6(VM_ARGS) {
+  r6 = DBITS(val_todbl(t1) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__t1__r7(VM_ARGS) {
+  r6 = DBITS(val_todbl(t1) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__t1__t0(VM_ARGS) {
+  r6 = DBITS(val_todbl(t1) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__t1__t1(VM_ARGS) {
+  r6 = DBITS(val_todbl(t1) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__t1__t2(VM_ARGS) {
+  r6 = DBITS(val_todbl(t1) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__t2__r0(VM_ARGS) {
+  r6 = DBITS(val_todbl(t2) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__t2__r1(VM_ARGS) {
+  r6 = DBITS(val_todbl(t2) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__t2__r2(VM_ARGS) {
+  r6 = DBITS(val_todbl(t2) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__t2__r3(VM_ARGS) {
+  r6 = DBITS(val_todbl(t2) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__t2__r4(VM_ARGS) {
+  r6 = DBITS(val_todbl(t2) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__t2__r5(VM_ARGS) {
+  r6 = DBITS(val_todbl(t2) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__t2__r6(VM_ARGS) {
+  r6 = DBITS(val_todbl(t2) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__t2__r7(VM_ARGS) {
+  r6 = DBITS(val_todbl(t2) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__t2__t0(VM_ARGS) {
+  r6 = DBITS(val_todbl(t2) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__t2__t1(VM_ARGS) {
+  r6 = DBITS(val_todbl(t2) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r6__t2__t2(VM_ARGS) {
+  r6 = DBITS(val_todbl(t2) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r0__r0(VM_ARGS) {
+  r7 = DBITS(val_todbl(r0) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r0__r1(VM_ARGS) {
+  r7 = DBITS(val_todbl(r0) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r0__r2(VM_ARGS) {
+  r7 = DBITS(val_todbl(r0) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r0__r3(VM_ARGS) {
+  r7 = DBITS(val_todbl(r0) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r0__r4(VM_ARGS) {
+  r7 = DBITS(val_todbl(r0) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r0__r5(VM_ARGS) {
+  r7 = DBITS(val_todbl(r0) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r0__r6(VM_ARGS) {
+  r7 = DBITS(val_todbl(r0) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r0__r7(VM_ARGS) {
+  r7 = DBITS(val_todbl(r0) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r0__t0(VM_ARGS) {
+  r7 = DBITS(val_todbl(r0) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r0__t1(VM_ARGS) {
+  r7 = DBITS(val_todbl(r0) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r0__t2(VM_ARGS) {
+  r7 = DBITS(val_todbl(r0) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r1__r0(VM_ARGS) {
+  r7 = DBITS(val_todbl(r1) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r1__r1(VM_ARGS) {
+  r7 = DBITS(val_todbl(r1) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r1__r2(VM_ARGS) {
+  r7 = DBITS(val_todbl(r1) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r1__r3(VM_ARGS) {
+  r7 = DBITS(val_todbl(r1) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r1__r4(VM_ARGS) {
+  r7 = DBITS(val_todbl(r1) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r1__r5(VM_ARGS) {
+  r7 = DBITS(val_todbl(r1) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r1__r6(VM_ARGS) {
+  r7 = DBITS(val_todbl(r1) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r1__r7(VM_ARGS) {
+  r7 = DBITS(val_todbl(r1) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r1__t0(VM_ARGS) {
+  r7 = DBITS(val_todbl(r1) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r1__t1(VM_ARGS) {
+  r7 = DBITS(val_todbl(r1) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r1__t2(VM_ARGS) {
+  r7 = DBITS(val_todbl(r1) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r2__r0(VM_ARGS) {
+  r7 = DBITS(val_todbl(r2) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r2__r1(VM_ARGS) {
+  r7 = DBITS(val_todbl(r2) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r2__r2(VM_ARGS) {
+  r7 = DBITS(val_todbl(r2) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r2__r3(VM_ARGS) {
+  r7 = DBITS(val_todbl(r2) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r2__r4(VM_ARGS) {
+  r7 = DBITS(val_todbl(r2) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r2__r5(VM_ARGS) {
+  r7 = DBITS(val_todbl(r2) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r2__r6(VM_ARGS) {
+  r7 = DBITS(val_todbl(r2) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r2__r7(VM_ARGS) {
+  r7 = DBITS(val_todbl(r2) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r2__t0(VM_ARGS) {
+  r7 = DBITS(val_todbl(r2) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r2__t1(VM_ARGS) {
+  r7 = DBITS(val_todbl(r2) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r2__t2(VM_ARGS) {
+  r7 = DBITS(val_todbl(r2) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r3__r0(VM_ARGS) {
+  r7 = DBITS(val_todbl(r3) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r3__r1(VM_ARGS) {
+  r7 = DBITS(val_todbl(r3) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r3__r2(VM_ARGS) {
+  r7 = DBITS(val_todbl(r3) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r3__r3(VM_ARGS) {
+  r7 = DBITS(val_todbl(r3) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r3__r4(VM_ARGS) {
+  r7 = DBITS(val_todbl(r3) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r3__r5(VM_ARGS) {
+  r7 = DBITS(val_todbl(r3) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r3__r6(VM_ARGS) {
+  r7 = DBITS(val_todbl(r3) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r3__r7(VM_ARGS) {
+  r7 = DBITS(val_todbl(r3) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r3__t0(VM_ARGS) {
+  r7 = DBITS(val_todbl(r3) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r3__t1(VM_ARGS) {
+  r7 = DBITS(val_todbl(r3) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r3__t2(VM_ARGS) {
+  r7 = DBITS(val_todbl(r3) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r4__r0(VM_ARGS) {
+  r7 = DBITS(val_todbl(r4) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r4__r1(VM_ARGS) {
+  r7 = DBITS(val_todbl(r4) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r4__r2(VM_ARGS) {
+  r7 = DBITS(val_todbl(r4) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r4__r3(VM_ARGS) {
+  r7 = DBITS(val_todbl(r4) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r4__r4(VM_ARGS) {
+  r7 = DBITS(val_todbl(r4) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r4__r5(VM_ARGS) {
+  r7 = DBITS(val_todbl(r4) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r4__r6(VM_ARGS) {
+  r7 = DBITS(val_todbl(r4) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r4__r7(VM_ARGS) {
+  r7 = DBITS(val_todbl(r4) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r4__t0(VM_ARGS) {
+  r7 = DBITS(val_todbl(r4) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r4__t1(VM_ARGS) {
+  r7 = DBITS(val_todbl(r4) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r4__t2(VM_ARGS) {
+  r7 = DBITS(val_todbl(r4) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r5__r0(VM_ARGS) {
+  r7 = DBITS(val_todbl(r5) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r5__r1(VM_ARGS) {
+  r7 = DBITS(val_todbl(r5) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r5__r2(VM_ARGS) {
+  r7 = DBITS(val_todbl(r5) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r5__r3(VM_ARGS) {
+  r7 = DBITS(val_todbl(r5) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r5__r4(VM_ARGS) {
+  r7 = DBITS(val_todbl(r5) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r5__r5(VM_ARGS) {
+  r7 = DBITS(val_todbl(r5) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r5__r6(VM_ARGS) {
+  r7 = DBITS(val_todbl(r5) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r5__r7(VM_ARGS) {
+  r7 = DBITS(val_todbl(r5) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r5__t0(VM_ARGS) {
+  r7 = DBITS(val_todbl(r5) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r5__t1(VM_ARGS) {
+  r7 = DBITS(val_todbl(r5) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r5__t2(VM_ARGS) {
+  r7 = DBITS(val_todbl(r5) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r6__r0(VM_ARGS) {
+  r7 = DBITS(val_todbl(r6) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r6__r1(VM_ARGS) {
+  r7 = DBITS(val_todbl(r6) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r6__r2(VM_ARGS) {
+  r7 = DBITS(val_todbl(r6) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r6__r3(VM_ARGS) {
+  r7 = DBITS(val_todbl(r6) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r6__r4(VM_ARGS) {
+  r7 = DBITS(val_todbl(r6) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r6__r5(VM_ARGS) {
+  r7 = DBITS(val_todbl(r6) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r6__r6(VM_ARGS) {
+  r7 = DBITS(val_todbl(r6) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r6__r7(VM_ARGS) {
+  r7 = DBITS(val_todbl(r6) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r6__t0(VM_ARGS) {
+  r7 = DBITS(val_todbl(r6) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r6__t1(VM_ARGS) {
+  r7 = DBITS(val_todbl(r6) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r6__t2(VM_ARGS) {
+  r7 = DBITS(val_todbl(r6) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r7__r0(VM_ARGS) {
+  r7 = DBITS(val_todbl(r7) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r7__r1(VM_ARGS) {
+  r7 = DBITS(val_todbl(r7) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r7__r2(VM_ARGS) {
+  r7 = DBITS(val_todbl(r7) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r7__r3(VM_ARGS) {
+  r7 = DBITS(val_todbl(r7) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r7__r4(VM_ARGS) {
+  r7 = DBITS(val_todbl(r7) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r7__r5(VM_ARGS) {
+  r7 = DBITS(val_todbl(r7) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r7__r6(VM_ARGS) {
+  r7 = DBITS(val_todbl(r7) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r7__r7(VM_ARGS) {
+  r7 = DBITS(val_todbl(r7) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r7__t0(VM_ARGS) {
+  r7 = DBITS(val_todbl(r7) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r7__t1(VM_ARGS) {
+  r7 = DBITS(val_todbl(r7) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__r7__t2(VM_ARGS) {
+  r7 = DBITS(val_todbl(r7) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__t0__r0(VM_ARGS) {
+  r7 = DBITS(val_todbl(t0) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__t0__r1(VM_ARGS) {
+  r7 = DBITS(val_todbl(t0) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__t0__r2(VM_ARGS) {
+  r7 = DBITS(val_todbl(t0) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__t0__r3(VM_ARGS) {
+  r7 = DBITS(val_todbl(t0) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__t0__r4(VM_ARGS) {
+  r7 = DBITS(val_todbl(t0) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__t0__r5(VM_ARGS) {
+  r7 = DBITS(val_todbl(t0) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__t0__r6(VM_ARGS) {
+  r7 = DBITS(val_todbl(t0) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__t0__r7(VM_ARGS) {
+  r7 = DBITS(val_todbl(t0) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__t0__t0(VM_ARGS) {
+  r7 = DBITS(val_todbl(t0) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__t0__t1(VM_ARGS) {
+  r7 = DBITS(val_todbl(t0) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__t0__t2(VM_ARGS) {
+  r7 = DBITS(val_todbl(t0) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__t1__r0(VM_ARGS) {
+  r7 = DBITS(val_todbl(t1) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__t1__r1(VM_ARGS) {
+  r7 = DBITS(val_todbl(t1) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__t1__r2(VM_ARGS) {
+  r7 = DBITS(val_todbl(t1) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__t1__r3(VM_ARGS) {
+  r7 = DBITS(val_todbl(t1) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__t1__r4(VM_ARGS) {
+  r7 = DBITS(val_todbl(t1) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__t1__r5(VM_ARGS) {
+  r7 = DBITS(val_todbl(t1) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__t1__r6(VM_ARGS) {
+  r7 = DBITS(val_todbl(t1) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__t1__r7(VM_ARGS) {
+  r7 = DBITS(val_todbl(t1) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__t1__t0(VM_ARGS) {
+  r7 = DBITS(val_todbl(t1) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__t1__t1(VM_ARGS) {
+  r7 = DBITS(val_todbl(t1) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__t1__t2(VM_ARGS) {
+  r7 = DBITS(val_todbl(t1) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__t2__r0(VM_ARGS) {
+  r7 = DBITS(val_todbl(t2) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__t2__r1(VM_ARGS) {
+  r7 = DBITS(val_todbl(t2) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__t2__r2(VM_ARGS) {
+  r7 = DBITS(val_todbl(t2) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__t2__r3(VM_ARGS) {
+  r7 = DBITS(val_todbl(t2) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__t2__r4(VM_ARGS) {
+  r7 = DBITS(val_todbl(t2) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__t2__r5(VM_ARGS) {
+  r7 = DBITS(val_todbl(t2) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__t2__r6(VM_ARGS) {
+  r7 = DBITS(val_todbl(t2) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__t2__r7(VM_ARGS) {
+  r7 = DBITS(val_todbl(t2) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__t2__t0(VM_ARGS) {
+  r7 = DBITS(val_todbl(t2) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__t2__t1(VM_ARGS) {
+  r7 = DBITS(val_todbl(t2) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__r7__t2__t2(VM_ARGS) {
+  r7 = DBITS(val_todbl(t2) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r0__r0(VM_ARGS) {
+  t0 = DBITS(val_todbl(r0) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r0__r1(VM_ARGS) {
+  t0 = DBITS(val_todbl(r0) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r0__r2(VM_ARGS) {
+  t0 = DBITS(val_todbl(r0) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r0__r3(VM_ARGS) {
+  t0 = DBITS(val_todbl(r0) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r0__r4(VM_ARGS) {
+  t0 = DBITS(val_todbl(r0) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r0__r5(VM_ARGS) {
+  t0 = DBITS(val_todbl(r0) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r0__r6(VM_ARGS) {
+  t0 = DBITS(val_todbl(r0) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r0__r7(VM_ARGS) {
+  t0 = DBITS(val_todbl(r0) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r0__t0(VM_ARGS) {
+  t0 = DBITS(val_todbl(r0) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r0__t1(VM_ARGS) {
+  t0 = DBITS(val_todbl(r0) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r0__t2(VM_ARGS) {
+  t0 = DBITS(val_todbl(r0) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r1__r0(VM_ARGS) {
+  t0 = DBITS(val_todbl(r1) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r1__r1(VM_ARGS) {
+  t0 = DBITS(val_todbl(r1) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r1__r2(VM_ARGS) {
+  t0 = DBITS(val_todbl(r1) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r1__r3(VM_ARGS) {
+  t0 = DBITS(val_todbl(r1) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r1__r4(VM_ARGS) {
+  t0 = DBITS(val_todbl(r1) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r1__r5(VM_ARGS) {
+  t0 = DBITS(val_todbl(r1) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r1__r6(VM_ARGS) {
+  t0 = DBITS(val_todbl(r1) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r1__r7(VM_ARGS) {
+  t0 = DBITS(val_todbl(r1) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r1__t0(VM_ARGS) {
+  t0 = DBITS(val_todbl(r1) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r1__t1(VM_ARGS) {
+  t0 = DBITS(val_todbl(r1) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r1__t2(VM_ARGS) {
+  t0 = DBITS(val_todbl(r1) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r2__r0(VM_ARGS) {
+  t0 = DBITS(val_todbl(r2) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r2__r1(VM_ARGS) {
+  t0 = DBITS(val_todbl(r2) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r2__r2(VM_ARGS) {
+  t0 = DBITS(val_todbl(r2) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r2__r3(VM_ARGS) {
+  t0 = DBITS(val_todbl(r2) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r2__r4(VM_ARGS) {
+  t0 = DBITS(val_todbl(r2) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r2__r5(VM_ARGS) {
+  t0 = DBITS(val_todbl(r2) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r2__r6(VM_ARGS) {
+  t0 = DBITS(val_todbl(r2) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r2__r7(VM_ARGS) {
+  t0 = DBITS(val_todbl(r2) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r2__t0(VM_ARGS) {
+  t0 = DBITS(val_todbl(r2) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r2__t1(VM_ARGS) {
+  t0 = DBITS(val_todbl(r2) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r2__t2(VM_ARGS) {
+  t0 = DBITS(val_todbl(r2) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r3__r0(VM_ARGS) {
+  t0 = DBITS(val_todbl(r3) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r3__r1(VM_ARGS) {
+  t0 = DBITS(val_todbl(r3) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r3__r2(VM_ARGS) {
+  t0 = DBITS(val_todbl(r3) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r3__r3(VM_ARGS) {
+  t0 = DBITS(val_todbl(r3) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r3__r4(VM_ARGS) {
+  t0 = DBITS(val_todbl(r3) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r3__r5(VM_ARGS) {
+  t0 = DBITS(val_todbl(r3) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r3__r6(VM_ARGS) {
+  t0 = DBITS(val_todbl(r3) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r3__r7(VM_ARGS) {
+  t0 = DBITS(val_todbl(r3) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r3__t0(VM_ARGS) {
+  t0 = DBITS(val_todbl(r3) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r3__t1(VM_ARGS) {
+  t0 = DBITS(val_todbl(r3) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r3__t2(VM_ARGS) {
+  t0 = DBITS(val_todbl(r3) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r4__r0(VM_ARGS) {
+  t0 = DBITS(val_todbl(r4) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r4__r1(VM_ARGS) {
+  t0 = DBITS(val_todbl(r4) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r4__r2(VM_ARGS) {
+  t0 = DBITS(val_todbl(r4) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r4__r3(VM_ARGS) {
+  t0 = DBITS(val_todbl(r4) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r4__r4(VM_ARGS) {
+  t0 = DBITS(val_todbl(r4) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r4__r5(VM_ARGS) {
+  t0 = DBITS(val_todbl(r4) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r4__r6(VM_ARGS) {
+  t0 = DBITS(val_todbl(r4) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r4__r7(VM_ARGS) {
+  t0 = DBITS(val_todbl(r4) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r4__t0(VM_ARGS) {
+  t0 = DBITS(val_todbl(r4) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r4__t1(VM_ARGS) {
+  t0 = DBITS(val_todbl(r4) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r4__t2(VM_ARGS) {
+  t0 = DBITS(val_todbl(r4) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r5__r0(VM_ARGS) {
+  t0 = DBITS(val_todbl(r5) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r5__r1(VM_ARGS) {
+  t0 = DBITS(val_todbl(r5) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r5__r2(VM_ARGS) {
+  t0 = DBITS(val_todbl(r5) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r5__r3(VM_ARGS) {
+  t0 = DBITS(val_todbl(r5) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r5__r4(VM_ARGS) {
+  t0 = DBITS(val_todbl(r5) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r5__r5(VM_ARGS) {
+  t0 = DBITS(val_todbl(r5) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r5__r6(VM_ARGS) {
+  t0 = DBITS(val_todbl(r5) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r5__r7(VM_ARGS) {
+  t0 = DBITS(val_todbl(r5) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r5__t0(VM_ARGS) {
+  t0 = DBITS(val_todbl(r5) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r5__t1(VM_ARGS) {
+  t0 = DBITS(val_todbl(r5) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r5__t2(VM_ARGS) {
+  t0 = DBITS(val_todbl(r5) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r6__r0(VM_ARGS) {
+  t0 = DBITS(val_todbl(r6) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r6__r1(VM_ARGS) {
+  t0 = DBITS(val_todbl(r6) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r6__r2(VM_ARGS) {
+  t0 = DBITS(val_todbl(r6) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r6__r3(VM_ARGS) {
+  t0 = DBITS(val_todbl(r6) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r6__r4(VM_ARGS) {
+  t0 = DBITS(val_todbl(r6) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r6__r5(VM_ARGS) {
+  t0 = DBITS(val_todbl(r6) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r6__r6(VM_ARGS) {
+  t0 = DBITS(val_todbl(r6) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r6__r7(VM_ARGS) {
+  t0 = DBITS(val_todbl(r6) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r6__t0(VM_ARGS) {
+  t0 = DBITS(val_todbl(r6) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r6__t1(VM_ARGS) {
+  t0 = DBITS(val_todbl(r6) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r6__t2(VM_ARGS) {
+  t0 = DBITS(val_todbl(r6) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r7__r0(VM_ARGS) {
+  t0 = DBITS(val_todbl(r7) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r7__r1(VM_ARGS) {
+  t0 = DBITS(val_todbl(r7) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r7__r2(VM_ARGS) {
+  t0 = DBITS(val_todbl(r7) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r7__r3(VM_ARGS) {
+  t0 = DBITS(val_todbl(r7) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r7__r4(VM_ARGS) {
+  t0 = DBITS(val_todbl(r7) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r7__r5(VM_ARGS) {
+  t0 = DBITS(val_todbl(r7) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r7__r6(VM_ARGS) {
+  t0 = DBITS(val_todbl(r7) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r7__r7(VM_ARGS) {
+  t0 = DBITS(val_todbl(r7) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r7__t0(VM_ARGS) {
+  t0 = DBITS(val_todbl(r7) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r7__t1(VM_ARGS) {
+  t0 = DBITS(val_todbl(r7) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__r7__t2(VM_ARGS) {
+  t0 = DBITS(val_todbl(r7) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__t0__r0(VM_ARGS) {
+  t0 = DBITS(val_todbl(t0) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__t0__r1(VM_ARGS) {
+  t0 = DBITS(val_todbl(t0) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__t0__r2(VM_ARGS) {
+  t0 = DBITS(val_todbl(t0) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__t0__r3(VM_ARGS) {
+  t0 = DBITS(val_todbl(t0) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__t0__r4(VM_ARGS) {
+  t0 = DBITS(val_todbl(t0) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__t0__r5(VM_ARGS) {
+  t0 = DBITS(val_todbl(t0) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__t0__r6(VM_ARGS) {
+  t0 = DBITS(val_todbl(t0) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__t0__r7(VM_ARGS) {
+  t0 = DBITS(val_todbl(t0) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__t0__t0(VM_ARGS) {
+  t0 = DBITS(val_todbl(t0) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__t0__t1(VM_ARGS) {
+  t0 = DBITS(val_todbl(t0) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__t0__t2(VM_ARGS) {
+  t0 = DBITS(val_todbl(t0) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__t1__r0(VM_ARGS) {
+  t0 = DBITS(val_todbl(t1) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__t1__r1(VM_ARGS) {
+  t0 = DBITS(val_todbl(t1) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__t1__r2(VM_ARGS) {
+  t0 = DBITS(val_todbl(t1) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__t1__r3(VM_ARGS) {
+  t0 = DBITS(val_todbl(t1) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__t1__r4(VM_ARGS) {
+  t0 = DBITS(val_todbl(t1) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__t1__r5(VM_ARGS) {
+  t0 = DBITS(val_todbl(t1) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__t1__r6(VM_ARGS) {
+  t0 = DBITS(val_todbl(t1) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__t1__r7(VM_ARGS) {
+  t0 = DBITS(val_todbl(t1) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__t1__t0(VM_ARGS) {
+  t0 = DBITS(val_todbl(t1) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__t1__t1(VM_ARGS) {
+  t0 = DBITS(val_todbl(t1) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__t1__t2(VM_ARGS) {
+  t0 = DBITS(val_todbl(t1) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__t2__r0(VM_ARGS) {
+  t0 = DBITS(val_todbl(t2) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__t2__r1(VM_ARGS) {
+  t0 = DBITS(val_todbl(t2) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__t2__r2(VM_ARGS) {
+  t0 = DBITS(val_todbl(t2) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__t2__r3(VM_ARGS) {
+  t0 = DBITS(val_todbl(t2) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__t2__r4(VM_ARGS) {
+  t0 = DBITS(val_todbl(t2) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__t2__r5(VM_ARGS) {
+  t0 = DBITS(val_todbl(t2) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__t2__r6(VM_ARGS) {
+  t0 = DBITS(val_todbl(t2) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__t2__r7(VM_ARGS) {
+  t0 = DBITS(val_todbl(t2) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__t2__t0(VM_ARGS) {
+  t0 = DBITS(val_todbl(t2) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__t2__t1(VM_ARGS) {
+  t0 = DBITS(val_todbl(t2) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t0__t2__t2(VM_ARGS) {
+  t0 = DBITS(val_todbl(t2) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r0__r0(VM_ARGS) {
+  t1 = DBITS(val_todbl(r0) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r0__r1(VM_ARGS) {
+  t1 = DBITS(val_todbl(r0) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r0__r2(VM_ARGS) {
+  t1 = DBITS(val_todbl(r0) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r0__r3(VM_ARGS) {
+  t1 = DBITS(val_todbl(r0) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r0__r4(VM_ARGS) {
+  t1 = DBITS(val_todbl(r0) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r0__r5(VM_ARGS) {
+  t1 = DBITS(val_todbl(r0) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r0__r6(VM_ARGS) {
+  t1 = DBITS(val_todbl(r0) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r0__r7(VM_ARGS) {
+  t1 = DBITS(val_todbl(r0) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r0__t0(VM_ARGS) {
+  t1 = DBITS(val_todbl(r0) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r0__t1(VM_ARGS) {
+  t1 = DBITS(val_todbl(r0) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r0__t2(VM_ARGS) {
+  t1 = DBITS(val_todbl(r0) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r1__r0(VM_ARGS) {
+  t1 = DBITS(val_todbl(r1) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r1__r1(VM_ARGS) {
+  t1 = DBITS(val_todbl(r1) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r1__r2(VM_ARGS) {
+  t1 = DBITS(val_todbl(r1) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r1__r3(VM_ARGS) {
+  t1 = DBITS(val_todbl(r1) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r1__r4(VM_ARGS) {
+  t1 = DBITS(val_todbl(r1) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r1__r5(VM_ARGS) {
+  t1 = DBITS(val_todbl(r1) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r1__r6(VM_ARGS) {
+  t1 = DBITS(val_todbl(r1) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r1__r7(VM_ARGS) {
+  t1 = DBITS(val_todbl(r1) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r1__t0(VM_ARGS) {
+  t1 = DBITS(val_todbl(r1) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r1__t1(VM_ARGS) {
+  t1 = DBITS(val_todbl(r1) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r1__t2(VM_ARGS) {
+  t1 = DBITS(val_todbl(r1) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r2__r0(VM_ARGS) {
+  t1 = DBITS(val_todbl(r2) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r2__r1(VM_ARGS) {
+  t1 = DBITS(val_todbl(r2) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r2__r2(VM_ARGS) {
+  t1 = DBITS(val_todbl(r2) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r2__r3(VM_ARGS) {
+  t1 = DBITS(val_todbl(r2) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r2__r4(VM_ARGS) {
+  t1 = DBITS(val_todbl(r2) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r2__r5(VM_ARGS) {
+  t1 = DBITS(val_todbl(r2) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r2__r6(VM_ARGS) {
+  t1 = DBITS(val_todbl(r2) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r2__r7(VM_ARGS) {
+  t1 = DBITS(val_todbl(r2) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r2__t0(VM_ARGS) {
+  t1 = DBITS(val_todbl(r2) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r2__t1(VM_ARGS) {
+  t1 = DBITS(val_todbl(r2) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r2__t2(VM_ARGS) {
+  t1 = DBITS(val_todbl(r2) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r3__r0(VM_ARGS) {
+  t1 = DBITS(val_todbl(r3) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r3__r1(VM_ARGS) {
+  t1 = DBITS(val_todbl(r3) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r3__r2(VM_ARGS) {
+  t1 = DBITS(val_todbl(r3) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r3__r3(VM_ARGS) {
+  t1 = DBITS(val_todbl(r3) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r3__r4(VM_ARGS) {
+  t1 = DBITS(val_todbl(r3) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r3__r5(VM_ARGS) {
+  t1 = DBITS(val_todbl(r3) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r3__r6(VM_ARGS) {
+  t1 = DBITS(val_todbl(r3) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r3__r7(VM_ARGS) {
+  t1 = DBITS(val_todbl(r3) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r3__t0(VM_ARGS) {
+  t1 = DBITS(val_todbl(r3) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r3__t1(VM_ARGS) {
+  t1 = DBITS(val_todbl(r3) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r3__t2(VM_ARGS) {
+  t1 = DBITS(val_todbl(r3) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r4__r0(VM_ARGS) {
+  t1 = DBITS(val_todbl(r4) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r4__r1(VM_ARGS) {
+  t1 = DBITS(val_todbl(r4) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r4__r2(VM_ARGS) {
+  t1 = DBITS(val_todbl(r4) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r4__r3(VM_ARGS) {
+  t1 = DBITS(val_todbl(r4) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r4__r4(VM_ARGS) {
+  t1 = DBITS(val_todbl(r4) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r4__r5(VM_ARGS) {
+  t1 = DBITS(val_todbl(r4) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r4__r6(VM_ARGS) {
+  t1 = DBITS(val_todbl(r4) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r4__r7(VM_ARGS) {
+  t1 = DBITS(val_todbl(r4) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r4__t0(VM_ARGS) {
+  t1 = DBITS(val_todbl(r4) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r4__t1(VM_ARGS) {
+  t1 = DBITS(val_todbl(r4) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r4__t2(VM_ARGS) {
+  t1 = DBITS(val_todbl(r4) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r5__r0(VM_ARGS) {
+  t1 = DBITS(val_todbl(r5) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r5__r1(VM_ARGS) {
+  t1 = DBITS(val_todbl(r5) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r5__r2(VM_ARGS) {
+  t1 = DBITS(val_todbl(r5) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r5__r3(VM_ARGS) {
+  t1 = DBITS(val_todbl(r5) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r5__r4(VM_ARGS) {
+  t1 = DBITS(val_todbl(r5) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r5__r5(VM_ARGS) {
+  t1 = DBITS(val_todbl(r5) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r5__r6(VM_ARGS) {
+  t1 = DBITS(val_todbl(r5) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r5__r7(VM_ARGS) {
+  t1 = DBITS(val_todbl(r5) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r5__t0(VM_ARGS) {
+  t1 = DBITS(val_todbl(r5) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r5__t1(VM_ARGS) {
+  t1 = DBITS(val_todbl(r5) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r5__t2(VM_ARGS) {
+  t1 = DBITS(val_todbl(r5) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r6__r0(VM_ARGS) {
+  t1 = DBITS(val_todbl(r6) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r6__r1(VM_ARGS) {
+  t1 = DBITS(val_todbl(r6) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r6__r2(VM_ARGS) {
+  t1 = DBITS(val_todbl(r6) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r6__r3(VM_ARGS) {
+  t1 = DBITS(val_todbl(r6) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r6__r4(VM_ARGS) {
+  t1 = DBITS(val_todbl(r6) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r6__r5(VM_ARGS) {
+  t1 = DBITS(val_todbl(r6) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r6__r6(VM_ARGS) {
+  t1 = DBITS(val_todbl(r6) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r6__r7(VM_ARGS) {
+  t1 = DBITS(val_todbl(r6) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r6__t0(VM_ARGS) {
+  t1 = DBITS(val_todbl(r6) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r6__t1(VM_ARGS) {
+  t1 = DBITS(val_todbl(r6) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r6__t2(VM_ARGS) {
+  t1 = DBITS(val_todbl(r6) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r7__r0(VM_ARGS) {
+  t1 = DBITS(val_todbl(r7) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r7__r1(VM_ARGS) {
+  t1 = DBITS(val_todbl(r7) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r7__r2(VM_ARGS) {
+  t1 = DBITS(val_todbl(r7) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r7__r3(VM_ARGS) {
+  t1 = DBITS(val_todbl(r7) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r7__r4(VM_ARGS) {
+  t1 = DBITS(val_todbl(r7) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r7__r5(VM_ARGS) {
+  t1 = DBITS(val_todbl(r7) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r7__r6(VM_ARGS) {
+  t1 = DBITS(val_todbl(r7) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r7__r7(VM_ARGS) {
+  t1 = DBITS(val_todbl(r7) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r7__t0(VM_ARGS) {
+  t1 = DBITS(val_todbl(r7) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r7__t1(VM_ARGS) {
+  t1 = DBITS(val_todbl(r7) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__r7__t2(VM_ARGS) {
+  t1 = DBITS(val_todbl(r7) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__t0__r0(VM_ARGS) {
+  t1 = DBITS(val_todbl(t0) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__t0__r1(VM_ARGS) {
+  t1 = DBITS(val_todbl(t0) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__t0__r2(VM_ARGS) {
+  t1 = DBITS(val_todbl(t0) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__t0__r3(VM_ARGS) {
+  t1 = DBITS(val_todbl(t0) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__t0__r4(VM_ARGS) {
+  t1 = DBITS(val_todbl(t0) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__t0__r5(VM_ARGS) {
+  t1 = DBITS(val_todbl(t0) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__t0__r6(VM_ARGS) {
+  t1 = DBITS(val_todbl(t0) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__t0__r7(VM_ARGS) {
+  t1 = DBITS(val_todbl(t0) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__t0__t0(VM_ARGS) {
+  t1 = DBITS(val_todbl(t0) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__t0__t1(VM_ARGS) {
+  t1 = DBITS(val_todbl(t0) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__t0__t2(VM_ARGS) {
+  t1 = DBITS(val_todbl(t0) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__t1__r0(VM_ARGS) {
+  t1 = DBITS(val_todbl(t1) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__t1__r1(VM_ARGS) {
+  t1 = DBITS(val_todbl(t1) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__t1__r2(VM_ARGS) {
+  t1 = DBITS(val_todbl(t1) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__t1__r3(VM_ARGS) {
+  t1 = DBITS(val_todbl(t1) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__t1__r4(VM_ARGS) {
+  t1 = DBITS(val_todbl(t1) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__t1__r5(VM_ARGS) {
+  t1 = DBITS(val_todbl(t1) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__t1__r6(VM_ARGS) {
+  t1 = DBITS(val_todbl(t1) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__t1__r7(VM_ARGS) {
+  t1 = DBITS(val_todbl(t1) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__t1__t0(VM_ARGS) {
+  t1 = DBITS(val_todbl(t1) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__t1__t1(VM_ARGS) {
+  t1 = DBITS(val_todbl(t1) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__t1__t2(VM_ARGS) {
+  t1 = DBITS(val_todbl(t1) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__t2__r0(VM_ARGS) {
+  t1 = DBITS(val_todbl(t2) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__t2__r1(VM_ARGS) {
+  t1 = DBITS(val_todbl(t2) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__t2__r2(VM_ARGS) {
+  t1 = DBITS(val_todbl(t2) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__t2__r3(VM_ARGS) {
+  t1 = DBITS(val_todbl(t2) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__t2__r4(VM_ARGS) {
+  t1 = DBITS(val_todbl(t2) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__t2__r5(VM_ARGS) {
+  t1 = DBITS(val_todbl(t2) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__t2__r6(VM_ARGS) {
+  t1 = DBITS(val_todbl(t2) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__t2__r7(VM_ARGS) {
+  t1 = DBITS(val_todbl(t2) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__t2__t0(VM_ARGS) {
+  t1 = DBITS(val_todbl(t2) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__t2__t1(VM_ARGS) {
+  t1 = DBITS(val_todbl(t2) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t1__t2__t2(VM_ARGS) {
+  t1 = DBITS(val_todbl(t2) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r0__r0(VM_ARGS) {
+  t2 = DBITS(val_todbl(r0) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r0__r1(VM_ARGS) {
+  t2 = DBITS(val_todbl(r0) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r0__r2(VM_ARGS) {
+  t2 = DBITS(val_todbl(r0) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r0__r3(VM_ARGS) {
+  t2 = DBITS(val_todbl(r0) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r0__r4(VM_ARGS) {
+  t2 = DBITS(val_todbl(r0) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r0__r5(VM_ARGS) {
+  t2 = DBITS(val_todbl(r0) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r0__r6(VM_ARGS) {
+  t2 = DBITS(val_todbl(r0) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r0__r7(VM_ARGS) {
+  t2 = DBITS(val_todbl(r0) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r0__t0(VM_ARGS) {
+  t2 = DBITS(val_todbl(r0) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r0__t1(VM_ARGS) {
+  t2 = DBITS(val_todbl(r0) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r0__t2(VM_ARGS) {
+  t2 = DBITS(val_todbl(r0) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r1__r0(VM_ARGS) {
+  t2 = DBITS(val_todbl(r1) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r1__r1(VM_ARGS) {
+  t2 = DBITS(val_todbl(r1) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r1__r2(VM_ARGS) {
+  t2 = DBITS(val_todbl(r1) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r1__r3(VM_ARGS) {
+  t2 = DBITS(val_todbl(r1) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r1__r4(VM_ARGS) {
+  t2 = DBITS(val_todbl(r1) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r1__r5(VM_ARGS) {
+  t2 = DBITS(val_todbl(r1) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r1__r6(VM_ARGS) {
+  t2 = DBITS(val_todbl(r1) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r1__r7(VM_ARGS) {
+  t2 = DBITS(val_todbl(r1) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r1__t0(VM_ARGS) {
+  t2 = DBITS(val_todbl(r1) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r1__t1(VM_ARGS) {
+  t2 = DBITS(val_todbl(r1) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r1__t2(VM_ARGS) {
+  t2 = DBITS(val_todbl(r1) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r2__r0(VM_ARGS) {
+  t2 = DBITS(val_todbl(r2) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r2__r1(VM_ARGS) {
+  t2 = DBITS(val_todbl(r2) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r2__r2(VM_ARGS) {
+  t2 = DBITS(val_todbl(r2) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r2__r3(VM_ARGS) {
+  t2 = DBITS(val_todbl(r2) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r2__r4(VM_ARGS) {
+  t2 = DBITS(val_todbl(r2) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r2__r5(VM_ARGS) {
+  t2 = DBITS(val_todbl(r2) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r2__r6(VM_ARGS) {
+  t2 = DBITS(val_todbl(r2) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r2__r7(VM_ARGS) {
+  t2 = DBITS(val_todbl(r2) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r2__t0(VM_ARGS) {
+  t2 = DBITS(val_todbl(r2) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r2__t1(VM_ARGS) {
+  t2 = DBITS(val_todbl(r2) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r2__t2(VM_ARGS) {
+  t2 = DBITS(val_todbl(r2) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r3__r0(VM_ARGS) {
+  t2 = DBITS(val_todbl(r3) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r3__r1(VM_ARGS) {
+  t2 = DBITS(val_todbl(r3) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r3__r2(VM_ARGS) {
+  t2 = DBITS(val_todbl(r3) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r3__r3(VM_ARGS) {
+  t2 = DBITS(val_todbl(r3) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r3__r4(VM_ARGS) {
+  t2 = DBITS(val_todbl(r3) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r3__r5(VM_ARGS) {
+  t2 = DBITS(val_todbl(r3) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r3__r6(VM_ARGS) {
+  t2 = DBITS(val_todbl(r3) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r3__r7(VM_ARGS) {
+  t2 = DBITS(val_todbl(r3) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r3__t0(VM_ARGS) {
+  t2 = DBITS(val_todbl(r3) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r3__t1(VM_ARGS) {
+  t2 = DBITS(val_todbl(r3) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r3__t2(VM_ARGS) {
+  t2 = DBITS(val_todbl(r3) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r4__r0(VM_ARGS) {
+  t2 = DBITS(val_todbl(r4) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r4__r1(VM_ARGS) {
+  t2 = DBITS(val_todbl(r4) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r4__r2(VM_ARGS) {
+  t2 = DBITS(val_todbl(r4) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r4__r3(VM_ARGS) {
+  t2 = DBITS(val_todbl(r4) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r4__r4(VM_ARGS) {
+  t2 = DBITS(val_todbl(r4) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r4__r5(VM_ARGS) {
+  t2 = DBITS(val_todbl(r4) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r4__r6(VM_ARGS) {
+  t2 = DBITS(val_todbl(r4) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r4__r7(VM_ARGS) {
+  t2 = DBITS(val_todbl(r4) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r4__t0(VM_ARGS) {
+  t2 = DBITS(val_todbl(r4) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r4__t1(VM_ARGS) {
+  t2 = DBITS(val_todbl(r4) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r4__t2(VM_ARGS) {
+  t2 = DBITS(val_todbl(r4) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r5__r0(VM_ARGS) {
+  t2 = DBITS(val_todbl(r5) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r5__r1(VM_ARGS) {
+  t2 = DBITS(val_todbl(r5) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r5__r2(VM_ARGS) {
+  t2 = DBITS(val_todbl(r5) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r5__r3(VM_ARGS) {
+  t2 = DBITS(val_todbl(r5) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r5__r4(VM_ARGS) {
+  t2 = DBITS(val_todbl(r5) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r5__r5(VM_ARGS) {
+  t2 = DBITS(val_todbl(r5) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r5__r6(VM_ARGS) {
+  t2 = DBITS(val_todbl(r5) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r5__r7(VM_ARGS) {
+  t2 = DBITS(val_todbl(r5) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r5__t0(VM_ARGS) {
+  t2 = DBITS(val_todbl(r5) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r5__t1(VM_ARGS) {
+  t2 = DBITS(val_todbl(r5) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r5__t2(VM_ARGS) {
+  t2 = DBITS(val_todbl(r5) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r6__r0(VM_ARGS) {
+  t2 = DBITS(val_todbl(r6) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r6__r1(VM_ARGS) {
+  t2 = DBITS(val_todbl(r6) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r6__r2(VM_ARGS) {
+  t2 = DBITS(val_todbl(r6) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r6__r3(VM_ARGS) {
+  t2 = DBITS(val_todbl(r6) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r6__r4(VM_ARGS) {
+  t2 = DBITS(val_todbl(r6) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r6__r5(VM_ARGS) {
+  t2 = DBITS(val_todbl(r6) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r6__r6(VM_ARGS) {
+  t2 = DBITS(val_todbl(r6) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r6__r7(VM_ARGS) {
+  t2 = DBITS(val_todbl(r6) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r6__t0(VM_ARGS) {
+  t2 = DBITS(val_todbl(r6) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r6__t1(VM_ARGS) {
+  t2 = DBITS(val_todbl(r6) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r6__t2(VM_ARGS) {
+  t2 = DBITS(val_todbl(r6) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r7__r0(VM_ARGS) {
+  t2 = DBITS(val_todbl(r7) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r7__r1(VM_ARGS) {
+  t2 = DBITS(val_todbl(r7) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r7__r2(VM_ARGS) {
+  t2 = DBITS(val_todbl(r7) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r7__r3(VM_ARGS) {
+  t2 = DBITS(val_todbl(r7) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r7__r4(VM_ARGS) {
+  t2 = DBITS(val_todbl(r7) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r7__r5(VM_ARGS) {
+  t2 = DBITS(val_todbl(r7) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r7__r6(VM_ARGS) {
+  t2 = DBITS(val_todbl(r7) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r7__r7(VM_ARGS) {
+  t2 = DBITS(val_todbl(r7) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r7__t0(VM_ARGS) {
+  t2 = DBITS(val_todbl(r7) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r7__t1(VM_ARGS) {
+  t2 = DBITS(val_todbl(r7) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__r7__t2(VM_ARGS) {
+  t2 = DBITS(val_todbl(r7) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__t0__r0(VM_ARGS) {
+  t2 = DBITS(val_todbl(t0) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__t0__r1(VM_ARGS) {
+  t2 = DBITS(val_todbl(t0) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__t0__r2(VM_ARGS) {
+  t2 = DBITS(val_todbl(t0) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__t0__r3(VM_ARGS) {
+  t2 = DBITS(val_todbl(t0) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__t0__r4(VM_ARGS) {
+  t2 = DBITS(val_todbl(t0) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__t0__r5(VM_ARGS) {
+  t2 = DBITS(val_todbl(t0) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__t0__r6(VM_ARGS) {
+  t2 = DBITS(val_todbl(t0) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__t0__r7(VM_ARGS) {
+  t2 = DBITS(val_todbl(t0) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__t0__t0(VM_ARGS) {
+  t2 = DBITS(val_todbl(t0) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__t0__t1(VM_ARGS) {
+  t2 = DBITS(val_todbl(t0) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__t0__t2(VM_ARGS) {
+  t2 = DBITS(val_todbl(t0) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__t1__r0(VM_ARGS) {
+  t2 = DBITS(val_todbl(t1) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__t1__r1(VM_ARGS) {
+  t2 = DBITS(val_todbl(t1) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__t1__r2(VM_ARGS) {
+  t2 = DBITS(val_todbl(t1) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__t1__r3(VM_ARGS) {
+  t2 = DBITS(val_todbl(t1) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__t1__r4(VM_ARGS) {
+  t2 = DBITS(val_todbl(t1) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__t1__r5(VM_ARGS) {
+  t2 = DBITS(val_todbl(t1) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__t1__r6(VM_ARGS) {
+  t2 = DBITS(val_todbl(t1) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__t1__r7(VM_ARGS) {
+  t2 = DBITS(val_todbl(t1) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__t1__t0(VM_ARGS) {
+  t2 = DBITS(val_todbl(t1) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__t1__t1(VM_ARGS) {
+  t2 = DBITS(val_todbl(t1) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__t1__t2(VM_ARGS) {
+  t2 = DBITS(val_todbl(t1) / val_todbl(t2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__t2__r0(VM_ARGS) {
+  t2 = DBITS(val_todbl(t2) / val_todbl(r0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__t2__r1(VM_ARGS) {
+  t2 = DBITS(val_todbl(t2) / val_todbl(r1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__t2__r2(VM_ARGS) {
+  t2 = DBITS(val_todbl(t2) / val_todbl(r2)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__t2__r3(VM_ARGS) {
+  t2 = DBITS(val_todbl(t2) / val_todbl(r3)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__t2__r4(VM_ARGS) {
+  t2 = DBITS(val_todbl(t2) / val_todbl(r4)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__t2__r5(VM_ARGS) {
+  t2 = DBITS(val_todbl(t2) / val_todbl(r5)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__t2__r6(VM_ARGS) {
+  t2 = DBITS(val_todbl(t2) / val_todbl(r6)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__t2__r7(VM_ARGS) {
+  t2 = DBITS(val_todbl(t2) / val_todbl(r7)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__t2__t0(VM_ARGS) {
+  t2 = DBITS(val_todbl(t2) / val_todbl(t0)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__t2__t1(VM_ARGS) {
+  t2 = DBITS(val_todbl(t2) / val_todbl(t1)); NEXT();
+}
+Val VM_CC st_FDIV_RR__t2__t2__t2(VM_ARGS) {
+  t2 = DBITS(val_todbl(t2) / val_todbl(t2)); NEXT();
+}

@@ -54,6 +54,2118 @@ static inline uint64_t ffi_unbox_u64(Val s) {
   uint64_t hb = b - (1ULL << 52); double hd; __builtin_memcpy(&hd, &hb, 8);
   return ((uint64_t)(int64_t)hd) << 1;
 }
+Val VM_CC st_I2F_XADD_FFF__f0__f0__r0(VM_ARGS) {
+  f0 = i2d(AS_INT(r0)); f0 = f0 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f0__r1(VM_ARGS) {
+  f0 = i2d(AS_INT(r1)); f0 = f0 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f0__r2(VM_ARGS) {
+  f0 = i2d(AS_INT(r2)); f0 = f0 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f0__r3(VM_ARGS) {
+  f0 = i2d(AS_INT(r3)); f0 = f0 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f0__r4(VM_ARGS) {
+  f0 = i2d(AS_INT(r4)); f0 = f0 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f0__r5(VM_ARGS) {
+  f0 = i2d(AS_INT(r5)); f0 = f0 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f0__r6(VM_ARGS) {
+  f0 = i2d(AS_INT(r6)); f0 = f0 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f0__r7(VM_ARGS) {
+  f0 = i2d(AS_INT(r7)); f0 = f0 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f0__t0(VM_ARGS) {
+  f0 = i2d(AS_INT(t0)); f0 = f0 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f0__t1(VM_ARGS) {
+  f0 = i2d(AS_INT(t1)); f0 = f0 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f0__t2(VM_ARGS) {
+  f0 = i2d(AS_INT(t2)); f0 = f0 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f1__r0(VM_ARGS) {
+  f1 = i2d(AS_INT(r0)); f0 = f0 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f1__r1(VM_ARGS) {
+  f1 = i2d(AS_INT(r1)); f0 = f0 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f1__r2(VM_ARGS) {
+  f1 = i2d(AS_INT(r2)); f0 = f0 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f1__r3(VM_ARGS) {
+  f1 = i2d(AS_INT(r3)); f0 = f0 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f1__r4(VM_ARGS) {
+  f1 = i2d(AS_INT(r4)); f0 = f0 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f1__r5(VM_ARGS) {
+  f1 = i2d(AS_INT(r5)); f0 = f0 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f1__r6(VM_ARGS) {
+  f1 = i2d(AS_INT(r6)); f0 = f0 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f1__r7(VM_ARGS) {
+  f1 = i2d(AS_INT(r7)); f0 = f0 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f1__t0(VM_ARGS) {
+  f1 = i2d(AS_INT(t0)); f0 = f0 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f1__t1(VM_ARGS) {
+  f1 = i2d(AS_INT(t1)); f0 = f0 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f1__t2(VM_ARGS) {
+  f1 = i2d(AS_INT(t2)); f0 = f0 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f2__r0(VM_ARGS) {
+  f2 = i2d(AS_INT(r0)); f0 = f0 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f2__r1(VM_ARGS) {
+  f2 = i2d(AS_INT(r1)); f0 = f0 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f2__r2(VM_ARGS) {
+  f2 = i2d(AS_INT(r2)); f0 = f0 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f2__r3(VM_ARGS) {
+  f2 = i2d(AS_INT(r3)); f0 = f0 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f2__r4(VM_ARGS) {
+  f2 = i2d(AS_INT(r4)); f0 = f0 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f2__r5(VM_ARGS) {
+  f2 = i2d(AS_INT(r5)); f0 = f0 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f2__r6(VM_ARGS) {
+  f2 = i2d(AS_INT(r6)); f0 = f0 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f2__r7(VM_ARGS) {
+  f2 = i2d(AS_INT(r7)); f0 = f0 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f2__t0(VM_ARGS) {
+  f2 = i2d(AS_INT(t0)); f0 = f0 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f2__t1(VM_ARGS) {
+  f2 = i2d(AS_INT(t1)); f0 = f0 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f2__t2(VM_ARGS) {
+  f2 = i2d(AS_INT(t2)); f0 = f0 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f3__r0(VM_ARGS) {
+  f3 = i2d(AS_INT(r0)); f0 = f0 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f3__r1(VM_ARGS) {
+  f3 = i2d(AS_INT(r1)); f0 = f0 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f3__r2(VM_ARGS) {
+  f3 = i2d(AS_INT(r2)); f0 = f0 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f3__r3(VM_ARGS) {
+  f3 = i2d(AS_INT(r3)); f0 = f0 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f3__r4(VM_ARGS) {
+  f3 = i2d(AS_INT(r4)); f0 = f0 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f3__r5(VM_ARGS) {
+  f3 = i2d(AS_INT(r5)); f0 = f0 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f3__r6(VM_ARGS) {
+  f3 = i2d(AS_INT(r6)); f0 = f0 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f3__r7(VM_ARGS) {
+  f3 = i2d(AS_INT(r7)); f0 = f0 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f3__t0(VM_ARGS) {
+  f3 = i2d(AS_INT(t0)); f0 = f0 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f3__t1(VM_ARGS) {
+  f3 = i2d(AS_INT(t1)); f0 = f0 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f3__t2(VM_ARGS) {
+  f3 = i2d(AS_INT(t2)); f0 = f0 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f4__r0(VM_ARGS) {
+  f4 = i2d(AS_INT(r0)); f0 = f0 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f4__r1(VM_ARGS) {
+  f4 = i2d(AS_INT(r1)); f0 = f0 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f4__r2(VM_ARGS) {
+  f4 = i2d(AS_INT(r2)); f0 = f0 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f4__r3(VM_ARGS) {
+  f4 = i2d(AS_INT(r3)); f0 = f0 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f4__r4(VM_ARGS) {
+  f4 = i2d(AS_INT(r4)); f0 = f0 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f4__r5(VM_ARGS) {
+  f4 = i2d(AS_INT(r5)); f0 = f0 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f4__r6(VM_ARGS) {
+  f4 = i2d(AS_INT(r6)); f0 = f0 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f4__r7(VM_ARGS) {
+  f4 = i2d(AS_INT(r7)); f0 = f0 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f4__t0(VM_ARGS) {
+  f4 = i2d(AS_INT(t0)); f0 = f0 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f4__t1(VM_ARGS) {
+  f4 = i2d(AS_INT(t1)); f0 = f0 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f4__t2(VM_ARGS) {
+  f4 = i2d(AS_INT(t2)); f0 = f0 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f5__r0(VM_ARGS) {
+  f5 = i2d(AS_INT(r0)); f0 = f0 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f5__r1(VM_ARGS) {
+  f5 = i2d(AS_INT(r1)); f0 = f0 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f5__r2(VM_ARGS) {
+  f5 = i2d(AS_INT(r2)); f0 = f0 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f5__r3(VM_ARGS) {
+  f5 = i2d(AS_INT(r3)); f0 = f0 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f5__r4(VM_ARGS) {
+  f5 = i2d(AS_INT(r4)); f0 = f0 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f5__r5(VM_ARGS) {
+  f5 = i2d(AS_INT(r5)); f0 = f0 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f5__r6(VM_ARGS) {
+  f5 = i2d(AS_INT(r6)); f0 = f0 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f5__r7(VM_ARGS) {
+  f5 = i2d(AS_INT(r7)); f0 = f0 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f5__t0(VM_ARGS) {
+  f5 = i2d(AS_INT(t0)); f0 = f0 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f5__t1(VM_ARGS) {
+  f5 = i2d(AS_INT(t1)); f0 = f0 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f5__t2(VM_ARGS) {
+  f5 = i2d(AS_INT(t2)); f0 = f0 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f6__r0(VM_ARGS) {
+  f6 = i2d(AS_INT(r0)); f0 = f0 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f6__r1(VM_ARGS) {
+  f6 = i2d(AS_INT(r1)); f0 = f0 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f6__r2(VM_ARGS) {
+  f6 = i2d(AS_INT(r2)); f0 = f0 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f6__r3(VM_ARGS) {
+  f6 = i2d(AS_INT(r3)); f0 = f0 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f6__r4(VM_ARGS) {
+  f6 = i2d(AS_INT(r4)); f0 = f0 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f6__r5(VM_ARGS) {
+  f6 = i2d(AS_INT(r5)); f0 = f0 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f6__r6(VM_ARGS) {
+  f6 = i2d(AS_INT(r6)); f0 = f0 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f6__r7(VM_ARGS) {
+  f6 = i2d(AS_INT(r7)); f0 = f0 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f6__t0(VM_ARGS) {
+  f6 = i2d(AS_INT(t0)); f0 = f0 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f6__t1(VM_ARGS) {
+  f6 = i2d(AS_INT(t1)); f0 = f0 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f6__t2(VM_ARGS) {
+  f6 = i2d(AS_INT(t2)); f0 = f0 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f7__r0(VM_ARGS) {
+  f7 = i2d(AS_INT(r0)); f0 = f0 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f7__r1(VM_ARGS) {
+  f7 = i2d(AS_INT(r1)); f0 = f0 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f7__r2(VM_ARGS) {
+  f7 = i2d(AS_INT(r2)); f0 = f0 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f7__r3(VM_ARGS) {
+  f7 = i2d(AS_INT(r3)); f0 = f0 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f7__r4(VM_ARGS) {
+  f7 = i2d(AS_INT(r4)); f0 = f0 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f7__r5(VM_ARGS) {
+  f7 = i2d(AS_INT(r5)); f0 = f0 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f7__r6(VM_ARGS) {
+  f7 = i2d(AS_INT(r6)); f0 = f0 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f7__r7(VM_ARGS) {
+  f7 = i2d(AS_INT(r7)); f0 = f0 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f7__t0(VM_ARGS) {
+  f7 = i2d(AS_INT(t0)); f0 = f0 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f7__t1(VM_ARGS) {
+  f7 = i2d(AS_INT(t1)); f0 = f0 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f0__f7__t2(VM_ARGS) {
+  f7 = i2d(AS_INT(t2)); f0 = f0 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f0__r0(VM_ARGS) {
+  f0 = i2d(AS_INT(r0)); f1 = f1 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f0__r1(VM_ARGS) {
+  f0 = i2d(AS_INT(r1)); f1 = f1 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f0__r2(VM_ARGS) {
+  f0 = i2d(AS_INT(r2)); f1 = f1 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f0__r3(VM_ARGS) {
+  f0 = i2d(AS_INT(r3)); f1 = f1 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f0__r4(VM_ARGS) {
+  f0 = i2d(AS_INT(r4)); f1 = f1 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f0__r5(VM_ARGS) {
+  f0 = i2d(AS_INT(r5)); f1 = f1 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f0__r6(VM_ARGS) {
+  f0 = i2d(AS_INT(r6)); f1 = f1 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f0__r7(VM_ARGS) {
+  f0 = i2d(AS_INT(r7)); f1 = f1 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f0__t0(VM_ARGS) {
+  f0 = i2d(AS_INT(t0)); f1 = f1 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f0__t1(VM_ARGS) {
+  f0 = i2d(AS_INT(t1)); f1 = f1 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f0__t2(VM_ARGS) {
+  f0 = i2d(AS_INT(t2)); f1 = f1 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f1__r0(VM_ARGS) {
+  f1 = i2d(AS_INT(r0)); f1 = f1 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f1__r1(VM_ARGS) {
+  f1 = i2d(AS_INT(r1)); f1 = f1 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f1__r2(VM_ARGS) {
+  f1 = i2d(AS_INT(r2)); f1 = f1 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f1__r3(VM_ARGS) {
+  f1 = i2d(AS_INT(r3)); f1 = f1 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f1__r4(VM_ARGS) {
+  f1 = i2d(AS_INT(r4)); f1 = f1 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f1__r5(VM_ARGS) {
+  f1 = i2d(AS_INT(r5)); f1 = f1 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f1__r6(VM_ARGS) {
+  f1 = i2d(AS_INT(r6)); f1 = f1 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f1__r7(VM_ARGS) {
+  f1 = i2d(AS_INT(r7)); f1 = f1 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f1__t0(VM_ARGS) {
+  f1 = i2d(AS_INT(t0)); f1 = f1 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f1__t1(VM_ARGS) {
+  f1 = i2d(AS_INT(t1)); f1 = f1 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f1__t2(VM_ARGS) {
+  f1 = i2d(AS_INT(t2)); f1 = f1 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f2__r0(VM_ARGS) {
+  f2 = i2d(AS_INT(r0)); f1 = f1 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f2__r1(VM_ARGS) {
+  f2 = i2d(AS_INT(r1)); f1 = f1 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f2__r2(VM_ARGS) {
+  f2 = i2d(AS_INT(r2)); f1 = f1 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f2__r3(VM_ARGS) {
+  f2 = i2d(AS_INT(r3)); f1 = f1 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f2__r4(VM_ARGS) {
+  f2 = i2d(AS_INT(r4)); f1 = f1 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f2__r5(VM_ARGS) {
+  f2 = i2d(AS_INT(r5)); f1 = f1 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f2__r6(VM_ARGS) {
+  f2 = i2d(AS_INT(r6)); f1 = f1 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f2__r7(VM_ARGS) {
+  f2 = i2d(AS_INT(r7)); f1 = f1 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f2__t0(VM_ARGS) {
+  f2 = i2d(AS_INT(t0)); f1 = f1 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f2__t1(VM_ARGS) {
+  f2 = i2d(AS_INT(t1)); f1 = f1 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f2__t2(VM_ARGS) {
+  f2 = i2d(AS_INT(t2)); f1 = f1 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f3__r0(VM_ARGS) {
+  f3 = i2d(AS_INT(r0)); f1 = f1 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f3__r1(VM_ARGS) {
+  f3 = i2d(AS_INT(r1)); f1 = f1 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f3__r2(VM_ARGS) {
+  f3 = i2d(AS_INT(r2)); f1 = f1 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f3__r3(VM_ARGS) {
+  f3 = i2d(AS_INT(r3)); f1 = f1 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f3__r4(VM_ARGS) {
+  f3 = i2d(AS_INT(r4)); f1 = f1 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f3__r5(VM_ARGS) {
+  f3 = i2d(AS_INT(r5)); f1 = f1 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f3__r6(VM_ARGS) {
+  f3 = i2d(AS_INT(r6)); f1 = f1 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f3__r7(VM_ARGS) {
+  f3 = i2d(AS_INT(r7)); f1 = f1 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f3__t0(VM_ARGS) {
+  f3 = i2d(AS_INT(t0)); f1 = f1 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f3__t1(VM_ARGS) {
+  f3 = i2d(AS_INT(t1)); f1 = f1 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f3__t2(VM_ARGS) {
+  f3 = i2d(AS_INT(t2)); f1 = f1 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f4__r0(VM_ARGS) {
+  f4 = i2d(AS_INT(r0)); f1 = f1 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f4__r1(VM_ARGS) {
+  f4 = i2d(AS_INT(r1)); f1 = f1 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f4__r2(VM_ARGS) {
+  f4 = i2d(AS_INT(r2)); f1 = f1 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f4__r3(VM_ARGS) {
+  f4 = i2d(AS_INT(r3)); f1 = f1 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f4__r4(VM_ARGS) {
+  f4 = i2d(AS_INT(r4)); f1 = f1 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f4__r5(VM_ARGS) {
+  f4 = i2d(AS_INT(r5)); f1 = f1 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f4__r6(VM_ARGS) {
+  f4 = i2d(AS_INT(r6)); f1 = f1 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f4__r7(VM_ARGS) {
+  f4 = i2d(AS_INT(r7)); f1 = f1 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f4__t0(VM_ARGS) {
+  f4 = i2d(AS_INT(t0)); f1 = f1 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f4__t1(VM_ARGS) {
+  f4 = i2d(AS_INT(t1)); f1 = f1 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f4__t2(VM_ARGS) {
+  f4 = i2d(AS_INT(t2)); f1 = f1 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f5__r0(VM_ARGS) {
+  f5 = i2d(AS_INT(r0)); f1 = f1 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f5__r1(VM_ARGS) {
+  f5 = i2d(AS_INT(r1)); f1 = f1 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f5__r2(VM_ARGS) {
+  f5 = i2d(AS_INT(r2)); f1 = f1 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f5__r3(VM_ARGS) {
+  f5 = i2d(AS_INT(r3)); f1 = f1 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f5__r4(VM_ARGS) {
+  f5 = i2d(AS_INT(r4)); f1 = f1 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f5__r5(VM_ARGS) {
+  f5 = i2d(AS_INT(r5)); f1 = f1 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f5__r6(VM_ARGS) {
+  f5 = i2d(AS_INT(r6)); f1 = f1 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f5__r7(VM_ARGS) {
+  f5 = i2d(AS_INT(r7)); f1 = f1 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f5__t0(VM_ARGS) {
+  f5 = i2d(AS_INT(t0)); f1 = f1 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f5__t1(VM_ARGS) {
+  f5 = i2d(AS_INT(t1)); f1 = f1 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f5__t2(VM_ARGS) {
+  f5 = i2d(AS_INT(t2)); f1 = f1 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f6__r0(VM_ARGS) {
+  f6 = i2d(AS_INT(r0)); f1 = f1 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f6__r1(VM_ARGS) {
+  f6 = i2d(AS_INT(r1)); f1 = f1 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f6__r2(VM_ARGS) {
+  f6 = i2d(AS_INT(r2)); f1 = f1 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f6__r3(VM_ARGS) {
+  f6 = i2d(AS_INT(r3)); f1 = f1 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f6__r4(VM_ARGS) {
+  f6 = i2d(AS_INT(r4)); f1 = f1 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f6__r5(VM_ARGS) {
+  f6 = i2d(AS_INT(r5)); f1 = f1 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f6__r6(VM_ARGS) {
+  f6 = i2d(AS_INT(r6)); f1 = f1 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f6__r7(VM_ARGS) {
+  f6 = i2d(AS_INT(r7)); f1 = f1 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f6__t0(VM_ARGS) {
+  f6 = i2d(AS_INT(t0)); f1 = f1 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f6__t1(VM_ARGS) {
+  f6 = i2d(AS_INT(t1)); f1 = f1 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f6__t2(VM_ARGS) {
+  f6 = i2d(AS_INT(t2)); f1 = f1 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f7__r0(VM_ARGS) {
+  f7 = i2d(AS_INT(r0)); f1 = f1 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f7__r1(VM_ARGS) {
+  f7 = i2d(AS_INT(r1)); f1 = f1 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f7__r2(VM_ARGS) {
+  f7 = i2d(AS_INT(r2)); f1 = f1 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f7__r3(VM_ARGS) {
+  f7 = i2d(AS_INT(r3)); f1 = f1 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f7__r4(VM_ARGS) {
+  f7 = i2d(AS_INT(r4)); f1 = f1 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f7__r5(VM_ARGS) {
+  f7 = i2d(AS_INT(r5)); f1 = f1 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f7__r6(VM_ARGS) {
+  f7 = i2d(AS_INT(r6)); f1 = f1 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f7__r7(VM_ARGS) {
+  f7 = i2d(AS_INT(r7)); f1 = f1 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f7__t0(VM_ARGS) {
+  f7 = i2d(AS_INT(t0)); f1 = f1 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f7__t1(VM_ARGS) {
+  f7 = i2d(AS_INT(t1)); f1 = f1 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f1__f7__t2(VM_ARGS) {
+  f7 = i2d(AS_INT(t2)); f1 = f1 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f0__r0(VM_ARGS) {
+  f0 = i2d(AS_INT(r0)); f2 = f2 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f0__r1(VM_ARGS) {
+  f0 = i2d(AS_INT(r1)); f2 = f2 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f0__r2(VM_ARGS) {
+  f0 = i2d(AS_INT(r2)); f2 = f2 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f0__r3(VM_ARGS) {
+  f0 = i2d(AS_INT(r3)); f2 = f2 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f0__r4(VM_ARGS) {
+  f0 = i2d(AS_INT(r4)); f2 = f2 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f0__r5(VM_ARGS) {
+  f0 = i2d(AS_INT(r5)); f2 = f2 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f0__r6(VM_ARGS) {
+  f0 = i2d(AS_INT(r6)); f2 = f2 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f0__r7(VM_ARGS) {
+  f0 = i2d(AS_INT(r7)); f2 = f2 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f0__t0(VM_ARGS) {
+  f0 = i2d(AS_INT(t0)); f2 = f2 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f0__t1(VM_ARGS) {
+  f0 = i2d(AS_INT(t1)); f2 = f2 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f0__t2(VM_ARGS) {
+  f0 = i2d(AS_INT(t2)); f2 = f2 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f1__r0(VM_ARGS) {
+  f1 = i2d(AS_INT(r0)); f2 = f2 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f1__r1(VM_ARGS) {
+  f1 = i2d(AS_INT(r1)); f2 = f2 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f1__r2(VM_ARGS) {
+  f1 = i2d(AS_INT(r2)); f2 = f2 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f1__r3(VM_ARGS) {
+  f1 = i2d(AS_INT(r3)); f2 = f2 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f1__r4(VM_ARGS) {
+  f1 = i2d(AS_INT(r4)); f2 = f2 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f1__r5(VM_ARGS) {
+  f1 = i2d(AS_INT(r5)); f2 = f2 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f1__r6(VM_ARGS) {
+  f1 = i2d(AS_INT(r6)); f2 = f2 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f1__r7(VM_ARGS) {
+  f1 = i2d(AS_INT(r7)); f2 = f2 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f1__t0(VM_ARGS) {
+  f1 = i2d(AS_INT(t0)); f2 = f2 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f1__t1(VM_ARGS) {
+  f1 = i2d(AS_INT(t1)); f2 = f2 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f1__t2(VM_ARGS) {
+  f1 = i2d(AS_INT(t2)); f2 = f2 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f2__r0(VM_ARGS) {
+  f2 = i2d(AS_INT(r0)); f2 = f2 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f2__r1(VM_ARGS) {
+  f2 = i2d(AS_INT(r1)); f2 = f2 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f2__r2(VM_ARGS) {
+  f2 = i2d(AS_INT(r2)); f2 = f2 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f2__r3(VM_ARGS) {
+  f2 = i2d(AS_INT(r3)); f2 = f2 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f2__r4(VM_ARGS) {
+  f2 = i2d(AS_INT(r4)); f2 = f2 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f2__r5(VM_ARGS) {
+  f2 = i2d(AS_INT(r5)); f2 = f2 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f2__r6(VM_ARGS) {
+  f2 = i2d(AS_INT(r6)); f2 = f2 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f2__r7(VM_ARGS) {
+  f2 = i2d(AS_INT(r7)); f2 = f2 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f2__t0(VM_ARGS) {
+  f2 = i2d(AS_INT(t0)); f2 = f2 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f2__t1(VM_ARGS) {
+  f2 = i2d(AS_INT(t1)); f2 = f2 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f2__t2(VM_ARGS) {
+  f2 = i2d(AS_INT(t2)); f2 = f2 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f3__r0(VM_ARGS) {
+  f3 = i2d(AS_INT(r0)); f2 = f2 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f3__r1(VM_ARGS) {
+  f3 = i2d(AS_INT(r1)); f2 = f2 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f3__r2(VM_ARGS) {
+  f3 = i2d(AS_INT(r2)); f2 = f2 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f3__r3(VM_ARGS) {
+  f3 = i2d(AS_INT(r3)); f2 = f2 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f3__r4(VM_ARGS) {
+  f3 = i2d(AS_INT(r4)); f2 = f2 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f3__r5(VM_ARGS) {
+  f3 = i2d(AS_INT(r5)); f2 = f2 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f3__r6(VM_ARGS) {
+  f3 = i2d(AS_INT(r6)); f2 = f2 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f3__r7(VM_ARGS) {
+  f3 = i2d(AS_INT(r7)); f2 = f2 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f3__t0(VM_ARGS) {
+  f3 = i2d(AS_INT(t0)); f2 = f2 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f3__t1(VM_ARGS) {
+  f3 = i2d(AS_INT(t1)); f2 = f2 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f3__t2(VM_ARGS) {
+  f3 = i2d(AS_INT(t2)); f2 = f2 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f4__r0(VM_ARGS) {
+  f4 = i2d(AS_INT(r0)); f2 = f2 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f4__r1(VM_ARGS) {
+  f4 = i2d(AS_INT(r1)); f2 = f2 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f4__r2(VM_ARGS) {
+  f4 = i2d(AS_INT(r2)); f2 = f2 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f4__r3(VM_ARGS) {
+  f4 = i2d(AS_INT(r3)); f2 = f2 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f4__r4(VM_ARGS) {
+  f4 = i2d(AS_INT(r4)); f2 = f2 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f4__r5(VM_ARGS) {
+  f4 = i2d(AS_INT(r5)); f2 = f2 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f4__r6(VM_ARGS) {
+  f4 = i2d(AS_INT(r6)); f2 = f2 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f4__r7(VM_ARGS) {
+  f4 = i2d(AS_INT(r7)); f2 = f2 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f4__t0(VM_ARGS) {
+  f4 = i2d(AS_INT(t0)); f2 = f2 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f4__t1(VM_ARGS) {
+  f4 = i2d(AS_INT(t1)); f2 = f2 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f4__t2(VM_ARGS) {
+  f4 = i2d(AS_INT(t2)); f2 = f2 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f5__r0(VM_ARGS) {
+  f5 = i2d(AS_INT(r0)); f2 = f2 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f5__r1(VM_ARGS) {
+  f5 = i2d(AS_INT(r1)); f2 = f2 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f5__r2(VM_ARGS) {
+  f5 = i2d(AS_INT(r2)); f2 = f2 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f5__r3(VM_ARGS) {
+  f5 = i2d(AS_INT(r3)); f2 = f2 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f5__r4(VM_ARGS) {
+  f5 = i2d(AS_INT(r4)); f2 = f2 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f5__r5(VM_ARGS) {
+  f5 = i2d(AS_INT(r5)); f2 = f2 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f5__r6(VM_ARGS) {
+  f5 = i2d(AS_INT(r6)); f2 = f2 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f5__r7(VM_ARGS) {
+  f5 = i2d(AS_INT(r7)); f2 = f2 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f5__t0(VM_ARGS) {
+  f5 = i2d(AS_INT(t0)); f2 = f2 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f5__t1(VM_ARGS) {
+  f5 = i2d(AS_INT(t1)); f2 = f2 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f5__t2(VM_ARGS) {
+  f5 = i2d(AS_INT(t2)); f2 = f2 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f6__r0(VM_ARGS) {
+  f6 = i2d(AS_INT(r0)); f2 = f2 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f6__r1(VM_ARGS) {
+  f6 = i2d(AS_INT(r1)); f2 = f2 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f6__r2(VM_ARGS) {
+  f6 = i2d(AS_INT(r2)); f2 = f2 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f6__r3(VM_ARGS) {
+  f6 = i2d(AS_INT(r3)); f2 = f2 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f6__r4(VM_ARGS) {
+  f6 = i2d(AS_INT(r4)); f2 = f2 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f6__r5(VM_ARGS) {
+  f6 = i2d(AS_INT(r5)); f2 = f2 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f6__r6(VM_ARGS) {
+  f6 = i2d(AS_INT(r6)); f2 = f2 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f6__r7(VM_ARGS) {
+  f6 = i2d(AS_INT(r7)); f2 = f2 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f6__t0(VM_ARGS) {
+  f6 = i2d(AS_INT(t0)); f2 = f2 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f6__t1(VM_ARGS) {
+  f6 = i2d(AS_INT(t1)); f2 = f2 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f6__t2(VM_ARGS) {
+  f6 = i2d(AS_INT(t2)); f2 = f2 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f7__r0(VM_ARGS) {
+  f7 = i2d(AS_INT(r0)); f2 = f2 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f7__r1(VM_ARGS) {
+  f7 = i2d(AS_INT(r1)); f2 = f2 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f7__r2(VM_ARGS) {
+  f7 = i2d(AS_INT(r2)); f2 = f2 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f7__r3(VM_ARGS) {
+  f7 = i2d(AS_INT(r3)); f2 = f2 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f7__r4(VM_ARGS) {
+  f7 = i2d(AS_INT(r4)); f2 = f2 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f7__r5(VM_ARGS) {
+  f7 = i2d(AS_INT(r5)); f2 = f2 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f7__r6(VM_ARGS) {
+  f7 = i2d(AS_INT(r6)); f2 = f2 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f7__r7(VM_ARGS) {
+  f7 = i2d(AS_INT(r7)); f2 = f2 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f7__t0(VM_ARGS) {
+  f7 = i2d(AS_INT(t0)); f2 = f2 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f7__t1(VM_ARGS) {
+  f7 = i2d(AS_INT(t1)); f2 = f2 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f2__f7__t2(VM_ARGS) {
+  f7 = i2d(AS_INT(t2)); f2 = f2 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f0__r0(VM_ARGS) {
+  f0 = i2d(AS_INT(r0)); f3 = f3 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f0__r1(VM_ARGS) {
+  f0 = i2d(AS_INT(r1)); f3 = f3 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f0__r2(VM_ARGS) {
+  f0 = i2d(AS_INT(r2)); f3 = f3 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f0__r3(VM_ARGS) {
+  f0 = i2d(AS_INT(r3)); f3 = f3 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f0__r4(VM_ARGS) {
+  f0 = i2d(AS_INT(r4)); f3 = f3 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f0__r5(VM_ARGS) {
+  f0 = i2d(AS_INT(r5)); f3 = f3 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f0__r6(VM_ARGS) {
+  f0 = i2d(AS_INT(r6)); f3 = f3 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f0__r7(VM_ARGS) {
+  f0 = i2d(AS_INT(r7)); f3 = f3 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f0__t0(VM_ARGS) {
+  f0 = i2d(AS_INT(t0)); f3 = f3 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f0__t1(VM_ARGS) {
+  f0 = i2d(AS_INT(t1)); f3 = f3 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f0__t2(VM_ARGS) {
+  f0 = i2d(AS_INT(t2)); f3 = f3 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f1__r0(VM_ARGS) {
+  f1 = i2d(AS_INT(r0)); f3 = f3 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f1__r1(VM_ARGS) {
+  f1 = i2d(AS_INT(r1)); f3 = f3 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f1__r2(VM_ARGS) {
+  f1 = i2d(AS_INT(r2)); f3 = f3 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f1__r3(VM_ARGS) {
+  f1 = i2d(AS_INT(r3)); f3 = f3 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f1__r4(VM_ARGS) {
+  f1 = i2d(AS_INT(r4)); f3 = f3 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f1__r5(VM_ARGS) {
+  f1 = i2d(AS_INT(r5)); f3 = f3 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f1__r6(VM_ARGS) {
+  f1 = i2d(AS_INT(r6)); f3 = f3 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f1__r7(VM_ARGS) {
+  f1 = i2d(AS_INT(r7)); f3 = f3 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f1__t0(VM_ARGS) {
+  f1 = i2d(AS_INT(t0)); f3 = f3 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f1__t1(VM_ARGS) {
+  f1 = i2d(AS_INT(t1)); f3 = f3 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f1__t2(VM_ARGS) {
+  f1 = i2d(AS_INT(t2)); f3 = f3 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f2__r0(VM_ARGS) {
+  f2 = i2d(AS_INT(r0)); f3 = f3 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f2__r1(VM_ARGS) {
+  f2 = i2d(AS_INT(r1)); f3 = f3 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f2__r2(VM_ARGS) {
+  f2 = i2d(AS_INT(r2)); f3 = f3 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f2__r3(VM_ARGS) {
+  f2 = i2d(AS_INT(r3)); f3 = f3 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f2__r4(VM_ARGS) {
+  f2 = i2d(AS_INT(r4)); f3 = f3 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f2__r5(VM_ARGS) {
+  f2 = i2d(AS_INT(r5)); f3 = f3 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f2__r6(VM_ARGS) {
+  f2 = i2d(AS_INT(r6)); f3 = f3 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f2__r7(VM_ARGS) {
+  f2 = i2d(AS_INT(r7)); f3 = f3 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f2__t0(VM_ARGS) {
+  f2 = i2d(AS_INT(t0)); f3 = f3 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f2__t1(VM_ARGS) {
+  f2 = i2d(AS_INT(t1)); f3 = f3 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f2__t2(VM_ARGS) {
+  f2 = i2d(AS_INT(t2)); f3 = f3 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f3__r0(VM_ARGS) {
+  f3 = i2d(AS_INT(r0)); f3 = f3 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f3__r1(VM_ARGS) {
+  f3 = i2d(AS_INT(r1)); f3 = f3 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f3__r2(VM_ARGS) {
+  f3 = i2d(AS_INT(r2)); f3 = f3 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f3__r3(VM_ARGS) {
+  f3 = i2d(AS_INT(r3)); f3 = f3 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f3__r4(VM_ARGS) {
+  f3 = i2d(AS_INT(r4)); f3 = f3 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f3__r5(VM_ARGS) {
+  f3 = i2d(AS_INT(r5)); f3 = f3 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f3__r6(VM_ARGS) {
+  f3 = i2d(AS_INT(r6)); f3 = f3 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f3__r7(VM_ARGS) {
+  f3 = i2d(AS_INT(r7)); f3 = f3 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f3__t0(VM_ARGS) {
+  f3 = i2d(AS_INT(t0)); f3 = f3 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f3__t1(VM_ARGS) {
+  f3 = i2d(AS_INT(t1)); f3 = f3 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f3__t2(VM_ARGS) {
+  f3 = i2d(AS_INT(t2)); f3 = f3 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f4__r0(VM_ARGS) {
+  f4 = i2d(AS_INT(r0)); f3 = f3 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f4__r1(VM_ARGS) {
+  f4 = i2d(AS_INT(r1)); f3 = f3 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f4__r2(VM_ARGS) {
+  f4 = i2d(AS_INT(r2)); f3 = f3 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f4__r3(VM_ARGS) {
+  f4 = i2d(AS_INT(r3)); f3 = f3 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f4__r4(VM_ARGS) {
+  f4 = i2d(AS_INT(r4)); f3 = f3 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f4__r5(VM_ARGS) {
+  f4 = i2d(AS_INT(r5)); f3 = f3 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f4__r6(VM_ARGS) {
+  f4 = i2d(AS_INT(r6)); f3 = f3 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f4__r7(VM_ARGS) {
+  f4 = i2d(AS_INT(r7)); f3 = f3 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f4__t0(VM_ARGS) {
+  f4 = i2d(AS_INT(t0)); f3 = f3 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f4__t1(VM_ARGS) {
+  f4 = i2d(AS_INT(t1)); f3 = f3 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f4__t2(VM_ARGS) {
+  f4 = i2d(AS_INT(t2)); f3 = f3 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f5__r0(VM_ARGS) {
+  f5 = i2d(AS_INT(r0)); f3 = f3 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f5__r1(VM_ARGS) {
+  f5 = i2d(AS_INT(r1)); f3 = f3 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f5__r2(VM_ARGS) {
+  f5 = i2d(AS_INT(r2)); f3 = f3 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f5__r3(VM_ARGS) {
+  f5 = i2d(AS_INT(r3)); f3 = f3 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f5__r4(VM_ARGS) {
+  f5 = i2d(AS_INT(r4)); f3 = f3 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f5__r5(VM_ARGS) {
+  f5 = i2d(AS_INT(r5)); f3 = f3 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f5__r6(VM_ARGS) {
+  f5 = i2d(AS_INT(r6)); f3 = f3 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f5__r7(VM_ARGS) {
+  f5 = i2d(AS_INT(r7)); f3 = f3 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f5__t0(VM_ARGS) {
+  f5 = i2d(AS_INT(t0)); f3 = f3 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f5__t1(VM_ARGS) {
+  f5 = i2d(AS_INT(t1)); f3 = f3 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f5__t2(VM_ARGS) {
+  f5 = i2d(AS_INT(t2)); f3 = f3 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f6__r0(VM_ARGS) {
+  f6 = i2d(AS_INT(r0)); f3 = f3 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f6__r1(VM_ARGS) {
+  f6 = i2d(AS_INT(r1)); f3 = f3 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f6__r2(VM_ARGS) {
+  f6 = i2d(AS_INT(r2)); f3 = f3 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f6__r3(VM_ARGS) {
+  f6 = i2d(AS_INT(r3)); f3 = f3 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f6__r4(VM_ARGS) {
+  f6 = i2d(AS_INT(r4)); f3 = f3 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f6__r5(VM_ARGS) {
+  f6 = i2d(AS_INT(r5)); f3 = f3 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f6__r6(VM_ARGS) {
+  f6 = i2d(AS_INT(r6)); f3 = f3 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f6__r7(VM_ARGS) {
+  f6 = i2d(AS_INT(r7)); f3 = f3 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f6__t0(VM_ARGS) {
+  f6 = i2d(AS_INT(t0)); f3 = f3 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f6__t1(VM_ARGS) {
+  f6 = i2d(AS_INT(t1)); f3 = f3 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f6__t2(VM_ARGS) {
+  f6 = i2d(AS_INT(t2)); f3 = f3 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f7__r0(VM_ARGS) {
+  f7 = i2d(AS_INT(r0)); f3 = f3 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f7__r1(VM_ARGS) {
+  f7 = i2d(AS_INT(r1)); f3 = f3 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f7__r2(VM_ARGS) {
+  f7 = i2d(AS_INT(r2)); f3 = f3 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f7__r3(VM_ARGS) {
+  f7 = i2d(AS_INT(r3)); f3 = f3 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f7__r4(VM_ARGS) {
+  f7 = i2d(AS_INT(r4)); f3 = f3 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f7__r5(VM_ARGS) {
+  f7 = i2d(AS_INT(r5)); f3 = f3 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f7__r6(VM_ARGS) {
+  f7 = i2d(AS_INT(r6)); f3 = f3 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f7__r7(VM_ARGS) {
+  f7 = i2d(AS_INT(r7)); f3 = f3 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f7__t0(VM_ARGS) {
+  f7 = i2d(AS_INT(t0)); f3 = f3 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f7__t1(VM_ARGS) {
+  f7 = i2d(AS_INT(t1)); f3 = f3 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f3__f7__t2(VM_ARGS) {
+  f7 = i2d(AS_INT(t2)); f3 = f3 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f0__r0(VM_ARGS) {
+  f0 = i2d(AS_INT(r0)); f4 = f4 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f0__r1(VM_ARGS) {
+  f0 = i2d(AS_INT(r1)); f4 = f4 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f0__r2(VM_ARGS) {
+  f0 = i2d(AS_INT(r2)); f4 = f4 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f0__r3(VM_ARGS) {
+  f0 = i2d(AS_INT(r3)); f4 = f4 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f0__r4(VM_ARGS) {
+  f0 = i2d(AS_INT(r4)); f4 = f4 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f0__r5(VM_ARGS) {
+  f0 = i2d(AS_INT(r5)); f4 = f4 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f0__r6(VM_ARGS) {
+  f0 = i2d(AS_INT(r6)); f4 = f4 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f0__r7(VM_ARGS) {
+  f0 = i2d(AS_INT(r7)); f4 = f4 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f0__t0(VM_ARGS) {
+  f0 = i2d(AS_INT(t0)); f4 = f4 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f0__t1(VM_ARGS) {
+  f0 = i2d(AS_INT(t1)); f4 = f4 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f0__t2(VM_ARGS) {
+  f0 = i2d(AS_INT(t2)); f4 = f4 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f1__r0(VM_ARGS) {
+  f1 = i2d(AS_INT(r0)); f4 = f4 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f1__r1(VM_ARGS) {
+  f1 = i2d(AS_INT(r1)); f4 = f4 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f1__r2(VM_ARGS) {
+  f1 = i2d(AS_INT(r2)); f4 = f4 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f1__r3(VM_ARGS) {
+  f1 = i2d(AS_INT(r3)); f4 = f4 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f1__r4(VM_ARGS) {
+  f1 = i2d(AS_INT(r4)); f4 = f4 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f1__r5(VM_ARGS) {
+  f1 = i2d(AS_INT(r5)); f4 = f4 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f1__r6(VM_ARGS) {
+  f1 = i2d(AS_INT(r6)); f4 = f4 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f1__r7(VM_ARGS) {
+  f1 = i2d(AS_INT(r7)); f4 = f4 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f1__t0(VM_ARGS) {
+  f1 = i2d(AS_INT(t0)); f4 = f4 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f1__t1(VM_ARGS) {
+  f1 = i2d(AS_INT(t1)); f4 = f4 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f1__t2(VM_ARGS) {
+  f1 = i2d(AS_INT(t2)); f4 = f4 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f2__r0(VM_ARGS) {
+  f2 = i2d(AS_INT(r0)); f4 = f4 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f2__r1(VM_ARGS) {
+  f2 = i2d(AS_INT(r1)); f4 = f4 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f2__r2(VM_ARGS) {
+  f2 = i2d(AS_INT(r2)); f4 = f4 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f2__r3(VM_ARGS) {
+  f2 = i2d(AS_INT(r3)); f4 = f4 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f2__r4(VM_ARGS) {
+  f2 = i2d(AS_INT(r4)); f4 = f4 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f2__r5(VM_ARGS) {
+  f2 = i2d(AS_INT(r5)); f4 = f4 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f2__r6(VM_ARGS) {
+  f2 = i2d(AS_INT(r6)); f4 = f4 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f2__r7(VM_ARGS) {
+  f2 = i2d(AS_INT(r7)); f4 = f4 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f2__t0(VM_ARGS) {
+  f2 = i2d(AS_INT(t0)); f4 = f4 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f2__t1(VM_ARGS) {
+  f2 = i2d(AS_INT(t1)); f4 = f4 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f2__t2(VM_ARGS) {
+  f2 = i2d(AS_INT(t2)); f4 = f4 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f3__r0(VM_ARGS) {
+  f3 = i2d(AS_INT(r0)); f4 = f4 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f3__r1(VM_ARGS) {
+  f3 = i2d(AS_INT(r1)); f4 = f4 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f3__r2(VM_ARGS) {
+  f3 = i2d(AS_INT(r2)); f4 = f4 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f3__r3(VM_ARGS) {
+  f3 = i2d(AS_INT(r3)); f4 = f4 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f3__r4(VM_ARGS) {
+  f3 = i2d(AS_INT(r4)); f4 = f4 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f3__r5(VM_ARGS) {
+  f3 = i2d(AS_INT(r5)); f4 = f4 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f3__r6(VM_ARGS) {
+  f3 = i2d(AS_INT(r6)); f4 = f4 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f3__r7(VM_ARGS) {
+  f3 = i2d(AS_INT(r7)); f4 = f4 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f3__t0(VM_ARGS) {
+  f3 = i2d(AS_INT(t0)); f4 = f4 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f3__t1(VM_ARGS) {
+  f3 = i2d(AS_INT(t1)); f4 = f4 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f3__t2(VM_ARGS) {
+  f3 = i2d(AS_INT(t2)); f4 = f4 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f4__r0(VM_ARGS) {
+  f4 = i2d(AS_INT(r0)); f4 = f4 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f4__r1(VM_ARGS) {
+  f4 = i2d(AS_INT(r1)); f4 = f4 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f4__r2(VM_ARGS) {
+  f4 = i2d(AS_INT(r2)); f4 = f4 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f4__r3(VM_ARGS) {
+  f4 = i2d(AS_INT(r3)); f4 = f4 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f4__r4(VM_ARGS) {
+  f4 = i2d(AS_INT(r4)); f4 = f4 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f4__r5(VM_ARGS) {
+  f4 = i2d(AS_INT(r5)); f4 = f4 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f4__r6(VM_ARGS) {
+  f4 = i2d(AS_INT(r6)); f4 = f4 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f4__r7(VM_ARGS) {
+  f4 = i2d(AS_INT(r7)); f4 = f4 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f4__t0(VM_ARGS) {
+  f4 = i2d(AS_INT(t0)); f4 = f4 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f4__t1(VM_ARGS) {
+  f4 = i2d(AS_INT(t1)); f4 = f4 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f4__t2(VM_ARGS) {
+  f4 = i2d(AS_INT(t2)); f4 = f4 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f5__r0(VM_ARGS) {
+  f5 = i2d(AS_INT(r0)); f4 = f4 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f5__r1(VM_ARGS) {
+  f5 = i2d(AS_INT(r1)); f4 = f4 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f5__r2(VM_ARGS) {
+  f5 = i2d(AS_INT(r2)); f4 = f4 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f5__r3(VM_ARGS) {
+  f5 = i2d(AS_INT(r3)); f4 = f4 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f5__r4(VM_ARGS) {
+  f5 = i2d(AS_INT(r4)); f4 = f4 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f5__r5(VM_ARGS) {
+  f5 = i2d(AS_INT(r5)); f4 = f4 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f5__r6(VM_ARGS) {
+  f5 = i2d(AS_INT(r6)); f4 = f4 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f5__r7(VM_ARGS) {
+  f5 = i2d(AS_INT(r7)); f4 = f4 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f5__t0(VM_ARGS) {
+  f5 = i2d(AS_INT(t0)); f4 = f4 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f5__t1(VM_ARGS) {
+  f5 = i2d(AS_INT(t1)); f4 = f4 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f5__t2(VM_ARGS) {
+  f5 = i2d(AS_INT(t2)); f4 = f4 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f6__r0(VM_ARGS) {
+  f6 = i2d(AS_INT(r0)); f4 = f4 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f6__r1(VM_ARGS) {
+  f6 = i2d(AS_INT(r1)); f4 = f4 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f6__r2(VM_ARGS) {
+  f6 = i2d(AS_INT(r2)); f4 = f4 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f6__r3(VM_ARGS) {
+  f6 = i2d(AS_INT(r3)); f4 = f4 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f6__r4(VM_ARGS) {
+  f6 = i2d(AS_INT(r4)); f4 = f4 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f6__r5(VM_ARGS) {
+  f6 = i2d(AS_INT(r5)); f4 = f4 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f6__r6(VM_ARGS) {
+  f6 = i2d(AS_INT(r6)); f4 = f4 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f6__r7(VM_ARGS) {
+  f6 = i2d(AS_INT(r7)); f4 = f4 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f6__t0(VM_ARGS) {
+  f6 = i2d(AS_INT(t0)); f4 = f4 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f6__t1(VM_ARGS) {
+  f6 = i2d(AS_INT(t1)); f4 = f4 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f6__t2(VM_ARGS) {
+  f6 = i2d(AS_INT(t2)); f4 = f4 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f7__r0(VM_ARGS) {
+  f7 = i2d(AS_INT(r0)); f4 = f4 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f7__r1(VM_ARGS) {
+  f7 = i2d(AS_INT(r1)); f4 = f4 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f7__r2(VM_ARGS) {
+  f7 = i2d(AS_INT(r2)); f4 = f4 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f7__r3(VM_ARGS) {
+  f7 = i2d(AS_INT(r3)); f4 = f4 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f7__r4(VM_ARGS) {
+  f7 = i2d(AS_INT(r4)); f4 = f4 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f7__r5(VM_ARGS) {
+  f7 = i2d(AS_INT(r5)); f4 = f4 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f7__r6(VM_ARGS) {
+  f7 = i2d(AS_INT(r6)); f4 = f4 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f7__r7(VM_ARGS) {
+  f7 = i2d(AS_INT(r7)); f4 = f4 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f7__t0(VM_ARGS) {
+  f7 = i2d(AS_INT(t0)); f4 = f4 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f7__t1(VM_ARGS) {
+  f7 = i2d(AS_INT(t1)); f4 = f4 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f4__f7__t2(VM_ARGS) {
+  f7 = i2d(AS_INT(t2)); f4 = f4 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f0__r0(VM_ARGS) {
+  f0 = i2d(AS_INT(r0)); f5 = f5 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f0__r1(VM_ARGS) {
+  f0 = i2d(AS_INT(r1)); f5 = f5 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f0__r2(VM_ARGS) {
+  f0 = i2d(AS_INT(r2)); f5 = f5 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f0__r3(VM_ARGS) {
+  f0 = i2d(AS_INT(r3)); f5 = f5 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f0__r4(VM_ARGS) {
+  f0 = i2d(AS_INT(r4)); f5 = f5 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f0__r5(VM_ARGS) {
+  f0 = i2d(AS_INT(r5)); f5 = f5 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f0__r6(VM_ARGS) {
+  f0 = i2d(AS_INT(r6)); f5 = f5 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f0__r7(VM_ARGS) {
+  f0 = i2d(AS_INT(r7)); f5 = f5 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f0__t0(VM_ARGS) {
+  f0 = i2d(AS_INT(t0)); f5 = f5 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f0__t1(VM_ARGS) {
+  f0 = i2d(AS_INT(t1)); f5 = f5 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f0__t2(VM_ARGS) {
+  f0 = i2d(AS_INT(t2)); f5 = f5 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f1__r0(VM_ARGS) {
+  f1 = i2d(AS_INT(r0)); f5 = f5 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f1__r1(VM_ARGS) {
+  f1 = i2d(AS_INT(r1)); f5 = f5 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f1__r2(VM_ARGS) {
+  f1 = i2d(AS_INT(r2)); f5 = f5 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f1__r3(VM_ARGS) {
+  f1 = i2d(AS_INT(r3)); f5 = f5 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f1__r4(VM_ARGS) {
+  f1 = i2d(AS_INT(r4)); f5 = f5 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f1__r5(VM_ARGS) {
+  f1 = i2d(AS_INT(r5)); f5 = f5 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f1__r6(VM_ARGS) {
+  f1 = i2d(AS_INT(r6)); f5 = f5 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f1__r7(VM_ARGS) {
+  f1 = i2d(AS_INT(r7)); f5 = f5 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f1__t0(VM_ARGS) {
+  f1 = i2d(AS_INT(t0)); f5 = f5 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f1__t1(VM_ARGS) {
+  f1 = i2d(AS_INT(t1)); f5 = f5 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f1__t2(VM_ARGS) {
+  f1 = i2d(AS_INT(t2)); f5 = f5 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f2__r0(VM_ARGS) {
+  f2 = i2d(AS_INT(r0)); f5 = f5 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f2__r1(VM_ARGS) {
+  f2 = i2d(AS_INT(r1)); f5 = f5 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f2__r2(VM_ARGS) {
+  f2 = i2d(AS_INT(r2)); f5 = f5 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f2__r3(VM_ARGS) {
+  f2 = i2d(AS_INT(r3)); f5 = f5 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f2__r4(VM_ARGS) {
+  f2 = i2d(AS_INT(r4)); f5 = f5 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f2__r5(VM_ARGS) {
+  f2 = i2d(AS_INT(r5)); f5 = f5 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f2__r6(VM_ARGS) {
+  f2 = i2d(AS_INT(r6)); f5 = f5 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f2__r7(VM_ARGS) {
+  f2 = i2d(AS_INT(r7)); f5 = f5 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f2__t0(VM_ARGS) {
+  f2 = i2d(AS_INT(t0)); f5 = f5 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f2__t1(VM_ARGS) {
+  f2 = i2d(AS_INT(t1)); f5 = f5 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f2__t2(VM_ARGS) {
+  f2 = i2d(AS_INT(t2)); f5 = f5 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f3__r0(VM_ARGS) {
+  f3 = i2d(AS_INT(r0)); f5 = f5 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f3__r1(VM_ARGS) {
+  f3 = i2d(AS_INT(r1)); f5 = f5 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f3__r2(VM_ARGS) {
+  f3 = i2d(AS_INT(r2)); f5 = f5 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f3__r3(VM_ARGS) {
+  f3 = i2d(AS_INT(r3)); f5 = f5 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f3__r4(VM_ARGS) {
+  f3 = i2d(AS_INT(r4)); f5 = f5 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f3__r5(VM_ARGS) {
+  f3 = i2d(AS_INT(r5)); f5 = f5 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f3__r6(VM_ARGS) {
+  f3 = i2d(AS_INT(r6)); f5 = f5 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f3__r7(VM_ARGS) {
+  f3 = i2d(AS_INT(r7)); f5 = f5 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f3__t0(VM_ARGS) {
+  f3 = i2d(AS_INT(t0)); f5 = f5 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f3__t1(VM_ARGS) {
+  f3 = i2d(AS_INT(t1)); f5 = f5 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f3__t2(VM_ARGS) {
+  f3 = i2d(AS_INT(t2)); f5 = f5 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f4__r0(VM_ARGS) {
+  f4 = i2d(AS_INT(r0)); f5 = f5 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f4__r1(VM_ARGS) {
+  f4 = i2d(AS_INT(r1)); f5 = f5 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f4__r2(VM_ARGS) {
+  f4 = i2d(AS_INT(r2)); f5 = f5 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f4__r3(VM_ARGS) {
+  f4 = i2d(AS_INT(r3)); f5 = f5 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f4__r4(VM_ARGS) {
+  f4 = i2d(AS_INT(r4)); f5 = f5 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f4__r5(VM_ARGS) {
+  f4 = i2d(AS_INT(r5)); f5 = f5 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f4__r6(VM_ARGS) {
+  f4 = i2d(AS_INT(r6)); f5 = f5 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f4__r7(VM_ARGS) {
+  f4 = i2d(AS_INT(r7)); f5 = f5 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f4__t0(VM_ARGS) {
+  f4 = i2d(AS_INT(t0)); f5 = f5 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f4__t1(VM_ARGS) {
+  f4 = i2d(AS_INT(t1)); f5 = f5 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f4__t2(VM_ARGS) {
+  f4 = i2d(AS_INT(t2)); f5 = f5 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f5__r0(VM_ARGS) {
+  f5 = i2d(AS_INT(r0)); f5 = f5 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f5__r1(VM_ARGS) {
+  f5 = i2d(AS_INT(r1)); f5 = f5 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f5__r2(VM_ARGS) {
+  f5 = i2d(AS_INT(r2)); f5 = f5 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f5__r3(VM_ARGS) {
+  f5 = i2d(AS_INT(r3)); f5 = f5 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f5__r4(VM_ARGS) {
+  f5 = i2d(AS_INT(r4)); f5 = f5 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f5__r5(VM_ARGS) {
+  f5 = i2d(AS_INT(r5)); f5 = f5 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f5__r6(VM_ARGS) {
+  f5 = i2d(AS_INT(r6)); f5 = f5 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f5__r7(VM_ARGS) {
+  f5 = i2d(AS_INT(r7)); f5 = f5 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f5__t0(VM_ARGS) {
+  f5 = i2d(AS_INT(t0)); f5 = f5 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f5__t1(VM_ARGS) {
+  f5 = i2d(AS_INT(t1)); f5 = f5 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f5__t2(VM_ARGS) {
+  f5 = i2d(AS_INT(t2)); f5 = f5 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f6__r0(VM_ARGS) {
+  f6 = i2d(AS_INT(r0)); f5 = f5 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f6__r1(VM_ARGS) {
+  f6 = i2d(AS_INT(r1)); f5 = f5 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f6__r2(VM_ARGS) {
+  f6 = i2d(AS_INT(r2)); f5 = f5 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f6__r3(VM_ARGS) {
+  f6 = i2d(AS_INT(r3)); f5 = f5 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f6__r4(VM_ARGS) {
+  f6 = i2d(AS_INT(r4)); f5 = f5 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f6__r5(VM_ARGS) {
+  f6 = i2d(AS_INT(r5)); f5 = f5 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f6__r6(VM_ARGS) {
+  f6 = i2d(AS_INT(r6)); f5 = f5 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f6__r7(VM_ARGS) {
+  f6 = i2d(AS_INT(r7)); f5 = f5 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f6__t0(VM_ARGS) {
+  f6 = i2d(AS_INT(t0)); f5 = f5 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f6__t1(VM_ARGS) {
+  f6 = i2d(AS_INT(t1)); f5 = f5 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f6__t2(VM_ARGS) {
+  f6 = i2d(AS_INT(t2)); f5 = f5 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f7__r0(VM_ARGS) {
+  f7 = i2d(AS_INT(r0)); f5 = f5 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f7__r1(VM_ARGS) {
+  f7 = i2d(AS_INT(r1)); f5 = f5 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f7__r2(VM_ARGS) {
+  f7 = i2d(AS_INT(r2)); f5 = f5 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f7__r3(VM_ARGS) {
+  f7 = i2d(AS_INT(r3)); f5 = f5 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f7__r4(VM_ARGS) {
+  f7 = i2d(AS_INT(r4)); f5 = f5 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f7__r5(VM_ARGS) {
+  f7 = i2d(AS_INT(r5)); f5 = f5 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f7__r6(VM_ARGS) {
+  f7 = i2d(AS_INT(r6)); f5 = f5 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f7__r7(VM_ARGS) {
+  f7 = i2d(AS_INT(r7)); f5 = f5 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f7__t0(VM_ARGS) {
+  f7 = i2d(AS_INT(t0)); f5 = f5 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f7__t1(VM_ARGS) {
+  f7 = i2d(AS_INT(t1)); f5 = f5 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f5__f7__t2(VM_ARGS) {
+  f7 = i2d(AS_INT(t2)); f5 = f5 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f0__r0(VM_ARGS) {
+  f0 = i2d(AS_INT(r0)); f6 = f6 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f0__r1(VM_ARGS) {
+  f0 = i2d(AS_INT(r1)); f6 = f6 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f0__r2(VM_ARGS) {
+  f0 = i2d(AS_INT(r2)); f6 = f6 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f0__r3(VM_ARGS) {
+  f0 = i2d(AS_INT(r3)); f6 = f6 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f0__r4(VM_ARGS) {
+  f0 = i2d(AS_INT(r4)); f6 = f6 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f0__r5(VM_ARGS) {
+  f0 = i2d(AS_INT(r5)); f6 = f6 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f0__r6(VM_ARGS) {
+  f0 = i2d(AS_INT(r6)); f6 = f6 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f0__r7(VM_ARGS) {
+  f0 = i2d(AS_INT(r7)); f6 = f6 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f0__t0(VM_ARGS) {
+  f0 = i2d(AS_INT(t0)); f6 = f6 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f0__t1(VM_ARGS) {
+  f0 = i2d(AS_INT(t1)); f6 = f6 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f0__t2(VM_ARGS) {
+  f0 = i2d(AS_INT(t2)); f6 = f6 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f1__r0(VM_ARGS) {
+  f1 = i2d(AS_INT(r0)); f6 = f6 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f1__r1(VM_ARGS) {
+  f1 = i2d(AS_INT(r1)); f6 = f6 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f1__r2(VM_ARGS) {
+  f1 = i2d(AS_INT(r2)); f6 = f6 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f1__r3(VM_ARGS) {
+  f1 = i2d(AS_INT(r3)); f6 = f6 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f1__r4(VM_ARGS) {
+  f1 = i2d(AS_INT(r4)); f6 = f6 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f1__r5(VM_ARGS) {
+  f1 = i2d(AS_INT(r5)); f6 = f6 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f1__r6(VM_ARGS) {
+  f1 = i2d(AS_INT(r6)); f6 = f6 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f1__r7(VM_ARGS) {
+  f1 = i2d(AS_INT(r7)); f6 = f6 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f1__t0(VM_ARGS) {
+  f1 = i2d(AS_INT(t0)); f6 = f6 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f1__t1(VM_ARGS) {
+  f1 = i2d(AS_INT(t1)); f6 = f6 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f1__t2(VM_ARGS) {
+  f1 = i2d(AS_INT(t2)); f6 = f6 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f2__r0(VM_ARGS) {
+  f2 = i2d(AS_INT(r0)); f6 = f6 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f2__r1(VM_ARGS) {
+  f2 = i2d(AS_INT(r1)); f6 = f6 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f2__r2(VM_ARGS) {
+  f2 = i2d(AS_INT(r2)); f6 = f6 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f2__r3(VM_ARGS) {
+  f2 = i2d(AS_INT(r3)); f6 = f6 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f2__r4(VM_ARGS) {
+  f2 = i2d(AS_INT(r4)); f6 = f6 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f2__r5(VM_ARGS) {
+  f2 = i2d(AS_INT(r5)); f6 = f6 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f2__r6(VM_ARGS) {
+  f2 = i2d(AS_INT(r6)); f6 = f6 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f2__r7(VM_ARGS) {
+  f2 = i2d(AS_INT(r7)); f6 = f6 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f2__t0(VM_ARGS) {
+  f2 = i2d(AS_INT(t0)); f6 = f6 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f2__t1(VM_ARGS) {
+  f2 = i2d(AS_INT(t1)); f6 = f6 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f2__t2(VM_ARGS) {
+  f2 = i2d(AS_INT(t2)); f6 = f6 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f3__r0(VM_ARGS) {
+  f3 = i2d(AS_INT(r0)); f6 = f6 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f3__r1(VM_ARGS) {
+  f3 = i2d(AS_INT(r1)); f6 = f6 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f3__r2(VM_ARGS) {
+  f3 = i2d(AS_INT(r2)); f6 = f6 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f3__r3(VM_ARGS) {
+  f3 = i2d(AS_INT(r3)); f6 = f6 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f3__r4(VM_ARGS) {
+  f3 = i2d(AS_INT(r4)); f6 = f6 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f3__r5(VM_ARGS) {
+  f3 = i2d(AS_INT(r5)); f6 = f6 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f3__r6(VM_ARGS) {
+  f3 = i2d(AS_INT(r6)); f6 = f6 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f3__r7(VM_ARGS) {
+  f3 = i2d(AS_INT(r7)); f6 = f6 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f3__t0(VM_ARGS) {
+  f3 = i2d(AS_INT(t0)); f6 = f6 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f3__t1(VM_ARGS) {
+  f3 = i2d(AS_INT(t1)); f6 = f6 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f3__t2(VM_ARGS) {
+  f3 = i2d(AS_INT(t2)); f6 = f6 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f4__r0(VM_ARGS) {
+  f4 = i2d(AS_INT(r0)); f6 = f6 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f4__r1(VM_ARGS) {
+  f4 = i2d(AS_INT(r1)); f6 = f6 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f4__r2(VM_ARGS) {
+  f4 = i2d(AS_INT(r2)); f6 = f6 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f4__r3(VM_ARGS) {
+  f4 = i2d(AS_INT(r3)); f6 = f6 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f4__r4(VM_ARGS) {
+  f4 = i2d(AS_INT(r4)); f6 = f6 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f4__r5(VM_ARGS) {
+  f4 = i2d(AS_INT(r5)); f6 = f6 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f4__r6(VM_ARGS) {
+  f4 = i2d(AS_INT(r6)); f6 = f6 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f4__r7(VM_ARGS) {
+  f4 = i2d(AS_INT(r7)); f6 = f6 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f4__t0(VM_ARGS) {
+  f4 = i2d(AS_INT(t0)); f6 = f6 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f4__t1(VM_ARGS) {
+  f4 = i2d(AS_INT(t1)); f6 = f6 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f4__t2(VM_ARGS) {
+  f4 = i2d(AS_INT(t2)); f6 = f6 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f5__r0(VM_ARGS) {
+  f5 = i2d(AS_INT(r0)); f6 = f6 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f5__r1(VM_ARGS) {
+  f5 = i2d(AS_INT(r1)); f6 = f6 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f5__r2(VM_ARGS) {
+  f5 = i2d(AS_INT(r2)); f6 = f6 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f5__r3(VM_ARGS) {
+  f5 = i2d(AS_INT(r3)); f6 = f6 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f5__r4(VM_ARGS) {
+  f5 = i2d(AS_INT(r4)); f6 = f6 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f5__r5(VM_ARGS) {
+  f5 = i2d(AS_INT(r5)); f6 = f6 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f5__r6(VM_ARGS) {
+  f5 = i2d(AS_INT(r6)); f6 = f6 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f5__r7(VM_ARGS) {
+  f5 = i2d(AS_INT(r7)); f6 = f6 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f5__t0(VM_ARGS) {
+  f5 = i2d(AS_INT(t0)); f6 = f6 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f5__t1(VM_ARGS) {
+  f5 = i2d(AS_INT(t1)); f6 = f6 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f5__t2(VM_ARGS) {
+  f5 = i2d(AS_INT(t2)); f6 = f6 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f6__r0(VM_ARGS) {
+  f6 = i2d(AS_INT(r0)); f6 = f6 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f6__r1(VM_ARGS) {
+  f6 = i2d(AS_INT(r1)); f6 = f6 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f6__r2(VM_ARGS) {
+  f6 = i2d(AS_INT(r2)); f6 = f6 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f6__r3(VM_ARGS) {
+  f6 = i2d(AS_INT(r3)); f6 = f6 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f6__r4(VM_ARGS) {
+  f6 = i2d(AS_INT(r4)); f6 = f6 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f6__r5(VM_ARGS) {
+  f6 = i2d(AS_INT(r5)); f6 = f6 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f6__r6(VM_ARGS) {
+  f6 = i2d(AS_INT(r6)); f6 = f6 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f6__r7(VM_ARGS) {
+  f6 = i2d(AS_INT(r7)); f6 = f6 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f6__t0(VM_ARGS) {
+  f6 = i2d(AS_INT(t0)); f6 = f6 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f6__t1(VM_ARGS) {
+  f6 = i2d(AS_INT(t1)); f6 = f6 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f6__t2(VM_ARGS) {
+  f6 = i2d(AS_INT(t2)); f6 = f6 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f7__r0(VM_ARGS) {
+  f7 = i2d(AS_INT(r0)); f6 = f6 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f7__r1(VM_ARGS) {
+  f7 = i2d(AS_INT(r1)); f6 = f6 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f7__r2(VM_ARGS) {
+  f7 = i2d(AS_INT(r2)); f6 = f6 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f7__r3(VM_ARGS) {
+  f7 = i2d(AS_INT(r3)); f6 = f6 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f7__r4(VM_ARGS) {
+  f7 = i2d(AS_INT(r4)); f6 = f6 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f7__r5(VM_ARGS) {
+  f7 = i2d(AS_INT(r5)); f6 = f6 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f7__r6(VM_ARGS) {
+  f7 = i2d(AS_INT(r6)); f6 = f6 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f7__r7(VM_ARGS) {
+  f7 = i2d(AS_INT(r7)); f6 = f6 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f7__t0(VM_ARGS) {
+  f7 = i2d(AS_INT(t0)); f6 = f6 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f7__t1(VM_ARGS) {
+  f7 = i2d(AS_INT(t1)); f6 = f6 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f6__f7__t2(VM_ARGS) {
+  f7 = i2d(AS_INT(t2)); f6 = f6 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f0__r0(VM_ARGS) {
+  f0 = i2d(AS_INT(r0)); f7 = f7 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f0__r1(VM_ARGS) {
+  f0 = i2d(AS_INT(r1)); f7 = f7 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f0__r2(VM_ARGS) {
+  f0 = i2d(AS_INT(r2)); f7 = f7 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f0__r3(VM_ARGS) {
+  f0 = i2d(AS_INT(r3)); f7 = f7 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f0__r4(VM_ARGS) {
+  f0 = i2d(AS_INT(r4)); f7 = f7 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f0__r5(VM_ARGS) {
+  f0 = i2d(AS_INT(r5)); f7 = f7 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f0__r6(VM_ARGS) {
+  f0 = i2d(AS_INT(r6)); f7 = f7 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f0__r7(VM_ARGS) {
+  f0 = i2d(AS_INT(r7)); f7 = f7 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f0__t0(VM_ARGS) {
+  f0 = i2d(AS_INT(t0)); f7 = f7 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f0__t1(VM_ARGS) {
+  f0 = i2d(AS_INT(t1)); f7 = f7 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f0__t2(VM_ARGS) {
+  f0 = i2d(AS_INT(t2)); f7 = f7 + f0; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f1__r0(VM_ARGS) {
+  f1 = i2d(AS_INT(r0)); f7 = f7 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f1__r1(VM_ARGS) {
+  f1 = i2d(AS_INT(r1)); f7 = f7 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f1__r2(VM_ARGS) {
+  f1 = i2d(AS_INT(r2)); f7 = f7 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f1__r3(VM_ARGS) {
+  f1 = i2d(AS_INT(r3)); f7 = f7 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f1__r4(VM_ARGS) {
+  f1 = i2d(AS_INT(r4)); f7 = f7 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f1__r5(VM_ARGS) {
+  f1 = i2d(AS_INT(r5)); f7 = f7 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f1__r6(VM_ARGS) {
+  f1 = i2d(AS_INT(r6)); f7 = f7 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f1__r7(VM_ARGS) {
+  f1 = i2d(AS_INT(r7)); f7 = f7 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f1__t0(VM_ARGS) {
+  f1 = i2d(AS_INT(t0)); f7 = f7 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f1__t1(VM_ARGS) {
+  f1 = i2d(AS_INT(t1)); f7 = f7 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f1__t2(VM_ARGS) {
+  f1 = i2d(AS_INT(t2)); f7 = f7 + f1; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f2__r0(VM_ARGS) {
+  f2 = i2d(AS_INT(r0)); f7 = f7 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f2__r1(VM_ARGS) {
+  f2 = i2d(AS_INT(r1)); f7 = f7 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f2__r2(VM_ARGS) {
+  f2 = i2d(AS_INT(r2)); f7 = f7 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f2__r3(VM_ARGS) {
+  f2 = i2d(AS_INT(r3)); f7 = f7 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f2__r4(VM_ARGS) {
+  f2 = i2d(AS_INT(r4)); f7 = f7 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f2__r5(VM_ARGS) {
+  f2 = i2d(AS_INT(r5)); f7 = f7 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f2__r6(VM_ARGS) {
+  f2 = i2d(AS_INT(r6)); f7 = f7 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f2__r7(VM_ARGS) {
+  f2 = i2d(AS_INT(r7)); f7 = f7 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f2__t0(VM_ARGS) {
+  f2 = i2d(AS_INT(t0)); f7 = f7 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f2__t1(VM_ARGS) {
+  f2 = i2d(AS_INT(t1)); f7 = f7 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f2__t2(VM_ARGS) {
+  f2 = i2d(AS_INT(t2)); f7 = f7 + f2; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f3__r0(VM_ARGS) {
+  f3 = i2d(AS_INT(r0)); f7 = f7 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f3__r1(VM_ARGS) {
+  f3 = i2d(AS_INT(r1)); f7 = f7 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f3__r2(VM_ARGS) {
+  f3 = i2d(AS_INT(r2)); f7 = f7 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f3__r3(VM_ARGS) {
+  f3 = i2d(AS_INT(r3)); f7 = f7 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f3__r4(VM_ARGS) {
+  f3 = i2d(AS_INT(r4)); f7 = f7 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f3__r5(VM_ARGS) {
+  f3 = i2d(AS_INT(r5)); f7 = f7 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f3__r6(VM_ARGS) {
+  f3 = i2d(AS_INT(r6)); f7 = f7 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f3__r7(VM_ARGS) {
+  f3 = i2d(AS_INT(r7)); f7 = f7 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f3__t0(VM_ARGS) {
+  f3 = i2d(AS_INT(t0)); f7 = f7 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f3__t1(VM_ARGS) {
+  f3 = i2d(AS_INT(t1)); f7 = f7 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f3__t2(VM_ARGS) {
+  f3 = i2d(AS_INT(t2)); f7 = f7 + f3; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f4__r0(VM_ARGS) {
+  f4 = i2d(AS_INT(r0)); f7 = f7 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f4__r1(VM_ARGS) {
+  f4 = i2d(AS_INT(r1)); f7 = f7 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f4__r2(VM_ARGS) {
+  f4 = i2d(AS_INT(r2)); f7 = f7 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f4__r3(VM_ARGS) {
+  f4 = i2d(AS_INT(r3)); f7 = f7 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f4__r4(VM_ARGS) {
+  f4 = i2d(AS_INT(r4)); f7 = f7 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f4__r5(VM_ARGS) {
+  f4 = i2d(AS_INT(r5)); f7 = f7 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f4__r6(VM_ARGS) {
+  f4 = i2d(AS_INT(r6)); f7 = f7 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f4__r7(VM_ARGS) {
+  f4 = i2d(AS_INT(r7)); f7 = f7 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f4__t0(VM_ARGS) {
+  f4 = i2d(AS_INT(t0)); f7 = f7 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f4__t1(VM_ARGS) {
+  f4 = i2d(AS_INT(t1)); f7 = f7 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f4__t2(VM_ARGS) {
+  f4 = i2d(AS_INT(t2)); f7 = f7 + f4; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f5__r0(VM_ARGS) {
+  f5 = i2d(AS_INT(r0)); f7 = f7 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f5__r1(VM_ARGS) {
+  f5 = i2d(AS_INT(r1)); f7 = f7 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f5__r2(VM_ARGS) {
+  f5 = i2d(AS_INT(r2)); f7 = f7 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f5__r3(VM_ARGS) {
+  f5 = i2d(AS_INT(r3)); f7 = f7 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f5__r4(VM_ARGS) {
+  f5 = i2d(AS_INT(r4)); f7 = f7 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f5__r5(VM_ARGS) {
+  f5 = i2d(AS_INT(r5)); f7 = f7 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f5__r6(VM_ARGS) {
+  f5 = i2d(AS_INT(r6)); f7 = f7 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f5__r7(VM_ARGS) {
+  f5 = i2d(AS_INT(r7)); f7 = f7 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f5__t0(VM_ARGS) {
+  f5 = i2d(AS_INT(t0)); f7 = f7 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f5__t1(VM_ARGS) {
+  f5 = i2d(AS_INT(t1)); f7 = f7 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f5__t2(VM_ARGS) {
+  f5 = i2d(AS_INT(t2)); f7 = f7 + f5; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f6__r0(VM_ARGS) {
+  f6 = i2d(AS_INT(r0)); f7 = f7 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f6__r1(VM_ARGS) {
+  f6 = i2d(AS_INT(r1)); f7 = f7 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f6__r2(VM_ARGS) {
+  f6 = i2d(AS_INT(r2)); f7 = f7 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f6__r3(VM_ARGS) {
+  f6 = i2d(AS_INT(r3)); f7 = f7 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f6__r4(VM_ARGS) {
+  f6 = i2d(AS_INT(r4)); f7 = f7 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f6__r5(VM_ARGS) {
+  f6 = i2d(AS_INT(r5)); f7 = f7 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f6__r6(VM_ARGS) {
+  f6 = i2d(AS_INT(r6)); f7 = f7 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f6__r7(VM_ARGS) {
+  f6 = i2d(AS_INT(r7)); f7 = f7 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f6__t0(VM_ARGS) {
+  f6 = i2d(AS_INT(t0)); f7 = f7 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f6__t1(VM_ARGS) {
+  f6 = i2d(AS_INT(t1)); f7 = f7 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f6__t2(VM_ARGS) {
+  f6 = i2d(AS_INT(t2)); f7 = f7 + f6; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f7__r0(VM_ARGS) {
+  f7 = i2d(AS_INT(r0)); f7 = f7 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f7__r1(VM_ARGS) {
+  f7 = i2d(AS_INT(r1)); f7 = f7 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f7__r2(VM_ARGS) {
+  f7 = i2d(AS_INT(r2)); f7 = f7 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f7__r3(VM_ARGS) {
+  f7 = i2d(AS_INT(r3)); f7 = f7 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f7__r4(VM_ARGS) {
+  f7 = i2d(AS_INT(r4)); f7 = f7 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f7__r5(VM_ARGS) {
+  f7 = i2d(AS_INT(r5)); f7 = f7 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f7__r6(VM_ARGS) {
+  f7 = i2d(AS_INT(r6)); f7 = f7 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f7__r7(VM_ARGS) {
+  f7 = i2d(AS_INT(r7)); f7 = f7 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f7__t0(VM_ARGS) {
+  f7 = i2d(AS_INT(t0)); f7 = f7 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f7__t1(VM_ARGS) {
+  f7 = i2d(AS_INT(t1)); f7 = f7 + f7; NEXT();
+}
+Val VM_CC st_I2F_XADD_FFF__f7__f7__t2(VM_ARGS) {
+  f7 = i2d(AS_INT(t2)); f7 = f7 + f7; NEXT();
+}
 Val VM_CC st_XADD_FFF_F2G__r0__f0__f0__f0(VM_ARGS) {
   f0 = f0 + f0; r0 = DBITS(f0); NEXT();
 }

@@ -1127,7 +1127,7 @@ fun emit_edges () = c.within do
     else
       let nv = vcount(js, target)
       var int widened = 0
-      if js.entry == u8 0 and nv[0] >= u8 CAP then
+      if js.entry == u8 0 and int (nv[0]) >= jit_cap then
         widen_generic cx; normalize js; g_jit.st.generic = g_jit.st.generic + u64 1
         ve = vlookup_entry js; widened = 1
       end

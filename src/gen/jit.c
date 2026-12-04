@@ -91,6 +91,7 @@ typedef enum {
   SK_ERR_STACK = 9,
   SK_ERR_HOLE = 10,
   SK_PATCH = 11,
+  SK_ERR_NULL = 12,
 } StubKind;
 
 typedef enum {
@@ -974,6 +975,7 @@ int jit_tier = 0;
 int jit_trace = 0;
 int jit_ready = 0;
 int jit_self_inline = MAX_SELF_INLINE;
+int jit_cap = CAP;
 static const int8_t FHOME[11] = { 0, 1, 2, 3, 4, -1, -1, -1, 5, 6, 7 };
 static const int guard_of_tag[10] = { 0, UOP_GUARD_INT, UOP_GUARD_DBL, UOP_GUARD_NIL, UOP_GUARD_BOOL, UOP_GUARD_CLOSURE, UOP_GUARD_TABLE, UOP_GUARD_GROW, UOP_GUARD_ACTOR, UOP_GUARD_CPTR };
 static const int sym_of_opbit[8] = { H_A, H_B, H_C, H_K64, H_K64B, H_TARGET, H_BAIL, H_BAIL2 };
@@ -12984,7 +12986,7 @@ static int want_tag(Ctx *cx, int idx, uint32_t pin_mask) {
       h = (h ^ (uint64_t)(uintptr_t)cx->js->proto ^ ((uint64_t)cx->js->pc << 40)) * 0xC2B2AE3D27D4EB4Full;
       t = &g_jit.iver[h >> (64 - IVER_BITS)];
     }
-    if (t[0] >= (uint8_t)CAP) {
+    if ((int)t[0] >= jit_cap) {
       g_jit.st.capped = g_jit.st.capped + (uint64_t)1;
       res_1 = 1;
     }
@@ -13137,7 +13139,7 @@ static int emit_want_aux(Ctx *cx, int idx, uint32_t *out_aux, int tag_const, uin
       h = (h ^ (uint64_t)(uintptr_t)cx->js->proto ^ ((uint64_t)cx->js->pc << 40)) * 0xC2B2AE3D27D4EB4Full;
       t = &g_jit.iver[h >> (64 - IVER_BITS)];
     }
-    if (t[0] >= (uint8_t)CAP) {
+    if ((int)t[0] >= jit_cap) {
       g_jit.st.capped = g_jit.st.capped + (uint64_t)1;
       res = 1;
     }
@@ -13779,7 +13781,7 @@ static void jump_to(Ctx *cx, uint32_t target, int back) {
     }
     uint8_t *nv = t;
     int widened = 0;
-    if ((js->entry == (uint8_t)0) && (nv[0] >= (uint8_t)CAP)) {
+    if ((js->entry == (uint8_t)0) && ((int)nv[0] >= jit_cap)) {
       widen_generic(cx);
       normalize(js);
       g_jit.st.generic = g_jit.st.generic + (uint64_t)1;
@@ -31378,20 +31380,26 @@ static int try_inline_meta(Ctx *c, ObjClosure *hook, const int *args, int nargs,
       res = (int)(((uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)js->vspill + (uint32_t)24 + (uint32_t)q->nlocals + (uint32_t)0) <= (uint32_t)240);
     } else {
       if (js->idepth < (uint8_t)MAX_INLINE_DEPTH) {
-        int virt = 0;
-        for (int i = 0; i < 8; i++) {
-          if (js->v[i].loc == (uint8_t)LOC_VOBJ) {
-            virt = 1;
-          }
-        }
-        if ((js->depth > (uint8_t)0) && (js->v[REG_T0 + (int)js->depth - 1 - 0].loc == (uint8_t)LOC_VOBJ)) {
-          virt = 1;
-        }
         uint32_t used = (js->idepth > (uint8_t)0) ? js->proto->ncode : (uint32_t)0;
         for (int i = 1; i < (int)js->idepth; i++) {
           used = used + js->istack[i].proto->ncode;
         }
-        int fits = (int)((q->ncode <= (uint32_t)INLINE_TINY_WORDS) || (virt != 0) || ((used + q->ncode) <= (uint32_t)INLINE_PATH_WORDS));
+        int self_k = (int)(js->proto == q);
+        for (int i = 0; i < (int)js->idepth; i++) {
+          self_k = self_k + (int)(js->istack[i].proto == q);
+        }
+        uint8_t *t;
+        if (js->idepth == (uint8_t)0) {
+          t = &js->proto->nver[js->pc];
+        } else {
+          uint64_t h = ((uint64_t)(uintptr_t)js->istack[0].proto ^ ((uint64_t)js->istack[0].ret_pc << 48)) * 0x9E3779B97F4A7C15ull;
+          h = (h ^ (uint64_t)(uintptr_t)js->proto ^ ((uint64_t)js->pc << 40)) * 0xC2B2AE3D27D4EB4Full;
+          t = &g_jit.iver[h >> (64 - IVER_BITS)];
+        }
+        int nv = (int)t[0];
+        int sh = (int)js->idepth + ((self_k > 0) ? 2 : 0) + (int)(nv >= 4) + (int)(nv >= 16);
+        uint32_t lim = (sh >= 8) ? (uint32_t)0 : ((uint32_t)MAX_INLINE_WORDS >> (uint32_t)sh);
+        int fits = (int)((q->ncode <= (uint32_t)INLINE_TINY_WORDS) || (((used + q->ncode) <= (uint32_t)INLINE_PATH_WORDS) && (q->ncode <= lim)));
         int room = (int)(((uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)js->vspill + (uint32_t)24 + (uint32_t)q->nlocals + (uint32_t)0) <= (uint32_t)240);
         int self_n = (int)(js->proto == q);
         for (int i = 0; i < (int)js->idepth; i++) {
@@ -31713,20 +31721,26 @@ static int try_inline_call(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, in
       res = (int)(((uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)js->vspill + (uint32_t)24 + (uint32_t)q->nlocals + (uint32_t)nrest) <= (uint32_t)240);
     } else {
       if (((tail_f != 0) && (js->idepth > (uint8_t)0)) || ((tail_f == 0) && (js->idepth < (uint8_t)MAX_INLINE_DEPTH))) {
-        int virt = 0;
-        for (int i = 0; i < 8; i++) {
-          if (js->v[i].loc == (uint8_t)LOC_VOBJ) {
-            virt = 1;
-          }
-        }
-        if ((js->depth > (uint8_t)0) && (js->v[REG_T0 + (int)js->depth - 1 - 0].loc == (uint8_t)LOC_VOBJ)) {
-          virt = 1;
-        }
         uint32_t used = (js->idepth > (uint8_t)0) ? js->proto->ncode : (uint32_t)0;
         for (int i = 1; i < (int)js->idepth; i++) {
           used = used + js->istack[i].proto->ncode;
         }
-        int fits = (int)((q->ncode <= (uint32_t)INLINE_TINY_WORDS) || (virt != 0) || ((used + q->ncode) <= (uint32_t)INLINE_PATH_WORDS));
+        int self_k = (int)(js->proto == q);
+        for (int i = 0; i < (int)js->idepth; i++) {
+          self_k = self_k + (int)(js->istack[i].proto == q);
+        }
+        uint8_t *t;
+        if (js->idepth == (uint8_t)0) {
+          t = &js->proto->nver[js->pc];
+        } else {
+          uint64_t h = ((uint64_t)(uintptr_t)js->istack[0].proto ^ ((uint64_t)js->istack[0].ret_pc << 48)) * 0x9E3779B97F4A7C15ull;
+          h = (h ^ (uint64_t)(uintptr_t)js->proto ^ ((uint64_t)js->pc << 40)) * 0xC2B2AE3D27D4EB4Full;
+          t = &g_jit.iver[h >> (64 - IVER_BITS)];
+        }
+        int nv = (int)t[0];
+        int sh = (int)js->idepth + ((self_k > 0) ? 2 : 0) + (int)(nv >= 4) + (int)(nv >= 16);
+        uint32_t lim = (sh >= 8) ? (uint32_t)0 : ((uint32_t)MAX_INLINE_WORDS >> (uint32_t)sh);
+        int fits = (int)((q->ncode <= (uint32_t)INLINE_TINY_WORDS) || (((used + q->ncode) <= (uint32_t)INLINE_PATH_WORDS) && (q->ncode <= lim)));
         int room = (int)(((uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)js->vspill + (uint32_t)24 + (uint32_t)q->nlocals + (uint32_t)nrest) <= (uint32_t)240);
         if (tail_f != 0) {
           if (js->istack[(int)js->idepth - 1].tail_hops < (uint8_t)MAX_TAIL_HOPS) {
@@ -36191,7 +36205,7 @@ static void prim2(Ctx *cx, int p, PrimDst pd, int a, int b, Val bimm) {
       h = (h ^ (uint64_t)(uintptr_t)cx->js->proto ^ ((uint64_t)cx->js->pc << 40)) * 0xC2B2AE3D27D4EB4Full;
       t_1 = &g_jit.iver[h >> (64 - IVER_BITS)];
     }
-    if (t_1[0] >= (uint8_t)CAP) {
+    if ((int)t_1[0] >= jit_cap) {
       g_jit.st.capped = g_jit.st.capped + (uint64_t)1;
       res_2 = 1;
     }
@@ -36824,7 +36838,7 @@ static void getf(Ctx *c, uint32_t sym, uint32_t next) {
       h = (h ^ (uint64_t)(uintptr_t)c->js->proto ^ ((uint64_t)c->js->pc << 40)) * 0xC2B2AE3D27D4EB4Full;
       t_1 = &g_jit.iver[h >> (64 - IVER_BITS)];
     }
-    if (t_1[0] >= (uint8_t)CAP) {
+    if ((int)t_1[0] >= jit_cap) {
       g_jit.st.capped = g_jit.st.capped + (uint64_t)1;
       res = 1;
     }
@@ -37331,7 +37345,7 @@ static void setf_slots(Ctx *cx, int o, int v, uint32_t sym, int npop) {
       h = (h ^ (uint64_t)(uintptr_t)cx->js->proto ^ ((uint64_t)cx->js->pc << 40)) * 0xC2B2AE3D27D4EB4Full;
       t_1 = &g_jit.iver[h >> (64 - IVER_BITS)];
     }
-    if (t_1[0] >= (uint8_t)CAP) {
+    if ((int)t_1[0] >= jit_cap) {
       g_jit.st.capped = g_jit.st.capped + (uint64_t)1;
       res = 1;
     }
@@ -38198,20 +38212,26 @@ static int proto_call_ok(JitState *js, Proto *q, int nargs, int self_first, int 
       res = (int)(((uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)js->vspill + (uint32_t)24 + (uint32_t)q->nlocals + (uint32_t)nr) <= (uint32_t)240);
     } else {
       if (((tail_f != 0) && (js->idepth > (uint8_t)0)) || ((tail_f == 0) && (js->idepth < (uint8_t)MAX_INLINE_DEPTH))) {
-        int virt = 0;
-        for (int i = 0; i < 8; i++) {
-          if (js->v[i].loc == (uint8_t)LOC_VOBJ) {
-            virt = 1;
-          }
-        }
-        if ((js->depth > (uint8_t)0) && (js->v[REG_T0 + (int)js->depth - 1 - 0].loc == (uint8_t)LOC_VOBJ)) {
-          virt = 1;
-        }
         uint32_t used = (js->idepth > (uint8_t)0) ? js->proto->ncode : (uint32_t)0;
         for (int i = 1; i < (int)js->idepth; i++) {
           used = used + js->istack[i].proto->ncode;
         }
-        int fits = (int)((q->ncode <= (uint32_t)INLINE_TINY_WORDS) || (virt != 0) || ((used + q->ncode) <= (uint32_t)INLINE_PATH_WORDS));
+        int self_k = (int)(js->proto == q);
+        for (int i = 0; i < (int)js->idepth; i++) {
+          self_k = self_k + (int)(js->istack[i].proto == q);
+        }
+        uint8_t *t;
+        if (js->idepth == (uint8_t)0) {
+          t = &js->proto->nver[js->pc];
+        } else {
+          uint64_t h = ((uint64_t)(uintptr_t)js->istack[0].proto ^ ((uint64_t)js->istack[0].ret_pc << 48)) * 0x9E3779B97F4A7C15ull;
+          h = (h ^ (uint64_t)(uintptr_t)js->proto ^ ((uint64_t)js->pc << 40)) * 0xC2B2AE3D27D4EB4Full;
+          t = &g_jit.iver[h >> (64 - IVER_BITS)];
+        }
+        int nv = (int)t[0];
+        int sh = (int)js->idepth + ((self_k > 0) ? 2 : 0) + (int)(nv >= 4) + (int)(nv >= 16);
+        uint32_t lim = (sh >= 8) ? (uint32_t)0 : ((uint32_t)MAX_INLINE_WORDS >> (uint32_t)sh);
+        int fits = (int)((q->ncode <= (uint32_t)INLINE_TINY_WORDS) || (((used + q->ncode) <= (uint32_t)INLINE_PATH_WORDS) && (q->ncode <= lim)));
         int room = (int)(((uint32_t)js->bias + (uint32_t)js->proto->nlocals + (uint32_t)js->vspill + (uint32_t)24 + (uint32_t)q->nlocals + (uint32_t)nr) <= (uint32_t)240);
         if (tail_f != 0) {
           if (js->istack[(int)js->idepth - 1].tail_hops < (uint8_t)MAX_TAIL_HOPS) {
@@ -39488,6 +39508,250 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
           done = 1;
         }
       }
+      if ((done == 0) && (q->cfunc == ab_c_read) && (nargs == 3)) {
+        int ok = 1;
+        int k = 0;
+        if (ok == 1) {
+          int r = 1;
+          int t = want_tag(cx, k, (uint32_t)0);
+          r = (t == 0) ? 0 : (t == TG_CPTR) ? 1 : -1;
+          ok = r;
+        }
+        k = k + 1;
+        if (ok == 1) {
+          int r = 1;
+          int t = want_tag(cx, k, (uint32_t)0);
+          r = (t == 0) ? 0 : (t == TG_INT) ? 1 : -1;
+          ok = r;
+        }
+        k = k + 1;
+        if (ok == 1) {
+          int r = 1;
+          JitState *js_1 = cx->js;
+          Val kv = (uint64_t)0;
+          int kp = 0;
+          if (js_1->v[k].loc == (uint8_t)LOC_CONST) {
+            kv = js_1->v[k].kval;
+            r = 1;
+          } else {
+            if (peek_slot_val(cx, k, &kv, &kp) == 0) {
+              StubInfo *si = new_stub(SK_PEEK, cx->js);
+              si->aux = (uint8_t)cx->force_dbl;
+              if ((g_jit.vrec_active != 0) && (g_jit.vrec_ok != 0)) {
+                g_jit.vrec_wait_stub = si;
+                g_jit.vrec_active = 0;
+              }
+              stub_site(si, emit_jmp(NULL));
+              cx->ended = 1;
+              r = 0;
+            } else {
+              r = 2;
+            }
+          }
+          if (r != 0) {
+            int ok_ct = 0;
+            if ((kp == 0) && IS_INT(kv)) {
+              int ct = (int)AS_INT(kv);
+              ok_ct = (int)((ct == CT_U8) || (ct == CT_I32) || (ct == CT_F64));
+            }
+            if (ok_ct == 0) {
+              r = -1;
+            } else {
+              if (r == 2) {
+                int rb = to_box(cx, k, (uint32_t)0);
+                Ctx *cp = (Ctx *)cx;
+                if (cp != NULL) {
+                  cp->bail = NULL;
+                  cp->peek = NULL;
+                  cp->peek_fp = NULL;
+                  cp->peek_fregs = NULL;
+                }
+                tile(UOP_GUARD_EQ_K + rb, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)kv, (uint64_t)0);
+                if (cx->bail == NULL) {
+                  cx->bail = new_stub(SK_PEEK, cx->js);
+                  cx->bail->aux = (uint8_t)cx->force_dbl;
+                }
+                if (g_jit.unbuf > 0) {
+                  g_jit.ubuf[g_jit.uhead + g_jit.unbuf - 1].b_stub = cx->bail;
+                } else {
+                  Site s[16] = {0};
+                  int n = 0;
+                  for (int i = 0; i < g_jit.nsites; i++) {
+                    if ((int)g_jit.sites[i].sym == H_BAIL) {
+                      s[n] = g_jit.sites[i];
+                      n = n + 1;
+                    }
+                  }
+                  for (int i = 0; i < n; i++) {
+                    stub_site(cx->bail, s[i]);
+                  }
+                }
+                set_vconst(cx, k, kv);
+                r = 1;
+              }
+            }
+          }
+          ok = r;
+        }
+        k = k + 1;
+        if (ok == 0) {
+          done = 1;
+        }
+        if (ok == 1) {
+          JitState *js_1 = cx->js;
+          int top = (int)REG_T0 + (int)js_1->depth;
+          int ct = (int)AS_INT(js_1->v[2].kval);
+          int rp = ensure_gpr(cx, 0, 0, (uint32_t)0);
+          int ro = ensure_gpr(cx, 1, 0, (uint32_t)1 << rp);
+          int want_f = (int)(ct == CT_F64);
+          int rd = pick_dst_reg(cx, 0, want_f, ((uint32_t)1 << rp) | ((uint32_t)1 << ro), top);
+          int res = 0;
+          if (!((want_f != 0) && (FHOME[rd] < (int8_t)0))) {
+            StubInfo *bs = new_stub(SK_ERR_NULL, js_1);
+            if (want_f != 0) {
+              tile(UOP_CPTR_GET_F64 + ((int)FHOME[rd] * NREGS + rp) * NREGS + ro, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
+              if (g_jit.unbuf > 0) {
+                g_jit.ubuf[g_jit.uhead + g_jit.unbuf - 1].b_stub = bs;
+              } else {
+                Site s[16] = {0};
+                int n = 0;
+                for (int i = 0; i < g_jit.nsites; i++) {
+                  if ((int)g_jit.sites[i].sym == H_BAIL) {
+                    s[n] = g_jit.sites[i];
+                    n = n + 1;
+                  }
+                }
+                for (int i = 0; i < n; i++) {
+                  stub_site(bs, s[i]);
+                }
+              }
+              commit_dst_reg(cx, 0, top, rd, (uint8_t)REP_F, fk_typed(TG_DBL));
+            } else {
+              tile(((ct == CT_U8) ? UOP_CPTR_GET_U8 : UOP_CPTR_GET_I32) + (rd * NREGS + rp) * NREGS + ro, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
+              if (g_jit.unbuf > 0) {
+                g_jit.ubuf[g_jit.uhead + g_jit.unbuf - 1].b_stub = bs;
+              } else {
+                Site s[16] = {0};
+                int n = 0;
+                for (int i = 0; i < g_jit.nsites; i++) {
+                  if ((int)g_jit.sites[i].sym == H_BAIL) {
+                    s[n] = g_jit.sites[i];
+                    n = n + 1;
+                  }
+                }
+                for (int i = 0; i < n; i++) {
+                  stub_site(bs, s[i]);
+                }
+              }
+              commit_dst_reg(cx, 0, top, rd, (uint8_t)REP_INT, fk_typed(TG_INT));
+            }
+            res = 1;
+          }
+          if (res != 0) {
+            js->depth = js->depth - (uint8_t)1;
+            vval_set(js, &js->v[(int)REG_T0 + (int)js->depth], v_dead());
+            if (js->last_nrets >= (int8_t)2) {
+              for (int i = 1; i < (int)js->last_nrets; i++) {
+                vval_set(js, &js->ret[i], v_dead());
+              }
+            }
+            js->last_nrets = (int8_t)-1;
+            memset(js->ret, 0, sizeof(js->ret));
+            js->last_nrets = (int8_t)1;
+            if (is_tail != 0) {
+              JitState *js_2 = cx->js;
+              if (js_2->idepth > (uint8_t)0) {
+                inline_ret(cx, 0, 1);
+              } else {
+                if (js_2->v[0].loc == (uint8_t)LOC_VOBJ) {
+                  JitState *js_3 = cx->js;
+                  if (js_3->v[0].loc == (uint8_t)LOC_VOBJ) {
+                    materialize_vobj_tree(cx, (uint32_t)js_3->v[0].reg, 0, (uint32_t)0);
+                  }
+                }
+                if (js_2->v[0].loc == (uint8_t)LOC_VVIEW) {
+                  materialize_view_reg(cx, (int)js_2->v[0].reg);
+                }
+                MoveItem item[1] = {0};
+                item[0] = (MoveItem){ .dst = (uint8_t)0, .rep = (js_2->v[0].loc == (uint8_t)LOC_REG) ? js_2->phys[(int)js_2->v[0].reg].rep : (uint8_t)REP_BOX, .want_box = (uint8_t)1, ._pad = (uint8_t)0, .val = js_2->v[0] };
+                emit_abi_moves(cx, item, 1, 8ull * (uint64_t)((uint32_t)js_2->bias + (uint32_t)js_2->proto->nlocals + (uint32_t)js_2->vspill), NULL);
+                tile(false ? UOP_RET_PASS : UOP_RET, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
+                cx->ended = 1;
+              }
+            }
+          }
+          done = 1;
+        }
+      }
+      if ((done == 0) && (q->cfunc == ab_c_ptr_add) && (nargs == 2)) {
+        int ok = 1;
+        int k = 0;
+        if (ok == 1) {
+          int r = 1;
+          int t = want_tag(cx, k, (uint32_t)0);
+          r = (t == 0) ? 0 : (t == TG_CPTR) ? 1 : -1;
+          ok = r;
+        }
+        k = k + 1;
+        if (ok == 1) {
+          int r = 1;
+          int t = want_tag(cx, k, (uint32_t)0);
+          r = (t == 0) ? 0 : (t == TG_INT) ? 1 : -1;
+          ok = r;
+        }
+        k = k + 1;
+        if (ok == 0) {
+          done = 1;
+        }
+        if (ok == 1) {
+          JitState *js_1 = cx->js;
+          int top = (int)REG_T0 + (int)js_1->depth;
+          int rp = ensure_gpr(cx, 0, 0, (uint32_t)0);
+          int ro = ensure_gpr(cx, 1, 0, (uint32_t)1 << rp);
+          int rd = pick_dst_reg(cx, 0, 0, ((uint32_t)1 << rp) | ((uint32_t)1 << ro), top);
+          Ctx *cp = (Ctx *)cx;
+          if (cp != NULL) {
+            cp->bail = NULL;
+            cp->peek = NULL;
+            cp->peek_fp = NULL;
+            cp->peek_fregs = NULL;
+          }
+          tile(UOP_CPTR_ADD + (rd * NREGS + rp) * NREGS + ro, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
+          commit_dst_reg(cx, 0, top, rd, (uint8_t)REP_BOX, fk_typed(TG_CPTR));
+          js->depth = js->depth - (uint8_t)1;
+          vval_set(js, &js->v[(int)REG_T0 + (int)js->depth], v_dead());
+          if (js->last_nrets >= (int8_t)2) {
+            for (int i = 1; i < (int)js->last_nrets; i++) {
+              vval_set(js, &js->ret[i], v_dead());
+            }
+          }
+          js->last_nrets = (int8_t)-1;
+          memset(js->ret, 0, sizeof(js->ret));
+          js->last_nrets = (int8_t)1;
+          if (is_tail != 0) {
+            JitState *js_2 = cx->js;
+            if (js_2->idepth > (uint8_t)0) {
+              inline_ret(cx, 0, 1);
+            } else {
+              if (js_2->v[0].loc == (uint8_t)LOC_VOBJ) {
+                JitState *js_3 = cx->js;
+                if (js_3->v[0].loc == (uint8_t)LOC_VOBJ) {
+                  materialize_vobj_tree(cx, (uint32_t)js_3->v[0].reg, 0, (uint32_t)0);
+                }
+              }
+              if (js_2->v[0].loc == (uint8_t)LOC_VVIEW) {
+                materialize_view_reg(cx, (int)js_2->v[0].reg);
+              }
+              MoveItem item[1] = {0};
+              item[0] = (MoveItem){ .dst = (uint8_t)0, .rep = (js_2->v[0].loc == (uint8_t)LOC_REG) ? js_2->phys[(int)js_2->v[0].reg].rep : (uint8_t)REP_BOX, .want_box = (uint8_t)1, ._pad = (uint8_t)0, .val = js_2->v[0] };
+              emit_abi_moves(cx, item, 1, 8ull * (uint64_t)((uint32_t)js_2->bias + (uint32_t)js_2->proto->nlocals + (uint32_t)js_2->vspill), NULL);
+              tile(false ? UOP_RET_PASS : UOP_RET, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
+              cx->ended = 1;
+            }
+          }
+          done = 1;
+        }
+      }
     }
     if (done != 0) {
       return 1;
@@ -39659,7 +39923,7 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
                 h = (h ^ (uint64_t)(uintptr_t)cx->js->proto ^ ((uint64_t)cx->js->pc << 40)) * 0xC2B2AE3D27D4EB4Full;
                 t = &g_jit.iver[h >> (64 - IVER_BITS)];
               }
-              if (t[0] >= (uint8_t)CAP) {
+              if ((int)t[0] >= jit_cap) {
                 g_jit.st.capped = g_jit.st.capped + (uint64_t)1;
                 res_1 = 1;
               }
@@ -41436,7 +41700,7 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
         h = (h ^ (uint64_t)(uintptr_t)cx->js->proto ^ ((uint64_t)cx->js->pc << 40)) * 0xC2B2AE3D27D4EB4Full;
         t = &g_jit.iver[h >> (64 - IVER_BITS)];
       }
-      if (t[0] >= (uint8_t)CAP) {
+      if ((int)t[0] >= jit_cap) {
         g_jit.st.capped = g_jit.st.capped + (uint64_t)1;
         res_2 = 1;
       }
@@ -43507,7 +43771,7 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
             h = (h ^ (uint64_t)(uintptr_t)c->js->proto ^ ((uint64_t)c->js->pc << 40)) * 0xC2B2AE3D27D4EB4Full;
             t = &g_jit.iver[h >> (64 - IVER_BITS)];
           }
-          if (t[0] >= (uint8_t)CAP) {
+          if ((int)t[0] >= jit_cap) {
             g_jit.st.capped = g_jit.st.capped + (uint64_t)1;
             res_1 = 1;
           }
@@ -45642,7 +45906,7 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
                       h = (h ^ (uint64_t)(uintptr_t)c->js->proto ^ ((uint64_t)c->js->pc << 40)) * 0xC2B2AE3D27D4EB4Full;
                       t = &g_jit.iver[h >> (64 - IVER_BITS)];
                     }
-                    if (t[0] >= (uint8_t)CAP) {
+                    if ((int)t[0] >= jit_cap) {
                       g_jit.st.capped = g_jit.st.capped + (uint64_t)1;
                       res_4 = 1;
                     }
@@ -45853,7 +46117,7 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
                         h = (h ^ (uint64_t)(uintptr_t)c->js->proto ^ ((uint64_t)c->js->pc << 40)) * 0xC2B2AE3D27D4EB4Full;
                         t = &g_jit.iver[h >> (64 - IVER_BITS)];
                       }
-                      if (t[0] >= (uint8_t)CAP) {
+                      if ((int)t[0] >= jit_cap) {
                         g_jit.st.capped = g_jit.st.capped + (uint64_t)1;
                         res_5 = 1;
                       }
@@ -47605,7 +47869,7 @@ void *jit_resolve(void *stub, Val *regs, Val *fp, double *fregs) {
           t_1 = &g_jit.iver[h >> (64 - IVER_BITS)];
         }
         uint8_t *nv = t_1;
-        if ((js.entry == (uint8_t)0) && (nv[0] >= (uint8_t)CAP)) {
+        if ((js.entry == (uint8_t)0) && ((int)nv[0] >= jit_cap)) {
           Ctx wc = {0};
           wc.js = &js;
           widen_generic(&wc);
@@ -47823,6 +48087,21 @@ void *jit_resolve(void *stub, Val *regs, Val *fp, double *fregs) {
             g_jit.err_frames[i] = (FrameLoc){ .proto = f->proto, .pc = f->call_pc, .has_pc = (uint8_t)1 };
           }
           vm_error_hole();
+          break;
+        }
+        case SK_ERR_NULL: {
+          uint8_t idep = (&sjs)->idepth;
+          if (idep > (uint8_t)MAX_INLINE_DEPTH) {
+            idep = (uint8_t)MAX_INLINE_DEPTH;
+          }
+          uint8_t n = idep + (uint8_t)1;
+          g_jit.err_frames_n = n;
+          g_jit.err_frames[0] = (FrameLoc){ .proto = (&sjs)->proto, .pc = (&sjs)->pc, .has_pc = (uint8_t)1 };
+          for (uint8_t i = (uint8_t)1; i < n; i++) {
+            IFrame *f = &(&sjs)->istack[(int)idep - (int)i];
+            g_jit.err_frames[i] = (FrameLoc){ .proto = f->proto, .pc = f->call_pc, .has_pc = (uint8_t)1 };
+          }
+          vm_error("ffi.read: NULL pointer");
           break;
         }
         default: {
@@ -48094,7 +48373,7 @@ void *jit_resolve(void *stub, Val *regs, Val *fp, double *fregs) {
                 t_1 = &g_jit.iver[h >> (64 - IVER_BITS)];
               }
               uint8_t *nv = t_1;
-              if ((js.entry == (uint8_t)0) && (nv[0] >= (uint8_t)CAP)) {
+              if ((js.entry == (uint8_t)0) && ((int)nv[0] >= jit_cap)) {
                 Ctx wc = {0};
                 wc.js = &js;
                 widen_generic(&wc);
@@ -48442,6 +48721,12 @@ void jit_init(void) {
   if (jit_ready != 0) {
     return;
   }
+  if (jit_cap < 1) {
+    jit_cap = 1;
+  }
+  if (jit_cap > CAP) {
+    jit_cap = CAP;
+  }
   if (g_jit.inited == 0) {
     g_jit.inited = 1;
     g_jit.meta_chunks.stk = (int32_t)-1;
@@ -48558,15 +48843,20 @@ static Val jit_hook_call(ObjClosure *clo, const Val *args, int nargs, Val *fp, u
 }
 
 Val jit_run_closure(ObjClosure *clo, const Val *args, int nargs) {
-  gc_clear_roots();
-  jmp_buf jb;
   jmp_buf *prev_jmp = t_errjmp;
   UnwindNode *prev_unw = t_err_unw;
+  if (prev_jmp == NULL) {
+    gc_clear_roots();
+  }
+  jmp_buf jb;
   t_errjmp = &jb;
   t_err_unw = t_unwind;
   if (setjmp(jb) != 0) {
     t_errjmp = prev_jmp;
     t_err_unw = prev_unw;
+    if (prev_jmp != NULL) {
+      vm_longjmp(prev_jmp, prev_unw, 1);
+    }
     gc_clear_roots();
     fflush(stdout);
     exit(1);
@@ -48599,15 +48889,20 @@ Val jit_run_closure(ObjClosure *clo, const Val *args, int nargs) {
 
 Val jit_run(Program *p) {
   g_hook_call = jit_hook_call;
-  gc_clear_roots();
-  jmp_buf jb;
   jmp_buf *prev_jmp = t_errjmp;
   UnwindNode *prev_unw = t_err_unw;
+  if (prev_jmp == NULL) {
+    gc_clear_roots();
+  }
+  jmp_buf jb;
   t_errjmp = &jb;
   t_err_unw = t_unwind;
   if (setjmp(jb) != 0) {
     t_errjmp = prev_jmp;
     t_err_unw = prev_unw;
+    if (prev_jmp != NULL) {
+      vm_longjmp(prev_jmp, prev_unw, 1);
+    }
     gc_clear_roots();
     fflush(stdout);
     exit(1);

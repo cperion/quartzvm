@@ -107,8 +107,8 @@ static Val ab_c_new_struct(Val *a, int n, GcRoots *roots);
 static Val ab_c_new_carray(Val *a, int n, GcRoots *roots);
 static Val ab_c_new_raw(Val *a, int n, GcRoots *roots);
 static Val ab_c_view(Val *a, int n, GcRoots *roots);
-static Val ab_c_ptr_add(Val *a, int n, GcRoots *roots);
-static Val ab_c_read(Val *a, int n, GcRoots *roots);
+Val ab_c_ptr_add(Val *a, int n, GcRoots *roots);
+Val ab_c_read(Val *a, int n, GcRoots *roots);
 static Val ab_c_write(Val *a, int n, GcRoots *roots);
 static Val ab_c_str(Val *a, int n, GcRoots *roots);
 static Val ab_c_sizeof_ptr(Val *a, int n, GcRoots *roots);
@@ -1758,7 +1758,7 @@ static Val ab_c_view(Val *a, int n, GcRoots *roots) {
   return V_NIL;
 }
 
-static Val ab_c_ptr_add(Val *a, int n, GcRoots *roots) {
+Val ab_c_ptr_add(Val *a, int n, GcRoots *roots) {
   (void)n; (void)roots;
   Val vv = a[0];
   uint8_t *p = NULL;
@@ -1795,7 +1795,7 @@ static Val ab_c_ptr_add(Val *a, int n, GcRoots *roots) {
   return MKCPTR(p_1 + off);
 }
 
-static Val ab_c_read(Val *a, int n, GcRoots *roots) {
+Val ab_c_read(Val *a, int n, GcRoots *roots) {
   (void)n;
   Val vv = a[0];
   uint8_t *p = NULL;

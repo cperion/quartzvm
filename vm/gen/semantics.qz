@@ -354,6 +354,8 @@ tpl("GUARD_GROW",     "d",     "if (TAG_OF($D) != TAG_PTR || ((ObjHeader*)AS_PTR
 tpl("GUARD_ACTOR",    "d",     "if (TAG_OF($D) != TAG_PTR || ((ObjHeader*)AS_PTR($D))->type != OBJ_ACTOR) BAIL(); NEXT();")
 tpl("GUARD_CPTR",     "d",     "if (TAG_OF($D) != TAG_CPTR) BAIL(); NEXT();")
 tpl("GUARD_ACTOR_K",  "d",     "if ($D != K64()) BAIL(); NEXT();")
+-- a boxed value specialized on: the register still holds exactly this constant
+tpl("GUARD_EQ_K",     "d",     "if ($D != K64()) BAIL(); NEXT();")
 
 -- Universal zero-spill SysV x86-64 C ABI call templates (r3..t0 = rdi,rsi,rdx,rcx,r8,r9; f0..f7 = xmm0..xmm7; r0..r2 preserved in r13..r15)
 tpl2("CALL_SYSV_I", "",
@@ -447,6 +449,12 @@ tpl("PGET_U64",  "ds",   "uint64_t _x; __builtin_memcpy(&_x, (char*)(uintptr_t)$
 tpl("PGET_F32",  "Df S", "float _x; __builtin_memcpy(&_x, (char*)(uintptr_t)$S + (intptr_t)HOLE_A, 4); $D = (double)_x; NEXT();")
 tpl("PGET_F64",  "Df S", "double _x; __builtin_memcpy(&_x, (char*)(uintptr_t)$S + (intptr_t)HOLE_A, 8); $D = _x; NEXT();")
 tpl("PGET_CPTR", "ds",   "void* _x; __builtin_memcpy(&_x, (char*)(uintptr_t)$S + (intptr_t)HOLE_A, sizeof(void*)); $D = MKCPTR(_x); NEXT();")
+-- `c_read(p, off, ct)` / `c_ptr_add(p, off)` as intrinsics: $A is a cptr (boxed or raw), $B an int offset.
+-- A NULL pointer bails to the builtin call, which reports it.
+tpl("CPTR_GET_U8",  "das",    "char* _p = (char*)(uintptr_t)($A & PTR_MASK); if (__builtin_expect(_p == 0, 0)) BAIL(); $D = (uint32_t)*(const uint8_t*)(_p + (intptr_t)AS_INT($B)); NEXT();")
+tpl("CPTR_GET_I32", "das",    "char* _p = (char*)(uintptr_t)($A & PTR_MASK); if (__builtin_expect(_p == 0, 0)) BAIL(); int32_t _x; __builtin_memcpy(&_x, _p + (intptr_t)AS_INT($B), 4); $D = (uint32_t)_x; NEXT();")
+tpl("CPTR_GET_F64", "Df A B", "char* _p = (char*)(uintptr_t)($A & PTR_MASK); if (__builtin_expect(_p == 0, 0)) BAIL(); double _x; __builtin_memcpy(&_x, _p + (intptr_t)AS_INT($B), 8); $D = _x; NEXT();")
+tpl("CPTR_ADD",     "das",    "$D = MKCPTR((char*)(uintptr_t)($A & PTR_MASK) + (intptr_t)AS_INT($B)); NEXT();")
 tpl("PSET_I8",   "ds",   "int8_t _x = (int8_t)AS_INT($S); __builtin_memcpy((char*)(uintptr_t)$D + (intptr_t)HOLE_A, &_x, 1); NEXT();")
 tpl("PSET_I16",  "ds",   "int16_t _x = (int16_t)AS_INT($S); __builtin_memcpy((char*)(uintptr_t)$D + (intptr_t)HOLE_A, &_x, 2); NEXT();")
 tpl("PSET_I32",  "ds",   "int32_t _x = AS_INT($S); __builtin_memcpy((char*)(uintptr_t)$D + (intptr_t)HOLE_A, &_x, 4); NEXT();")

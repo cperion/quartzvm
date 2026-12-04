@@ -200,24 +200,90 @@ fun reason code =
   else if code == 501 then "Not Implemented" else "Status" end end end end end end end end end end end
 end
 
--- A request: `req:header "content-type"`, `req:form "title"`, `req:query "limit"`
+-- A request keeps one copy of its bytes (`raw`) and ranges into it: `hdr` holds the query string's and the body's
+-- ranges, then a (name, value) pair of ranges per header. A string is made only when a handler asks for one:
+-- `req:header "content-type"`, `req:form "title"`, `req:query "limit"`. `method` and `path` are strings.
+let H_QS = 0          -- hdr[0..1]: query string range
+let H_BODY = 2        -- hdr[2..3]: body range
+let H_FIRST = 4       -- hdr[4..]: name start, name end, value start, value end per header
+
+-- byte c lowercased (ASCII letters only)
+fun lower_byte c = if c >= 65 and c <= 90 then c + 32 else c end
+
+-- does s[a, b) equal `lit` (lowercase), ignoring ASCII case?
+fun range_is(s, a, b, lit) =
+  if b - a != lit.len then return false end
+  var k = 0
+  for k < lit.len do
+    if lower_byte (s[a + k]) != lit[k] then return false end
+    k = k + 1
+  end
+  true
+end
+
+-- s[a, b) as a non-negative decimal int, or -1 (at most 9 digits)
+fun uint_at(s, a, b) =
+  if b <= a or b - a > 9 then return -1 end
+  var v = 0
+  var k = a
+  for k < b do
+    let c = s[k]
+    if c < 48 or c > 57 then return -1 end
+    v = v * 10 + (c - 48)
+    k = k + 1
+  end
+  v
+end
+
+-- the method as a shared literal when it is a common one
+fun method_at(s, a, b) =
+  let n = b - a
+  if n == 3 and s[a] == 71 and s[a + 1] == 69 and s[a + 2] == 84 then "GET"
+  else if n == 4 and range_is(s, a, b, "post") and s[a] == 80 then "POST"
+  else if n == 3 and s[a] == 80 and s[a + 1] == 85 and s[a + 2] == 84 then "PUT"
+  else if n == 4 and s[a] == 72 and s[a + 1] == 69 and s[a + 2] == 65 and s[a + 3] == 68 then "HEAD"
+  else if n == 6 and s[a] == 68 and range_is(s, a, b, "delete") then "DELETE"
+  else s:sub(a, n) end end end end end
+end
+
 meta Request = def
-  fun header(self, name) = pair_get(self.headers, name)
+  fun header(self, name) =
+    let r = self.raw
+    let h = self.hdr
+    var i = H_FIRST
+    for i < h.len do
+      if range_is(r, h[i], h[i + 1], name) then return r:sub(h[i + 2], h[i + 3] - h[i + 2]) end
+      i = i + 4
+    end
+    nil
+  end
+  fun body self = self.raw:sub(self.hdr[H_BODY], self.hdr[H_BODY + 1] - self.hdr[H_BODY])
   fun form(self, name) =
     if self.form_ps == nil then
-      let ct = pair_get(self.headers, "content-type")
-      self.form_ps = if ct != nil and ct:starts_with "application/x-www-form-urlencoded" then parse_pairs (self.body) else NO_ARGS end
+      let ct = self:header "content-type"
+      self.form_ps = if ct != nil and ct:starts_with "application/x-www-form-urlencoded" then parse_pairs (self:body) else NO_ARGS end
     end
     pair_get(self.form_ps, name)
   end
   fun query(self, name) =
-    if self.query_ps == nil then self.query_ps = parse_pairs (self.qs) end
+    if self.query_ps == nil then
+      let h = self.hdr
+      self.query_ps = if h[H_QS + 1] > h[H_QS] then parse_pairs (self.raw:sub(h[H_QS], h[H_QS + 1] - h[H_QS])) else NO_ARGS end
+    end
     pair_get(self.query_ps, name)
   end
 end
 
+-- the end of the line starting at i (the position of its CR), or `stop`
+fun line_end(buf, i, stop) =
+  var j = i
+  for j < stop and buf[j] != 13 do j = j + 1 end
+  j
+end
+
 -- Parse one request at `off` in `buf`: ("more", nil, off) until it is complete, ("ok", request, next offset),
--- or (status, nil, off) for a request to refuse (then close the connection)
+-- or (status, nil, off) for a request to refuse (then close the connection). One pass over the bytes: the
+-- request line, then each header line; nothing is copied until the request is complete.
 fun parse_request(buf, off) =
   let he = buf:find_from(off, "\r\n\r\n")
   if he < 0 then
@@ -225,46 +291,60 @@ fun parse_request(buf, off) =
     return "more", nil, off
   end
   if he - off > MAX_HEADER then return 431, nil, off end
-  let le = buf:find_from(off, "\r\n")
-  let sp1 = buf:find_from(off, " ")
-  if sp1 <= off or sp1 > le then return 400, nil, off end
-  let sp2 = buf:find_from(sp1 + 1, " ")
-  if sp2 <= sp1 + 1 or sp2 > le then return 400, nil, off end
-  let method = buf:sub(off, sp1 - off)
-  let target = buf:sub(sp1 + 1, sp2 - sp1 - 1)
-  let version = buf:sub(sp2 + 1, le - sp2 - 1)
-  if not (version == "HTTP/1.1" or version == "HTTP/1.0") or target[0] != 47 then return 400, nil, off end
-
-  let headers = grow.val 0            -- lowercased name, value: few per request, a scan beats a map
+  -- request line: METHOD SP TARGET SP HTTP/1.x
+  let le = line_end(buf, off, he)
+  var sp1 = off
+  for sp1 < le and buf[sp1] != 32 do sp1 = sp1 + 1 end
+  if sp1 == off or sp1 >= le then return 400, nil, off end
+  var sp2 = sp1 + 1
+  for sp2 < le and buf[sp2] != 32 do sp2 = sp2 + 1 end
+  if sp2 == sp1 + 1 or sp2 >= le then return 400, nil, off end
+  if not (range_is(buf, sp2 + 1, le, "http/1.1") or range_is(buf, sp2 + 1, le, "http/1.0")) or buf[sp1 + 1] != 47 then
+    return 400, nil, off
+  end
+  let v11 = buf[le - 1] == 49
+  -- header lines: ranges relative to `off` (they index the copy made below)
+  let hdr = grow.i32 0
+  hdr:push 0; hdr:push 0; hdr:push 0; hdr:push 0
   var clen = 0
-  var conn_v = ""
+  var conn = 0                        -- 1: close, 2: keep-alive
   var p = le + 2
-  for p < he:
-    var e = buf:find_from(p, "\r\n")
-    if e < 0 or e > he then e = he end
-    let colon = buf:find_from(p, ":")
-    if colon < 0 or colon > e then return 400, nil, off end
-    let name = (buf:sub(p, colon - p)):lower
-    let value = trim (buf:sub(colon + 1, e - colon - 1))
-    if name == "transfer-encoding" then return 501, nil, off end
-    if name == "content-length" then
-      clen = parse_uint value
+  for p < he do
+    let e = line_end(buf, p, he)
+    var colon = p
+    for colon < e and buf[colon] != 58 do colon = colon + 1 end
+    if colon >= e then return 400, nil, off end
+    var va = colon + 1
+    var vb = e
+    for va < vb and (buf[va] == 32 or buf[va] == 9) do va = va + 1 end
+    for vb > va and (buf[vb - 1] == 32 or buf[vb - 1] == 9) do vb = vb - 1 end
+    if range_is(buf, p, colon, "transfer-encoding") then return 501, nil, off end
+    if range_is(buf, p, colon, "content-length") then
+      clen = uint_at(buf, va, vb)
       if clen < 0 then return 400, nil, off end
       if clen > MAX_BODY then return 413, nil, off end
     end
-    if name == "connection" then conn_v = value:lower end
-    headers:push name
-    headers:push value
+    if range_is(buf, p, colon, "connection") then
+      conn = if range_is(buf, va, vb, "close") then 1 else if range_is(buf, va, vb, "keep-alive") then 2 else 0 end end
+    end
+    hdr:push (p - off); hdr:push (colon - off); hdr:push (va - off); hdr:push (vb - off)
     p = e + 2
   end
   let body_at = he + 4
   if buf.len - body_at < clen then return "more", nil, off end
 
-  let q = target:find "?"
-  let keep = if version == "HTTP/1.1" then conn_v != "close" else conn_v == "keep-alive" end
-  "ok", Request [ method = method, path = (if q < 0 then target else target:sub(0, q) end),
-                  qs = (if q < 0 then "" else target:tail (q + 1) end), headers = headers,
-                  body = (if clen > 0 then buf:sub(body_at, clen) else "" end), keep_alive = keep,
+  -- the target: path, then the query string after `?`
+  var q = sp1 + 1
+  for q < sp2 and buf[q] != 63 do q = q + 1 end
+  if q < sp2 then
+    hdr[H_QS] = q + 1 - off
+    hdr[H_QS + 1] = sp2 - off
+  end
+  hdr[H_BODY] = body_at - off
+  hdr[H_BODY + 1] = body_at + clen - off
+  let keep = if v11 then conn != 1 else conn == 2 end
+  "ok", Request [ raw = buf:sub(off, body_at + clen - off), method = method_at(buf, off, sp1),
+                  path = buf:sub(sp1 + 1, q - sp1 - 1), hdr = hdr, keep_alive = keep,
                   form_ps = nil, query_ps = nil ], body_at + clen
 end
 
@@ -283,10 +363,16 @@ end
 fun redirect path = with_header(response(303, "text/plain; charset=utf-8", ""), "Location", path)
 fun created path res = with_header(status 201 res, "Location", path)
 
+-- n >= 0 in decimal, written straight into `out`
+fun put_uint(out, n) =
+  if n >= 10 then put_uint(out, int (n / 10)) end
+  out:byte (48 + n % 10)
+end
+
 fun serialize_into(out, res, keep, is_head) =
-  out:put "HTTP/1.1 "; out:put (str (res.status)); out:byte 32; out:put (reason (res.status))
+  out:put "HTTP/1.1 "; put_uint(out, res.status); out:byte 32; out:put (reason (res.status))
   out:put "\r\nContent-Type: "; out:put (res.ctype)
-  out:put "\r\nContent-Length: "; out:put (str (res.body.len))
+  out:put "\r\nContent-Length: "; put_uint(out, res.body.len)
   out:put (if keep then "\r\nConnection: keep-alive\r\nServer: Quartz-Rails\r\n" else "\r\nConnection: close\r\nServer: Quartz-Rails\r\n" end)
   out:put (res.extra)
   out:put "\r\n"

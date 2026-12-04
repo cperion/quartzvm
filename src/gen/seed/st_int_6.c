@@ -37,9465 +37,6 @@ static inline uint64_t ffi_unbox_u64(Val s) {
   uint64_t hb = b - (1ULL << 52); double hd; __builtin_memcpy(&hd, &hb, 8);
   return ((uint64_t)(int64_t)hd) << 1;
 }
-#define NEXT() do { ip += 1; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-#define HOLE_A ((char*)(uintptr_t)0)
-#define HOLE_B ((char*)(uintptr_t)0)
-#define HOLE_C ((char*)(uintptr_t)0)
-#define A32 ((int32_t)0)
-#define AU ((uint32_t)0)
-#define B32 ((int32_t)0)
-#define BU ((uint32_t)0)
-#define C32 ((int32_t)0)
-#define CU ((uint32_t)0)
-#define K64() ((uint64_t)0)
-#define K64B() ((uint64_t)0)
-#define TARGET() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-#define TARGET_ADDR() 0
-#define BAIL() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-#define BAIL2() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-Val VM_CC ih_NE_BITS_RR__r0__r0__r0(VM_IARGS) {
-  r0 = MKBOOL((r0) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r0__r1(VM_IARGS) {
-  r0 = MKBOOL((r0) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r0__r2(VM_IARGS) {
-  r0 = MKBOOL((r0) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r0__r3(VM_IARGS) {
-  r0 = MKBOOL((r0) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r0__r4(VM_IARGS) {
-  r0 = MKBOOL((r0) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r0__r5(VM_IARGS) {
-  r0 = MKBOOL((r0) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r0__r6(VM_IARGS) {
-  r0 = MKBOOL((r0) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r0__r7(VM_IARGS) {
-  r0 = MKBOOL((r0) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r0__t0(VM_IARGS) {
-  r0 = MKBOOL((r0) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r0__t1(VM_IARGS) {
-  r0 = MKBOOL((r0) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r0__t2(VM_IARGS) {
-  r0 = MKBOOL((r0) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r1__r0(VM_IARGS) {
-  r0 = MKBOOL((r1) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r1__r1(VM_IARGS) {
-  r0 = MKBOOL((r1) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r1__r2(VM_IARGS) {
-  r0 = MKBOOL((r1) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r1__r3(VM_IARGS) {
-  r0 = MKBOOL((r1) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r1__r4(VM_IARGS) {
-  r0 = MKBOOL((r1) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r1__r5(VM_IARGS) {
-  r0 = MKBOOL((r1) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r1__r6(VM_IARGS) {
-  r0 = MKBOOL((r1) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r1__r7(VM_IARGS) {
-  r0 = MKBOOL((r1) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r1__t0(VM_IARGS) {
-  r0 = MKBOOL((r1) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r1__t1(VM_IARGS) {
-  r0 = MKBOOL((r1) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r1__t2(VM_IARGS) {
-  r0 = MKBOOL((r1) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r2__r0(VM_IARGS) {
-  r0 = MKBOOL((r2) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r2__r1(VM_IARGS) {
-  r0 = MKBOOL((r2) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r2__r2(VM_IARGS) {
-  r0 = MKBOOL((r2) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r2__r3(VM_IARGS) {
-  r0 = MKBOOL((r2) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r2__r4(VM_IARGS) {
-  r0 = MKBOOL((r2) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r2__r5(VM_IARGS) {
-  r0 = MKBOOL((r2) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r2__r6(VM_IARGS) {
-  r0 = MKBOOL((r2) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r2__r7(VM_IARGS) {
-  r0 = MKBOOL((r2) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r2__t0(VM_IARGS) {
-  r0 = MKBOOL((r2) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r2__t1(VM_IARGS) {
-  r0 = MKBOOL((r2) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r2__t2(VM_IARGS) {
-  r0 = MKBOOL((r2) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r3__r0(VM_IARGS) {
-  r0 = MKBOOL((r3) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r3__r1(VM_IARGS) {
-  r0 = MKBOOL((r3) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r3__r2(VM_IARGS) {
-  r0 = MKBOOL((r3) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r3__r3(VM_IARGS) {
-  r0 = MKBOOL((r3) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r3__r4(VM_IARGS) {
-  r0 = MKBOOL((r3) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r3__r5(VM_IARGS) {
-  r0 = MKBOOL((r3) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r3__r6(VM_IARGS) {
-  r0 = MKBOOL((r3) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r3__r7(VM_IARGS) {
-  r0 = MKBOOL((r3) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r3__t0(VM_IARGS) {
-  r0 = MKBOOL((r3) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r3__t1(VM_IARGS) {
-  r0 = MKBOOL((r3) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r3__t2(VM_IARGS) {
-  r0 = MKBOOL((r3) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r4__r0(VM_IARGS) {
-  r0 = MKBOOL((r4) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r4__r1(VM_IARGS) {
-  r0 = MKBOOL((r4) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r4__r2(VM_IARGS) {
-  r0 = MKBOOL((r4) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r4__r3(VM_IARGS) {
-  r0 = MKBOOL((r4) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r4__r4(VM_IARGS) {
-  r0 = MKBOOL((r4) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r4__r5(VM_IARGS) {
-  r0 = MKBOOL((r4) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r4__r6(VM_IARGS) {
-  r0 = MKBOOL((r4) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r4__r7(VM_IARGS) {
-  r0 = MKBOOL((r4) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r4__t0(VM_IARGS) {
-  r0 = MKBOOL((r4) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r4__t1(VM_IARGS) {
-  r0 = MKBOOL((r4) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r4__t2(VM_IARGS) {
-  r0 = MKBOOL((r4) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r5__r0(VM_IARGS) {
-  r0 = MKBOOL((r5) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r5__r1(VM_IARGS) {
-  r0 = MKBOOL((r5) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r5__r2(VM_IARGS) {
-  r0 = MKBOOL((r5) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r5__r3(VM_IARGS) {
-  r0 = MKBOOL((r5) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r5__r4(VM_IARGS) {
-  r0 = MKBOOL((r5) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r5__r5(VM_IARGS) {
-  r0 = MKBOOL((r5) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r5__r6(VM_IARGS) {
-  r0 = MKBOOL((r5) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r5__r7(VM_IARGS) {
-  r0 = MKBOOL((r5) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r5__t0(VM_IARGS) {
-  r0 = MKBOOL((r5) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r5__t1(VM_IARGS) {
-  r0 = MKBOOL((r5) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r5__t2(VM_IARGS) {
-  r0 = MKBOOL((r5) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r6__r0(VM_IARGS) {
-  r0 = MKBOOL((r6) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r6__r1(VM_IARGS) {
-  r0 = MKBOOL((r6) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r6__r2(VM_IARGS) {
-  r0 = MKBOOL((r6) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r6__r3(VM_IARGS) {
-  r0 = MKBOOL((r6) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r6__r4(VM_IARGS) {
-  r0 = MKBOOL((r6) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r6__r5(VM_IARGS) {
-  r0 = MKBOOL((r6) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r6__r6(VM_IARGS) {
-  r0 = MKBOOL((r6) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r6__r7(VM_IARGS) {
-  r0 = MKBOOL((r6) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r6__t0(VM_IARGS) {
-  r0 = MKBOOL((r6) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r6__t1(VM_IARGS) {
-  r0 = MKBOOL((r6) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r6__t2(VM_IARGS) {
-  r0 = MKBOOL((r6) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r7__r0(VM_IARGS) {
-  r0 = MKBOOL((g_r7) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r7__r1(VM_IARGS) {
-  r0 = MKBOOL((g_r7) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r7__r2(VM_IARGS) {
-  r0 = MKBOOL((g_r7) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r7__r3(VM_IARGS) {
-  r0 = MKBOOL((g_r7) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r7__r4(VM_IARGS) {
-  r0 = MKBOOL((g_r7) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r7__r5(VM_IARGS) {
-  r0 = MKBOOL((g_r7) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r7__r6(VM_IARGS) {
-  r0 = MKBOOL((g_r7) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r7__r7(VM_IARGS) {
-  r0 = MKBOOL((g_r7) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r7__t0(VM_IARGS) {
-  r0 = MKBOOL((g_r7) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r7__t1(VM_IARGS) {
-  r0 = MKBOOL((g_r7) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__r7__t2(VM_IARGS) {
-  r0 = MKBOOL((g_r7) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__t0__r0(VM_IARGS) {
-  r0 = MKBOOL((t0) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__t0__r1(VM_IARGS) {
-  r0 = MKBOOL((t0) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__t0__r2(VM_IARGS) {
-  r0 = MKBOOL((t0) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__t0__r3(VM_IARGS) {
-  r0 = MKBOOL((t0) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__t0__r4(VM_IARGS) {
-  r0 = MKBOOL((t0) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__t0__r5(VM_IARGS) {
-  r0 = MKBOOL((t0) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__t0__r6(VM_IARGS) {
-  r0 = MKBOOL((t0) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__t0__r7(VM_IARGS) {
-  r0 = MKBOOL((t0) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__t0__t0(VM_IARGS) {
-  r0 = MKBOOL((t0) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__t0__t1(VM_IARGS) {
-  r0 = MKBOOL((t0) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__t0__t2(VM_IARGS) {
-  r0 = MKBOOL((t0) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__t1__r0(VM_IARGS) {
-  r0 = MKBOOL((t1) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__t1__r1(VM_IARGS) {
-  r0 = MKBOOL((t1) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__t1__r2(VM_IARGS) {
-  r0 = MKBOOL((t1) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__t1__r3(VM_IARGS) {
-  r0 = MKBOOL((t1) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__t1__r4(VM_IARGS) {
-  r0 = MKBOOL((t1) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__t1__r5(VM_IARGS) {
-  r0 = MKBOOL((t1) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__t1__r6(VM_IARGS) {
-  r0 = MKBOOL((t1) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__t1__r7(VM_IARGS) {
-  r0 = MKBOOL((t1) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__t1__t0(VM_IARGS) {
-  r0 = MKBOOL((t1) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__t1__t1(VM_IARGS) {
-  r0 = MKBOOL((t1) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__t1__t2(VM_IARGS) {
-  r0 = MKBOOL((t1) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__t2__r0(VM_IARGS) {
-  r0 = MKBOOL((t2) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__t2__r1(VM_IARGS) {
-  r0 = MKBOOL((t2) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__t2__r2(VM_IARGS) {
-  r0 = MKBOOL((t2) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__t2__r3(VM_IARGS) {
-  r0 = MKBOOL((t2) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__t2__r4(VM_IARGS) {
-  r0 = MKBOOL((t2) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__t2__r5(VM_IARGS) {
-  r0 = MKBOOL((t2) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__t2__r6(VM_IARGS) {
-  r0 = MKBOOL((t2) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__t2__r7(VM_IARGS) {
-  r0 = MKBOOL((t2) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__t2__t0(VM_IARGS) {
-  r0 = MKBOOL((t2) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__t2__t1(VM_IARGS) {
-  r0 = MKBOOL((t2) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r0__t2__t2(VM_IARGS) {
-  r0 = MKBOOL((t2) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r0__r0(VM_IARGS) {
-  r1 = MKBOOL((r0) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r0__r1(VM_IARGS) {
-  r1 = MKBOOL((r0) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r0__r2(VM_IARGS) {
-  r1 = MKBOOL((r0) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r0__r3(VM_IARGS) {
-  r1 = MKBOOL((r0) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r0__r4(VM_IARGS) {
-  r1 = MKBOOL((r0) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r0__r5(VM_IARGS) {
-  r1 = MKBOOL((r0) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r0__r6(VM_IARGS) {
-  r1 = MKBOOL((r0) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r0__r7(VM_IARGS) {
-  r1 = MKBOOL((r0) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r0__t0(VM_IARGS) {
-  r1 = MKBOOL((r0) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r0__t1(VM_IARGS) {
-  r1 = MKBOOL((r0) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r0__t2(VM_IARGS) {
-  r1 = MKBOOL((r0) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r1__r0(VM_IARGS) {
-  r1 = MKBOOL((r1) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r1__r1(VM_IARGS) {
-  r1 = MKBOOL((r1) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r1__r2(VM_IARGS) {
-  r1 = MKBOOL((r1) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r1__r3(VM_IARGS) {
-  r1 = MKBOOL((r1) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r1__r4(VM_IARGS) {
-  r1 = MKBOOL((r1) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r1__r5(VM_IARGS) {
-  r1 = MKBOOL((r1) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r1__r6(VM_IARGS) {
-  r1 = MKBOOL((r1) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r1__r7(VM_IARGS) {
-  r1 = MKBOOL((r1) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r1__t0(VM_IARGS) {
-  r1 = MKBOOL((r1) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r1__t1(VM_IARGS) {
-  r1 = MKBOOL((r1) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r1__t2(VM_IARGS) {
-  r1 = MKBOOL((r1) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r2__r0(VM_IARGS) {
-  r1 = MKBOOL((r2) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r2__r1(VM_IARGS) {
-  r1 = MKBOOL((r2) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r2__r2(VM_IARGS) {
-  r1 = MKBOOL((r2) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r2__r3(VM_IARGS) {
-  r1 = MKBOOL((r2) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r2__r4(VM_IARGS) {
-  r1 = MKBOOL((r2) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r2__r5(VM_IARGS) {
-  r1 = MKBOOL((r2) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r2__r6(VM_IARGS) {
-  r1 = MKBOOL((r2) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r2__r7(VM_IARGS) {
-  r1 = MKBOOL((r2) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r2__t0(VM_IARGS) {
-  r1 = MKBOOL((r2) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r2__t1(VM_IARGS) {
-  r1 = MKBOOL((r2) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r2__t2(VM_IARGS) {
-  r1 = MKBOOL((r2) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r3__r0(VM_IARGS) {
-  r1 = MKBOOL((r3) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r3__r1(VM_IARGS) {
-  r1 = MKBOOL((r3) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r3__r2(VM_IARGS) {
-  r1 = MKBOOL((r3) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r3__r3(VM_IARGS) {
-  r1 = MKBOOL((r3) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r3__r4(VM_IARGS) {
-  r1 = MKBOOL((r3) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r3__r5(VM_IARGS) {
-  r1 = MKBOOL((r3) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r3__r6(VM_IARGS) {
-  r1 = MKBOOL((r3) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r3__r7(VM_IARGS) {
-  r1 = MKBOOL((r3) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r3__t0(VM_IARGS) {
-  r1 = MKBOOL((r3) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r3__t1(VM_IARGS) {
-  r1 = MKBOOL((r3) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r3__t2(VM_IARGS) {
-  r1 = MKBOOL((r3) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r4__r0(VM_IARGS) {
-  r1 = MKBOOL((r4) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r4__r1(VM_IARGS) {
-  r1 = MKBOOL((r4) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r4__r2(VM_IARGS) {
-  r1 = MKBOOL((r4) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r4__r3(VM_IARGS) {
-  r1 = MKBOOL((r4) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r4__r4(VM_IARGS) {
-  r1 = MKBOOL((r4) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r4__r5(VM_IARGS) {
-  r1 = MKBOOL((r4) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r4__r6(VM_IARGS) {
-  r1 = MKBOOL((r4) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r4__r7(VM_IARGS) {
-  r1 = MKBOOL((r4) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r4__t0(VM_IARGS) {
-  r1 = MKBOOL((r4) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r4__t1(VM_IARGS) {
-  r1 = MKBOOL((r4) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r4__t2(VM_IARGS) {
-  r1 = MKBOOL((r4) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r5__r0(VM_IARGS) {
-  r1 = MKBOOL((r5) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r5__r1(VM_IARGS) {
-  r1 = MKBOOL((r5) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r5__r2(VM_IARGS) {
-  r1 = MKBOOL((r5) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r5__r3(VM_IARGS) {
-  r1 = MKBOOL((r5) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r5__r4(VM_IARGS) {
-  r1 = MKBOOL((r5) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r5__r5(VM_IARGS) {
-  r1 = MKBOOL((r5) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r5__r6(VM_IARGS) {
-  r1 = MKBOOL((r5) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r5__r7(VM_IARGS) {
-  r1 = MKBOOL((r5) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r5__t0(VM_IARGS) {
-  r1 = MKBOOL((r5) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r5__t1(VM_IARGS) {
-  r1 = MKBOOL((r5) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r5__t2(VM_IARGS) {
-  r1 = MKBOOL((r5) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r6__r0(VM_IARGS) {
-  r1 = MKBOOL((r6) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r6__r1(VM_IARGS) {
-  r1 = MKBOOL((r6) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r6__r2(VM_IARGS) {
-  r1 = MKBOOL((r6) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r6__r3(VM_IARGS) {
-  r1 = MKBOOL((r6) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r6__r4(VM_IARGS) {
-  r1 = MKBOOL((r6) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r6__r5(VM_IARGS) {
-  r1 = MKBOOL((r6) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r6__r6(VM_IARGS) {
-  r1 = MKBOOL((r6) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r6__r7(VM_IARGS) {
-  r1 = MKBOOL((r6) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r6__t0(VM_IARGS) {
-  r1 = MKBOOL((r6) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r6__t1(VM_IARGS) {
-  r1 = MKBOOL((r6) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r6__t2(VM_IARGS) {
-  r1 = MKBOOL((r6) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r7__r0(VM_IARGS) {
-  r1 = MKBOOL((g_r7) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r7__r1(VM_IARGS) {
-  r1 = MKBOOL((g_r7) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r7__r2(VM_IARGS) {
-  r1 = MKBOOL((g_r7) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r7__r3(VM_IARGS) {
-  r1 = MKBOOL((g_r7) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r7__r4(VM_IARGS) {
-  r1 = MKBOOL((g_r7) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r7__r5(VM_IARGS) {
-  r1 = MKBOOL((g_r7) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r7__r6(VM_IARGS) {
-  r1 = MKBOOL((g_r7) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r7__r7(VM_IARGS) {
-  r1 = MKBOOL((g_r7) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r7__t0(VM_IARGS) {
-  r1 = MKBOOL((g_r7) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r7__t1(VM_IARGS) {
-  r1 = MKBOOL((g_r7) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__r7__t2(VM_IARGS) {
-  r1 = MKBOOL((g_r7) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__t0__r0(VM_IARGS) {
-  r1 = MKBOOL((t0) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__t0__r1(VM_IARGS) {
-  r1 = MKBOOL((t0) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__t0__r2(VM_IARGS) {
-  r1 = MKBOOL((t0) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__t0__r3(VM_IARGS) {
-  r1 = MKBOOL((t0) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__t0__r4(VM_IARGS) {
-  r1 = MKBOOL((t0) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__t0__r5(VM_IARGS) {
-  r1 = MKBOOL((t0) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__t0__r6(VM_IARGS) {
-  r1 = MKBOOL((t0) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__t0__r7(VM_IARGS) {
-  r1 = MKBOOL((t0) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__t0__t0(VM_IARGS) {
-  r1 = MKBOOL((t0) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__t0__t1(VM_IARGS) {
-  r1 = MKBOOL((t0) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__t0__t2(VM_IARGS) {
-  r1 = MKBOOL((t0) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__t1__r0(VM_IARGS) {
-  r1 = MKBOOL((t1) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__t1__r1(VM_IARGS) {
-  r1 = MKBOOL((t1) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__t1__r2(VM_IARGS) {
-  r1 = MKBOOL((t1) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__t1__r3(VM_IARGS) {
-  r1 = MKBOOL((t1) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__t1__r4(VM_IARGS) {
-  r1 = MKBOOL((t1) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__t1__r5(VM_IARGS) {
-  r1 = MKBOOL((t1) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__t1__r6(VM_IARGS) {
-  r1 = MKBOOL((t1) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__t1__r7(VM_IARGS) {
-  r1 = MKBOOL((t1) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__t1__t0(VM_IARGS) {
-  r1 = MKBOOL((t1) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__t1__t1(VM_IARGS) {
-  r1 = MKBOOL((t1) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__t1__t2(VM_IARGS) {
-  r1 = MKBOOL((t1) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__t2__r0(VM_IARGS) {
-  r1 = MKBOOL((t2) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__t2__r1(VM_IARGS) {
-  r1 = MKBOOL((t2) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__t2__r2(VM_IARGS) {
-  r1 = MKBOOL((t2) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__t2__r3(VM_IARGS) {
-  r1 = MKBOOL((t2) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__t2__r4(VM_IARGS) {
-  r1 = MKBOOL((t2) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__t2__r5(VM_IARGS) {
-  r1 = MKBOOL((t2) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__t2__r6(VM_IARGS) {
-  r1 = MKBOOL((t2) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__t2__r7(VM_IARGS) {
-  r1 = MKBOOL((t2) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__t2__t0(VM_IARGS) {
-  r1 = MKBOOL((t2) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__t2__t1(VM_IARGS) {
-  r1 = MKBOOL((t2) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r1__t2__t2(VM_IARGS) {
-  r1 = MKBOOL((t2) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r0__r0(VM_IARGS) {
-  r2 = MKBOOL((r0) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r0__r1(VM_IARGS) {
-  r2 = MKBOOL((r0) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r0__r2(VM_IARGS) {
-  r2 = MKBOOL((r0) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r0__r3(VM_IARGS) {
-  r2 = MKBOOL((r0) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r0__r4(VM_IARGS) {
-  r2 = MKBOOL((r0) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r0__r5(VM_IARGS) {
-  r2 = MKBOOL((r0) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r0__r6(VM_IARGS) {
-  r2 = MKBOOL((r0) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r0__r7(VM_IARGS) {
-  r2 = MKBOOL((r0) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r0__t0(VM_IARGS) {
-  r2 = MKBOOL((r0) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r0__t1(VM_IARGS) {
-  r2 = MKBOOL((r0) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r0__t2(VM_IARGS) {
-  r2 = MKBOOL((r0) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r1__r0(VM_IARGS) {
-  r2 = MKBOOL((r1) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r1__r1(VM_IARGS) {
-  r2 = MKBOOL((r1) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r1__r2(VM_IARGS) {
-  r2 = MKBOOL((r1) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r1__r3(VM_IARGS) {
-  r2 = MKBOOL((r1) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r1__r4(VM_IARGS) {
-  r2 = MKBOOL((r1) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r1__r5(VM_IARGS) {
-  r2 = MKBOOL((r1) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r1__r6(VM_IARGS) {
-  r2 = MKBOOL((r1) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r1__r7(VM_IARGS) {
-  r2 = MKBOOL((r1) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r1__t0(VM_IARGS) {
-  r2 = MKBOOL((r1) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r1__t1(VM_IARGS) {
-  r2 = MKBOOL((r1) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r1__t2(VM_IARGS) {
-  r2 = MKBOOL((r1) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r2__r0(VM_IARGS) {
-  r2 = MKBOOL((r2) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r2__r1(VM_IARGS) {
-  r2 = MKBOOL((r2) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r2__r2(VM_IARGS) {
-  r2 = MKBOOL((r2) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r2__r3(VM_IARGS) {
-  r2 = MKBOOL((r2) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r2__r4(VM_IARGS) {
-  r2 = MKBOOL((r2) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r2__r5(VM_IARGS) {
-  r2 = MKBOOL((r2) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r2__r6(VM_IARGS) {
-  r2 = MKBOOL((r2) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r2__r7(VM_IARGS) {
-  r2 = MKBOOL((r2) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r2__t0(VM_IARGS) {
-  r2 = MKBOOL((r2) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r2__t1(VM_IARGS) {
-  r2 = MKBOOL((r2) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r2__t2(VM_IARGS) {
-  r2 = MKBOOL((r2) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r3__r0(VM_IARGS) {
-  r2 = MKBOOL((r3) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r3__r1(VM_IARGS) {
-  r2 = MKBOOL((r3) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r3__r2(VM_IARGS) {
-  r2 = MKBOOL((r3) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r3__r3(VM_IARGS) {
-  r2 = MKBOOL((r3) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r3__r4(VM_IARGS) {
-  r2 = MKBOOL((r3) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r3__r5(VM_IARGS) {
-  r2 = MKBOOL((r3) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r3__r6(VM_IARGS) {
-  r2 = MKBOOL((r3) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r3__r7(VM_IARGS) {
-  r2 = MKBOOL((r3) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r3__t0(VM_IARGS) {
-  r2 = MKBOOL((r3) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r3__t1(VM_IARGS) {
-  r2 = MKBOOL((r3) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r3__t2(VM_IARGS) {
-  r2 = MKBOOL((r3) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r4__r0(VM_IARGS) {
-  r2 = MKBOOL((r4) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r4__r1(VM_IARGS) {
-  r2 = MKBOOL((r4) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r4__r2(VM_IARGS) {
-  r2 = MKBOOL((r4) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r4__r3(VM_IARGS) {
-  r2 = MKBOOL((r4) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r4__r4(VM_IARGS) {
-  r2 = MKBOOL((r4) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r4__r5(VM_IARGS) {
-  r2 = MKBOOL((r4) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r4__r6(VM_IARGS) {
-  r2 = MKBOOL((r4) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r4__r7(VM_IARGS) {
-  r2 = MKBOOL((r4) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r4__t0(VM_IARGS) {
-  r2 = MKBOOL((r4) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r4__t1(VM_IARGS) {
-  r2 = MKBOOL((r4) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r4__t2(VM_IARGS) {
-  r2 = MKBOOL((r4) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r5__r0(VM_IARGS) {
-  r2 = MKBOOL((r5) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r5__r1(VM_IARGS) {
-  r2 = MKBOOL((r5) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r5__r2(VM_IARGS) {
-  r2 = MKBOOL((r5) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r5__r3(VM_IARGS) {
-  r2 = MKBOOL((r5) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r5__r4(VM_IARGS) {
-  r2 = MKBOOL((r5) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r5__r5(VM_IARGS) {
-  r2 = MKBOOL((r5) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r5__r6(VM_IARGS) {
-  r2 = MKBOOL((r5) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r5__r7(VM_IARGS) {
-  r2 = MKBOOL((r5) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r5__t0(VM_IARGS) {
-  r2 = MKBOOL((r5) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r5__t1(VM_IARGS) {
-  r2 = MKBOOL((r5) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r5__t2(VM_IARGS) {
-  r2 = MKBOOL((r5) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r6__r0(VM_IARGS) {
-  r2 = MKBOOL((r6) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r6__r1(VM_IARGS) {
-  r2 = MKBOOL((r6) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r6__r2(VM_IARGS) {
-  r2 = MKBOOL((r6) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r6__r3(VM_IARGS) {
-  r2 = MKBOOL((r6) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r6__r4(VM_IARGS) {
-  r2 = MKBOOL((r6) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r6__r5(VM_IARGS) {
-  r2 = MKBOOL((r6) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r6__r6(VM_IARGS) {
-  r2 = MKBOOL((r6) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r6__r7(VM_IARGS) {
-  r2 = MKBOOL((r6) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r6__t0(VM_IARGS) {
-  r2 = MKBOOL((r6) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r6__t1(VM_IARGS) {
-  r2 = MKBOOL((r6) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r6__t2(VM_IARGS) {
-  r2 = MKBOOL((r6) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r7__r0(VM_IARGS) {
-  r2 = MKBOOL((g_r7) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r7__r1(VM_IARGS) {
-  r2 = MKBOOL((g_r7) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r7__r2(VM_IARGS) {
-  r2 = MKBOOL((g_r7) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r7__r3(VM_IARGS) {
-  r2 = MKBOOL((g_r7) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r7__r4(VM_IARGS) {
-  r2 = MKBOOL((g_r7) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r7__r5(VM_IARGS) {
-  r2 = MKBOOL((g_r7) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r7__r6(VM_IARGS) {
-  r2 = MKBOOL((g_r7) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r7__r7(VM_IARGS) {
-  r2 = MKBOOL((g_r7) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r7__t0(VM_IARGS) {
-  r2 = MKBOOL((g_r7) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r7__t1(VM_IARGS) {
-  r2 = MKBOOL((g_r7) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__r7__t2(VM_IARGS) {
-  r2 = MKBOOL((g_r7) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__t0__r0(VM_IARGS) {
-  r2 = MKBOOL((t0) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__t0__r1(VM_IARGS) {
-  r2 = MKBOOL((t0) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__t0__r2(VM_IARGS) {
-  r2 = MKBOOL((t0) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__t0__r3(VM_IARGS) {
-  r2 = MKBOOL((t0) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__t0__r4(VM_IARGS) {
-  r2 = MKBOOL((t0) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__t0__r5(VM_IARGS) {
-  r2 = MKBOOL((t0) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__t0__r6(VM_IARGS) {
-  r2 = MKBOOL((t0) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__t0__r7(VM_IARGS) {
-  r2 = MKBOOL((t0) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__t0__t0(VM_IARGS) {
-  r2 = MKBOOL((t0) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__t0__t1(VM_IARGS) {
-  r2 = MKBOOL((t0) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__t0__t2(VM_IARGS) {
-  r2 = MKBOOL((t0) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__t1__r0(VM_IARGS) {
-  r2 = MKBOOL((t1) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__t1__r1(VM_IARGS) {
-  r2 = MKBOOL((t1) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__t1__r2(VM_IARGS) {
-  r2 = MKBOOL((t1) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__t1__r3(VM_IARGS) {
-  r2 = MKBOOL((t1) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__t1__r4(VM_IARGS) {
-  r2 = MKBOOL((t1) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__t1__r5(VM_IARGS) {
-  r2 = MKBOOL((t1) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__t1__r6(VM_IARGS) {
-  r2 = MKBOOL((t1) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__t1__r7(VM_IARGS) {
-  r2 = MKBOOL((t1) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__t1__t0(VM_IARGS) {
-  r2 = MKBOOL((t1) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__t1__t1(VM_IARGS) {
-  r2 = MKBOOL((t1) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__t1__t2(VM_IARGS) {
-  r2 = MKBOOL((t1) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__t2__r0(VM_IARGS) {
-  r2 = MKBOOL((t2) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__t2__r1(VM_IARGS) {
-  r2 = MKBOOL((t2) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__t2__r2(VM_IARGS) {
-  r2 = MKBOOL((t2) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__t2__r3(VM_IARGS) {
-  r2 = MKBOOL((t2) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__t2__r4(VM_IARGS) {
-  r2 = MKBOOL((t2) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__t2__r5(VM_IARGS) {
-  r2 = MKBOOL((t2) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__t2__r6(VM_IARGS) {
-  r2 = MKBOOL((t2) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__t2__r7(VM_IARGS) {
-  r2 = MKBOOL((t2) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__t2__t0(VM_IARGS) {
-  r2 = MKBOOL((t2) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__t2__t1(VM_IARGS) {
-  r2 = MKBOOL((t2) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r2__t2__t2(VM_IARGS) {
-  r2 = MKBOOL((t2) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r0__r0(VM_IARGS) {
-  r3 = MKBOOL((r0) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r0__r1(VM_IARGS) {
-  r3 = MKBOOL((r0) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r0__r2(VM_IARGS) {
-  r3 = MKBOOL((r0) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r0__r3(VM_IARGS) {
-  r3 = MKBOOL((r0) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r0__r4(VM_IARGS) {
-  r3 = MKBOOL((r0) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r0__r5(VM_IARGS) {
-  r3 = MKBOOL((r0) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r0__r6(VM_IARGS) {
-  r3 = MKBOOL((r0) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r0__r7(VM_IARGS) {
-  r3 = MKBOOL((r0) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r0__t0(VM_IARGS) {
-  r3 = MKBOOL((r0) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r0__t1(VM_IARGS) {
-  r3 = MKBOOL((r0) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r0__t2(VM_IARGS) {
-  r3 = MKBOOL((r0) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r1__r0(VM_IARGS) {
-  r3 = MKBOOL((r1) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r1__r1(VM_IARGS) {
-  r3 = MKBOOL((r1) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r1__r2(VM_IARGS) {
-  r3 = MKBOOL((r1) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r1__r3(VM_IARGS) {
-  r3 = MKBOOL((r1) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r1__r4(VM_IARGS) {
-  r3 = MKBOOL((r1) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r1__r5(VM_IARGS) {
-  r3 = MKBOOL((r1) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r1__r6(VM_IARGS) {
-  r3 = MKBOOL((r1) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r1__r7(VM_IARGS) {
-  r3 = MKBOOL((r1) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r1__t0(VM_IARGS) {
-  r3 = MKBOOL((r1) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r1__t1(VM_IARGS) {
-  r3 = MKBOOL((r1) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r1__t2(VM_IARGS) {
-  r3 = MKBOOL((r1) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r2__r0(VM_IARGS) {
-  r3 = MKBOOL((r2) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r2__r1(VM_IARGS) {
-  r3 = MKBOOL((r2) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r2__r2(VM_IARGS) {
-  r3 = MKBOOL((r2) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r2__r3(VM_IARGS) {
-  r3 = MKBOOL((r2) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r2__r4(VM_IARGS) {
-  r3 = MKBOOL((r2) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r2__r5(VM_IARGS) {
-  r3 = MKBOOL((r2) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r2__r6(VM_IARGS) {
-  r3 = MKBOOL((r2) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r2__r7(VM_IARGS) {
-  r3 = MKBOOL((r2) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r2__t0(VM_IARGS) {
-  r3 = MKBOOL((r2) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r2__t1(VM_IARGS) {
-  r3 = MKBOOL((r2) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r2__t2(VM_IARGS) {
-  r3 = MKBOOL((r2) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r3__r0(VM_IARGS) {
-  r3 = MKBOOL((r3) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r3__r1(VM_IARGS) {
-  r3 = MKBOOL((r3) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r3__r2(VM_IARGS) {
-  r3 = MKBOOL((r3) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r3__r3(VM_IARGS) {
-  r3 = MKBOOL((r3) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r3__r4(VM_IARGS) {
-  r3 = MKBOOL((r3) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r3__r5(VM_IARGS) {
-  r3 = MKBOOL((r3) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r3__r6(VM_IARGS) {
-  r3 = MKBOOL((r3) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r3__r7(VM_IARGS) {
-  r3 = MKBOOL((r3) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r3__t0(VM_IARGS) {
-  r3 = MKBOOL((r3) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r3__t1(VM_IARGS) {
-  r3 = MKBOOL((r3) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r3__t2(VM_IARGS) {
-  r3 = MKBOOL((r3) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r4__r0(VM_IARGS) {
-  r3 = MKBOOL((r4) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r4__r1(VM_IARGS) {
-  r3 = MKBOOL((r4) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r4__r2(VM_IARGS) {
-  r3 = MKBOOL((r4) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r4__r3(VM_IARGS) {
-  r3 = MKBOOL((r4) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r4__r4(VM_IARGS) {
-  r3 = MKBOOL((r4) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r4__r5(VM_IARGS) {
-  r3 = MKBOOL((r4) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r4__r6(VM_IARGS) {
-  r3 = MKBOOL((r4) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r4__r7(VM_IARGS) {
-  r3 = MKBOOL((r4) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r4__t0(VM_IARGS) {
-  r3 = MKBOOL((r4) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r4__t1(VM_IARGS) {
-  r3 = MKBOOL((r4) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r4__t2(VM_IARGS) {
-  r3 = MKBOOL((r4) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r5__r0(VM_IARGS) {
-  r3 = MKBOOL((r5) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r5__r1(VM_IARGS) {
-  r3 = MKBOOL((r5) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r5__r2(VM_IARGS) {
-  r3 = MKBOOL((r5) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r5__r3(VM_IARGS) {
-  r3 = MKBOOL((r5) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r5__r4(VM_IARGS) {
-  r3 = MKBOOL((r5) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r5__r5(VM_IARGS) {
-  r3 = MKBOOL((r5) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r5__r6(VM_IARGS) {
-  r3 = MKBOOL((r5) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r5__r7(VM_IARGS) {
-  r3 = MKBOOL((r5) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r5__t0(VM_IARGS) {
-  r3 = MKBOOL((r5) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r5__t1(VM_IARGS) {
-  r3 = MKBOOL((r5) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r5__t2(VM_IARGS) {
-  r3 = MKBOOL((r5) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r6__r0(VM_IARGS) {
-  r3 = MKBOOL((r6) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r6__r1(VM_IARGS) {
-  r3 = MKBOOL((r6) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r6__r2(VM_IARGS) {
-  r3 = MKBOOL((r6) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r6__r3(VM_IARGS) {
-  r3 = MKBOOL((r6) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r6__r4(VM_IARGS) {
-  r3 = MKBOOL((r6) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r6__r5(VM_IARGS) {
-  r3 = MKBOOL((r6) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r6__r6(VM_IARGS) {
-  r3 = MKBOOL((r6) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r6__r7(VM_IARGS) {
-  r3 = MKBOOL((r6) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r6__t0(VM_IARGS) {
-  r3 = MKBOOL((r6) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r6__t1(VM_IARGS) {
-  r3 = MKBOOL((r6) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r6__t2(VM_IARGS) {
-  r3 = MKBOOL((r6) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r7__r0(VM_IARGS) {
-  r3 = MKBOOL((g_r7) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r7__r1(VM_IARGS) {
-  r3 = MKBOOL((g_r7) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r7__r2(VM_IARGS) {
-  r3 = MKBOOL((g_r7) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r7__r3(VM_IARGS) {
-  r3 = MKBOOL((g_r7) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r7__r4(VM_IARGS) {
-  r3 = MKBOOL((g_r7) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r7__r5(VM_IARGS) {
-  r3 = MKBOOL((g_r7) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r7__r6(VM_IARGS) {
-  r3 = MKBOOL((g_r7) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r7__r7(VM_IARGS) {
-  r3 = MKBOOL((g_r7) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r7__t0(VM_IARGS) {
-  r3 = MKBOOL((g_r7) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r7__t1(VM_IARGS) {
-  r3 = MKBOOL((g_r7) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__r7__t2(VM_IARGS) {
-  r3 = MKBOOL((g_r7) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__t0__r0(VM_IARGS) {
-  r3 = MKBOOL((t0) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__t0__r1(VM_IARGS) {
-  r3 = MKBOOL((t0) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__t0__r2(VM_IARGS) {
-  r3 = MKBOOL((t0) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__t0__r3(VM_IARGS) {
-  r3 = MKBOOL((t0) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__t0__r4(VM_IARGS) {
-  r3 = MKBOOL((t0) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__t0__r5(VM_IARGS) {
-  r3 = MKBOOL((t0) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__t0__r6(VM_IARGS) {
-  r3 = MKBOOL((t0) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__t0__r7(VM_IARGS) {
-  r3 = MKBOOL((t0) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__t0__t0(VM_IARGS) {
-  r3 = MKBOOL((t0) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__t0__t1(VM_IARGS) {
-  r3 = MKBOOL((t0) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__t0__t2(VM_IARGS) {
-  r3 = MKBOOL((t0) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__t1__r0(VM_IARGS) {
-  r3 = MKBOOL((t1) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__t1__r1(VM_IARGS) {
-  r3 = MKBOOL((t1) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__t1__r2(VM_IARGS) {
-  r3 = MKBOOL((t1) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__t1__r3(VM_IARGS) {
-  r3 = MKBOOL((t1) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__t1__r4(VM_IARGS) {
-  r3 = MKBOOL((t1) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__t1__r5(VM_IARGS) {
-  r3 = MKBOOL((t1) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__t1__r6(VM_IARGS) {
-  r3 = MKBOOL((t1) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__t1__r7(VM_IARGS) {
-  r3 = MKBOOL((t1) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__t1__t0(VM_IARGS) {
-  r3 = MKBOOL((t1) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__t1__t1(VM_IARGS) {
-  r3 = MKBOOL((t1) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__t1__t2(VM_IARGS) {
-  r3 = MKBOOL((t1) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__t2__r0(VM_IARGS) {
-  r3 = MKBOOL((t2) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__t2__r1(VM_IARGS) {
-  r3 = MKBOOL((t2) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__t2__r2(VM_IARGS) {
-  r3 = MKBOOL((t2) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__t2__r3(VM_IARGS) {
-  r3 = MKBOOL((t2) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__t2__r4(VM_IARGS) {
-  r3 = MKBOOL((t2) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__t2__r5(VM_IARGS) {
-  r3 = MKBOOL((t2) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__t2__r6(VM_IARGS) {
-  r3 = MKBOOL((t2) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__t2__r7(VM_IARGS) {
-  r3 = MKBOOL((t2) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__t2__t0(VM_IARGS) {
-  r3 = MKBOOL((t2) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__t2__t1(VM_IARGS) {
-  r3 = MKBOOL((t2) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r3__t2__t2(VM_IARGS) {
-  r3 = MKBOOL((t2) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r0__r0(VM_IARGS) {
-  r4 = MKBOOL((r0) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r0__r1(VM_IARGS) {
-  r4 = MKBOOL((r0) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r0__r2(VM_IARGS) {
-  r4 = MKBOOL((r0) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r0__r3(VM_IARGS) {
-  r4 = MKBOOL((r0) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r0__r4(VM_IARGS) {
-  r4 = MKBOOL((r0) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r0__r5(VM_IARGS) {
-  r4 = MKBOOL((r0) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r0__r6(VM_IARGS) {
-  r4 = MKBOOL((r0) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r0__r7(VM_IARGS) {
-  r4 = MKBOOL((r0) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r0__t0(VM_IARGS) {
-  r4 = MKBOOL((r0) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r0__t1(VM_IARGS) {
-  r4 = MKBOOL((r0) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r0__t2(VM_IARGS) {
-  r4 = MKBOOL((r0) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r1__r0(VM_IARGS) {
-  r4 = MKBOOL((r1) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r1__r1(VM_IARGS) {
-  r4 = MKBOOL((r1) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r1__r2(VM_IARGS) {
-  r4 = MKBOOL((r1) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r1__r3(VM_IARGS) {
-  r4 = MKBOOL((r1) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r1__r4(VM_IARGS) {
-  r4 = MKBOOL((r1) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r1__r5(VM_IARGS) {
-  r4 = MKBOOL((r1) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r1__r6(VM_IARGS) {
-  r4 = MKBOOL((r1) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r1__r7(VM_IARGS) {
-  r4 = MKBOOL((r1) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r1__t0(VM_IARGS) {
-  r4 = MKBOOL((r1) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r1__t1(VM_IARGS) {
-  r4 = MKBOOL((r1) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r1__t2(VM_IARGS) {
-  r4 = MKBOOL((r1) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r2__r0(VM_IARGS) {
-  r4 = MKBOOL((r2) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r2__r1(VM_IARGS) {
-  r4 = MKBOOL((r2) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r2__r2(VM_IARGS) {
-  r4 = MKBOOL((r2) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r2__r3(VM_IARGS) {
-  r4 = MKBOOL((r2) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r2__r4(VM_IARGS) {
-  r4 = MKBOOL((r2) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r2__r5(VM_IARGS) {
-  r4 = MKBOOL((r2) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r2__r6(VM_IARGS) {
-  r4 = MKBOOL((r2) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r2__r7(VM_IARGS) {
-  r4 = MKBOOL((r2) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r2__t0(VM_IARGS) {
-  r4 = MKBOOL((r2) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r2__t1(VM_IARGS) {
-  r4 = MKBOOL((r2) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r2__t2(VM_IARGS) {
-  r4 = MKBOOL((r2) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r3__r0(VM_IARGS) {
-  r4 = MKBOOL((r3) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r3__r1(VM_IARGS) {
-  r4 = MKBOOL((r3) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r3__r2(VM_IARGS) {
-  r4 = MKBOOL((r3) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r3__r3(VM_IARGS) {
-  r4 = MKBOOL((r3) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r3__r4(VM_IARGS) {
-  r4 = MKBOOL((r3) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r3__r5(VM_IARGS) {
-  r4 = MKBOOL((r3) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r3__r6(VM_IARGS) {
-  r4 = MKBOOL((r3) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r3__r7(VM_IARGS) {
-  r4 = MKBOOL((r3) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r3__t0(VM_IARGS) {
-  r4 = MKBOOL((r3) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r3__t1(VM_IARGS) {
-  r4 = MKBOOL((r3) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r3__t2(VM_IARGS) {
-  r4 = MKBOOL((r3) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r4__r0(VM_IARGS) {
-  r4 = MKBOOL((r4) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r4__r1(VM_IARGS) {
-  r4 = MKBOOL((r4) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r4__r2(VM_IARGS) {
-  r4 = MKBOOL((r4) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r4__r3(VM_IARGS) {
-  r4 = MKBOOL((r4) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r4__r4(VM_IARGS) {
-  r4 = MKBOOL((r4) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r4__r5(VM_IARGS) {
-  r4 = MKBOOL((r4) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r4__r6(VM_IARGS) {
-  r4 = MKBOOL((r4) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r4__r7(VM_IARGS) {
-  r4 = MKBOOL((r4) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r4__t0(VM_IARGS) {
-  r4 = MKBOOL((r4) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r4__t1(VM_IARGS) {
-  r4 = MKBOOL((r4) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r4__t2(VM_IARGS) {
-  r4 = MKBOOL((r4) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r5__r0(VM_IARGS) {
-  r4 = MKBOOL((r5) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r5__r1(VM_IARGS) {
-  r4 = MKBOOL((r5) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r5__r2(VM_IARGS) {
-  r4 = MKBOOL((r5) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r5__r3(VM_IARGS) {
-  r4 = MKBOOL((r5) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r5__r4(VM_IARGS) {
-  r4 = MKBOOL((r5) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r5__r5(VM_IARGS) {
-  r4 = MKBOOL((r5) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r5__r6(VM_IARGS) {
-  r4 = MKBOOL((r5) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r5__r7(VM_IARGS) {
-  r4 = MKBOOL((r5) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r5__t0(VM_IARGS) {
-  r4 = MKBOOL((r5) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r5__t1(VM_IARGS) {
-  r4 = MKBOOL((r5) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r5__t2(VM_IARGS) {
-  r4 = MKBOOL((r5) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r6__r0(VM_IARGS) {
-  r4 = MKBOOL((r6) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r6__r1(VM_IARGS) {
-  r4 = MKBOOL((r6) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r6__r2(VM_IARGS) {
-  r4 = MKBOOL((r6) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r6__r3(VM_IARGS) {
-  r4 = MKBOOL((r6) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r6__r4(VM_IARGS) {
-  r4 = MKBOOL((r6) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r6__r5(VM_IARGS) {
-  r4 = MKBOOL((r6) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r6__r6(VM_IARGS) {
-  r4 = MKBOOL((r6) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r6__r7(VM_IARGS) {
-  r4 = MKBOOL((r6) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r6__t0(VM_IARGS) {
-  r4 = MKBOOL((r6) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r6__t1(VM_IARGS) {
-  r4 = MKBOOL((r6) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r6__t2(VM_IARGS) {
-  r4 = MKBOOL((r6) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r7__r0(VM_IARGS) {
-  r4 = MKBOOL((g_r7) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r7__r1(VM_IARGS) {
-  r4 = MKBOOL((g_r7) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r7__r2(VM_IARGS) {
-  r4 = MKBOOL((g_r7) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r7__r3(VM_IARGS) {
-  r4 = MKBOOL((g_r7) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r7__r4(VM_IARGS) {
-  r4 = MKBOOL((g_r7) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r7__r5(VM_IARGS) {
-  r4 = MKBOOL((g_r7) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r7__r6(VM_IARGS) {
-  r4 = MKBOOL((g_r7) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r7__r7(VM_IARGS) {
-  r4 = MKBOOL((g_r7) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r7__t0(VM_IARGS) {
-  r4 = MKBOOL((g_r7) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r7__t1(VM_IARGS) {
-  r4 = MKBOOL((g_r7) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__r7__t2(VM_IARGS) {
-  r4 = MKBOOL((g_r7) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__t0__r0(VM_IARGS) {
-  r4 = MKBOOL((t0) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__t0__r1(VM_IARGS) {
-  r4 = MKBOOL((t0) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__t0__r2(VM_IARGS) {
-  r4 = MKBOOL((t0) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__t0__r3(VM_IARGS) {
-  r4 = MKBOOL((t0) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__t0__r4(VM_IARGS) {
-  r4 = MKBOOL((t0) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__t0__r5(VM_IARGS) {
-  r4 = MKBOOL((t0) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__t0__r6(VM_IARGS) {
-  r4 = MKBOOL((t0) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__t0__r7(VM_IARGS) {
-  r4 = MKBOOL((t0) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__t0__t0(VM_IARGS) {
-  r4 = MKBOOL((t0) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__t0__t1(VM_IARGS) {
-  r4 = MKBOOL((t0) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__t0__t2(VM_IARGS) {
-  r4 = MKBOOL((t0) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__t1__r0(VM_IARGS) {
-  r4 = MKBOOL((t1) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__t1__r1(VM_IARGS) {
-  r4 = MKBOOL((t1) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__t1__r2(VM_IARGS) {
-  r4 = MKBOOL((t1) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__t1__r3(VM_IARGS) {
-  r4 = MKBOOL((t1) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__t1__r4(VM_IARGS) {
-  r4 = MKBOOL((t1) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__t1__r5(VM_IARGS) {
-  r4 = MKBOOL((t1) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__t1__r6(VM_IARGS) {
-  r4 = MKBOOL((t1) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__t1__r7(VM_IARGS) {
-  r4 = MKBOOL((t1) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__t1__t0(VM_IARGS) {
-  r4 = MKBOOL((t1) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__t1__t1(VM_IARGS) {
-  r4 = MKBOOL((t1) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__t1__t2(VM_IARGS) {
-  r4 = MKBOOL((t1) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__t2__r0(VM_IARGS) {
-  r4 = MKBOOL((t2) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__t2__r1(VM_IARGS) {
-  r4 = MKBOOL((t2) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__t2__r2(VM_IARGS) {
-  r4 = MKBOOL((t2) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__t2__r3(VM_IARGS) {
-  r4 = MKBOOL((t2) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__t2__r4(VM_IARGS) {
-  r4 = MKBOOL((t2) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__t2__r5(VM_IARGS) {
-  r4 = MKBOOL((t2) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__t2__r6(VM_IARGS) {
-  r4 = MKBOOL((t2) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__t2__r7(VM_IARGS) {
-  r4 = MKBOOL((t2) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__t2__t0(VM_IARGS) {
-  r4 = MKBOOL((t2) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__t2__t1(VM_IARGS) {
-  r4 = MKBOOL((t2) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r4__t2__t2(VM_IARGS) {
-  r4 = MKBOOL((t2) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r0__r0(VM_IARGS) {
-  r5 = MKBOOL((r0) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r0__r1(VM_IARGS) {
-  r5 = MKBOOL((r0) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r0__r2(VM_IARGS) {
-  r5 = MKBOOL((r0) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r0__r3(VM_IARGS) {
-  r5 = MKBOOL((r0) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r0__r4(VM_IARGS) {
-  r5 = MKBOOL((r0) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r0__r5(VM_IARGS) {
-  r5 = MKBOOL((r0) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r0__r6(VM_IARGS) {
-  r5 = MKBOOL((r0) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r0__r7(VM_IARGS) {
-  r5 = MKBOOL((r0) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r0__t0(VM_IARGS) {
-  r5 = MKBOOL((r0) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r0__t1(VM_IARGS) {
-  r5 = MKBOOL((r0) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r0__t2(VM_IARGS) {
-  r5 = MKBOOL((r0) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r1__r0(VM_IARGS) {
-  r5 = MKBOOL((r1) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r1__r1(VM_IARGS) {
-  r5 = MKBOOL((r1) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r1__r2(VM_IARGS) {
-  r5 = MKBOOL((r1) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r1__r3(VM_IARGS) {
-  r5 = MKBOOL((r1) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r1__r4(VM_IARGS) {
-  r5 = MKBOOL((r1) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r1__r5(VM_IARGS) {
-  r5 = MKBOOL((r1) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r1__r6(VM_IARGS) {
-  r5 = MKBOOL((r1) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r1__r7(VM_IARGS) {
-  r5 = MKBOOL((r1) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r1__t0(VM_IARGS) {
-  r5 = MKBOOL((r1) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r1__t1(VM_IARGS) {
-  r5 = MKBOOL((r1) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r1__t2(VM_IARGS) {
-  r5 = MKBOOL((r1) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r2__r0(VM_IARGS) {
-  r5 = MKBOOL((r2) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r2__r1(VM_IARGS) {
-  r5 = MKBOOL((r2) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r2__r2(VM_IARGS) {
-  r5 = MKBOOL((r2) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r2__r3(VM_IARGS) {
-  r5 = MKBOOL((r2) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r2__r4(VM_IARGS) {
-  r5 = MKBOOL((r2) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r2__r5(VM_IARGS) {
-  r5 = MKBOOL((r2) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r2__r6(VM_IARGS) {
-  r5 = MKBOOL((r2) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r2__r7(VM_IARGS) {
-  r5 = MKBOOL((r2) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r2__t0(VM_IARGS) {
-  r5 = MKBOOL((r2) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r2__t1(VM_IARGS) {
-  r5 = MKBOOL((r2) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r2__t2(VM_IARGS) {
-  r5 = MKBOOL((r2) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r3__r0(VM_IARGS) {
-  r5 = MKBOOL((r3) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r3__r1(VM_IARGS) {
-  r5 = MKBOOL((r3) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r3__r2(VM_IARGS) {
-  r5 = MKBOOL((r3) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r3__r3(VM_IARGS) {
-  r5 = MKBOOL((r3) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r3__r4(VM_IARGS) {
-  r5 = MKBOOL((r3) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r3__r5(VM_IARGS) {
-  r5 = MKBOOL((r3) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r3__r6(VM_IARGS) {
-  r5 = MKBOOL((r3) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r3__r7(VM_IARGS) {
-  r5 = MKBOOL((r3) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r3__t0(VM_IARGS) {
-  r5 = MKBOOL((r3) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r3__t1(VM_IARGS) {
-  r5 = MKBOOL((r3) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r3__t2(VM_IARGS) {
-  r5 = MKBOOL((r3) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r4__r0(VM_IARGS) {
-  r5 = MKBOOL((r4) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r4__r1(VM_IARGS) {
-  r5 = MKBOOL((r4) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r4__r2(VM_IARGS) {
-  r5 = MKBOOL((r4) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r4__r3(VM_IARGS) {
-  r5 = MKBOOL((r4) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r4__r4(VM_IARGS) {
-  r5 = MKBOOL((r4) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r4__r5(VM_IARGS) {
-  r5 = MKBOOL((r4) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r4__r6(VM_IARGS) {
-  r5 = MKBOOL((r4) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r4__r7(VM_IARGS) {
-  r5 = MKBOOL((r4) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r4__t0(VM_IARGS) {
-  r5 = MKBOOL((r4) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r4__t1(VM_IARGS) {
-  r5 = MKBOOL((r4) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r4__t2(VM_IARGS) {
-  r5 = MKBOOL((r4) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r5__r0(VM_IARGS) {
-  r5 = MKBOOL((r5) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r5__r1(VM_IARGS) {
-  r5 = MKBOOL((r5) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r5__r2(VM_IARGS) {
-  r5 = MKBOOL((r5) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r5__r3(VM_IARGS) {
-  r5 = MKBOOL((r5) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r5__r4(VM_IARGS) {
-  r5 = MKBOOL((r5) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r5__r5(VM_IARGS) {
-  r5 = MKBOOL((r5) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r5__r6(VM_IARGS) {
-  r5 = MKBOOL((r5) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r5__r7(VM_IARGS) {
-  r5 = MKBOOL((r5) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r5__t0(VM_IARGS) {
-  r5 = MKBOOL((r5) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r5__t1(VM_IARGS) {
-  r5 = MKBOOL((r5) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r5__t2(VM_IARGS) {
-  r5 = MKBOOL((r5) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r6__r0(VM_IARGS) {
-  r5 = MKBOOL((r6) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r6__r1(VM_IARGS) {
-  r5 = MKBOOL((r6) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r6__r2(VM_IARGS) {
-  r5 = MKBOOL((r6) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r6__r3(VM_IARGS) {
-  r5 = MKBOOL((r6) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r6__r4(VM_IARGS) {
-  r5 = MKBOOL((r6) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r6__r5(VM_IARGS) {
-  r5 = MKBOOL((r6) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r6__r6(VM_IARGS) {
-  r5 = MKBOOL((r6) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r6__r7(VM_IARGS) {
-  r5 = MKBOOL((r6) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r6__t0(VM_IARGS) {
-  r5 = MKBOOL((r6) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r6__t1(VM_IARGS) {
-  r5 = MKBOOL((r6) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r6__t2(VM_IARGS) {
-  r5 = MKBOOL((r6) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r7__r0(VM_IARGS) {
-  r5 = MKBOOL((g_r7) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r7__r1(VM_IARGS) {
-  r5 = MKBOOL((g_r7) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r7__r2(VM_IARGS) {
-  r5 = MKBOOL((g_r7) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r7__r3(VM_IARGS) {
-  r5 = MKBOOL((g_r7) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r7__r4(VM_IARGS) {
-  r5 = MKBOOL((g_r7) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r7__r5(VM_IARGS) {
-  r5 = MKBOOL((g_r7) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r7__r6(VM_IARGS) {
-  r5 = MKBOOL((g_r7) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r7__r7(VM_IARGS) {
-  r5 = MKBOOL((g_r7) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r7__t0(VM_IARGS) {
-  r5 = MKBOOL((g_r7) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r7__t1(VM_IARGS) {
-  r5 = MKBOOL((g_r7) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__r7__t2(VM_IARGS) {
-  r5 = MKBOOL((g_r7) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__t0__r0(VM_IARGS) {
-  r5 = MKBOOL((t0) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__t0__r1(VM_IARGS) {
-  r5 = MKBOOL((t0) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__t0__r2(VM_IARGS) {
-  r5 = MKBOOL((t0) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__t0__r3(VM_IARGS) {
-  r5 = MKBOOL((t0) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__t0__r4(VM_IARGS) {
-  r5 = MKBOOL((t0) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__t0__r5(VM_IARGS) {
-  r5 = MKBOOL((t0) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__t0__r6(VM_IARGS) {
-  r5 = MKBOOL((t0) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__t0__r7(VM_IARGS) {
-  r5 = MKBOOL((t0) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__t0__t0(VM_IARGS) {
-  r5 = MKBOOL((t0) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__t0__t1(VM_IARGS) {
-  r5 = MKBOOL((t0) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__t0__t2(VM_IARGS) {
-  r5 = MKBOOL((t0) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__t1__r0(VM_IARGS) {
-  r5 = MKBOOL((t1) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__t1__r1(VM_IARGS) {
-  r5 = MKBOOL((t1) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__t1__r2(VM_IARGS) {
-  r5 = MKBOOL((t1) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__t1__r3(VM_IARGS) {
-  r5 = MKBOOL((t1) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__t1__r4(VM_IARGS) {
-  r5 = MKBOOL((t1) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__t1__r5(VM_IARGS) {
-  r5 = MKBOOL((t1) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__t1__r6(VM_IARGS) {
-  r5 = MKBOOL((t1) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__t1__r7(VM_IARGS) {
-  r5 = MKBOOL((t1) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__t1__t0(VM_IARGS) {
-  r5 = MKBOOL((t1) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__t1__t1(VM_IARGS) {
-  r5 = MKBOOL((t1) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__t1__t2(VM_IARGS) {
-  r5 = MKBOOL((t1) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__t2__r0(VM_IARGS) {
-  r5 = MKBOOL((t2) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__t2__r1(VM_IARGS) {
-  r5 = MKBOOL((t2) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__t2__r2(VM_IARGS) {
-  r5 = MKBOOL((t2) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__t2__r3(VM_IARGS) {
-  r5 = MKBOOL((t2) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__t2__r4(VM_IARGS) {
-  r5 = MKBOOL((t2) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__t2__r5(VM_IARGS) {
-  r5 = MKBOOL((t2) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__t2__r6(VM_IARGS) {
-  r5 = MKBOOL((t2) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__t2__r7(VM_IARGS) {
-  r5 = MKBOOL((t2) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__t2__t0(VM_IARGS) {
-  r5 = MKBOOL((t2) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__t2__t1(VM_IARGS) {
-  r5 = MKBOOL((t2) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r5__t2__t2(VM_IARGS) {
-  r5 = MKBOOL((t2) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r0__r0(VM_IARGS) {
-  r6 = MKBOOL((r0) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r0__r1(VM_IARGS) {
-  r6 = MKBOOL((r0) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r0__r2(VM_IARGS) {
-  r6 = MKBOOL((r0) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r0__r3(VM_IARGS) {
-  r6 = MKBOOL((r0) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r0__r4(VM_IARGS) {
-  r6 = MKBOOL((r0) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r0__r5(VM_IARGS) {
-  r6 = MKBOOL((r0) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r0__r6(VM_IARGS) {
-  r6 = MKBOOL((r0) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r0__r7(VM_IARGS) {
-  r6 = MKBOOL((r0) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r0__t0(VM_IARGS) {
-  r6 = MKBOOL((r0) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r0__t1(VM_IARGS) {
-  r6 = MKBOOL((r0) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r0__t2(VM_IARGS) {
-  r6 = MKBOOL((r0) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r1__r0(VM_IARGS) {
-  r6 = MKBOOL((r1) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r1__r1(VM_IARGS) {
-  r6 = MKBOOL((r1) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r1__r2(VM_IARGS) {
-  r6 = MKBOOL((r1) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r1__r3(VM_IARGS) {
-  r6 = MKBOOL((r1) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r1__r4(VM_IARGS) {
-  r6 = MKBOOL((r1) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r1__r5(VM_IARGS) {
-  r6 = MKBOOL((r1) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r1__r6(VM_IARGS) {
-  r6 = MKBOOL((r1) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r1__r7(VM_IARGS) {
-  r6 = MKBOOL((r1) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r1__t0(VM_IARGS) {
-  r6 = MKBOOL((r1) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r1__t1(VM_IARGS) {
-  r6 = MKBOOL((r1) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r1__t2(VM_IARGS) {
-  r6 = MKBOOL((r1) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r2__r0(VM_IARGS) {
-  r6 = MKBOOL((r2) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r2__r1(VM_IARGS) {
-  r6 = MKBOOL((r2) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r2__r2(VM_IARGS) {
-  r6 = MKBOOL((r2) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r2__r3(VM_IARGS) {
-  r6 = MKBOOL((r2) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r2__r4(VM_IARGS) {
-  r6 = MKBOOL((r2) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r2__r5(VM_IARGS) {
-  r6 = MKBOOL((r2) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r2__r6(VM_IARGS) {
-  r6 = MKBOOL((r2) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r2__r7(VM_IARGS) {
-  r6 = MKBOOL((r2) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r2__t0(VM_IARGS) {
-  r6 = MKBOOL((r2) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r2__t1(VM_IARGS) {
-  r6 = MKBOOL((r2) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r2__t2(VM_IARGS) {
-  r6 = MKBOOL((r2) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r3__r0(VM_IARGS) {
-  r6 = MKBOOL((r3) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r3__r1(VM_IARGS) {
-  r6 = MKBOOL((r3) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r3__r2(VM_IARGS) {
-  r6 = MKBOOL((r3) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r3__r3(VM_IARGS) {
-  r6 = MKBOOL((r3) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r3__r4(VM_IARGS) {
-  r6 = MKBOOL((r3) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r3__r5(VM_IARGS) {
-  r6 = MKBOOL((r3) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r3__r6(VM_IARGS) {
-  r6 = MKBOOL((r3) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r3__r7(VM_IARGS) {
-  r6 = MKBOOL((r3) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r3__t0(VM_IARGS) {
-  r6 = MKBOOL((r3) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r3__t1(VM_IARGS) {
-  r6 = MKBOOL((r3) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r3__t2(VM_IARGS) {
-  r6 = MKBOOL((r3) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r4__r0(VM_IARGS) {
-  r6 = MKBOOL((r4) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r4__r1(VM_IARGS) {
-  r6 = MKBOOL((r4) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r4__r2(VM_IARGS) {
-  r6 = MKBOOL((r4) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r4__r3(VM_IARGS) {
-  r6 = MKBOOL((r4) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r4__r4(VM_IARGS) {
-  r6 = MKBOOL((r4) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r4__r5(VM_IARGS) {
-  r6 = MKBOOL((r4) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r4__r6(VM_IARGS) {
-  r6 = MKBOOL((r4) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r4__r7(VM_IARGS) {
-  r6 = MKBOOL((r4) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r4__t0(VM_IARGS) {
-  r6 = MKBOOL((r4) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r4__t1(VM_IARGS) {
-  r6 = MKBOOL((r4) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r4__t2(VM_IARGS) {
-  r6 = MKBOOL((r4) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r5__r0(VM_IARGS) {
-  r6 = MKBOOL((r5) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r5__r1(VM_IARGS) {
-  r6 = MKBOOL((r5) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r5__r2(VM_IARGS) {
-  r6 = MKBOOL((r5) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r5__r3(VM_IARGS) {
-  r6 = MKBOOL((r5) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r5__r4(VM_IARGS) {
-  r6 = MKBOOL((r5) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r5__r5(VM_IARGS) {
-  r6 = MKBOOL((r5) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r5__r6(VM_IARGS) {
-  r6 = MKBOOL((r5) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r5__r7(VM_IARGS) {
-  r6 = MKBOOL((r5) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r5__t0(VM_IARGS) {
-  r6 = MKBOOL((r5) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r5__t1(VM_IARGS) {
-  r6 = MKBOOL((r5) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r5__t2(VM_IARGS) {
-  r6 = MKBOOL((r5) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r6__r0(VM_IARGS) {
-  r6 = MKBOOL((r6) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r6__r1(VM_IARGS) {
-  r6 = MKBOOL((r6) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r6__r2(VM_IARGS) {
-  r6 = MKBOOL((r6) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r6__r3(VM_IARGS) {
-  r6 = MKBOOL((r6) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r6__r4(VM_IARGS) {
-  r6 = MKBOOL((r6) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r6__r5(VM_IARGS) {
-  r6 = MKBOOL((r6) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r6__r6(VM_IARGS) {
-  r6 = MKBOOL((r6) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r6__r7(VM_IARGS) {
-  r6 = MKBOOL((r6) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r6__t0(VM_IARGS) {
-  r6 = MKBOOL((r6) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r6__t1(VM_IARGS) {
-  r6 = MKBOOL((r6) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r6__t2(VM_IARGS) {
-  r6 = MKBOOL((r6) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r7__r0(VM_IARGS) {
-  r6 = MKBOOL((g_r7) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r7__r1(VM_IARGS) {
-  r6 = MKBOOL((g_r7) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r7__r2(VM_IARGS) {
-  r6 = MKBOOL((g_r7) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r7__r3(VM_IARGS) {
-  r6 = MKBOOL((g_r7) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r7__r4(VM_IARGS) {
-  r6 = MKBOOL((g_r7) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r7__r5(VM_IARGS) {
-  r6 = MKBOOL((g_r7) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r7__r6(VM_IARGS) {
-  r6 = MKBOOL((g_r7) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r7__r7(VM_IARGS) {
-  r6 = MKBOOL((g_r7) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r7__t0(VM_IARGS) {
-  r6 = MKBOOL((g_r7) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r7__t1(VM_IARGS) {
-  r6 = MKBOOL((g_r7) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__r7__t2(VM_IARGS) {
-  r6 = MKBOOL((g_r7) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__t0__r0(VM_IARGS) {
-  r6 = MKBOOL((t0) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__t0__r1(VM_IARGS) {
-  r6 = MKBOOL((t0) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__t0__r2(VM_IARGS) {
-  r6 = MKBOOL((t0) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__t0__r3(VM_IARGS) {
-  r6 = MKBOOL((t0) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__t0__r4(VM_IARGS) {
-  r6 = MKBOOL((t0) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__t0__r5(VM_IARGS) {
-  r6 = MKBOOL((t0) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__t0__r6(VM_IARGS) {
-  r6 = MKBOOL((t0) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__t0__r7(VM_IARGS) {
-  r6 = MKBOOL((t0) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__t0__t0(VM_IARGS) {
-  r6 = MKBOOL((t0) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__t0__t1(VM_IARGS) {
-  r6 = MKBOOL((t0) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__t0__t2(VM_IARGS) {
-  r6 = MKBOOL((t0) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__t1__r0(VM_IARGS) {
-  r6 = MKBOOL((t1) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__t1__r1(VM_IARGS) {
-  r6 = MKBOOL((t1) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__t1__r2(VM_IARGS) {
-  r6 = MKBOOL((t1) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__t1__r3(VM_IARGS) {
-  r6 = MKBOOL((t1) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__t1__r4(VM_IARGS) {
-  r6 = MKBOOL((t1) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__t1__r5(VM_IARGS) {
-  r6 = MKBOOL((t1) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__t1__r6(VM_IARGS) {
-  r6 = MKBOOL((t1) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__t1__r7(VM_IARGS) {
-  r6 = MKBOOL((t1) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__t1__t0(VM_IARGS) {
-  r6 = MKBOOL((t1) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__t1__t1(VM_IARGS) {
-  r6 = MKBOOL((t1) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__t1__t2(VM_IARGS) {
-  r6 = MKBOOL((t1) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__t2__r0(VM_IARGS) {
-  r6 = MKBOOL((t2) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__t2__r1(VM_IARGS) {
-  r6 = MKBOOL((t2) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__t2__r2(VM_IARGS) {
-  r6 = MKBOOL((t2) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__t2__r3(VM_IARGS) {
-  r6 = MKBOOL((t2) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__t2__r4(VM_IARGS) {
-  r6 = MKBOOL((t2) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__t2__r5(VM_IARGS) {
-  r6 = MKBOOL((t2) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__t2__r6(VM_IARGS) {
-  r6 = MKBOOL((t2) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__t2__r7(VM_IARGS) {
-  r6 = MKBOOL((t2) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__t2__t0(VM_IARGS) {
-  r6 = MKBOOL((t2) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__t2__t1(VM_IARGS) {
-  r6 = MKBOOL((t2) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r6__t2__t2(VM_IARGS) {
-  r6 = MKBOOL((t2) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r0__r0(VM_IARGS) {
-  g_r7 = MKBOOL((r0) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r0__r1(VM_IARGS) {
-  g_r7 = MKBOOL((r0) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r0__r2(VM_IARGS) {
-  g_r7 = MKBOOL((r0) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r0__r3(VM_IARGS) {
-  g_r7 = MKBOOL((r0) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r0__r4(VM_IARGS) {
-  g_r7 = MKBOOL((r0) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r0__r5(VM_IARGS) {
-  g_r7 = MKBOOL((r0) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r0__r6(VM_IARGS) {
-  g_r7 = MKBOOL((r0) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r0__r7(VM_IARGS) {
-  g_r7 = MKBOOL((r0) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r0__t0(VM_IARGS) {
-  g_r7 = MKBOOL((r0) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r0__t1(VM_IARGS) {
-  g_r7 = MKBOOL((r0) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r0__t2(VM_IARGS) {
-  g_r7 = MKBOOL((r0) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r1__r0(VM_IARGS) {
-  g_r7 = MKBOOL((r1) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r1__r1(VM_IARGS) {
-  g_r7 = MKBOOL((r1) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r1__r2(VM_IARGS) {
-  g_r7 = MKBOOL((r1) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r1__r3(VM_IARGS) {
-  g_r7 = MKBOOL((r1) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r1__r4(VM_IARGS) {
-  g_r7 = MKBOOL((r1) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r1__r5(VM_IARGS) {
-  g_r7 = MKBOOL((r1) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r1__r6(VM_IARGS) {
-  g_r7 = MKBOOL((r1) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r1__r7(VM_IARGS) {
-  g_r7 = MKBOOL((r1) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r1__t0(VM_IARGS) {
-  g_r7 = MKBOOL((r1) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r1__t1(VM_IARGS) {
-  g_r7 = MKBOOL((r1) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r1__t2(VM_IARGS) {
-  g_r7 = MKBOOL((r1) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r2__r0(VM_IARGS) {
-  g_r7 = MKBOOL((r2) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r2__r1(VM_IARGS) {
-  g_r7 = MKBOOL((r2) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r2__r2(VM_IARGS) {
-  g_r7 = MKBOOL((r2) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r2__r3(VM_IARGS) {
-  g_r7 = MKBOOL((r2) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r2__r4(VM_IARGS) {
-  g_r7 = MKBOOL((r2) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r2__r5(VM_IARGS) {
-  g_r7 = MKBOOL((r2) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r2__r6(VM_IARGS) {
-  g_r7 = MKBOOL((r2) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r2__r7(VM_IARGS) {
-  g_r7 = MKBOOL((r2) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r2__t0(VM_IARGS) {
-  g_r7 = MKBOOL((r2) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r2__t1(VM_IARGS) {
-  g_r7 = MKBOOL((r2) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r2__t2(VM_IARGS) {
-  g_r7 = MKBOOL((r2) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r3__r0(VM_IARGS) {
-  g_r7 = MKBOOL((r3) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r3__r1(VM_IARGS) {
-  g_r7 = MKBOOL((r3) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r3__r2(VM_IARGS) {
-  g_r7 = MKBOOL((r3) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r3__r3(VM_IARGS) {
-  g_r7 = MKBOOL((r3) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r3__r4(VM_IARGS) {
-  g_r7 = MKBOOL((r3) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r3__r5(VM_IARGS) {
-  g_r7 = MKBOOL((r3) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r3__r6(VM_IARGS) {
-  g_r7 = MKBOOL((r3) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r3__r7(VM_IARGS) {
-  g_r7 = MKBOOL((r3) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r3__t0(VM_IARGS) {
-  g_r7 = MKBOOL((r3) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r3__t1(VM_IARGS) {
-  g_r7 = MKBOOL((r3) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r3__t2(VM_IARGS) {
-  g_r7 = MKBOOL((r3) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r4__r0(VM_IARGS) {
-  g_r7 = MKBOOL((r4) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r4__r1(VM_IARGS) {
-  g_r7 = MKBOOL((r4) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r4__r2(VM_IARGS) {
-  g_r7 = MKBOOL((r4) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r4__r3(VM_IARGS) {
-  g_r7 = MKBOOL((r4) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r4__r4(VM_IARGS) {
-  g_r7 = MKBOOL((r4) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r4__r5(VM_IARGS) {
-  g_r7 = MKBOOL((r4) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r4__r6(VM_IARGS) {
-  g_r7 = MKBOOL((r4) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r4__r7(VM_IARGS) {
-  g_r7 = MKBOOL((r4) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r4__t0(VM_IARGS) {
-  g_r7 = MKBOOL((r4) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r4__t1(VM_IARGS) {
-  g_r7 = MKBOOL((r4) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r4__t2(VM_IARGS) {
-  g_r7 = MKBOOL((r4) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r5__r0(VM_IARGS) {
-  g_r7 = MKBOOL((r5) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r5__r1(VM_IARGS) {
-  g_r7 = MKBOOL((r5) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r5__r2(VM_IARGS) {
-  g_r7 = MKBOOL((r5) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r5__r3(VM_IARGS) {
-  g_r7 = MKBOOL((r5) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r5__r4(VM_IARGS) {
-  g_r7 = MKBOOL((r5) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r5__r5(VM_IARGS) {
-  g_r7 = MKBOOL((r5) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r5__r6(VM_IARGS) {
-  g_r7 = MKBOOL((r5) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r5__r7(VM_IARGS) {
-  g_r7 = MKBOOL((r5) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r5__t0(VM_IARGS) {
-  g_r7 = MKBOOL((r5) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r5__t1(VM_IARGS) {
-  g_r7 = MKBOOL((r5) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r5__t2(VM_IARGS) {
-  g_r7 = MKBOOL((r5) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r6__r0(VM_IARGS) {
-  g_r7 = MKBOOL((r6) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r6__r1(VM_IARGS) {
-  g_r7 = MKBOOL((r6) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r6__r2(VM_IARGS) {
-  g_r7 = MKBOOL((r6) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r6__r3(VM_IARGS) {
-  g_r7 = MKBOOL((r6) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r6__r4(VM_IARGS) {
-  g_r7 = MKBOOL((r6) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r6__r5(VM_IARGS) {
-  g_r7 = MKBOOL((r6) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r6__r6(VM_IARGS) {
-  g_r7 = MKBOOL((r6) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r6__r7(VM_IARGS) {
-  g_r7 = MKBOOL((r6) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r6__t0(VM_IARGS) {
-  g_r7 = MKBOOL((r6) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r6__t1(VM_IARGS) {
-  g_r7 = MKBOOL((r6) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r6__t2(VM_IARGS) {
-  g_r7 = MKBOOL((r6) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r7__r0(VM_IARGS) {
-  g_r7 = MKBOOL((g_r7) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r7__r1(VM_IARGS) {
-  g_r7 = MKBOOL((g_r7) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r7__r2(VM_IARGS) {
-  g_r7 = MKBOOL((g_r7) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r7__r3(VM_IARGS) {
-  g_r7 = MKBOOL((g_r7) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r7__r4(VM_IARGS) {
-  g_r7 = MKBOOL((g_r7) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r7__r5(VM_IARGS) {
-  g_r7 = MKBOOL((g_r7) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r7__r6(VM_IARGS) {
-  g_r7 = MKBOOL((g_r7) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r7__r7(VM_IARGS) {
-  g_r7 = MKBOOL((g_r7) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r7__t0(VM_IARGS) {
-  g_r7 = MKBOOL((g_r7) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r7__t1(VM_IARGS) {
-  g_r7 = MKBOOL((g_r7) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__r7__t2(VM_IARGS) {
-  g_r7 = MKBOOL((g_r7) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__t0__r0(VM_IARGS) {
-  g_r7 = MKBOOL((t0) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__t0__r1(VM_IARGS) {
-  g_r7 = MKBOOL((t0) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__t0__r2(VM_IARGS) {
-  g_r7 = MKBOOL((t0) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__t0__r3(VM_IARGS) {
-  g_r7 = MKBOOL((t0) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__t0__r4(VM_IARGS) {
-  g_r7 = MKBOOL((t0) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__t0__r5(VM_IARGS) {
-  g_r7 = MKBOOL((t0) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__t0__r6(VM_IARGS) {
-  g_r7 = MKBOOL((t0) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__t0__r7(VM_IARGS) {
-  g_r7 = MKBOOL((t0) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__t0__t0(VM_IARGS) {
-  g_r7 = MKBOOL((t0) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__t0__t1(VM_IARGS) {
-  g_r7 = MKBOOL((t0) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__t0__t2(VM_IARGS) {
-  g_r7 = MKBOOL((t0) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__t1__r0(VM_IARGS) {
-  g_r7 = MKBOOL((t1) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__t1__r1(VM_IARGS) {
-  g_r7 = MKBOOL((t1) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__t1__r2(VM_IARGS) {
-  g_r7 = MKBOOL((t1) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__t1__r3(VM_IARGS) {
-  g_r7 = MKBOOL((t1) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__t1__r4(VM_IARGS) {
-  g_r7 = MKBOOL((t1) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__t1__r5(VM_IARGS) {
-  g_r7 = MKBOOL((t1) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__t1__r6(VM_IARGS) {
-  g_r7 = MKBOOL((t1) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__t1__r7(VM_IARGS) {
-  g_r7 = MKBOOL((t1) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__t1__t0(VM_IARGS) {
-  g_r7 = MKBOOL((t1) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__t1__t1(VM_IARGS) {
-  g_r7 = MKBOOL((t1) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__t1__t2(VM_IARGS) {
-  g_r7 = MKBOOL((t1) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__t2__r0(VM_IARGS) {
-  g_r7 = MKBOOL((t2) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__t2__r1(VM_IARGS) {
-  g_r7 = MKBOOL((t2) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__t2__r2(VM_IARGS) {
-  g_r7 = MKBOOL((t2) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__t2__r3(VM_IARGS) {
-  g_r7 = MKBOOL((t2) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__t2__r4(VM_IARGS) {
-  g_r7 = MKBOOL((t2) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__t2__r5(VM_IARGS) {
-  g_r7 = MKBOOL((t2) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__t2__r6(VM_IARGS) {
-  g_r7 = MKBOOL((t2) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__t2__r7(VM_IARGS) {
-  g_r7 = MKBOOL((t2) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__t2__t0(VM_IARGS) {
-  g_r7 = MKBOOL((t2) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__t2__t1(VM_IARGS) {
-  g_r7 = MKBOOL((t2) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__r7__t2__t2(VM_IARGS) {
-  g_r7 = MKBOOL((t2) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r0__r0(VM_IARGS) {
-  t0 = MKBOOL((r0) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r0__r1(VM_IARGS) {
-  t0 = MKBOOL((r0) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r0__r2(VM_IARGS) {
-  t0 = MKBOOL((r0) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r0__r3(VM_IARGS) {
-  t0 = MKBOOL((r0) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r0__r4(VM_IARGS) {
-  t0 = MKBOOL((r0) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r0__r5(VM_IARGS) {
-  t0 = MKBOOL((r0) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r0__r6(VM_IARGS) {
-  t0 = MKBOOL((r0) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r0__r7(VM_IARGS) {
-  t0 = MKBOOL((r0) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r0__t0(VM_IARGS) {
-  t0 = MKBOOL((r0) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r0__t1(VM_IARGS) {
-  t0 = MKBOOL((r0) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r0__t2(VM_IARGS) {
-  t0 = MKBOOL((r0) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r1__r0(VM_IARGS) {
-  t0 = MKBOOL((r1) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r1__r1(VM_IARGS) {
-  t0 = MKBOOL((r1) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r1__r2(VM_IARGS) {
-  t0 = MKBOOL((r1) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r1__r3(VM_IARGS) {
-  t0 = MKBOOL((r1) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r1__r4(VM_IARGS) {
-  t0 = MKBOOL((r1) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r1__r5(VM_IARGS) {
-  t0 = MKBOOL((r1) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r1__r6(VM_IARGS) {
-  t0 = MKBOOL((r1) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r1__r7(VM_IARGS) {
-  t0 = MKBOOL((r1) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r1__t0(VM_IARGS) {
-  t0 = MKBOOL((r1) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r1__t1(VM_IARGS) {
-  t0 = MKBOOL((r1) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r1__t2(VM_IARGS) {
-  t0 = MKBOOL((r1) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r2__r0(VM_IARGS) {
-  t0 = MKBOOL((r2) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r2__r1(VM_IARGS) {
-  t0 = MKBOOL((r2) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r2__r2(VM_IARGS) {
-  t0 = MKBOOL((r2) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r2__r3(VM_IARGS) {
-  t0 = MKBOOL((r2) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r2__r4(VM_IARGS) {
-  t0 = MKBOOL((r2) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r2__r5(VM_IARGS) {
-  t0 = MKBOOL((r2) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r2__r6(VM_IARGS) {
-  t0 = MKBOOL((r2) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r2__r7(VM_IARGS) {
-  t0 = MKBOOL((r2) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r2__t0(VM_IARGS) {
-  t0 = MKBOOL((r2) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r2__t1(VM_IARGS) {
-  t0 = MKBOOL((r2) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r2__t2(VM_IARGS) {
-  t0 = MKBOOL((r2) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r3__r0(VM_IARGS) {
-  t0 = MKBOOL((r3) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r3__r1(VM_IARGS) {
-  t0 = MKBOOL((r3) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r3__r2(VM_IARGS) {
-  t0 = MKBOOL((r3) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r3__r3(VM_IARGS) {
-  t0 = MKBOOL((r3) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r3__r4(VM_IARGS) {
-  t0 = MKBOOL((r3) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r3__r5(VM_IARGS) {
-  t0 = MKBOOL((r3) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r3__r6(VM_IARGS) {
-  t0 = MKBOOL((r3) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r3__r7(VM_IARGS) {
-  t0 = MKBOOL((r3) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r3__t0(VM_IARGS) {
-  t0 = MKBOOL((r3) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r3__t1(VM_IARGS) {
-  t0 = MKBOOL((r3) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r3__t2(VM_IARGS) {
-  t0 = MKBOOL((r3) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r4__r0(VM_IARGS) {
-  t0 = MKBOOL((r4) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r4__r1(VM_IARGS) {
-  t0 = MKBOOL((r4) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r4__r2(VM_IARGS) {
-  t0 = MKBOOL((r4) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r4__r3(VM_IARGS) {
-  t0 = MKBOOL((r4) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r4__r4(VM_IARGS) {
-  t0 = MKBOOL((r4) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r4__r5(VM_IARGS) {
-  t0 = MKBOOL((r4) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r4__r6(VM_IARGS) {
-  t0 = MKBOOL((r4) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r4__r7(VM_IARGS) {
-  t0 = MKBOOL((r4) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r4__t0(VM_IARGS) {
-  t0 = MKBOOL((r4) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r4__t1(VM_IARGS) {
-  t0 = MKBOOL((r4) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r4__t2(VM_IARGS) {
-  t0 = MKBOOL((r4) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r5__r0(VM_IARGS) {
-  t0 = MKBOOL((r5) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r5__r1(VM_IARGS) {
-  t0 = MKBOOL((r5) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r5__r2(VM_IARGS) {
-  t0 = MKBOOL((r5) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r5__r3(VM_IARGS) {
-  t0 = MKBOOL((r5) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r5__r4(VM_IARGS) {
-  t0 = MKBOOL((r5) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r5__r5(VM_IARGS) {
-  t0 = MKBOOL((r5) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r5__r6(VM_IARGS) {
-  t0 = MKBOOL((r5) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r5__r7(VM_IARGS) {
-  t0 = MKBOOL((r5) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r5__t0(VM_IARGS) {
-  t0 = MKBOOL((r5) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r5__t1(VM_IARGS) {
-  t0 = MKBOOL((r5) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r5__t2(VM_IARGS) {
-  t0 = MKBOOL((r5) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r6__r0(VM_IARGS) {
-  t0 = MKBOOL((r6) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r6__r1(VM_IARGS) {
-  t0 = MKBOOL((r6) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r6__r2(VM_IARGS) {
-  t0 = MKBOOL((r6) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r6__r3(VM_IARGS) {
-  t0 = MKBOOL((r6) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r6__r4(VM_IARGS) {
-  t0 = MKBOOL((r6) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r6__r5(VM_IARGS) {
-  t0 = MKBOOL((r6) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r6__r6(VM_IARGS) {
-  t0 = MKBOOL((r6) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r6__r7(VM_IARGS) {
-  t0 = MKBOOL((r6) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r6__t0(VM_IARGS) {
-  t0 = MKBOOL((r6) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r6__t1(VM_IARGS) {
-  t0 = MKBOOL((r6) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r6__t2(VM_IARGS) {
-  t0 = MKBOOL((r6) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r7__r0(VM_IARGS) {
-  t0 = MKBOOL((g_r7) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r7__r1(VM_IARGS) {
-  t0 = MKBOOL((g_r7) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r7__r2(VM_IARGS) {
-  t0 = MKBOOL((g_r7) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r7__r3(VM_IARGS) {
-  t0 = MKBOOL((g_r7) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r7__r4(VM_IARGS) {
-  t0 = MKBOOL((g_r7) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r7__r5(VM_IARGS) {
-  t0 = MKBOOL((g_r7) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r7__r6(VM_IARGS) {
-  t0 = MKBOOL((g_r7) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r7__r7(VM_IARGS) {
-  t0 = MKBOOL((g_r7) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r7__t0(VM_IARGS) {
-  t0 = MKBOOL((g_r7) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r7__t1(VM_IARGS) {
-  t0 = MKBOOL((g_r7) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__r7__t2(VM_IARGS) {
-  t0 = MKBOOL((g_r7) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__t0__r0(VM_IARGS) {
-  t0 = MKBOOL((t0) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__t0__r1(VM_IARGS) {
-  t0 = MKBOOL((t0) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__t0__r2(VM_IARGS) {
-  t0 = MKBOOL((t0) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__t0__r3(VM_IARGS) {
-  t0 = MKBOOL((t0) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__t0__r4(VM_IARGS) {
-  t0 = MKBOOL((t0) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__t0__r5(VM_IARGS) {
-  t0 = MKBOOL((t0) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__t0__r6(VM_IARGS) {
-  t0 = MKBOOL((t0) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__t0__r7(VM_IARGS) {
-  t0 = MKBOOL((t0) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__t0__t0(VM_IARGS) {
-  t0 = MKBOOL((t0) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__t0__t1(VM_IARGS) {
-  t0 = MKBOOL((t0) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__t0__t2(VM_IARGS) {
-  t0 = MKBOOL((t0) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__t1__r0(VM_IARGS) {
-  t0 = MKBOOL((t1) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__t1__r1(VM_IARGS) {
-  t0 = MKBOOL((t1) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__t1__r2(VM_IARGS) {
-  t0 = MKBOOL((t1) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__t1__r3(VM_IARGS) {
-  t0 = MKBOOL((t1) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__t1__r4(VM_IARGS) {
-  t0 = MKBOOL((t1) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__t1__r5(VM_IARGS) {
-  t0 = MKBOOL((t1) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__t1__r6(VM_IARGS) {
-  t0 = MKBOOL((t1) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__t1__r7(VM_IARGS) {
-  t0 = MKBOOL((t1) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__t1__t0(VM_IARGS) {
-  t0 = MKBOOL((t1) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__t1__t1(VM_IARGS) {
-  t0 = MKBOOL((t1) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__t1__t2(VM_IARGS) {
-  t0 = MKBOOL((t1) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__t2__r0(VM_IARGS) {
-  t0 = MKBOOL((t2) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__t2__r1(VM_IARGS) {
-  t0 = MKBOOL((t2) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__t2__r2(VM_IARGS) {
-  t0 = MKBOOL((t2) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__t2__r3(VM_IARGS) {
-  t0 = MKBOOL((t2) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__t2__r4(VM_IARGS) {
-  t0 = MKBOOL((t2) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__t2__r5(VM_IARGS) {
-  t0 = MKBOOL((t2) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__t2__r6(VM_IARGS) {
-  t0 = MKBOOL((t2) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__t2__r7(VM_IARGS) {
-  t0 = MKBOOL((t2) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__t2__t0(VM_IARGS) {
-  t0 = MKBOOL((t2) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__t2__t1(VM_IARGS) {
-  t0 = MKBOOL((t2) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t0__t2__t2(VM_IARGS) {
-  t0 = MKBOOL((t2) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r0__r0(VM_IARGS) {
-  t1 = MKBOOL((r0) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r0__r1(VM_IARGS) {
-  t1 = MKBOOL((r0) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r0__r2(VM_IARGS) {
-  t1 = MKBOOL((r0) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r0__r3(VM_IARGS) {
-  t1 = MKBOOL((r0) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r0__r4(VM_IARGS) {
-  t1 = MKBOOL((r0) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r0__r5(VM_IARGS) {
-  t1 = MKBOOL((r0) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r0__r6(VM_IARGS) {
-  t1 = MKBOOL((r0) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r0__r7(VM_IARGS) {
-  t1 = MKBOOL((r0) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r0__t0(VM_IARGS) {
-  t1 = MKBOOL((r0) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r0__t1(VM_IARGS) {
-  t1 = MKBOOL((r0) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r0__t2(VM_IARGS) {
-  t1 = MKBOOL((r0) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r1__r0(VM_IARGS) {
-  t1 = MKBOOL((r1) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r1__r1(VM_IARGS) {
-  t1 = MKBOOL((r1) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r1__r2(VM_IARGS) {
-  t1 = MKBOOL((r1) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r1__r3(VM_IARGS) {
-  t1 = MKBOOL((r1) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r1__r4(VM_IARGS) {
-  t1 = MKBOOL((r1) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r1__r5(VM_IARGS) {
-  t1 = MKBOOL((r1) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r1__r6(VM_IARGS) {
-  t1 = MKBOOL((r1) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r1__r7(VM_IARGS) {
-  t1 = MKBOOL((r1) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r1__t0(VM_IARGS) {
-  t1 = MKBOOL((r1) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r1__t1(VM_IARGS) {
-  t1 = MKBOOL((r1) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r1__t2(VM_IARGS) {
-  t1 = MKBOOL((r1) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r2__r0(VM_IARGS) {
-  t1 = MKBOOL((r2) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r2__r1(VM_IARGS) {
-  t1 = MKBOOL((r2) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r2__r2(VM_IARGS) {
-  t1 = MKBOOL((r2) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r2__r3(VM_IARGS) {
-  t1 = MKBOOL((r2) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r2__r4(VM_IARGS) {
-  t1 = MKBOOL((r2) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r2__r5(VM_IARGS) {
-  t1 = MKBOOL((r2) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r2__r6(VM_IARGS) {
-  t1 = MKBOOL((r2) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r2__r7(VM_IARGS) {
-  t1 = MKBOOL((r2) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r2__t0(VM_IARGS) {
-  t1 = MKBOOL((r2) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r2__t1(VM_IARGS) {
-  t1 = MKBOOL((r2) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r2__t2(VM_IARGS) {
-  t1 = MKBOOL((r2) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r3__r0(VM_IARGS) {
-  t1 = MKBOOL((r3) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r3__r1(VM_IARGS) {
-  t1 = MKBOOL((r3) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r3__r2(VM_IARGS) {
-  t1 = MKBOOL((r3) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r3__r3(VM_IARGS) {
-  t1 = MKBOOL((r3) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r3__r4(VM_IARGS) {
-  t1 = MKBOOL((r3) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r3__r5(VM_IARGS) {
-  t1 = MKBOOL((r3) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r3__r6(VM_IARGS) {
-  t1 = MKBOOL((r3) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r3__r7(VM_IARGS) {
-  t1 = MKBOOL((r3) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r3__t0(VM_IARGS) {
-  t1 = MKBOOL((r3) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r3__t1(VM_IARGS) {
-  t1 = MKBOOL((r3) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r3__t2(VM_IARGS) {
-  t1 = MKBOOL((r3) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r4__r0(VM_IARGS) {
-  t1 = MKBOOL((r4) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r4__r1(VM_IARGS) {
-  t1 = MKBOOL((r4) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r4__r2(VM_IARGS) {
-  t1 = MKBOOL((r4) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r4__r3(VM_IARGS) {
-  t1 = MKBOOL((r4) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r4__r4(VM_IARGS) {
-  t1 = MKBOOL((r4) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r4__r5(VM_IARGS) {
-  t1 = MKBOOL((r4) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r4__r6(VM_IARGS) {
-  t1 = MKBOOL((r4) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r4__r7(VM_IARGS) {
-  t1 = MKBOOL((r4) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r4__t0(VM_IARGS) {
-  t1 = MKBOOL((r4) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r4__t1(VM_IARGS) {
-  t1 = MKBOOL((r4) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r4__t2(VM_IARGS) {
-  t1 = MKBOOL((r4) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r5__r0(VM_IARGS) {
-  t1 = MKBOOL((r5) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r5__r1(VM_IARGS) {
-  t1 = MKBOOL((r5) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r5__r2(VM_IARGS) {
-  t1 = MKBOOL((r5) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r5__r3(VM_IARGS) {
-  t1 = MKBOOL((r5) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r5__r4(VM_IARGS) {
-  t1 = MKBOOL((r5) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r5__r5(VM_IARGS) {
-  t1 = MKBOOL((r5) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r5__r6(VM_IARGS) {
-  t1 = MKBOOL((r5) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r5__r7(VM_IARGS) {
-  t1 = MKBOOL((r5) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r5__t0(VM_IARGS) {
-  t1 = MKBOOL((r5) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r5__t1(VM_IARGS) {
-  t1 = MKBOOL((r5) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r5__t2(VM_IARGS) {
-  t1 = MKBOOL((r5) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r6__r0(VM_IARGS) {
-  t1 = MKBOOL((r6) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r6__r1(VM_IARGS) {
-  t1 = MKBOOL((r6) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r6__r2(VM_IARGS) {
-  t1 = MKBOOL((r6) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r6__r3(VM_IARGS) {
-  t1 = MKBOOL((r6) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r6__r4(VM_IARGS) {
-  t1 = MKBOOL((r6) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r6__r5(VM_IARGS) {
-  t1 = MKBOOL((r6) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r6__r6(VM_IARGS) {
-  t1 = MKBOOL((r6) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r6__r7(VM_IARGS) {
-  t1 = MKBOOL((r6) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r6__t0(VM_IARGS) {
-  t1 = MKBOOL((r6) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r6__t1(VM_IARGS) {
-  t1 = MKBOOL((r6) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r6__t2(VM_IARGS) {
-  t1 = MKBOOL((r6) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r7__r0(VM_IARGS) {
-  t1 = MKBOOL((g_r7) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r7__r1(VM_IARGS) {
-  t1 = MKBOOL((g_r7) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r7__r2(VM_IARGS) {
-  t1 = MKBOOL((g_r7) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r7__r3(VM_IARGS) {
-  t1 = MKBOOL((g_r7) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r7__r4(VM_IARGS) {
-  t1 = MKBOOL((g_r7) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r7__r5(VM_IARGS) {
-  t1 = MKBOOL((g_r7) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r7__r6(VM_IARGS) {
-  t1 = MKBOOL((g_r7) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r7__r7(VM_IARGS) {
-  t1 = MKBOOL((g_r7) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r7__t0(VM_IARGS) {
-  t1 = MKBOOL((g_r7) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r7__t1(VM_IARGS) {
-  t1 = MKBOOL((g_r7) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__r7__t2(VM_IARGS) {
-  t1 = MKBOOL((g_r7) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__t0__r0(VM_IARGS) {
-  t1 = MKBOOL((t0) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__t0__r1(VM_IARGS) {
-  t1 = MKBOOL((t0) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__t0__r2(VM_IARGS) {
-  t1 = MKBOOL((t0) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__t0__r3(VM_IARGS) {
-  t1 = MKBOOL((t0) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__t0__r4(VM_IARGS) {
-  t1 = MKBOOL((t0) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__t0__r5(VM_IARGS) {
-  t1 = MKBOOL((t0) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__t0__r6(VM_IARGS) {
-  t1 = MKBOOL((t0) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__t0__r7(VM_IARGS) {
-  t1 = MKBOOL((t0) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__t0__t0(VM_IARGS) {
-  t1 = MKBOOL((t0) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__t0__t1(VM_IARGS) {
-  t1 = MKBOOL((t0) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__t0__t2(VM_IARGS) {
-  t1 = MKBOOL((t0) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__t1__r0(VM_IARGS) {
-  t1 = MKBOOL((t1) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__t1__r1(VM_IARGS) {
-  t1 = MKBOOL((t1) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__t1__r2(VM_IARGS) {
-  t1 = MKBOOL((t1) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__t1__r3(VM_IARGS) {
-  t1 = MKBOOL((t1) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__t1__r4(VM_IARGS) {
-  t1 = MKBOOL((t1) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__t1__r5(VM_IARGS) {
-  t1 = MKBOOL((t1) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__t1__r6(VM_IARGS) {
-  t1 = MKBOOL((t1) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__t1__r7(VM_IARGS) {
-  t1 = MKBOOL((t1) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__t1__t0(VM_IARGS) {
-  t1 = MKBOOL((t1) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__t1__t1(VM_IARGS) {
-  t1 = MKBOOL((t1) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__t1__t2(VM_IARGS) {
-  t1 = MKBOOL((t1) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__t2__r0(VM_IARGS) {
-  t1 = MKBOOL((t2) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__t2__r1(VM_IARGS) {
-  t1 = MKBOOL((t2) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__t2__r2(VM_IARGS) {
-  t1 = MKBOOL((t2) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__t2__r3(VM_IARGS) {
-  t1 = MKBOOL((t2) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__t2__r4(VM_IARGS) {
-  t1 = MKBOOL((t2) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__t2__r5(VM_IARGS) {
-  t1 = MKBOOL((t2) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__t2__r6(VM_IARGS) {
-  t1 = MKBOOL((t2) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__t2__r7(VM_IARGS) {
-  t1 = MKBOOL((t2) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__t2__t0(VM_IARGS) {
-  t1 = MKBOOL((t2) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__t2__t1(VM_IARGS) {
-  t1 = MKBOOL((t2) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t1__t2__t2(VM_IARGS) {
-  t1 = MKBOOL((t2) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r0__r0(VM_IARGS) {
-  t2 = MKBOOL((r0) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r0__r1(VM_IARGS) {
-  t2 = MKBOOL((r0) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r0__r2(VM_IARGS) {
-  t2 = MKBOOL((r0) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r0__r3(VM_IARGS) {
-  t2 = MKBOOL((r0) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r0__r4(VM_IARGS) {
-  t2 = MKBOOL((r0) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r0__r5(VM_IARGS) {
-  t2 = MKBOOL((r0) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r0__r6(VM_IARGS) {
-  t2 = MKBOOL((r0) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r0__r7(VM_IARGS) {
-  t2 = MKBOOL((r0) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r0__t0(VM_IARGS) {
-  t2 = MKBOOL((r0) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r0__t1(VM_IARGS) {
-  t2 = MKBOOL((r0) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r0__t2(VM_IARGS) {
-  t2 = MKBOOL((r0) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r1__r0(VM_IARGS) {
-  t2 = MKBOOL((r1) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r1__r1(VM_IARGS) {
-  t2 = MKBOOL((r1) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r1__r2(VM_IARGS) {
-  t2 = MKBOOL((r1) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r1__r3(VM_IARGS) {
-  t2 = MKBOOL((r1) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r1__r4(VM_IARGS) {
-  t2 = MKBOOL((r1) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r1__r5(VM_IARGS) {
-  t2 = MKBOOL((r1) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r1__r6(VM_IARGS) {
-  t2 = MKBOOL((r1) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r1__r7(VM_IARGS) {
-  t2 = MKBOOL((r1) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r1__t0(VM_IARGS) {
-  t2 = MKBOOL((r1) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r1__t1(VM_IARGS) {
-  t2 = MKBOOL((r1) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r1__t2(VM_IARGS) {
-  t2 = MKBOOL((r1) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r2__r0(VM_IARGS) {
-  t2 = MKBOOL((r2) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r2__r1(VM_IARGS) {
-  t2 = MKBOOL((r2) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r2__r2(VM_IARGS) {
-  t2 = MKBOOL((r2) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r2__r3(VM_IARGS) {
-  t2 = MKBOOL((r2) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r2__r4(VM_IARGS) {
-  t2 = MKBOOL((r2) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r2__r5(VM_IARGS) {
-  t2 = MKBOOL((r2) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r2__r6(VM_IARGS) {
-  t2 = MKBOOL((r2) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r2__r7(VM_IARGS) {
-  t2 = MKBOOL((r2) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r2__t0(VM_IARGS) {
-  t2 = MKBOOL((r2) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r2__t1(VM_IARGS) {
-  t2 = MKBOOL((r2) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r2__t2(VM_IARGS) {
-  t2 = MKBOOL((r2) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r3__r0(VM_IARGS) {
-  t2 = MKBOOL((r3) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r3__r1(VM_IARGS) {
-  t2 = MKBOOL((r3) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r3__r2(VM_IARGS) {
-  t2 = MKBOOL((r3) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r3__r3(VM_IARGS) {
-  t2 = MKBOOL((r3) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r3__r4(VM_IARGS) {
-  t2 = MKBOOL((r3) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r3__r5(VM_IARGS) {
-  t2 = MKBOOL((r3) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r3__r6(VM_IARGS) {
-  t2 = MKBOOL((r3) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r3__r7(VM_IARGS) {
-  t2 = MKBOOL((r3) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r3__t0(VM_IARGS) {
-  t2 = MKBOOL((r3) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r3__t1(VM_IARGS) {
-  t2 = MKBOOL((r3) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r3__t2(VM_IARGS) {
-  t2 = MKBOOL((r3) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r4__r0(VM_IARGS) {
-  t2 = MKBOOL((r4) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r4__r1(VM_IARGS) {
-  t2 = MKBOOL((r4) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r4__r2(VM_IARGS) {
-  t2 = MKBOOL((r4) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r4__r3(VM_IARGS) {
-  t2 = MKBOOL((r4) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r4__r4(VM_IARGS) {
-  t2 = MKBOOL((r4) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r4__r5(VM_IARGS) {
-  t2 = MKBOOL((r4) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r4__r6(VM_IARGS) {
-  t2 = MKBOOL((r4) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r4__r7(VM_IARGS) {
-  t2 = MKBOOL((r4) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r4__t0(VM_IARGS) {
-  t2 = MKBOOL((r4) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r4__t1(VM_IARGS) {
-  t2 = MKBOOL((r4) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r4__t2(VM_IARGS) {
-  t2 = MKBOOL((r4) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r5__r0(VM_IARGS) {
-  t2 = MKBOOL((r5) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r5__r1(VM_IARGS) {
-  t2 = MKBOOL((r5) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r5__r2(VM_IARGS) {
-  t2 = MKBOOL((r5) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r5__r3(VM_IARGS) {
-  t2 = MKBOOL((r5) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r5__r4(VM_IARGS) {
-  t2 = MKBOOL((r5) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r5__r5(VM_IARGS) {
-  t2 = MKBOOL((r5) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r5__r6(VM_IARGS) {
-  t2 = MKBOOL((r5) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r5__r7(VM_IARGS) {
-  t2 = MKBOOL((r5) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r5__t0(VM_IARGS) {
-  t2 = MKBOOL((r5) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r5__t1(VM_IARGS) {
-  t2 = MKBOOL((r5) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r5__t2(VM_IARGS) {
-  t2 = MKBOOL((r5) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r6__r0(VM_IARGS) {
-  t2 = MKBOOL((r6) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r6__r1(VM_IARGS) {
-  t2 = MKBOOL((r6) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r6__r2(VM_IARGS) {
-  t2 = MKBOOL((r6) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r6__r3(VM_IARGS) {
-  t2 = MKBOOL((r6) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r6__r4(VM_IARGS) {
-  t2 = MKBOOL((r6) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r6__r5(VM_IARGS) {
-  t2 = MKBOOL((r6) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r6__r6(VM_IARGS) {
-  t2 = MKBOOL((r6) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r6__r7(VM_IARGS) {
-  t2 = MKBOOL((r6) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r6__t0(VM_IARGS) {
-  t2 = MKBOOL((r6) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r6__t1(VM_IARGS) {
-  t2 = MKBOOL((r6) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r6__t2(VM_IARGS) {
-  t2 = MKBOOL((r6) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r7__r0(VM_IARGS) {
-  t2 = MKBOOL((g_r7) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r7__r1(VM_IARGS) {
-  t2 = MKBOOL((g_r7) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r7__r2(VM_IARGS) {
-  t2 = MKBOOL((g_r7) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r7__r3(VM_IARGS) {
-  t2 = MKBOOL((g_r7) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r7__r4(VM_IARGS) {
-  t2 = MKBOOL((g_r7) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r7__r5(VM_IARGS) {
-  t2 = MKBOOL((g_r7) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r7__r6(VM_IARGS) {
-  t2 = MKBOOL((g_r7) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r7__r7(VM_IARGS) {
-  t2 = MKBOOL((g_r7) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r7__t0(VM_IARGS) {
-  t2 = MKBOOL((g_r7) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r7__t1(VM_IARGS) {
-  t2 = MKBOOL((g_r7) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__r7__t2(VM_IARGS) {
-  t2 = MKBOOL((g_r7) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__t0__r0(VM_IARGS) {
-  t2 = MKBOOL((t0) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__t0__r1(VM_IARGS) {
-  t2 = MKBOOL((t0) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__t0__r2(VM_IARGS) {
-  t2 = MKBOOL((t0) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__t0__r3(VM_IARGS) {
-  t2 = MKBOOL((t0) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__t0__r4(VM_IARGS) {
-  t2 = MKBOOL((t0) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__t0__r5(VM_IARGS) {
-  t2 = MKBOOL((t0) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__t0__r6(VM_IARGS) {
-  t2 = MKBOOL((t0) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__t0__r7(VM_IARGS) {
-  t2 = MKBOOL((t0) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__t0__t0(VM_IARGS) {
-  t2 = MKBOOL((t0) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__t0__t1(VM_IARGS) {
-  t2 = MKBOOL((t0) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__t0__t2(VM_IARGS) {
-  t2 = MKBOOL((t0) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__t1__r0(VM_IARGS) {
-  t2 = MKBOOL((t1) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__t1__r1(VM_IARGS) {
-  t2 = MKBOOL((t1) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__t1__r2(VM_IARGS) {
-  t2 = MKBOOL((t1) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__t1__r3(VM_IARGS) {
-  t2 = MKBOOL((t1) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__t1__r4(VM_IARGS) {
-  t2 = MKBOOL((t1) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__t1__r5(VM_IARGS) {
-  t2 = MKBOOL((t1) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__t1__r6(VM_IARGS) {
-  t2 = MKBOOL((t1) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__t1__r7(VM_IARGS) {
-  t2 = MKBOOL((t1) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__t1__t0(VM_IARGS) {
-  t2 = MKBOOL((t1) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__t1__t1(VM_IARGS) {
-  t2 = MKBOOL((t1) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__t1__t2(VM_IARGS) {
-  t2 = MKBOOL((t1) != (t2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__t2__r0(VM_IARGS) {
-  t2 = MKBOOL((t2) != (r0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__t2__r1(VM_IARGS) {
-  t2 = MKBOOL((t2) != (r1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__t2__r2(VM_IARGS) {
-  t2 = MKBOOL((t2) != (r2)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__t2__r3(VM_IARGS) {
-  t2 = MKBOOL((t2) != (r3)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__t2__r4(VM_IARGS) {
-  t2 = MKBOOL((t2) != (r4)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__t2__r5(VM_IARGS) {
-  t2 = MKBOOL((t2) != (r5)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__t2__r6(VM_IARGS) {
-  t2 = MKBOOL((t2) != (r6)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__t2__r7(VM_IARGS) {
-  t2 = MKBOOL((t2) != (g_r7)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__t2__t0(VM_IARGS) {
-  t2 = MKBOOL((t2) != (t0)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__t2__t1(VM_IARGS) {
-  t2 = MKBOOL((t2) != (t1)); NEXT();
-}
-Val VM_CC ih_NE_BITS_RR__t2__t2__t2(VM_IARGS) {
-  t2 = MKBOOL((t2) != (t2)); NEXT();
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
-#define NEXT() do { ip += 2; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-#define HOLE_A ((char*)(uintptr_t)0)
-#define HOLE_B ((char*)(uintptr_t)0)
-#define HOLE_C ((char*)(uintptr_t)0)
-#define A32 ((int32_t)0)
-#define AU ((uint32_t)0)
-#define B32 ((int32_t)0)
-#define BU ((uint32_t)0)
-#define C32 ((int32_t)0)
-#define CU ((uint32_t)0)
-#define K64() ((uint64_t)0)
-#define K64B() ((uint64_t)0)
-#define TARGET() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-#define TARGET_ADDR() 0
-#define BAIL() do { ip = (const uint64_t*)ip[1]; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-#define BAIL2() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-Val VM_CC ih_NEG_R__r0__r0(VM_IARGS) {
-  if (AS_INT(r0) == INT32_MIN) BAIL(); r0 = (uint32_t)(-AS_INT(r0)); NEXT();
-}
-Val VM_CC ih_NEG_R__r0__r1(VM_IARGS) {
-  if (AS_INT(r1) == INT32_MIN) BAIL(); r0 = (uint32_t)(-AS_INT(r1)); NEXT();
-}
-Val VM_CC ih_NEG_R__r0__r2(VM_IARGS) {
-  if (AS_INT(r2) == INT32_MIN) BAIL(); r0 = (uint32_t)(-AS_INT(r2)); NEXT();
-}
-Val VM_CC ih_NEG_R__r0__r3(VM_IARGS) {
-  if (AS_INT(r3) == INT32_MIN) BAIL(); r0 = (uint32_t)(-AS_INT(r3)); NEXT();
-}
-Val VM_CC ih_NEG_R__r0__r4(VM_IARGS) {
-  if (AS_INT(r4) == INT32_MIN) BAIL(); r0 = (uint32_t)(-AS_INT(r4)); NEXT();
-}
-Val VM_CC ih_NEG_R__r0__r5(VM_IARGS) {
-  if (AS_INT(r5) == INT32_MIN) BAIL(); r0 = (uint32_t)(-AS_INT(r5)); NEXT();
-}
-Val VM_CC ih_NEG_R__r0__r6(VM_IARGS) {
-  if (AS_INT(r6) == INT32_MIN) BAIL(); r0 = (uint32_t)(-AS_INT(r6)); NEXT();
-}
-Val VM_CC ih_NEG_R__r0__r7(VM_IARGS) {
-  if (AS_INT(g_r7) == INT32_MIN) BAIL(); r0 = (uint32_t)(-AS_INT(g_r7)); NEXT();
-}
-Val VM_CC ih_NEG_R__r0__t0(VM_IARGS) {
-  if (AS_INT(t0) == INT32_MIN) BAIL(); r0 = (uint32_t)(-AS_INT(t0)); NEXT();
-}
-Val VM_CC ih_NEG_R__r0__t1(VM_IARGS) {
-  if (AS_INT(t1) == INT32_MIN) BAIL(); r0 = (uint32_t)(-AS_INT(t1)); NEXT();
-}
-Val VM_CC ih_NEG_R__r0__t2(VM_IARGS) {
-  if (AS_INT(t2) == INT32_MIN) BAIL(); r0 = (uint32_t)(-AS_INT(t2)); NEXT();
-}
-Val VM_CC ih_NEG_R__r1__r0(VM_IARGS) {
-  if (AS_INT(r0) == INT32_MIN) BAIL(); r1 = (uint32_t)(-AS_INT(r0)); NEXT();
-}
-Val VM_CC ih_NEG_R__r1__r1(VM_IARGS) {
-  if (AS_INT(r1) == INT32_MIN) BAIL(); r1 = (uint32_t)(-AS_INT(r1)); NEXT();
-}
-Val VM_CC ih_NEG_R__r1__r2(VM_IARGS) {
-  if (AS_INT(r2) == INT32_MIN) BAIL(); r1 = (uint32_t)(-AS_INT(r2)); NEXT();
-}
-Val VM_CC ih_NEG_R__r1__r3(VM_IARGS) {
-  if (AS_INT(r3) == INT32_MIN) BAIL(); r1 = (uint32_t)(-AS_INT(r3)); NEXT();
-}
-Val VM_CC ih_NEG_R__r1__r4(VM_IARGS) {
-  if (AS_INT(r4) == INT32_MIN) BAIL(); r1 = (uint32_t)(-AS_INT(r4)); NEXT();
-}
-Val VM_CC ih_NEG_R__r1__r5(VM_IARGS) {
-  if (AS_INT(r5) == INT32_MIN) BAIL(); r1 = (uint32_t)(-AS_INT(r5)); NEXT();
-}
-Val VM_CC ih_NEG_R__r1__r6(VM_IARGS) {
-  if (AS_INT(r6) == INT32_MIN) BAIL(); r1 = (uint32_t)(-AS_INT(r6)); NEXT();
-}
-Val VM_CC ih_NEG_R__r1__r7(VM_IARGS) {
-  if (AS_INT(g_r7) == INT32_MIN) BAIL(); r1 = (uint32_t)(-AS_INT(g_r7)); NEXT();
-}
-Val VM_CC ih_NEG_R__r1__t0(VM_IARGS) {
-  if (AS_INT(t0) == INT32_MIN) BAIL(); r1 = (uint32_t)(-AS_INT(t0)); NEXT();
-}
-Val VM_CC ih_NEG_R__r1__t1(VM_IARGS) {
-  if (AS_INT(t1) == INT32_MIN) BAIL(); r1 = (uint32_t)(-AS_INT(t1)); NEXT();
-}
-Val VM_CC ih_NEG_R__r1__t2(VM_IARGS) {
-  if (AS_INT(t2) == INT32_MIN) BAIL(); r1 = (uint32_t)(-AS_INT(t2)); NEXT();
-}
-Val VM_CC ih_NEG_R__r2__r0(VM_IARGS) {
-  if (AS_INT(r0) == INT32_MIN) BAIL(); r2 = (uint32_t)(-AS_INT(r0)); NEXT();
-}
-Val VM_CC ih_NEG_R__r2__r1(VM_IARGS) {
-  if (AS_INT(r1) == INT32_MIN) BAIL(); r2 = (uint32_t)(-AS_INT(r1)); NEXT();
-}
-Val VM_CC ih_NEG_R__r2__r2(VM_IARGS) {
-  if (AS_INT(r2) == INT32_MIN) BAIL(); r2 = (uint32_t)(-AS_INT(r2)); NEXT();
-}
-Val VM_CC ih_NEG_R__r2__r3(VM_IARGS) {
-  if (AS_INT(r3) == INT32_MIN) BAIL(); r2 = (uint32_t)(-AS_INT(r3)); NEXT();
-}
-Val VM_CC ih_NEG_R__r2__r4(VM_IARGS) {
-  if (AS_INT(r4) == INT32_MIN) BAIL(); r2 = (uint32_t)(-AS_INT(r4)); NEXT();
-}
-Val VM_CC ih_NEG_R__r2__r5(VM_IARGS) {
-  if (AS_INT(r5) == INT32_MIN) BAIL(); r2 = (uint32_t)(-AS_INT(r5)); NEXT();
-}
-Val VM_CC ih_NEG_R__r2__r6(VM_IARGS) {
-  if (AS_INT(r6) == INT32_MIN) BAIL(); r2 = (uint32_t)(-AS_INT(r6)); NEXT();
-}
-Val VM_CC ih_NEG_R__r2__r7(VM_IARGS) {
-  if (AS_INT(g_r7) == INT32_MIN) BAIL(); r2 = (uint32_t)(-AS_INT(g_r7)); NEXT();
-}
-Val VM_CC ih_NEG_R__r2__t0(VM_IARGS) {
-  if (AS_INT(t0) == INT32_MIN) BAIL(); r2 = (uint32_t)(-AS_INT(t0)); NEXT();
-}
-Val VM_CC ih_NEG_R__r2__t1(VM_IARGS) {
-  if (AS_INT(t1) == INT32_MIN) BAIL(); r2 = (uint32_t)(-AS_INT(t1)); NEXT();
-}
-Val VM_CC ih_NEG_R__r2__t2(VM_IARGS) {
-  if (AS_INT(t2) == INT32_MIN) BAIL(); r2 = (uint32_t)(-AS_INT(t2)); NEXT();
-}
-Val VM_CC ih_NEG_R__r3__r0(VM_IARGS) {
-  if (AS_INT(r0) == INT32_MIN) BAIL(); r3 = (uint32_t)(-AS_INT(r0)); NEXT();
-}
-Val VM_CC ih_NEG_R__r3__r1(VM_IARGS) {
-  if (AS_INT(r1) == INT32_MIN) BAIL(); r3 = (uint32_t)(-AS_INT(r1)); NEXT();
-}
-Val VM_CC ih_NEG_R__r3__r2(VM_IARGS) {
-  if (AS_INT(r2) == INT32_MIN) BAIL(); r3 = (uint32_t)(-AS_INT(r2)); NEXT();
-}
-Val VM_CC ih_NEG_R__r3__r3(VM_IARGS) {
-  if (AS_INT(r3) == INT32_MIN) BAIL(); r3 = (uint32_t)(-AS_INT(r3)); NEXT();
-}
-Val VM_CC ih_NEG_R__r3__r4(VM_IARGS) {
-  if (AS_INT(r4) == INT32_MIN) BAIL(); r3 = (uint32_t)(-AS_INT(r4)); NEXT();
-}
-Val VM_CC ih_NEG_R__r3__r5(VM_IARGS) {
-  if (AS_INT(r5) == INT32_MIN) BAIL(); r3 = (uint32_t)(-AS_INT(r5)); NEXT();
-}
-Val VM_CC ih_NEG_R__r3__r6(VM_IARGS) {
-  if (AS_INT(r6) == INT32_MIN) BAIL(); r3 = (uint32_t)(-AS_INT(r6)); NEXT();
-}
-Val VM_CC ih_NEG_R__r3__r7(VM_IARGS) {
-  if (AS_INT(g_r7) == INT32_MIN) BAIL(); r3 = (uint32_t)(-AS_INT(g_r7)); NEXT();
-}
-Val VM_CC ih_NEG_R__r3__t0(VM_IARGS) {
-  if (AS_INT(t0) == INT32_MIN) BAIL(); r3 = (uint32_t)(-AS_INT(t0)); NEXT();
-}
-Val VM_CC ih_NEG_R__r3__t1(VM_IARGS) {
-  if (AS_INT(t1) == INT32_MIN) BAIL(); r3 = (uint32_t)(-AS_INT(t1)); NEXT();
-}
-Val VM_CC ih_NEG_R__r3__t2(VM_IARGS) {
-  if (AS_INT(t2) == INT32_MIN) BAIL(); r3 = (uint32_t)(-AS_INT(t2)); NEXT();
-}
-Val VM_CC ih_NEG_R__r4__r0(VM_IARGS) {
-  if (AS_INT(r0) == INT32_MIN) BAIL(); r4 = (uint32_t)(-AS_INT(r0)); NEXT();
-}
-Val VM_CC ih_NEG_R__r4__r1(VM_IARGS) {
-  if (AS_INT(r1) == INT32_MIN) BAIL(); r4 = (uint32_t)(-AS_INT(r1)); NEXT();
-}
-Val VM_CC ih_NEG_R__r4__r2(VM_IARGS) {
-  if (AS_INT(r2) == INT32_MIN) BAIL(); r4 = (uint32_t)(-AS_INT(r2)); NEXT();
-}
-Val VM_CC ih_NEG_R__r4__r3(VM_IARGS) {
-  if (AS_INT(r3) == INT32_MIN) BAIL(); r4 = (uint32_t)(-AS_INT(r3)); NEXT();
-}
-Val VM_CC ih_NEG_R__r4__r4(VM_IARGS) {
-  if (AS_INT(r4) == INT32_MIN) BAIL(); r4 = (uint32_t)(-AS_INT(r4)); NEXT();
-}
-Val VM_CC ih_NEG_R__r4__r5(VM_IARGS) {
-  if (AS_INT(r5) == INT32_MIN) BAIL(); r4 = (uint32_t)(-AS_INT(r5)); NEXT();
-}
-Val VM_CC ih_NEG_R__r4__r6(VM_IARGS) {
-  if (AS_INT(r6) == INT32_MIN) BAIL(); r4 = (uint32_t)(-AS_INT(r6)); NEXT();
-}
-Val VM_CC ih_NEG_R__r4__r7(VM_IARGS) {
-  if (AS_INT(g_r7) == INT32_MIN) BAIL(); r4 = (uint32_t)(-AS_INT(g_r7)); NEXT();
-}
-Val VM_CC ih_NEG_R__r4__t0(VM_IARGS) {
-  if (AS_INT(t0) == INT32_MIN) BAIL(); r4 = (uint32_t)(-AS_INT(t0)); NEXT();
-}
-Val VM_CC ih_NEG_R__r4__t1(VM_IARGS) {
-  if (AS_INT(t1) == INT32_MIN) BAIL(); r4 = (uint32_t)(-AS_INT(t1)); NEXT();
-}
-Val VM_CC ih_NEG_R__r4__t2(VM_IARGS) {
-  if (AS_INT(t2) == INT32_MIN) BAIL(); r4 = (uint32_t)(-AS_INT(t2)); NEXT();
-}
-Val VM_CC ih_NEG_R__r5__r0(VM_IARGS) {
-  if (AS_INT(r0) == INT32_MIN) BAIL(); r5 = (uint32_t)(-AS_INT(r0)); NEXT();
-}
-Val VM_CC ih_NEG_R__r5__r1(VM_IARGS) {
-  if (AS_INT(r1) == INT32_MIN) BAIL(); r5 = (uint32_t)(-AS_INT(r1)); NEXT();
-}
-Val VM_CC ih_NEG_R__r5__r2(VM_IARGS) {
-  if (AS_INT(r2) == INT32_MIN) BAIL(); r5 = (uint32_t)(-AS_INT(r2)); NEXT();
-}
-Val VM_CC ih_NEG_R__r5__r3(VM_IARGS) {
-  if (AS_INT(r3) == INT32_MIN) BAIL(); r5 = (uint32_t)(-AS_INT(r3)); NEXT();
-}
-Val VM_CC ih_NEG_R__r5__r4(VM_IARGS) {
-  if (AS_INT(r4) == INT32_MIN) BAIL(); r5 = (uint32_t)(-AS_INT(r4)); NEXT();
-}
-Val VM_CC ih_NEG_R__r5__r5(VM_IARGS) {
-  if (AS_INT(r5) == INT32_MIN) BAIL(); r5 = (uint32_t)(-AS_INT(r5)); NEXT();
-}
-Val VM_CC ih_NEG_R__r5__r6(VM_IARGS) {
-  if (AS_INT(r6) == INT32_MIN) BAIL(); r5 = (uint32_t)(-AS_INT(r6)); NEXT();
-}
-Val VM_CC ih_NEG_R__r5__r7(VM_IARGS) {
-  if (AS_INT(g_r7) == INT32_MIN) BAIL(); r5 = (uint32_t)(-AS_INT(g_r7)); NEXT();
-}
-Val VM_CC ih_NEG_R__r5__t0(VM_IARGS) {
-  if (AS_INT(t0) == INT32_MIN) BAIL(); r5 = (uint32_t)(-AS_INT(t0)); NEXT();
-}
-Val VM_CC ih_NEG_R__r5__t1(VM_IARGS) {
-  if (AS_INT(t1) == INT32_MIN) BAIL(); r5 = (uint32_t)(-AS_INT(t1)); NEXT();
-}
-Val VM_CC ih_NEG_R__r5__t2(VM_IARGS) {
-  if (AS_INT(t2) == INT32_MIN) BAIL(); r5 = (uint32_t)(-AS_INT(t2)); NEXT();
-}
-Val VM_CC ih_NEG_R__r6__r0(VM_IARGS) {
-  if (AS_INT(r0) == INT32_MIN) BAIL(); r6 = (uint32_t)(-AS_INT(r0)); NEXT();
-}
-Val VM_CC ih_NEG_R__r6__r1(VM_IARGS) {
-  if (AS_INT(r1) == INT32_MIN) BAIL(); r6 = (uint32_t)(-AS_INT(r1)); NEXT();
-}
-Val VM_CC ih_NEG_R__r6__r2(VM_IARGS) {
-  if (AS_INT(r2) == INT32_MIN) BAIL(); r6 = (uint32_t)(-AS_INT(r2)); NEXT();
-}
-Val VM_CC ih_NEG_R__r6__r3(VM_IARGS) {
-  if (AS_INT(r3) == INT32_MIN) BAIL(); r6 = (uint32_t)(-AS_INT(r3)); NEXT();
-}
-Val VM_CC ih_NEG_R__r6__r4(VM_IARGS) {
-  if (AS_INT(r4) == INT32_MIN) BAIL(); r6 = (uint32_t)(-AS_INT(r4)); NEXT();
-}
-Val VM_CC ih_NEG_R__r6__r5(VM_IARGS) {
-  if (AS_INT(r5) == INT32_MIN) BAIL(); r6 = (uint32_t)(-AS_INT(r5)); NEXT();
-}
-Val VM_CC ih_NEG_R__r6__r6(VM_IARGS) {
-  if (AS_INT(r6) == INT32_MIN) BAIL(); r6 = (uint32_t)(-AS_INT(r6)); NEXT();
-}
-Val VM_CC ih_NEG_R__r6__r7(VM_IARGS) {
-  if (AS_INT(g_r7) == INT32_MIN) BAIL(); r6 = (uint32_t)(-AS_INT(g_r7)); NEXT();
-}
-Val VM_CC ih_NEG_R__r6__t0(VM_IARGS) {
-  if (AS_INT(t0) == INT32_MIN) BAIL(); r6 = (uint32_t)(-AS_INT(t0)); NEXT();
-}
-Val VM_CC ih_NEG_R__r6__t1(VM_IARGS) {
-  if (AS_INT(t1) == INT32_MIN) BAIL(); r6 = (uint32_t)(-AS_INT(t1)); NEXT();
-}
-Val VM_CC ih_NEG_R__r6__t2(VM_IARGS) {
-  if (AS_INT(t2) == INT32_MIN) BAIL(); r6 = (uint32_t)(-AS_INT(t2)); NEXT();
-}
-Val VM_CC ih_NEG_R__r7__r0(VM_IARGS) {
-  if (AS_INT(r0) == INT32_MIN) BAIL(); g_r7 = (uint32_t)(-AS_INT(r0)); NEXT();
-}
-Val VM_CC ih_NEG_R__r7__r1(VM_IARGS) {
-  if (AS_INT(r1) == INT32_MIN) BAIL(); g_r7 = (uint32_t)(-AS_INT(r1)); NEXT();
-}
-Val VM_CC ih_NEG_R__r7__r2(VM_IARGS) {
-  if (AS_INT(r2) == INT32_MIN) BAIL(); g_r7 = (uint32_t)(-AS_INT(r2)); NEXT();
-}
-Val VM_CC ih_NEG_R__r7__r3(VM_IARGS) {
-  if (AS_INT(r3) == INT32_MIN) BAIL(); g_r7 = (uint32_t)(-AS_INT(r3)); NEXT();
-}
-Val VM_CC ih_NEG_R__r7__r4(VM_IARGS) {
-  if (AS_INT(r4) == INT32_MIN) BAIL(); g_r7 = (uint32_t)(-AS_INT(r4)); NEXT();
-}
-Val VM_CC ih_NEG_R__r7__r5(VM_IARGS) {
-  if (AS_INT(r5) == INT32_MIN) BAIL(); g_r7 = (uint32_t)(-AS_INT(r5)); NEXT();
-}
-Val VM_CC ih_NEG_R__r7__r6(VM_IARGS) {
-  if (AS_INT(r6) == INT32_MIN) BAIL(); g_r7 = (uint32_t)(-AS_INT(r6)); NEXT();
-}
-Val VM_CC ih_NEG_R__r7__r7(VM_IARGS) {
-  if (AS_INT(g_r7) == INT32_MIN) BAIL(); g_r7 = (uint32_t)(-AS_INT(g_r7)); NEXT();
-}
-Val VM_CC ih_NEG_R__r7__t0(VM_IARGS) {
-  if (AS_INT(t0) == INT32_MIN) BAIL(); g_r7 = (uint32_t)(-AS_INT(t0)); NEXT();
-}
-Val VM_CC ih_NEG_R__r7__t1(VM_IARGS) {
-  if (AS_INT(t1) == INT32_MIN) BAIL(); g_r7 = (uint32_t)(-AS_INT(t1)); NEXT();
-}
-Val VM_CC ih_NEG_R__r7__t2(VM_IARGS) {
-  if (AS_INT(t2) == INT32_MIN) BAIL(); g_r7 = (uint32_t)(-AS_INT(t2)); NEXT();
-}
-Val VM_CC ih_NEG_R__t0__r0(VM_IARGS) {
-  if (AS_INT(r0) == INT32_MIN) BAIL(); t0 = (uint32_t)(-AS_INT(r0)); NEXT();
-}
-Val VM_CC ih_NEG_R__t0__r1(VM_IARGS) {
-  if (AS_INT(r1) == INT32_MIN) BAIL(); t0 = (uint32_t)(-AS_INT(r1)); NEXT();
-}
-Val VM_CC ih_NEG_R__t0__r2(VM_IARGS) {
-  if (AS_INT(r2) == INT32_MIN) BAIL(); t0 = (uint32_t)(-AS_INT(r2)); NEXT();
-}
-Val VM_CC ih_NEG_R__t0__r3(VM_IARGS) {
-  if (AS_INT(r3) == INT32_MIN) BAIL(); t0 = (uint32_t)(-AS_INT(r3)); NEXT();
-}
-Val VM_CC ih_NEG_R__t0__r4(VM_IARGS) {
-  if (AS_INT(r4) == INT32_MIN) BAIL(); t0 = (uint32_t)(-AS_INT(r4)); NEXT();
-}
-Val VM_CC ih_NEG_R__t0__r5(VM_IARGS) {
-  if (AS_INT(r5) == INT32_MIN) BAIL(); t0 = (uint32_t)(-AS_INT(r5)); NEXT();
-}
-Val VM_CC ih_NEG_R__t0__r6(VM_IARGS) {
-  if (AS_INT(r6) == INT32_MIN) BAIL(); t0 = (uint32_t)(-AS_INT(r6)); NEXT();
-}
-Val VM_CC ih_NEG_R__t0__r7(VM_IARGS) {
-  if (AS_INT(g_r7) == INT32_MIN) BAIL(); t0 = (uint32_t)(-AS_INT(g_r7)); NEXT();
-}
-Val VM_CC ih_NEG_R__t0__t0(VM_IARGS) {
-  if (AS_INT(t0) == INT32_MIN) BAIL(); t0 = (uint32_t)(-AS_INT(t0)); NEXT();
-}
-Val VM_CC ih_NEG_R__t0__t1(VM_IARGS) {
-  if (AS_INT(t1) == INT32_MIN) BAIL(); t0 = (uint32_t)(-AS_INT(t1)); NEXT();
-}
-Val VM_CC ih_NEG_R__t0__t2(VM_IARGS) {
-  if (AS_INT(t2) == INT32_MIN) BAIL(); t0 = (uint32_t)(-AS_INT(t2)); NEXT();
-}
-Val VM_CC ih_NEG_R__t1__r0(VM_IARGS) {
-  if (AS_INT(r0) == INT32_MIN) BAIL(); t1 = (uint32_t)(-AS_INT(r0)); NEXT();
-}
-Val VM_CC ih_NEG_R__t1__r1(VM_IARGS) {
-  if (AS_INT(r1) == INT32_MIN) BAIL(); t1 = (uint32_t)(-AS_INT(r1)); NEXT();
-}
-Val VM_CC ih_NEG_R__t1__r2(VM_IARGS) {
-  if (AS_INT(r2) == INT32_MIN) BAIL(); t1 = (uint32_t)(-AS_INT(r2)); NEXT();
-}
-Val VM_CC ih_NEG_R__t1__r3(VM_IARGS) {
-  if (AS_INT(r3) == INT32_MIN) BAIL(); t1 = (uint32_t)(-AS_INT(r3)); NEXT();
-}
-Val VM_CC ih_NEG_R__t1__r4(VM_IARGS) {
-  if (AS_INT(r4) == INT32_MIN) BAIL(); t1 = (uint32_t)(-AS_INT(r4)); NEXT();
-}
-Val VM_CC ih_NEG_R__t1__r5(VM_IARGS) {
-  if (AS_INT(r5) == INT32_MIN) BAIL(); t1 = (uint32_t)(-AS_INT(r5)); NEXT();
-}
-Val VM_CC ih_NEG_R__t1__r6(VM_IARGS) {
-  if (AS_INT(r6) == INT32_MIN) BAIL(); t1 = (uint32_t)(-AS_INT(r6)); NEXT();
-}
-Val VM_CC ih_NEG_R__t1__r7(VM_IARGS) {
-  if (AS_INT(g_r7) == INT32_MIN) BAIL(); t1 = (uint32_t)(-AS_INT(g_r7)); NEXT();
-}
-Val VM_CC ih_NEG_R__t1__t0(VM_IARGS) {
-  if (AS_INT(t0) == INT32_MIN) BAIL(); t1 = (uint32_t)(-AS_INT(t0)); NEXT();
-}
-Val VM_CC ih_NEG_R__t1__t1(VM_IARGS) {
-  if (AS_INT(t1) == INT32_MIN) BAIL(); t1 = (uint32_t)(-AS_INT(t1)); NEXT();
-}
-Val VM_CC ih_NEG_R__t1__t2(VM_IARGS) {
-  if (AS_INT(t2) == INT32_MIN) BAIL(); t1 = (uint32_t)(-AS_INT(t2)); NEXT();
-}
-Val VM_CC ih_NEG_R__t2__r0(VM_IARGS) {
-  if (AS_INT(r0) == INT32_MIN) BAIL(); t2 = (uint32_t)(-AS_INT(r0)); NEXT();
-}
-Val VM_CC ih_NEG_R__t2__r1(VM_IARGS) {
-  if (AS_INT(r1) == INT32_MIN) BAIL(); t2 = (uint32_t)(-AS_INT(r1)); NEXT();
-}
-Val VM_CC ih_NEG_R__t2__r2(VM_IARGS) {
-  if (AS_INT(r2) == INT32_MIN) BAIL(); t2 = (uint32_t)(-AS_INT(r2)); NEXT();
-}
-Val VM_CC ih_NEG_R__t2__r3(VM_IARGS) {
-  if (AS_INT(r3) == INT32_MIN) BAIL(); t2 = (uint32_t)(-AS_INT(r3)); NEXT();
-}
-Val VM_CC ih_NEG_R__t2__r4(VM_IARGS) {
-  if (AS_INT(r4) == INT32_MIN) BAIL(); t2 = (uint32_t)(-AS_INT(r4)); NEXT();
-}
-Val VM_CC ih_NEG_R__t2__r5(VM_IARGS) {
-  if (AS_INT(r5) == INT32_MIN) BAIL(); t2 = (uint32_t)(-AS_INT(r5)); NEXT();
-}
-Val VM_CC ih_NEG_R__t2__r6(VM_IARGS) {
-  if (AS_INT(r6) == INT32_MIN) BAIL(); t2 = (uint32_t)(-AS_INT(r6)); NEXT();
-}
-Val VM_CC ih_NEG_R__t2__r7(VM_IARGS) {
-  if (AS_INT(g_r7) == INT32_MIN) BAIL(); t2 = (uint32_t)(-AS_INT(g_r7)); NEXT();
-}
-Val VM_CC ih_NEG_R__t2__t0(VM_IARGS) {
-  if (AS_INT(t0) == INT32_MIN) BAIL(); t2 = (uint32_t)(-AS_INT(t0)); NEXT();
-}
-Val VM_CC ih_NEG_R__t2__t1(VM_IARGS) {
-  if (AS_INT(t1) == INT32_MIN) BAIL(); t2 = (uint32_t)(-AS_INT(t1)); NEXT();
-}
-Val VM_CC ih_NEG_R__t2__t2(VM_IARGS) {
-  if (AS_INT(t2) == INT32_MIN) BAIL(); t2 = (uint32_t)(-AS_INT(t2)); NEXT();
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
-#define NEXT() do { ip += 1; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-#define HOLE_A ((char*)(uintptr_t)0)
-#define HOLE_B ((char*)(uintptr_t)0)
-#define HOLE_C ((char*)(uintptr_t)0)
-#define A32 ((int32_t)0)
-#define AU ((uint32_t)0)
-#define B32 ((int32_t)0)
-#define BU ((uint32_t)0)
-#define C32 ((int32_t)0)
-#define CU ((uint32_t)0)
-#define K64() ((uint64_t)0)
-#define K64B() ((uint64_t)0)
-#define TARGET() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-#define TARGET_ADDR() 0
-#define BAIL() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-#define BAIL2() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-Val VM_CC ih_FNEG_R__r0__r0(VM_IARGS) {
-  r0 = (DBITS(val_todbl(r0)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r0__r1(VM_IARGS) {
-  r0 = (DBITS(val_todbl(r1)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r0__r2(VM_IARGS) {
-  r0 = (DBITS(val_todbl(r2)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r0__r3(VM_IARGS) {
-  r0 = (DBITS(val_todbl(r3)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r0__r4(VM_IARGS) {
-  r0 = (DBITS(val_todbl(r4)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r0__r5(VM_IARGS) {
-  r0 = (DBITS(val_todbl(r5)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r0__r6(VM_IARGS) {
-  r0 = (DBITS(val_todbl(r6)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r0__r7(VM_IARGS) {
-  r0 = (DBITS(val_todbl(g_r7)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r0__t0(VM_IARGS) {
-  r0 = (DBITS(val_todbl(t0)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r0__t1(VM_IARGS) {
-  r0 = (DBITS(val_todbl(t1)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r0__t2(VM_IARGS) {
-  r0 = (DBITS(val_todbl(t2)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r1__r0(VM_IARGS) {
-  r1 = (DBITS(val_todbl(r0)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r1__r1(VM_IARGS) {
-  r1 = (DBITS(val_todbl(r1)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r1__r2(VM_IARGS) {
-  r1 = (DBITS(val_todbl(r2)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r1__r3(VM_IARGS) {
-  r1 = (DBITS(val_todbl(r3)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r1__r4(VM_IARGS) {
-  r1 = (DBITS(val_todbl(r4)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r1__r5(VM_IARGS) {
-  r1 = (DBITS(val_todbl(r5)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r1__r6(VM_IARGS) {
-  r1 = (DBITS(val_todbl(r6)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r1__r7(VM_IARGS) {
-  r1 = (DBITS(val_todbl(g_r7)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r1__t0(VM_IARGS) {
-  r1 = (DBITS(val_todbl(t0)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r1__t1(VM_IARGS) {
-  r1 = (DBITS(val_todbl(t1)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r1__t2(VM_IARGS) {
-  r1 = (DBITS(val_todbl(t2)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r2__r0(VM_IARGS) {
-  r2 = (DBITS(val_todbl(r0)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r2__r1(VM_IARGS) {
-  r2 = (DBITS(val_todbl(r1)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r2__r2(VM_IARGS) {
-  r2 = (DBITS(val_todbl(r2)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r2__r3(VM_IARGS) {
-  r2 = (DBITS(val_todbl(r3)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r2__r4(VM_IARGS) {
-  r2 = (DBITS(val_todbl(r4)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r2__r5(VM_IARGS) {
-  r2 = (DBITS(val_todbl(r5)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r2__r6(VM_IARGS) {
-  r2 = (DBITS(val_todbl(r6)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r2__r7(VM_IARGS) {
-  r2 = (DBITS(val_todbl(g_r7)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r2__t0(VM_IARGS) {
-  r2 = (DBITS(val_todbl(t0)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r2__t1(VM_IARGS) {
-  r2 = (DBITS(val_todbl(t1)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r2__t2(VM_IARGS) {
-  r2 = (DBITS(val_todbl(t2)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r3__r0(VM_IARGS) {
-  r3 = (DBITS(val_todbl(r0)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r3__r1(VM_IARGS) {
-  r3 = (DBITS(val_todbl(r1)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r3__r2(VM_IARGS) {
-  r3 = (DBITS(val_todbl(r2)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r3__r3(VM_IARGS) {
-  r3 = (DBITS(val_todbl(r3)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r3__r4(VM_IARGS) {
-  r3 = (DBITS(val_todbl(r4)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r3__r5(VM_IARGS) {
-  r3 = (DBITS(val_todbl(r5)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r3__r6(VM_IARGS) {
-  r3 = (DBITS(val_todbl(r6)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r3__r7(VM_IARGS) {
-  r3 = (DBITS(val_todbl(g_r7)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r3__t0(VM_IARGS) {
-  r3 = (DBITS(val_todbl(t0)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r3__t1(VM_IARGS) {
-  r3 = (DBITS(val_todbl(t1)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r3__t2(VM_IARGS) {
-  r3 = (DBITS(val_todbl(t2)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r4__r0(VM_IARGS) {
-  r4 = (DBITS(val_todbl(r0)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r4__r1(VM_IARGS) {
-  r4 = (DBITS(val_todbl(r1)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r4__r2(VM_IARGS) {
-  r4 = (DBITS(val_todbl(r2)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r4__r3(VM_IARGS) {
-  r4 = (DBITS(val_todbl(r3)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r4__r4(VM_IARGS) {
-  r4 = (DBITS(val_todbl(r4)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r4__r5(VM_IARGS) {
-  r4 = (DBITS(val_todbl(r5)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r4__r6(VM_IARGS) {
-  r4 = (DBITS(val_todbl(r6)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r4__r7(VM_IARGS) {
-  r4 = (DBITS(val_todbl(g_r7)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r4__t0(VM_IARGS) {
-  r4 = (DBITS(val_todbl(t0)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r4__t1(VM_IARGS) {
-  r4 = (DBITS(val_todbl(t1)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r4__t2(VM_IARGS) {
-  r4 = (DBITS(val_todbl(t2)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r5__r0(VM_IARGS) {
-  r5 = (DBITS(val_todbl(r0)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r5__r1(VM_IARGS) {
-  r5 = (DBITS(val_todbl(r1)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r5__r2(VM_IARGS) {
-  r5 = (DBITS(val_todbl(r2)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r5__r3(VM_IARGS) {
-  r5 = (DBITS(val_todbl(r3)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r5__r4(VM_IARGS) {
-  r5 = (DBITS(val_todbl(r4)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r5__r5(VM_IARGS) {
-  r5 = (DBITS(val_todbl(r5)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r5__r6(VM_IARGS) {
-  r5 = (DBITS(val_todbl(r6)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r5__r7(VM_IARGS) {
-  r5 = (DBITS(val_todbl(g_r7)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r5__t0(VM_IARGS) {
-  r5 = (DBITS(val_todbl(t0)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r5__t1(VM_IARGS) {
-  r5 = (DBITS(val_todbl(t1)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r5__t2(VM_IARGS) {
-  r5 = (DBITS(val_todbl(t2)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r6__r0(VM_IARGS) {
-  r6 = (DBITS(val_todbl(r0)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r6__r1(VM_IARGS) {
-  r6 = (DBITS(val_todbl(r1)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r6__r2(VM_IARGS) {
-  r6 = (DBITS(val_todbl(r2)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r6__r3(VM_IARGS) {
-  r6 = (DBITS(val_todbl(r3)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r6__r4(VM_IARGS) {
-  r6 = (DBITS(val_todbl(r4)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r6__r5(VM_IARGS) {
-  r6 = (DBITS(val_todbl(r5)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r6__r6(VM_IARGS) {
-  r6 = (DBITS(val_todbl(r6)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r6__r7(VM_IARGS) {
-  r6 = (DBITS(val_todbl(g_r7)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r6__t0(VM_IARGS) {
-  r6 = (DBITS(val_todbl(t0)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r6__t1(VM_IARGS) {
-  r6 = (DBITS(val_todbl(t1)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r6__t2(VM_IARGS) {
-  r6 = (DBITS(val_todbl(t2)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r7__r0(VM_IARGS) {
-  g_r7 = (DBITS(val_todbl(r0)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r7__r1(VM_IARGS) {
-  g_r7 = (DBITS(val_todbl(r1)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r7__r2(VM_IARGS) {
-  g_r7 = (DBITS(val_todbl(r2)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r7__r3(VM_IARGS) {
-  g_r7 = (DBITS(val_todbl(r3)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r7__r4(VM_IARGS) {
-  g_r7 = (DBITS(val_todbl(r4)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r7__r5(VM_IARGS) {
-  g_r7 = (DBITS(val_todbl(r5)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r7__r6(VM_IARGS) {
-  g_r7 = (DBITS(val_todbl(r6)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r7__r7(VM_IARGS) {
-  g_r7 = (DBITS(val_todbl(g_r7)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r7__t0(VM_IARGS) {
-  g_r7 = (DBITS(val_todbl(t0)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r7__t1(VM_IARGS) {
-  g_r7 = (DBITS(val_todbl(t1)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__r7__t2(VM_IARGS) {
-  g_r7 = (DBITS(val_todbl(t2)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__t0__r0(VM_IARGS) {
-  t0 = (DBITS(val_todbl(r0)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__t0__r1(VM_IARGS) {
-  t0 = (DBITS(val_todbl(r1)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__t0__r2(VM_IARGS) {
-  t0 = (DBITS(val_todbl(r2)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__t0__r3(VM_IARGS) {
-  t0 = (DBITS(val_todbl(r3)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__t0__r4(VM_IARGS) {
-  t0 = (DBITS(val_todbl(r4)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__t0__r5(VM_IARGS) {
-  t0 = (DBITS(val_todbl(r5)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__t0__r6(VM_IARGS) {
-  t0 = (DBITS(val_todbl(r6)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__t0__r7(VM_IARGS) {
-  t0 = (DBITS(val_todbl(g_r7)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__t0__t0(VM_IARGS) {
-  t0 = (DBITS(val_todbl(t0)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__t0__t1(VM_IARGS) {
-  t0 = (DBITS(val_todbl(t1)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__t0__t2(VM_IARGS) {
-  t0 = (DBITS(val_todbl(t2)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__t1__r0(VM_IARGS) {
-  t1 = (DBITS(val_todbl(r0)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__t1__r1(VM_IARGS) {
-  t1 = (DBITS(val_todbl(r1)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__t1__r2(VM_IARGS) {
-  t1 = (DBITS(val_todbl(r2)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__t1__r3(VM_IARGS) {
-  t1 = (DBITS(val_todbl(r3)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__t1__r4(VM_IARGS) {
-  t1 = (DBITS(val_todbl(r4)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__t1__r5(VM_IARGS) {
-  t1 = (DBITS(val_todbl(r5)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__t1__r6(VM_IARGS) {
-  t1 = (DBITS(val_todbl(r6)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__t1__r7(VM_IARGS) {
-  t1 = (DBITS(val_todbl(g_r7)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__t1__t0(VM_IARGS) {
-  t1 = (DBITS(val_todbl(t0)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__t1__t1(VM_IARGS) {
-  t1 = (DBITS(val_todbl(t1)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__t1__t2(VM_IARGS) {
-  t1 = (DBITS(val_todbl(t2)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__t2__r0(VM_IARGS) {
-  t2 = (DBITS(val_todbl(r0)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__t2__r1(VM_IARGS) {
-  t2 = (DBITS(val_todbl(r1)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__t2__r2(VM_IARGS) {
-  t2 = (DBITS(val_todbl(r2)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__t2__r3(VM_IARGS) {
-  t2 = (DBITS(val_todbl(r3)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__t2__r4(VM_IARGS) {
-  t2 = (DBITS(val_todbl(r4)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__t2__r5(VM_IARGS) {
-  t2 = (DBITS(val_todbl(r5)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__t2__r6(VM_IARGS) {
-  t2 = (DBITS(val_todbl(r6)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__t2__r7(VM_IARGS) {
-  t2 = (DBITS(val_todbl(g_r7)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__t2__t0(VM_IARGS) {
-  t2 = (DBITS(val_todbl(t0)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__t2__t1(VM_IARGS) {
-  t2 = (DBITS(val_todbl(t1)) ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_FNEG_R__t2__t2(VM_IARGS) {
-  t2 = (DBITS(val_todbl(t2)) ^ SIGN_BIT); NEXT();
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
-#define NEXT() do { ip += 1; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-#define HOLE_A ((char*)(uintptr_t)0)
-#define HOLE_B ((char*)(uintptr_t)0)
-#define HOLE_C ((char*)(uintptr_t)0)
-#define A32 ((int32_t)0)
-#define AU ((uint32_t)0)
-#define B32 ((int32_t)0)
-#define BU ((uint32_t)0)
-#define C32 ((int32_t)0)
-#define CU ((uint32_t)0)
-#define K64() ((uint64_t)0)
-#define K64B() ((uint64_t)0)
-#define TARGET() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-#define TARGET_ADDR() 0
-#define BAIL() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-#define BAIL2() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-Val VM_CC ih_XNEG_FF__f0__f0(VM_IARGS) {
-  uint64_t u = DBITS(f0); __asm__("" : "+r"(u)); f0 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f0__f1(VM_IARGS) {
-  uint64_t u = DBITS(f1); __asm__("" : "+r"(u)); f0 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f0__f2(VM_IARGS) {
-  uint64_t u = DBITS(f2); __asm__("" : "+r"(u)); f0 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f0__f3(VM_IARGS) {
-  uint64_t u = DBITS(f3); __asm__("" : "+r"(u)); f0 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f0__f4(VM_IARGS) {
-  uint64_t u = DBITS(f4); __asm__("" : "+r"(u)); f0 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f0__f5(VM_IARGS) {
-  uint64_t u = DBITS(f5); __asm__("" : "+r"(u)); f0 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f0__f6(VM_IARGS) {
-  uint64_t u = DBITS(f6); __asm__("" : "+r"(u)); f0 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f0__f7(VM_IARGS) {
-  uint64_t u = DBITS(f7); __asm__("" : "+r"(u)); f0 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f1__f0(VM_IARGS) {
-  uint64_t u = DBITS(f0); __asm__("" : "+r"(u)); f1 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f1__f1(VM_IARGS) {
-  uint64_t u = DBITS(f1); __asm__("" : "+r"(u)); f1 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f1__f2(VM_IARGS) {
-  uint64_t u = DBITS(f2); __asm__("" : "+r"(u)); f1 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f1__f3(VM_IARGS) {
-  uint64_t u = DBITS(f3); __asm__("" : "+r"(u)); f1 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f1__f4(VM_IARGS) {
-  uint64_t u = DBITS(f4); __asm__("" : "+r"(u)); f1 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f1__f5(VM_IARGS) {
-  uint64_t u = DBITS(f5); __asm__("" : "+r"(u)); f1 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f1__f6(VM_IARGS) {
-  uint64_t u = DBITS(f6); __asm__("" : "+r"(u)); f1 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f1__f7(VM_IARGS) {
-  uint64_t u = DBITS(f7); __asm__("" : "+r"(u)); f1 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f2__f0(VM_IARGS) {
-  uint64_t u = DBITS(f0); __asm__("" : "+r"(u)); f2 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f2__f1(VM_IARGS) {
-  uint64_t u = DBITS(f1); __asm__("" : "+r"(u)); f2 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f2__f2(VM_IARGS) {
-  uint64_t u = DBITS(f2); __asm__("" : "+r"(u)); f2 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f2__f3(VM_IARGS) {
-  uint64_t u = DBITS(f3); __asm__("" : "+r"(u)); f2 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f2__f4(VM_IARGS) {
-  uint64_t u = DBITS(f4); __asm__("" : "+r"(u)); f2 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f2__f5(VM_IARGS) {
-  uint64_t u = DBITS(f5); __asm__("" : "+r"(u)); f2 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f2__f6(VM_IARGS) {
-  uint64_t u = DBITS(f6); __asm__("" : "+r"(u)); f2 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f2__f7(VM_IARGS) {
-  uint64_t u = DBITS(f7); __asm__("" : "+r"(u)); f2 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f3__f0(VM_IARGS) {
-  uint64_t u = DBITS(f0); __asm__("" : "+r"(u)); f3 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f3__f1(VM_IARGS) {
-  uint64_t u = DBITS(f1); __asm__("" : "+r"(u)); f3 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f3__f2(VM_IARGS) {
-  uint64_t u = DBITS(f2); __asm__("" : "+r"(u)); f3 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f3__f3(VM_IARGS) {
-  uint64_t u = DBITS(f3); __asm__("" : "+r"(u)); f3 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f3__f4(VM_IARGS) {
-  uint64_t u = DBITS(f4); __asm__("" : "+r"(u)); f3 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f3__f5(VM_IARGS) {
-  uint64_t u = DBITS(f5); __asm__("" : "+r"(u)); f3 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f3__f6(VM_IARGS) {
-  uint64_t u = DBITS(f6); __asm__("" : "+r"(u)); f3 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f3__f7(VM_IARGS) {
-  uint64_t u = DBITS(f7); __asm__("" : "+r"(u)); f3 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f4__f0(VM_IARGS) {
-  uint64_t u = DBITS(f0); __asm__("" : "+r"(u)); f4 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f4__f1(VM_IARGS) {
-  uint64_t u = DBITS(f1); __asm__("" : "+r"(u)); f4 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f4__f2(VM_IARGS) {
-  uint64_t u = DBITS(f2); __asm__("" : "+r"(u)); f4 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f4__f3(VM_IARGS) {
-  uint64_t u = DBITS(f3); __asm__("" : "+r"(u)); f4 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f4__f4(VM_IARGS) {
-  uint64_t u = DBITS(f4); __asm__("" : "+r"(u)); f4 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f4__f5(VM_IARGS) {
-  uint64_t u = DBITS(f5); __asm__("" : "+r"(u)); f4 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f4__f6(VM_IARGS) {
-  uint64_t u = DBITS(f6); __asm__("" : "+r"(u)); f4 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f4__f7(VM_IARGS) {
-  uint64_t u = DBITS(f7); __asm__("" : "+r"(u)); f4 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f5__f0(VM_IARGS) {
-  uint64_t u = DBITS(f0); __asm__("" : "+r"(u)); f5 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f5__f1(VM_IARGS) {
-  uint64_t u = DBITS(f1); __asm__("" : "+r"(u)); f5 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f5__f2(VM_IARGS) {
-  uint64_t u = DBITS(f2); __asm__("" : "+r"(u)); f5 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f5__f3(VM_IARGS) {
-  uint64_t u = DBITS(f3); __asm__("" : "+r"(u)); f5 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f5__f4(VM_IARGS) {
-  uint64_t u = DBITS(f4); __asm__("" : "+r"(u)); f5 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f5__f5(VM_IARGS) {
-  uint64_t u = DBITS(f5); __asm__("" : "+r"(u)); f5 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f5__f6(VM_IARGS) {
-  uint64_t u = DBITS(f6); __asm__("" : "+r"(u)); f5 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f5__f7(VM_IARGS) {
-  uint64_t u = DBITS(f7); __asm__("" : "+r"(u)); f5 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f6__f0(VM_IARGS) {
-  uint64_t u = DBITS(f0); __asm__("" : "+r"(u)); f6 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f6__f1(VM_IARGS) {
-  uint64_t u = DBITS(f1); __asm__("" : "+r"(u)); f6 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f6__f2(VM_IARGS) {
-  uint64_t u = DBITS(f2); __asm__("" : "+r"(u)); f6 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f6__f3(VM_IARGS) {
-  uint64_t u = DBITS(f3); __asm__("" : "+r"(u)); f6 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f6__f4(VM_IARGS) {
-  uint64_t u = DBITS(f4); __asm__("" : "+r"(u)); f6 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f6__f5(VM_IARGS) {
-  uint64_t u = DBITS(f5); __asm__("" : "+r"(u)); f6 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f6__f6(VM_IARGS) {
-  uint64_t u = DBITS(f6); __asm__("" : "+r"(u)); f6 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f6__f7(VM_IARGS) {
-  uint64_t u = DBITS(f7); __asm__("" : "+r"(u)); f6 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f7__f0(VM_IARGS) {
-  uint64_t u = DBITS(f0); __asm__("" : "+r"(u)); f7 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f7__f1(VM_IARGS) {
-  uint64_t u = DBITS(f1); __asm__("" : "+r"(u)); f7 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f7__f2(VM_IARGS) {
-  uint64_t u = DBITS(f2); __asm__("" : "+r"(u)); f7 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f7__f3(VM_IARGS) {
-  uint64_t u = DBITS(f3); __asm__("" : "+r"(u)); f7 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f7__f4(VM_IARGS) {
-  uint64_t u = DBITS(f4); __asm__("" : "+r"(u)); f7 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f7__f5(VM_IARGS) {
-  uint64_t u = DBITS(f5); __asm__("" : "+r"(u)); f7 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f7__f6(VM_IARGS) {
-  uint64_t u = DBITS(f6); __asm__("" : "+r"(u)); f7 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-Val VM_CC ih_XNEG_FF__f7__f7(VM_IARGS) {
-  uint64_t u = DBITS(f7); __asm__("" : "+r"(u)); f7 = AS_DBL(u ^ SIGN_BIT); NEXT();
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
-#define NEXT() do { ip += 1; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-#define HOLE_A ((char*)(uintptr_t)0)
-#define HOLE_B ((char*)(uintptr_t)0)
-#define HOLE_C ((char*)(uintptr_t)0)
-#define A32 ((int32_t)0)
-#define AU ((uint32_t)0)
-#define B32 ((int32_t)0)
-#define BU ((uint32_t)0)
-#define C32 ((int32_t)0)
-#define CU ((uint32_t)0)
-#define K64() ((uint64_t)0)
-#define K64B() ((uint64_t)0)
-#define TARGET() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-#define TARGET_ADDR() 0
-#define BAIL() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-#define BAIL2() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-Val VM_CC ih_NOT_R__r0__r0(VM_IARGS) {
-  r0 = MKBOOL(IS_FALSY(r0)); NEXT();
-}
-Val VM_CC ih_NOT_R__r0__r1(VM_IARGS) {
-  r0 = MKBOOL(IS_FALSY(r1)); NEXT();
-}
-Val VM_CC ih_NOT_R__r0__r2(VM_IARGS) {
-  r0 = MKBOOL(IS_FALSY(r2)); NEXT();
-}
-Val VM_CC ih_NOT_R__r0__r3(VM_IARGS) {
-  r0 = MKBOOL(IS_FALSY(r3)); NEXT();
-}
-Val VM_CC ih_NOT_R__r0__r4(VM_IARGS) {
-  r0 = MKBOOL(IS_FALSY(r4)); NEXT();
-}
-Val VM_CC ih_NOT_R__r0__r5(VM_IARGS) {
-  r0 = MKBOOL(IS_FALSY(r5)); NEXT();
-}
-Val VM_CC ih_NOT_R__r0__r6(VM_IARGS) {
-  r0 = MKBOOL(IS_FALSY(r6)); NEXT();
-}
-Val VM_CC ih_NOT_R__r0__r7(VM_IARGS) {
-  r0 = MKBOOL(IS_FALSY(g_r7)); NEXT();
-}
-Val VM_CC ih_NOT_R__r0__t0(VM_IARGS) {
-  r0 = MKBOOL(IS_FALSY(t0)); NEXT();
-}
-Val VM_CC ih_NOT_R__r0__t1(VM_IARGS) {
-  r0 = MKBOOL(IS_FALSY(t1)); NEXT();
-}
-Val VM_CC ih_NOT_R__r0__t2(VM_IARGS) {
-  r0 = MKBOOL(IS_FALSY(t2)); NEXT();
-}
-Val VM_CC ih_NOT_R__r1__r0(VM_IARGS) {
-  r1 = MKBOOL(IS_FALSY(r0)); NEXT();
-}
-Val VM_CC ih_NOT_R__r1__r1(VM_IARGS) {
-  r1 = MKBOOL(IS_FALSY(r1)); NEXT();
-}
-Val VM_CC ih_NOT_R__r1__r2(VM_IARGS) {
-  r1 = MKBOOL(IS_FALSY(r2)); NEXT();
-}
-Val VM_CC ih_NOT_R__r1__r3(VM_IARGS) {
-  r1 = MKBOOL(IS_FALSY(r3)); NEXT();
-}
-Val VM_CC ih_NOT_R__r1__r4(VM_IARGS) {
-  r1 = MKBOOL(IS_FALSY(r4)); NEXT();
-}
-Val VM_CC ih_NOT_R__r1__r5(VM_IARGS) {
-  r1 = MKBOOL(IS_FALSY(r5)); NEXT();
-}
-Val VM_CC ih_NOT_R__r1__r6(VM_IARGS) {
-  r1 = MKBOOL(IS_FALSY(r6)); NEXT();
-}
-Val VM_CC ih_NOT_R__r1__r7(VM_IARGS) {
-  r1 = MKBOOL(IS_FALSY(g_r7)); NEXT();
-}
-Val VM_CC ih_NOT_R__r1__t0(VM_IARGS) {
-  r1 = MKBOOL(IS_FALSY(t0)); NEXT();
-}
-Val VM_CC ih_NOT_R__r1__t1(VM_IARGS) {
-  r1 = MKBOOL(IS_FALSY(t1)); NEXT();
-}
-Val VM_CC ih_NOT_R__r1__t2(VM_IARGS) {
-  r1 = MKBOOL(IS_FALSY(t2)); NEXT();
-}
-Val VM_CC ih_NOT_R__r2__r0(VM_IARGS) {
-  r2 = MKBOOL(IS_FALSY(r0)); NEXT();
-}
-Val VM_CC ih_NOT_R__r2__r1(VM_IARGS) {
-  r2 = MKBOOL(IS_FALSY(r1)); NEXT();
-}
-Val VM_CC ih_NOT_R__r2__r2(VM_IARGS) {
-  r2 = MKBOOL(IS_FALSY(r2)); NEXT();
-}
-Val VM_CC ih_NOT_R__r2__r3(VM_IARGS) {
-  r2 = MKBOOL(IS_FALSY(r3)); NEXT();
-}
-Val VM_CC ih_NOT_R__r2__r4(VM_IARGS) {
-  r2 = MKBOOL(IS_FALSY(r4)); NEXT();
-}
-Val VM_CC ih_NOT_R__r2__r5(VM_IARGS) {
-  r2 = MKBOOL(IS_FALSY(r5)); NEXT();
-}
-Val VM_CC ih_NOT_R__r2__r6(VM_IARGS) {
-  r2 = MKBOOL(IS_FALSY(r6)); NEXT();
-}
-Val VM_CC ih_NOT_R__r2__r7(VM_IARGS) {
-  r2 = MKBOOL(IS_FALSY(g_r7)); NEXT();
-}
-Val VM_CC ih_NOT_R__r2__t0(VM_IARGS) {
-  r2 = MKBOOL(IS_FALSY(t0)); NEXT();
-}
-Val VM_CC ih_NOT_R__r2__t1(VM_IARGS) {
-  r2 = MKBOOL(IS_FALSY(t1)); NEXT();
-}
-Val VM_CC ih_NOT_R__r2__t2(VM_IARGS) {
-  r2 = MKBOOL(IS_FALSY(t2)); NEXT();
-}
-Val VM_CC ih_NOT_R__r3__r0(VM_IARGS) {
-  r3 = MKBOOL(IS_FALSY(r0)); NEXT();
-}
-Val VM_CC ih_NOT_R__r3__r1(VM_IARGS) {
-  r3 = MKBOOL(IS_FALSY(r1)); NEXT();
-}
-Val VM_CC ih_NOT_R__r3__r2(VM_IARGS) {
-  r3 = MKBOOL(IS_FALSY(r2)); NEXT();
-}
-Val VM_CC ih_NOT_R__r3__r3(VM_IARGS) {
-  r3 = MKBOOL(IS_FALSY(r3)); NEXT();
-}
-Val VM_CC ih_NOT_R__r3__r4(VM_IARGS) {
-  r3 = MKBOOL(IS_FALSY(r4)); NEXT();
-}
-Val VM_CC ih_NOT_R__r3__r5(VM_IARGS) {
-  r3 = MKBOOL(IS_FALSY(r5)); NEXT();
-}
-Val VM_CC ih_NOT_R__r3__r6(VM_IARGS) {
-  r3 = MKBOOL(IS_FALSY(r6)); NEXT();
-}
-Val VM_CC ih_NOT_R__r3__r7(VM_IARGS) {
-  r3 = MKBOOL(IS_FALSY(g_r7)); NEXT();
-}
-Val VM_CC ih_NOT_R__r3__t0(VM_IARGS) {
-  r3 = MKBOOL(IS_FALSY(t0)); NEXT();
-}
-Val VM_CC ih_NOT_R__r3__t1(VM_IARGS) {
-  r3 = MKBOOL(IS_FALSY(t1)); NEXT();
-}
-Val VM_CC ih_NOT_R__r3__t2(VM_IARGS) {
-  r3 = MKBOOL(IS_FALSY(t2)); NEXT();
-}
-Val VM_CC ih_NOT_R__r4__r0(VM_IARGS) {
-  r4 = MKBOOL(IS_FALSY(r0)); NEXT();
-}
-Val VM_CC ih_NOT_R__r4__r1(VM_IARGS) {
-  r4 = MKBOOL(IS_FALSY(r1)); NEXT();
-}
-Val VM_CC ih_NOT_R__r4__r2(VM_IARGS) {
-  r4 = MKBOOL(IS_FALSY(r2)); NEXT();
-}
-Val VM_CC ih_NOT_R__r4__r3(VM_IARGS) {
-  r4 = MKBOOL(IS_FALSY(r3)); NEXT();
-}
-Val VM_CC ih_NOT_R__r4__r4(VM_IARGS) {
-  r4 = MKBOOL(IS_FALSY(r4)); NEXT();
-}
-Val VM_CC ih_NOT_R__r4__r5(VM_IARGS) {
-  r4 = MKBOOL(IS_FALSY(r5)); NEXT();
-}
-Val VM_CC ih_NOT_R__r4__r6(VM_IARGS) {
-  r4 = MKBOOL(IS_FALSY(r6)); NEXT();
-}
-Val VM_CC ih_NOT_R__r4__r7(VM_IARGS) {
-  r4 = MKBOOL(IS_FALSY(g_r7)); NEXT();
-}
-Val VM_CC ih_NOT_R__r4__t0(VM_IARGS) {
-  r4 = MKBOOL(IS_FALSY(t0)); NEXT();
-}
-Val VM_CC ih_NOT_R__r4__t1(VM_IARGS) {
-  r4 = MKBOOL(IS_FALSY(t1)); NEXT();
-}
-Val VM_CC ih_NOT_R__r4__t2(VM_IARGS) {
-  r4 = MKBOOL(IS_FALSY(t2)); NEXT();
-}
-Val VM_CC ih_NOT_R__r5__r0(VM_IARGS) {
-  r5 = MKBOOL(IS_FALSY(r0)); NEXT();
-}
-Val VM_CC ih_NOT_R__r5__r1(VM_IARGS) {
-  r5 = MKBOOL(IS_FALSY(r1)); NEXT();
-}
-Val VM_CC ih_NOT_R__r5__r2(VM_IARGS) {
-  r5 = MKBOOL(IS_FALSY(r2)); NEXT();
-}
-Val VM_CC ih_NOT_R__r5__r3(VM_IARGS) {
-  r5 = MKBOOL(IS_FALSY(r3)); NEXT();
-}
-Val VM_CC ih_NOT_R__r5__r4(VM_IARGS) {
-  r5 = MKBOOL(IS_FALSY(r4)); NEXT();
-}
-Val VM_CC ih_NOT_R__r5__r5(VM_IARGS) {
-  r5 = MKBOOL(IS_FALSY(r5)); NEXT();
-}
-Val VM_CC ih_NOT_R__r5__r6(VM_IARGS) {
-  r5 = MKBOOL(IS_FALSY(r6)); NEXT();
-}
-Val VM_CC ih_NOT_R__r5__r7(VM_IARGS) {
-  r5 = MKBOOL(IS_FALSY(g_r7)); NEXT();
-}
-Val VM_CC ih_NOT_R__r5__t0(VM_IARGS) {
-  r5 = MKBOOL(IS_FALSY(t0)); NEXT();
-}
-Val VM_CC ih_NOT_R__r5__t1(VM_IARGS) {
-  r5 = MKBOOL(IS_FALSY(t1)); NEXT();
-}
-Val VM_CC ih_NOT_R__r5__t2(VM_IARGS) {
-  r5 = MKBOOL(IS_FALSY(t2)); NEXT();
-}
-Val VM_CC ih_NOT_R__r6__r0(VM_IARGS) {
-  r6 = MKBOOL(IS_FALSY(r0)); NEXT();
-}
-Val VM_CC ih_NOT_R__r6__r1(VM_IARGS) {
-  r6 = MKBOOL(IS_FALSY(r1)); NEXT();
-}
-Val VM_CC ih_NOT_R__r6__r2(VM_IARGS) {
-  r6 = MKBOOL(IS_FALSY(r2)); NEXT();
-}
-Val VM_CC ih_NOT_R__r6__r3(VM_IARGS) {
-  r6 = MKBOOL(IS_FALSY(r3)); NEXT();
-}
-Val VM_CC ih_NOT_R__r6__r4(VM_IARGS) {
-  r6 = MKBOOL(IS_FALSY(r4)); NEXT();
-}
-Val VM_CC ih_NOT_R__r6__r5(VM_IARGS) {
-  r6 = MKBOOL(IS_FALSY(r5)); NEXT();
-}
-Val VM_CC ih_NOT_R__r6__r6(VM_IARGS) {
-  r6 = MKBOOL(IS_FALSY(r6)); NEXT();
-}
-Val VM_CC ih_NOT_R__r6__r7(VM_IARGS) {
-  r6 = MKBOOL(IS_FALSY(g_r7)); NEXT();
-}
-Val VM_CC ih_NOT_R__r6__t0(VM_IARGS) {
-  r6 = MKBOOL(IS_FALSY(t0)); NEXT();
-}
-Val VM_CC ih_NOT_R__r6__t1(VM_IARGS) {
-  r6 = MKBOOL(IS_FALSY(t1)); NEXT();
-}
-Val VM_CC ih_NOT_R__r6__t2(VM_IARGS) {
-  r6 = MKBOOL(IS_FALSY(t2)); NEXT();
-}
-Val VM_CC ih_NOT_R__r7__r0(VM_IARGS) {
-  g_r7 = MKBOOL(IS_FALSY(r0)); NEXT();
-}
-Val VM_CC ih_NOT_R__r7__r1(VM_IARGS) {
-  g_r7 = MKBOOL(IS_FALSY(r1)); NEXT();
-}
-Val VM_CC ih_NOT_R__r7__r2(VM_IARGS) {
-  g_r7 = MKBOOL(IS_FALSY(r2)); NEXT();
-}
-Val VM_CC ih_NOT_R__r7__r3(VM_IARGS) {
-  g_r7 = MKBOOL(IS_FALSY(r3)); NEXT();
-}
-Val VM_CC ih_NOT_R__r7__r4(VM_IARGS) {
-  g_r7 = MKBOOL(IS_FALSY(r4)); NEXT();
-}
-Val VM_CC ih_NOT_R__r7__r5(VM_IARGS) {
-  g_r7 = MKBOOL(IS_FALSY(r5)); NEXT();
-}
-Val VM_CC ih_NOT_R__r7__r6(VM_IARGS) {
-  g_r7 = MKBOOL(IS_FALSY(r6)); NEXT();
-}
-Val VM_CC ih_NOT_R__r7__r7(VM_IARGS) {
-  g_r7 = MKBOOL(IS_FALSY(g_r7)); NEXT();
-}
-Val VM_CC ih_NOT_R__r7__t0(VM_IARGS) {
-  g_r7 = MKBOOL(IS_FALSY(t0)); NEXT();
-}
-Val VM_CC ih_NOT_R__r7__t1(VM_IARGS) {
-  g_r7 = MKBOOL(IS_FALSY(t1)); NEXT();
-}
-Val VM_CC ih_NOT_R__r7__t2(VM_IARGS) {
-  g_r7 = MKBOOL(IS_FALSY(t2)); NEXT();
-}
-Val VM_CC ih_NOT_R__t0__r0(VM_IARGS) {
-  t0 = MKBOOL(IS_FALSY(r0)); NEXT();
-}
-Val VM_CC ih_NOT_R__t0__r1(VM_IARGS) {
-  t0 = MKBOOL(IS_FALSY(r1)); NEXT();
-}
-Val VM_CC ih_NOT_R__t0__r2(VM_IARGS) {
-  t0 = MKBOOL(IS_FALSY(r2)); NEXT();
-}
-Val VM_CC ih_NOT_R__t0__r3(VM_IARGS) {
-  t0 = MKBOOL(IS_FALSY(r3)); NEXT();
-}
-Val VM_CC ih_NOT_R__t0__r4(VM_IARGS) {
-  t0 = MKBOOL(IS_FALSY(r4)); NEXT();
-}
-Val VM_CC ih_NOT_R__t0__r5(VM_IARGS) {
-  t0 = MKBOOL(IS_FALSY(r5)); NEXT();
-}
-Val VM_CC ih_NOT_R__t0__r6(VM_IARGS) {
-  t0 = MKBOOL(IS_FALSY(r6)); NEXT();
-}
-Val VM_CC ih_NOT_R__t0__r7(VM_IARGS) {
-  t0 = MKBOOL(IS_FALSY(g_r7)); NEXT();
-}
-Val VM_CC ih_NOT_R__t0__t0(VM_IARGS) {
-  t0 = MKBOOL(IS_FALSY(t0)); NEXT();
-}
-Val VM_CC ih_NOT_R__t0__t1(VM_IARGS) {
-  t0 = MKBOOL(IS_FALSY(t1)); NEXT();
-}
-Val VM_CC ih_NOT_R__t0__t2(VM_IARGS) {
-  t0 = MKBOOL(IS_FALSY(t2)); NEXT();
-}
-Val VM_CC ih_NOT_R__t1__r0(VM_IARGS) {
-  t1 = MKBOOL(IS_FALSY(r0)); NEXT();
-}
-Val VM_CC ih_NOT_R__t1__r1(VM_IARGS) {
-  t1 = MKBOOL(IS_FALSY(r1)); NEXT();
-}
-Val VM_CC ih_NOT_R__t1__r2(VM_IARGS) {
-  t1 = MKBOOL(IS_FALSY(r2)); NEXT();
-}
-Val VM_CC ih_NOT_R__t1__r3(VM_IARGS) {
-  t1 = MKBOOL(IS_FALSY(r3)); NEXT();
-}
-Val VM_CC ih_NOT_R__t1__r4(VM_IARGS) {
-  t1 = MKBOOL(IS_FALSY(r4)); NEXT();
-}
-Val VM_CC ih_NOT_R__t1__r5(VM_IARGS) {
-  t1 = MKBOOL(IS_FALSY(r5)); NEXT();
-}
-Val VM_CC ih_NOT_R__t1__r6(VM_IARGS) {
-  t1 = MKBOOL(IS_FALSY(r6)); NEXT();
-}
-Val VM_CC ih_NOT_R__t1__r7(VM_IARGS) {
-  t1 = MKBOOL(IS_FALSY(g_r7)); NEXT();
-}
-Val VM_CC ih_NOT_R__t1__t0(VM_IARGS) {
-  t1 = MKBOOL(IS_FALSY(t0)); NEXT();
-}
-Val VM_CC ih_NOT_R__t1__t1(VM_IARGS) {
-  t1 = MKBOOL(IS_FALSY(t1)); NEXT();
-}
-Val VM_CC ih_NOT_R__t1__t2(VM_IARGS) {
-  t1 = MKBOOL(IS_FALSY(t2)); NEXT();
-}
-Val VM_CC ih_NOT_R__t2__r0(VM_IARGS) {
-  t2 = MKBOOL(IS_FALSY(r0)); NEXT();
-}
-Val VM_CC ih_NOT_R__t2__r1(VM_IARGS) {
-  t2 = MKBOOL(IS_FALSY(r1)); NEXT();
-}
-Val VM_CC ih_NOT_R__t2__r2(VM_IARGS) {
-  t2 = MKBOOL(IS_FALSY(r2)); NEXT();
-}
-Val VM_CC ih_NOT_R__t2__r3(VM_IARGS) {
-  t2 = MKBOOL(IS_FALSY(r3)); NEXT();
-}
-Val VM_CC ih_NOT_R__t2__r4(VM_IARGS) {
-  t2 = MKBOOL(IS_FALSY(r4)); NEXT();
-}
-Val VM_CC ih_NOT_R__t2__r5(VM_IARGS) {
-  t2 = MKBOOL(IS_FALSY(r5)); NEXT();
-}
-Val VM_CC ih_NOT_R__t2__r6(VM_IARGS) {
-  t2 = MKBOOL(IS_FALSY(r6)); NEXT();
-}
-Val VM_CC ih_NOT_R__t2__r7(VM_IARGS) {
-  t2 = MKBOOL(IS_FALSY(g_r7)); NEXT();
-}
-Val VM_CC ih_NOT_R__t2__t0(VM_IARGS) {
-  t2 = MKBOOL(IS_FALSY(t0)); NEXT();
-}
-Val VM_CC ih_NOT_R__t2__t1(VM_IARGS) {
-  t2 = MKBOOL(IS_FALSY(t1)); NEXT();
-}
-Val VM_CC ih_NOT_R__t2__t2(VM_IARGS) {
-  t2 = MKBOOL(IS_FALSY(t2)); NEXT();
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
-#define NEXT() do { ip += 2; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-#define HOLE_A ((char*)(uintptr_t)0)
-#define HOLE_B ((char*)(uintptr_t)0)
-#define HOLE_C ((char*)(uintptr_t)0)
-#define A32 ((int32_t)0)
-#define AU ((uint32_t)0)
-#define B32 ((int32_t)0)
-#define BU ((uint32_t)0)
-#define C32 ((int32_t)0)
-#define CU ((uint32_t)0)
-#define K64() ((uint64_t)0)
-#define K64B() ((uint64_t)0)
-#define TARGET() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-#define TARGET_ADDR() 0
-#define BAIL() do { ip = (const uint64_t*)ip[1]; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-#define BAIL2() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
-Val VM_CC ih_MOD_RR__r0__r0__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r0__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r0__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r0__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r0__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r0__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r0__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r0__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r0__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r0__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r0__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r1__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r1__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r1__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r1__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r1__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r1__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r1__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r1__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r1__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r1__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r1__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r2__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r2__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r2__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r2__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r2__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r2__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r2__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r2__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r2__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r2__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r2__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r3__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r3__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r3__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r3__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r3__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r3__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r3__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r3__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r3__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r3__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r3__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r4__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r4__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r4__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r4__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r4__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r4__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r4__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r4__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r4__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r4__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r4__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r5__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r5__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r5__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r5__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r5__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r5__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r5__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r5__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r5__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r5__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r5__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r6__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r6__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r6__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r6__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r6__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r6__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r6__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r6__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r6__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r6__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r6__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r7__r0(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r7__r1(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r7__r2(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r7__r3(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r7__r4(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r7__r5(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r7__r6(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r7__r7(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r7__t0(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r7__t1(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__r7__t2(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__t0__r0(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__t0__r1(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__t0__r2(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__t0__r3(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__t0__r4(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__t0__r5(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__t0__r6(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__t0__r7(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__t0__t0(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__t0__t1(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__t0__t2(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__t1__r0(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__t1__r1(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__t1__r2(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__t1__r3(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__t1__r4(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__t1__r5(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__t1__r6(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__t1__r7(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__t1__t0(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__t1__t1(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__t1__t2(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__t2__r0(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__t2__r1(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__t2__r2(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__t2__r3(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__t2__r4(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__t2__r5(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__t2__r6(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__t2__r7(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__t2__t0(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__t2__t1(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r0__t2__t2(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r0__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r0__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r0__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r0__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r0__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r0__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r0__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r0__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r0__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r0__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r0__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r1__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r1__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r1__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r1__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r1__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r1__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r1__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r1__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r1__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r1__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r1__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r2__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r2__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r2__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r2__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r2__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r2__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r2__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r2__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r2__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r2__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r2__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r3__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r3__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r3__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r3__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r3__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r3__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r3__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r3__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r3__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r3__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r3__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r4__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r4__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r4__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r4__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r4__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r4__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r4__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r4__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r4__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r4__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r4__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r5__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r5__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r5__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r5__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r5__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r5__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r5__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r5__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r5__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r5__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r5__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r6__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r6__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r6__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r6__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r6__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r6__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r6__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r6__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r6__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r6__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r6__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r7__r0(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r7__r1(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r7__r2(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r7__r3(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r7__r4(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r7__r5(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r7__r6(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r7__r7(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r7__t0(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r7__t1(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__r7__t2(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__t0__r0(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__t0__r1(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__t0__r2(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__t0__r3(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__t0__r4(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__t0__r5(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__t0__r6(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__t0__r7(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__t0__t0(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__t0__t1(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__t0__t2(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__t1__r0(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__t1__r1(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__t1__r2(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__t1__r3(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__t1__r4(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__t1__r5(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__t1__r6(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__t1__r7(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__t1__t0(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__t1__t1(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__t1__t2(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__t2__r0(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__t2__r1(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__t2__r2(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__t2__r3(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__t2__r4(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__t2__r5(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__t2__r6(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__t2__r7(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__t2__t0(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__t2__t1(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r1__t2__t2(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r0__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r0__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r0__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r0__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r0__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r0__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r0__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r0__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r0__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r0__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r0__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r1__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r1__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r1__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r1__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r1__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r1__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r1__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r1__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r1__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r1__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r1__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r2__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r2__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r2__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r2__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r2__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r2__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r2__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r2__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r2__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r2__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r2__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r3__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r3__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r3__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r3__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r3__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r3__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r3__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r3__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r3__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r3__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r3__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r4__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r4__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r4__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r4__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r4__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r4__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r4__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r4__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r4__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r4__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r4__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r5__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r5__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r5__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r5__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r5__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r5__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r5__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r5__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r5__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r5__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r5__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r6__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r6__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r6__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r6__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r6__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r6__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r6__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r6__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r6__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r6__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r6__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r7__r0(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r7__r1(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r7__r2(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r7__r3(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r7__r4(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r7__r5(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r7__r6(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r7__r7(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r7__t0(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r7__t1(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__r7__t2(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__t0__r0(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__t0__r1(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__t0__r2(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__t0__r3(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__t0__r4(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__t0__r5(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__t0__r6(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__t0__r7(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__t0__t0(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__t0__t1(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__t0__t2(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__t1__r0(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__t1__r1(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__t1__r2(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__t1__r3(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__t1__r4(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__t1__r5(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__t1__r6(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__t1__r7(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__t1__t0(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__t1__t1(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__t1__t2(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__t2__r0(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__t2__r1(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__t2__r2(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__t2__r3(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__t2__r4(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__t2__r5(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__t2__r6(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__t2__r7(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__t2__t0(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__t2__t1(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r2__t2__t2(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r0__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r0__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r0__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r0__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r0__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r0__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r0__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r0__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r0__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r0__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r0__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r1__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r1__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r1__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r1__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r1__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r1__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r1__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r1__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r1__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r1__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r1__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r2__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r2__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r2__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r2__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r2__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r2__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r2__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r2__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r2__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r2__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r2__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r3__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r3__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r3__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r3__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r3__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r3__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r3__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r3__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r3__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r3__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r3__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r4__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r4__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r4__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r4__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r4__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r4__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r4__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r4__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r4__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r4__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r4__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r5__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r5__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r5__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r5__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r5__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r5__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r5__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r5__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r5__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r5__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r5__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r6__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r6__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r6__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r6__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r6__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r6__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r6__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r6__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r6__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r6__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r6__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r7__r0(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r7__r1(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r7__r2(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r7__r3(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r7__r4(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r7__r5(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r7__r6(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r7__r7(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r7__t0(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r7__t1(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__r7__t2(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__t0__r0(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__t0__r1(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__t0__r2(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__t0__r3(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__t0__r4(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__t0__r5(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__t0__r6(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__t0__r7(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__t0__t0(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__t0__t1(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__t0__t2(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__t1__r0(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__t1__r1(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__t1__r2(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__t1__r3(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__t1__r4(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__t1__r5(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__t1__r6(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__t1__r7(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__t1__t0(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__t1__t1(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__t1__t2(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__t2__r0(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__t2__r1(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__t2__r2(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__t2__r3(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__t2__r4(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__t2__r5(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__t2__r6(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__t2__r7(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__t2__t0(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__t2__t1(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r3__t2__t2(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r3 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r0__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r0__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r0__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r0__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r0__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r0__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r0__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r0__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r0__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r0__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r0__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r1__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r1__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r1__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r1__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r1__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r1__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r1__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r1__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r1__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r1__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r1__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r2__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r2__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r2__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r2__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r2__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r2__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r2__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r2__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r2__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r2__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r2__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r3__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r3__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r3__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r3__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r3__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r3__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r3__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r3__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r3__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r3__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r3__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r4__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r4__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r4__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r4__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r4__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r4__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r4__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r4__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r4__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r4__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r4__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r5__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r5__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r5__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r5__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r5__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r5__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r5__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r5__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r5__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r5__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r5__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r6__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r6__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r6__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r6__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r6__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r6__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r6__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r6__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r6__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r6__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r6__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r7__r0(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r7__r1(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r7__r2(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r7__r3(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r7__r4(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r7__r5(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r7__r6(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r7__r7(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r7__t0(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r7__t1(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__r7__t2(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__t0__r0(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__t0__r1(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__t0__r2(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__t0__r3(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__t0__r4(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__t0__r5(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__t0__r6(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__t0__r7(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__t0__t0(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__t0__t1(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__t0__t2(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__t1__r0(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__t1__r1(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__t1__r2(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__t1__r3(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__t1__r4(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__t1__r5(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__t1__r6(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__t1__r7(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__t1__t0(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__t1__t1(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__t1__t2(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__t2__r0(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__t2__r1(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__t2__r2(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__t2__r3(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__t2__r4(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__t2__r5(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__t2__r6(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__t2__r7(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__t2__t0(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__t2__t1(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r4__t2__t2(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r4 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r0__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r0__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r0__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r0__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r0__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r0__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r0__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r0__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r0__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r0__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r0__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r1__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r1__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r1__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r1__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r1__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r1__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r1__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r1__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r1__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r1__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r1__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r2__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r2__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r2__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r2__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r2__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r2__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r2__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r2__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r2__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r2__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r2__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r3__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r3__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r3__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r3__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r3__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r3__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r3__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r3__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r3__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r3__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r3__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r4__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r4__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r4__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r4__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r4__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r4__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r4__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r4__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r4__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r4__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r4__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r5__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r5__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r5__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r5__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r5__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r5__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r5__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r5__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r5__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r5__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r5__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r6__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r6__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r6__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r6__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r6__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r6__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r6__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r6__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r6__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r6__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r6__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r7__r0(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r7__r1(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r7__r2(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r7__r3(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r7__r4(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r7__r5(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r7__r6(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r7__r7(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r7__t0(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r7__t1(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__r7__t2(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__t0__r0(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__t0__r1(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__t0__r2(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__t0__r3(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__t0__r4(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__t0__r5(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__t0__r6(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__t0__r7(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__t0__t0(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__t0__t1(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__t0__t2(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__t1__r0(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__t1__r1(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__t1__r2(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__t1__r3(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__t1__r4(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__t1__r5(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__t1__r6(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__t1__r7(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__t1__t0(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__t1__t1(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__t1__t2(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__t2__r0(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__t2__r1(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__t2__r2(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__t2__r3(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__t2__r4(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__t2__r5(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__t2__r6(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__t2__r7(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__t2__t0(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__t2__t1(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r5__t2__t2(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r5 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r0__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r0__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r0__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r0__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r0__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r0__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r0__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r0__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r0__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r0__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r0__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r1__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r1__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r1__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r1__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r1__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r1__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r1__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r1__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r1__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r1__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r1__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r2__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r2__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r2__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r2__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r2__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r2__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r2__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r2__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r2__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r2__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r2__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r3__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r3__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r3__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r3__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r3__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r3__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r3__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r3__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r3__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r3__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r3__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r4__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r4__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r4__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r4__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r4__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r4__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r4__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r4__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r4__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r4__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r4__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r5__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r5__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r5__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r5__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r5__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r5__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r5__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r5__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r5__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r5__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r5__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r6__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r6__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r6__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r6__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r6__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r6__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r6__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r6__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r6__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r6__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r6__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r7__r0(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r7__r1(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r7__r2(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r7__r3(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r7__r4(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r7__r5(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r7__r6(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r7__r7(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r7__t0(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r7__t1(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__r7__t2(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__t0__r0(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__t0__r1(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__t0__r2(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__t0__r3(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__t0__r4(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__t0__r5(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__t0__r6(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__t0__r7(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__t0__t0(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__t0__t1(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__t0__t2(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__t1__r0(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__t1__r1(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__t1__r2(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__t1__r3(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__t1__r4(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__t1__r5(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__t1__r6(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__t1__r7(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__t1__t0(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__t1__t1(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__t1__t2(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__t2__r0(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__t2__r1(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__t2__r2(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__t2__r3(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__t2__r4(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__t2__r5(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__t2__r6(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__t2__r7(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__t2__t0(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__t2__t1(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r6__t2__t2(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); r6 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r0__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r0__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r0__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r0__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r0__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r0__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r0__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r0__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r0__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r0__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r0__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r1__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r1__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r1__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r1__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r1__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r1__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r1__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r1__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r1__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r1__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r1__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r2__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r2__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r2__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r2__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r2__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r2__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r2__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r2__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r2__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r2__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r2__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r3__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r3__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r3__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r3__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r3__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r3__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r3__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r3__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r3__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r3__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r3__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r4__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r4__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r4__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r4__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r4__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r4__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r4__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r4__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r4__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r4__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r4__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r5__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r5__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r5__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r5__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r5__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r5__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r5__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r5__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r5__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r5__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r5__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r6__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r6__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r6__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r6__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r6__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r6__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r6__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r6__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r6__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r6__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r6__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r7__r0(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r7__r1(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r7__r2(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r7__r3(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r7__r4(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r7__r5(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r7__r6(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r7__r7(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r7__t0(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r7__t1(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__r7__t2(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__t0__r0(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__t0__r1(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__t0__r2(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__t0__r3(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__t0__r4(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__t0__r5(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__t0__r6(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__t0__r7(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__t0__t0(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__t0__t1(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__t0__t2(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__t1__r0(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__t1__r1(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__t1__r2(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__t1__r3(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__t1__r4(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__t1__r5(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__t1__r6(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__t1__r7(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__t1__t0(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__t1__t1(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__t1__t2(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__t2__r0(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__t2__r1(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__t2__r2(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__t2__r3(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__t2__r4(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__t2__r5(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__t2__r6(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__t2__r7(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__t2__t0(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__t2__t1(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__r7__t2__t2(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); g_r7 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r0__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r0__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r0__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r0__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r0__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r0__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r0__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r0__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r0__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r0__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r0__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r1__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r1__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r1__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r1__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r1__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r1__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r1__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r1__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r1__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r1__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r1__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r2__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r2__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r2__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r2__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r2__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r2__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r2__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r2__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r2__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r2__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r2__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r3__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r3__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r3__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r3__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r3__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r3__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r3__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r3__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r3__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r3__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r3__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r4__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r4__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r4__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r4__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r4__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r4__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r4__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r4__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r4__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r4__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r4__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r5__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r5__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r5__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r5__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r5__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r5__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r5__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r5__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r5__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r5__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r5__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r6__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r6__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r6__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r6__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r6__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r6__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r6__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r6__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r6__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r6__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r6__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r7__r0(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r7__r1(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r7__r2(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r7__r3(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r7__r4(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r7__r5(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r7__r6(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r7__r7(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r7__t0(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r7__t1(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__r7__t2(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__t0__r0(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__t0__r1(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__t0__r2(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__t0__r3(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__t0__r4(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__t0__r5(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__t0__r6(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__t0__r7(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__t0__t0(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__t0__t1(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__t0__t2(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__t1__r0(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__t1__r1(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__t1__r2(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__t1__r3(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__t1__r4(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__t1__r5(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__t1__r6(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__t1__r7(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__t1__t0(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__t1__t1(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__t1__t2(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__t2__r0(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__t2__r1(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__t2__r2(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__t2__r3(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__t2__r4(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__t2__r5(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__t2__r6(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__t2__r7(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__t2__t0(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__t2__t1(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t0__t2__t2(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); t0 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r0__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r0__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r0__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r0__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r0__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r0__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r0__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r0__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r0__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r0__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r0__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r1__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r1__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r1__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r1__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r1__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r1__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r1__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r1__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r1__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r1__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r1__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r2__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r2__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r2__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r2__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r2__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r2__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r2__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r2__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r2__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r2__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r2__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r3__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r3__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r3__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r3__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r3__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r3__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r3__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r3__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r3__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r3__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r3__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r4__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r4__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r4__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r4__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r4__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r4__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r4__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r4__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r4__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r4__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r4__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r5__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r5__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r5__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r5__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r5__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r5__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r5__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r5__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r5__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r5__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r5__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r6__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r6__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r6__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r6__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r6__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r6__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r6__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r6__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r6__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r6__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r6__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r7__r0(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r7__r1(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r7__r2(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r7__r3(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r7__r4(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r7__r5(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r7__r6(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r7__r7(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r7__t0(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r7__t1(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__r7__t2(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__t0__r0(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__t0__r1(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__t0__r2(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__t0__r3(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__t0__r4(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__t0__r5(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__t0__r6(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__t0__r7(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__t0__t0(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__t0__t1(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__t0__t2(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__t1__r0(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__t1__r1(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__t1__r2(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__t1__r3(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__t1__r4(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__t1__r5(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__t1__r6(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__t1__r7(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__t1__t0(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__t1__t1(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__t1__t2(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__t2__r0(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__t2__r1(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__t2__r2(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__t2__r3(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__t2__r4(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__t2__r5(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__t2__r6(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__t2__r7(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__t2__t0(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__t2__t1(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t1__t2__t2(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); t1 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r0__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r0__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r0__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r0__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r0__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r0__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r0__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r0__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r0__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r0__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r0__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r0), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r1__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r1__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r1__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r1__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r1__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r1__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r1__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r1__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r1__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r1__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r1__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r1), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r2__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r2__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r2__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r2__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r2__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r2__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r2__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r2__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r2__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r2__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r2__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r2), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r3__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r3__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r3__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r3__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r3__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r3__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r3__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r3__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r3__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r3__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r3__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r3), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r4__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r4__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r4__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r4__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r4__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r4__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r4__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r4__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r4__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r4__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r4__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r4), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r5__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r5__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r5__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r5__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r5__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r5__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r5__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r5__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r5__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r5__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r5__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r5), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r6__r0(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r6__r1(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r6__r2(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r6__r3(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r6__r4(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r6__r5(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r6__r6(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r6__r7(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r6__t0(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r6__t1(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r6__t2(VM_IARGS) {
-  int32_t _a = AS_INT(r6), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r7__r0(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r7__r1(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r7__r2(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r7__r3(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r7__r4(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r7__r5(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r7__r6(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r7__r7(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r7__t0(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r7__t1(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__r7__t2(VM_IARGS) {
-  int32_t _a = AS_INT(g_r7), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__t0__r0(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__t0__r1(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__t0__r2(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__t0__r3(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__t0__r4(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__t0__r5(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__t0__r6(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__t0__r7(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__t0__t0(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__t0__t1(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__t0__t2(VM_IARGS) {
-  int32_t _a = AS_INT(t0), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__t1__r0(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__t1__r1(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__t1__r2(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__t1__r3(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__t1__r4(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__t1__r5(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__t1__r6(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__t1__r7(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__t1__t0(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__t1__t1(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__t1__t2(VM_IARGS) {
-  int32_t _a = AS_INT(t1), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__t2__r0(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r0); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__t2__r1(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r1); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__t2__r2(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r2); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__t2__r3(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r3); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__t2__r4(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r4); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__t2__r5(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r5); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__t2__r6(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(r6); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__t2__r7(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(g_r7); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__t2__t0(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(t0); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__t2__t1(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(t1); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-Val VM_CC ih_MOD_RR__t2__t2__t2(VM_IARGS) {
-  int32_t _a = AS_INT(t2), _b = AS_INT(t2); if (__builtin_expect(_b == 0, 0)) BAIL(); t2 = (uint32_t)(_b == -1 ? 0 : _a % _b); NEXT();
-}
-#undef TARGET_ADDR
-#undef NEXT
-#undef HOLE_A
-#undef HOLE_B
-#undef HOLE_C
-#undef A32
-#undef AU
-#undef B32
-#undef BU
-#undef C32
-#undef CU
-#undef K64
-#undef K64B
-#undef TARGET
-#undef BAIL
-#undef BAIL2
 #define NEXT() do { ip += 3; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
 #define HOLE_A ((char*)(uintptr_t)ip[1])
 #define HOLE_B ((char*)(uintptr_t)0)
@@ -22739,6 +13280,8846 @@ Val VM_CC ih_BXOR_RR__t2__t2__t1(VM_IARGS) {
 }
 Val VM_CC ih_BXOR_RR__t2__t2__t2(VM_IARGS) {
   t2 = (uint32_t)((uint32_t)AS_INT(t2) ^ (uint32_t)AS_INT(t2)); NEXT();
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+#define NEXT() do { ip += 2; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+#define HOLE_A ((char*)(uintptr_t)ip[1])
+#define HOLE_B ((char*)(uintptr_t)0)
+#define HOLE_C ((char*)(uintptr_t)0)
+#define A32 ((int32_t)ip[1])
+#define AU ((uint32_t)ip[1])
+#define B32 ((int32_t)0)
+#define BU ((uint32_t)0)
+#define C32 ((int32_t)0)
+#define CU ((uint32_t)0)
+#define K64() ((uint64_t)0)
+#define K64B() ((uint64_t)0)
+#define TARGET() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+#define TARGET_ADDR() 0
+#define BAIL() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+#define BAIL2() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+Val VM_CC ih_BXOR_RI__r0__r0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r0) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r0__r1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r1) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r0__r2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r2) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r0__r3(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r3) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r0__r4(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r4) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r0__r5(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r5) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r0__r6(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r6) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r0__r7(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(g_r7) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r0__t0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t0) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r0__t1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t1) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r0__t2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t2) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r1__r0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r0) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r1__r1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r1) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r1__r2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r2) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r1__r3(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r3) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r1__r4(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r4) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r1__r5(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r5) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r1__r6(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r6) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r1__r7(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(g_r7) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r1__t0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t0) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r1__t1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t1) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r1__t2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t2) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r2__r0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r0) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r2__r1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r1) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r2__r2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r2) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r2__r3(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r3) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r2__r4(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r4) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r2__r5(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r5) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r2__r6(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r6) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r2__r7(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(g_r7) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r2__t0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t0) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r2__t1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t1) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r2__t2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t2) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r3__r0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r0) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r3__r1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r1) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r3__r2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r2) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r3__r3(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r3) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r3__r4(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r4) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r3__r5(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r5) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r3__r6(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r6) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r3__r7(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(g_r7) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r3__t0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t0) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r3__t1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t1) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r3__t2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t2) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r4__r0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r0) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r4__r1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r1) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r4__r2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r2) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r4__r3(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r3) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r4__r4(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r4) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r4__r5(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r5) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r4__r6(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r6) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r4__r7(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(g_r7) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r4__t0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t0) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r4__t1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t1) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r4__t2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t2) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r5__r0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r0) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r5__r1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r1) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r5__r2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r2) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r5__r3(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r3) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r5__r4(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r4) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r5__r5(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r5) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r5__r6(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r6) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r5__r7(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(g_r7) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r5__t0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t0) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r5__t1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t1) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r5__t2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t2) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r6__r0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r0) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r6__r1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r1) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r6__r2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r2) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r6__r3(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r3) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r6__r4(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r4) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r6__r5(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r5) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r6__r6(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r6) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r6__r7(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(g_r7) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r6__t0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t0) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r6__t1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t1) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r6__t2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t2) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r7__r0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r0) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r7__r1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r1) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r7__r2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r2) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r7__r3(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r3) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r7__r4(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r4) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r7__r5(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r5) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r7__r6(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r6) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r7__r7(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(g_r7) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r7__t0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t0) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r7__t1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t1) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__r7__t2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t2) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__t0__r0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r0) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__t0__r1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r1) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__t0__r2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r2) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__t0__r3(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r3) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__t0__r4(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r4) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__t0__r5(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r5) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__t0__r6(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r6) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__t0__r7(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(g_r7) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__t0__t0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t0) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__t0__t1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t1) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__t0__t2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t2) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__t1__r0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r0) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__t1__r1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r1) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__t1__r2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r2) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__t1__r3(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r3) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__t1__r4(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r4) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__t1__r5(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r5) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__t1__r6(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r6) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__t1__r7(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(g_r7) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__t1__t0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t0) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__t1__t1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t1) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__t1__t2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t2) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__t2__r0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r0) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__t2__r1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r1) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__t2__r2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r2) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__t2__r3(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r3) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__t2__r4(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r4) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__t2__r5(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r5) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__t2__r6(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r6) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__t2__r7(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(g_r7) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__t2__t0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t0) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__t2__t1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t1) ^ (uint32_t)A32); NEXT();
+}
+Val VM_CC ih_BXOR_RI__t2__t2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t2) ^ (uint32_t)A32); NEXT();
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+#define NEXT() do { ip += 1; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+#define HOLE_A ((char*)(uintptr_t)0)
+#define HOLE_B ((char*)(uintptr_t)0)
+#define HOLE_C ((char*)(uintptr_t)0)
+#define A32 ((int32_t)0)
+#define AU ((uint32_t)0)
+#define B32 ((int32_t)0)
+#define BU ((uint32_t)0)
+#define C32 ((int32_t)0)
+#define CU ((uint32_t)0)
+#define K64() ((uint64_t)0)
+#define K64B() ((uint64_t)0)
+#define TARGET() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+#define TARGET_ADDR() 0
+#define BAIL() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+#define BAIL2() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+Val VM_CC ih_SHL_RR__r0__r0__r0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r0__r1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r0__r2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r0__r3(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r0__r4(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r0__r5(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r0__r6(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r0__r7(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r0__t0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r0__t1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r0__t2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r1__r0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r1__r1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r1__r2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r1__r3(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r1__r4(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r1__r5(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r1__r6(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r1__r7(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r1__t0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r1__t1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r1__t2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r2__r0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r2__r1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r2__r2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r2__r3(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r2__r4(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r2__r5(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r2__r6(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r2__r7(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r2__t0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r2__t1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r2__t2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r3__r0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r3__r1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r3__r2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r3__r3(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r3__r4(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r3__r5(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r3__r6(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r3__r7(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r3__t0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r3__t1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r3__t2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r4__r0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r4__r1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r4__r2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r4__r3(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r4__r4(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r4__r5(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r4__r6(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r4__r7(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r4__t0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r4__t1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r4__t2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r5__r0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r5__r1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r5__r2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r5__r3(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r5__r4(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r5__r5(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r5__r6(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r5__r7(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r5__t0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r5__t1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r5__t2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r6__r0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r6__r1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r6__r2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r6__r3(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r6__r4(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r6__r5(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r6__r6(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r6__r7(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r6__t0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r6__t1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r6__t2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r7__r0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r7__r1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r7__r2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r7__r3(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r7__r4(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r7__r5(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r7__r6(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r7__r7(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r7__t0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r7__t1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__r7__t2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__t0__r0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__t0__r1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__t0__r2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__t0__r3(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__t0__r4(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__t0__r5(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__t0__r6(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__t0__r7(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__t0__t0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__t0__t1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__t0__t2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__t1__r0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__t1__r1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__t1__r2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__t1__r3(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__t1__r4(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__t1__r5(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__t1__r6(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__t1__r7(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__t1__t0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__t1__t1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__t1__t2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__t2__r0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__t2__r1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__t2__r2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__t2__r3(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__t2__r4(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__t2__r5(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__t2__r6(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__t2__r7(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__t2__t0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__t2__t1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r0__t2__t2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r0__r0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r0__r1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r0__r2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r0__r3(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r0__r4(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r0__r5(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r0__r6(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r0__r7(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r0__t0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r0__t1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r0__t2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r1__r0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r1__r1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r1__r2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r1__r3(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r1__r4(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r1__r5(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r1__r6(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r1__r7(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r1__t0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r1__t1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r1__t2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r2__r0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r2__r1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r2__r2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r2__r3(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r2__r4(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r2__r5(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r2__r6(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r2__r7(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r2__t0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r2__t1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r2__t2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r3__r0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r3__r1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r3__r2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r3__r3(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r3__r4(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r3__r5(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r3__r6(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r3__r7(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r3__t0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r3__t1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r3__t2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r4__r0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r4__r1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r4__r2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r4__r3(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r4__r4(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r4__r5(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r4__r6(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r4__r7(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r4__t0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r4__t1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r4__t2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r5__r0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r5__r1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r5__r2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r5__r3(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r5__r4(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r5__r5(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r5__r6(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r5__r7(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r5__t0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r5__t1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r5__t2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r6__r0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r6__r1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r6__r2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r6__r3(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r6__r4(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r6__r5(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r6__r6(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r6__r7(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r6__t0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r6__t1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r6__t2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r7__r0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r7__r1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r7__r2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r7__r3(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r7__r4(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r7__r5(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r7__r6(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r7__r7(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r7__t0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r7__t1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__r7__t2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__t0__r0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__t0__r1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__t0__r2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__t0__r3(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__t0__r4(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__t0__r5(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__t0__r6(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__t0__r7(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__t0__t0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__t0__t1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__t0__t2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__t1__r0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__t1__r1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__t1__r2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__t1__r3(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__t1__r4(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__t1__r5(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__t1__r6(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__t1__r7(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__t1__t0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__t1__t1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__t1__t2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__t2__r0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__t2__r1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__t2__r2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__t2__r3(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__t2__r4(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__t2__r5(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__t2__r6(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__t2__r7(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__t2__t0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__t2__t1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r1__t2__t2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r0__r0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r0__r1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r0__r2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r0__r3(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r0__r4(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r0__r5(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r0__r6(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r0__r7(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r0__t0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r0__t1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r0__t2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r1__r0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r1__r1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r1__r2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r1__r3(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r1__r4(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r1__r5(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r1__r6(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r1__r7(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r1__t0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r1__t1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r1__t2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r2__r0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r2__r1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r2__r2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r2__r3(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r2__r4(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r2__r5(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r2__r6(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r2__r7(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r2__t0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r2__t1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r2__t2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r3__r0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r3__r1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r3__r2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r3__r3(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r3__r4(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r3__r5(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r3__r6(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r3__r7(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r3__t0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r3__t1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r3__t2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r4__r0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r4__r1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r4__r2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r4__r3(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r4__r4(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r4__r5(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r4__r6(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r4__r7(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r4__t0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r4__t1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r4__t2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r5__r0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r5__r1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r5__r2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r5__r3(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r5__r4(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r5__r5(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r5__r6(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r5__r7(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r5__t0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r5__t1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r5__t2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r6__r0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r6__r1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r6__r2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r6__r3(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r6__r4(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r6__r5(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r6__r6(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r6__r7(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r6__t0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r6__t1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r6__t2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r7__r0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r7__r1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r7__r2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r7__r3(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r7__r4(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r7__r5(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r7__r6(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r7__r7(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r7__t0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r7__t1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__r7__t2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__t0__r0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__t0__r1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__t0__r2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__t0__r3(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__t0__r4(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__t0__r5(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__t0__r6(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__t0__r7(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__t0__t0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__t0__t1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__t0__t2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__t1__r0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__t1__r1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__t1__r2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__t1__r3(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__t1__r4(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__t1__r5(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__t1__r6(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__t1__r7(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__t1__t0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__t1__t1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__t1__t2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__t2__r0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__t2__r1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__t2__r2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__t2__r3(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__t2__r4(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__t2__r5(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__t2__r6(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__t2__r7(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__t2__t0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__t2__t1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r2__t2__t2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r0__r0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r0__r1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r0__r2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r0__r3(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r0__r4(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r0__r5(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r0__r6(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r0__r7(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r0__t0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r0__t1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r0__t2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r1__r0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r1__r1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r1__r2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r1__r3(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r1__r4(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r1__r5(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r1__r6(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r1__r7(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r1__t0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r1__t1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r1__t2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r2__r0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r2__r1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r2__r2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r2__r3(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r2__r4(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r2__r5(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r2__r6(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r2__r7(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r2__t0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r2__t1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r2__t2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r3__r0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r3__r1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r3__r2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r3__r3(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r3__r4(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r3__r5(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r3__r6(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r3__r7(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r3__t0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r3__t1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r3__t2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r4__r0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r4__r1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r4__r2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r4__r3(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r4__r4(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r4__r5(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r4__r6(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r4__r7(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r4__t0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r4__t1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r4__t2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r5__r0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r5__r1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r5__r2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r5__r3(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r5__r4(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r5__r5(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r5__r6(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r5__r7(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r5__t0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r5__t1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r5__t2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r6__r0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r6__r1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r6__r2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r6__r3(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r6__r4(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r6__r5(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r6__r6(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r6__r7(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r6__t0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r6__t1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r6__t2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r7__r0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r7__r1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r7__r2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r7__r3(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r7__r4(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r7__r5(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r7__r6(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r7__r7(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r7__t0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r7__t1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__r7__t2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__t0__r0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__t0__r1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__t0__r2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__t0__r3(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__t0__r4(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__t0__r5(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__t0__r6(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__t0__r7(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__t0__t0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__t0__t1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__t0__t2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__t1__r0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__t1__r1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__t1__r2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__t1__r3(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__t1__r4(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__t1__r5(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__t1__r6(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__t1__r7(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__t1__t0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__t1__t1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__t1__t2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__t2__r0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__t2__r1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__t2__r2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__t2__r3(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__t2__r4(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__t2__r5(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__t2__r6(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__t2__r7(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__t2__t0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__t2__t1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r3__t2__t2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r0__r0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r0__r1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r0__r2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r0__r3(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r0__r4(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r0__r5(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r0__r6(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r0__r7(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r0__t0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r0__t1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r0__t2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r1__r0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r1__r1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r1__r2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r1__r3(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r1__r4(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r1__r5(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r1__r6(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r1__r7(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r1__t0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r1__t1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r1__t2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r2__r0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r2__r1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r2__r2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r2__r3(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r2__r4(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r2__r5(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r2__r6(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r2__r7(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r2__t0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r2__t1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r2__t2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r3__r0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r3__r1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r3__r2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r3__r3(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r3__r4(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r3__r5(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r3__r6(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r3__r7(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r3__t0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r3__t1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r3__t2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r4__r0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r4__r1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r4__r2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r4__r3(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r4__r4(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r4__r5(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r4__r6(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r4__r7(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r4__t0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r4__t1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r4__t2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r5__r0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r5__r1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r5__r2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r5__r3(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r5__r4(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r5__r5(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r5__r6(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r5__r7(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r5__t0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r5__t1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r5__t2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r6__r0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r6__r1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r6__r2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r6__r3(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r6__r4(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r6__r5(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r6__r6(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r6__r7(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r6__t0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r6__t1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r6__t2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r7__r0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r7__r1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r7__r2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r7__r3(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r7__r4(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r7__r5(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r7__r6(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r7__r7(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r7__t0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r7__t1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__r7__t2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__t0__r0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__t0__r1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__t0__r2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__t0__r3(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__t0__r4(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__t0__r5(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__t0__r6(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__t0__r7(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__t0__t0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__t0__t1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__t0__t2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__t1__r0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__t1__r1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__t1__r2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__t1__r3(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__t1__r4(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__t1__r5(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__t1__r6(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__t1__r7(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__t1__t0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__t1__t1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__t1__t2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__t2__r0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__t2__r1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__t2__r2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__t2__r3(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__t2__r4(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__t2__r5(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__t2__r6(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__t2__r7(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__t2__t0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__t2__t1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r4__t2__t2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r0__r0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r0__r1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r0__r2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r0__r3(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r0__r4(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r0__r5(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r0__r6(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r0__r7(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r0__t0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r0__t1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r0__t2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r1__r0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r1__r1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r1__r2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r1__r3(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r1__r4(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r1__r5(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r1__r6(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r1__r7(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r1__t0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r1__t1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r1__t2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r2__r0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r2__r1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r2__r2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r2__r3(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r2__r4(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r2__r5(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r2__r6(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r2__r7(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r2__t0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r2__t1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r2__t2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r3__r0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r3__r1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r3__r2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r3__r3(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r3__r4(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r3__r5(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r3__r6(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r3__r7(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r3__t0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r3__t1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r3__t2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r4__r0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r4__r1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r4__r2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r4__r3(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r4__r4(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r4__r5(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r4__r6(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r4__r7(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r4__t0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r4__t1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r4__t2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r5__r0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r5__r1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r5__r2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r5__r3(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r5__r4(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r5__r5(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r5__r6(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r5__r7(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r5__t0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r5__t1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r5__t2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r6__r0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r6__r1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r6__r2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r6__r3(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r6__r4(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r6__r5(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r6__r6(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r6__r7(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r6__t0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r6__t1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r6__t2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r7__r0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r7__r1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r7__r2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r7__r3(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r7__r4(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r7__r5(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r7__r6(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r7__r7(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r7__t0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r7__t1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__r7__t2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__t0__r0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__t0__r1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__t0__r2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__t0__r3(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__t0__r4(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__t0__r5(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__t0__r6(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__t0__r7(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__t0__t0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__t0__t1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__t0__t2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__t1__r0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__t1__r1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__t1__r2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__t1__r3(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__t1__r4(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__t1__r5(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__t1__r6(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__t1__r7(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__t1__t0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__t1__t1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__t1__t2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__t2__r0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__t2__r1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__t2__r2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__t2__r3(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__t2__r4(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__t2__r5(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__t2__r6(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__t2__r7(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__t2__t0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__t2__t1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r5__t2__t2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r0__r0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r0__r1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r0__r2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r0__r3(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r0__r4(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r0__r5(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r0__r6(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r0__r7(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r0__t0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r0__t1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r0__t2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r1__r0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r1__r1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r1__r2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r1__r3(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r1__r4(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r1__r5(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r1__r6(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r1__r7(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r1__t0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r1__t1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r1__t2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r2__r0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r2__r1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r2__r2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r2__r3(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r2__r4(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r2__r5(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r2__r6(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r2__r7(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r2__t0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r2__t1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r2__t2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r3__r0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r3__r1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r3__r2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r3__r3(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r3__r4(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r3__r5(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r3__r6(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r3__r7(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r3__t0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r3__t1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r3__t2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r4__r0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r4__r1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r4__r2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r4__r3(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r4__r4(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r4__r5(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r4__r6(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r4__r7(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r4__t0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r4__t1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r4__t2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r5__r0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r5__r1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r5__r2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r5__r3(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r5__r4(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r5__r5(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r5__r6(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r5__r7(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r5__t0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r5__t1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r5__t2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r6__r0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r6__r1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r6__r2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r6__r3(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r6__r4(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r6__r5(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r6__r6(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r6__r7(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r6__t0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r6__t1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r6__t2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r7__r0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r7__r1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r7__r2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r7__r3(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r7__r4(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r7__r5(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r7__r6(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r7__r7(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r7__t0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r7__t1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__r7__t2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__t0__r0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__t0__r1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__t0__r2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__t0__r3(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__t0__r4(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__t0__r5(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__t0__r6(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__t0__r7(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__t0__t0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__t0__t1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__t0__t2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__t1__r0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__t1__r1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__t1__r2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__t1__r3(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__t1__r4(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__t1__r5(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__t1__r6(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__t1__r7(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__t1__t0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__t1__t1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__t1__t2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__t2__r0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__t2__r1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__t2__r2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__t2__r3(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__t2__r4(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__t2__r5(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__t2__r6(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__t2__r7(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__t2__t0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__t2__t1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r6__t2__t2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r0__r0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r0__r1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r0__r2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r0__r3(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r0__r4(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r0__r5(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r0__r6(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r0__r7(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r0__t0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r0__t1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r0__t2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r1__r0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r1__r1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r1__r2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r1__r3(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r1__r4(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r1__r5(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r1__r6(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r1__r7(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r1__t0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r1__t1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r1__t2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r2__r0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r2__r1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r2__r2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r2__r3(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r2__r4(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r2__r5(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r2__r6(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r2__r7(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r2__t0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r2__t1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r2__t2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r3__r0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r3__r1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r3__r2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r3__r3(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r3__r4(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r3__r5(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r3__r6(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r3__r7(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r3__t0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r3__t1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r3__t2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r4__r0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r4__r1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r4__r2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r4__r3(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r4__r4(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r4__r5(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r4__r6(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r4__r7(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r4__t0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r4__t1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r4__t2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r5__r0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r5__r1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r5__r2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r5__r3(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r5__r4(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r5__r5(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r5__r6(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r5__r7(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r5__t0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r5__t1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r5__t2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r6__r0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r6__r1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r6__r2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r6__r3(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r6__r4(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r6__r5(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r6__r6(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r6__r7(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r6__t0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r6__t1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r6__t2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r7__r0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r7__r1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r7__r2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r7__r3(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r7__r4(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r7__r5(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r7__r6(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r7__r7(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r7__t0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r7__t1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__r7__t2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__t0__r0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__t0__r1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__t0__r2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__t0__r3(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__t0__r4(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__t0__r5(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__t0__r6(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__t0__r7(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__t0__t0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__t0__t1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__t0__t2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__t1__r0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__t1__r1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__t1__r2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__t1__r3(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__t1__r4(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__t1__r5(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__t1__r6(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__t1__r7(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__t1__t0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__t1__t1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__t1__t2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__t2__r0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__t2__r1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__t2__r2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__t2__r3(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__t2__r4(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__t2__r5(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__t2__r6(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__t2__r7(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__t2__t0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__t2__t1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__r7__t2__t2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r0__r0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r0__r1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r0__r2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r0__r3(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r0__r4(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r0__r5(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r0__r6(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r0__r7(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r0__t0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r0__t1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r0__t2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r1__r0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r1__r1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r1__r2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r1__r3(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r1__r4(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r1__r5(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r1__r6(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r1__r7(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r1__t0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r1__t1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r1__t2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r2__r0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r2__r1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r2__r2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r2__r3(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r2__r4(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r2__r5(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r2__r6(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r2__r7(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r2__t0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r2__t1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r2__t2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r3__r0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r3__r1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r3__r2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r3__r3(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r3__r4(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r3__r5(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r3__r6(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r3__r7(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r3__t0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r3__t1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r3__t2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r4__r0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r4__r1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r4__r2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r4__r3(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r4__r4(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r4__r5(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r4__r6(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r4__r7(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r4__t0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r4__t1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r4__t2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r5__r0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r5__r1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r5__r2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r5__r3(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r5__r4(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r5__r5(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r5__r6(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r5__r7(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r5__t0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r5__t1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r5__t2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r6__r0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r6__r1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r6__r2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r6__r3(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r6__r4(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r6__r5(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r6__r6(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r6__r7(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r6__t0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r6__t1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r6__t2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r7__r0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r7__r1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r7__r2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r7__r3(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r7__r4(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r7__r5(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r7__r6(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r7__r7(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r7__t0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r7__t1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__r7__t2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__t0__r0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__t0__r1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__t0__r2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__t0__r3(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__t0__r4(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__t0__r5(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__t0__r6(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__t0__r7(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__t0__t0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__t0__t1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__t0__t2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__t1__r0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__t1__r1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__t1__r2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__t1__r3(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__t1__r4(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__t1__r5(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__t1__r6(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__t1__r7(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__t1__t0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__t1__t1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__t1__t2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__t2__r0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__t2__r1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__t2__r2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__t2__r3(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__t2__r4(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__t2__r5(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__t2__r6(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__t2__r7(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__t2__t0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__t2__t1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t0__t2__t2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r0__r0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r0__r1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r0__r2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r0__r3(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r0__r4(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r0__r5(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r0__r6(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r0__r7(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r0__t0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r0__t1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r0__t2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r1__r0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r1__r1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r1__r2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r1__r3(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r1__r4(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r1__r5(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r1__r6(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r1__r7(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r1__t0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r1__t1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r1__t2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r2__r0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r2__r1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r2__r2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r2__r3(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r2__r4(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r2__r5(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r2__r6(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r2__r7(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r2__t0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r2__t1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r2__t2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r3__r0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r3__r1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r3__r2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r3__r3(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r3__r4(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r3__r5(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r3__r6(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r3__r7(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r3__t0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r3__t1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r3__t2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r4__r0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r4__r1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r4__r2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r4__r3(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r4__r4(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r4__r5(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r4__r6(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r4__r7(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r4__t0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r4__t1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r4__t2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r5__r0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r5__r1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r5__r2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r5__r3(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r5__r4(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r5__r5(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r5__r6(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r5__r7(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r5__t0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r5__t1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r5__t2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r6__r0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r6__r1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r6__r2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r6__r3(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r6__r4(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r6__r5(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r6__r6(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r6__r7(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r6__t0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r6__t1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r6__t2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r7__r0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r7__r1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r7__r2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r7__r3(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r7__r4(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r7__r5(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r7__r6(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r7__r7(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r7__t0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r7__t1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__r7__t2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__t0__r0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__t0__r1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__t0__r2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__t0__r3(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__t0__r4(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__t0__r5(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__t0__r6(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__t0__r7(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__t0__t0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__t0__t1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__t0__t2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__t1__r0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__t1__r1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__t1__r2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__t1__r3(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__t1__r4(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__t1__r5(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__t1__r6(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__t1__r7(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__t1__t0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__t1__t1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__t1__t2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__t2__r0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__t2__r1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__t2__r2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__t2__r3(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__t2__r4(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__t2__r5(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__t2__r6(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__t2__r7(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__t2__t0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__t2__t1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t1__t2__t2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r0__r0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r0__r1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r0__r2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r0__r3(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r0__r4(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r0__r5(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r0__r6(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r0__r7(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r0__t0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r0__t1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r0__t2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r1__r0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r1__r1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r1__r2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r1__r3(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r1__r4(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r1__r5(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r1__r6(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r1__r7(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r1__t0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r1__t1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r1__t2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r2__r0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r2__r1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r2__r2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r2__r3(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r2__r4(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r2__r5(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r2__r6(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r2__r7(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r2__t0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r2__t1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r2__t2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r3__r0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r3__r1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r3__r2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r3__r3(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r3__r4(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r3__r5(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r3__r6(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r3__r7(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r3__t0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r3__t1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r3__t2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r4__r0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r4__r1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r4__r2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r4__r3(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r4__r4(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r4__r5(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r4__r6(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r4__r7(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r4__t0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r4__t1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r4__t2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r5__r0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r5__r1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r5__r2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r5__r3(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r5__r4(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r5__r5(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r5__r6(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r5__r7(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r5__t0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r5__t1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r5__t2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r6__r0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r6__r1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r6__r2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r6__r3(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r6__r4(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r6__r5(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r6__r6(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r6__r7(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r6__t0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r6__t1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r6__t2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r7__r0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r7__r1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r7__r2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r7__r3(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r7__r4(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r7__r5(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r7__r6(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r7__r7(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r7__t0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r7__t1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__r7__t2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__t0__r0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__t0__r1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__t0__r2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__t0__r3(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__t0__r4(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__t0__r5(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__t0__r6(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__t0__r7(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__t0__t0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__t0__t1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__t0__t2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__t1__r0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__t1__r1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__t1__r2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__t1__r3(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__t1__r4(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__t1__r5(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__t1__r6(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__t1__r7(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__t1__t0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__t1__t1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__t1__t2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__t2__r0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__t2__r1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__t2__r2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__t2__r3(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__t2__r4(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__t2__r5(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__t2__r6(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__t2__r7(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__t2__t0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__t2__t1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RR__t2__t2__t2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+#define NEXT() do { ip += 2; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+#define HOLE_A ((char*)(uintptr_t)ip[1])
+#define HOLE_B ((char*)(uintptr_t)0)
+#define HOLE_C ((char*)(uintptr_t)0)
+#define A32 ((int32_t)ip[1])
+#define AU ((uint32_t)ip[1])
+#define B32 ((int32_t)0)
+#define BU ((uint32_t)0)
+#define C32 ((int32_t)0)
+#define CU ((uint32_t)0)
+#define K64() ((uint64_t)0)
+#define K64B() ((uint64_t)0)
+#define TARGET() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+#define TARGET_ADDR() 0
+#define BAIL() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+#define BAIL2() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+Val VM_CC ih_SHL_RI__r0__r0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r0__r1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r0__r2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r0__r3(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r0__r4(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r0__r5(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r0__r6(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r0__r7(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r0__t0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r0__t1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r0__t2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r1__r0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r1__r1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r1__r2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r1__r3(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r1__r4(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r1__r5(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r1__r6(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r1__r7(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r1__t0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r1__t1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r1__t2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r2__r0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r2__r1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r2__r2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r2__r3(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r2__r4(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r2__r5(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r2__r6(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r2__r7(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r2__t0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r2__t1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r2__t2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r3__r0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r3__r1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r3__r2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r3__r3(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r3__r4(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r3__r5(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r3__r6(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r3__r7(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r3__t0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r3__t1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r3__t2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r4__r0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r4__r1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r4__r2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r4__r3(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r4__r4(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r4__r5(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r4__r6(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r4__r7(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r4__t0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r4__t1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r4__t2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r5__r0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r5__r1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r5__r2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r5__r3(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r5__r4(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r5__r5(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r5__r6(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r5__r7(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r5__t0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r5__t1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r5__t2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r6__r0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r6__r1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r6__r2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r6__r3(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r6__r4(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r6__r5(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r6__r6(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r6__r7(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r6__t0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r6__t1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r6__t2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r7__r0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r7__r1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r7__r2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r7__r3(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r7__r4(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r7__r5(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r7__r6(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r7__r7(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r7__t0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r7__t1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__r7__t2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__t0__r0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__t0__r1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__t0__r2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__t0__r3(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__t0__r4(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__t0__r5(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__t0__r6(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__t0__r7(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__t0__t0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__t0__t1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__t0__t2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__t1__r0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__t1__r1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__t1__r2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__t1__r3(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__t1__r4(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__t1__r5(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__t1__r6(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__t1__r7(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__t1__t0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__t1__t1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__t1__t2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__t2__r0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r0) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__t2__r1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r1) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__t2__r2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r2) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__t2__r3(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r3) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__t2__r4(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r4) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__t2__r5(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r5) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__t2__r6(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r6) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__t2__r7(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(g_r7) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__t2__t0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t0) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__t2__t1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t1) << ((uint32_t)A32 & 31u)); NEXT();
+}
+Val VM_CC ih_SHL_RI__t2__t2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t2) << ((uint32_t)A32 & 31u)); NEXT();
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
+#define NEXT() do { ip += 1; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+#define HOLE_A ((char*)(uintptr_t)0)
+#define HOLE_B ((char*)(uintptr_t)0)
+#define HOLE_C ((char*)(uintptr_t)0)
+#define A32 ((int32_t)0)
+#define AU ((uint32_t)0)
+#define B32 ((int32_t)0)
+#define BU ((uint32_t)0)
+#define C32 ((int32_t)0)
+#define CU ((uint32_t)0)
+#define K64() ((uint64_t)0)
+#define K64B() ((uint64_t)0)
+#define TARGET() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+#define TARGET_ADDR() 0
+#define BAIL() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+#define BAIL2() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+Val VM_CC ih_SHR_RR__r0__r0__r0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r0__r1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r0__r2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r0__r3(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r0__r4(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r0__r5(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r0__r6(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r0__r7(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r0__t0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r0__t1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r0__t2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r1__r0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r1__r1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r1__r2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r1__r3(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r1__r4(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r1__r5(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r1__r6(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r1__r7(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r1__t0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r1__t1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r1__t2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r2__r0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r2__r1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r2__r2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r2__r3(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r2__r4(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r2__r5(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r2__r6(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r2__r7(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r2__t0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r2__t1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r2__t2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r3__r0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r3__r1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r3__r2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r3__r3(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r3__r4(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r3__r5(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r3__r6(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r3__r7(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r3__t0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r3__t1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r3__t2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r4__r0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r4__r1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r4__r2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r4__r3(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r4__r4(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r4__r5(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r4__r6(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r4__r7(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r4__t0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r4__t1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r4__t2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r5__r0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r5__r1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r5__r2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r5__r3(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r5__r4(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r5__r5(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r5__r6(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r5__r7(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r5__t0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r5__t1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r5__t2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r6__r0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r6__r1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r6__r2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r6__r3(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r6__r4(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r6__r5(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r6__r6(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r6__r7(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r6__t0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r6__t1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r6__t2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r7__r0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r7__r1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r7__r2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r7__r3(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r7__r4(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r7__r5(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r7__r6(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r7__r7(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r7__t0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r7__t1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__r7__t2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__t0__r0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__t0__r1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__t0__r2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__t0__r3(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__t0__r4(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__t0__r5(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__t0__r6(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__t0__r7(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__t0__t0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__t0__t1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__t0__t2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__t1__r0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__t1__r1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__t1__r2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__t1__r3(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__t1__r4(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__t1__r5(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__t1__r6(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__t1__r7(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__t1__t0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__t1__t1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__t1__t2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__t2__r0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__t2__r1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__t2__r2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__t2__r3(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__t2__r4(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__t2__r5(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__t2__r6(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__t2__r7(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__t2__t0(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__t2__t1(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r0__t2__t2(VM_IARGS) {
+  r0 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r0__r0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r0__r1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r0__r2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r0__r3(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r0__r4(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r0__r5(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r0__r6(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r0__r7(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r0__t0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r0__t1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r0__t2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r1__r0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r1__r1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r1__r2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r1__r3(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r1__r4(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r1__r5(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r1__r6(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r1__r7(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r1__t0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r1__t1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r1__t2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r2__r0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r2__r1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r2__r2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r2__r3(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r2__r4(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r2__r5(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r2__r6(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r2__r7(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r2__t0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r2__t1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r2__t2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r3__r0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r3__r1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r3__r2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r3__r3(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r3__r4(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r3__r5(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r3__r6(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r3__r7(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r3__t0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r3__t1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r3__t2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r4__r0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r4__r1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r4__r2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r4__r3(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r4__r4(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r4__r5(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r4__r6(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r4__r7(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r4__t0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r4__t1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r4__t2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r5__r0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r5__r1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r5__r2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r5__r3(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r5__r4(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r5__r5(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r5__r6(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r5__r7(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r5__t0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r5__t1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r5__t2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r6__r0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r6__r1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r6__r2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r6__r3(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r6__r4(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r6__r5(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r6__r6(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r6__r7(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r6__t0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r6__t1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r6__t2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r7__r0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r7__r1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r7__r2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r7__r3(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r7__r4(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r7__r5(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r7__r6(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r7__r7(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r7__t0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r7__t1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__r7__t2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__t0__r0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__t0__r1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__t0__r2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__t0__r3(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__t0__r4(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__t0__r5(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__t0__r6(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__t0__r7(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__t0__t0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__t0__t1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__t0__t2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__t1__r0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__t1__r1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__t1__r2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__t1__r3(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__t1__r4(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__t1__r5(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__t1__r6(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__t1__r7(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__t1__t0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__t1__t1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__t1__t2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__t2__r0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__t2__r1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__t2__r2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__t2__r3(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__t2__r4(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__t2__r5(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__t2__r6(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__t2__r7(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__t2__t0(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__t2__t1(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r1__t2__t2(VM_IARGS) {
+  r1 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r0__r0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r0__r1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r0__r2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r0__r3(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r0__r4(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r0__r5(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r0__r6(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r0__r7(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r0__t0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r0__t1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r0__t2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r1__r0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r1__r1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r1__r2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r1__r3(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r1__r4(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r1__r5(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r1__r6(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r1__r7(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r1__t0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r1__t1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r1__t2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r2__r0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r2__r1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r2__r2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r2__r3(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r2__r4(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r2__r5(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r2__r6(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r2__r7(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r2__t0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r2__t1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r2__t2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r3__r0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r3__r1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r3__r2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r3__r3(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r3__r4(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r3__r5(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r3__r6(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r3__r7(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r3__t0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r3__t1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r3__t2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r4__r0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r4__r1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r4__r2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r4__r3(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r4__r4(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r4__r5(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r4__r6(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r4__r7(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r4__t0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r4__t1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r4__t2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r5__r0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r5__r1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r5__r2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r5__r3(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r5__r4(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r5__r5(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r5__r6(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r5__r7(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r5__t0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r5__t1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r5__t2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r6__r0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r6__r1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r6__r2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r6__r3(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r6__r4(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r6__r5(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r6__r6(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r6__r7(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r6__t0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r6__t1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r6__t2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r7__r0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r7__r1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r7__r2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r7__r3(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r7__r4(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r7__r5(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r7__r6(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r7__r7(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r7__t0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r7__t1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__r7__t2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__t0__r0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__t0__r1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__t0__r2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__t0__r3(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__t0__r4(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__t0__r5(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__t0__r6(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__t0__r7(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__t0__t0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__t0__t1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__t0__t2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__t1__r0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__t1__r1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__t1__r2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__t1__r3(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__t1__r4(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__t1__r5(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__t1__r6(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__t1__r7(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__t1__t0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__t1__t1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__t1__t2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__t2__r0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__t2__r1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__t2__r2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__t2__r3(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__t2__r4(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__t2__r5(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__t2__r6(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__t2__r7(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__t2__t0(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__t2__t1(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r2__t2__t2(VM_IARGS) {
+  r2 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r0__r0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r0__r1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r0__r2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r0__r3(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r0__r4(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r0__r5(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r0__r6(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r0__r7(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r0__t0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r0__t1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r0__t2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r1__r0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r1__r1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r1__r2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r1__r3(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r1__r4(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r1__r5(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r1__r6(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r1__r7(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r1__t0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r1__t1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r1__t2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r2__r0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r2__r1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r2__r2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r2__r3(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r2__r4(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r2__r5(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r2__r6(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r2__r7(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r2__t0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r2__t1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r2__t2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r3__r0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r3__r1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r3__r2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r3__r3(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r3__r4(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r3__r5(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r3__r6(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r3__r7(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r3__t0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r3__t1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r3__t2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r4__r0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r4__r1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r4__r2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r4__r3(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r4__r4(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r4__r5(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r4__r6(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r4__r7(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r4__t0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r4__t1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r4__t2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r5__r0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r5__r1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r5__r2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r5__r3(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r5__r4(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r5__r5(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r5__r6(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r5__r7(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r5__t0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r5__t1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r5__t2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r6__r0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r6__r1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r6__r2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r6__r3(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r6__r4(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r6__r5(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r6__r6(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r6__r7(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r6__t0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r6__t1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r6__t2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r7__r0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r7__r1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r7__r2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r7__r3(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r7__r4(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r7__r5(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r7__r6(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r7__r7(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r7__t0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r7__t1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__r7__t2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__t0__r0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__t0__r1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__t0__r2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__t0__r3(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__t0__r4(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__t0__r5(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__t0__r6(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__t0__r7(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__t0__t0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__t0__t1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__t0__t2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__t1__r0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__t1__r1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__t1__r2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__t1__r3(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__t1__r4(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__t1__r5(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__t1__r6(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__t1__r7(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__t1__t0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__t1__t1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__t1__t2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__t2__r0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__t2__r1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__t2__r2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__t2__r3(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__t2__r4(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__t2__r5(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__t2__r6(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__t2__r7(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__t2__t0(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__t2__t1(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r3__t2__t2(VM_IARGS) {
+  r3 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r0__r0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r0__r1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r0__r2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r0__r3(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r0__r4(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r0__r5(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r0__r6(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r0__r7(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r0__t0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r0__t1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r0__t2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r1__r0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r1__r1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r1__r2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r1__r3(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r1__r4(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r1__r5(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r1__r6(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r1__r7(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r1__t0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r1__t1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r1__t2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r2__r0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r2__r1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r2__r2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r2__r3(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r2__r4(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r2__r5(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r2__r6(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r2__r7(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r2__t0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r2__t1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r2__t2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r3__r0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r3__r1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r3__r2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r3__r3(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r3__r4(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r3__r5(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r3__r6(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r3__r7(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r3__t0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r3__t1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r3__t2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r4__r0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r4__r1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r4__r2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r4__r3(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r4__r4(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r4__r5(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r4__r6(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r4__r7(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r4__t0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r4__t1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r4__t2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r5__r0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r5__r1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r5__r2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r5__r3(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r5__r4(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r5__r5(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r5__r6(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r5__r7(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r5__t0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r5__t1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r5__t2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r6__r0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r6__r1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r6__r2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r6__r3(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r6__r4(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r6__r5(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r6__r6(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r6__r7(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r6__t0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r6__t1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r6__t2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r7__r0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r7__r1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r7__r2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r7__r3(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r7__r4(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r7__r5(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r7__r6(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r7__r7(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r7__t0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r7__t1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__r7__t2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__t0__r0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__t0__r1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__t0__r2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__t0__r3(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__t0__r4(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__t0__r5(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__t0__r6(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__t0__r7(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__t0__t0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__t0__t1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__t0__t2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__t1__r0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__t1__r1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__t1__r2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__t1__r3(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__t1__r4(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__t1__r5(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__t1__r6(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__t1__r7(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__t1__t0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__t1__t1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__t1__t2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__t2__r0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__t2__r1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__t2__r2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__t2__r3(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__t2__r4(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__t2__r5(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__t2__r6(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__t2__r7(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__t2__t0(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__t2__t1(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r4__t2__t2(VM_IARGS) {
+  r4 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r0__r0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r0__r1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r0__r2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r0__r3(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r0__r4(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r0__r5(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r0__r6(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r0__r7(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r0__t0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r0__t1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r0__t2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r1__r0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r1__r1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r1__r2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r1__r3(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r1__r4(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r1__r5(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r1__r6(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r1__r7(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r1__t0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r1__t1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r1__t2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r2__r0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r2__r1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r2__r2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r2__r3(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r2__r4(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r2__r5(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r2__r6(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r2__r7(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r2__t0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r2__t1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r2__t2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r3__r0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r3__r1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r3__r2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r3__r3(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r3__r4(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r3__r5(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r3__r6(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r3__r7(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r3__t0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r3__t1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r3__t2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r4__r0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r4__r1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r4__r2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r4__r3(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r4__r4(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r4__r5(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r4__r6(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r4__r7(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r4__t0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r4__t1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r4__t2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r5__r0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r5__r1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r5__r2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r5__r3(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r5__r4(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r5__r5(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r5__r6(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r5__r7(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r5__t0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r5__t1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r5__t2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r6__r0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r6__r1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r6__r2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r6__r3(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r6__r4(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r6__r5(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r6__r6(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r6__r7(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r6__t0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r6__t1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r6__t2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r7__r0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r7__r1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r7__r2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r7__r3(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r7__r4(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r7__r5(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r7__r6(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r7__r7(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r7__t0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r7__t1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__r7__t2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__t0__r0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__t0__r1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__t0__r2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__t0__r3(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__t0__r4(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__t0__r5(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__t0__r6(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__t0__r7(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__t0__t0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__t0__t1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__t0__t2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__t1__r0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__t1__r1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__t1__r2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__t1__r3(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__t1__r4(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__t1__r5(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__t1__r6(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__t1__r7(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__t1__t0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__t1__t1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__t1__t2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__t2__r0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__t2__r1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__t2__r2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__t2__r3(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__t2__r4(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__t2__r5(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__t2__r6(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__t2__r7(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__t2__t0(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__t2__t1(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r5__t2__t2(VM_IARGS) {
+  r5 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r0__r0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r0__r1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r0__r2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r0__r3(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r0__r4(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r0__r5(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r0__r6(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r0__r7(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r0__t0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r0__t1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r0__t2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r1__r0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r1__r1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r1__r2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r1__r3(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r1__r4(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r1__r5(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r1__r6(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r1__r7(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r1__t0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r1__t1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r1__t2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r2__r0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r2__r1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r2__r2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r2__r3(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r2__r4(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r2__r5(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r2__r6(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r2__r7(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r2__t0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r2__t1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r2__t2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r3__r0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r3__r1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r3__r2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r3__r3(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r3__r4(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r3__r5(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r3__r6(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r3__r7(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r3__t0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r3__t1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r3__t2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r4__r0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r4__r1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r4__r2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r4__r3(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r4__r4(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r4__r5(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r4__r6(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r4__r7(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r4__t0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r4__t1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r4__t2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r5__r0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r5__r1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r5__r2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r5__r3(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r5__r4(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r5__r5(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r5__r6(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r5__r7(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r5__t0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r5__t1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r5__t2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r6__r0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r6__r1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r6__r2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r6__r3(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r6__r4(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r6__r5(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r6__r6(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r6__r7(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r6__t0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r6__t1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r6__t2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r7__r0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r7__r1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r7__r2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r7__r3(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r7__r4(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r7__r5(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r7__r6(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r7__r7(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r7__t0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r7__t1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__r7__t2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__t0__r0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__t0__r1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__t0__r2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__t0__r3(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__t0__r4(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__t0__r5(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__t0__r6(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__t0__r7(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__t0__t0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__t0__t1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__t0__t2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__t1__r0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__t1__r1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__t1__r2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__t1__r3(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__t1__r4(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__t1__r5(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__t1__r6(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__t1__r7(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__t1__t0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__t1__t1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__t1__t2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__t2__r0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__t2__r1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__t2__r2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__t2__r3(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__t2__r4(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__t2__r5(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__t2__r6(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__t2__r7(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__t2__t0(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__t2__t1(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r6__t2__t2(VM_IARGS) {
+  r6 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r0__r0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r0__r1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r0__r2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r0__r3(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r0__r4(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r0__r5(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r0__r6(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r0__r7(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r0__t0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r0__t1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r0__t2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r1__r0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r1__r1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r1__r2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r1__r3(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r1__r4(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r1__r5(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r1__r6(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r1__r7(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r1__t0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r1__t1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r1__t2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r2__r0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r2__r1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r2__r2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r2__r3(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r2__r4(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r2__r5(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r2__r6(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r2__r7(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r2__t0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r2__t1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r2__t2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r3__r0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r3__r1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r3__r2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r3__r3(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r3__r4(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r3__r5(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r3__r6(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r3__r7(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r3__t0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r3__t1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r3__t2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r4__r0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r4__r1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r4__r2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r4__r3(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r4__r4(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r4__r5(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r4__r6(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r4__r7(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r4__t0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r4__t1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r4__t2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r5__r0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r5__r1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r5__r2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r5__r3(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r5__r4(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r5__r5(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r5__r6(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r5__r7(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r5__t0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r5__t1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r5__t2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r6__r0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r6__r1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r6__r2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r6__r3(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r6__r4(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r6__r5(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r6__r6(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r6__r7(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r6__t0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r6__t1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r6__t2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r7__r0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r7__r1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r7__r2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r7__r3(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r7__r4(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r7__r5(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r7__r6(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r7__r7(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r7__t0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r7__t1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__r7__t2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__t0__r0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__t0__r1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__t0__r2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__t0__r3(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__t0__r4(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__t0__r5(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__t0__r6(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__t0__r7(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__t0__t0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__t0__t1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__t0__t2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__t1__r0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__t1__r1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__t1__r2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__t1__r3(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__t1__r4(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__t1__r5(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__t1__r6(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__t1__r7(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__t1__t0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__t1__t1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__t1__t2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__t2__r0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__t2__r1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__t2__r2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__t2__r3(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__t2__r4(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__t2__r5(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__t2__r6(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__t2__r7(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__t2__t0(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__t2__t1(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__r7__t2__t2(VM_IARGS) {
+  g_r7 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r0__r0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r0__r1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r0__r2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r0__r3(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r0__r4(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r0__r5(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r0__r6(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r0__r7(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r0__t0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r0__t1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r0__t2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r1__r0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r1__r1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r1__r2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r1__r3(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r1__r4(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r1__r5(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r1__r6(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r1__r7(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r1__t0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r1__t1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r1__t2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r2__r0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r2__r1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r2__r2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r2__r3(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r2__r4(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r2__r5(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r2__r6(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r2__r7(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r2__t0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r2__t1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r2__t2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r3__r0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r3__r1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r3__r2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r3__r3(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r3__r4(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r3__r5(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r3__r6(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r3__r7(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r3__t0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r3__t1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r3__t2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r4__r0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r4__r1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r4__r2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r4__r3(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r4__r4(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r4__r5(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r4__r6(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r4__r7(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r4__t0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r4__t1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r4__t2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r5__r0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r5__r1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r5__r2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r5__r3(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r5__r4(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r5__r5(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r5__r6(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r5__r7(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r5__t0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r5__t1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r5__t2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r6__r0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r6__r1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r6__r2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r6__r3(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r6__r4(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r6__r5(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r6__r6(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r6__r7(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r6__t0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r6__t1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r6__t2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r7__r0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r7__r1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r7__r2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r7__r3(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r7__r4(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r7__r5(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r7__r6(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r7__r7(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r7__t0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r7__t1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__r7__t2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__t0__r0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__t0__r1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__t0__r2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__t0__r3(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__t0__r4(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__t0__r5(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__t0__r6(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__t0__r7(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__t0__t0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__t0__t1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__t0__t2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__t1__r0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__t1__r1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__t1__r2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__t1__r3(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__t1__r4(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__t1__r5(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__t1__r6(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__t1__r7(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__t1__t0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__t1__t1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__t1__t2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__t2__r0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__t2__r1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__t2__r2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__t2__r3(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__t2__r4(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__t2__r5(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__t2__r6(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__t2__r7(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__t2__t0(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__t2__t1(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t0__t2__t2(VM_IARGS) {
+  t0 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r0__r0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r0__r1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r0__r2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r0__r3(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r0__r4(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r0__r5(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r0__r6(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r0__r7(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r0__t0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r0__t1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r0__t2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r1__r0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r1__r1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r1__r2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r1__r3(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r1__r4(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r1__r5(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r1__r6(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r1__r7(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r1__t0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r1__t1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r1__t2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r2__r0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r2__r1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r2__r2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r2__r3(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r2__r4(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r2__r5(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r2__r6(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r2__r7(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r2__t0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r2__t1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r2__t2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r3__r0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r3__r1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r3__r2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r3__r3(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r3__r4(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r3__r5(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r3__r6(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r3__r7(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r3__t0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r3__t1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r3__t2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r4__r0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r4__r1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r4__r2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r4__r3(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r4__r4(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r4__r5(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r4__r6(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r4__r7(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r4__t0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r4__t1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r4__t2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r5__r0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r5__r1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r5__r2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r5__r3(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r5__r4(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r5__r5(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r5__r6(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r5__r7(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r5__t0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r5__t1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r5__t2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r6__r0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r6__r1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r6__r2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r6__r3(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r6__r4(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r6__r5(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r6__r6(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r6__r7(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r6__t0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r6__t1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r6__t2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r7__r0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r7__r1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r7__r2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r7__r3(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r7__r4(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r7__r5(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r7__r6(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r7__r7(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r7__t0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r7__t1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__r7__t2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__t0__r0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__t0__r1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__t0__r2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__t0__r3(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__t0__r4(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__t0__r5(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__t0__r6(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__t0__r7(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__t0__t0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__t0__t1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__t0__t2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__t1__r0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__t1__r1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__t1__r2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__t1__r3(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__t1__r4(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__t1__r5(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__t1__r6(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__t1__r7(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__t1__t0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__t1__t1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__t1__t2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__t2__r0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__t2__r1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__t2__r2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__t2__r3(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__t2__r4(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__t2__r5(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__t2__r6(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__t2__r7(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__t2__t0(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__t2__t1(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t1__t2__t2(VM_IARGS) {
+  t1 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r0__r0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r0__r1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r0__r2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r0__r3(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r0__r4(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r0__r5(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r0__r6(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r0__r7(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r0__t0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r0__t1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r0__t2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r0) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r1__r0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r1__r1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r1__r2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r1__r3(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r1__r4(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r1__r5(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r1__r6(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r1__r7(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r1__t0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r1__t1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r1__t2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r1) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r2__r0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r2__r1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r2__r2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r2__r3(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r2__r4(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r2__r5(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r2__r6(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r2__r7(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r2__t0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r2__t1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r2__t2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r2) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r3__r0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r3__r1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r3__r2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r3__r3(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r3__r4(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r3__r5(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r3__r6(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r3__r7(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r3__t0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r3__t1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r3__t2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r3) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r4__r0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r4__r1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r4__r2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r4__r3(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r4__r4(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r4__r5(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r4__r6(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r4__r7(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r4__t0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r4__t1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r4__t2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r4) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r5__r0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r5__r1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r5__r2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r5__r3(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r5__r4(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r5__r5(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r5__r6(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r5__r7(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r5__t0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r5__t1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r5__t2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r5) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r6__r0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r6__r1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r6__r2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r6__r3(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r6__r4(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r6__r5(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r6__r6(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r6__r7(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r6__t0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r6__t1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r6__t2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(r6) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r7__r0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r7__r1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r7__r2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r7__r3(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r7__r4(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r7__r5(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r7__r6(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r7__r7(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r7__t0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r7__t1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__r7__t2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(g_r7) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__t0__r0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__t0__r1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__t0__r2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__t0__r3(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__t0__r4(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__t0__r5(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__t0__r6(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__t0__r7(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__t0__t0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__t0__t1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__t0__t2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t0) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__t1__r0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__t1__r1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__t1__r2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__t1__r3(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__t1__r4(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__t1__r5(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__t1__r6(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__t1__r7(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__t1__t0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__t1__t1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__t1__t2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t1) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__t2__r0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__t2__r1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__t2__r2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r2) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__t2__r3(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r3) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__t2__r4(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r4) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__t2__r5(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r5) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__t2__r6(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(r6) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__t2__r7(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(g_r7) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__t2__t0(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(t0) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__t2__t1(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(t1) & 31u)); NEXT();
+}
+Val VM_CC ih_SHR_RR__t2__t2__t2(VM_IARGS) {
+  t2 = (uint32_t)((uint32_t)AS_INT(t2) >> ((uint32_t)AS_INT(t2) & 31u)); NEXT();
 }
 #undef TARGET_ADDR
 #undef NEXT

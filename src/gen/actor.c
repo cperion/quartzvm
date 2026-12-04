@@ -83,6 +83,26 @@ typedef struct ActorBoxPool {
   int stk;
 } ActorBoxPool;
 
+typedef enum {
+  QZ_OK = 0,
+  QZ_ERR = 1,
+  QZ_EBUSY = 2,
+} QzStatus;
+
+typedef enum {
+  QZ_NIL = 0,
+  QZ_BOOL = 1,
+  QZ_INT = 2,
+  QZ_DBL = 3,
+  QZ_STR = 4,
+  QZ_BYTES = 5,
+  QZ_F64S = 6,
+  QZ_I32S = 7,
+  QZ_LIST = 8,
+  QZ_TABLE = 9,
+  QZ_OTHER = 10,
+} QzType;
+
 extern void *malloc(size_t);
 extern void *realloc(void *, size_t);
 extern void free(void *);
@@ -103,6 +123,36 @@ void tilevm_send_dbl(void *actor_box, double v);
 void tilevm_send_bytes(void *actor_box, const void *data, uint32_t len);
 void tilevm_send_f64_buf(void *actor_box, const double *data, uint32_t count);
 void tilevm_send_cstruct(void *actor_box, const char *spec, const void *c_struct_ptr);
+int qz_set_error(const char *msg);
+void *qz_open(int argc, char **argv);
+void qz_close(void *vm);
+const char *qz_error(void *vm);
+int qz_begin_load(const char *path);
+int qz_start_program(Program *prog);
+int qz_load_qasm(void *vm, const char *path);
+int qz_call(void *vm, const char *name, WireVal **args, int nargs, WireVal **out);
+static WireVal *qz_box(WireVal w);
+static WireVal *qz_scalar(Val v);
+static WireVal *qz_raw(int gk, const void *data, size_t count, size_t es);
+WireVal *qz_nil(void);
+WireVal *qz_bool(int b);
+WireVal *qz_int(int32_t v);
+WireVal *qz_dbl(double v);
+WireVal *qz_string(const char *data, size_t len);
+WireVal *qz_bytes(const void *data, size_t len);
+WireVal *qz_f64s(const double *data, size_t count);
+WireVal *qz_list(WireVal **items, size_t n);
+void qz_free(WireVal *v);
+int qz_type(const WireVal *v);
+int qz_to_bool(const WireVal *v);
+int32_t qz_to_int(const WireVal *v);
+double qz_to_dbl(const WireVal *v);
+const char *qz_to_str(const WireVal *v, size_t *len);
+const double *qz_f64s_data(const WireVal *v, size_t *count);
+size_t qz_len(const WireVal *v);
+WireVal *qz_at(const WireVal *v, size_t i);
+const char *qz_field_name(const WireVal *v, size_t i);
+WireVal *qz_field(const WireVal *v, const char *name);
 static void *actor_thread_main(void *arg);
 static Val ab_self(Val *a, int n, GcRoots *roots);
 static Val ab_spawn(Val *a, int n, GcRoots *roots);
@@ -134,6 +184,10 @@ static __thread ActorBox *t_last_reply = NULL;
 static __thread ActorBox *t_reply_box = NULL;
 static ActorBox *main_box = NULL;
 static pthread_mutex_t g_main_box_mu = PTHREAD_MUTEX_INITIALIZER;
+static int g_qz_open = 0;
+static int g_qz_busy = 0;
+static Program *g_qz_prog = NULL;
+static char g_qz_err[512] = {0};
 static inline size_t cstk_used_id(int id) {
   CStack *s = &t_cstk[id];
   if (s->slab == NULL) {
@@ -676,6 +730,420 @@ void tilevm_send_cstruct(void *actor_box, const char *spec, const void *c_struct
   pthread_cond_signal(&bv->cv);
   t_unwind = unw.prev;
   pthread_mutex_unlock(mp);
+}
+
+int qz_set_error(const char *msg) {
+  snprintf(g_qz_err, sizeof(g_qz_err), "%s", msg);
+  return QZ_ERR;
+}
+
+void *qz_open(int argc, char **argv) {
+  if (g_qz_open != 0) {
+    return NULL;
+  }
+  bc_init();
+  gc_init();
+  jit_init();
+  vm_set_args(argc, argv);
+  g_qz_open = 1;
+  g_qz_err[0] = (char)0;
+  return (void *)&g_qz_open;
+}
+
+void qz_close(void *vm) {
+  (void)vm;
+  fflush(stdout);
+  g_qz_open = 0;
+}
+
+const char *qz_error(void *vm) {
+  (void)vm;
+  return g_qz_err;
+}
+
+int qz_begin_load(const char *path) {
+  if (g_qz_open == 0) {
+    return qz_set_error("qz_load: the VM is not open");
+  }
+  if (g_qz_busy != 0) {
+    snprintf(g_qz_err, sizeof(g_qz_err), "%s", "qz_load: called from inside a running call");
+    return QZ_EBUSY;
+  }
+  if (g_qz_prog != NULL) {
+    return qz_set_error("qz_load: a program is already loaded (one per process)");
+  }
+  FILE *fp = fopen(path, "rb");
+  if (fp == NULL) {
+    snprintf(g_qz_err, sizeof(g_qz_err), "qz_load: cannot open '%s'", path);
+    return QZ_ERR;
+  }
+  fclose(fp);
+  return QZ_OK;
+}
+
+int qz_start_program(Program *prog) {
+  int failed = 0;
+  int quiet0 = g_err_quiet;
+  g_err_quiet = 1;
+  g_qz_busy = 1;
+  Val api = V_NIL;
+  CatchFrame cf;
+  vm_catch_enter(&cf);
+  if (setjmp(cf.jb) != 0) {
+    vm_catch_restore(&cf);
+    failed = 1;
+  } else {
+    jit_load(prog);
+    api = jit_run(prog);
+  }
+  vm_catch_leave(&cf);
+  g_err_quiet = quiet0;
+  g_qz_busy = 0;
+  fflush(stdout);
+  if (failed != 0) {
+    return qz_set_error(vm_last_error());
+  }
+  if (IS_PTR(api) && (((ObjHeader *)AS_PTR(api))->type == OBJ_TABLE)) {
+    vm_set_field((ObjTable *)AS_PTR(g_globals[0]), "__qz_exports", api);
+  }
+  g_qz_prog = prog;
+  return QZ_OK;
+}
+
+int qz_load_qasm(void *vm, const char *path) {
+  (void)vm;
+  int st = qz_begin_load(path);
+  if (st != QZ_OK) {
+    return st;
+  }
+  Program *prog = NULL;
+  int failed = 0;
+  int quiet0 = g_err_quiet;
+  g_err_quiet = 1;
+  gc_enabled = 0;
+  gc_set_loading(1);
+  CatchFrame cf;
+  vm_catch_enter(&cf);
+  if (setjmp(cf.jb) != 0) {
+    vm_catch_restore(&cf);
+    failed = 1;
+  } else {
+    prog = asm_load(path);
+  }
+  vm_catch_leave(&cf);
+  gc_set_loading(0);
+  gc_enabled = 1;
+  g_err_quiet = quiet0;
+  if ((failed != 0) || (prog == NULL)) {
+    return qz_set_error(vm_last_error());
+  }
+  return qz_start_program(prog);
+}
+
+int qz_call(void *vm, const char *name, WireVal **args, int nargs, WireVal **out) {
+  (void)vm;
+  if (out != NULL) {
+    out[0] = NULL;
+  }
+  if (g_qz_open == 0) {
+    return qz_set_error("qz_call: the VM is not open");
+  }
+  if (g_qz_prog == NULL) {
+    return qz_set_error("qz_call: no program is loaded");
+  }
+  if (g_qz_busy != 0) {
+    snprintf(g_qz_err, sizeof(g_qz_err), "%s", "qz_call: called from inside a running call");
+    return QZ_EBUSY;
+  }
+  if ((nargs < 0) || (nargs > 8)) {
+    return qz_set_error("qz_call: 0 to 8 arguments");
+  }
+  Val api = table_get((ObjTable *)AS_PTR(g_globals[0]), sym_intern("__qz_exports"));
+  if (!(IS_PTR(api) && (((ObjHeader *)AS_PTR(api))->type == OBJ_TABLE))) {
+    return qz_set_error("qz_call: the program exposes no API (end it with a table of its functions, e.g. `def .f end`)");
+  }
+  Val f = table_get((ObjTable *)AS_PTR(api), sym_intern(name));
+  if (f == V_NIL) {
+    snprintf(g_qz_err, sizeof(g_qz_err), "qz_call: the program's API has no '%s'", name);
+    return QZ_ERR;
+  }
+  if (!(IS_PTR(f) && (((ObjHeader *)AS_PTR(f))->type == OBJ_CLOSURE))) {
+    snprintf(g_qz_err, sizeof(g_qz_err), "qz_call: '%s' is not a function", name);
+    return QZ_ERR;
+  }
+  ObjClosure *clo = (ObjClosure *)AS_PTR(f);
+  Proto *q = (Proto *)clo->proto;
+  if ((q->vararg == (uint8_t)0) && ((int)q->nargs != nargs)) {
+    snprintf(g_qz_err, sizeof(g_qz_err), "qz_call: '%s' takes %d argument(s), got %d", name, (int)q->nargs, nargs);
+    return QZ_ERR;
+  }
+  Val av[8] = {0};
+  for (int i = 0; i < 8; i++) {
+    av[i] = V_NIL;
+  }
+  GcRoots rr = { .regs = av, .mask = (uint32_t)255, .fp = NULL, .extent = 0, .rawmask = 0, .prev = NULL };
+  WireVal wres = {0};
+  int failed = 0;
+  int quiet0 = g_err_quiet;
+  g_err_quiet = 1;
+  g_qz_busy = 1;
+  CatchFrame cf;
+  vm_catch_enter(&cf);
+  if (setjmp(cf.jb) != 0) {
+    vm_catch_restore(&cf);
+    failed = 1;
+  } else {
+    GcRoots *rp = &rr;
+    gc_push_roots(rp);
+    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rp };
+    t_unwind = &unw;
+    for (int i = 0; i < nargs; i++) {
+      av[i] = wire_unpack(args[i], &rr);
+    }
+    Val vv = jit_run_closure(clo, av, nargs);
+    CStackMark mark = cstk_mark(0);
+    HdrPtrs active = HdrPtrs_new(0, 16);
+    check_sendable(vv, &active);
+    cstk_rewind(0, mark);
+    wres = wire_pack_rec(vv);
+    t_unwind = unw.prev;
+    gc_pop_roots();
+  }
+  vm_catch_leave(&cf);
+  g_err_quiet = quiet0;
+  g_qz_busy = 0;
+  fflush(stdout);
+  if (failed != 0) {
+    return qz_set_error(vm_last_error());
+  }
+  if (out != NULL) {
+    WireVal *w = (WireVal *)malloc(sizeof(WireVal));
+    if (w == NULL) {
+      fprintf(stderr, "out of memory\n");
+      exit(3);
+    }
+    w[0] = wres;
+    out[0] = w;
+  } else {
+    wire_free(&wres);
+  }
+  return QZ_OK;
+}
+
+static WireVal *qz_box(WireVal w) {
+  WireVal *p = (WireVal *)malloc(sizeof(WireVal));
+  if (p == NULL) {
+    fprintf(stderr, "out of memory\n");
+    exit(3);
+  }
+  p[0] = w;
+  return p;
+}
+
+static WireVal *qz_scalar(Val v) {
+  WireVal w = {0};
+  w.kind = (uint8_t)W_SCALAR;
+  w.scalar = v;
+  return qz_box(w);
+}
+
+static WireVal *qz_raw(int gk, const void *data, size_t count, size_t es) {
+  WireVal w = {0};
+  w.kind = (uint8_t)W_GROW_RAW;
+  w.aux = (uint8_t)gk;
+  w.len = (uint32_t)count;
+  if (count != (size_t)0) {
+    w.buf = malloc(count * es);
+    if (w.buf == NULL) {
+      fprintf(stderr, "out of memory\n");
+      exit(3);
+    }
+    memcpy(w.buf, data, count * es);
+  }
+  return qz_box(w);
+}
+
+WireVal *qz_nil(void) {
+  return qz_scalar(V_NIL);
+}
+
+WireVal *qz_bool(int b) {
+  return qz_scalar((b != 0) ? V_TRUE : V_FALSE);
+}
+
+WireVal *qz_int(int32_t v) {
+  return qz_scalar(MKINT((int32_t)v));
+}
+
+WireVal *qz_dbl(double v) {
+  return qz_scalar(val_mkdbl(v));
+}
+
+WireVal *qz_string(const char *data, size_t len) {
+  return qz_raw(GK_U8 | 128, data, len, (size_t)1);
+}
+
+WireVal *qz_bytes(const void *data, size_t len) {
+  return qz_raw(GK_U8, data, len, (size_t)1);
+}
+
+WireVal *qz_f64s(const double *data, size_t count) {
+  return qz_raw(GK_F64, data, count, sizeof(double));
+}
+
+WireVal *qz_list(WireVal **items, size_t n) {
+  WireVal w = {0};
+  w.kind = (uint8_t)W_GROW_VALS;
+  w.aux = (uint8_t)GK_VAL;
+  w.len = (uint32_t)n;
+  if (n != (size_t)0) {
+    WireVal *wa = (WireVal *)malloc(sizeof(WireVal) * n);
+    if (wa == NULL) {
+      fprintf(stderr, "out of memory\n");
+      exit(3);
+    }
+    for (size_t i = (size_t)0; i < n; i++) {
+      wa[i] = *items[i];
+      free(items[i]);
+    }
+    w.buf = wa;
+  }
+  return qz_box(w);
+}
+
+void qz_free(WireVal *v) {
+  if (v != NULL) {
+    wire_free(v);
+    free(v);
+  }
+}
+
+int qz_type(const WireVal *v) {
+  if (v == NULL) {
+    return QZ_NIL;
+  }
+  if (v->kind == (uint8_t)W_SCALAR) {
+    Val x = v->scalar;
+    if (x == V_NIL) {
+      return QZ_NIL;
+    }
+    if ((x == V_TRUE) || (x == V_FALSE)) {
+      return QZ_BOOL;
+    }
+    if (IS_INT(x)) {
+      return QZ_INT;
+    }
+    if (IS_DBL(x)) {
+      return QZ_DBL;
+    }
+    return QZ_OTHER;
+  }
+  if (v->kind == (uint8_t)W_GROW_RAW) {
+    int gk = (int)(v->aux & (uint8_t)127);
+    if (gk == GK_U8) {
+      return ((v->aux & (uint8_t)128) != (uint8_t)0) ? QZ_STR : QZ_BYTES;
+    }
+    if (gk == GK_F64) {
+      return QZ_F64S;
+    }
+    if (gk == GK_I32) {
+      return QZ_I32S;
+    }
+    return QZ_OTHER;
+  }
+  if (v->kind == (uint8_t)W_GROW_VALS) {
+    return QZ_LIST;
+  }
+  if (v->kind == (uint8_t)W_TABLE) {
+    return QZ_TABLE;
+  }
+  return QZ_OTHER;
+}
+
+int qz_to_bool(const WireVal *v) {
+  return (int)((v != NULL) && (v->kind == (uint8_t)W_SCALAR) && (v->scalar != V_NIL) && (v->scalar != V_FALSE));
+}
+
+int32_t qz_to_int(const WireVal *v) {
+  int32_t t;
+  if ((v != NULL) && (v->kind == (uint8_t)W_SCALAR) && IS_INT(v->scalar)) {
+    t = AS_INT(v->scalar);
+  } else {
+    t = (int32_t)0;
+  }
+  return t;
+}
+
+double qz_to_dbl(const WireVal *v) {
+  double t;
+  if ((v != NULL) && (v->kind == (uint8_t)W_SCALAR) && (IS_INT(v->scalar) || IS_DBL(v->scalar))) {
+    t = val_todbl(v->scalar);
+  } else {
+    t = 0.0;
+  }
+  return t;
+}
+
+const char *qz_to_str(const WireVal *v, size_t *len) {
+  if ((v == NULL) || (v->kind != (uint8_t)W_GROW_RAW) || ((v->aux & (uint8_t)127) != (uint8_t)GK_U8)) {
+    if (len != NULL) {
+      len[0] = (size_t)0;
+    }
+    return NULL;
+  }
+  if (len != NULL) {
+    len[0] = (size_t)v->len;
+  }
+  return (v->buf != NULL) ? (const char *)v->buf : (const char *)"";
+}
+
+const double *qz_f64s_data(const WireVal *v, size_t *count) {
+  if ((v == NULL) || (v->kind != (uint8_t)W_GROW_RAW) || ((v->aux & (uint8_t)127) != (uint8_t)GK_F64)) {
+    if (count != NULL) {
+      count[0] = (size_t)0;
+    }
+    return NULL;
+  }
+  if (count != NULL) {
+    count[0] = (size_t)v->len;
+  }
+  return (const double *)v->buf;
+}
+
+size_t qz_len(const WireVal *v) {
+  size_t t;
+  if ((v == NULL) || (v->kind == (uint8_t)W_SCALAR) || (v->kind == (uint8_t)W_ACTOR)) {
+    t = (size_t)0;
+  } else {
+    t = (size_t)v->len;
+  }
+  return t;
+}
+
+WireVal *qz_at(const WireVal *v, size_t i) {
+  if ((v == NULL) || ((v->kind != (uint8_t)W_GROW_VALS) && (v->kind != (uint8_t)W_TABLE)) || (i >= (size_t)v->len)) {
+    return NULL;
+  }
+  return &((WireVal *)v->buf)[i];
+}
+
+const char *qz_field_name(const WireVal *v, size_t i) {
+  if ((v == NULL) || (v->kind != (uint8_t)W_TABLE) || (i >= (size_t)v->len)) {
+    return NULL;
+  }
+  return sym_name(shape_field_sym(v->shape, (int)i));
+}
+
+WireVal *qz_field(const WireVal *v, const char *name) {
+  if ((v == NULL) || (v->kind != (uint8_t)W_TABLE)) {
+    return NULL;
+  }
+  for (uint32_t i = (uint32_t)0; i < v->len; i++) {
+    if (strcmp(sym_name(shape_field_sym(v->shape, (int)i)), name) == 0) {
+      return &((WireVal *)v->buf)[i];
+    }
+  }
+  return NULL;
 }
 
 static void *actor_thread_main(void *arg) {

@@ -117,7 +117,7 @@ fun build_cli cfg =
         dump_path = dump_path,
         jit_tier = jit_tier, jit_nofacts = jit_nofacts, jit_nosuper = jit_nosuper,
         jit_novec = jit_novec,
-        jit_profile = jit_profile, jit_trace = jit_trace, jit_self_inline = jit_self_inline,
+        jit_profile = jit_profile, jit_trace = jit_trace, jit_self_inline = jit_self_inline, jit_cap = jit_cap,
         gc_stress = gc_stress, gc_audit = gc_audit, lang_nope = lang_nope,
         lang_check_mode = lang_check_mode, diag_pretty = diag_pretty,
         sym_pe_budget = sym_pe_budget, sym_pe_rec = sym_pe_rec,
@@ -231,7 +231,9 @@ fun build_cli cfg =
 
       let t0 = now_s ()
       if use_stack != 0 then svm_load prog else jit_load prog end
-      jit_run prog
+      let result = jit_run prog
+      -- a script's value (its last expression) is printed unless nil
+      if result != V_NIL then vm_print_m(result, null, null, u32 0, u32 0, u32 0) end
       let t1 = now_s ()
 
       if show_time != 0 then fprintf(stderr, "time: %.3f s\n", t1 - t0) end
@@ -268,6 +270,9 @@ let SHARED_OPT_ITEMS = [
   [ usage = "--no-vec",        desc = "Disable LBBV vectorization",
     kind = "exact", flags = ["--no-vec"],
     action = fun st v do c.set_ref(st.jit_novec, 1) end ],
+  [ usage = "--cap=N",         desc = "Max versions per bytecode position before the generic one (1..255, default: 255)",
+    kind = "prefix", prefix = "--cap=",
+    action = fun st v do c.set_ref(st.jit_cap, st.atoi v) end ],
   [ usage = "--self-inline=N", desc = "Max recursive self-inline depth (default: 4)",
     kind = "prefix", prefix = "--self-inline=",
     action = fun st v do c.set_ref(st.jit_self_inline, st.atoi v) end ],

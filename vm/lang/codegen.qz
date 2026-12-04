@@ -1680,19 +1680,18 @@ fun emit_lang_codegen () = c.within do
         let is_stmt_last = lp.k == N_PRINT or lp.k == N_LET or lp.k == N_MLET or lp.k == N_SETF or
           lp.k == N_SETI or lp.k == N_PUSH or lp.k == N_ASSIGN or lp.k == N_HASSIGN or lp.k == N_MASSIGN or
           (lp.k == N_LOOP and lp.nvars == 0)
+        -- the program's value is its last expression (a statement leaves nil): the runner decides what
+        -- to do with it (the CLI prints it unless nil; a C host takes it as the program's API)
         if is_stmt_last then
           gen(f, last, 0)
+          bc_op(f, BC_PUSH_NIL); push f
         else
-          let lskip = label (); let ldone = label ()
           gen(f, last, 1)
-          bc_op(f, BC_DUP); push f; bc_op(f, BC_PUSH_NIL); push f; bc_op(f, BC_EQ_S); pop(f, 1)
-          bc_jmp(f, BC_JT, lskip); pop(f, 1)
-          bc_op(f, BC_PRINT); pop(f, 1); bc_jmp(f, BC_JMP, ldone)
-          put_label(f, lskip); fp.sd = 1; bc_op(f, BC_DROP); pop(f, 1)
-          put_label(f, ldone)
         end
+      else
+        bc_op(f, BC_PUSH_NIL); push f
       end
-      bc_opr(f, BC_MOVI_R, 0, 0); bc_ret f
+      ret_top f
     else
       gen_tail(f, fp.body)
     end

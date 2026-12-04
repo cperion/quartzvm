@@ -937,14 +937,14 @@ c.unit ffi = do
     V_NIL
   end
 
-  static fun ab_c_ptr_add(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+  export fun ab_c_ptr_add(a: ptr Val, n: int, roots: ptr GcRoots): Val =
     raw.stmt "(void)n; (void)roots;"
     let p = ptr_from_val(a[0], "ptr_add")
     let off = unbox_i64_val(a[1], "byte offset")
     mk_cptr (p + off)
   end
 
-  static fun ab_c_read(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+  export fun ab_c_read(a: ptr Val, n: int, roots: ptr GcRoots): Val =
     raw.stmt "(void)n;"
     let p = ptr_from_val(a[0], "read")
     if p == null then vm_error "ffi.read: NULL pointer" end

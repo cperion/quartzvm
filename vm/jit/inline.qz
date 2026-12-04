@@ -19,15 +19,18 @@ fun emit_inline () = c.within do
         -- Self tail-recursion jumps back to `(q, 0)` with zero code growth.
         res = int (extent js + u32 24 + u32 (q.nlocals) + u32 nr <= u32 240)
       else if (tail_f != 0 and js.idepth > u8 0) or (tail_f == 0 and js.idepth < u8 MAX_INLINE_DEPTH) then
-        -- The inline rule: a tiny callee always inlines; a callee whose refusal would materialize a virtual
-        -- argument counts as tiny; anything else up to MAX_INLINE_WORDS inlines while the inlined code along
-        -- this path stays within INLINE_PATH_WORDS.
-        var int virt = 0
-        for i in range(0, 8) do if js.v[i].loc == u8 LOC_VOBJ then virt = 1 end end
-        if js.depth > u8 0 and js.v[(TOS js 0)].loc == u8 LOC_VOBJ then virt = 1 end
+        -- The inline rule: a tiny callee always inlines; anything else up to MAX_INLINE_WORDS inlines while the
+        -- inlined code along this path stays within INLINE_PATH_WORDS and the callee fits the backoff below.
         var u32 used = select(js.idepth > u8 0, js.proto.ncode, u32 0)
         for i in range(1, int (js.idepth)) do used = used + js.istack[i].proto.ncode end
-        let fits = int (q.ncode <= u32 INLINE_TINY_WORDS or virt != 0 or used + q.ncode <= u32 INLINE_PATH_WORDS)
+        -- Backoff: the allowed size halves per inline level, twice for self-recursion, and again once the site
+        -- already has 4 and 16 versions, so recursive and busy sites stop multiplying inline copies.
+        var int self_k = int (js.proto == q)
+        for i in range(0, int (js.idepth)) do self_k = self_k + int (js.istack[i].proto == q) end
+        let nv = int ((vcount(js, js.pc))[0])
+        let sh = int (js.idepth) + select(self_k > 0, 2, 0) + int (nv >= 4) + int (nv >= 16)
+        let lim = select(sh >= 8, u32 0, u32 MAX_INLINE_WORDS >> u32 sh)
+        let fits = int (q.ncode <= u32 INLINE_TINY_WORDS or (used + q.ncode <= u32 INLINE_PATH_WORDS and q.ncode <= lim))
         let room = int (extent js + u32 24 + u32 (q.nlocals) + u32 nr <= u32 240)
         if tail_f != 0 then
           -- Tail call inside an inlined frame: replace the frame (no depth growth), at most MAX_TAIL_HOPS times

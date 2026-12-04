@@ -1,6 +1,6 @@
 -- vm/lang/load.qz — Runtime `@load*` Compiler Builtins & `lang_load` Entry Point
 --
--- Emits only the 2 C exports required by `vm.h`: `lang_nope` and `lang_load`.
+-- Emits the C exports required by `vm.h` (`lang_nope`, `lang_load`) and the host API's `qz_load_file`.
 -- Fixes `bind_env` to use `sym_name(sym)` (since `g_prog.syms` is NULL in v2).
 -- Guards all compilation & source buffers with `scoped(S0, S1):`, `with_saved_int`,
 -- `with_file`, and `with_heap_grow` so compile/syntax/reader errors never leak.
@@ -373,5 +373,28 @@ fun emit_lang_load () = c.within do
       asm_dump(p, qasm)
     end
     p
+  end
+
+  -- C host API (`src/quartz.h`, libquartz only): compiles `path` like `quartz run` (no Transition-1 PE)
+  -- and runs its top level; compile errors come back as a status and `qz_error`
+  export fun qz_load_file(vm: ptr void, path: cstr): int =
+    raw.stmt "(void)vm;"
+    let st = qz_begin_load path
+    if st != 0 then return st end
+    var (ptr Program) prog = null
+    var int failed = 0
+    let quiet0 = g_err_quiet
+    g_err_quiet = 1
+    lang_nope = 1
+    gc_enabled = 0; gc_set_loading 1
+    with_catch (fun () do
+      prog = lang_load(path, null)
+    end) (fun () do
+      failed = 1
+    end)
+    gc_set_loading 0; gc_enabled = 1
+    g_err_quiet = quiet0
+    if failed != 0 or prog == null then return qz_set_error (vm_last_error ()) end
+    qz_start_program prog
   end
 end

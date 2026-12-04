@@ -323,13 +323,31 @@ fun immdb_heap_mod B =
     end
   end
 
+  -- a free pin slot, searching from the hint (the slot this process used last) and wrapping once; -1 if none
+  fun find_free_pin h =
+    var k = 0
+    var i = h.pin_hint
+    for k < PIN_SLOTS do
+      if i >= PIN_SLOTS then i = 0 end
+      if r_i32(pin_ptr(h, i), 0) == 0 then return i end
+      i = i + 1
+      k = k + 1
+    end
+    -1
+  end
+
+  -- Slots left by dead processes are reaped only when no slot is free (GC reaps too): a read normally takes
+  -- the slot this process released last, without scanning the table.
   fun pin_acquire(h, root_ref) =
-    pin_reap h
     let my_pid = (h.back.my_pid) ()
-    var i = 0
-    for i < PIN_SLOTS and r_i32(pin_ptr(h, i), 0) != 0 do i = i + 1 end
-    if i == PIN_SLOTS then @.error "immdb: reader pin table full" end
+    var i = find_free_pin h
+    if i < 0 then
+      pin_reap h
+      i = find_free_pin h
+    end
+    if i < 0 then @.error "immdb: reader pin table full" end
     pin_write(h, i, my_pid, h.tx_lo, root_ref, 0)
+    h.pin_hint = i + 1
     i
   end
 
@@ -342,6 +360,7 @@ fun immdb_heap_mod B =
   fun pin_release_slot(h, slot) =
     if slot >= 0 and not ((h.back.is_closed) ()) then
       w_i32(pin_ptr(h, slot), 0, 0)
+      h.pin_hint = slot
     end
   end
 
@@ -1425,6 +1444,7 @@ fun immdb_heap_mod B =
       tx_los = grow (),
       -- Pins & scratch
       pin_slot = -1,
+      pin_hint = 0,                   -- where the next free-slot search starts
       scratch8 = B.alloc_raw 8
     ]
     if (back.is_new) () then

@@ -156,15 +156,15 @@ fun eval_bin(op: str, a, b) =
 end
 
 -- ── 3. Statement -> Flow, with per-loop register regions ────────────────────
--- A region (`[ vars, reg, assigned, parent ]`) is the top of the statement or one `while` loop: the
+-- A region (`[ vars, reg ]`) is the top of the statement or one `while` loop: the
 -- variables its own statements mention (a nested loop, condition included, is its own region). `reg[name]`
 -- is the variable's register in that region. Each loop is wrapped in an `enter` and a `leave` step that
 -- move variables between registers and the frame.
 fun plan_stmt(st: Stmt, slot_of) =
   let regions = grow ()
 
-  fun new_region(parent: int): int =
-    regions:push [ vars = grow (), reg = [], assigned = [], parent = parent ]
+  fun new_region () =
+    regions:push [ vars = grow (), reg = [] ]
     regions.len - 1
   end
   fun use(rg: int, nm: str) =
@@ -187,15 +187,6 @@ fun plan_stmt(st: Stmt, slot_of) =
       end
     end
   end
-  -- assigned in this loop or a nested one: such a variable varies across iterations
-  fun mark_assigned(rg: int, nm: str) =
-    var r = rg
-    for r >= 0 do
-      regions[r].assigned[nm] = true
-      r = regions[r].parent
-    end
-  end
-
   var to_flow = nil
   fun seq_flow(ss: grow, rg: int) =
     let fs = grow ()
@@ -207,7 +198,6 @@ fun plan_stmt(st: Stmt, slot_of) =
       fun Set(nm, e) =
         use_e(rg, e)
         use(rg, nm)
-        mark_assigned(rg, nm)
         Flow.Step [ op = "set", nm = nm, e = e, rg = rg ]
       end
       fun If(c, th, el) =
@@ -215,7 +205,7 @@ fun plan_stmt(st: Stmt, slot_of) =
         Flow.Branch([ e = c, rg = rg ], seq_flow(th, rg), seq_flow(el, rg))
       end
       fun While(c, body) =
-        let lr = new_region rg
+        let lr = new_region ()
         use_e(lr, c)
         let bf = seq_flow(body, lr)
         Flow.Seq [
@@ -233,7 +223,7 @@ fun plan_stmt(st: Stmt, slot_of) =
     end
   end
 
-  let root = new_region (-1)
+  let root = new_region ()
   let flow = to_flow(st, root)
   var n = 1
   for r in regions do
@@ -291,22 +281,38 @@ fun compile_program(params: grow, src: str) =
       let rt = spec.tag_of b
       if op == "+" then
         if lt == "str" or rt == "str" then return (w.as_tag)("str", st_cat(a, b)) end
-        if spec.is_num lt and spec.is_num rt then
-          let rt_n = if lt == "dbl" or rt == "dbl" then "dbl" else "int" end
-          return (w.as_tag)(rt_n, st_add(a, b))
-        end
+        if lt == "dbl" or rt == "dbl" then return (w.as_tag)("dbl", st_add(a, b)) end
+        if lt == "int" and rt == "int" then return (w.as_tag)("int", st_add(a, b)) end
         return st_dyn_add(a, b)
       end
-      if op == "-" then return st_sub(a, b) end
-      if op == "*" then return st_mul(a, b) end
-      if op == "/" then return st_div(a, b) end
-      if op == "%" then return st_mod(a, b) end
-      if op == "==" then return st_eq(a, b) end
-      if op == "!=" then return st_ne(a, b) end
-      if op == "<" then return st_lt(a, b) end
-      if op == "<=" then return st_le(a, b) end
-      if op == ">" then return st_gt(a, b) end
-      st_ge(a, b)
+      -- a result's type tag is what lets the next operation (and the loop's back-edge) stay typed; Quartz
+      -- promotes int with dbl to dbl, so the plain stencils serve both (a `dbl a` conversion costs ~3x here)
+      let both_num = spec.is_num lt and spec.is_num rt
+      let any_dbl  = lt == "dbl" or rt == "dbl"
+      if op == "-" then
+        if both_num and any_dbl then return (w.as_tag)("dbl", st_sub(a, b)) end
+        if both_num then return (w.as_tag)("int", st_sub(a, b)) end
+        return st_sub(a, b)
+      end
+      if op == "*" then
+        if both_num and any_dbl then return (w.as_tag)("dbl", st_mul(a, b)) end
+        if both_num then return (w.as_tag)("int", st_mul(a, b)) end
+        return st_mul(a, b)
+      end
+      if op == "/" then
+        if both_num and any_dbl then return (w.as_tag)("dbl", st_div(a, b)) end
+        return st_div(a, b)
+      end
+      if op == "%" then
+        if lt == "int" and rt == "int" then return (w.as_tag)("int", st_mod(a, b)) end
+        return st_mod(a, b)
+      end
+      if op == "==" then return (w.as_tag)("bool", st_eq(a, b)) end
+      if op == "!=" then return (w.as_tag)("bool", st_ne(a, b)) end
+      if op == "<" then return (w.as_tag)("bool", st_lt(a, b)) end
+      if op == "<=" then return (w.as_tag)("bool", st_le(a, b)) end
+      if op == ">" then return (w.as_tag)("bool", st_gt(a, b)) end
+      (w.as_tag)("bool", st_ge(a, b))
     end
     emit_e = fun (w, rg: int, e: Expr) do
       e def
@@ -315,13 +321,15 @@ fun compile_program(params: grow, src: str) =
         fun Var nm = (w.reg) (reg_of(rg, nm))
         fun Neg x =
           refine_e(w, rg, x, spec.NUM)
-          st_neg (emit_e(w, rg, x))
+          let v = emit_e(w, rg, x)
+          let t = spec.tag_of v
+          if (w.is_sym) v and spec.is_num t then (w.as_tag)(t, st_neg v) else st_neg v end
         end
         fun Bin(op, l, r) = emit_bin(w, rg, op, l, r)
       end
     end
 
-    fun remap(w, a: int, b: int, widen: bool) =
+    fun remap(w, a: int, b: int) =
       let ra = regions[a]
       let rb = regions[b]
       for nm in ra.vars do
@@ -354,14 +362,7 @@ fun compile_program(params: grow, src: str) =
       r = 0
       for r < n do
         if r >= rb.vars.len then (w.set_const)(r, 0)
-        else if src_k[r] == 1 then
-          let v = src_v[r]
-          let t = spec.tag_of v
-          if widen and rb.assigned[rb.vars[r]] != nil and t != nil then
-            (w.set_const)(r, v)
-            (w.clear) r
-            (w.set_tag)(r, t)
-          else (w.set_const)(r, v) end
+        else if src_k[r] == 1 then (w.set_const)(r, src_v[r])
         else if src_t[r] != nil then (w.set_as)(r, src_t[r], src_v[r])
         else (w.set)(r, src_v[r]) end end end
         r = r + 1
@@ -372,7 +373,7 @@ fun compile_program(params: grow, src: str) =
       fun shape f = f
       fun emit_step(w, p) =
         if p.op == "set" then spec.store(w, reg_of(p.rg, p.nm), emit_e(w, p.rg, p.e))
-        else remap(w, p.a, p.b, p.op == "enter") end
+        else remap(w, p.a, p.b) end
       end
       fun emit_cond(w, p) =
         let v = emit_e(w, p.rg, p.e)

@@ -390,6 +390,293 @@ c.unit actor = do
     box_push((ptr ActorBox) actor_box, w, null)
   end
 
+  -- ================= Public C host API (`src/quartz.h`) =================
+  -- One program per process, called from the thread that opened the VM. A program's API is the value of
+  -- its top level: a table of functions (DESIGN.md §7, "one module, one vocabulary"), kept alive in the
+  -- meta root under `__qz_exports`; `qz_call` looks names up there. Values cross as `WireVal`s,
+  -- copied in both directions (the rule actors follow): C never holds a pointer into the GC heap. A
+  -- `qz_val` is a heap `WireVal`; list items and table fields are borrowed pointers into their parent.
+  -- Errors are caught at each entry point and reported as a status plus `qz_error`.
+  enum QzStatus = [ QZ_OK = 0, QZ_ERR = 1, QZ_EBUSY = 2 ]
+  enum QzType = [ QZ_NIL = 0, QZ_BOOL = 1, QZ_INT = 2, QZ_DBL = 3, QZ_STR = 4, QZ_BYTES = 5, QZ_F64S = 6,
+                  QZ_I32S = 7, QZ_LIST = 8, QZ_TABLE = 9, QZ_OTHER = 10 ]
+
+  var int g_qz_open = 0
+  var int g_qz_busy = 0
+  var (ptr Program) g_qz_prog = null
+  var (arr char 512) g_qz_err = zero
+
+  export fun qz_set_error(msg: cstr): int =
+    snprintf(g_qz_err, sizeof g_qz_err, "%s", msg)
+    QZ_ERR
+  end
+
+  export fun qz_open(argc: int, argv: ptr (ptr char)): ptr void =
+    if g_qz_open != 0 then return null end
+    bc_init ()
+    gc_init ()
+    jit_init ()
+    vm_set_args(argc, argv)
+    g_qz_open = 1
+    g_qz_err[0] = char 0
+    (ptr void) (ref g_qz_open)
+  end
+
+  -- the VM is not torn down (the process owns it); output is flushed and no further call is accepted
+  export fun qz_close(vm: ptr void): void =
+    raw.stmt "(void)vm;"
+    fflush stdout
+    g_qz_open = 0
+  end
+
+  export fun qz_error(vm: ptr void): cstr =
+    raw.stmt "(void)vm;"
+    g_qz_err
+  end
+
+  -- may a program be loaded from `path` now?
+  export fun qz_begin_load(path: cstr): int =
+    if g_qz_open == 0 then return qz_set_error "qz_load: the VM is not open" end
+    if g_qz_busy != 0 then
+      snprintf(g_qz_err, sizeof g_qz_err, "%s", "qz_load: called from inside a running call")
+      return QZ_EBUSY
+    end
+    if g_qz_prog != null then return qz_set_error "qz_load: a program is already loaded (one per process)" end
+    let fp = fopen(path, "rb")
+    if fp == null then
+      snprintf(g_qz_err, sizeof g_qz_err, "qz_load: cannot open '%s'", path)
+      return QZ_ERR
+    end
+    fclose fp
+    QZ_OK
+  end
+
+  -- runs a loaded program's top level, so its `let`s and `fun`s exist
+  export fun qz_start_program(prog: ptr Program): int =
+    var int failed = 0
+    let quiet0 = g_err_quiet
+    g_err_quiet = 1; g_qz_busy = 1
+    var Val api = V_NIL
+    with_catch (fun () do
+      jit_load prog
+      api = jit_run prog
+    end) (fun () do
+      failed = 1
+    end)
+    g_err_quiet = quiet0; g_qz_busy = 0
+    fflush stdout
+    if failed != 0 then return qz_set_error (vm_last_error ()) end
+    if is_obj api OBJ_TABLE then vm_set_field(as_ptr ObjTable (g_globals[0]), "__qz_exports", api) end
+    g_qz_prog = prog
+    QZ_OK
+  end
+
+  export fun qz_load_qasm(vm: ptr void, path: cstr): int =
+    raw.stmt "(void)vm;"
+    let st = qz_begin_load path
+    if st != QZ_OK then return st end
+    var (ptr Program) prog = null
+    var int failed = 0
+    let quiet0 = g_err_quiet
+    g_err_quiet = 1
+    gc_enabled = 0; gc_set_loading 1
+    with_catch (fun () do
+      prog = asm_load path
+    end) (fun () do
+      failed = 1
+    end)
+    gc_set_loading 0; gc_enabled = 1
+    g_err_quiet = quiet0
+    if failed != 0 or prog == null then return qz_set_error (vm_last_error ()) end
+    qz_start_program prog
+  end
+
+  -- calls the top-level function `name`; `*out` (when not null) receives the result, owned by the caller
+  export fun qz_call(vm: ptr void, name: cstr, args: ptr (ptr WireVal), nargs: int, out: ptr (ptr WireVal)): int =
+    raw.stmt "(void)vm;"
+    if out != null then out[0] = null end
+    if g_qz_open == 0 then return qz_set_error "qz_call: the VM is not open" end
+    if g_qz_prog == null then return qz_set_error "qz_call: no program is loaded" end
+    if g_qz_busy != 0 then
+      snprintf(g_qz_err, sizeof g_qz_err, "%s", "qz_call: called from inside a running call")
+      return QZ_EBUSY
+    end
+    if nargs < 0 or nargs > 8 then return qz_set_error "qz_call: 0 to 8 arguments" end
+    let api = table_get(as_ptr ObjTable (g_globals[0]), sym_intern "__qz_exports")
+    if not (is_obj api OBJ_TABLE) then
+      return qz_set_error "qz_call: the program exposes no API (end it with a table of its functions, e.g. `def .f end`)"
+    end
+    let f = table_get(as_ptr ObjTable api, sym_intern name)
+    if f == V_NIL then
+      snprintf(g_qz_err, sizeof g_qz_err, "qz_call: the program's API has no '%s'", name)
+      return QZ_ERR
+    end
+    if not (is_obj f OBJ_CLOSURE) then
+      snprintf(g_qz_err, sizeof g_qz_err, "qz_call: '%s' is not a function", name)
+      return QZ_ERR
+    end
+    let clo = as_ptr ObjClosure f
+    let q = (ptr Proto) (clo.proto)
+    if q.vararg == u8 0 and int (q.nargs) != nargs then
+      snprintf(g_qz_err, sizeof g_qz_err, "qz_call: '%s' takes %d argument(s), got %d", name, int (q.nargs), nargs)
+      return QZ_ERR
+    end
+    var (arr Val 8) av = zero
+    for i in range(0, 8) do av[i] = V_NIL end
+    var GcRoots rr = [ regs = av, mask = u32 255, fp = null, extent = 0, rawmask = 0, prev = null ]
+    var WireVal wres = zero
+    var int failed = 0
+    let quiet0 = g_err_quiet
+    g_err_quiet = 1; g_qz_busy = 1
+    with_catch (fun () do
+      with_root (ref rr):
+        for i in range(0, nargs) do av[i] = wire_unpack(args[i], ref rr) end
+        wres = wire_pack (jit_run_closure(clo, av, nargs))
+      end
+    end) (fun () do
+      failed = 1
+    end)
+    g_err_quiet = quiet0; g_qz_busy = 0
+    fflush stdout
+    if failed != 0 then return qz_set_error (vm_last_error ()) end
+    if out != null then
+      let w = (ptr WireVal) (malloc (sizeof WireVal))
+      oom_check w
+      w[0] = wres
+      out[0] = w
+    else
+      wire_free (ref wres)
+    end
+    QZ_OK
+  end
+
+  -- ── values ──
+  static fun qz_box(w: WireVal): ptr WireVal =
+    let p = (ptr WireVal) (malloc (sizeof WireVal))
+    oom_check p
+    p[0] = w
+    p
+  end
+
+  static fun qz_scalar(v: Val): ptr WireVal =
+    var WireVal w = zero; w.kind = u8 W_SCALAR; w.scalar = v
+    qz_box w
+  end
+
+  static fun qz_raw(gk: int, data: ptr (const void), count: usize, es: usize): ptr WireVal =
+    var WireVal w = zero; w.kind = u8 W_GROW_RAW; w.aux = u8 gk; w.len = u32 count
+    if count != usize 0 then
+      w.buf = malloc (count * es)
+      oom_check (w.buf)
+      memcpy(w.buf, data, count * es)
+    end
+    qz_box w
+  end
+
+  export fun qz_nil(): ptr WireVal = qz_scalar V_NIL
+  export fun qz_bool(b: int): ptr WireVal = qz_scalar (select(b != 0, V_TRUE, V_FALSE))
+  export fun qz_int(v: i32): ptr WireVal = qz_scalar (mk_int v)
+  export fun qz_dbl(v: f64): ptr WireVal = qz_scalar (val_mkdbl v)
+  export fun qz_string(data: ptr (const char), len: usize): ptr WireVal = qz_raw(GK_U8 | 128, data, len, usize 1)
+  export fun qz_bytes(data: ptr (const void), len: usize): ptr WireVal = qz_raw(GK_U8, data, len, usize 1)
+  export fun qz_f64s(data: ptr (const f64), count: usize): ptr WireVal = qz_raw(GK_F64, data, count, sizeof f64)
+
+  -- a list of `n` values; it takes ownership of them
+  export fun qz_list(items: ptr (ptr WireVal), n: usize): ptr WireVal =
+    var WireVal w = zero; w.kind = u8 W_GROW_VALS; w.aux = u8 GK_VAL; w.len = u32 n
+    if n != usize 0 then
+      let wa = (ptr WireVal) (malloc (sizeof WireVal * n))
+      oom_check wa
+      for i in range(usize 0, n) do
+        wa[i] = deref (items[i])
+        free (items[i])
+      end
+      w.buf = wa
+    end
+    qz_box w
+  end
+
+  export fun qz_free(v: ptr WireVal): void =
+    if v != null then
+      wire_free v
+      free v
+    end
+  end
+
+  export fun qz_type(v: ptr (const WireVal)): int =
+    if v == null then return QZ_NIL end
+    if v.kind == u8 W_SCALAR then
+      let x = v.scalar
+      if x == V_NIL then return QZ_NIL end
+      if x == V_TRUE or x == V_FALSE then return QZ_BOOL end
+      if is_int x then return QZ_INT end
+      if is_dbl x then return QZ_DBL end
+      return QZ_OTHER
+    end
+    if v.kind == u8 W_GROW_RAW then
+      let gk = int (v.aux & u8 127)
+      if gk == GK_U8 then return select((v.aux & u8 128) != u8 0, QZ_STR, QZ_BYTES) end
+      if gk == GK_F64 then return QZ_F64S end
+      if gk == GK_I32 then return QZ_I32S end
+      return QZ_OTHER
+    end
+    if v.kind == u8 W_GROW_VALS then return QZ_LIST end
+    if v.kind == u8 W_TABLE then return QZ_TABLE end
+    QZ_OTHER
+  end
+
+  export fun qz_to_bool(v: ptr (const WireVal)): int =
+    int (v != null and v.kind == u8 W_SCALAR and v.scalar != V_NIL and v.scalar != V_FALSE)
+  end
+  export fun qz_to_int(v: ptr (const WireVal)): i32 =
+    if v != null and v.kind == u8 W_SCALAR and is_int (v.scalar) then as_int (v.scalar) else i32 0 end
+  end
+  export fun qz_to_dbl(v: ptr (const WireVal)): f64 =
+    if v != null and v.kind == u8 W_SCALAR and (is_int (v.scalar) or is_dbl (v.scalar)) then val_todbl (v.scalar) else 0.0 end
+  end
+
+  -- a string's or byte buffer's bytes (not NUL-terminated; `*len` receives the length)
+  export fun qz_to_str(v: ptr (const WireVal), len: ptr usize): ptr (const char) =
+    if v == null or v.kind != u8 W_GROW_RAW or (v.aux & u8 127) != u8 GK_U8 then
+      if len != null then len[0] = usize 0 end
+      return null
+    end
+    if len != null then len[0] = usize (v.len) end
+    select(v.buf != null, (ptr (const char)) (v.buf), cstr "")
+  end
+
+  export fun qz_f64s_data(v: ptr (const WireVal), count: ptr usize): ptr (const f64) =
+    if v == null or v.kind != u8 W_GROW_RAW or (v.aux & u8 127) != u8 GK_F64 then
+      if count != null then count[0] = usize 0 end
+      return null
+    end
+    if count != null then count[0] = usize (v.len) end
+    (ptr (const f64)) (v.buf)
+  end
+
+  -- a list's items, a table's fields, a buffer's elements
+  export fun qz_len(v: ptr (const WireVal)): usize =
+    if v == null or v.kind == u8 W_SCALAR or v.kind == u8 W_ACTOR then usize 0 else usize (v.len) end
+  end
+
+  export fun qz_at(v: ptr (const WireVal), i: usize): ptr WireVal =
+    if v == null or (v.kind != u8 W_GROW_VALS and v.kind != u8 W_TABLE) or i >= usize (v.len) then return null end
+    ref (((ptr WireVal) (v.buf))[i])
+  end
+
+  export fun qz_field_name(v: ptr (const WireVal), i: usize): cstr =
+    if v == null or v.kind != u8 W_TABLE or i >= usize (v.len) then return null end
+    sym_name (shape_field_sym(v.shape, int i))
+  end
+
+  export fun qz_field(v: ptr (const WireVal), name: cstr): ptr WireVal =
+    if v == null or v.kind != u8 W_TABLE then return null end
+    for i in range(u32 0, v.len) do
+      if strcmp(sym_name (shape_field_sym(v.shape, int i)), name) == 0 then return ref (((ptr WireVal) (v.buf))[i]) end
+    end
+    null
+  end
+
   -- ================= VM Actor Thread & `@actor` builtins =================
   static fun actor_thread_main(arg: ptr void): ptr void =
     let box = (ptr ActorBox) arg

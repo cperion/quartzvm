@@ -19,7 +19,7 @@ static double now_s(void) {
 }
 
 static void show_usage(FILE *f) {
-  fprintf(f, "QuartzVM (qvm) — standalone Tile-Removal bytecode VM\n\nUsage:\n  qvm [options] <file.qasm>\n\nExecution tier:\n  --tier=jit|interp|stack    Select execution tier (default: jit)\n  --jit                      Tier 0: copy-and-patch x86-64 JIT (default)\n  --interp                   Tier 1: threaded micro-op interpreter\n  --stack                    Stack VM: wordcode handlers assembled from micro-ops (no LBBV)\n\nJIT / optimizer options:\n  --no-facts                 Disable LBBV tile removal (all DYN, generic tiles)\n  --no-super                 Disable peephole superinstruction fusion\n  --no-vec                   Disable LBBV vectorization\n  --self-inline=N            Max recursive self-inline depth (default: 4)\n  --gc-stress[=N]            Force GC collection every N allocations (default: 13; 1 = every alloc)\n  --gc-audit                 Poison freed scope-stack memory (catches use after a scope exit)\n\nInspection & profiling:\n  --uops                     Print residual 3-address micro-ops as compiled\n  --profile-uops             Run Tier 1 and print top micro-ops & pairs\n  --stats                    Print JIT and GC statistics\n  --time                     Print execution time\n  --dump FILE                Dump compiled code arena to FILE\n  --pretty-errors            Render source snippets and carets on errors (auto on TTY)\n  --no-pretty-errors         Use compact single-line error output\n  -V, --version              Show version (0.2.0)\n  -h, --help                 Show this help\n");
+  fprintf(f, "QuartzVM (qvm) — standalone Tile-Removal bytecode VM\n\nUsage:\n  qvm [options] <file.qasm>\n\nExecution tier:\n  --tier=jit|interp|stack    Select execution tier (default: jit)\n  --jit                      Tier 0: copy-and-patch x86-64 JIT (default)\n  --interp                   Tier 1: threaded micro-op interpreter\n  --stack                    Stack VM: wordcode handlers assembled from micro-ops (no LBBV)\n\nJIT / optimizer options:\n  --no-facts                 Disable LBBV tile removal (all DYN, generic tiles)\n  --no-super                 Disable peephole superinstruction fusion\n  --no-vec                   Disable LBBV vectorization\n  --cap=N                    Max versions per bytecode position before the generic one (1..255, default: 255)\n  --self-inline=N            Max recursive self-inline depth (default: 4)\n  --gc-stress[=N]            Force GC collection every N allocations (default: 13; 1 = every alloc)\n  --gc-audit                 Poison freed scope-stack memory (catches use after a scope exit)\n\nInspection & profiling:\n  --uops                     Print residual 3-address micro-ops as compiled\n  --profile-uops             Run Tier 1 and print top micro-ops & pairs\n  --stats                    Print JIT and GC statistics\n  --time                     Print execution time\n  --dump FILE                Dump compiled code arena to FILE\n  --pretty-errors            Render source snippets and carets on errors (auto on TTY)\n  --no-pretty-errors         Use compact single-line error output\n  -V, --version              Show version (0.2.0)\n  -h, --help                 Show this help\n");
 }
 
 int main(int argc, char **argv) {
@@ -71,6 +71,10 @@ int main(int argc, char **argv) {
     bool cond_5 = strcmp(a, "--no-vec") == 0;
     if (cond_5) {
       jit_novec = 1;
+      continue;
+    }
+    if (strncmp(a, "--cap=", (size_t)6) == 0) {
+      jit_cap = atoi(a + 6);
       continue;
     }
     if (strncmp(a, "--self-inline=", (size_t)14) == 0) {
@@ -157,7 +161,10 @@ int main(int argc, char **argv) {
   } else {
     jit_load(prog);
   }
-  jit_run(prog);
+  Val result = jit_run(prog);
+  if (result != V_NIL) {
+    vm_print_m(result, NULL, NULL, (uint32_t)0, (uint32_t)0, (uint32_t)0);
+  }
   double t1 = now_s();
   if (show_time != 0) {
     fprintf(stderr, "time: %.3f s\n", t1 - t0);
