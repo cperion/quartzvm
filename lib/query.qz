@@ -34,7 +34,7 @@ fun query_module () =
   fun norm_col_type ty =
     if ty == dbl or ty == "dbl" then "dbl"
     else if ty == int or ty == "int" then "int"
-    else fail "schema column types must be `dbl` or `int`" end end
+    else fail "schema column types must be `dbl` or `int`" end
   end
 
   fun col_root(tname, cname) =
@@ -96,7 +96,7 @@ fun query_module () =
       let col_buf = data[c]
       if not (col_buf is grow) then fail (verb .. ": column '" .. c .. "' must be a grow buffer") end
       if nrows < 0 then nrows = col_buf.len
-      else if col_buf.len != nrows then fail (verb .. ": column '" .. c .. "' length mismatch") end end
+      else if col_buf.len != nrows then fail (verb .. ": column '" .. c .. "' length mismatch") end
     end
     nrows
   end
@@ -369,7 +369,7 @@ fun query_module () =
       if (has_cnt_tm == 0) or (v > prev) then
         set_elem_tm(g, idx_tm, v)
       end
-    end end end
+    end
     nil
   end
 
@@ -400,7 +400,7 @@ fun query_module () =
       else
         if v > av then set_tm(av, v) end
       end
-    end end end
+    end
     nil
   end
 
@@ -648,7 +648,7 @@ fun query_module () =
               end
             end
           end
-        end end end end
+        end
       end
     end
   end
@@ -700,7 +700,7 @@ fun query_module () =
       kind = if dense_cap != nil then "group_dense" else "group_hash" end
     else if all_vec_aggs then
       kind = "vec_agg"
-    end end end
+    end
 
     [
       kind = kind, types = types, cols = used_cols, params = used_params,
@@ -757,7 +757,7 @@ fun query_module () =
         acc[sk] = col_empty
         j = j + 1
       end
-    end end end
+    end
     acc
   end
 
@@ -796,7 +796,7 @@ fun query_module () =
             out[a.name] = mm_v
           else
             out[a.name] = av
-          end end
+          end
         end
         j = j + 1
       end
@@ -821,7 +821,7 @@ fun query_module () =
             else
               let gv = gs[j][k]
               row[a.name] = gv
-            end end
+            end
             j = j + 1
           end
           out:push row
@@ -851,7 +851,7 @@ fun query_module () =
             else
               let gv = gs[j][h]
               row[a.name] = gv
-            end end
+            end
             j = j + 1
           end
           out:push row
@@ -968,7 +968,7 @@ fun query_module () =
                 if cnt == 0 or v < acc[fn_key] then acc[fn_key] = v end
               else if a.op == "max" then
                 if cnt == 0 or v > acc[fn_key] then acc[fn_key] = v end
-              end end end
+              end
             end
             j = j + 1
           end
@@ -1010,7 +1010,7 @@ fun query_module () =
                 if prev_c == 0 or v < g[slot] then g[slot] = v end
               else if a.op == "max" then
                 if prev_c == 0 or v > g[slot] then g[slot] = v end
-              end end end
+              end
             end
             j = j + 1
           end
@@ -1035,7 +1035,7 @@ fun query_module () =
         end
         i = i + 1
       end
-    end end
+    end
     nil
   end
 

@@ -197,7 +197,7 @@ import vm.spec.core_spec
     fun (self, a, rest...) do
       if rest.len == 0 then fun b do core(self, a, b) end
       else if rest.len == 1 then core(self, a, rest[0])
-      else core(self, a, rest...) end end
+      else core(self, a, rest...) end
     end
   end
 
@@ -207,11 +207,11 @@ import vm.spec.core_spec
         fun (b, more...) do
           if more.len == 0 then fun c do core(self, a, b, c) end
           else if more.len == 1 then core(self, a, b, more[0])
-          else core(self, a, b, more...) end end
+          else core(self, a, b, more...) end
         end
       else if rest.len == 1 then fun c do core(self, a, rest[0], c) end
       else if rest.len == 2 then core(self, a, rest[0], rest[1])
-      else core(self, a, rest...) end end end
+      else core(self, a, rest...) end
     end
   end
 
@@ -239,7 +239,7 @@ import vm.spec.core_spec
       else if rest.len == 1 then
         let ok, v = core(a, rest[0])
         if ok then mk_ok v else mk_err v end
-      else core(a, rest...) end end
+      else core(a, rest...) end
     end
   end
 
@@ -267,7 +267,7 @@ import vm.spec.core_spec
       else if rest.len == 1 then
         let ok, v = core(self, a, rest[0])
         if ok then mk_ok v else mk_err v end
-      else core(self, a, rest...) end end
+      else core(self, a, rest...) end
     end
   end
 
@@ -311,7 +311,7 @@ import vm.spec.core_spec
     else if rest.len == 1 then
       let st = if rest[0] == nil then 0 else rest[0] end
       find_from_core(s, st, pat)
-    else find_from_core(s, 0, pat, rest...) end end
+    else find_from_core(s, 0, pat, rest...) end
   end
   string.starts_with = fun (s, pfx) do eq_at_core(s, 0, pfx) end
   string.ends_with   = fun (s, sfx) do
@@ -340,7 +340,7 @@ import vm.spec.core_spec
       let bytes = if rest[0] == nil then 65536 else rest[0] end
       let ok, v = file_read_core(self, bytes)
       if ok then mk_ok v else mk_err v end
-    else file_read_core(self, rest...) end end
+    else file_read_core(self, rest...) end
   end
 
   let seek_from_core = req_core("File", "seek_from")
@@ -351,7 +351,7 @@ import vm.spec.core_spec
     else if rest.len == 1 then
       let ok, v = seek_from_core(self, rest[0], off)
       if ok then mk_ok v else mk_err v end
-    else seek_from_core(self, nil, off, rest...) end end
+    else seek_from_core(self, nil, off, rest...) end
   end
 
   meta Iter = [
@@ -396,6 +396,6 @@ import vm.spec.core_spec
       let sz = rest[0]
       if not (sz is int) or sz <= 0 then raise "File:chunks: expected positive int size" end
       Iter [ _step = chunk_step, _st = [ f = self, sz = sz ] ]
-    else next_chunk_core(self, rest[0], rest...) end end
+    else next_chunk_core(self, rest[0], rest...) end
   end
 end) ()

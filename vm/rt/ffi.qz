@@ -324,7 +324,7 @@ c.unit ffi = do
     if is_int vv then res = i64 (as_int vv)
     else if is_dbl vv then res = i64 (val_todbl vv)
     else if is_cptr vv then res = i64 (uintptr (as_cptr vv))
-    else vm_error("ffi: expected integer/number for %s", wv) end end end
+    else vm_error("ffi: expected integer/number for %s", wv) end
     res
   end
 
@@ -334,7 +334,7 @@ c.unit ffi = do
     if is_int vv then res = u64 (u32 (as_int vv))
     else if is_dbl vv then res = u64 (val_todbl vv)
     else if is_cptr vv then res = u64 (uintptr (as_cptr vv))
-    else vm_error("ffi: expected integer/number for %s", wv) end end end
+    else vm_error("ffi: expected integer/number for %s", wv) end
     res
   end
 
@@ -388,7 +388,7 @@ c.unit ffi = do
         if is_cptr vv then x = as_cptr vv
         else if vv == V_NIL then x = null
         else if is_obj vv OBJ_GROW then x = (as_ptr ObjGrow vv).data
-        else vm_error "ffi: expected cptr, grow, str, or nil for pointer field" end end end
+        else vm_error "ffi: expected cptr, grow, str, or nil for pointer field" end
         memcpy(pp, ref x, sizeof (ptr void))
       end
       default do vm_error "ffi: unsupported C type in store" end
@@ -448,7 +448,7 @@ c.unit ffi = do
             let sg = as_ptr ObjGrow v
             if sg.h.aux != (u32 GK_RAW | (fld.sub_cid << 8)) then vm_error "ffi: nested struct type mismatch" end
             if sub.size != 0 then memcpy(base, sg.data, usize (sub.size)) end
-          else vm_error "ffi: nested struct assignment expects matching C struct or table" end end
+          else vm_error "ffi: nested struct assignment expects matching C struct or table" end
         else
           raw_store_at(base, int (fld.ctype), v)
         end
@@ -539,7 +539,7 @@ c.unit ffi = do
        strcmp(cnv, "size_t") == 0 or strcmp(cnv, "uintptr_t") == 0 then
       ct = select(sizeof ulong == 8 or strcmp(cnv, "unsigned long") != 0, CT_U64, CT_U32)
     else if strcmp(cnv, "float") == 0 then ct = CT_F32
-    else if strcmp(cnv, "double") == 0 then ct = CT_F64 end end end end end end end end end end end end
+    else if strcmp(cnv, "double") == 0 then ct = CT_F64 end
     ct
   end
 
@@ -612,7 +612,7 @@ c.unit ffi = do
       if at == CT_VOID then vm_error("ffi: void argument in '%s'", lbl) end
       if at == CT_F32 or at == CT_F64 then nx = nx + 1
       else if at == CT_GROW then ng = ng + 2
-      else ng = ng + 1 end end
+      else ng = ng + 1 end
     end
     if int (spp.ret) == CT_GROW or int (spp.ret) == CT_ACTOR or int (spp.ret) == CT_STRUCT then
       vm_error("ffi: unsupported return type in '%s'", lbl)
@@ -651,13 +651,13 @@ c.unit ffi = do
         if is_cptr arg_v then gpr[gi] = u64 (uintptr (as_cptr arg_v))
         else if arg_v == V_NIL then gpr[gi] = 0
         else if is_obj arg_v OBJ_GROW then gpr[gi] = u64 (uintptr ((as_ptr ObjGrow arg_v).data))
-        else vm_error("ffi: arg %d expected cptr, grow, str, or nil", i) end end end
+        else vm_error("ffi: arg %d expected cptr, grow, str, or nil", i) end
         gi = gi + 1
       else if at == CT_CSTR then
         if is_str arg_v then gpr[gi] = u64 (uintptr ((as_ptr ObjGrow arg_v).data))
         else if is_cptr arg_v then gpr[gi] = u64 (uintptr (as_cptr arg_v))
         else if arg_v == V_NIL then gpr[gi] = 0
-        else vm_error("actor: expected string for arg%d", i) end end end
+        else vm_error("actor: expected string for arg%d", i) end
         gi = gi + 1
       else if at == CT_BOOL then
         gpr[gi] = select(is_int arg_v, u64 (int (as_int arg_v != 0)), u64 (int (not (is_falsy arg_v))))
@@ -675,7 +675,7 @@ c.unit ffi = do
           gpr[gi] = select(at == CT_U32, u64 (u32 uv), uv)
         end
         gi = gi + 1
-      end end end end end end end
+      end
     end
 
     let rt = int (sp.ret)
@@ -705,7 +705,7 @@ c.unit ffi = do
         end
         default do res = V_NIL end
       end
-    end end end
+    end
     res
   end
 
@@ -727,7 +727,7 @@ c.unit ffi = do
     if is_cptr vv then p = (ptr u8) (as_cptr vv)
     else if vv == V_NIL then p = null
     else if is_obj vv OBJ_GROW then p = (ptr u8) ((as_ptr ObjGrow vv).data)
-    else vm_error("ffi: expected cptr, grow, str, or nil for %s", wv) end end end
+    else vm_error("ffi: expected cptr, grow, str, or nil for %s", wv) end
     p
   end
 
@@ -1088,7 +1088,7 @@ c.unit ffi = do
             let ct = ctype_of_val(tin, 0)
             if ct < 0 then vm_error("extern: unsupported arg type in '%s'", cname) end
             tmp_sp.nargs = 1; tmp_sp.args[0] = u8 ct
-          end end
+          end
           let rct = ctype_of_val(tout, 1)
           if rct < 0 then vm_error("extern: unsupported return type in '%s'", cname) end
           tmp_sp.ret = u8 rct

@@ -43,7 +43,7 @@ fun escape s =
     if c == 60 then out:push 38; out:push 108; out:push 116; out:push 59          -- &lt;
     else if c == 62 then out:push 38; out:push 103; out:push 116; out:push 59     -- &gt;
     else if c == 38 then out:push 38; out:push 97; out:push 109; out:push 112; out:push 59  -- &amp;
-    else out:push c end end end
+    else out:push c end
     i = i + 1
   end
   out

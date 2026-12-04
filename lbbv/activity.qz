@@ -26,7 +26,7 @@ fun lbbv_activity_module () =
           let hw = lbbv_tree.enrich w
           if ch is CondFn then (ch.fn) hw
           else if ch is bool then Cond.Const ch
-          else ch hw end end
+          else ch hw end
         end
         fun emit_ret(w, eh) =
           let hw = lbbv_tree.enrich w
@@ -55,7 +55,7 @@ fun lbbv_activity_module () =
               (ctx.push) (Flow.Step res)
             else
               res
-            end end
+            end
           end
         else
           vocab[hname] = hval

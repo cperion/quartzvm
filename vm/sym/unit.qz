@@ -140,7 +140,7 @@ c.unit sym = do
         end
       end
       for i in range(u32 0, cl.h.aux) do walk (cl.upv[i]) end
-    end end end
+    end
   end
 
   fun run_worklist walk_globals prog = c.within do

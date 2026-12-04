@@ -47,7 +47,7 @@ fun scale2(k: dbl) v = v * k
 print scale2 2.5 4.0
 
 fun clamp(lo: int, hi: int) x =
-  if x < lo then lo else if x > hi then hi else x end end
+  if x < lo then lo else if x > hi then hi else x end
 end
 print clamp(0, 10) 15
 print clamp(0, 10) -3

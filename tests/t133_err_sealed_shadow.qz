@@ -1,0 +1,5 @@
+type Point = def
+  fun norm self = self.x * self.x + self.y * self.y
+end
+let p = Point [x = 3, y = 4]
+p.norm = 1

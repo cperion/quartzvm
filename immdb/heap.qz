@@ -513,7 +513,7 @@ fun immdb_heap_mod B =
     for b < h.nblocks do
       let lv = lcnt[b]
       if lv == 0 then empties:push b
-      else if lv < 220 then partials:push b end end
+      else if lv < 220 then partials:push b end
       b = b + 1
     end
     var i = empties.len - 1

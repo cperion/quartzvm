@@ -63,20 +63,20 @@ let inv_cfg = lbbv.cfg.analyze [
     else if p == 1 then [2]
     else if p == 2 then [3]
     else if p == 3 then [1, 4]
-    else grow () end end end end
+    else grow () end
   end,
   reads = fun p do
     if p == 1 then [1, 0]
     else if p == 2 then [0]
     else if p == 3 then [0, 1]
     else if p == 4 then [2]
-    else grow () end end end end
+    else grow () end
   end,
   writes = fun p do
     if p == 0 then [3]
     else if p == 1 then [2, 3]
     else if p == 2 then [0]
-    else grow () end end end
+    else grow () end
   end
 ]
 
@@ -102,7 +102,7 @@ let m_scrub = lbbv.with_cfg inv_cfg:
       jump 3
     else
       halt (reg 2)
-    end end end end
+    end
   end
 end
 
@@ -219,7 +219,7 @@ let d_cfg = lbbv.cfg.analyze [
     else if id == 2 then [4]
     else if id == 3 then [4]
     else if id == 4 then [0]
-    else grow () end end end end end
+    else grow () end
   end
 ]
 
@@ -243,7 +243,7 @@ let m_diam = lbbv.with_cfg d_cfg:
       jump 0
     else
       halt (reg 2)
-    end end end end end
+    end
   end
 end
 
@@ -255,7 +255,7 @@ print "3. intra-loop diamond & native loop codegen ok"
 fun make_poly_peek cap_n =
   let p_cfg = lbbv.cfg.analyze [
     n_pcs = 3, entry = 0, nreg = 4,
-    succs = fun p do if p == 0 then [1, 2] else if p == 1 then [0] else grow () end end end
+    succs = fun p do if p == 0 then [1, 2] else if p == 1 then [0] else grow () end end
   ]
   lbbv.cap cap_n:
     with_cfg p_cfg:
@@ -277,13 +277,13 @@ fun make_poly_peek cap_n =
               set_as(0, "int", op_add(reg 0, reg 1))
             else
               set(0, op_dyn_add(reg 0, reg 1))
-            end end end
+            end
             set(2, op_add(reg 2, 1))
             jump 0
           end
         else
           halt (reg 0)
-        end end
+        end
       end
     end
   end
@@ -312,7 +312,7 @@ let m_wg = lbbv.machine 2:
   end)
   if tg == "pos" then halt (op_pos_res (reg 0))
   else if tg == "neg" then halt (op_neg_res (reg 0))
-  else halt 0 end end
+  else halt 0 end
 end
 ensure((m_wg.entry 0)(5, 0) == 51 and (m_wg.entry 0)(-4, 0) == -41, "want_guard custom sign specialization")
 print "4. SK_PEEK direct type/predicate guards & sound degradation ok"
@@ -349,7 +349,7 @@ fun run_sub_vm ind_lim =
       else
         set(0, op_add(reg 0, reg 1))
         advance ()
-      end end end end end end
+      end
     end
   end
   [ res = (m.entry 0)(5, 0, 0), inl = m.stats.inlined ]
@@ -392,7 +392,7 @@ let m_self = lbbv.inline_depth 6:
         set(2, ef_pop_ret (reg 2))
         dispatch (ef_get_ret ())
       end
-    end end end end
+    end
   end
 end
 ensure((m_self.entry 0)(5, 0, 0) == 15 and m_self.stats.inlined == 4 and m_self.stats.self_loops >= 1,
@@ -416,7 +416,7 @@ let m_tail = lbbv.machine 2:
   else
     set(0, op_mul(reg 0, 2))
     ret_sub ()
-  end end end end end
+  end
 end
 ensure((m_tail.entry 0)(5, 0) == 134 and m_tail.stats.inlined == 3,
        "tail_sub executes 2 hops within tail_hops=2 and caps hop 3")
@@ -438,7 +438,7 @@ let m_bud = lbbv.inline_budget 1:
     else
       set(0, op_add(reg 0, 1))
       if not (ret_sub ()) then jump 4 end
-    end end end end end
+    end
   end
 end
 ensure((m_bud.entry 0)(1, 0) == 12 and m_bud.stats.inlined == 1,

@@ -10,7 +10,7 @@ fun build(d, seed) =
   if d == 0 then Expr.Lit seed
   else if d == 1 then Expr.Neg (Expr.Lit seed)
   else if seed < 5 then Expr.Add(build(d - 1, seed + 1), build(d - 1, seed + 2))
-  else Expr.Sub(build(d - 1, seed - 3), build(d - 1, seed - 2)) end end end
+  else Expr.Sub(build(d - 1, seed - 3), build(d - 1, seed - 2)) end
 end
 
 fun eval ex =

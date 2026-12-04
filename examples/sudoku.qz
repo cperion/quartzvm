@@ -128,7 +128,7 @@ fun show g =
     buf:put (str (digit_of[g[i]]))
     if i % 9 == 8 then buf:put "\n"
     else if i % 3 == 2 then buf:put " | "
-    else buf:put " " end end
+    else buf:put " " end
     if i == 26 or i == 53 then buf:put "------+-------+------\n" end
     i = i + 1
   end

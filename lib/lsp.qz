@@ -177,7 +177,7 @@ fun parse_sig_params sig =
       let seg = trim_str (sig:sub(pstart, i - pstart))
       if seg.len > 0 then out:push seg end
       pstart = i + 1
-    end end end end
+    end
     i = i + 1
   end
   out
@@ -333,7 +333,7 @@ fun handle_signature_help(out, id, params) =
       else depth = depth - 1 end
     else if c == ","[0] and depth == 0 then
       commas = commas + 1
-    end end end
+    end
     i = i - 1
   end
   if open_off <= 0 then rpc.reply(out, id, json.null); return true end
@@ -374,7 +374,7 @@ fun dispatch_msg(out, msg) =
         root_dir = uri_to_path (params.rootUri)
       else if params.rootPath != nil and (params.rootPath is string) then
         root_dir = params.rootPath
-      end end
+      end
     end
     let res = [
       positionEncoding = "utf-8",

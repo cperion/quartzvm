@@ -224,7 +224,7 @@ c.unit io_mod = do
         cap = 256
       else
         vm_error "string:new: expected integer capacity"
-      end end end
+      end
     end
     if cap < 16 then cap = 16 end
     mk_ptr (grow_new_on(dst, u8 GK_U8, u32 cap, g_string_meta, r))
@@ -655,7 +655,7 @@ c.unit io_mod = do
         if wg.len == 3 and memcmp(wg.data, "set", 3) == 0 then w = SEEK_SET
         else if wg.len == 3 and memcmp(wg.data, "cur", 3) == 0 then w = SEEK_CUR_V
         else if wg.len == 3 and memcmp(wg.data, "end", 3) == 0 then w = SEEK_END
-        else return err_msg_leaf("File:seek: expected whence 'set', 'cur', or 'end'", r) end end end
+        else return err_msg_leaf("File:seek: expected whence 'set', 'cur', or 'end'", r) end
       end
     end
     let off = as_i64_arg (a[2])
@@ -845,7 +845,7 @@ c.unit io_mod = do
             fail_step = "@io.write_file open"; fail_ec = errno_v
           else if b.len > 0 and fwrite(b.data, 1, usize (b.len), fp) != usize (b.len) then
             fail_step = "@io.write_file write"; fail_ec = errno_v
-          end end
+          end
         end
         if fail_step == null then
           if rename(tmp, path) != 0 then

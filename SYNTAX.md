@@ -269,6 +269,20 @@ Unescaped, unmutated tables (`let cfg = def a = 4; b = 6; mul = fun(x, y) do x *
 ```quartz
 let m = if a > b then a else b end
 if cond then do_work () end   -- missing `else` yields 0 values (NOT nil)
+
+-- Chained `else if` (same line, no newline between `else` and `if`) shares one `end`:
+let sign = if x < 0 then -1
+else if x == 0 then 0
+else 1
+end
+
+-- `else` followed by a newline starts a normal `else` block (nested `if` has its own `end`):
+if a then
+  do_a ()
+else
+  if b then do_b () end
+  do_rest ()
+end
 ```
 An empty branch produces **0 values** (distinct from `nil`, which is 1 value). Returning 0 values from a `for` body terminates the loop cleanly — there is no `break` keyword.
 

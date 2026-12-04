@@ -202,7 +202,7 @@ type Parser = def
     if c == 32 then true
     else if c == 9 then true
     else if c == 10 then true
-    else c == 13 end end end
+    else c == 13 end
   end
   fun is_digit self =
     let c = self.current
@@ -264,7 +264,7 @@ type Parser = def
     else if c == 110 then self.capture_buffer = self.capture_buffer .. "\n"
     else if c == 114 then self.capture_buffer = self.capture_buffer .. "\r"
     else if c == 116 then self.capture_buffer = self.capture_buffer .. "\t"
-    else print "error: bad escape" end end end end end end end end
+    else print "error: bad escape" end
     self:read()
   end
   fun read_string_internal self =
@@ -389,7 +389,7 @@ type Parser = def
     else if c == 123 then self:read_object()
     else if c == 45 then self:read_number()
     else if if c >= 48 then c <= 57 else false end then self:read_number()
-    else print "error: unexpected value"; nil end end end end end end end end
+    else print "error: unexpected value"; nil end
   end
   fun parse self =
     self:read()

@@ -1,0 +1,69 @@
+-- t131: sealed `type` + `meta.of` coexistence, multi-level `grp_reaches` containment,
+--       and `NlRec` `g_sdepth` rewind safety under --gc-audit + GC_STRESS.
+let Z = if @sys.env "QUARTZ_TEST_ZERO" == nil then 0 else 1 end
+
+-- 1. Sealed `type` with `meta.of` inspection stays devirtualized & stack-allocated on S0
+type Vec = def
+  fun new(cls, x, y) = cls [x = x, y = y]
+  fun add(self, o) = Vec [x = self.x + o.x, y = self.y + o.y]
+  fun norm2 self = self.x * self.x + self.y * self.y
+end
+
+fun test_sealed_meta_of(rounds) =
+  var tot = 0
+  var r = 0
+  for r < rounds do
+    let a = Vec:new(r, 1)
+    let b = Vec:new(2, 3)
+    let c = a:add b
+    if meta.of c == Vec then tot = tot + c:norm2 () end
+    r = r + 1
+  end
+  tot
+end
+print (test_sealed_meta_of (20 + Z))
+
+-- 2. `NlRec` `g_sdepth` rewind safety: pre-@.scope S0 `grow` resized inside @.scope then rewound!
+fun test_nlrec_sdepth () =
+  let g = grow.i32 0
+  let tok = []
+  @.scope(tok, nil, fun () do
+    var i = 0
+    for i < 64 do
+      g:push (i + 1)
+      i = i + 1
+    end
+    @.return_to(tok, 1)
+  end)
+  g[0] + g[63] + g.len
+end
+print (test_nlrec_sdepth ())
+
+-- 3. Multi-level containment (`grp_reaches`): storing local `item` 2 levels deep into global container!
+var G_deep = [mid = [leaf = nil]]
+fun store_deep(outer, item) =
+  outer.mid.leaf = item
+  nil
+end
+fun test_deep_leak () =
+  let x = [k = 99]
+  store_deep(G_deep, x)
+  0
+end
+test_deep_leak ()
+print G_deep.mid.leaf.k
+
+-- 4. Two-owner alias: storing into BOTH local `a` and global `b` safely promotes to heap
+var G_other = [g = nil]
+fun store_two(a, b) =
+  let x = [v = 77]
+  a.f = x
+  b.g = x
+  nil
+end
+fun test_two_owners () =
+  let loc = [f = nil]
+  store_two(loc, G_other)
+  loc.f.v
+end
+print (test_two_owners () + G_other.g.v)

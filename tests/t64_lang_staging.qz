@@ -23,19 +23,19 @@ SymM.@if = fun (c, phase, v) do
   if phase == 0 then line ("if (" .. code c .. ") {"); depth = depth + 1
   else if phase == 1 then depth = depth - 1; line "} else {"; depth = depth + 1
   else if phase == 2 then depth = depth - 1; line "}"; nil
-  else line ("return " .. code v .. ";") end end end
+  else line ("return " .. code v .. ";") end
 end
 SymM.@while = fun (c, phase, v) do
   if phase == 0 then line ("while (" .. code c .. ") {"); depth = depth + 1
   else if phase == 2 then depth = depth - 1; line "}"
-  else line ("return " .. code v .. ";") end end
+  else line ("return " .. code v .. ";") end
 end
 meta RangeM = []
 fun range(lo, hi) = RangeM [lo = lo, hi = hi]
 RangeM.@for = fun (r, phase, v) do
   if phase == 0 then line ("for (int i = " .. code r.lo .. "; i < " .. code r.hi .. "; i++) {"); depth = depth + 1; sym "i"
   else if phase == 2 then depth = depth - 1; line "}"
-  else line ("return " .. code v .. ";") end end
+  else line ("return " .. code v .. ";") end
 end
 fun call1(name, a) = sym (name .. "(" .. code a .. ")")
 

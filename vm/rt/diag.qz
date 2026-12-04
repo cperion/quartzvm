@@ -328,7 +328,7 @@ c.unit diag = do
         if d.ext_spans != null and idx < u32 (d.next_ext) then return d.ext_spans[idx] end
       else if r != u32 0 then
         return mk_span(d.file_id, d.anchor + (r >> 12), u16 (r & u32 4095))
-      end end
+      end
     end
     if d.file_id != u16 0 then return mk_span(d.file_id, d.anchor, d.decl_len) end
     u64 0

@@ -999,7 +999,7 @@ What the tables say:
 | Tentatively mutating a persistent entity and rolling back on error | Working-copy activity (`try_edit`) + `union` outcome (§5.3) |
 | Magic sentinel values (`-1`, `""`, `nil`) for structured failure | A `union` outcome matched explicitly (§3.3) |
 | Wildcard `fun _() = …` hiding new `union` cases in state machines | Explicit handlers for every variant (§6) |
-| Long `if / else if … end end` chains (friction is intentional) | `union` + handler table or `do(x)` functional predicates for declarative dispatch (§6, §10), or flat early `return`s |
+| Long `if / else if … end` chains | `union` + handler table or `do(x)` functional predicates for declarative dispatch (§6, §10), or flat early `return`s |
 | Type annotations on every intermediate local | Contracts (`: T`, `@check`) at module and activity edges (§8) |
 | Flat `for` dispatch loop over mutable `pc` under `--pe` | Continuation-threaded combinators (`op(..., nxt)`) (§11) |
 | Untyped `grow ()` widened by dynamic values in hot numeric loops | Typed `grow.i32` / `grow.f64` / `grow.u8` (§11) |

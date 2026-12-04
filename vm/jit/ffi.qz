@@ -60,7 +60,7 @@ fun emit_ffi () = c.within do
           var u32 gk = u32 0; let w = want_gkind(cx, i, ref gk, u32 0)
           if w == 0 then return 1 end
           if w < 0 or (gk & u32 255) != u32 GK_U8 then return 0 end
-        else if ti != TG_CPTR and ti != TG_NIL then return 0 end end
+        else if ti != TG_CPTR and ti != TG_NIL then return 0 end
         gdst[i] = i8 gi; gi = gi + 1
       else if at == CT_BOOL then
         if ti != TG_BOOL and ti != TG_INT and ti != TG_NIL then return 0 end
@@ -71,7 +71,7 @@ fun emit_ffi () = c.within do
       else
         if ti != TG_INT and ti != TG_DBL and ti != TG_CPTR then return 0 end
         gdst[i] = i8 gi; gi = gi + 1
-      end end end end end end end
+      end
     end
 
     pop_slot js
@@ -93,7 +93,7 @@ fun emit_ffi () = c.within do
         else
           materialize_view_reg(cx, vr)
         end
-      end end
+      end
       clear_fresh(js, i)
     end
     for r in range(0, int NREGS) do materialize_view_reg(cx, r) end
@@ -170,7 +170,7 @@ fun emit_ffi () = c.within do
         let sr = int (arg_v[i].reg)
         if tags[i] == TG_INT then t0 (UFG UOP_I2F xf sr) else emit_g2f(xf, sr) end
         if at == CT_F32 then t0 (UFF UOP_F64_TO_F32_BITS xf xf) end
-      end end end
+      end
     end
 
     -- Step 3: Place ALL non-const GPR arguments into their distinct `d0 = gdst[i]` (`3..8`) via ONE `emit_abi_moves`,
@@ -198,7 +198,7 @@ fun emit_ffi () = c.within do
         else if raw_vview[i] == u8 0 then
           if rep == u8 REP_BOX then t0 (U1 UOP_UNBOX_PTR d0) end
           t0 (U2 UOP_GROW_DATA d0 d0)
-        end end end
+        end
       else if at == CT_ACTOR then t0 (U2 UOP_ACTOR_STATE d0 d0)
       else if at == CT_BOOL  then t0 (U2 UOP_UNBOX_BOOL d0 d0)
       else if at == CT_I8    then t0 (U2 UOP_SX_I8 d0 d0)
@@ -213,7 +213,7 @@ fun emit_ffi () = c.within do
         if rep == u8 REP_INT then t0 (U2 UOP_SX_I32_64 d0 d0) else t0 (U2 UOP_UNBOX_I64_NUM d0 d0) end
       else
         if rep == u8 REP_INT then t0 (U2 UOP_ZX_U32_64 d0 d0) else t0 (U2 UOP_UNBOX_U64_NUM d0 d0) end
-      end end end end end end end end end end end
+      end
     end
 
     for i in range(0, nargs) do
@@ -240,9 +240,9 @@ fun emit_ffi () = c.within do
         else
           let uv = select(is_int kv, u64 (u32 (as_int kv)), select(is_cptr kv, u64 (uintptr (as_cptr kv)), u64 (val_todbl kv)))
           imm = select(at == CT_U32, u64 (u32 uv), uv)
-        end end end end end
+        end
         emit_movimm(d0, imm)
-      end end
+      end
     end
     rewind_spill js
 
@@ -268,7 +268,7 @@ fun emit_ffi () = c.within do
         end
         default do res_fact = fk_any (); res_rep = u8 REP_BOX end
       end
-    end end
+    end
 
     js.phys[0].rep = res_rep; js.phys[0].sloc = u8 0
     vval_set(js, ref (js.v[0]), v_reg(0, select(jit_nofacts != 0, fk_any (), res_fact)))

@@ -871,6 +871,7 @@ static Val type_named_at_call(Val *a, int n, GcRoots *r) {
   }
   table_set_raw(&sv, FSYM_AT_CHECKED, V_TRUE, r);
   table_set_raw(&sv, SYM_META, MKPTR(g_meta_type), r);
+  ((ObjHeader *)AS_PTR(sv))->flags = ((ObjHeader *)AS_PTR(sv))->flags | (uint8_t)OF_SEALED;
   return sv;
 }
 
@@ -886,6 +887,7 @@ static Val type_ns_at_call(Val *a, int n, GcRoots *r) {
   Val sv = spec;
   table_set_raw(&sv, FSYM_AT_CHECKED, V_TRUE, r);
   table_set_raw(&sv, SYM_META, MKPTR(g_meta_type), r);
+  ((ObjHeader *)AS_PTR(sv))->flags = ((ObjHeader *)AS_PTR(sv))->flags | (uint8_t)OF_SEALED;
   return sv;
 }
 

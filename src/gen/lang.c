@@ -121,6 +121,8 @@ typedef enum {
   SAK_STR = 1,
   SAK_GROW = 2,
   SAK_STR_NS = 3,
+  SAK_MIXED = 4,
+  SAK_TYPE_BASE = 16,
 } SaKind;
 
 typedef enum {
@@ -139,10 +141,39 @@ typedef enum {
   SABI_UPPER = 12,
 } SaBuiltin;
 
-typedef struct SaLink {
-  int32_t site;
-  int32_t next;
-} SaLink;
+typedef struct SaSum {
+  uint8_t pesc;
+  uint8_t pcesc;
+  uint8_t pmeta;
+  uint8_t pret;
+  uint8_t pret_c;
+  uint8_t pcret;
+  uint8_t pcret_c;
+  uint8_t pinto[8];
+  uint8_t palias[8];
+  uint8_t pcinto[8];
+  uint8_t ret_esc;
+  uint8_t ret_cesc;
+  uint8_t ret_meta;
+  uint8_t builds;
+  uint16_t uesc;
+  uint16_t ucesc;
+} SaSum;
+
+typedef struct SaMethod {
+  const char *name;
+  int32_t fn_id;
+  uint8_t overridden;
+} SaMethod;
+
+typedef struct SaType {
+  int32_t var_id;
+  uint8_t closed;
+  uint8_t has_hooks;
+  uint8_t is_base;
+  int32_t moff;
+  int32_t nmethods;
+} SaType;
 
 typedef struct Var {
   char name[48];
@@ -167,8 +198,8 @@ typedef struct Var {
   int32_t pv;
   int sa_gen;
   int sa_sc;
-  int32_t sa_head;
-  uint8_t sa_ty;
+  int32_t sa_grp;
+  int16_t sa_ty;
   int32_t sa_fn;
   int32_t ovar;
   int oidx;
@@ -205,11 +236,8 @@ typedef struct Node {
   int sa_gen;
   uint8_t sa_site;
   uint8_t sa_k;
-  uint8_t sa_esc;
-  uint8_t sa_ret;
-  uint8_t sa_out;
   uint8_t sa_tc;
-  uint8_t sa_ty;
+  int16_t sa_ty;
   uint8_t sa_bi;
   int sa_sc;
 } Node;
@@ -257,12 +285,19 @@ typedef struct Upvs {
   int stk;
 } Upvs;
 
-typedef struct SaLinks {
-  SaLink *data;
+typedef struct SaMethods {
+  SaMethod *data;
   int32_t len;
   int32_t cap;
   int stk;
-} SaLinks;
+} SaMethods;
+
+typedef struct SaTypes {
+  SaType *data;
+  int32_t len;
+  int32_t cap;
+  int stk;
+} SaTypes;
 
 typedef struct Ints {
   int *data;
@@ -321,15 +356,14 @@ typedef struct Fn {
   int32_t origin;
   int sa_state;
   int sa_gen;
-  uint8_t sa_pesc[8];
-  int32_t sa_pn[8];
+  SaSum sa_sum;
   int sa_builds;
   int sa_D;
   int32_t sa_ver[3];
   int sa_on;
-  int32_t sa_un[16];
-  uint8_t sa_uesc[16];
-  uint8_t sa_ret_ty;
+  int16_t sa_ret_ty;
+  int16_t sa_owner_ty;
+  uint8_t sa_self_cls;
   int sa_nsc;
   uint8_t sa_scpar[256];
   uint8_t sa_need[256];
@@ -501,7 +535,9 @@ typedef struct CompCtx {
   Ids kids;
   CStrs names;
   Ids vids;
-  SaLinks sa_links;
+  SaTypes sa_types;
+  SaMethods sa_methods;
+  int sa_types_scanned;
   Ids reach;
   StrMap imported;
   StrMap fn_names;
@@ -555,13 +591,72 @@ typedef struct ICtx {
 } ICtx;
 
 typedef enum {
-  SC_HARM = 0,
-  SC_ESC = 1,
-  SC_RET = 2,
-  SC_BIND = 3,
-  SC_ARG = 4,
-  SC_TCALL = 5,
+  ST_NONE = 0,
+  ST_LOCAL = 1,
+  ST_RET = 2,
+  ST_HEAP = 3,
+} SaState;
+
+#define GF_META (uint8_t)1
+#define GF_EXT (uint8_t)2
+#define GF_SITE (uint8_t)4
+#define NO_GRP (int32_t)-1
+typedef struct SaGrp {
+  int32_t parent;
+  int32_t content;
+  uint8_t state;
+  uint8_t sc;
+  uint8_t flags;
+} SaGrp;
+
+typedef struct SaSite {
+  int32_t nid;
+  int32_t grp;
+  uint8_t site_sc;
+} SaSite;
+
+typedef struct SaCallSite {
+  int32_t nid;
+  int32_t callee;
+} SaCallSite;
+
+typedef struct SaGrps {
+  SaGrp *data;
+  int32_t len;
+  int32_t cap;
+  int stk;
+} SaGrps;
+
+typedef struct SaSites {
+  SaSite *data;
+  int32_t len;
+  int32_t cap;
+  int stk;
+} SaSites;
+
+typedef struct SaCallSites {
+  SaCallSite *data;
+  int32_t len;
+  int32_t cap;
+  int stk;
+} SaCallSites;
+
+typedef struct SaCtx {
+  SaGrps grps;
+  SaSites sites;
+  int32_t g_ret;
+  int32_t g_param[8];
+  int32_t g_upv[16];
+  int ty_change;
 } SaCtx;
+
+typedef struct SccState {
+  Ints index;
+  Ints lowlink;
+  Ints on_stk;
+  Ids stk;
+  int cur_idx;
+} SccState;
 
 typedef struct VItem {
   int32_t kind;
@@ -827,45 +922,65 @@ static void mark_tail(int32_t f, int32_t nid);
 static void mark_returns(int32_t f, int32_t nid);
 static void self_fix(int32_t F);
 static void lower_fn(int32_t F);
-static int32_t fn_ref(int32_t f, int line);
 static int sa_within(int32_t f, int vs, int ss);
+static int sa_sc_lca(int32_t f, int a, int b);
+static int32_t grp_new(int st, int sc, uint8_t fl);
+static int32_t grp_find(int32_t g);
+static uint8_t grp_join_state(uint8_t s1, uint8_t sc1, uint8_t s2, uint8_t sc2, uint8_t *out_sc);
+static void grp_promote(int32_t g, int st, int sc);
+static void grp_mark_ext(int32_t g);
+static void grp_set_meta(int32_t g);
+static int32_t grp_content(int32_t g);
+static int32_t grp_unify(int32_t g1, int32_t g2);
+static void grp_store_into(int32_t dst, int32_t val);
+static int grp_reaches(int32_t container, int32_t target);
+static int grp_content_heap(int32_t container);
+static int32_t sa_new_site(int32_t nid, int sc);
+static int32_t fn_ref(int32_t f, int line);
 static int sa_is_root_getf(int32_t nid, const char *nm);
 static int sa_prim_type(int32_t nid);
+static int sa_is_scalar_expr(int32_t nid);
+static int sa_scalar_lit(int32_t nid);
 static int sa_is_str_ns(int32_t nid);
 static int sa_recv_var_match(int32_t call_a, int32_t recv_arg);
-static int32_t sa_known_fn(int32_t nid);
+static int sa_type_of_var(int32_t vid);
+static int sa_type_of_expr(int32_t nid);
+static int sa_closed_type(int tid);
+static int32_t sa_type_find_method(int tid, const char *nm, int allow_over);
+static int32_t sa_type_def_obj(int32_t e);
+static void sa_scan_type_defs(int32_t nid);
+static void sa_close_all_types(void);
+static void sa_verify_types_node(int32_t nid);
+static void sa_scan_types(void);
 static int32_t sa_callee_fn(int32_t a);
 static int sa_expr_ty(int32_t nid);
-static int sa_var_ok(int32_t v);
-static void sa_declare(int32_t v);
-static void sa_add(int32_t v, int32_t st);
-static void sa_set(uint8_t *fl);
-static int sa_param_esc(int32_t callee, int i);
-static void sa_mark(int32_t st, int ctx, int32_t v, int32_t callee, int i);
-static void sa_mark_var(int32_t w, int ctx, int32_t v, int32_t callee, int i);
-static void sa_apply(int32_t e, int ctx, int32_t v, int32_t callee, int i);
-static void sa_esc(int32_t e);
-static void sa_bind(int32_t v, int32_t e);
-static void sa_site(int32_t nid);
-static int sa_scalar_lit(int32_t nid);
+static int sa_ctor_type(int32_t nid);
+static int32_t sa_known_fn(int32_t nid);
 static int sa_upvs_local(Fn *fp);
 static int32_t sa_dest_callee(int32_t nid);
-static void sa_walk_kids(int32_t nid);
-static void sa_esc_kids(int32_t nid);
-static int sa_new_scope(void);
-static int32_t sa_last(int32_t nid);
-static void sa_walk(int32_t nid);
 static void sa_tail(int32_t nid);
 static void sa_tail_returns(int32_t nid);
 static void sa_clear_tc(int32_t nid);
-static void sa_classify(int32_t nid);
-static void sa_merge_ret(int32_t e, int *ty);
+static int sa_var_ok(int32_t v);
+static int16_t sa_type_from_ann(int32_t ty_nid);
+static void sa_declare(int32_t v);
+static int sa_new_scope(void);
+static int32_t sa_last(int32_t nid);
+static void sa_bind_var(int32_t v, int32_t e, int32_t ge, int is_assign);
+static int32_t sa_apply_call_sum(int32_t nid, int32_t callee, int32_t *g_args, int n);
+static int32_t sa_eval(int32_t nid);
+static void sa_merge_ret_ty(int32_t e, int *ty);
 static void sa_scan_retty(int32_t nid, int is_tail, int *ty);
-static void sa_analyze(int32_t f);
-static int sa_ready(int32_t callee);
+static void sa_resolve_scopes(int32_t f);
+static void sa_extract_sum(int32_t f, SaSum *out);
+static int sa_merge_sum(SaSum *dst, SaSum *src, int cyclic);
+static SaSum sa_analyze_one(int32_t f, int commit);
+static void sa_collect_edges(int32_t nid, Ids *out);
+static void sa_analyze_scc(Ids *scc, int cyclic);
+static void sa_tarjan(int32_t v, SccState *st, int32_t nf);
 static int32_t sa_version(int32_t callee, int d);
 static void sa_rewrite(int32_t nid);
-static void sa_prepare(int32_t f);
+static void sa_prepare_clone(int32_t f);
 static void sa_pass(int32_t m);
 static void vbuf_begin(int32_t f);
 static int32_t vnew(int32_t vid, int is_p);
@@ -997,15 +1112,22 @@ static inline void CStrs_resize_zero(CStrs *g, int32_t n);
 static inline int32_t *IdMap_get_ptr(IdMap *m, int32_t k);
 static inline int32_t *IdMap_put(IdMap *m, int32_t k, int32_t v);
 static inline void Upvs_push(Upvs *g, Upv v);
-static inline void SaLinks_push(SaLinks *g, SaLink v);
+static inline void SaGrps_push(SaGrps *g, SaGrp v);
+static inline void SaSites_push(SaSites *g, SaSite v);
+static inline void SaMethods_push(SaMethods *g, SaMethod v);
+static inline void SaTypes_push(SaTypes *g, SaType v);
+static inline SaGrps SaGrps_new(int stk, int32_t cap);
+static inline SaSites SaSites_new(int stk, int32_t cap);
+static inline int32_t Ids_pop(Ids *g);
 static inline IdMap IdMap_new(int stk, int32_t cap);
+static inline Ints Ints_new(int stk, int32_t cap);
+static inline void Ints_push(Ints *g, int v);
 static inline VItems VItems_new(int stk, int32_t cap);
 static inline VRegs VRegs_new(int stk, int32_t cap);
 static inline void VRegs_push(VRegs *g, VReg v);
 static inline void VItems_push(VItems *g, VItem v);
 static inline U64s U64s_new(int stk, int32_t cap);
 static inline void U64s_resize_zero(U64s *g, int32_t n);
-static inline Ints Ints_new(int stk, int32_t cap);
 static inline void Ints_resize_zero(Ints *g, int32_t n);
 static inline U8s U8s_new(int stk, int32_t cap);
 static inline void U8s_resize_zero(U8s *g, int32_t n);
@@ -1021,7 +1143,8 @@ static inline Toks Toks_new(int stk, int32_t cap);
 static inline Nodes Nodes_new(int stk);
 static inline Vars Vars_new(int stk);
 static inline Fns Fns_new(int stk);
-static inline SaLinks SaLinks_new(int stk, int32_t cap);
+static inline SaTypes SaTypes_new(int stk, int32_t cap);
+static inline SaMethods SaMethods_new(int stk, int32_t cap);
 static inline StrMap StrMap_new(int stk, int32_t cap);
 static inline void Chars_push_slice(Chars *g, const char *p, int32_t n);
 static inline void Chars_free(Chars *g);
@@ -1047,13 +1170,16 @@ __attribute__((noinline)) static void Chars_grow(Chars *g, int32_t need);
 __attribute__((noinline)) static void CStrs_grow(CStrs *g, int32_t need);
 static inline int32_t *IdMap_get_or_put(IdMap *m, int32_t k, int32_t init_v, bool *out_added);
 __attribute__((noinline)) static void Upvs_grow(Upvs *g, int32_t need);
-__attribute__((noinline)) static void SaLinks_grow(SaLinks *g, int32_t need);
+__attribute__((noinline)) static void SaGrps_grow(SaGrps *g, int32_t need);
+__attribute__((noinline)) static void SaSites_grow(SaSites *g, int32_t need);
+__attribute__((noinline)) static void SaMethods_grow(SaMethods *g, int32_t need);
+__attribute__((noinline)) static void SaTypes_grow(SaTypes *g, int32_t need);
 static inline IdMapEntries IdMapEntries_new(int stk, int32_t cap);
 static inline void IdMapEntries_resize_zero(IdMapEntries *g, int32_t n);
+__attribute__((noinline)) static void Ints_grow(Ints *g, int32_t need);
 __attribute__((noinline)) static void VRegs_grow(VRegs *g, int32_t need);
 __attribute__((noinline)) static void VItems_grow(VItems *g, int32_t need);
 __attribute__((noinline)) static void U64s_grow(U64s *g, int32_t need);
-__attribute__((noinline)) static void Ints_grow(Ints *g, int32_t need);
 __attribute__((noinline)) static void U8s_grow(U8s *g, int32_t need);
 __attribute__((noinline)) static void I8s_grow(I8s *g, int32_t need);
 __attribute__((noinline)) static void StageVars_grow(StageVars *g, int32_t need);
@@ -1085,6 +1211,7 @@ static CompCtx L = {0};
 static FileBytes g_file_bytes = { .pages = { .data = NULL, .len = (int32_t)0, .cap = (int32_t)0, .stk = (int32_t)-1 }, .stk = -1 };
 static FileMap g_file_map = { .entries = { .data = NULL, .len = (int32_t)0, .cap = (int32_t)0, .stk = (int32_t)-1 }, .used = (uint32_t)0 };
 static int g_file_ready = 0;
+static SaCtx SA = {0};
 static const int32_t VK_OP = (int32_t)0;
 static const int32_t VK_PREG = (int32_t)1;
 static const int32_t VK_VREG = (int32_t)2;
@@ -1678,10 +1805,6 @@ static int32_t new_fn(const char *hint) {
   }
   for (int i = 0; i < 8; i++) {
     f->params[i] = NO_ID;
-    f->sa_pn[i] = NO_ID;
-  }
-  for (int i = 0; i < 16; i++) {
-    f->sa_un[i] = NO_ID;
   }
   for (int i = 0; i < 3; i++) {
     f->sa_ver[i] = NO_ID;
@@ -2739,7 +2862,7 @@ static int32_t resolve(const char *nm, int line) {
     v_1->sfn = NO_ID;
     v_1->type = NO_ID;
     v_1->pv = NO_ID;
-    v_1->sa_head = NO_ID;
+    v_1->sa_grp = NO_ID;
     v_1->sa_fn = NO_ID;
     v_1->ovar = NO_ID;
     v_1->oidx = 0;
@@ -4235,6 +4358,9 @@ static int lambda_ahead(int p) {
 static int block_opener(int i, int depth, int *lhdr, int *nlh) {
   Tok *t = &L.toks.data[i];
   if ((t->k == TK_KW) && (strcmp(t->s, "if") == 0)) {
+    if ((i > 0) && (L.toks.data[i - 1].k == TK_KW) && (strcmp(L.toks.data[i - 1].s, "else") == 0) && !((i > 1) && (L.toks.data[i - 2].k == TK_OP) && (strcmp(L.toks.data[i - 2].s, ".") == 0))) {
+      return 0;
+    }
     return 1;
   }
   if ((t->k == TK_KW) && (strcmp(t->s, "in") == 0)) {
@@ -7819,7 +7945,7 @@ static int32_t make_method_call(int32_t recv, const char *mname, int line, int32
   v->sfn = NO_ID;
   v->type = NO_ID;
   v->pv = NO_ID;
-  v->sa_head = NO_ID;
+  v->sa_grp = NO_ID;
   v->sa_fn = NO_ID;
   v->ovar = NO_ID;
   v->oidx = 0;
@@ -9617,6 +9743,14 @@ static int32_t parse_if(int line) {
   (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->b = parse_lines("else", "end");
   if (iskw("else") != 0) {
     L.pos = L.pos + 1;
+    if (iskw("if") != 0) {
+      int eline = peek()->line;
+      L.pos = L.pos + 1;
+      int32_t saved_sc = L.scope;
+      (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->c_ = parse_if(eline);
+      L.scope = saved_sc;
+      return n;
+    }
     (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->c_ = parse_lines("end", NULL);
   }
   expect_end();
@@ -9948,7 +10082,7 @@ static int32_t parse_loop(int line) {
         v->sfn = NO_ID;
         v->type = NO_ID;
         v->pv = NO_ID;
-        v->sa_head = NO_ID;
+        v->sa_grp = NO_ID;
         v->sa_fn = NO_ID;
         v->ovar = NO_ID;
         v->oidx = 0;
@@ -10028,7 +10162,7 @@ static int32_t parse_loop(int line) {
           v->sfn = NO_ID;
           v->type = NO_ID;
           v->pv = NO_ID;
-          v->sa_head = NO_ID;
+          v->sa_grp = NO_ID;
           v->sa_fn = NO_ID;
           v->ovar = NO_ID;
           v->oidx = 0;
@@ -10092,7 +10226,7 @@ static int32_t parse_loop(int line) {
       v->sfn = NO_ID;
       v->type = NO_ID;
       v->pv = NO_ID;
-      v->sa_head = NO_ID;
+      v->sa_grp = NO_ID;
       v->sa_fn = NO_ID;
       v->ovar = NO_ID;
       v->oidx = 0;
@@ -10152,7 +10286,7 @@ static int32_t parse_loop(int line) {
       v_1->sfn = NO_ID;
       v_1->type = NO_ID;
       v_1->pv = NO_ID;
-      v_1->sa_head = NO_ID;
+      v_1->sa_grp = NO_ID;
       v_1->sa_fn = NO_ID;
       v_1->ovar = NO_ID;
       v_1->oidx = 0;
@@ -10486,7 +10620,7 @@ static int32_t parse_let(int allow_stmt, int is_var) {
     v->sfn = NO_ID;
     v->type = NO_ID;
     v->pv = NO_ID;
-    v->sa_head = NO_ID;
+    v->sa_grp = NO_ID;
     v->sa_fn = NO_ID;
     v->ovar = NO_ID;
     v->oidx = 0;
@@ -10684,7 +10818,7 @@ static int32_t parse_let(int allow_stmt, int is_var) {
       v->sfn = NO_ID;
       v->type = NO_ID;
       v->pv = NO_ID;
-      v->sa_head = NO_ID;
+      v->sa_grp = NO_ID;
       v->sa_fn = NO_ID;
       v->ovar = NO_ID;
       v->oidx = 0;
@@ -10916,7 +11050,7 @@ static int32_t parse_let(int allow_stmt, int is_var) {
       v_1->sfn = NO_ID;
       v_1->type = NO_ID;
       v_1->pv = NO_ID;
-      v_1->sa_head = NO_ID;
+      v_1->sa_grp = NO_ID;
       v_1->sa_fn = NO_ID;
       v_1->ovar = NO_ID;
       v_1->oidx = 0;
@@ -11082,7 +11216,7 @@ static int32_t parse_let(int allow_stmt, int is_var) {
     v_1->sfn = NO_ID;
     v_1->type = NO_ID;
     v_1->pv = NO_ID;
-    v_1->sa_head = NO_ID;
+    v_1->sa_grp = NO_ID;
     v_1->sa_fn = NO_ID;
     v_1->ovar = NO_ID;
     v_1->oidx = 0;
@@ -11253,7 +11387,7 @@ static int32_t parse_fn_def(int allow_stmt) {
     v_1->sfn = NO_ID;
     v_1->type = NO_ID;
     v_1->pv = NO_ID;
-    v_1->sa_head = NO_ID;
+    v_1->sa_grp = NO_ID;
     v_1->sa_fn = NO_ID;
     v_1->ovar = NO_ID;
     v_1->oidx = 0;
@@ -11484,7 +11618,7 @@ static int32_t named_head(int32_t head, const char *nm, int line) {
   v->sfn = NO_ID;
   v->type = NO_ID;
   v->pv = NO_ID;
-  v->sa_head = NO_ID;
+  v->sa_grp = NO_ID;
   v->sa_fn = NO_ID;
   v->ovar = NO_ID;
   v->oidx = 0;
@@ -12626,7 +12760,7 @@ static int32_t parse_head_decl(char *nm_out, int bindk, int32_t *out_v, uint64_t
     v->sfn = NO_ID;
     v->type = NO_ID;
     v->pv = NO_ID;
-    v->sa_head = NO_ID;
+    v->sa_grp = NO_ID;
     v->sa_fn = NO_ID;
     v->ovar = NO_ID;
     v->oidx = 0;
@@ -12792,7 +12926,7 @@ static int32_t parse_head_def(int allow_stmt, int bindk) {
     v_1->sfn = NO_ID;
     v_1->type = NO_ID;
     v_1->pv = NO_ID;
-    v_1->sa_head = NO_ID;
+    v_1->sa_grp = NO_ID;
     v_1->sa_fn = NO_ID;
     v_1->ovar = NO_ID;
     v_1->oidx = 0;
@@ -12982,7 +13116,7 @@ static int32_t copy_node(int32_t nid) {
     v->sfn = NO_ID;
     v->type = NO_ID;
     v->pv = NO_ID;
-    v->sa_head = NO_ID;
+    v->sa_grp = NO_ID;
     v->sa_fn = NO_ID;
     v->ovar = NO_ID;
     v->oidx = 0;
@@ -13496,7 +13630,7 @@ static int32_t sig_head(int32_t head, int32_t sig, int line) {
   v->sfn = NO_ID;
   v->type = NO_ID;
   v->pv = NO_ID;
-  v->sa_head = NO_ID;
+  v->sa_grp = NO_ID;
   v->sa_fn = NO_ID;
   v->ovar = NO_ID;
   v->oidx = 0;
@@ -14495,7 +14629,7 @@ static int32_t parse_decorated(int allow_stmt) {
         v_1->sfn = NO_ID;
         v_1->type = NO_ID;
         v_1->pv = NO_ID;
-        v_1->sa_head = NO_ID;
+        v_1->sa_grp = NO_ID;
         v_1->sa_fn = NO_ID;
         v_1->ovar = NO_ID;
         v_1->oidx = 0;
@@ -14578,7 +14712,7 @@ static int32_t parse_decorated(int allow_stmt) {
         v_1->sfn = NO_ID;
         v_1->type = NO_ID;
         v_1->pv = NO_ID;
-        v_1->sa_head = NO_ID;
+        v_1->sa_grp = NO_ID;
         v_1->sa_fn = NO_ID;
         v_1->ovar = NO_ID;
         v_1->oidx = 0;
@@ -14710,7 +14844,7 @@ static int32_t parse_decorated(int allow_stmt) {
         v_1->sfn = NO_ID;
         v_1->type = NO_ID;
         v_1->pv = NO_ID;
-        v_1->sa_head = NO_ID;
+        v_1->sa_grp = NO_ID;
         v_1->sa_fn = NO_ID;
         v_1->ovar = NO_ID;
         v_1->oidx = 0;
@@ -14788,7 +14922,7 @@ static int32_t parse_decorated(int allow_stmt) {
   v->sfn = NO_ID;
   v->type = NO_ID;
   v->pv = NO_ID;
-  v->sa_head = NO_ID;
+  v->sa_grp = NO_ID;
   v->sa_fn = NO_ID;
   v->ovar = NO_ID;
   v->oidx = 0;
@@ -14876,7 +15010,7 @@ static int32_t parse_def_table(int allow_stmt) {
   v->sfn = NO_ID;
   v->type = NO_ID;
   v->pv = NO_ID;
-  v->sa_head = NO_ID;
+  v->sa_grp = NO_ID;
   v->sa_fn = NO_ID;
   v->ovar = NO_ID;
   v->oidx = 0;
@@ -15029,7 +15163,7 @@ static int32_t scope_var(int32_t h, const char *nm) {
   v->sfn = NO_ID;
   v->type = NO_ID;
   v->pv = NO_ID;
-  v->sa_head = NO_ID;
+  v->sa_grp = NO_ID;
   v->sa_fn = NO_ID;
   v->ovar = NO_ID;
   v->oidx = 0;
@@ -17873,7 +18007,7 @@ static void finish_over(int32_t f, int line) {
   v->sfn = NO_ID;
   v->type = NO_ID;
   v->pv = NO_ID;
-  v->sa_head = NO_ID;
+  v->sa_grp = NO_ID;
   v->sa_fn = NO_ID;
   v->ovar = NO_ID;
   v->oidx = 0;
@@ -19177,7 +19311,7 @@ static void parse_param(int32_t f, int line) {
   v->sfn = NO_ID;
   v->type = NO_ID;
   v->pv = NO_ID;
-  v->sa_head = NO_ID;
+  v->sa_grp = NO_ID;
   v->sa_fn = NO_ID;
   v->ovar = NO_ID;
   v->oidx = 0;
@@ -19300,7 +19434,7 @@ static int32_t parse_fn(int32_t f_in, int line) {
       v->sfn = NO_ID;
       v->type = NO_ID;
       v->pv = NO_ID;
-      v->sa_head = NO_ID;
+      v->sa_grp = NO_ID;
       v->sa_fn = NO_ID;
       v->ovar = NO_ID;
       v->oidx = 0;
@@ -19789,7 +19923,7 @@ static int32_t parse_block(int line) {
   v->sfn = NO_ID;
   v->type = NO_ID;
   v->pv = NO_ID;
-  v->sa_head = NO_ID;
+  v->sa_grp = NO_ID;
   v->sa_fn = NO_ID;
   v->ovar = NO_ID;
   v->oidx = 0;
@@ -19939,7 +20073,7 @@ static void prescan(void) {
         v_1->sfn = NO_ID;
         v_1->type = NO_ID;
         v_1->pv = NO_ID;
-        v_1->sa_head = NO_ID;
+        v_1->sa_grp = NO_ID;
         v_1->sa_fn = NO_ID;
         v_1->ovar = NO_ID;
         v_1->oidx = 0;
@@ -20027,7 +20161,7 @@ static void snap_var(int32_t vid) {
   p[0] = (&(L.vars.pages.data[((uint32_t)(int32_t)vid) >> 6].data[((uint32_t)(int32_t)vid) & 63]))[0];
   p->next = NO_ID;
   p->pv = NO_ID;
-  p->sa_head = NO_ID;
+  p->sa_grp = NO_ID;
   (&(L.vars.pages.data[((uint32_t)(int32_t)vid) >> 6].data[((uint32_t)(int32_t)vid) & 63]))->pv = pid;
   (&(L.vars.pages.data[((uint32_t)(int32_t)pid) >> 6].data[((uint32_t)(int32_t)pid) & 63]))->type = snap_node((&(L.vars.pages.data[((uint32_t)(int32_t)vid) >> 6].data[((uint32_t)(int32_t)vid) & 63]))->type);
 }
@@ -20220,7 +20354,7 @@ static int32_t inst_var(ICtx *x, int32_t v) {
   wp->next = NO_ID;
   wp->pv = NO_ID;
   wp->type = NO_ID;
-  wp->sa_head = NO_ID;
+  wp->sa_grp = NO_ID;
   IdMap_put(&x->vmap, v, wid);
   (&(L.vars.pages.data[((uint32_t)(int32_t)wid) >> 6].data[((uint32_t)(int32_t)wid) & 63]))->fn = inst_owner(x, vp->fn);
   (&(L.vars.pages.data[((uint32_t)(int32_t)wid) >> 6].data[((uint32_t)(int32_t)wid) & 63]))->type = inst_node(x, (&(L.vars.pages.data[((uint32_t)(int32_t)pv) >> 6].data[((uint32_t)(int32_t)pv) & 63]))->type);
@@ -20573,7 +20707,7 @@ static void lower_wide_call(int32_t F, int32_t nid) {
       v->sfn = NO_ID;
       v->type = NO_ID;
       v->pv = NO_ID;
-      v->sa_head = NO_ID;
+      v->sa_grp = NO_ID;
       v->sa_fn = NO_ID;
       v->ovar = NO_ID;
       v->oidx = 0;
@@ -20707,7 +20841,7 @@ static void lower_wide_call(int32_t F, int32_t nid) {
   v->sfn = NO_ID;
   v->type = NO_ID;
   v->pv = NO_ID;
-  v->sa_head = NO_ID;
+  v->sa_grp = NO_ID;
   v->sa_fn = NO_ID;
   v->ovar = NO_ID;
   v->oidx = 0;
@@ -22029,6 +22163,244 @@ static void lower_fn(int32_t F) {
   fp->state = 2;
 }
 
+static int sa_within(int32_t f, int vs, int ss) {
+  int x = vs;
+  Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
+  while (x != 0) {
+    if (x == ss) {
+      return 1;
+    }
+    x = (int)fp->sa_scpar[x];
+  }
+  return 0;
+}
+
+static int sa_sc_lca(int32_t f, int a, int b) {
+  if (a == b) {
+    return a;
+  }
+  if (a == 0) {
+    return b;
+  }
+  if (b == 0) {
+    return a;
+  }
+  int x = a;
+  Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
+  while (x != 0) {
+    if (sa_within(f, b, x) != 0) {
+      return x;
+    }
+    x = (int)fp->sa_scpar[x];
+  }
+  return 1;
+}
+
+static int32_t grp_new(int st, int sc, uint8_t fl) {
+  const int32_t id = SA.grps.len;
+  SaGrps_push(&SA.grps, (SaGrp){ .parent = NO_GRP, .content = NO_GRP, .state = (uint8_t)st, .sc = (uint8_t)sc, .flags = fl });
+  return id;
+}
+
+static int32_t grp_find(int32_t g) {
+  if (g == NO_GRP) {
+    return NO_GRP;
+  }
+  int32_t r = g;
+  while (SA.grps.data[r].parent != NO_GRP) {
+    r = SA.grps.data[r].parent;
+  }
+  int32_t x = g;
+  while (x != r) {
+    int32_t nxt = SA.grps.data[x].parent;
+    SA.grps.data[x].parent = r;
+    x = nxt;
+  }
+  return r;
+}
+
+static uint8_t grp_join_state(uint8_t s1, uint8_t sc1, uint8_t s2, uint8_t sc2, uint8_t *out_sc) {
+  if (s1 == (uint8_t)ST_NONE) {
+    out_sc[0] = sc2;
+    return s2;
+  }
+  if (s2 == (uint8_t)ST_NONE) {
+    out_sc[0] = sc1;
+    return s1;
+  }
+  if ((s1 == (uint8_t)ST_HEAP) || (s2 == (uint8_t)ST_HEAP)) {
+    out_sc[0] = (uint8_t)0;
+    return (uint8_t)ST_HEAP;
+  }
+  if ((s1 == (uint8_t)ST_RET) || (s2 == (uint8_t)ST_RET)) {
+    out_sc[0] = (uint8_t)0;
+    return (uint8_t)ST_RET;
+  }
+  out_sc[0] = (uint8_t)sa_sc_lca(L.sa_f, (int)sc1, (int)sc2);
+  return (uint8_t)ST_LOCAL;
+}
+
+static void grp_promote(int32_t g, int st, int sc) {
+  if ((g == NO_GRP) || (st == ST_NONE)) {
+    return;
+  }
+  int32_t r = grp_find(g);
+  uint8_t nsc = (uint8_t)0;
+  uint8_t ns = grp_join_state(SA.grps.data[r].state, SA.grps.data[r].sc, (uint8_t)st, (uint8_t)sc, &nsc);
+  if ((ns == SA.grps.data[r].state) && (nsc == SA.grps.data[r].sc)) {
+    return;
+  }
+  SA.grps.data[r].state = ns;
+  SA.grps.data[r].sc = nsc;
+  int32_t c = SA.grps.data[r].content;
+  if (c != NO_GRP) {
+    grp_promote(c, (int)ns, (int)nsc);
+  }
+}
+
+static void grp_mark_ext(int32_t g) {
+  if (g == NO_GRP) {
+    return;
+  }
+  int32_t r = grp_find(g);
+  if ((SA.grps.data[r].flags & GF_EXT) != (uint8_t)0) {
+    return;
+  }
+  SA.grps.data[r].flags = SA.grps.data[r].flags | GF_EXT;
+  int32_t c = SA.grps.data[r].content;
+  if (c != NO_GRP) {
+    grp_mark_ext(c);
+  }
+}
+
+static void grp_set_meta(int32_t g) {
+  if (g == NO_GRP) {
+    return;
+  }
+  int32_t r = grp_find(g);
+  SA.grps.data[r].flags = SA.grps.data[r].flags | GF_META;
+}
+
+static int32_t grp_content(int32_t g) {
+  if (g == NO_GRP) {
+    return NO_GRP;
+  }
+  int32_t r = grp_find(g);
+  if (SA.grps.data[r].content == NO_GRP) {
+    int32_t c = grp_new((int)SA.grps.data[r].state, (int)SA.grps.data[r].sc, SA.grps.data[r].flags & GF_EXT);
+    SA.grps.data[r].content = c;
+  }
+  return grp_find(SA.grps.data[r].content);
+}
+
+static int32_t grp_unify(int32_t g1, int32_t g2) {
+  if (g1 == NO_GRP) {
+    return grp_find(g2);
+  }
+  if (g2 == NO_GRP) {
+    return grp_find(g1);
+  }
+  int32_t r1 = grp_find(g1);
+  int32_t r2 = grp_find(g2);
+  if (r1 == r2) {
+    return r1;
+  }
+  int32_t c1 = SA.grps.data[r1].content;
+  int32_t c2 = SA.grps.data[r2].content;
+  int st2 = (int)SA.grps.data[r2].state;
+  int sc2 = (int)SA.grps.data[r2].sc;
+  uint8_t fl2 = SA.grps.data[r2].flags;
+  SA.grps.data[r2].parent = r1;
+  SA.grps.data[r1].flags = SA.grps.data[r1].flags | fl2;
+  if (c1 == NO_GRP) {
+    SA.grps.data[r1].content = c2;
+  } else {
+    if (c2 != NO_GRP) {
+      int32_t mc = grp_unify(c1, c2);
+      SA.grps.data[grp_find(r1)].content = mc;
+    }
+  }
+  int32_t rr = grp_find(r1);
+  grp_promote(rr, st2, sc2);
+  if (SA.grps.data[rr].content != NO_GRP) {
+    grp_promote(SA.grps.data[rr].content, (int)SA.grps.data[rr].state, (int)SA.grps.data[rr].sc);
+    if ((SA.grps.data[rr].flags & GF_EXT) != (uint8_t)0) {
+      grp_mark_ext(SA.grps.data[rr].content);
+    }
+  }
+  return grp_find(rr);
+}
+
+static void grp_store_into(int32_t dst, int32_t val) {
+  if (val == NO_GRP) {
+    return;
+  }
+  if (dst == NO_GRP) {
+    grp_promote(val, ST_HEAP, 0);
+    return;
+  }
+  int32_t c = grp_content(dst);
+  grp_unify(c, val);
+}
+
+static int grp_reaches(int32_t container, int32_t target) {
+  if ((container == NO_GRP) || (target == NO_GRP)) {
+    return 0;
+  }
+  int32_t tr = grp_find(target);
+  int32_t cur = grp_find(container);
+  for (int i = 0; i < 16; i++) {
+    int32_t nxt = SA.grps.data[cur].content;
+    if (nxt == NO_GRP) {
+      return 0;
+    }
+    int32_t nr = grp_find(nxt);
+    if (nr == tr) {
+      return 1;
+    }
+    if (nr == cur) {
+      return 0;
+    }
+    cur = nr;
+  }
+  return 0;
+}
+
+static int grp_content_heap(int32_t container) {
+  if (container == NO_GRP) {
+    return 0;
+  }
+  int32_t cur = grp_find(container);
+  for (int i = 0; i < 16; i++) {
+    int32_t nxt = SA.grps.data[cur].content;
+    if (nxt == NO_GRP) {
+      return 0;
+    }
+    int32_t nr = grp_find(nxt);
+    if (SA.grps.data[nr].state == (uint8_t)ST_HEAP) {
+      return 1;
+    }
+    if (nr == cur) {
+      return 0;
+    }
+    cur = nr;
+  }
+  return 0;
+}
+
+static int32_t sa_new_site(int32_t nid, int sc) {
+  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
+  int sgen = (&(L.fns.pages.data[((uint32_t)(int32_t)L.sa_f) >> 6].data[((uint32_t)(int32_t)L.sa_f) & 63]))->sa_gen;
+  np->sa_gen = sgen;
+  np->sa_site = (uint8_t)1;
+  np->sa_sc = sc;
+  np->sa_k = (uint8_t)0;
+  np->sa_bi = (uint8_t)0;
+  int32_t g = grp_new(ST_LOCAL, sc, GF_SITE);
+  SaSites_push(&SA.sites, (SaSite){ .nid = nid, .grp = g, .site_sc = (uint8_t)sc });
+  return g;
+}
+
 static int32_t fn_ref(int32_t f, int line) {
   const int32_t vid = L.vars.len;
   Var *v = Vars_alloc(&L.vars);
@@ -22039,7 +22411,7 @@ static int32_t fn_ref(int32_t f, int line) {
   v->type = NO_ID;
   v->next = NO_ID;
   v->pv = NO_ID;
-  v->sa_head = NO_ID;
+  v->sa_grp = NO_ID;
   v->sa_fn = NO_ID;
   const int32_t id = L.nodes.len;
   Node *p = Nodes_alloc(&L.nodes);
@@ -22097,18 +22469,6 @@ static int32_t fn_ref(int32_t f, int line) {
   return n;
 }
 
-static int sa_within(int32_t f, int vs, int ss) {
-  int x = vs;
-  Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
-  while (x != 0) {
-    if (x == ss) {
-      return 1;
-    }
-    x = (int)fp->sa_scpar[x];
-  }
-  return 0;
-}
-
 static int sa_is_root_getf(int32_t nid, const char *nm) {
   if ((nid == NO_ID) || ((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->k != N_GETF) || ((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->a == NO_ID)) {
     return 0;
@@ -22130,6 +22490,38 @@ static int sa_prim_type(int32_t nid) {
   return (int)((strcmp(nm, "val") == 0) || (strcmp(nm, "int") == 0) || (strcmp(nm, "dbl") == 0) || (strcmp(nm, "nil") == 0) || (strcmp(nm, "bool") == 0) || (strcmp(nm, "fn") == 0) || (strcmp(nm, "table") == 0) || (strcmp(nm, "grow") == 0) || (strcmp(nm, "actor") == 0) || (strcmp(nm, "str") == 0) || (strcmp(nm, "void") == 0) || (strcmp(nm, "cptr") == 0));
 }
 
+static int sa_is_scalar_expr(int32_t nid) {
+  if (nid == NO_ID) {
+    return 0;
+  }
+  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
+  switch (np->k) {
+    case N_INT: case N_NUM: case N_NIL: case N_TRUE: case N_FALSE: case N_NOT: case N_IS: {
+      return 1;
+    }
+    case N_BIN: {
+      return (int)(np->op != B_CONCAT);
+    }
+    case N_VAR: {
+      if ((np->vr != NO_ID) && ((&(L.vars.pages.data[((uint32_t)(int32_t)np->vr) >> 6].data[((uint32_t)(int32_t)np->vr) & 63]))->kind == V_LOCAL) && ((&(L.vars.pages.data[((uint32_t)(int32_t)np->vr) >> 6].data[((uint32_t)(int32_t)np->vr) & 63]))->sa_gen == (&(L.fns.pages.data[((uint32_t)(int32_t)L.sa_f) >> 6].data[((uint32_t)(int32_t)L.sa_f) & 63]))->sa_gen)) {
+        return (int)((&(L.vars.pages.data[((uint32_t)(int32_t)np->vr) >> 6].data[((uint32_t)(int32_t)np->vr) & 63]))->sa_ty == (int16_t)5);
+      }
+      return 0;
+    }
+    default: {
+      return 0;
+    }
+  }
+}
+
+static int sa_scalar_lit(int32_t nid) {
+  if (nid == NO_ID) {
+    return 0;
+  }
+  int nk = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->k;
+  return (int)((nk == N_INT) || (nk == N_NUM) || (nk == N_NIL) || (nk == N_TRUE) || (nk == N_FALSE) || (nk == N_STR));
+}
+
 static int sa_is_str_ns(int32_t nid) {
   if (sa_is_root_getf(nid, "string") != 0) {
     return 1;
@@ -22138,7 +22530,7 @@ static int sa_is_str_ns(int32_t nid) {
     return 0;
   }
   Var *vp = (&(L.vars.pages.data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->vr) >> 6].data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->vr) & 63]));
-  return (int)((vp->kind == V_LOCAL) && (vp->is_var == 0) && (vp->sa_gen == (&(L.fns.pages.data[((uint32_t)(int32_t)L.sa_f) >> 6].data[((uint32_t)(int32_t)L.sa_f) & 63]))->sa_gen) && (vp->sa_ty == (uint8_t)SAK_STR_NS));
+  return (int)((vp->kind == V_LOCAL) && (vp->is_var == 0) && (vp->sa_gen == (&(L.fns.pages.data[((uint32_t)(int32_t)L.sa_f) >> 6].data[((uint32_t)(int32_t)L.sa_f) & 63]))->sa_gen) && (vp->sa_ty == (int16_t)SAK_STR_NS));
 }
 
 static int sa_recv_var_match(int32_t call_a, int32_t recv_arg) {
@@ -22155,15 +22547,271 @@ static int sa_recv_var_match(int32_t call_a, int32_t recv_arg) {
   return 0;
 }
 
-static int32_t sa_known_fn(int32_t nid) {
-  if ((nid == NO_ID) || ((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->k != N_CALL)) {
-    return NO_ID;
+static int sa_type_of_var(int32_t vid) {
+  if (vid == NO_ID) {
+    return -1;
+  }
+  for (int32_t i = (int32_t)0; i < L.sa_types.len; i++) {
+    if (L.sa_types.data[i].var_id == vid) {
+      return (int)i;
+    }
+  }
+  return -1;
+}
+
+static int sa_type_of_expr(int32_t nid) {
+  if (nid == NO_ID) {
+    return -1;
   }
   Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
-  if (np->proto != NO_ID) {
-    return np->proto;
+  if (np->k == N_VAR) {
+    return sa_type_of_var(np->vr);
   }
-  return sa_callee_fn(np->a);
+  if ((np->k == N_UPV) && (L.sa_f != NO_ID)) {
+    Fn *cur_f = (&(L.fns.pages.data[((uint32_t)(int32_t)L.sa_f) >> 6].data[((uint32_t)(int32_t)L.sa_f) & 63]));
+    if (((int)np->i >= 0) && ((int)np->i < (int)cur_f->upvs.len)) {
+      return sa_type_of_var(cur_f->upvs.data[(int)np->i].orig);
+    }
+  }
+  return -1;
+}
+
+static int sa_closed_type(int tid) {
+  if ((tid < 0) || ((int32_t)tid >= L.sa_types.len)) {
+    return 0;
+  }
+  return (int)(L.sa_types.data[tid].closed != (uint8_t)0);
+}
+
+static int32_t sa_type_find_method(int tid, const char *nm, int allow_over) {
+  if ((tid < 0) || ((int32_t)tid >= L.sa_types.len) || (L.sa_types.data[tid].closed == (uint8_t)0)) {
+    return NO_ID;
+  }
+  SaType *tp = &L.sa_types.data[tid];
+  for (int32_t i = (int32_t)0; i < tp->nmethods; i++) {
+    SaMethod *mp = &L.sa_methods.data[tp->moff + i];
+    if (strcmp(mp->name, nm) == 0) {
+      if ((allow_over == 0) && (mp->overridden != (uint8_t)0)) {
+        return NO_ID;
+      }
+      return mp->fn_id;
+    }
+  }
+  return NO_ID;
+}
+
+static int32_t sa_type_def_obj(int32_t e) {
+  if ((e == NO_ID) || ((&(L.nodes.pages.data[((uint32_t)(int32_t)e) >> 6].data[((uint32_t)(int32_t)e) & 63]))->k != N_CALL) || ((&(L.nodes.pages.data[((uint32_t)(int32_t)e) >> 6].data[((uint32_t)(int32_t)e) & 63]))->n != 1)) {
+    return NO_ID;
+  }
+  int32_t ca = (&(L.nodes.pages.data[((uint32_t)(int32_t)e) >> 6].data[((uint32_t)(int32_t)e) & 63]))->a;
+  int is_ty = sa_is_root_getf(ca, "type");
+  if ((is_ty == 0) && (ca != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)ca) >> 6].data[((uint32_t)(int32_t)ca) & 63]))->k == N_LETIN)) {
+    is_ty = sa_is_root_getf((&(L.nodes.pages.data[((uint32_t)(int32_t)ca) >> 6].data[((uint32_t)(int32_t)ca) & 63]))->a, "type");
+  }
+  if (is_ty == 0) {
+    return NO_ID;
+  }
+  int32_t arg = L.kids.data[(&(L.nodes.pages.data[((uint32_t)(int32_t)e) >> 6].data[((uint32_t)(int32_t)e) & 63]))->koff];
+  if ((arg == NO_ID) || ((&(L.nodes.pages.data[((uint32_t)(int32_t)arg) >> 6].data[((uint32_t)(int32_t)arg) & 63]))->k != N_OBJ)) {
+    return NO_ID;
+  }
+  return arg;
+}
+
+static void sa_scan_type_defs(int32_t nid) {
+  if ((nid == NO_ID) || ((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->k == N_FN)) {
+    return;
+  }
+  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
+  if (((np->k == N_LET) || (np->k == N_LETIN)) && (np->vr != NO_ID) && ((&(L.vars.pages.data[((uint32_t)(int32_t)np->vr) >> 6].data[((uint32_t)(int32_t)np->vr) & 63]))->is_var == 0)) {
+    int32_t obj = sa_type_def_obj(np->a);
+    if ((obj != NO_ID) && (sa_type_of_var(np->vr) < 0)) {
+      const int32_t tid = L.sa_types.len;
+      Node *op = (&(L.nodes.pages.data[((uint32_t)(int32_t)obj) >> 6].data[((uint32_t)(int32_t)obj) & 63]));
+      uint8_t closed = (uint8_t)1;
+      uint8_t has_hooks = (uint8_t)0;
+      const int32_t moff = L.sa_methods.len;
+      int32_t nmeth = (int32_t)0;
+      for (int i = 0; i < op->n; i++) {
+        const char *fnm = L.names.data[op->noff + i];
+        int32_t ch = L.kids.data[op->koff + i];
+        if (fnm[0] == (char)0) {
+          int ptid = sa_type_of_expr(ch);
+          if ((ptid < 0) || (L.sa_types.data[ptid].closed == (uint8_t)0)) {
+            closed = (uint8_t)0;
+          } else {
+            L.sa_types.data[ptid].is_base = (uint8_t)1;
+            if (L.sa_types.data[ptid].has_hooks != (uint8_t)0) {
+              has_hooks = (uint8_t)1;
+            }
+            int32_t pmoff = L.sa_types.data[ptid].moff;
+            int32_t pn = L.sa_types.data[ptid].nmethods;
+            for (int32_t i_1 = (int32_t)0; i_1 < pn; i_1++) {
+              SaMethod pm = L.sa_methods.data[pmoff + i_1];
+              int dup = -1;
+              for (int32_t i_2 = (int32_t)0; i_2 < nmeth; i_2++) {
+                if (strcmp(L.sa_methods.data[moff + i_2].name, pm.name) == 0) {
+                  dup = (int)i_2;
+                  break;
+                }
+              }
+              if (dup >= 0) {
+                L.sa_methods.data[moff + (int32_t)dup].fn_id = pm.fn_id;
+              } else {
+                SaMethods_push(&L.sa_methods, (SaMethod){ .name = pm.name, .fn_id = pm.fn_id, .overridden = (uint8_t)0 });
+                nmeth = nmeth + (int32_t)1;
+              }
+            }
+          }
+        } else {
+          if (fnm[0] == (char)64) {
+            has_hooks = (uint8_t)1;
+          }
+          if ((ch != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)ch) >> 6].data[((uint32_t)(int32_t)ch) & 63]))->k == N_FN) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)ch) >> 6].data[((uint32_t)(int32_t)ch) & 63]))->proto != NO_ID)) {
+            int32_t mfn = (&(L.nodes.pages.data[((uint32_t)(int32_t)ch) >> 6].data[((uint32_t)(int32_t)ch) & 63]))->proto;
+            for (int i_1 = 0; i_1 < i; i_1++) {
+              if (L.names.data[op->noff + i_1][0] == (char)0) {
+                int ptid = sa_type_of_expr(L.kids.data[op->koff + i_1]);
+                if (ptid >= 0) {
+                  int32_t pmoff = L.sa_types.data[ptid].moff;
+                  int32_t pn = L.sa_types.data[ptid].nmethods;
+                  for (int32_t i_2 = (int32_t)0; i_2 < pn; i_2++) {
+                    if (strcmp(L.sa_methods.data[pmoff + i_2].name, fnm) == 0) {
+                      L.sa_methods.data[pmoff + i_2].overridden = (uint8_t)1;
+                    }
+                  }
+                }
+              }
+            }
+            int dup = -1;
+            for (int32_t i_1 = (int32_t)0; i_1 < nmeth; i_1++) {
+              if (strcmp(L.sa_methods.data[moff + i_1].name, fnm) == 0) {
+                dup = (int)i_1;
+                break;
+              }
+            }
+            if (dup >= 0) {
+              L.sa_methods.data[moff + (int32_t)dup].fn_id = mfn;
+            } else {
+              SaMethods_push(&L.sa_methods, (SaMethod){ .name = fnm, .fn_id = mfn, .overridden = (uint8_t)0 });
+              nmeth = nmeth + (int32_t)1;
+            }
+          }
+        }
+      }
+      SaTypes_push(&L.sa_types, (SaType){ .var_id = np->vr, .closed = closed, .has_hooks = has_hooks, .is_base = (uint8_t)0, .moff = moff, .nmethods = nmeth });
+      if (closed != (uint8_t)0) {
+        for (int32_t i = (int32_t)0; i < nmeth; i++) {
+          int32_t mf = L.sa_methods.data[moff + i].fn_id;
+          if ((mf != NO_ID) && ((&(L.fns.pages.data[((uint32_t)(int32_t)mf) >> 6].data[((uint32_t)(int32_t)mf) & 63]))->sa_owner_ty == (int16_t)0)) {
+            (&(L.fns.pages.data[((uint32_t)(int32_t)mf) >> 6].data[((uint32_t)(int32_t)mf) & 63]))->sa_owner_ty = (int16_t)(SAK_TYPE_BASE + (int)tid);
+            if (strcmp(L.sa_methods.data[moff + i].name, "new") == 0) {
+              (&(L.fns.pages.data[((uint32_t)(int32_t)mf) >> 6].data[((uint32_t)(int32_t)mf) & 63]))->sa_self_cls = (uint8_t)1;
+            }
+          }
+        }
+      }
+      if (np->k == N_LETIN) {
+        sa_scan_type_defs(np->b);
+      }
+      return;
+    }
+  }
+  sa_scan_type_defs((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->a);
+  sa_scan_type_defs((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->b);
+  sa_scan_type_defs((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->c_);
+  int kk = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->k;
+  int nn = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->n;
+  if ((nn > 0) && ((((uint64_t)1 << (uint32_t)kk) & ((1ULL << 29) | (1ULL << 17) | (1ULL << 26) | (1ULL << 25) | (1ULL << 34) | (1ULL << 37) | (1ULL << 28))) != (uint64_t)0)) {
+    int32_t koff = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->koff;
+    for (int i = 0; i < nn; i++) {
+      sa_scan_type_defs(L.kids.data[koff + i]);
+    }
+  }
+}
+
+static void sa_close_all_types(void) {
+  for (int32_t i = (int32_t)0; i < L.sa_types.len; i++) {
+    L.sa_types.data[i].closed = (uint8_t)0;
+  }
+}
+
+static void sa_verify_types_node(int32_t nid) {
+  if ((nid == NO_ID) || ((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->k == N_FN)) {
+    return;
+  }
+  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
+  if ((np->k == N_GETF) && (sa_is_root_getf(np->a, "meta") != 0) && (strcmp(np->name, "clear") == 0)) {
+    sa_close_all_types();
+  }
+  if ((np->k == N_CALL) && (np->n == 1) && (sa_is_root_getf(np->a, "meta") != 0) && (L.kids.data[np->koff] != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)L.kids.data[np->koff]) >> 6].data[((uint32_t)(int32_t)L.kids.data[np->koff]) & 63]))->k == N_NIL)) {
+    sa_close_all_types();
+  }
+  if ((np->k == N_CALL) && (np->n >= 1) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->k == N_GETF) && (sa_recv_var_match(np->a, L.kids.data[np->koff]) != 0)) {
+    for (int i = 0; i < np->n; i++) {
+      sa_verify_types_node(L.kids.data[np->koff + i]);
+    }
+    return;
+  }
+  if (np->k == N_GETF) {
+    int tid = sa_type_of_expr(np->a);
+    if (tid >= 0) {
+      int32_t mf = sa_type_find_method(tid, np->name, 1);
+      if (mf != NO_ID) {
+        (&(L.fns.pages.data[((uint32_t)(int32_t)mf) >> 6].data[((uint32_t)(int32_t)mf) & 63]))->sa_owner_ty = (int16_t)0;
+        (&(L.fns.pages.data[((uint32_t)(int32_t)mf) >> 6].data[((uint32_t)(int32_t)mf) & 63]))->sa_self_cls = (uint8_t)0;
+      }
+    }
+  }
+  sa_verify_types_node((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->a);
+  sa_verify_types_node((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->b);
+  sa_verify_types_node((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->c_);
+  int kk = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->k;
+  int nn = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->n;
+  if ((nn > 0) && ((((uint64_t)1 << (uint32_t)kk) & ((1ULL << 29) | (1ULL << 17) | (1ULL << 26) | (1ULL << 25) | (1ULL << 34) | (1ULL << 37) | (1ULL << 28))) != (uint64_t)0)) {
+    int32_t koff = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->koff;
+    for (int i = 0; i < nn; i++) {
+      sa_verify_types_node(L.kids.data[koff + i]);
+    }
+  }
+}
+
+static void sa_scan_types(void) {
+  if (L.sa_types_scanned != 0) {
+    return;
+  }
+  L.sa_types_scanned = 1;
+  int32_t nf = L.fns.len;
+  for (int32_t i = (int32_t)0; i < nf; i++) {
+    Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)i) >> 6].data[((uint32_t)(int32_t)i) & 63]));
+    if ((fp->state == 2) && (fp->dead == 0) && (fp->body != NO_ID)) {
+      L.sa_f = i;
+      sa_scan_type_defs(fp->body);
+    }
+  }
+  if (L.sa_types.len == (int32_t)0) {
+    L.sa_f = NO_ID;
+    return;
+  }
+  for (int32_t i = (int32_t)0; i < nf; i++) {
+    Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)i) >> 6].data[((uint32_t)(int32_t)i) & 63]));
+    if ((fp->state == 2) && (fp->dead == 0) && (fp->body != NO_ID)) {
+      L.sa_f = i;
+      sa_verify_types_node(fp->body);
+    }
+  }
+  for (int32_t i = (int32_t)0; i < nf; i++) {
+    Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)i) >> 6].data[((uint32_t)(int32_t)i) & 63]));
+    if (fp->sa_owner_ty >= (int16_t)SAK_TYPE_BASE) {
+      int tid = (int)fp->sa_owner_ty - SAK_TYPE_BASE;
+      if ((sa_closed_type(tid) == 0) || (L.sa_types.data[tid].is_base != (uint8_t)0)) {
+        fp->sa_owner_ty = (int16_t)0;
+        fp->sa_self_cls = (uint8_t)0;
+      }
+    }
+  }
+  L.sa_f = NO_ID;
 }
 
 static int32_t sa_callee_fn(int32_t a) {
@@ -22235,8 +22883,15 @@ static int sa_expr_ty(int32_t nid) {
         return SAK_NONE;
       }
       Var *vp = (&(L.vars.pages.data[((uint32_t)(int32_t)np->vr) >> 6].data[((uint32_t)(int32_t)np->vr) & 63]));
-      if ((vp->kind == V_LOCAL) && (vp->sa_gen == sgen) && ((vp->sa_ty == (uint8_t)SAK_STR) || (vp->sa_ty == (uint8_t)SAK_GROW))) {
-        return (int)vp->sa_ty;
+      if ((vp->kind == V_LOCAL) && (vp->sa_gen == sgen)) {
+        int vt = (int)vp->sa_ty;
+        if ((vt == SAK_STR) || (vt == SAK_GROW) || (vt >= SAK_TYPE_BASE)) {
+          return vt;
+        }
+      }
+      Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)L.sa_f) >> 6].data[((uint32_t)(int32_t)L.sa_f) & 63]));
+      if ((fp->sa_owner_ty >= (int16_t)SAK_TYPE_BASE) && (fp->sa_self_cls == (uint8_t)0) && (fp->nparams >= 1) && (np->vr == fp->params[0])) {
+        return (int)fp->sa_owner_ty;
       }
       return SAK_NONE;
     }
@@ -22244,8 +22899,11 @@ static int sa_expr_ty(int32_t nid) {
       Fn *cur_f = (&(L.fns.pages.data[((uint32_t)(int32_t)L.sa_f) >> 6].data[((uint32_t)(int32_t)L.sa_f) & 63]));
       if (((int)np->i >= 0) && ((int)np->i < (int)cur_f->upvs.len)) {
         int32_t ov = cur_f->upvs.data[(int)np->i].orig;
-        if ((ov != NO_ID) && ((&(L.vars.pages.data[((uint32_t)(int32_t)ov) >> 6].data[((uint32_t)(int32_t)ov) & 63]))->is_var == 0) && (((&(L.vars.pages.data[((uint32_t)(int32_t)ov) >> 6].data[((uint32_t)(int32_t)ov) & 63]))->sa_ty == (uint8_t)SAK_STR) || ((&(L.vars.pages.data[((uint32_t)(int32_t)ov) >> 6].data[((uint32_t)(int32_t)ov) & 63]))->sa_ty == (uint8_t)SAK_GROW))) {
-          return (int)(&(L.vars.pages.data[((uint32_t)(int32_t)ov) >> 6].data[((uint32_t)(int32_t)ov) & 63]))->sa_ty;
+        if ((ov != NO_ID) && ((&(L.vars.pages.data[((uint32_t)(int32_t)ov) >> 6].data[((uint32_t)(int32_t)ov) & 63]))->is_var == 0)) {
+          int vt = (int)(&(L.vars.pages.data[((uint32_t)(int32_t)ov) >> 6].data[((uint32_t)(int32_t)ov) & 63]))->sa_ty;
+          if ((vt == SAK_STR) || (vt == SAK_GROW) || (vt >= SAK_TYPE_BASE)) {
+            return vt;
+          }
         }
       }
       return SAK_NONE;
@@ -22257,19 +22915,30 @@ static int sa_expr_ty(int32_t nid) {
       if (sa_is_root_getf(np->b, "grow") != 0) {
         return SAK_GROW;
       }
+      int ctid = sa_type_of_expr(np->b);
+      if ((ctid >= 0) && (sa_closed_type(ctid) != 0) && (L.sa_types.data[ctid].has_hooks == (uint8_t)0)) {
+        return SAK_TYPE_BASE + ctid;
+      }
       return sa_expr_ty(np->a);
     }
     case N_CALL: {
       if ((sa_is_root_getf(np->a, "string") != 0) && (np->n == 1)) {
         return SAK_STR;
       }
-      if ((np->sa_gen == sgen) && (np->sa_site != (uint8_t)0) && (np->sa_ty != (uint8_t)0)) {
-        return (int)np->sa_ty;
+      if ((np->sa_gen == sgen) && (np->sa_ty != (int16_t)0)) {
+        int nt = (int)np->sa_ty;
+        if ((nt == SAK_STR) || (nt == SAK_GROW) || (nt >= SAK_TYPE_BASE)) {
+          return nt;
+        }
+      }
+      int ctid = sa_ctor_type(nid);
+      if (ctid >= 0) {
+        return SAK_TYPE_BASE + ctid;
       }
       int32_t callee = sa_known_fn(nid);
-      if ((callee != NO_ID) && (callee != L.sa_f) && (sa_ready(callee) != 0)) {
+      if ((callee != NO_ID) && ((&(L.fns.pages.data[((uint32_t)(int32_t)callee) >> 6].data[((uint32_t)(int32_t)callee) & 63]))->sa_state >= 2)) {
         int rt = (int)(&(L.fns.pages.data[((uint32_t)(int32_t)callee) >> 6].data[((uint32_t)(int32_t)callee) & 63]))->sa_ret_ty;
-        if ((rt == SAK_STR) || (rt == SAK_GROW)) {
+        if ((rt == SAK_STR) || (rt == SAK_GROW) || (rt >= SAK_TYPE_BASE)) {
           return rt;
         }
       }
@@ -22287,7 +22956,7 @@ static int sa_expr_ty(int32_t nid) {
     case N_IF: {
       int bt = sa_expr_ty(np->b);
       int ct = sa_expr_ty(np->c_);
-      if ((bt != 0) && (bt == ct)) {
+      if ((bt != SAK_NONE) && (bt == ct)) {
         return bt;
       }
       break;
@@ -22298,250 +22967,65 @@ static int sa_expr_ty(int32_t nid) {
   return SAK_NONE;
 }
 
-static int sa_var_ok(int32_t v) {
-  if (v == NO_ID) {
-    return 0;
+static int sa_ctor_type(int32_t nid) {
+  if ((nid == NO_ID) || ((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->k != N_CALL) || ((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->n != 1)) {
+    return -1;
   }
-  Var *vp = (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]));
-  return (int)((vp->kind == V_LOCAL) && (vp->boxed == 0) && (vp->sa_gen == (&(L.fns.pages.data[((uint32_t)(int32_t)L.sa_f) >> 6].data[((uint32_t)(int32_t)L.sa_f) & 63]))->sa_gen));
-}
-
-static void sa_declare(int32_t v) {
-  if (v == NO_ID) {
-    return;
-  }
-  Var *vp = (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]));
-  int sgen = (&(L.fns.pages.data[((uint32_t)(int32_t)L.sa_f) >> 6].data[((uint32_t)(int32_t)L.sa_f) & 63]))->sa_gen;
-  if ((vp->kind != V_LOCAL) || (vp->sa_gen == sgen)) {
-    return;
-  }
-  vp->sa_gen = sgen;
-  vp->sa_sc = L.sa_cursc;
-  vp->sa_head = NO_ID;
-  vp->sa_ty = (uint8_t)((sa_is_root_getf(vp->type, "str") != 0) ? SAK_STR : (sa_is_root_getf(vp->type, "grow") != 0) ? SAK_GROW : SAK_NONE);
-}
-
-static void sa_add(int32_t v, int32_t st) {
-  int32_t cur_lk = (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->sa_head;
-  while (cur_lk >= (int32_t)0) {
-    SaLink lk = L.sa_links.data[cur_lk];
-    if (lk.site == st) {
-      return;
-    }
-    cur_lk = lk.next;
-  }
-  const int32_t link_id = L.sa_links.len;
-  SaLinks_push(&L.sa_links, (SaLink){ .site = (int32_t)st, .next = (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->sa_head });
-  (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->sa_head = link_id;
-  L.sa_changed = 1;
-}
-
-static void sa_set(uint8_t *fl) {
-  if (fl[0] == (uint8_t)0) {
-    fl[0] = (uint8_t)1;
-    L.sa_changed = 1;
-  }
-}
-
-static int sa_param_esc(int32_t callee, int i) {
-  if ((callee == NO_ID) || (i >= 8) || (i >= (&(L.fns.pages.data[((uint32_t)(int32_t)callee) >> 6].data[((uint32_t)(int32_t)callee) & 63]))->nparams)) {
-    return 1;
-  }
-  if (sa_ready(callee) == 0) {
-    return 1;
-  }
-  return (int)(&(L.fns.pages.data[((uint32_t)(int32_t)callee) >> 6].data[((uint32_t)(int32_t)callee) & 63]))->sa_pesc[i];
-}
-
-static void sa_mark(int32_t st, int ctx, int32_t v, int32_t callee, int i) {
-  Node *stp = (&(L.nodes.pages.data[((uint32_t)(int32_t)st) >> 6].data[((uint32_t)(int32_t)st) & 63]));
-  switch (ctx) {
-    case SC_ESC: {
-      sa_set(&stp->sa_esc);
-      break;
-    }
-    case SC_RET: {
-      sa_set(&stp->sa_ret);
-      break;
-    }
-    case SC_BIND: {
-      if (sa_var_ok(v) == 0) {
-        sa_set(&stp->sa_esc);
-        return;
-      }
-      sa_add(v, st);
-      if (sa_within(L.sa_f, (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->sa_sc, stp->sa_sc) == 0) {
-        sa_set(&stp->sa_out);
-      }
-      break;
-    }
-    case SC_ARG: {
-      if (sa_param_esc(callee, i) != 0) {
-        sa_set(&stp->sa_esc);
-      }
-      break;
-    }
-    case SC_TCALL: {
-      if (stp->k != N_UNIT) {
-        sa_set(&stp->sa_esc);
-      }
-      break;
-    }
-    default: {
-    }
-  }
-}
-
-static void sa_mark_var(int32_t w, int ctx, int32_t v, int32_t callee, int i) {
-  if ((w == NO_ID) || ((&(L.vars.pages.data[((uint32_t)(int32_t)w) >> 6].data[((uint32_t)(int32_t)w) & 63]))->sa_gen != (&(L.fns.pages.data[((uint32_t)(int32_t)L.sa_f) >> 6].data[((uint32_t)(int32_t)L.sa_f) & 63]))->sa_gen)) {
-    return;
-  }
-  int32_t cur_lk = (&(L.vars.pages.data[((uint32_t)(int32_t)w) >> 6].data[((uint32_t)(int32_t)w) & 63]))->sa_head;
-  while (cur_lk >= (int32_t)0) {
-    SaLink lk = L.sa_links.data[cur_lk];
-    sa_mark(lk.site, ctx, v, callee, i);
-    cur_lk = lk.next;
-  }
-}
-
-static void sa_apply(int32_t e, int ctx, int32_t v, int32_t callee, int i) {
-  if ((e == NO_ID) || (ctx == SC_HARM)) {
-    return;
-  }
-  Node *ep = (&(L.nodes.pages.data[((uint32_t)(int32_t)e) >> 6].data[((uint32_t)(int32_t)e) & 63]));
-  int sgen = (&(L.fns.pages.data[((uint32_t)(int32_t)L.sa_f) >> 6].data[((uint32_t)(int32_t)L.sa_f) & 63]))->sa_gen;
-  switch (ep->k) {
-    case N_OBJ: case N_ARR: case N_CALL: {
-      if ((ep->k == N_CALL) && (sa_is_root_getf(ep->a, "string") != 0) && (ep->n == 1)) {
-        sa_apply(L.kids.data[ep->koff], ctx, v, callee, i);
-      } else {
-        if ((ep->sa_gen == sgen) && (ep->sa_site != (uint8_t)0)) {
-          sa_mark(e, ctx, v, callee, i);
-        }
-      }
-      break;
-    }
-    case N_BIN: {
-      if ((ep->op == B_CONCAT) && (ep->sa_gen == sgen) && (ep->sa_site != (uint8_t)0)) {
-        sa_mark(e, ctx, v, callee, i);
-      }
-      break;
-    }
-    case N_FN: {
-      if ((ep->sa_gen == sgen) && (ep->sa_site != (uint8_t)0)) {
-        sa_mark(e, ctx, v, callee, i);
-      }
-      break;
-    }
-    case N_CHECK: {
-      sa_apply(ep->a, ctx, v, callee, i);
-      break;
-    }
-    case N_VAR: {
-      sa_mark_var(ep->vr, ctx, v, callee, i);
-      break;
-    }
-    case N_UPV: {
-      int ui = (int)ep->i;
-      if ((ui >= 0) && (ui < 16) && ((&(L.fns.pages.data[((uint32_t)(int32_t)L.sa_f) >> 6].data[((uint32_t)(int32_t)L.sa_f) & 63]))->sa_un[ui] != NO_ID)) {
-        sa_mark((&(L.fns.pages.data[((uint32_t)(int32_t)L.sa_f) >> 6].data[((uint32_t)(int32_t)L.sa_f) & 63]))->sa_un[ui], ctx, v, callee, i);
-      }
-      break;
-    }
-    case N_IF: {
-      sa_apply(ep->b, ctx, v, callee, i);
-      sa_apply(ep->c_, ctx, v, callee, i);
-      break;
-    }
-    case N_SEQ: {
-      if (ep->n > 0) {
-        sa_apply(L.kids.data[ep->koff + ep->n - 1], ctx, v, callee, i);
-      }
-      break;
-    }
-    case N_LETIN: case N_MLETIN: {
-      sa_apply(ep->b, ctx, v, callee, i);
-      break;
-    }
-    case N_AND: case N_OR: {
-      sa_apply(ep->a, ctx, v, callee, i);
-      sa_apply(ep->b, ctx, v, callee, i);
-      break;
-    }
-    case N_TUPLE: {
-      for (int i_1 = 0; i_1 < ep->n; i_1++) {
-        sa_apply(L.kids.data[ep->koff + i_1], ctx, v, callee, i);
-      }
-      break;
-    }
-    case N_LOOP: {
-      for (int i_1 = 0; i_1 < ep->nvars; i_1++) {
-        sa_mark_var(L.vids.data[ep->voff + i_1], ctx, v, callee, i);
-      }
-      break;
-    }
-    default: {
-    }
-  }
-}
-
-static void sa_esc(int32_t e) {
-  sa_apply(e, SC_ESC, NO_ID, NO_ID, 0);
-}
-
-static void sa_bind(int32_t v, int32_t e) {
-  if ((v == NO_ID) || ((&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->kind == V_NONE)) {
-    return;
-  }
-  sa_apply(e, SC_BIND, v, NO_ID, 0);
-  if (sa_var_ok(v) != 0) {
-    Var *vp = (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]));
-    if (sa_is_str_ns(e) != 0) {
-      if (vp->sa_ty != (uint8_t)SAK_STR_NS) {
-        vp->sa_ty = (uint8_t)SAK_STR_NS;
-        L.sa_changed = 1;
-      }
-    } else {
-      int et = sa_expr_ty(e);
-      int fixed_ty = (int)((sa_is_root_getf(vp->type, "str") != 0) || (sa_is_root_getf(vp->type, "grow") != 0));
-      if ((et != 0) && (vp->sa_ty == (uint8_t)0)) {
-        vp->sa_ty = (uint8_t)et;
-        L.sa_changed = 1;
-      } else {
-        if ((fixed_ty == 0) && ((et == 0) || ((vp->sa_ty != (uint8_t)0) && ((int)vp->sa_ty != et))) && (vp->sa_ty != (uint8_t)4)) {
-          vp->sa_ty = (uint8_t)4;
-          L.sa_changed = 1;
-        }
-      }
-    }
-  }
-}
-
-static void sa_site(int32_t nid) {
   Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
-  int sgen = (&(L.fns.pages.data[((uint32_t)(int32_t)L.sa_f) >> 6].data[((uint32_t)(int32_t)L.sa_f) & 63]))->sa_gen;
-  if ((np->sa_gen != sgen) || (np->sa_site == (uint8_t)0)) {
-    L.sa_changed = 1;
+  if ((np->juxt != 0) && (np->n > 1)) {
+    return -1;
   }
-  if (np->sa_gen != sgen) {
-    np->sa_gen = sgen;
-    np->sa_esc = (uint8_t)0;
-    np->sa_ret = (uint8_t)0;
-    np->sa_out = (uint8_t)0;
-    np->sa_k = (uint8_t)0;
-    np->sa_ty = (uint8_t)0;
-    np->sa_bi = (uint8_t)0;
+  int32_t arg = L.kids.data[np->koff];
+  if ((arg == NO_ID) || ((&(L.nodes.pages.data[((uint32_t)(int32_t)arg) >> 6].data[((uint32_t)(int32_t)arg) & 63]))->k != N_OBJ)) {
+    return -1;
   }
-  np->sa_site = (uint8_t)1;
-  np->sa_sc = L.sa_cursc;
+  int tid = sa_type_of_expr(np->a);
+  if ((tid >= 0) && (sa_closed_type(tid) != 0)) {
+    return tid;
+  }
+  if (L.sa_f != NO_ID) {
+    Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)L.sa_f) >> 6].data[((uint32_t)(int32_t)L.sa_f) & 63]));
+    if ((fp->sa_self_cls != (uint8_t)0) && (fp->sa_owner_ty >= (int16_t)SAK_TYPE_BASE) && (fp->nparams >= 1) && (np->a != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->k == N_VAR) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->vr == fp->params[0])) {
+      int otid = (int)fp->sa_owner_ty - SAK_TYPE_BASE;
+      if ((sa_closed_type(otid) != 0) && (L.sa_types.data[otid].is_base == (uint8_t)0)) {
+        return otid;
+      }
+    }
+  }
+  return -1;
 }
 
-static int sa_scalar_lit(int32_t nid) {
-  if (nid == NO_ID) {
-    return 0;
+static int32_t sa_known_fn(int32_t nid) {
+  if ((nid == NO_ID) || ((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->k != N_CALL)) {
+    return NO_ID;
   }
-  int nk = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->k;
-  return (int)((nk == N_INT) || (nk == N_NUM) || (nk == N_NIL) || (nk == N_TRUE) || (nk == N_FALSE) || (nk == N_STR));
+  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
+  if (np->proto != NO_ID) {
+    return np->proto;
+  }
+  int32_t direct = sa_callee_fn(np->a);
+  if (direct != NO_ID) {
+    return direct;
+  }
+  if ((np->n >= 1) && ((np->juxt == 0) || (np->n <= 1)) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->k == N_GETF) && (sa_recv_var_match(np->a, L.kids.data[np->koff]) != 0)) {
+    char *mn = (&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->name;
+    int ctid = sa_type_of_expr((&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->a);
+    if (ctid >= 0) {
+      int32_t mf = sa_type_find_method(ctid, mn, 1);
+      if ((mf != NO_ID) && ((&(L.fns.pages.data[((uint32_t)(int32_t)mf) >> 6].data[((uint32_t)(int32_t)mf) & 63]))->upvs.len == (int32_t)0)) {
+        return mf;
+      }
+    }
+    int rty = sa_expr_ty(L.kids.data[np->koff]);
+    if (rty >= SAK_TYPE_BASE) {
+      int rtid = rty - SAK_TYPE_BASE;
+      int32_t mf = sa_type_find_method(rtid, mn, 0);
+      if ((mf != NO_ID) && ((&(L.fns.pages.data[((uint32_t)(int32_t)mf) >> 6].data[((uint32_t)(int32_t)mf) & 63]))->upvs.len == (int32_t)0)) {
+        return mf;
+      }
+    }
+  }
+  return NO_ID;
 }
 
 static int sa_upvs_local(Fn *fp) {
@@ -22560,6 +23044,12 @@ static int32_t sa_dest_callee(int32_t nid) {
     return NO_ID;
   }
   Fn *cp = (&(L.fns.pages.data[((uint32_t)(int32_t)callee) >> 6].data[((uint32_t)(int32_t)callee) & 63]));
+  if ((cp->origin != NO_ID) && (cp->sa_D != 0)) {
+    return NO_ID;
+  }
+  if ((cp->over_last != NO_ID) || (cp->is_main != 0)) {
+    return NO_ID;
+  }
   if (cp->upvs.len != (int32_t)0) {
     if ((cp->parent != L.sa_f) || (cp->self != NO_ID) || (sa_upvs_local(cp) == 0)) {
       return NO_ID;
@@ -22567,480 +23057,11 @@ static int32_t sa_dest_callee(int32_t nid) {
     if (((&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->k != N_VAR) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->k != N_FN)) {
       return NO_ID;
     }
-  } else {
-    if (np->proto != callee) {
-      return NO_ID;
-    }
   }
-  if ((sa_ready(callee) == 0) || (cp->sa_builds == 0)) {
+  if ((cp->sa_state < 1) || (cp->sa_sum.builds == (uint8_t)0)) {
     return NO_ID;
   }
   return callee;
-}
-
-static void sa_walk_kids(int32_t nid) {
-  sa_walk((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->a);
-  sa_walk((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->b);
-  sa_walk((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->c_);
-  int kk = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->k;
-  int nn = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->n;
-  if ((nn > 0) && ((((uint64_t)1 << (uint32_t)kk) & ((1ULL << 29) | (1ULL << 17) | (1ULL << 26) | (1ULL << 25) | (1ULL << 34) | (1ULL << 37) | (1ULL << 28))) != (uint64_t)0)) {
-    int32_t koff = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->koff;
-    for (int i = 0; i < nn; i++) {
-      sa_walk(L.kids.data[koff + i]);
-    }
-  }
-}
-
-static void sa_esc_kids(int32_t nid) {
-  sa_esc((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->a);
-  sa_esc((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->b);
-  sa_esc((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->c_);
-  int kk = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->k;
-  int nn = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->n;
-  if ((nn > 0) && ((((uint64_t)1 << (uint32_t)kk) & ((1ULL << 29) | (1ULL << 17) | (1ULL << 26) | (1ULL << 25) | (1ULL << 34) | (1ULL << 37) | (1ULL << 28))) != (uint64_t)0)) {
-    int32_t koff = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->koff;
-    for (int i = 0; i < nn; i++) {
-      sa_esc(L.kids.data[koff + i]);
-    }
-  }
-}
-
-static int sa_new_scope(void) {
-  Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)L.sa_f) >> 6].data[((uint32_t)(int32_t)L.sa_f) & 63]));
-  if (fp->sa_nsc >= 255) {
-    return 0;
-  }
-  fp->sa_nsc = fp->sa_nsc + 1;
-  fp->sa_scpar[fp->sa_nsc] = (uint8_t)L.sa_cursc;
-  return fp->sa_nsc;
-}
-
-static int32_t sa_last(int32_t nid) {
-  int32_t e = nid;
-  while ((e != NO_ID) && (((&(L.nodes.pages.data[((uint32_t)(int32_t)e) >> 6].data[((uint32_t)(int32_t)e) & 63]))->k == N_SEQ) || ((&(L.nodes.pages.data[((uint32_t)(int32_t)e) >> 6].data[((uint32_t)(int32_t)e) & 63]))->k == N_LETIN) || ((&(L.nodes.pages.data[((uint32_t)(int32_t)e) >> 6].data[((uint32_t)(int32_t)e) & 63]))->k == N_MLETIN))) {
-    Node *ep = (&(L.nodes.pages.data[((uint32_t)(int32_t)e) >> 6].data[((uint32_t)(int32_t)e) & 63]));
-    if (ep->k == N_SEQ) {
-      e = (ep->n > 0) ? L.kids.data[ep->koff + ep->n - 1] : NO_ID;
-    } else {
-      e = ep->b;
-    }
-  }
-  return e;
-}
-
-static void sa_walk(int32_t nid) {
-  if (nid == NO_ID) {
-    return;
-  }
-  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
-  switch (np->k) {
-    case N_INT: case N_NUM: case N_NIL: case N_TRUE: case N_FALSE: case N_STR: case N_META_ROOT: case N_UNIT: {
-      return;
-    }
-    case N_VAR: case N_UPV: case N_CONST: case N_TEMP: case N_DISCARD: {
-      return;
-    }
-    case N_FN: {
-      Fn *pf = (&(L.fns.pages.data[((uint32_t)(int32_t)np->proto) >> 6].data[((uint32_t)(int32_t)np->proto) & 63]));
-      if (pf->upvs.len > (int32_t)0) {
-        sa_site(nid);
-        int pf_ok = sa_ready(np->proto);
-        int clo_local = (int)((np->sa_gen == (&(L.fns.pages.data[((uint32_t)(int32_t)L.sa_f) >> 6].data[((uint32_t)(int32_t)L.sa_f) & 63]))->sa_gen) && (np->sa_esc == (uint8_t)0) && (np->sa_ret == (uint8_t)0) && (np->sa_out == (uint8_t)0));
-        for (int32_t i = (int32_t)0; i < pf->upvs.len; i++) {
-          Upv *u = &pf->upvs.data[i];
-          if (u->is_self != 0) {
-            if ((pf_ok == 0) || ((int)i >= 16) || (pf->sa_uesc[i] != (uint8_t)0)) {
-              sa_set(&np->sa_esc);
-            }
-          } else {
-            if ((clo_local == 0) || (pf_ok == 0) || ((int)i >= 16) || (pf->sa_uesc[i] != (uint8_t)0)) {
-              if (u->in_local != 0) {
-                sa_mark_var(u->src_var, SC_ESC, NO_ID, NO_ID, 0);
-              } else {
-                if ((u->src_idx >= 0) && (u->src_idx < 16) && ((&(L.fns.pages.data[((uint32_t)(int32_t)L.sa_f) >> 6].data[((uint32_t)(int32_t)L.sa_f) & 63]))->sa_un[u->src_idx] != NO_ID)) {
-                  sa_mark((&(L.fns.pages.data[((uint32_t)(int32_t)L.sa_f) >> 6].data[((uint32_t)(int32_t)L.sa_f) & 63]))->sa_un[u->src_idx], SC_ESC, NO_ID, NO_ID, 0);
-                }
-              }
-            }
-          }
-        }
-      }
-      return;
-    }
-    case N_OBJ: case N_ARR: {
-      sa_site(nid);
-      for (int i = 0; i < np->n; i++) {
-        sa_esc(L.kids.data[np->koff + i]);
-      }
-      sa_walk_kids(nid);
-      return;
-    }
-    case N_CALL: {
-      if ((np->juxt == 0) || (np->n <= 1)) {
-        if ((sa_is_root_getf(np->a, "grow") != 0) && (np->n == 0)) {
-          sa_site(nid);
-          np->sa_bi = (uint8_t)SABI_GROW_EMPTY;
-          np->sa_ty = (uint8_t)SAK_GROW;
-          return;
-        }
-        if ((np->n == 1) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->k == N_GETF) && (sa_is_root_getf((&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->a, "grow") != 0)) {
-          char *gn = (&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->name;
-          int gbi = 0;
-          if (strcmp(gn, "u8") == 0) {
-            gbi = SABI_GROW_U8;
-          } else {
-            if (strcmp(gn, "i32") == 0) {
-              gbi = SABI_GROW_I32;
-            } else {
-              if (strcmp(gn, "f64") == 0) {
-                gbi = SABI_GROW_F64;
-              } else {
-                if (strcmp(gn, "val") == 0) {
-                  gbi = SABI_GROW_VAL;
-                }
-              }
-            }
-          }
-          if (gbi != 0) {
-            sa_site(nid);
-            np->sa_bi = (uint8_t)gbi;
-            np->sa_ty = (uint8_t)SAK_GROW;
-            int32_t k0 = L.kids.data[np->koff];
-            sa_walk(k0);
-            if ((np->sa_tc != (uint8_t)0) || (sa_scalar_lit(k0) == 0)) {
-              sa_esc(k0);
-            }
-            return;
-          }
-        }
-        if (((np->n == 1) || (np->n == 2)) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->k == N_GETF) && (strcmp((&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->name, "new") == 0) && (sa_is_str_ns((&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->a) != 0)) {
-          sa_site(nid);
-          np->sa_bi = (uint8_t)SABI_STR_NEW;
-          np->sa_ty = (uint8_t)SAK_STR;
-          if (np->n == 2) {
-            int32_t k1 = L.kids.data[np->koff + 1];
-            sa_walk(k1);
-            if ((np->sa_tc != (uint8_t)0) || (sa_scalar_lit(k1) == 0)) {
-              sa_esc(k1);
-            }
-          }
-          return;
-        }
-        if ((np->n == 1) && (sa_is_root_getf(np->a, "string") != 0)) {
-          int32_t k0 = L.kids.data[np->koff];
-          sa_walk(k0);
-          if ((np->sa_tc != (uint8_t)0) || ((sa_expr_ty(k0) != SAK_GROW) && (sa_expr_ty(k0) != SAK_STR))) {
-            sa_esc(k0);
-          }
-          return;
-        }
-        if ((np->n == 1) && (sa_is_root_getf(np->a, "str") != 0)) {
-          sa_site(nid);
-          np->sa_bi = (uint8_t)SABI_STR;
-          np->sa_ty = (uint8_t)SAK_STR;
-          int32_t k0 = L.kids.data[np->koff];
-          sa_walk(k0);
-          if ((np->sa_tc != (uint8_t)0) || ((sa_scalar_lit(k0) == 0) && (sa_expr_ty(k0) != SAK_STR))) {
-            sa_esc(k0);
-          }
-          return;
-        }
-        if ((np->n >= 1) && (sa_recv_var_match(np->a, L.kids.data[np->koff]) != 0)) {
-          char *mn = (&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->name;
-          int32_t r0 = L.kids.data[np->koff];
-          int rty = sa_expr_ty(r0);
-          int sbi = 0;
-          if ((strcmp(mn, "sub") == 0) && (np->n == 3)) {
-            sbi = SABI_SUB;
-          } else {
-            if ((strcmp(mn, "tail") == 0) && (np->n == 2)) {
-              sbi = SABI_TAIL;
-            } else {
-              if ((strcmp(mn, "lower") == 0) && (np->n == 1)) {
-                sbi = SABI_LOWER;
-              } else {
-                if ((strcmp(mn, "upper") == 0) && (np->n == 1)) {
-                  sbi = SABI_UPPER;
-                }
-              }
-            }
-          }
-          if (sbi != 0) {
-            sa_site(nid);
-            np->sa_bi = (uint8_t)sbi;
-            np->sa_ty = (uint8_t)SAK_STR;
-            if ((np->sa_tc != (uint8_t)0) || (rty != SAK_STR)) {
-              sa_esc(r0);
-            }
-            for (int i = 1; i < np->n; i++) {
-              int32_t ai = L.kids.data[np->koff + i];
-              if ((np->sa_tc != (uint8_t)0) || (sa_scalar_lit(ai) == 0)) {
-                sa_esc(ai);
-              }
-            }
-            sa_walk_kids(nid);
-            return;
-          }
-          if ((np->sa_tc == (uint8_t)0) && (rty == SAK_STR)) {
-            int no_esc_recv = (int)(((np->n == 1) && ((strcmp(mn, "clear") == 0) || (strcmp(mn, "hash") == 0) || (strcmp(mn, "to_int") == 0) || (strcmp(mn, "pop") == 0))) || ((np->n == 2) && ((strcmp(mn, "put") == 0) || (strcmp(mn, "byte") == 0) || (strcmp(mn, "starts_with") == 0) || (strcmp(mn, "ends_with") == 0) || (strcmp(mn, "cstr") == 0))) || (((np->n == 2) || (np->n == 3)) && (strcmp(mn, "find") == 0)) || ((np->n == 3) && (strcmp(mn, "find_from") == 0)) || ((np->n == 4) && (strcmp(mn, "slice") == 0)));
-            if (no_esc_recv != 0) {
-              int str_args_ok = (int)((strcmp(mn, "put") == 0) || (strcmp(mn, "slice") == 0) || (strcmp(mn, "find") == 0) || (strcmp(mn, "find_from") == 0) || (strcmp(mn, "starts_with") == 0) || (strcmp(mn, "ends_with") == 0));
-              for (int i = 1; i < np->n; i++) {
-                int32_t ai = L.kids.data[np->koff + i];
-                if ((sa_scalar_lit(ai) == 0) && !((str_args_ok != 0) && (sa_expr_ty(ai) == SAK_STR))) {
-                  sa_esc(ai);
-                }
-              }
-              sa_walk_kids(nid);
-              return;
-            }
-          }
-          if ((np->sa_tc == (uint8_t)0) && (rty == SAK_GROW)) {
-            if (((np->n == 2) && (strcmp(mn, "push") == 0)) || ((np->n == 1) && ((strcmp(mn, "pop") == 0) || (strcmp(mn, "clear") == 0)))) {
-              for (int i = 1; i < np->n; i++) {
-                sa_esc(L.kids.data[np->koff + i]);
-              }
-              sa_walk_kids(nid);
-              return;
-            }
-          }
-        }
-      }
-      if ((np->n == 3) && (sa_is_root_getf(np->a, "scope") != 0)) {
-        sa_walk_kids(nid);
-        return;
-      }
-      if ((np->sa_tc == (uint8_t)0) && (((np->n == 1) && ((sa_is_root_getf(np->a, "fields") != 0) || (sa_is_root_getf(np->a, "arity") != 0))) || ((np->n == 2) && (sa_is_root_getf(np->a, "same") != 0)))) {
-        sa_walk_kids(nid);
-        return;
-      }
-      if (sa_dest_callee(nid) != NO_ID) {
-        sa_site(nid);
-      }
-      int32_t callee = sa_known_fn(nid);
-      int known = (int)((callee != NO_ID) && (np->tail == 0) && (np->sa_tc == (uint8_t)0) && ((np->juxt == 0) || (np->n <= 1)) && (np->n == (&(L.fns.pages.data[((uint32_t)(int32_t)callee) >> 6].data[((uint32_t)(int32_t)callee) & 63]))->nparams) && ((&(L.fns.pages.data[((uint32_t)(int32_t)callee) >> 6].data[((uint32_t)(int32_t)callee) & 63]))->vararg == 0));
-      for (int i = 0; i < np->n; i++) {
-        if (known != 0) {
-          sa_apply(L.kids.data[np->koff + i], SC_ARG, NO_ID, callee, i);
-        } else {
-          sa_esc(L.kids.data[np->koff + i]);
-        }
-      }
-      if (np->sa_tc != (uint8_t)0) {
-        sa_apply(np->a, SC_TCALL, NO_ID, NO_ID, 0);
-      }
-      sa_walk_kids(nid);
-      return;
-    }
-    case N_IS: case N_CHECK: {
-      if (sa_prim_type(np->b) == 0) {
-        sa_esc(np->a);
-      }
-      sa_walk_kids(nid);
-      return;
-    }
-    case N_GETF: {
-      sa_walk_kids(nid);
-      return;
-    }
-    case N_HOLE: {
-      if (np->a != NO_ID) {
-        sa_esc(np->a);
-        sa_walk(np->a);
-      }
-      return;
-    }
-    case N_GETI: {
-      sa_esc(np->b);
-      sa_walk_kids(nid);
-      return;
-    }
-    case N_SETF: {
-      if (strcmp(np->name, "@meta") == 0) {
-        sa_esc(np->a);
-      }
-      sa_esc(np->b);
-      sa_walk_kids(nid);
-      return;
-    }
-    case N_SETI: {
-      sa_esc(np->b);
-      sa_esc(np->c_);
-      sa_walk_kids(nid);
-      return;
-    }
-    case N_PUSH: {
-      sa_esc(np->b);
-      sa_walk_kids(nid);
-      return;
-    }
-    case N_BIN: {
-      if (np->op == B_CONCAT) {
-        sa_site(nid);
-        np->sa_bi = (uint8_t)SABI_CONCAT;
-        np->sa_ty = (uint8_t)SAK_STR;
-        if ((sa_scalar_lit(np->a) == 0) && (sa_expr_ty(np->a) != SAK_STR)) {
-          sa_esc(np->a);
-        }
-        if ((sa_scalar_lit(np->b) == 0) && (sa_expr_ty(np->b) != SAK_STR)) {
-          sa_esc(np->b);
-        }
-      } else {
-        if (((np->op == B_EQ) || (np->op == B_NE)) && ((sa_scalar_lit(np->a) != 0) || (sa_scalar_lit(np->b) != 0))) {
-        } else {
-          sa_esc(np->a);
-          sa_esc(np->b);
-        }
-      }
-      sa_walk_kids(nid);
-      return;
-    }
-    case N_NOT: case N_PRINT: case N_IF: case N_SEQ: case N_AND: case N_OR: case N_TUPLE: {
-      sa_walk_kids(nid);
-      return;
-    }
-    case N_LET: case N_LETIN: {
-      sa_walk(np->a);
-      sa_declare(np->vr);
-      sa_bind(np->vr, np->a);
-      if (np->k == N_LETIN) {
-        sa_walk(np->b);
-      }
-      return;
-    }
-    case N_ASSIGN: {
-      sa_walk(np->a);
-      if (np->op == 0) {
-        sa_bind(np->vr, np->a);
-      } else {
-        sa_esc(np->a);
-      }
-      return;
-    }
-    case N_MLET: case N_MLETIN: {
-      sa_walk(np->a);
-      for (int i = 0; i < np->nvars; i++) {
-        sa_declare(L.vids.data[np->voff + i]);
-      }
-      if ((np->a != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->k == N_TUPLE) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->n >= np->nvars)) {
-        Node *ap = (&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]));
-        for (int i = 0; i < np->nvars; i++) {
-          int32_t vid = L.vids.data[np->voff + i];
-          if (vid != NO_ID) {
-            sa_bind(vid, L.kids.data[ap->koff + i]);
-          }
-        }
-      } else {
-        sa_esc(np->a);
-      }
-      if (np->k == N_MLETIN) {
-        sa_walk(np->b);
-      }
-      return;
-    }
-    case N_MASSIGN: {
-      sa_walk(np->a);
-      int tup = (int)((np->a != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->k == N_TUPLE) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->n >= np->n));
-      if (tup == 0) {
-        sa_esc(np->a);
-      }
-      for (int i = 0; i < np->n; i++) {
-        int32_t lid = L.kids.data[np->koff + i];
-        Node *lp = (&(L.nodes.pages.data[((uint32_t)(int32_t)lid) >> 6].data[((uint32_t)(int32_t)lid) & 63]));
-        if (lp->k == N_VAR) {
-          if (tup != 0) {
-            sa_bind(lp->vr, L.kids.data[(&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->koff + i]);
-          }
-        } else {
-          if ((lp->k == N_GETF) || (lp->k == N_GETI)) {
-            if (tup != 0) {
-              sa_esc(L.kids.data[(&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->koff + i]);
-            }
-            sa_walk(lp->a);
-            if (lp->k == N_GETI) {
-              sa_esc(lp->b);
-              sa_walk(lp->b);
-            }
-          }
-        }
-      }
-      return;
-    }
-    case N_RETURN: {
-      if (np->op == 1) {
-        sa_walk(np->c_);
-        return;
-      }
-      sa_walk(np->a);
-      if (np->a != NO_ID) {
-        if ((&(L.fns.pages.data[((uint32_t)(int32_t)L.sa_f) >> 6].data[((uint32_t)(int32_t)L.sa_f) & 63]))->is_main != 0) {
-          sa_esc(np->a);
-        } else {
-          sa_apply(np->a, SC_RET, NO_ID, NO_ID, 0);
-        }
-      }
-      return;
-    }
-    case N_LOOP: {
-      if (np->op == 0) {
-        sa_walk(np->a);
-      }
-      for (int i = 0; i < np->n; i++) {
-        sa_walk(L.kids.data[np->koff + i]);
-      }
-      for (int i = 0; i < np->nvars; i++) {
-        int32_t vid = L.vids.data[np->voff + i];
-        sa_declare(vid);
-        if (i < np->n) {
-          sa_bind(vid, L.kids.data[np->koff + i]);
-        }
-      }
-      if (np->op == 2) {
-        sa_walk(np->a);
-        if ((np->a != NO_ID) && (((&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->k == N_CALL) || ((&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->k == N_TUPLE))) {
-          sa_esc(np->a);
-        }
-      }
-      int outer = L.sa_cursc;
-      int ls = sa_new_scope();
-      if (ls == 0) {
-        (&(L.fns.pages.data[((uint32_t)(int32_t)L.sa_f) >> 6].data[((uint32_t)(int32_t)L.sa_f) & 63]))->sa_state = 3;
-        return;
-      }
-      np->sa_gen = (&(L.fns.pages.data[((uint32_t)(int32_t)L.sa_f) >> 6].data[((uint32_t)(int32_t)L.sa_f) & 63]))->sa_gen;
-      np->sa_sc = ls;
-      L.sa_cursc = ls;
-      for (int i = 0; i < np->nivars; i++) {
-        sa_declare(L.vids.data[np->ivoff + i]);
-      }
-      sa_declare(np->step_var);
-      sa_declare(np->st_var);
-      sa_walk(np->b);
-      if (np->nvars > 0) {
-        int32_t last = sa_last(np->b);
-        if ((last != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)last) >> 6].data[((uint32_t)(int32_t)last) & 63]))->k == N_TUPLE)) {
-          Node *lp = (&(L.nodes.pages.data[((uint32_t)(int32_t)last) >> 6].data[((uint32_t)(int32_t)last) & 63]));
-          for (int i = 0; i < np->nvars; i++) {
-            if (i < lp->n) {
-              sa_bind(L.vids.data[np->voff + i], L.kids.data[lp->koff + i]);
-            }
-          }
-        } else {
-          sa_bind(L.vids.data[np->voff], np->b);
-          for (int i = 1; i < np->nvars; i++) {
-            sa_esc(np->b);
-          }
-        }
-      }
-      L.sa_cursc = outer;
-      return;
-    }
-    default: {
-    }
-  }
-  sa_esc_kids(nid);
-  sa_walk_kids(nid);
 }
 
 static void sa_tail(int32_t nid) {
@@ -23120,38 +23141,805 @@ static void sa_clear_tc(int32_t nid) {
   }
 }
 
-static void sa_classify(int32_t nid) {
-  if (nid == NO_ID) {
+static int sa_var_ok(int32_t v) {
+  if (v == NO_ID) {
+    return 0;
+  }
+  Var *vp = (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]));
+  return (int)((vp->kind == V_LOCAL) && (vp->boxed == 0) && (vp->sa_gen == (&(L.fns.pages.data[((uint32_t)(int32_t)L.sa_f) >> 6].data[((uint32_t)(int32_t)L.sa_f) & 63]))->sa_gen));
+}
+
+static int16_t sa_type_from_ann(int32_t ty_nid) {
+  if (ty_nid == NO_ID) {
+    return (int16_t)SAK_NONE;
+  }
+  if (sa_is_root_getf(ty_nid, "str") != 0) {
+    return (int16_t)SAK_STR;
+  }
+  if (sa_is_root_getf(ty_nid, "grow") != 0) {
+    return (int16_t)SAK_GROW;
+  }
+  int tid = sa_type_of_expr(ty_nid);
+  if ((tid >= 0) && (sa_closed_type(tid) != 0) && (L.sa_types.data[tid].has_hooks == (uint8_t)0)) {
+    return (int16_t)(SAK_TYPE_BASE + tid);
+  }
+  return (int16_t)SAK_NONE;
+}
+
+static void sa_declare(int32_t v) {
+  if (v == NO_ID) {
     return;
+  }
+  Var *vp = (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]));
+  int sgen = (&(L.fns.pages.data[((uint32_t)(int32_t)L.sa_f) >> 6].data[((uint32_t)(int32_t)L.sa_f) & 63]))->sa_gen;
+  if ((vp->kind != V_LOCAL) || (vp->sa_gen == sgen)) {
+    return;
+  }
+  vp->sa_gen = sgen;
+  vp->sa_sc = L.sa_cursc;
+  vp->sa_grp = (vp->boxed == 0) ? grp_new(ST_NONE, 0, (uint8_t)0) : NO_GRP;
+  vp->sa_ty = sa_type_from_ann(vp->type);
+}
+
+static int sa_new_scope(void) {
+  Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)L.sa_f) >> 6].data[((uint32_t)(int32_t)L.sa_f) & 63]));
+  if (fp->sa_nsc >= 255) {
+    return 0;
+  }
+  fp->sa_nsc = fp->sa_nsc + 1;
+  fp->sa_scpar[fp->sa_nsc] = (uint8_t)L.sa_cursc;
+  return fp->sa_nsc;
+}
+
+static int32_t sa_last(int32_t nid) {
+  int32_t e = nid;
+  while ((e != NO_ID) && (((&(L.nodes.pages.data[((uint32_t)(int32_t)e) >> 6].data[((uint32_t)(int32_t)e) & 63]))->k == N_SEQ) || ((&(L.nodes.pages.data[((uint32_t)(int32_t)e) >> 6].data[((uint32_t)(int32_t)e) & 63]))->k == N_LETIN) || ((&(L.nodes.pages.data[((uint32_t)(int32_t)e) >> 6].data[((uint32_t)(int32_t)e) & 63]))->k == N_MLETIN))) {
+    Node *ep = (&(L.nodes.pages.data[((uint32_t)(int32_t)e) >> 6].data[((uint32_t)(int32_t)e) & 63]));
+    if (ep->k == N_SEQ) {
+      e = (ep->n > 0) ? L.kids.data[ep->koff + ep->n - 1] : NO_ID;
+    } else {
+      e = ep->b;
+    }
+  }
+  return e;
+}
+
+static void sa_bind_var(int32_t v, int32_t e, int32_t ge, int is_assign) {
+  if ((v == NO_ID) || ((&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->kind == V_NONE)) {
+    return;
+  }
+  if (sa_var_ok(v) == 0) {
+    grp_promote(ge, ST_HEAP, 0);
+    return;
+  }
+  Var *vp = (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]));
+  if ((is_assign != 0) && (sa_within(L.sa_f, vp->sa_sc, L.sa_cursc) == 0) && (ge != NO_GRP)) {
+    int32_t r = grp_find(ge);
+    if (SA.grps.data[r].state == (uint8_t)ST_LOCAL) {
+      grp_promote(r, ST_HEAP, 0);
+    }
+  }
+  if (ge != NO_GRP) {
+    int32_t u = grp_unify(vp->sa_grp, ge);
+    vp->sa_grp = u;
+  }
+  if (e != NO_ID) {
+    if (sa_is_str_ns(e) != 0) {
+      if (vp->sa_ty != (int16_t)SAK_STR_NS) {
+        vp->sa_ty = (int16_t)SAK_STR_NS;
+        SA.ty_change = 1;
+      }
+    } else {
+      int et = sa_expr_ty(e);
+      if ((et == SAK_NONE) && (sa_is_scalar_expr(e) != 0)) {
+        et = 5;
+      }
+      int fixed_ty = (int)(sa_type_from_ann(vp->type) != (int16_t)SAK_NONE);
+      if ((et != SAK_NONE) && (vp->sa_ty == (int16_t)SAK_NONE)) {
+        vp->sa_ty = (int16_t)et;
+        SA.ty_change = 1;
+      } else {
+        if ((fixed_ty == 0) && ((et == SAK_NONE) || ((vp->sa_ty != (int16_t)SAK_NONE) && ((int)vp->sa_ty != et))) && (vp->sa_ty != (int16_t)SAK_MIXED)) {
+          vp->sa_ty = (int16_t)SAK_MIXED;
+          SA.ty_change = 1;
+        }
+      }
+    }
+  }
+}
+
+static int32_t sa_apply_call_sum(int32_t nid, int32_t callee, int32_t *g_args, int n) {
+  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
+  Fn *cp = (&(L.fns.pages.data[((uint32_t)(int32_t)callee) >> 6].data[((uint32_t)(int32_t)callee) & 63]));
+  SaSum *s = &cp->sa_sum;
+  int32_t g_call = NO_GRP;
+  if (sa_dest_callee(nid) == callee) {
+    g_call = sa_new_site(nid, L.sa_cursc);
+  } else {
+    g_call = grp_new(ST_NONE, 0, (uint8_t)0);
+  }
+  if (s->ret_esc != (uint8_t)0) {
+    grp_promote(g_call, ST_HEAP, 0);
+  }
+  if (s->ret_cesc != (uint8_t)0) {
+    grp_promote(grp_content(g_call), ST_HEAP, 0);
+  }
+  if (s->ret_meta != (uint8_t)0) {
+    grp_set_meta(g_call);
+  }
+  int m = (n <= 8) ? n : 8;
+  for (int i = 0; i < m; i++) {
+    uint8_t bit = (uint8_t)(1 << i);
+    int32_t gi = g_args[i];
+    if ((s->pesc & bit) != (uint8_t)0) {
+      grp_promote(gi, ST_HEAP, 0);
+    }
+    if (((s->pcesc & bit) != (uint8_t)0) && (gi != NO_GRP)) {
+      grp_promote(grp_content(gi), ST_HEAP, 0);
+    }
+    if ((s->pmeta & bit) != (uint8_t)0) {
+      grp_set_meta(gi);
+    }
+    if (((s->pret & bit) != (uint8_t)0) && (gi != NO_GRP)) {
+      g_call = grp_unify(g_call, gi);
+    }
+    if (((s->pret_c & bit) != (uint8_t)0) && (gi != NO_GRP)) {
+      grp_store_into(g_call, gi);
+    }
+    if (((s->pcret & bit) != (uint8_t)0) && (gi != NO_GRP)) {
+      g_call = grp_unify(g_call, grp_content(gi));
+    }
+    if (((s->pcret_c & bit) != (uint8_t)0) && (gi != NO_GRP)) {
+      grp_store_into(g_call, grp_content(gi));
+    }
+    for (int i_1 = 0; i_1 < m; i_1++) {
+      uint8_t jbit = (uint8_t)(1 << i_1);
+      if ((s->pinto[i] & jbit) != (uint8_t)0) {
+        grp_store_into(g_args[i_1], gi);
+      }
+      if (((s->palias[i] & jbit) != (uint8_t)0) && (gi != NO_GRP) && (g_args[i_1] != NO_GRP)) {
+        grp_unify(gi, g_args[i_1]);
+      }
+      if (((s->pcinto[i] & jbit) != (uint8_t)0) && (gi != NO_GRP)) {
+        grp_store_into(g_args[i_1], grp_content(gi));
+      }
+    }
+  }
+  for (int i = m; i < n; i++) {
+    grp_promote(g_args[i], ST_HEAP, 0);
+  }
+  if ((np->tail != 0) || (np->sa_tc != (uint8_t)0)) {
+    for (int i = 0; i < n; i++) {
+      if ((g_args[i] != NO_GRP) && (SA.grps.data[grp_find(g_args[i])].state == (uint8_t)ST_LOCAL)) {
+        grp_promote(g_args[i], ST_HEAP, 0);
+      }
+    }
+  }
+  return g_call;
+}
+
+static int32_t sa_eval(int32_t nid) {
+  if (nid == NO_ID) {
+    return NO_GRP;
   }
   Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
-  Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)L.sa_f) >> 6].data[((uint32_t)(int32_t)L.sa_f) & 63]));
-  if ((np->sa_gen == fp->sa_gen) && (np->sa_site != (uint8_t)0)) {
-    np->sa_k = (uint8_t)((np->sa_esc != (uint8_t)0) ? 0 : (np->sa_ret != (uint8_t)0) ? 2 : (np->sa_out != (uint8_t)0) ? 0 : 1);
-    if (np->sa_k == (uint8_t)1) {
-      fp->sa_need[np->sa_sc] = (uint8_t)1;
+  switch (np->k) {
+    case N_INT: case N_NUM: case N_NIL: case N_TRUE: case N_FALSE: case N_STR: case N_META_ROOT: case N_UNIT: {
+      return NO_GRP;
     }
-    if (np->sa_k == (uint8_t)2) {
-      fp->sa_builds = 1;
+    case N_CONST: case N_TEMP: case N_DISCARD: {
+      return NO_GRP;
+    }
+    case N_VAR: {
+      if (sa_var_ok(np->vr) != 0) {
+        if ((&(L.vars.pages.data[((uint32_t)(int32_t)np->vr) >> 6].data[((uint32_t)(int32_t)np->vr) & 63]))->sa_ty == (int16_t)5) {
+          return NO_GRP;
+        }
+        return grp_find((&(L.vars.pages.data[((uint32_t)(int32_t)np->vr) >> 6].data[((uint32_t)(int32_t)np->vr) & 63]))->sa_grp);
+      }
+      return NO_GRP;
+    }
+    case N_UPV: {
+      int ui = (int)np->i;
+      if ((ui >= 0) && (ui < 16)) {
+        return grp_find(SA.g_upv[ui]);
+      }
+      return NO_GRP;
+    }
+    case N_FN: {
+      Fn *pf = (&(L.fns.pages.data[((uint32_t)(int32_t)np->proto) >> 6].data[((uint32_t)(int32_t)np->proto) & 63]));
+      if (pf->upvs.len <= (int32_t)0) {
+        return NO_GRP;
+      }
+      int32_t g_clo = sa_new_site(nid, L.sa_cursc);
+      int pf_ok = (int)(pf->sa_state >= 1);
+      for (int32_t i = (int32_t)0; i < pf->upvs.len; i++) {
+        Upv *u = &pf->upvs.data[i];
+        uint16_t ubit = ((int)i < 16) ? (uint16_t)(1 << (int)i) : (uint16_t)0;
+        if (u->is_self != 0) {
+          if ((pf_ok == 0) || ((int)i >= 16) || ((pf->sa_sum.uesc & ubit) != (uint16_t)0)) {
+            grp_promote(g_clo, ST_HEAP, 0);
+          }
+        } else {
+          int32_t g_src = NO_GRP;
+          if (u->in_local != 0) {
+            if (sa_var_ok(u->src_var) != 0) {
+              g_src = grp_find((&(L.vars.pages.data[((uint32_t)(int32_t)u->src_var) >> 6].data[((uint32_t)(int32_t)u->src_var) & 63]))->sa_grp);
+            }
+          } else {
+            if ((u->src_idx >= 0) && (u->src_idx < 16)) {
+              g_src = grp_find(SA.g_upv[u->src_idx]);
+            }
+          }
+          if (g_src != NO_GRP) {
+            if ((pf_ok == 0) || ((int)i >= 16) || ((pf->sa_sum.uesc & ubit) != (uint16_t)0)) {
+              grp_promote(g_src, ST_HEAP, 0);
+            } else {
+              if ((pf->sa_sum.ucesc & ubit) != (uint16_t)0) {
+                grp_promote(grp_content(g_src), ST_HEAP, 0);
+              }
+            }
+            grp_store_into(g_clo, g_src);
+          }
+        }
+      }
+      return g_clo;
+    }
+    case N_OBJ: {
+      int32_t g = sa_new_site(nid, L.sa_cursc);
+      for (int i = 0; i < np->n; i++) {
+        int32_t ch = L.kids.data[np->koff + i];
+        int32_t gk = sa_eval(ch);
+        if (L.names.data[np->noff + i][0] == (char)0) {
+          if (gk != NO_GRP) {
+            if ((SA.grps.data[grp_find(gk)].flags & GF_META) != (uint8_t)0) {
+              grp_promote(gk, ST_HEAP, 0);
+            }
+            grp_store_into(g, grp_content(gk));
+          }
+        } else {
+          grp_store_into(g, gk);
+        }
+      }
+      return g;
+    }
+    case N_ARR: {
+      int32_t g = sa_new_site(nid, L.sa_cursc);
+      for (int i = 0; i < np->n; i++) {
+        int32_t gk = sa_eval(L.kids.data[np->koff + i]);
+        grp_store_into(g, gk);
+      }
+      return g;
+    }
+    case N_CALL: {
+      if ((np->juxt == 0) || (np->n <= 1)) {
+        if ((sa_is_root_getf(np->a, "grow") != 0) && (np->n == 0)) {
+          int32_t g = sa_new_site(nid, L.sa_cursc);
+          np->sa_bi = (uint8_t)SABI_GROW_EMPTY;
+          np->sa_ty = (int16_t)SAK_GROW;
+          return g;
+        }
+        if ((np->n == 1) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->k == N_GETF) && (sa_is_root_getf((&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->a, "grow") != 0)) {
+          char *gn = (&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->name;
+          int gbi = 0;
+          if (strcmp(gn, "u8") == 0) {
+            gbi = SABI_GROW_U8;
+          } else {
+            if (strcmp(gn, "i32") == 0) {
+              gbi = SABI_GROW_I32;
+            } else {
+              if (strcmp(gn, "f64") == 0) {
+                gbi = SABI_GROW_F64;
+              } else {
+                if (strcmp(gn, "val") == 0) {
+                  gbi = SABI_GROW_VAL;
+                }
+              }
+            }
+          }
+          if (gbi != 0) {
+            int32_t g = sa_new_site(nid, L.sa_cursc);
+            np->sa_bi = (uint8_t)gbi;
+            np->sa_ty = (int16_t)SAK_GROW;
+            int32_t k0 = L.kids.data[np->koff];
+            int32_t gk0 = sa_eval(k0);
+            if (np->sa_tc != (uint8_t)0) {
+              grp_promote(gk0, ST_HEAP, 0);
+            }
+            return g;
+          }
+        }
+        if (((np->n == 1) || (np->n == 2)) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->k == N_GETF) && (strcmp((&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->name, "new") == 0) && (sa_is_str_ns((&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->a) != 0)) {
+          int32_t g = sa_new_site(nid, L.sa_cursc);
+          np->sa_bi = (uint8_t)SABI_STR_NEW;
+          np->sa_ty = (int16_t)SAK_STR;
+          if (np->n == 2) {
+            int32_t k1 = L.kids.data[np->koff + 1];
+            int32_t gk1 = sa_eval(k1);
+            if (np->sa_tc != (uint8_t)0) {
+              grp_promote(gk1, ST_HEAP, 0);
+            }
+          }
+          return g;
+        }
+        if ((np->n == 1) && (sa_is_root_getf(np->a, "string") != 0)) {
+          int32_t k0 = L.kids.data[np->koff];
+          int32_t gk0 = sa_eval(k0);
+          if ((np->sa_tc != (uint8_t)0) || ((sa_expr_ty(k0) != SAK_GROW) && (sa_expr_ty(k0) != SAK_STR))) {
+            grp_promote(gk0, ST_HEAP, 0);
+          }
+          return gk0;
+        }
+        if ((np->n == 1) && (sa_is_root_getf(np->a, "str") != 0)) {
+          int32_t g = sa_new_site(nid, L.sa_cursc);
+          np->sa_bi = (uint8_t)SABI_STR;
+          np->sa_ty = (int16_t)SAK_STR;
+          int32_t k0 = L.kids.data[np->koff];
+          int32_t gk0 = sa_eval(k0);
+          if ((np->sa_tc != (uint8_t)0) || ((sa_scalar_lit(k0) == 0) && (sa_expr_ty(k0) != SAK_STR))) {
+            grp_promote(gk0, ST_HEAP, 0);
+          }
+          return g;
+        }
+        if ((np->n >= 1) && (sa_recv_var_match(np->a, L.kids.data[np->koff]) != 0)) {
+          char *mn = (&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->name;
+          int32_t r0 = L.kids.data[np->koff];
+          int rty = sa_expr_ty(r0);
+          int sbi = 0;
+          if ((strcmp(mn, "sub") == 0) && (np->n == 3)) {
+            sbi = SABI_SUB;
+          } else {
+            if ((strcmp(mn, "tail") == 0) && (np->n == 2)) {
+              sbi = SABI_TAIL;
+            } else {
+              if ((strcmp(mn, "lower") == 0) && (np->n == 1)) {
+                sbi = SABI_LOWER;
+              } else {
+                if ((strcmp(mn, "upper") == 0) && (np->n == 1)) {
+                  sbi = SABI_UPPER;
+                }
+              }
+            }
+          }
+          if (sbi != 0) {
+            int32_t g = sa_new_site(nid, L.sa_cursc);
+            np->sa_bi = (uint8_t)sbi;
+            np->sa_ty = (int16_t)SAK_STR;
+            int32_t gr0 = sa_eval(r0);
+            if ((np->sa_tc != (uint8_t)0) || (rty != SAK_STR)) {
+              grp_promote(gr0, ST_HEAP, 0);
+            }
+            for (int i = 1; i < np->n; i++) {
+              int32_t ai = L.kids.data[np->koff + i];
+              int32_t gai = sa_eval(ai);
+              if ((np->sa_tc != (uint8_t)0) || (sa_scalar_lit(ai) == 0)) {
+                grp_promote(gai, ST_HEAP, 0);
+              }
+            }
+            return g;
+          }
+          if ((np->sa_tc == (uint8_t)0) && (rty == SAK_STR)) {
+            int no_esc_recv = (int)(((np->n == 1) && ((strcmp(mn, "clear") == 0) || (strcmp(mn, "hash") == 0) || (strcmp(mn, "to_int") == 0) || (strcmp(mn, "pop") == 0))) || ((np->n == 2) && ((strcmp(mn, "put") == 0) || (strcmp(mn, "byte") == 0) || (strcmp(mn, "starts_with") == 0) || (strcmp(mn, "ends_with") == 0) || (strcmp(mn, "cstr") == 0))) || (((np->n == 2) || (np->n == 3)) && (strcmp(mn, "find") == 0)) || ((np->n == 3) && (strcmp(mn, "find_from") == 0)) || ((np->n == 4) && (strcmp(mn, "slice") == 0)));
+            if (no_esc_recv != 0) {
+              sa_eval(r0);
+              int str_args_ok = (int)((strcmp(mn, "put") == 0) || (strcmp(mn, "slice") == 0) || (strcmp(mn, "find") == 0) || (strcmp(mn, "find_from") == 0) || (strcmp(mn, "starts_with") == 0) || (strcmp(mn, "ends_with") == 0));
+              for (int i = 1; i < np->n; i++) {
+                int32_t ai = L.kids.data[np->koff + i];
+                int32_t gai = sa_eval(ai);
+                if ((sa_scalar_lit(ai) == 0) && !((str_args_ok != 0) && (sa_expr_ty(ai) == SAK_STR))) {
+                  grp_promote(gai, ST_HEAP, 0);
+                }
+              }
+              return NO_GRP;
+            }
+          }
+          if ((np->sa_tc == (uint8_t)0) && (rty == SAK_GROW)) {
+            if ((np->n == 2) && (strcmp(mn, "push") == 0)) {
+              int32_t gr0 = sa_eval(r0);
+              int32_t g1 = sa_eval(L.kids.data[np->koff + 1]);
+              grp_store_into(gr0, g1);
+              return NO_GRP;
+            } else {
+              if ((np->n == 1) && (strcmp(mn, "pop") == 0)) {
+                int32_t gr0 = sa_eval(r0);
+                return (gr0 != NO_GRP) ? grp_content(gr0) : NO_GRP;
+              } else {
+                if ((np->n == 1) && (strcmp(mn, "clear") == 0)) {
+                  sa_eval(r0);
+                  return NO_GRP;
+                }
+              }
+            }
+          }
+        }
+        int ctid = sa_ctor_type(nid);
+        if ((ctid >= 0) && (L.sa_types.data[ctid].has_hooks == (uint8_t)0)) {
+          int32_t g_obj = sa_eval(L.kids.data[np->koff]);
+          np->sa_gen = (&(L.fns.pages.data[((uint32_t)(int32_t)L.sa_f) >> 6].data[((uint32_t)(int32_t)L.sa_f) & 63]))->sa_gen;
+          np->sa_ty = (int16_t)(SAK_TYPE_BASE + ctid);
+          if ((np->sa_tc != (uint8_t)0) && (g_obj != NO_GRP) && (SA.grps.data[grp_find(g_obj)].state == (uint8_t)ST_LOCAL)) {
+          }
+          return g_obj;
+        }
+      }
+      if ((np->n == 3) && (sa_is_root_getf(np->a, "scope") != 0)) {
+        for (int i = 0; i < 3; i++) {
+          sa_eval(L.kids.data[np->koff + i]);
+        }
+        return NO_GRP;
+      }
+      if ((np->sa_tc == (uint8_t)0) && (((np->n == 1) && ((sa_is_root_getf(np->a, "fields") != 0) || (sa_is_root_getf(np->a, "arity") != 0) || (((&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->k == N_GETF) && (sa_is_root_getf((&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->a, "meta") != 0) && (strcmp((&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->name, "of") == 0)))) || ((np->n == 2) && (sa_is_root_getf(np->a, "same") != 0)))) {
+        for (int i = 0; i < np->n; i++) {
+          sa_eval(L.kids.data[np->koff + i]);
+        }
+        return NO_GRP;
+      }
+      int32_t callee = sa_known_fn(nid);
+      int known = (int)((callee != NO_ID) && ((np->juxt == 0) || (np->n <= 1)) && (np->n == (&(L.fns.pages.data[((uint32_t)(int32_t)callee) >> 6].data[((uint32_t)(int32_t)callee) & 63]))->nparams) && ((&(L.fns.pages.data[((uint32_t)(int32_t)callee) >> 6].data[((uint32_t)(int32_t)callee) & 63]))->vararg == 0) && ((&(L.fns.pages.data[((uint32_t)(int32_t)callee) >> 6].data[((uint32_t)(int32_t)callee) & 63]))->sa_state >= 1));
+      if (known != 0) {
+        int32_t g_args[8] = {0};
+        for (int i = 0; i < np->n; i++) {
+          int32_t gi = sa_eval(L.kids.data[np->koff + i]);
+          if (i < 8) {
+            g_args[i] = gi;
+          } else {
+            grp_promote(gi, ST_HEAP, 0);
+          }
+        }
+        if ((np->sa_tc != (uint8_t)0) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->k != N_GETF)) {
+          int32_t gf = sa_eval(np->a);
+          if ((gf != NO_GRP) && (SA.grps.data[grp_find(gf)].state == (uint8_t)ST_LOCAL)) {
+            grp_promote(gf, ST_HEAP, 0);
+          }
+        } else {
+          if ((&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->k != N_GETF) {
+            sa_eval(np->a);
+          }
+        }
+        return sa_apply_call_sum(nid, callee, g_args, (np->n <= 8) ? np->n : 8);
+      }
+      int32_t gf = sa_eval(np->a);
+      if ((np->sa_tc != (uint8_t)0) && (gf != NO_GRP) && (SA.grps.data[grp_find(gf)].state == (uint8_t)ST_LOCAL)) {
+        grp_promote(gf, ST_HEAP, 0);
+      }
+      for (int i = 0; i < np->n; i++) {
+        grp_promote(sa_eval(L.kids.data[np->koff + i]), ST_HEAP, 0);
+      }
+      return NO_GRP;
+    }
+    case N_IS: case N_CHECK: {
+      int32_t ga = sa_eval(np->a);
+      sa_eval(np->b);
+      int ctid = sa_type_of_expr(np->b);
+      int safe_ty = (int)((sa_prim_type(np->b) != 0) || ((ctid >= 0) && (sa_closed_type(ctid) != 0) && (L.sa_types.data[ctid].has_hooks == (uint8_t)0)));
+      if (safe_ty == 0) {
+        grp_promote(ga, ST_HEAP, 0);
+      }
+      return (np->k == N_CHECK) ? ga : NO_GRP;
+    }
+    case N_GETF: {
+      int32_t go = sa_eval(np->a);
+      if (go == NO_GRP) {
+        return NO_GRP;
+      }
+      if ((SA.grps.data[grp_find(go)].flags & GF_META) != (uint8_t)0) {
+        grp_promote(go, ST_HEAP, 0);
+        return NO_GRP;
+      }
+      return grp_content(go);
+    }
+    case N_GETI: {
+      int32_t go = sa_eval(np->a);
+      int32_t gk = sa_eval(np->b);
+      int grow_idx = (int)((sa_expr_ty(np->a) == SAK_GROW) || (sa_expr_ty(np->a) == SAK_STR) || (sa_is_scalar_expr(np->b) != 0));
+      if (grow_idx == 0) {
+        grp_promote(gk, ST_HEAP, 0);
+      }
+      if (go == NO_GRP) {
+        return NO_GRP;
+      }
+      if ((SA.grps.data[grp_find(go)].flags & GF_META) != (uint8_t)0) {
+        grp_promote(go, ST_HEAP, 0);
+        return NO_GRP;
+      }
+      return grp_content(go);
+    }
+    case N_SETF: {
+      int32_t go = sa_eval(np->a);
+      int32_t gv = sa_eval(np->b);
+      if ((strcmp(np->name, "@meta") == 0) || ((go != NO_GRP) && ((SA.grps.data[grp_find(go)].flags & GF_META) != (uint8_t)0))) {
+        grp_promote(go, ST_HEAP, 0);
+        grp_promote(gv, ST_HEAP, 0);
+        return NO_GRP;
+      }
+      grp_store_into(go, gv);
+      return NO_GRP;
+    }
+    case N_SETI: {
+      int32_t go = sa_eval(np->a);
+      int32_t gk = sa_eval(np->b);
+      int32_t gv = sa_eval(np->c_);
+      int grow_idx = (int)((sa_expr_ty(np->a) == SAK_GROW) || (sa_expr_ty(np->a) == SAK_STR) || (sa_is_scalar_expr(np->b) != 0));
+      if (grow_idx == 0) {
+        grp_promote(gk, ST_HEAP, 0);
+      }
+      if ((go != NO_GRP) && ((SA.grps.data[grp_find(go)].flags & GF_META) != (uint8_t)0)) {
+        grp_promote(go, ST_HEAP, 0);
+        grp_promote(gv, ST_HEAP, 0);
+        return NO_GRP;
+      }
+      grp_store_into(go, gv);
+      return NO_GRP;
+    }
+    case N_PUSH: {
+      int32_t go = sa_eval(np->a);
+      int32_t gv = sa_eval(np->b);
+      grp_store_into(go, gv);
+      return NO_GRP;
+    }
+    case N_BIN: {
+      int32_t ga = sa_eval(np->a);
+      int32_t gb = sa_eval(np->b);
+      if (np->op == B_CONCAT) {
+        int32_t g = sa_new_site(nid, L.sa_cursc);
+        np->sa_bi = (uint8_t)SABI_CONCAT;
+        np->sa_ty = (int16_t)SAK_STR;
+        if ((sa_scalar_lit(np->a) == 0) && (sa_expr_ty(np->a) != SAK_STR)) {
+          grp_promote(ga, ST_HEAP, 0);
+        }
+        if ((sa_scalar_lit(np->b) == 0) && (sa_expr_ty(np->b) != SAK_STR)) {
+          grp_promote(gb, ST_HEAP, 0);
+        }
+        return g;
+      } else {
+        if ((np->op == B_EQ) || (np->op == B_NE)) {
+          int lit_ok = (int)((sa_scalar_lit(np->a) != 0) || (sa_scalar_lit(np->b) != 0) || (sa_is_scalar_expr(np->a) != 0) || (sa_is_scalar_expr(np->b) != 0));
+          int both_local_nometa = (int)((ga != NO_GRP) && (gb != NO_GRP) && ((SA.grps.data[grp_find(ga)].flags & (GF_META | GF_EXT)) == (uint8_t)0) && ((SA.grps.data[grp_find(gb)].flags & (GF_META | GF_EXT)) == (uint8_t)0));
+          if ((lit_ok == 0) && (both_local_nometa == 0)) {
+            grp_promote(ga, ST_HEAP, 0);
+            grp_promote(gb, ST_HEAP, 0);
+          }
+          return NO_GRP;
+        } else {
+          int a_sc = sa_is_scalar_expr(np->a);
+          int b_sc = sa_is_scalar_expr(np->b);
+          if ((b_sc == 0) || ((ga != NO_GRP) && ((SA.grps.data[grp_find(ga)].flags & GF_META) != (uint8_t)0))) {
+            grp_promote(ga, ST_HEAP, 0);
+          }
+          if ((a_sc == 0) || ((gb != NO_GRP) && ((SA.grps.data[grp_find(gb)].flags & GF_META) != (uint8_t)0))) {
+            grp_promote(gb, ST_HEAP, 0);
+          }
+          return NO_GRP;
+        }
+      }
+      break;
+    }
+    case N_NOT: case N_PRINT: {
+      sa_eval((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->a);
+      sa_eval((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->b);
+      sa_eval((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->c_);
+      int kk = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->k;
+      int nn = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->n;
+      if ((nn > 0) && ((((uint64_t)1 << (uint32_t)kk) & ((1ULL << 29) | (1ULL << 17) | (1ULL << 26) | (1ULL << 25) | (1ULL << 34) | (1ULL << 37) | (1ULL << 28))) != (uint64_t)0)) {
+        int32_t koff = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->koff;
+        for (int i = 0; i < nn; i++) {
+          sa_eval(L.kids.data[koff + i]);
+        }
+      }
+      return NO_GRP;
+    }
+    case N_IF: {
+      sa_eval(np->a);
+      int32_t gb = sa_eval(np->b);
+      int32_t gc = sa_eval(np->c_);
+      return grp_unify(gb, gc);
+    }
+    case N_AND: case N_OR: {
+      int32_t ga = sa_eval(np->a);
+      int32_t gb = sa_eval(np->b);
+      return grp_unify(ga, gb);
+    }
+    case N_SEQ: {
+      int32_t res = NO_GRP;
+      for (int i = 0; i < np->n; i++) {
+        res = sa_eval(L.kids.data[np->koff + i]);
+      }
+      return res;
+    }
+    case N_TUPLE: {
+      int32_t res = NO_GRP;
+      for (int i = 0; i < np->n; i++) {
+        res = grp_unify(res, sa_eval(L.kids.data[np->koff + i]));
+      }
+      return res;
+    }
+    case N_LET: case N_LETIN: {
+      int32_t ga = sa_eval(np->a);
+      sa_declare(np->vr);
+      sa_bind_var(np->vr, np->a, ga, 0);
+      if (np->k == N_LETIN) {
+        return sa_eval(np->b);
+      }
+      return NO_GRP;
+    }
+    case N_ASSIGN: {
+      int32_t ga = sa_eval(np->a);
+      if (np->op == 0) {
+        sa_bind_var(np->vr, np->a, ga, 1);
+      } else {
+        grp_promote(ga, ST_HEAP, 0);
+      }
+      return NO_GRP;
+    }
+    case N_MLET: case N_MLETIN: {
+      for (int i = 0; i < np->nvars; i++) {
+        sa_declare(L.vids.data[np->voff + i]);
+      }
+      if ((np->a != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->k == N_TUPLE) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->n >= np->nvars)) {
+        Node *ap = (&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]));
+        for (int i = 0; i < ap->n; i++) {
+          int32_t ch = L.kids.data[ap->koff + i];
+          int32_t gc = sa_eval(ch);
+          if (i < np->nvars) {
+            sa_bind_var(L.vids.data[np->voff + i], ch, gc, 0);
+          }
+        }
+      } else {
+        int32_t ga = sa_eval(np->a);
+        for (int i = 0; i < np->nvars; i++) {
+          sa_bind_var(L.vids.data[np->voff + i], NO_ID, ga, 0);
+        }
+      }
+      if (np->k == N_MLETIN) {
+        return sa_eval(np->b);
+      }
+      return NO_GRP;
+    }
+    case N_MASSIGN: {
+      int tup = (int)((np->a != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->k == N_TUPLE) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->n >= np->n));
+      int32_t g_all = NO_GRP;
+      if (tup == 0) {
+        g_all = sa_eval(np->a);
+      }
+      for (int i = 0; i < np->n; i++) {
+        int32_t rhs = (tup != 0) ? L.kids.data[(&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->koff + i] : NO_ID;
+        int32_t gr = (tup != 0) ? sa_eval(rhs) : g_all;
+        int32_t lid = L.kids.data[np->koff + i];
+        Node *lp = (&(L.nodes.pages.data[((uint32_t)(int32_t)lid) >> 6].data[((uint32_t)(int32_t)lid) & 63]));
+        if (lp->k == N_VAR) {
+          sa_bind_var(lp->vr, rhs, gr, 1);
+        } else {
+          if (lp->k == N_GETF) {
+            int32_t go = sa_eval(lp->a);
+            if (strcmp(lp->name, "@meta") == 0) {
+              grp_promote(go, ST_HEAP, 0);
+              grp_promote(gr, ST_HEAP, 0);
+            } else {
+              grp_store_into(go, gr);
+            }
+          } else {
+            if (lp->k == N_GETI) {
+              int32_t go = sa_eval(lp->a);
+              grp_promote(sa_eval(lp->b), ST_HEAP, 0);
+              grp_store_into(go, gr);
+            } else {
+              grp_promote(gr, ST_HEAP, 0);
+            }
+          }
+        }
+      }
+      if (tup != 0) {
+        Node *ap = (&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]));
+        for (int i = np->n; i < ap->n; i++) {
+          sa_eval(L.kids.data[ap->koff + i]);
+        }
+      }
+      return NO_GRP;
+    }
+    case N_RETURN: {
+      if (np->op == 1) {
+        sa_eval(np->c_);
+        return NO_GRP;
+      }
+      int32_t ga = sa_eval(np->a);
+      if (ga != NO_GRP) {
+        SA.g_ret = grp_unify(SA.g_ret, ga);
+      }
+      return NO_GRP;
+    }
+    case N_LOOP: {
+      if (np->op == 0) {
+        sa_eval(np->a);
+      }
+      for (int i = 0; i < np->nvars; i++) {
+        sa_declare(L.vids.data[np->voff + i]);
+      }
+      for (int i = 0; i < np->n; i++) {
+        int32_t ki = L.kids.data[np->koff + i];
+        int32_t gki = sa_eval(ki);
+        if (i < np->nvars) {
+          sa_bind_var(L.vids.data[np->voff + i], ki, gki, 0);
+        }
+      }
+      int32_t g_iter = NO_GRP;
+      if (np->op == 2) {
+        g_iter = sa_eval(np->a);
+        if ((np->a != NO_ID) && (((&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->k == N_CALL) || ((&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->k == N_TUPLE) || ((g_iter != NO_GRP) && ((SA.grps.data[grp_find(g_iter)].flags & GF_META) != (uint8_t)0)))) {
+          grp_promote(g_iter, ST_HEAP, 0);
+          g_iter = NO_GRP;
+        }
+      }
+      int outer = L.sa_cursc;
+      int ls = sa_new_scope();
+      if (ls == 0) {
+        (&(L.fns.pages.data[((uint32_t)(int32_t)L.sa_f) >> 6].data[((uint32_t)(int32_t)L.sa_f) & 63]))->sa_state = 3;
+        return NO_GRP;
+      }
+      np->sa_gen = (&(L.fns.pages.data[((uint32_t)(int32_t)L.sa_f) >> 6].data[((uint32_t)(int32_t)L.sa_f) & 63]))->sa_gen;
+      np->sa_sc = ls;
+      L.sa_cursc = ls;
+      for (int i = 0; i < np->nivars; i++) {
+        sa_declare(L.vids.data[np->ivoff + i]);
+      }
+      sa_declare(np->step_var);
+      sa_declare(np->st_var);
+      if ((np->op == 2) && (g_iter != NO_GRP)) {
+        int32_t ge = grp_content(g_iter);
+        for (int i = 0; i < np->nivars; i++) {
+          sa_bind_var(L.vids.data[np->ivoff + i], NO_ID, ge, 0);
+        }
+      }
+      if (np->nvars > 0) {
+        int32_t last = sa_last(np->b);
+        if ((last != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)last) >> 6].data[((uint32_t)(int32_t)last) & 63]))->k == N_TUPLE)) {
+          sa_eval(np->b);
+          Node *lp = (&(L.nodes.pages.data[((uint32_t)(int32_t)last) >> 6].data[((uint32_t)(int32_t)last) & 63]));
+          for (int i = 0; i < np->nvars; i++) {
+            if (i < lp->n) {
+              int32_t g_arm = sa_eval(L.kids.data[lp->koff + i]);
+              sa_bind_var(L.vids.data[np->voff + i], L.kids.data[lp->koff + i], g_arm, 1);
+            }
+          }
+        } else {
+          int32_t gb = sa_eval(np->b);
+          sa_bind_var(L.vids.data[np->voff], np->b, gb, 1);
+          for (int i = 1; i < np->nvars; i++) {
+            grp_promote(gb, ST_HEAP, 0);
+          }
+        }
+      } else {
+        sa_eval(np->b);
+      }
+      L.sa_cursc = outer;
+      if ((np->nvars > 0) && (sa_var_ok(L.vids.data[np->voff]) != 0)) {
+        return grp_find((&(L.vars.pages.data[((uint32_t)(int32_t)L.vids.data[np->voff]) >> 6].data[((uint32_t)(int32_t)L.vids.data[np->voff]) & 63]))->sa_grp);
+      }
+      return NO_GRP;
+    }
+    case N_HOLE: {
+      if (np->a != NO_ID) {
+        grp_promote(sa_eval(np->a), ST_HEAP, 0);
+      }
+      return NO_GRP;
+    }
+    default: {
     }
   }
-  if (np->k == N_FN) {
-    return;
-  }
-  sa_classify((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->a);
-  sa_classify((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->b);
-  sa_classify((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->c_);
+  grp_promote(sa_eval((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->a), ST_HEAP, 0);
+  grp_promote(sa_eval((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->b), ST_HEAP, 0);
+  grp_promote(sa_eval((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->c_), ST_HEAP, 0);
   int kk = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->k;
   int nn = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->n;
   if ((nn > 0) && ((((uint64_t)1 << (uint32_t)kk) & ((1ULL << 29) | (1ULL << 17) | (1ULL << 26) | (1ULL << 25) | (1ULL << 34) | (1ULL << 37) | (1ULL << 28))) != (uint64_t)0)) {
     int32_t koff = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->koff;
     for (int i = 0; i < nn; i++) {
-      sa_classify(L.kids.data[koff + i]);
+      grp_promote(sa_eval(L.kids.data[koff + i]), ST_HEAP, 0);
     }
   }
+  return NO_GRP;
 }
 
-static void sa_merge_ret(int32_t e, int *ty) {
+static void sa_merge_ret_ty(int32_t e, int *ty) {
   if (e == NO_ID) {
     ty[0] = -1;
     return;
@@ -23180,7 +23968,7 @@ static void sa_scan_retty(int32_t nid, int is_tail, int *ty) {
   }
   if (np->k == N_RETURN) {
     if (np->op == 0) {
-      sa_merge_ret(np->a, ty);
+      sa_merge_ret_ty(np->a, ty);
     }
     return;
   }
@@ -23224,7 +24012,7 @@ static void sa_scan_retty(int32_t nid, int is_tail, int *ty) {
             sa_scan_retty(L.kids.data[koff + i], 0, ty);
           }
         }
-        sa_merge_ret(nid, ty);
+        sa_merge_ret_ty(nid, ty);
         return;
       }
     }
@@ -23242,238 +24030,508 @@ static void sa_scan_retty(int32_t nid, int is_tail, int *ty) {
   }
 }
 
-static void sa_analyze(int32_t f) {
+static void sa_resolve_scopes(int32_t f) {
   Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
-  if ((fp->sa_state != 0) || (fp->body == NO_ID) || (fp->state != 2)) {
-    return;
-  }
-  int32_t sf = L.sa_f;
-  int ssc = L.sa_cursc;
-  int sch = L.sa_changed;
-  L.sa_f = f;
-  fp->sa_state = 1;
-  L.sa_ctr = L.sa_ctr + 1;
-  fp->sa_gen = L.sa_ctr;
-  fp->sa_nsc = 1;
-  fp->sa_scpar[1] = (uint8_t)0;
-  fp->sa_builds = 0;
-  fp->sa_ret_ty = (uint8_t)((sa_is_root_getf(fp->ret_type, "str") != 0) ? SAK_STR : (sa_is_root_getf(fp->ret_type, "grow") != 0) ? SAK_GROW : SAK_NONE);
-  for (int i = 0; i < 256; i++) {
-    fp->sa_need[i] = (uint8_t)0;
-  }
-  L.sa_cursc = 1;
-  sa_clear_tc(fp->body);
-  sa_tail(fp->body);
-  sa_tail_returns(fp->body);
-  for (int i = 0; i < fp->nparams; i++) {
-    int32_t p = fp->params[i];
-    if ((p == NO_ID) || (i >= 8)) {
-      continue;
+  for (int32_t i = (int32_t)0; i < SA.grps.len; i++) {
+    if ((SA.grps.data[i].parent == NO_GRP) && ((SA.grps.data[i].flags & GF_EXT) != (uint8_t)0) && (SA.grps.data[i].content != NO_GRP)) {
+      int32_t c = grp_find(SA.grps.data[i].content);
+      if ((SA.grps.data[c].flags & GF_SITE) != (uint8_t)0) {
+        grp_promote(c, ST_HEAP, 0);
+      }
     }
-    if (fp->sa_pn[i] == NO_ID) {
-      const int32_t id = L.nodes.len;
-      Node *p_1 = Nodes_alloc(&L.nodes);
-      p_1->k = (int)N_UNIT;
-      p_1->line = (int)fp->line;
-      int lv = (int)fp->line;
-      uint64_t res = (uint64_t)0;
-      if (L.lexing != 0) {
-        uint32_t off = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
-        res = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off, (uint16_t)(uint16_t)1) : (uint64_t)0;
-      } else {
-        if (L.cur_span != (uint64_t)0) {
-          res = L.cur_span;
-        } else {
-          int ntk = (int)L.toks.len;
-          if (ntk > 0) {
-            int p_2 = L.pos;
-            if ((p_2 >= 0) && (p_2 < ntk) && (L.toks.data[p_2].line == lv) && (L.toks.data[p_2].span != (uint64_t)0)) {
-              res = L.toks.data[p_2].span;
-            } else {
-              if ((p_2 > 0) && ((p_2 - 1) < ntk) && (L.toks.data[p_2 - 1].line == lv) && (L.toks.data[p_2 - 1].span != (uint64_t)0)) {
-                res = L.toks.data[p_2 - 1].span;
-              } else {
-                for (int i_1 = 1; i_1 < 17; i_1++) {
-                  if (((p_2 - i_1) >= 0) && ((p_2 - i_1) < ntk) && (L.toks.data[p_2 - i_1].line == lv) && (L.toks.data[p_2 - i_1].span != (uint64_t)0)) {
-                    res = L.toks.data[p_2 - i_1].span;
-                    break;
-                  }
-                  if (((p_2 + i_1) < ntk) && (L.toks.data[p_2 + i_1].line == lv) && (L.toks.data[p_2 + i_1].span != (uint64_t)0)) {
-                    res = L.toks.data[p_2 + i_1].span;
-                    break;
-                  }
-                }
-                if ((res == (uint64_t)0) && (p_2 >= 0) && (p_2 < ntk) && (L.toks.data[p_2].span != (uint64_t)0)) {
-                  res = L.toks.data[p_2].span;
-                }
-              }
-            }
+  }
+  for (;;) {
+    for (int i = 0; i < (fp->sa_nsc + 1); i++) {
+      fp->sa_need[i] = (uint8_t)0;
+    }
+    for (int32_t i = (int32_t)0; i < SA.sites.len; i++) {
+      int32_t r = grp_find(SA.sites.data[i].grp);
+      if (SA.grps.data[r].state == (uint8_t)ST_LOCAL) {
+        fp->sa_need[(int)SA.grps.data[r].sc] = (uint8_t)1;
+      }
+    }
+    int changed = 0;
+    for (int32_t i = (int32_t)0; i < SA.sites.len; i++) {
+      SaSite *s = &SA.sites.data[i];
+      int32_t r = grp_find(s->grp);
+      if ((SA.grps.data[r].state == (uint8_t)ST_LOCAL) && (SA.grps.data[r].sc != s->site_sc)) {
+        int x = (int)s->site_sc;
+        int target = (int)SA.grps.data[r].sc;
+        while ((x != 0) && (x != target)) {
+          if (fp->sa_need[x] != (uint8_t)0) {
+            grp_promote(r, ST_HEAP, 0);
+            changed = 1;
+            break;
           }
-          if ((res == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
-            res = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
-          }
+          x = (int)fp->sa_scpar[x];
         }
       }
-      p_1->span = res;
-      p_1->vr = NO_ID;
-      p_1->proto = NO_ID;
-      p_1->a = NO_ID;
-      p_1->b = NO_ID;
-      p_1->c_ = NO_ID;
-      p_1->step_var = NO_ID;
-      p_1->st_var = NO_ID;
-      fp->sa_pn[i] = id;
     }
-    Node *pn = (&(L.nodes.pages.data[((uint32_t)(int32_t)fp->sa_pn[i]) >> 6].data[((uint32_t)(int32_t)fp->sa_pn[i]) & 63]));
-    pn->sa_gen = fp->sa_gen;
-    pn->sa_site = (uint8_t)1;
-    pn->sa_sc = 1;
-    pn->sa_esc = (uint8_t)0;
-    pn->sa_ret = (uint8_t)0;
-    pn->sa_out = (uint8_t)0;
-    (&(L.vars.pages.data[((uint32_t)(int32_t)p) >> 6].data[((uint32_t)(int32_t)p) & 63]))->sa_gen = fp->sa_gen;
-    (&(L.vars.pages.data[((uint32_t)(int32_t)p) >> 6].data[((uint32_t)(int32_t)p) & 63]))->sa_sc = 1;
-    (&(L.vars.pages.data[((uint32_t)(int32_t)p) >> 6].data[((uint32_t)(int32_t)p) & 63]))->sa_head = NO_ID;
-    (&(L.vars.pages.data[((uint32_t)(int32_t)p) >> 6].data[((uint32_t)(int32_t)p) & 63]))->sa_ty = (uint8_t)((sa_is_root_getf((&(L.vars.pages.data[((uint32_t)(int32_t)p) >> 6].data[((uint32_t)(int32_t)p) & 63]))->type, "str") != 0) ? SAK_STR : (sa_is_root_getf((&(L.vars.pages.data[((uint32_t)(int32_t)p) >> 6].data[((uint32_t)(int32_t)p) & 63]))->type, "grow") != 0) ? SAK_GROW : SAK_NONE);
-    if (((&(L.vars.pages.data[((uint32_t)(int32_t)p) >> 6].data[((uint32_t)(int32_t)p) & 63]))->kind != V_LOCAL) || ((&(L.vars.pages.data[((uint32_t)(int32_t)p) >> 6].data[((uint32_t)(int32_t)p) & 63]))->boxed != 0)) {
-      pn->sa_esc = (uint8_t)1;
-    } else {
-      sa_add(p, fp->sa_pn[i]);
+    if (changed == 0) {
+      break;
+    }
+  }
+}
+
+static void sa_extract_sum(int32_t f, SaSum *out) {
+  Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
+  memset(out, 0, sizeof(SaSum));
+  int32_t gr = grp_find(SA.g_ret);
+  if ((gr != NO_GRP) && (SA.grps.data[gr].state == (uint8_t)ST_HEAP)) {
+    out->ret_esc = (uint8_t)1;
+  }
+  if (grp_content_heap(gr) != 0) {
+    out->ret_cesc = (uint8_t)1;
+  }
+  if ((gr != NO_GRP) && ((SA.grps.data[gr].flags & GF_META) != (uint8_t)0)) {
+    out->ret_meta = (uint8_t)1;
+  }
+  int np_lim = (fp->nparams <= 8) ? fp->nparams : 8;
+  for (int i = 0; i < np_lim; i++) {
+    uint8_t bit = (uint8_t)(1 << i);
+    int32_t gp = grp_find(SA.g_param[i]);
+    if (gp == NO_GRP) {
+      out->pesc = out->pesc | bit;
+      continue;
+    }
+    int32_t gpc = (SA.grps.data[gp].content != NO_GRP) ? grp_find(SA.grps.data[gp].content) : NO_GRP;
+    if (SA.grps.data[gp].state == (uint8_t)ST_HEAP) {
+      out->pesc = out->pesc | bit;
+    }
+    if (grp_content_heap(gp) != 0) {
+      out->pcesc = out->pcesc | bit;
+    }
+    if ((SA.grps.data[gp].flags & GF_META) != (uint8_t)0) {
+      out->pmeta = out->pmeta | bit;
+    }
+    if (fp->is_main == 0) {
+      if (gp == gr) {
+        out->pret = out->pret | bit;
+      }
+      if (grp_reaches(gr, gp) != 0) {
+        out->pret_c = out->pret_c | bit;
+      }
+      if (grp_reaches(gp, gr) != 0) {
+        out->pcret = out->pcret | bit;
+      }
+      if ((gpc != NO_GRP) && (grp_reaches(gr, gpc) != 0)) {
+        out->pcret_c = out->pcret_c | bit;
+      }
+    }
+    for (int i_1 = 0; i_1 < np_lim; i_1++) {
+      if (i == i_1) {
+        continue;
+      }
+      uint8_t jbit = (uint8_t)(1 << i_1);
+      int32_t gpj = grp_find(SA.g_param[i_1]);
+      if (gpj == NO_GRP) {
+        continue;
+      }
+      if (gp == gpj) {
+        out->palias[i] = out->palias[i] | jbit;
+      }
+      if (grp_reaches(gpj, gp) != 0) {
+        out->pinto[i] = out->pinto[i] | jbit;
+      }
+      if ((gpc != NO_GRP) && (grp_reaches(gpj, gpc) != 0)) {
+        out->pcinto[i] = out->pcinto[i] | jbit;
+      }
     }
   }
   int nu = ((int)fp->upvs.len <= 16) ? (int)fp->upvs.len : 16;
   for (int i = 0; i < nu; i++) {
-    if (fp->sa_un[i] == NO_ID) {
-      const int32_t id = L.nodes.len;
-      Node *p = Nodes_alloc(&L.nodes);
-      p->k = (int)N_UNIT;
-      p->line = (int)fp->line;
-      int lv = (int)fp->line;
-      uint64_t res = (uint64_t)0;
-      if (L.lexing != 0) {
-        uint32_t off = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
-        res = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off, (uint16_t)(uint16_t)1) : (uint64_t)0;
-      } else {
-        if (L.cur_span != (uint64_t)0) {
-          res = L.cur_span;
-        } else {
-          int ntk = (int)L.toks.len;
-          if (ntk > 0) {
-            int p_1 = L.pos;
-            if ((p_1 >= 0) && (p_1 < ntk) && (L.toks.data[p_1].line == lv) && (L.toks.data[p_1].span != (uint64_t)0)) {
-              res = L.toks.data[p_1].span;
-            } else {
-              if ((p_1 > 0) && ((p_1 - 1) < ntk) && (L.toks.data[p_1 - 1].line == lv) && (L.toks.data[p_1 - 1].span != (uint64_t)0)) {
-                res = L.toks.data[p_1 - 1].span;
-              } else {
-                for (int i_1 = 1; i_1 < 17; i_1++) {
-                  if (((p_1 - i_1) >= 0) && ((p_1 - i_1) < ntk) && (L.toks.data[p_1 - i_1].line == lv) && (L.toks.data[p_1 - i_1].span != (uint64_t)0)) {
-                    res = L.toks.data[p_1 - i_1].span;
-                    break;
-                  }
-                  if (((p_1 + i_1) < ntk) && (L.toks.data[p_1 + i_1].line == lv) && (L.toks.data[p_1 + i_1].span != (uint64_t)0)) {
-                    res = L.toks.data[p_1 + i_1].span;
-                    break;
-                  }
-                }
-                if ((res == (uint64_t)0) && (p_1 >= 0) && (p_1 < ntk) && (L.toks.data[p_1].span != (uint64_t)0)) {
-                  res = L.toks.data[p_1].span;
-                }
-              }
-            }
-          }
-          if ((res == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
-            res = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
-          }
-        }
-      }
-      p->span = res;
-      p->vr = NO_ID;
-      p->proto = NO_ID;
-      p->a = NO_ID;
-      p->b = NO_ID;
-      p->c_ = NO_ID;
-      p->step_var = NO_ID;
-      p->st_var = NO_ID;
-      fp->sa_un[i] = id;
+    uint16_t ubit = (uint16_t)(1 << i);
+    int32_t gu = grp_find(SA.g_upv[i]);
+    if (gu == NO_GRP) {
+      out->uesc = out->uesc | ubit;
+      continue;
     }
-    Node *un = (&(L.nodes.pages.data[((uint32_t)(int32_t)fp->sa_un[i]) >> 6].data[((uint32_t)(int32_t)fp->sa_un[i]) & 63]));
-    un->sa_gen = fp->sa_gen;
-    un->sa_site = (uint8_t)1;
-    un->sa_sc = 1;
-    un->sa_esc = (uint8_t)0;
-    un->sa_ret = (uint8_t)0;
-    un->sa_out = (uint8_t)0;
-    Upv *u = &fp->upvs.data[i];
-    if ((u->is_self == 0) && (u->orig != NO_ID) && ((&(L.vars.pages.data[((uint32_t)(int32_t)u->orig) >> 6].data[((uint32_t)(int32_t)u->orig) & 63]))->boxed != 0)) {
-      un->sa_esc = (uint8_t)1;
+    int32_t guc = (SA.grps.data[gu].content != NO_GRP) ? grp_find(SA.grps.data[gu].content) : NO_GRP;
+    if ((SA.grps.data[gu].state == (uint8_t)ST_HEAP) || (gu == gr) || (grp_reaches(gr, gu) != 0)) {
+      out->uesc = out->uesc | ubit;
+    }
+    if ((grp_content_heap(gu) != 0) || (grp_reaches(gu, gr) != 0) || ((guc != NO_GRP) && (grp_reaches(gr, guc) != 0))) {
+      out->ucesc = out->ucesc | ubit;
     }
   }
-  int it = 0;
-  L.sa_changed = 1;
-  while ((L.sa_changed != 0) && (it < 50) && (fp->sa_state == 1)) {
-    L.sa_changed = 0;
-    L.sa_cursc = 1;
+  for (int32_t i = (int32_t)0; i < SA.sites.len; i++) {
+    int32_t r = grp_find(SA.sites.data[i].grp);
+    if (SA.grps.data[r].state == (uint8_t)ST_RET) {
+      out->builds = (uint8_t)1;
+      break;
+    }
+  }
+}
+
+static int sa_merge_sum(SaSum *dst, SaSum *src, int cyclic) {
+  int ch = 0;
+  if ((dst->pesc | src->pesc) != dst->pesc) {
+    dst->pesc = dst->pesc | src->pesc;
+    ch = 1;
+  }
+  if ((dst->pcesc | src->pcesc) != dst->pcesc) {
+    dst->pcesc = dst->pcesc | src->pcesc;
+    ch = 1;
+  }
+  if ((dst->pmeta | src->pmeta) != dst->pmeta) {
+    dst->pmeta = dst->pmeta | src->pmeta;
+    ch = 1;
+  }
+  if ((dst->pret | src->pret) != dst->pret) {
+    dst->pret = dst->pret | src->pret;
+    ch = 1;
+  }
+  if ((dst->pret_c | src->pret_c) != dst->pret_c) {
+    dst->pret_c = dst->pret_c | src->pret_c;
+    ch = 1;
+  }
+  if ((dst->pcret | src->pcret) != dst->pcret) {
+    dst->pcret = dst->pcret | src->pcret;
+    ch = 1;
+  }
+  if ((dst->pcret_c | src->pcret_c) != dst->pcret_c) {
+    dst->pcret_c = dst->pcret_c | src->pcret_c;
+    ch = 1;
+  }
+  for (int i = 0; i < 8; i++) {
+    if ((dst->pinto[i] | src->pinto[i]) != dst->pinto[i]) {
+      dst->pinto[i] = dst->pinto[i] | src->pinto[i];
+      ch = 1;
+    }
+    if ((dst->palias[i] | src->palias[i]) != dst->palias[i]) {
+      dst->palias[i] = dst->palias[i] | src->palias[i];
+      ch = 1;
+    }
+    if ((dst->pcinto[i] | src->pcinto[i]) != dst->pcinto[i]) {
+      dst->pcinto[i] = dst->pcinto[i] | src->pcinto[i];
+      ch = 1;
+    }
+  }
+  if ((dst->ret_esc | src->ret_esc) != dst->ret_esc) {
+    dst->ret_esc = dst->ret_esc | src->ret_esc;
+    ch = 1;
+  }
+  if ((dst->ret_cesc | src->ret_cesc) != dst->ret_cesc) {
+    dst->ret_cesc = dst->ret_cesc | src->ret_cesc;
+    ch = 1;
+  }
+  if ((dst->ret_meta | src->ret_meta) != dst->ret_meta) {
+    dst->ret_meta = dst->ret_meta | src->ret_meta;
+    ch = 1;
+  }
+  if ((dst->uesc | src->uesc) != dst->uesc) {
+    dst->uesc = dst->uesc | src->uesc;
+    ch = 1;
+  }
+  if ((dst->ucesc | src->ucesc) != dst->ucesc) {
+    dst->ucesc = dst->ucesc | src->ucesc;
+    ch = 1;
+  }
+  if (cyclic != 0) {
+    if ((dst->builds != (uint8_t)0) && (src->builds == (uint8_t)0)) {
+      dst->builds = (uint8_t)0;
+      ch = 1;
+    }
+  } else {
+    if (dst->builds != src->builds) {
+      dst->builds = src->builds;
+      ch = 1;
+    }
+  }
+  return ch;
+}
+
+static SaSum sa_analyze_one(int32_t f, int commit) {
+  SaSum res = {0};
+  Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
+  if ((fp->body == NO_ID) || (fp->state != 2)) {
+    res.pesc = (uint8_t)255;
+    res.uesc = (uint16_t)65535;
+    return res;
+  }
+  int32_t sf = L.sa_f;
+  int ssc = L.sa_cursc;
+  L.sa_f = f;
+  sa_clear_tc(fp->body);
+  sa_tail(fp->body);
+  sa_tail_returns(fp->body);
+  int pass = 0;
+  while (pass < 2) {
+    CStackMark mark = cstk_mark(1);
+    SA.grps = SaGrps_new(1, 64);
+    SA.sites = SaSites_new(1, 32);
+    SA.ty_change = 0;
+    L.sa_ctr = L.sa_ctr + 1;
+    fp->sa_gen = L.sa_ctr;
     fp->sa_nsc = 1;
-    sa_walk(fp->body);
-    if (fp->is_main == 0) {
-      sa_apply(fp->body, SC_RET, NO_ID, NO_ID, 0);
-    } else {
-      sa_esc(fp->body);
+    fp->sa_scpar[1] = (uint8_t)0;
+    L.sa_cursc = 1;
+    SA.g_ret = grp_new((fp->is_main != 0) ? ST_HEAP : ST_RET, 0, (uint8_t)0);
+    for (int i = 0; i < 8; i++) {
+      SA.g_param[i] = NO_GRP;
     }
-    it = it + 1;
-  }
-  if ((fp->sa_state == 1) && (L.sa_changed == 0)) {
-    sa_classify(fp->body);
-    if ((fp->sa_ret_ty == (uint8_t)SAK_NONE) && (fp->is_main == 0)) {
-      int rty = 0;
-      sa_scan_retty(fp->body, 1, &rty);
-      if ((rty == SAK_STR) || (rty == SAK_GROW)) {
-        fp->sa_ret_ty = (uint8_t)rty;
-      }
+    for (int i = 0; i < 16; i++) {
+      SA.g_upv[i] = NO_GRP;
     }
     for (int i = 0; i < fp->nparams; i++) {
-      uint8_t esc = (uint8_t)1;
-      if ((i < 8) && (fp->sa_pn[i] != NO_ID)) {
-        Node *pnp = (&(L.nodes.pages.data[((uint32_t)(int32_t)fp->sa_pn[i]) >> 6].data[((uint32_t)(int32_t)fp->sa_pn[i]) & 63]));
-        if ((pnp->sa_esc == (uint8_t)0) && (pnp->sa_ret == (uint8_t)0) && (pnp->sa_out == (uint8_t)0)) {
-          esc = (uint8_t)0;
+      int32_t p = fp->params[i];
+      if ((p == NO_ID) || (i >= 8)) {
+        continue;
+      }
+      Var *vp = (&(L.vars.pages.data[((uint32_t)(int32_t)p) >> 6].data[((uint32_t)(int32_t)p) & 63]));
+      vp->sa_gen = fp->sa_gen;
+      vp->sa_sc = 1;
+      vp->sa_ty = sa_type_from_ann(vp->type);
+      if ((i == 0) && (fp->sa_owner_ty >= (int16_t)SAK_TYPE_BASE) && (fp->sa_self_cls == (uint8_t)0) && (vp->sa_ty == (int16_t)SAK_NONE)) {
+        vp->sa_ty = fp->sa_owner_ty;
+      }
+      if ((vp->kind == V_LOCAL) && (vp->boxed == 0)) {
+        int32_t gp = grp_new(ST_NONE, 0, GF_EXT);
+        vp->sa_grp = gp;
+        SA.g_param[i] = gp;
+      } else {
+        vp->sa_grp = NO_GRP;
+        SA.g_param[i] = grp_new(ST_HEAP, 0, GF_EXT);
+      }
+    }
+    int nu = ((int)fp->upvs.len <= 16) ? (int)fp->upvs.len : 16;
+    for (int i = 0; i < nu; i++) {
+      Upv *u = &fp->upvs.data[i];
+      int boxed = (int)((u->is_self == 0) && (u->orig != NO_ID) && ((&(L.vars.pages.data[((uint32_t)(int32_t)u->orig) >> 6].data[((uint32_t)(int32_t)u->orig) & 63]))->boxed != 0));
+      SA.g_upv[i] = grp_new((boxed != 0) ? ST_HEAP : ST_NONE, 0, GF_EXT);
+    }
+    int32_t gb = sa_eval(fp->body);
+    if (fp->is_main == 0) {
+      if (gb != NO_GRP) {
+        SA.g_ret = grp_unify(SA.g_ret, gb);
+      }
+    } else {
+      grp_promote(gb, ST_HEAP, 0);
+    }
+    if (fp->sa_state == 3) {
+      res.pesc = (uint8_t)255;
+      res.uesc = (uint16_t)65535;
+      fp->sa_builds = 0;
+    } else {
+      sa_resolve_scopes(f);
+      sa_extract_sum(f, &res);
+      if (commit != 0) {
+        for (int i = 0; i < (fp->sa_nsc + 1); i++) {
+          fp->sa_need[i] = (uint8_t)0;
+        }
+        fp->sa_builds = 0;
+        for (int32_t i = (int32_t)0; i < SA.sites.len; i++) {
+          SaSite *s = &SA.sites.data[i];
+          int32_t r = grp_find(s->grp);
+          Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)s->nid) >> 6].data[((uint32_t)(int32_t)s->nid) & 63]));
+          if (SA.grps.data[r].state == (uint8_t)ST_LOCAL) {
+            np->sa_k = (uint8_t)1;
+            fp->sa_need[(int)SA.grps.data[r].sc] = (uint8_t)1;
+          } else {
+            if (SA.grps.data[r].state == (uint8_t)ST_RET) {
+              np->sa_k = (uint8_t)2;
+              fp->sa_builds = 1;
+            } else {
+              np->sa_k = (uint8_t)0;
+            }
+          }
+        }
+        int16_t ann = sa_type_from_ann(fp->ret_type);
+        if (ann != (int16_t)SAK_NONE) {
+          fp->sa_ret_ty = ann;
+        } else {
+          if (fp->is_main == 0) {
+            int rty = 0;
+            sa_scan_retty(fp->body, 1, &rty);
+            if ((rty == SAK_STR) || (rty == SAK_GROW) || (rty >= SAK_TYPE_BASE)) {
+              fp->sa_ret_ty = (int16_t)rty;
+            }
+          }
         }
       }
-      fp->sa_pesc[i] = esc;
     }
-    for (int i = 0; i < 16; i++) {
-      fp->sa_uesc[i] = (uint8_t)1;
+    cstk_rewind(1, mark);
+    if ((SA.ty_change == 0) || (fp->sa_state == 3)) {
+      break;
     }
-    for (int i = 0; i < nu; i++) {
-      Node *unp = (&(L.nodes.pages.data[((uint32_t)(int32_t)fp->sa_un[i]) >> 6].data[((uint32_t)(int32_t)fp->sa_un[i]) & 63]));
-      if ((unp->sa_esc == (uint8_t)0) && (unp->sa_ret == (uint8_t)0) && (unp->sa_out == (uint8_t)0)) {
-        fp->sa_uesc[i] = (uint8_t)0;
-      }
-    }
-    fp->sa_state = 2;
-  } else {
-    for (int i = 0; i < 8; i++) {
-      fp->sa_pesc[i] = (uint8_t)1;
-    }
-    for (int i = 0; i < 16; i++) {
-      fp->sa_uesc[i] = (uint8_t)1;
-    }
-    fp->sa_builds = 0;
-    fp->sa_ret_ty = (uint8_t)0;
-    fp->sa_gen = 0;
-    fp->sa_state = 3;
+    pass = pass + 1;
   }
   L.sa_f = sf;
   L.sa_cursc = ssc;
-  L.sa_changed = sch;
+  return res;
 }
 
-static int sa_ready(int32_t callee) {
-  if ((&(L.fns.pages.data[((uint32_t)(int32_t)callee) >> 6].data[((uint32_t)(int32_t)callee) & 63]))->sa_state == 0) {
-    sa_analyze(callee);
+static void sa_collect_edges(int32_t nid, Ids *out) {
+  if (nid == NO_ID) {
+    return;
   }
-  return (int)((&(L.fns.pages.data[((uint32_t)(int32_t)callee) >> 6].data[((uint32_t)(int32_t)callee) & 63]))->sa_state == 2);
+  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
+  if (np->k == N_FN) {
+    if (np->proto != NO_ID) {
+      Ids_push(out, np->proto);
+    }
+    return;
+  }
+  if (np->k == N_CALL) {
+    int32_t c = sa_known_fn(nid);
+    if (c != NO_ID) {
+      Ids_push(out, c);
+    }
+  }
+  sa_collect_edges((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->a, out);
+  sa_collect_edges((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->b, out);
+  sa_collect_edges((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->c_, out);
+  int kk = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->k;
+  int nn = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->n;
+  if ((nn > 0) && ((((uint64_t)1 << (uint32_t)kk) & ((1ULL << 29) | (1ULL << 17) | (1ULL << 26) | (1ULL << 25) | (1ULL << 34) | (1ULL << 37) | (1ULL << 28))) != (uint64_t)0)) {
+    int32_t koff = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->koff;
+    for (int i = 0; i < nn; i++) {
+      sa_collect_edges(L.kids.data[koff + i], out);
+    }
+  }
+}
+
+static void sa_analyze_scc(Ids *scc, int cyclic) {
+  if (cyclic == 0) {
+    int32_t f = scc->data[0];
+    Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
+    fp->sa_state = 1;
+    SaSum sm = sa_analyze_one(f, 1);
+    if (fp->sa_state != 3) {
+      fp->sa_sum = sm;
+      fp->sa_builds = (int)sm.builds;
+      fp->sa_state = 2;
+    } else {
+      memset(&fp->sa_sum, 0, sizeof(SaSum));
+      fp->sa_sum.pesc = (uint8_t)255;
+      fp->sa_sum.uesc = (uint16_t)65535;
+      fp->sa_builds = 0;
+    }
+    return;
+  }
+  for (int32_t i = (int32_t)0; i < scc->len; i++) {
+    Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)scc->data[i]) >> 6].data[((uint32_t)(int32_t)scc->data[i]) & 63]));
+    fp->sa_state = 1;
+    memset(&fp->sa_sum, 0, sizeof(SaSum));
+    fp->sa_sum.builds = (uint8_t)1;
+    fp->sa_builds = 1;
+  }
+  int iter = 0;
+  while (iter < 16) {
+    int changed = 0;
+    for (int32_t i = (int32_t)0; i < scc->len; i++) {
+      int32_t f = scc->data[i];
+      Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
+      if (fp->sa_state == 3) {
+        continue;
+      }
+      SaSum sm = sa_analyze_one(f, 0);
+      if (sa_merge_sum(&fp->sa_sum, &sm, 1) != 0) {
+        changed = 1;
+      }
+      int16_t ann = sa_type_from_ann(fp->ret_type);
+      if (ann != (int16_t)SAK_NONE) {
+        fp->sa_ret_ty = ann;
+      } else {
+        if (fp->is_main == 0) {
+          int32_t sf = L.sa_f;
+          L.sa_f = f;
+          int rty = 0;
+          sa_scan_retty(fp->body, 1, &rty);
+          L.sa_f = sf;
+          if ((rty == SAK_STR) || (rty == SAK_GROW) || (rty >= SAK_TYPE_BASE)) {
+            if (fp->sa_ret_ty != (int16_t)rty) {
+              fp->sa_ret_ty = (int16_t)rty;
+              changed = 1;
+            }
+          }
+        }
+      }
+    }
+    if (changed == 0) {
+      break;
+    }
+    iter = iter + 1;
+  }
+  if (iter >= 16) {
+    for (int32_t i = (int32_t)0; i < scc->len; i++) {
+      Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)scc->data[i]) >> 6].data[((uint32_t)(int32_t)scc->data[i]) & 63]));
+      memset(&fp->sa_sum, 0, sizeof(SaSum));
+      fp->sa_sum.pesc = (uint8_t)255;
+      fp->sa_sum.uesc = (uint16_t)65535;
+      fp->sa_builds = 0;
+      fp->sa_state = 3;
+    }
+    return;
+  }
+  for (int32_t i = (int32_t)0; i < scc->len; i++) {
+    int32_t f = scc->data[i];
+    Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
+    if (fp->sa_state == 3) {
+      continue;
+    }
+    SaSum sm = sa_analyze_one(f, 1);
+    fp->sa_sum = sm;
+    fp->sa_builds = (int)sm.builds;
+    fp->sa_state = 2;
+  }
+}
+
+static void sa_tarjan(int32_t v, SccState *st, int32_t nf) {
+  Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]));
+  if ((fp->sa_state != 0) || (fp->state != 2) || (fp->dead != 0) || (fp->body == NO_ID)) {
+    return;
+  }
+  st->cur_idx = st->cur_idx + 1;
+  st->index.data[v] = st->cur_idx;
+  st->lowlink.data[v] = st->cur_idx;
+  Ids_push(&st->stk, v);
+  st->on_stk.data[v] = 1;
+  int self_loop = 0;
+  Ids edges = Ids_new(1, 8);
+  int32_t sf = L.sa_f;
+  L.sa_f = v;
+  sa_collect_edges(fp->body, &edges);
+  L.sa_f = sf;
+  for (int32_t i = (int32_t)0; i < edges.len; i++) {
+    int32_t w = edges.data[i];
+    if ((w < (int32_t)0) || (w >= nf)) {
+      continue;
+    }
+    if (w == v) {
+      self_loop = 1;
+      continue;
+    }
+    Fn *wp = (&(L.fns.pages.data[((uint32_t)(int32_t)w) >> 6].data[((uint32_t)(int32_t)w) & 63]));
+    if ((wp->sa_state != 0) || (wp->state != 2) || (wp->dead != 0) || (wp->body == NO_ID)) {
+      continue;
+    }
+    if (st->index.data[w] == 0) {
+      sa_tarjan(w, st, nf);
+      if (st->lowlink.data[w] < st->lowlink.data[v]) {
+        st->lowlink.data[v] = st->lowlink.data[w];
+      }
+    } else {
+      if (st->on_stk.data[w] != 0) {
+        if (st->index.data[w] < st->lowlink.data[v]) {
+          st->lowlink.data[v] = st->index.data[w];
+        }
+      }
+    }
+  }
+  if (st->lowlink.data[v] == st->index.data[v]) {
+    Ids scc = Ids_new(1, 4);
+    for (;;) {
+      int32_t w = Ids_pop(&st->stk);
+      st->on_stk.data[w] = 0;
+      Ids_push(&scc, w);
+      if (w == v) {
+        break;
+      }
+    }
+    int cyclic = (int)((scc.len > (int32_t)1) || (self_loop != 0));
+    sa_analyze_scc(&scc, cyclic);
+  }
 }
 
 static int32_t sa_version(int32_t callee, int d) {
@@ -23500,6 +24558,8 @@ static int32_t sa_version(int32_t callee, int d) {
   lp->parent = op->parent;
   lp->is_lambda = op->is_lambda;
   lp->origin = o;
+  lp->sa_owner_ty = op->sa_owner_ty;
+  lp->sa_self_cls = op->sa_self_cls;
   int fail = 0;
   CStackMark mark = cstk_mark(1);
   ICtx x = {0};
@@ -23526,6 +24586,9 @@ static int32_t sa_version(int32_t callee, int d) {
   lower_fn(l);
   lp->sa_D = d;
   op->sa_ver[d] = l;
+  lp->sa_sum = op->sa_sum;
+  lp->sa_builds = op->sa_builds;
+  lp->sa_ret_ty = op->sa_ret_ty;
   return l;
 }
 
@@ -23534,80 +24597,87 @@ static void sa_rewrite(int32_t nid) {
     return;
   }
   Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
-  if ((np->k == N_CALL) && (np->sa_gen == (&(L.fns.pages.data[((uint32_t)(int32_t)L.sa_f) >> 6].data[((uint32_t)(int32_t)L.sa_f) & 63]))->sa_gen) && (np->sa_site != (uint8_t)0) && (np->sa_bi == (uint8_t)0)) {
-    int32_t callee = sa_dest_callee(nid);
-    if (callee != NO_ID) {
-      int d = (np->sa_k == (uint8_t)1) ? ((((&(L.fns.pages.data[((uint32_t)(int32_t)L.sa_f) >> 6].data[((uint32_t)(int32_t)L.sa_f) & 63]))->sa_D == 1) ? 1 : 0) + 1) : (np->sa_k == (uint8_t)2) ? (&(L.fns.pages.data[((uint32_t)(int32_t)L.sa_f) >> 6].data[((uint32_t)(int32_t)L.sa_f) & 63]))->sa_D : 0;
-      int32_t ver = sa_version(callee, d);
-      if (ver == NO_ID) {
-        np->sa_k = (uint8_t)0;
-      } else {
-        if (ver != callee) {
+  if ((np->k == N_CALL) && (np->sa_bi == (uint8_t)0)) {
+    int32_t callee = sa_known_fn(nid);
+    if ((callee != NO_ID) && (np->tail == 0) && ((np->juxt == 0) || (np->n <= 1)) && (np->n == (&(L.fns.pages.data[((uint32_t)(int32_t)callee) >> 6].data[((uint32_t)(int32_t)callee) & 63]))->nparams) && ((&(L.fns.pages.data[((uint32_t)(int32_t)callee) >> 6].data[((uint32_t)(int32_t)callee) & 63]))->vararg == 0)) {
+      if ((np->sa_gen == (&(L.fns.pages.data[((uint32_t)(int32_t)L.sa_f) >> 6].data[((uint32_t)(int32_t)L.sa_f) & 63]))->sa_gen) && (np->sa_site != (uint8_t)0) && (sa_dest_callee(nid) == callee)) {
+        int d = (np->sa_k == (uint8_t)1) ? ((((&(L.fns.pages.data[((uint32_t)(int32_t)L.sa_f) >> 6].data[((uint32_t)(int32_t)L.sa_f) & 63]))->sa_D == 1) ? 1 : 0) + 1) : (np->sa_k == (uint8_t)2) ? (&(L.fns.pages.data[((uint32_t)(int32_t)L.sa_f) >> 6].data[((uint32_t)(int32_t)L.sa_f) & 63]))->sa_D : 0;
+        int32_t ver = sa_version(callee, d);
+        if (ver == NO_ID) {
+          np->sa_k = (uint8_t)0;
+        } else {
           if ((&(L.fns.pages.data[((uint32_t)(int32_t)ver) >> 6].data[((uint32_t)(int32_t)ver) & 63]))->upvs.len == (int32_t)0) {
             np->proto = ver;
             np->a = fn_ref(ver, np->line);
           } else {
-            const int32_t id = L.nodes.len;
-            Node *p = Nodes_alloc(&L.nodes);
-            p->k = (int)N_FN;
-            p->line = (int)np->line;
-            int lv = (int)np->line;
-            uint64_t res = (uint64_t)0;
-            if (L.lexing != 0) {
-              uint32_t off = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
-              res = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off, (uint16_t)(uint16_t)1) : (uint64_t)0;
-            } else {
-              if (L.cur_span != (uint64_t)0) {
-                res = L.cur_span;
+            if (ver != callee) {
+              const int32_t id = L.nodes.len;
+              Node *p = Nodes_alloc(&L.nodes);
+              p->k = (int)N_FN;
+              p->line = (int)np->line;
+              int lv = (int)np->line;
+              uint64_t res = (uint64_t)0;
+              if (L.lexing != 0) {
+                uint32_t off = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
+                res = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off, (uint16_t)(uint16_t)1) : (uint64_t)0;
               } else {
-                int ntk = (int)L.toks.len;
-                if (ntk > 0) {
-                  int p_1 = L.pos;
-                  if ((p_1 >= 0) && (p_1 < ntk) && (L.toks.data[p_1].line == lv) && (L.toks.data[p_1].span != (uint64_t)0)) {
-                    res = L.toks.data[p_1].span;
-                  } else {
-                    if ((p_1 > 0) && ((p_1 - 1) < ntk) && (L.toks.data[p_1 - 1].line == lv) && (L.toks.data[p_1 - 1].span != (uint64_t)0)) {
-                      res = L.toks.data[p_1 - 1].span;
+                if (L.cur_span != (uint64_t)0) {
+                  res = L.cur_span;
+                } else {
+                  int ntk = (int)L.toks.len;
+                  if (ntk > 0) {
+                    int p_1 = L.pos;
+                    if ((p_1 >= 0) && (p_1 < ntk) && (L.toks.data[p_1].line == lv) && (L.toks.data[p_1].span != (uint64_t)0)) {
+                      res = L.toks.data[p_1].span;
                     } else {
-                      for (int i = 1; i < 17; i++) {
-                        if (((p_1 - i) >= 0) && ((p_1 - i) < ntk) && (L.toks.data[p_1 - i].line == lv) && (L.toks.data[p_1 - i].span != (uint64_t)0)) {
-                          res = L.toks.data[p_1 - i].span;
-                          break;
+                      if ((p_1 > 0) && ((p_1 - 1) < ntk) && (L.toks.data[p_1 - 1].line == lv) && (L.toks.data[p_1 - 1].span != (uint64_t)0)) {
+                        res = L.toks.data[p_1 - 1].span;
+                      } else {
+                        for (int i = 1; i < 17; i++) {
+                          if (((p_1 - i) >= 0) && ((p_1 - i) < ntk) && (L.toks.data[p_1 - i].line == lv) && (L.toks.data[p_1 - i].span != (uint64_t)0)) {
+                            res = L.toks.data[p_1 - i].span;
+                            break;
+                          }
+                          if (((p_1 + i) < ntk) && (L.toks.data[p_1 + i].line == lv) && (L.toks.data[p_1 + i].span != (uint64_t)0)) {
+                            res = L.toks.data[p_1 + i].span;
+                            break;
+                          }
                         }
-                        if (((p_1 + i) < ntk) && (L.toks.data[p_1 + i].line == lv) && (L.toks.data[p_1 + i].span != (uint64_t)0)) {
-                          res = L.toks.data[p_1 + i].span;
-                          break;
+                        if ((res == (uint64_t)0) && (p_1 >= 0) && (p_1 < ntk) && (L.toks.data[p_1].span != (uint64_t)0)) {
+                          res = L.toks.data[p_1].span;
                         }
-                      }
-                      if ((res == (uint64_t)0) && (p_1 >= 0) && (p_1 < ntk) && (L.toks.data[p_1].span != (uint64_t)0)) {
-                        res = L.toks.data[p_1].span;
                       }
                     }
                   }
-                }
-                if ((res == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
-                  res = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
+                  if ((res == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
+                    res = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
+                  }
                 }
               }
+              p->span = res;
+              p->vr = NO_ID;
+              p->proto = NO_ID;
+              p->a = NO_ID;
+              p->b = NO_ID;
+              p->c_ = NO_ID;
+              p->step_var = NO_ID;
+              p->st_var = NO_ID;
+              const int32_t fn_nd = id;
+              (&(L.nodes.pages.data[((uint32_t)(int32_t)fn_nd) >> 6].data[((uint32_t)(int32_t)fn_nd) & 63]))->proto = ver;
+              (&(L.nodes.pages.data[((uint32_t)(int32_t)fn_nd) >> 6].data[((uint32_t)(int32_t)fn_nd) & 63]))->sa_gen = (&(L.fns.pages.data[((uint32_t)(int32_t)L.sa_f) >> 6].data[((uint32_t)(int32_t)L.sa_f) & 63]))->sa_gen;
+              (&(L.nodes.pages.data[((uint32_t)(int32_t)fn_nd) >> 6].data[((uint32_t)(int32_t)fn_nd) & 63]))->sa_site = (uint8_t)1;
+              (&(L.nodes.pages.data[((uint32_t)(int32_t)fn_nd) >> 6].data[((uint32_t)(int32_t)fn_nd) & 63]))->sa_k = (uint8_t)1;
+              (&(L.nodes.pages.data[((uint32_t)(int32_t)fn_nd) >> 6].data[((uint32_t)(int32_t)fn_nd) & 63]))->sa_sc = np->sa_sc;
+              (&(L.fns.pages.data[((uint32_t)(int32_t)L.sa_f) >> 6].data[((uint32_t)(int32_t)L.sa_f) & 63]))->sa_need[np->sa_sc] = (uint8_t)1;
+              np->proto = NO_ID;
+              np->a = fn_nd;
             }
-            p->span = res;
-            p->vr = NO_ID;
-            p->proto = NO_ID;
-            p->a = NO_ID;
-            p->b = NO_ID;
-            p->c_ = NO_ID;
-            p->step_var = NO_ID;
-            p->st_var = NO_ID;
-            const int32_t fn_nd = id;
-            (&(L.nodes.pages.data[((uint32_t)(int32_t)fn_nd) >> 6].data[((uint32_t)(int32_t)fn_nd) & 63]))->proto = ver;
-            (&(L.nodes.pages.data[((uint32_t)(int32_t)fn_nd) >> 6].data[((uint32_t)(int32_t)fn_nd) & 63]))->sa_gen = (&(L.fns.pages.data[((uint32_t)(int32_t)L.sa_f) >> 6].data[((uint32_t)(int32_t)L.sa_f) & 63]))->sa_gen;
-            (&(L.nodes.pages.data[((uint32_t)(int32_t)fn_nd) >> 6].data[((uint32_t)(int32_t)fn_nd) & 63]))->sa_site = (uint8_t)1;
-            (&(L.nodes.pages.data[((uint32_t)(int32_t)fn_nd) >> 6].data[((uint32_t)(int32_t)fn_nd) & 63]))->sa_k = (uint8_t)1;
-            (&(L.nodes.pages.data[((uint32_t)(int32_t)fn_nd) >> 6].data[((uint32_t)(int32_t)fn_nd) & 63]))->sa_sc = np->sa_sc;
-            (&(L.fns.pages.data[((uint32_t)(int32_t)L.sa_f) >> 6].data[((uint32_t)(int32_t)L.sa_f) & 63]))->sa_need[np->sa_sc] = (uint8_t)1;
-            np->proto = NO_ID;
-            np->a = fn_nd;
           }
+        }
+      } else {
+        if ((np->proto == NO_ID) && ((&(L.fns.pages.data[((uint32_t)(int32_t)callee) >> 6].data[((uint32_t)(int32_t)callee) & 63]))->upvs.len == (int32_t)0) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->k == N_GETF) && (sa_recv_var_match(np->a, L.kids.data[np->koff]) != 0)) {
+          np->proto = callee;
+          np->a = fn_ref(callee, np->line);
         }
       }
     }
@@ -23625,12 +24695,20 @@ static void sa_rewrite(int32_t nid) {
   }
 }
 
-static void sa_prepare(int32_t f) {
+static void sa_prepare_clone(int32_t f) {
   Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
   if ((fp->state != 2) || (fp->dead != 0) || (fp->proto != NULL) || (fp->sa_on != 0)) {
     return;
   }
-  sa_analyze(f);
+  if (fp->sa_state == 0) {
+    fp->sa_state = 1;
+    SaSum sm = sa_analyze_one(f, 1);
+    if (fp->sa_state != 3) {
+      fp->sa_sum = sm;
+      fp->sa_builds = (int)sm.builds;
+      fp->sa_state = 2;
+    }
+  }
   if (fp->sa_state != 2) {
     return;
   }
@@ -23645,10 +24723,30 @@ static void sa_pass(int32_t m) {
   if (L.hk_any != 0) {
     return;
   }
-  sa_prepare(m);
+  sa_scan_types();
+  int32_t nf = L.fns.len;
+  CStackMark mark = cstk_mark(1);
+  SccState st = {0};
+  st.index = Ints_new(1, nf);
+  st.lowlink = Ints_new(1, nf);
+  st.on_stk = Ints_new(1, nf);
+  st.stk = Ids_new(1, 32);
+  for (int32_t i = (int32_t)0; i < nf; i++) {
+    Ints_push(&st.index, 0);
+    Ints_push(&st.lowlink, 0);
+    Ints_push(&st.on_stk, 0);
+  }
+  sa_tarjan(m, &st, nf);
+  for (int32_t i = (int32_t)0; i < nf; i++) {
+    if (st.index.data[i] == 0) {
+      sa_tarjan(i, &st, nf);
+    }
+  }
+  cstk_rewind(1, mark);
+  sa_prepare_clone(m);
   int32_t i = 0;
   while (i < L.fns.len) {
-    sa_prepare(i);
+    sa_prepare_clone(i);
     i = i + 1;
   }
 }
@@ -29081,7 +30179,9 @@ static void reset_compiler(const char *path) {
   L.kids = Ids_new(0, (int32_t)0);
   L.names = CStrs_new(0, (int32_t)0);
   L.vids = Ids_new(0, (int32_t)0);
-  L.sa_links = SaLinks_new(0, (int32_t)0);
+  L.sa_types = SaTypes_new(0, (int32_t)0);
+  L.sa_methods = SaMethods_new(0, (int32_t)0);
+  L.sa_types_scanned = 0;
   L.reach = Ids_new(0, (int32_t)0);
   L.imported = StrMap_new(0, (int32_t)(int32_t)16);
   L.fn_names = StrMap_new(0, (int32_t)(int32_t)64);
@@ -29118,7 +30218,6 @@ static int32_t new_root_fn(const char *nm, const char *file, int is_main) {
   Fn *f = Fns_alloc(&L.fns);
   for (int i = 0; i < 8; i++) {
     f->params[i] = NO_ID;
-    f->sa_pn[i] = NO_ID;
   }
   for (int i = 0; i < 3; i++) {
     f->sa_ver[i] = NO_ID;
@@ -29173,7 +30272,7 @@ static void bind_env(Val env) {
       v->sfn = NO_ID;
       v->type = NO_ID;
       v->pv = NO_ID;
-      v->sa_head = NO_ID;
+      v->sa_grp = NO_ID;
       v->sa_fn = NO_ID;
       v->ovar = NO_ID;
       v->oidx = 0;
@@ -30231,12 +31330,78 @@ static inline void Upvs_push(Upvs *g, Upv v) {
   g->len = g->len + (int32_t)1;
 }
 
-static inline void SaLinks_push(SaLinks *g, SaLink v) {
+static inline void SaGrps_push(SaGrps *g, SaGrp v) {
   if (__builtin_expect(!!(g->len == g->cap), 0)) {
-    SaLinks_grow(g, g->len + (int32_t)1);
+    SaGrps_grow(g, g->len + (int32_t)1);
   }
   g->data[g->len] = v;
   g->len = g->len + (int32_t)1;
+}
+
+static inline void SaSites_push(SaSites *g, SaSite v) {
+  if (__builtin_expect(!!(g->len == g->cap), 0)) {
+    SaSites_grow(g, g->len + (int32_t)1);
+  }
+  g->data[g->len] = v;
+  g->len = g->len + (int32_t)1;
+}
+
+static inline void SaMethods_push(SaMethods *g, SaMethod v) {
+  if (__builtin_expect(!!(g->len == g->cap), 0)) {
+    SaMethods_grow(g, g->len + (int32_t)1);
+  }
+  g->data[g->len] = v;
+  g->len = g->len + (int32_t)1;
+}
+
+static inline void SaTypes_push(SaTypes *g, SaType v) {
+  if (__builtin_expect(!!(g->len == g->cap), 0)) {
+    SaTypes_grow(g, g->len + (int32_t)1);
+  }
+  g->data[g->len] = v;
+  g->len = g->len + (int32_t)1;
+}
+
+static inline SaGrps SaGrps_new(int stk, int32_t cap) {
+  if (cap <= (int32_t)0) {
+    return (SaGrps){ .data = NULL, .len = (int32_t)0, .cap = (int32_t)0, .stk = stk };
+  }
+  const size_t nbytes = (size_t)cap * sizeof(SaGrp);
+  SaGrp *data = NULL;
+  if (stk < 0) {
+    data = (SaGrp *)malloc(nbytes);
+    if ((data == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+  } else {
+    data = (SaGrp *)cstk_alloc(stk, nbytes);
+  }
+  return (SaGrps){ .data = data, .len = (int32_t)0, .cap = cap, .stk = stk };
+}
+
+static inline SaSites SaSites_new(int stk, int32_t cap) {
+  if (cap <= (int32_t)0) {
+    return (SaSites){ .data = NULL, .len = (int32_t)0, .cap = (int32_t)0, .stk = stk };
+  }
+  const size_t nbytes = (size_t)cap * sizeof(SaSite);
+  SaSite *data = NULL;
+  if (stk < 0) {
+    data = (SaSite *)malloc(nbytes);
+    if ((data == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+  } else {
+    data = (SaSite *)cstk_alloc(stk, nbytes);
+  }
+  return (SaSites){ .data = data, .len = (int32_t)0, .cap = cap, .stk = stk };
+}
+
+static inline int32_t Ids_pop(Ids *g) {
+  if (g->len <= (int32_t)0) {
+    abort();
+  }
+  g->len = g->len - (int32_t)1;
+  return g->data[g->len];
 }
 
 static inline IdMap IdMap_new(int stk, int32_t cap) {
@@ -30250,6 +31415,31 @@ static inline IdMap IdMap_new(int stk, int32_t cap) {
   IdMapEntries es = IdMapEntries_new(stk, ncap);
   IdMapEntries_resize_zero(&es, (int32_t)ncap);
   return (IdMap){ .entries = es, .used = (uint32_t)0 };
+}
+
+static inline Ints Ints_new(int stk, int32_t cap) {
+  if (cap <= (int32_t)0) {
+    return (Ints){ .data = NULL, .len = (int32_t)0, .cap = (int32_t)0, .stk = stk };
+  }
+  const size_t nbytes = (size_t)cap * sizeof(int);
+  int *data = NULL;
+  if (stk < 0) {
+    data = (int *)malloc(nbytes);
+    if ((data == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+  } else {
+    data = (int *)cstk_alloc(stk, nbytes);
+  }
+  return (Ints){ .data = data, .len = (int32_t)0, .cap = cap, .stk = stk };
+}
+
+static inline void Ints_push(Ints *g, int v) {
+  if (__builtin_expect(!!(g->len == g->cap), 0)) {
+    Ints_grow(g, g->len + (int32_t)1);
+  }
+  g->data[g->len] = v;
+  g->len = g->len + (int32_t)1;
 }
 
 static inline VItems VItems_new(int stk, int32_t cap) {
@@ -30330,23 +31520,6 @@ static inline void U64s_resize_zero(U64s *g, int32_t n) {
     memset(g->data + g->len, 0, (size_t)(n - g->len) * sizeof(uint64_t));
   }
   g->len = n;
-}
-
-static inline Ints Ints_new(int stk, int32_t cap) {
-  if (cap <= (int32_t)0) {
-    return (Ints){ .data = NULL, .len = (int32_t)0, .cap = (int32_t)0, .stk = stk };
-  }
-  const size_t nbytes = (size_t)cap * sizeof(int);
-  int *data = NULL;
-  if (stk < 0) {
-    data = (int *)malloc(nbytes);
-    if ((data == NULL) && (nbytes > (size_t)0)) {
-      abort();
-    }
-  } else {
-    data = (int *)cstk_alloc(stk, nbytes);
-  }
-  return (Ints){ .data = data, .len = (int32_t)0, .cap = cap, .stk = stk };
 }
 
 static inline void Ints_resize_zero(Ints *g, int32_t n) {
@@ -30512,21 +31685,38 @@ static inline Fns Fns_new(int stk) {
   return (Fns){ .pages = FnsPages_new(stk, (int32_t)0), .len = (int32_t)0, .stk = stk };
 }
 
-static inline SaLinks SaLinks_new(int stk, int32_t cap) {
+static inline SaTypes SaTypes_new(int stk, int32_t cap) {
   if (cap <= (int32_t)0) {
-    return (SaLinks){ .data = NULL, .len = (int32_t)0, .cap = (int32_t)0, .stk = stk };
+    return (SaTypes){ .data = NULL, .len = (int32_t)0, .cap = (int32_t)0, .stk = stk };
   }
-  const size_t nbytes = (size_t)cap * sizeof(SaLink);
-  SaLink *data = NULL;
+  const size_t nbytes = (size_t)cap * sizeof(SaType);
+  SaType *data = NULL;
   if (stk < 0) {
-    data = (SaLink *)malloc(nbytes);
+    data = (SaType *)malloc(nbytes);
     if ((data == NULL) && (nbytes > (size_t)0)) {
       abort();
     }
   } else {
-    data = (SaLink *)cstk_alloc(stk, nbytes);
+    data = (SaType *)cstk_alloc(stk, nbytes);
   }
-  return (SaLinks){ .data = data, .len = (int32_t)0, .cap = cap, .stk = stk };
+  return (SaTypes){ .data = data, .len = (int32_t)0, .cap = cap, .stk = stk };
+}
+
+static inline SaMethods SaMethods_new(int stk, int32_t cap) {
+  if (cap <= (int32_t)0) {
+    return (SaMethods){ .data = NULL, .len = (int32_t)0, .cap = (int32_t)0, .stk = stk };
+  }
+  const size_t nbytes = (size_t)cap * sizeof(SaMethod);
+  SaMethod *data = NULL;
+  if (stk < 0) {
+    data = (SaMethod *)malloc(nbytes);
+    if ((data == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+  } else {
+    data = (SaMethod *)cstk_alloc(stk, nbytes);
+  }
+  return (SaMethods){ .data = data, .len = (int32_t)0, .cap = cap, .stk = stk };
 }
 
 static inline StrMap StrMap_new(int stk, int32_t cap) {
@@ -31119,7 +32309,7 @@ __attribute__((noinline)) static void Upvs_grow(Upvs *g, int32_t need) {
   g->cap = ncap;
 }
 
-__attribute__((noinline)) static void SaLinks_grow(SaLinks *g, int32_t need) {
+__attribute__((noinline)) static void SaGrps_grow(SaGrps *g, int32_t need) {
   if (need < (int32_t)0) {
     abort();
   }
@@ -31134,9 +32324,9 @@ __attribute__((noinline)) static void SaLinks_grow(SaLinks *g, int32_t need) {
     }
     ncap = ncap * (int32_t)2;
   }
-  const size_t nbytes = (size_t)ncap * sizeof(SaLink);
+  const size_t nbytes = (size_t)ncap * sizeof(SaGrp);
   if (g->stk < 0) {
-    SaLink *nd = (SaLink *)realloc(g->data, nbytes);
+    SaGrp *nd = (SaGrp *)realloc(g->data, nbytes);
     if ((nd == NULL) && (nbytes > (size_t)0)) {
       abort();
     }
@@ -31150,7 +32340,7 @@ __attribute__((noinline)) static void SaLinks_grow(SaLinks *g, int32_t need) {
     new_aligned = (size_t)16;
   }
   if ((g->data != NULL) && (g->cap > (int32_t)0) && (s->slab != NULL)) {
-    size_t old_aligned = ((size_t)g->cap * sizeof(SaLink) + (size_t)15) & ~(size_t)15;
+    size_t old_aligned = ((size_t)g->cap * sizeof(SaGrp) + (size_t)15) & ~(size_t)15;
     if (old_aligned == (size_t)0) {
       old_aligned = (size_t)16;
     }
@@ -31162,9 +32352,162 @@ __attribute__((noinline)) static void SaLinks_grow(SaLinks *g, int32_t need) {
       return;
     }
   }
-  SaLink *nd = (SaLink *)cstk_alloc(g->stk, nbytes);
+  SaGrp *nd = (SaGrp *)cstk_alloc(g->stk, nbytes);
   if (g->len > (int32_t)0) {
-    memcpy(nd, g->data, (size_t)g->len * sizeof(SaLink));
+    memcpy(nd, g->data, (size_t)g->len * sizeof(SaGrp));
+  }
+  g->data = nd;
+  g->cap = ncap;
+}
+
+__attribute__((noinline)) static void SaSites_grow(SaSites *g, int32_t need) {
+  if (need < (int32_t)0) {
+    abort();
+  }
+  if (need <= g->cap) {
+    return;
+  }
+  int32_t ncap = (g->cap > (int32_t)0) ? g->cap : (int32_t)4;
+  while (ncap < need) {
+    if (ncap > (int32_t)1073741823) {
+      ncap = need;
+      break;
+    }
+    ncap = ncap * (int32_t)2;
+  }
+  const size_t nbytes = (size_t)ncap * sizeof(SaSite);
+  if (g->stk < 0) {
+    SaSite *nd = (SaSite *)realloc(g->data, nbytes);
+    if ((nd == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+    g->data = nd;
+    g->cap = ncap;
+    return;
+  }
+  CStack *s = &t_cstk[g->stk];
+  size_t new_aligned = (nbytes + (size_t)15) & ~(size_t)15;
+  if (new_aligned == (size_t)0) {
+    new_aligned = (size_t)16;
+  }
+  if ((g->data != NULL) && (g->cap > (int32_t)0) && (s->slab != NULL)) {
+    size_t old_aligned = ((size_t)g->cap * sizeof(SaSite) + (size_t)15) & ~(size_t)15;
+    if (old_aligned == (size_t)0) {
+      old_aligned = (size_t)16;
+    }
+    const uintptr_t d_addr = (uintptr_t)g->data;
+    const uintptr_t slab_base = (uintptr_t)((uint8_t *)s->slab + sizeof(CSlab));
+    if ((d_addr >= slab_base) && ((d_addr + (uintptr_t)old_aligned) == (uintptr_t)s->cur) && (((uintptr_t)s->endp - d_addr) >= (uintptr_t)new_aligned)) {
+      s->cur = (uint8_t *)g->data + new_aligned;
+      g->cap = ncap;
+      return;
+    }
+  }
+  SaSite *nd = (SaSite *)cstk_alloc(g->stk, nbytes);
+  if (g->len > (int32_t)0) {
+    memcpy(nd, g->data, (size_t)g->len * sizeof(SaSite));
+  }
+  g->data = nd;
+  g->cap = ncap;
+}
+
+__attribute__((noinline)) static void SaMethods_grow(SaMethods *g, int32_t need) {
+  if (need < (int32_t)0) {
+    abort();
+  }
+  if (need <= g->cap) {
+    return;
+  }
+  int32_t ncap = (g->cap > (int32_t)0) ? g->cap : (int32_t)4;
+  while (ncap < need) {
+    if (ncap > (int32_t)1073741823) {
+      ncap = need;
+      break;
+    }
+    ncap = ncap * (int32_t)2;
+  }
+  const size_t nbytes = (size_t)ncap * sizeof(SaMethod);
+  if (g->stk < 0) {
+    SaMethod *nd = (SaMethod *)realloc(g->data, nbytes);
+    if ((nd == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+    g->data = nd;
+    g->cap = ncap;
+    return;
+  }
+  CStack *s = &t_cstk[g->stk];
+  size_t new_aligned = (nbytes + (size_t)15) & ~(size_t)15;
+  if (new_aligned == (size_t)0) {
+    new_aligned = (size_t)16;
+  }
+  if ((g->data != NULL) && (g->cap > (int32_t)0) && (s->slab != NULL)) {
+    size_t old_aligned = ((size_t)g->cap * sizeof(SaMethod) + (size_t)15) & ~(size_t)15;
+    if (old_aligned == (size_t)0) {
+      old_aligned = (size_t)16;
+    }
+    const uintptr_t d_addr = (uintptr_t)g->data;
+    const uintptr_t slab_base = (uintptr_t)((uint8_t *)s->slab + sizeof(CSlab));
+    if ((d_addr >= slab_base) && ((d_addr + (uintptr_t)old_aligned) == (uintptr_t)s->cur) && (((uintptr_t)s->endp - d_addr) >= (uintptr_t)new_aligned)) {
+      s->cur = (uint8_t *)g->data + new_aligned;
+      g->cap = ncap;
+      return;
+    }
+  }
+  SaMethod *nd = (SaMethod *)cstk_alloc(g->stk, nbytes);
+  if (g->len > (int32_t)0) {
+    memcpy(nd, g->data, (size_t)g->len * sizeof(SaMethod));
+  }
+  g->data = nd;
+  g->cap = ncap;
+}
+
+__attribute__((noinline)) static void SaTypes_grow(SaTypes *g, int32_t need) {
+  if (need < (int32_t)0) {
+    abort();
+  }
+  if (need <= g->cap) {
+    return;
+  }
+  int32_t ncap = (g->cap > (int32_t)0) ? g->cap : (int32_t)4;
+  while (ncap < need) {
+    if (ncap > (int32_t)1073741823) {
+      ncap = need;
+      break;
+    }
+    ncap = ncap * (int32_t)2;
+  }
+  const size_t nbytes = (size_t)ncap * sizeof(SaType);
+  if (g->stk < 0) {
+    SaType *nd = (SaType *)realloc(g->data, nbytes);
+    if ((nd == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+    g->data = nd;
+    g->cap = ncap;
+    return;
+  }
+  CStack *s = &t_cstk[g->stk];
+  size_t new_aligned = (nbytes + (size_t)15) & ~(size_t)15;
+  if (new_aligned == (size_t)0) {
+    new_aligned = (size_t)16;
+  }
+  if ((g->data != NULL) && (g->cap > (int32_t)0) && (s->slab != NULL)) {
+    size_t old_aligned = ((size_t)g->cap * sizeof(SaType) + (size_t)15) & ~(size_t)15;
+    if (old_aligned == (size_t)0) {
+      old_aligned = (size_t)16;
+    }
+    const uintptr_t d_addr = (uintptr_t)g->data;
+    const uintptr_t slab_base = (uintptr_t)((uint8_t *)s->slab + sizeof(CSlab));
+    if ((d_addr >= slab_base) && ((d_addr + (uintptr_t)old_aligned) == (uintptr_t)s->cur) && (((uintptr_t)s->endp - d_addr) >= (uintptr_t)new_aligned)) {
+      s->cur = (uint8_t *)g->data + new_aligned;
+      g->cap = ncap;
+      return;
+    }
+  }
+  SaType *nd = (SaType *)cstk_alloc(g->stk, nbytes);
+  if (g->len > (int32_t)0) {
+    memcpy(nd, g->data, (size_t)g->len * sizeof(SaType));
   }
   g->data = nd;
   g->cap = ncap;
@@ -31198,6 +32541,57 @@ static inline void IdMapEntries_resize_zero(IdMapEntries *g, int32_t n) {
     memset(g->data + g->len, 0, (size_t)(n - g->len) * sizeof(IdMapEntry));
   }
   g->len = n;
+}
+
+__attribute__((noinline)) static void Ints_grow(Ints *g, int32_t need) {
+  if (need < (int32_t)0) {
+    abort();
+  }
+  if (need <= g->cap) {
+    return;
+  }
+  int32_t ncap = (g->cap > (int32_t)0) ? g->cap : (int32_t)4;
+  while (ncap < need) {
+    if (ncap > (int32_t)1073741823) {
+      ncap = need;
+      break;
+    }
+    ncap = ncap * (int32_t)2;
+  }
+  const size_t nbytes = (size_t)ncap * sizeof(int);
+  if (g->stk < 0) {
+    int *nd = (int *)realloc(g->data, nbytes);
+    if ((nd == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+    g->data = nd;
+    g->cap = ncap;
+    return;
+  }
+  CStack *s = &t_cstk[g->stk];
+  size_t new_aligned = (nbytes + (size_t)15) & ~(size_t)15;
+  if (new_aligned == (size_t)0) {
+    new_aligned = (size_t)16;
+  }
+  if ((g->data != NULL) && (g->cap > (int32_t)0) && (s->slab != NULL)) {
+    size_t old_aligned = ((size_t)g->cap * sizeof(int) + (size_t)15) & ~(size_t)15;
+    if (old_aligned == (size_t)0) {
+      old_aligned = (size_t)16;
+    }
+    const uintptr_t d_addr = (uintptr_t)g->data;
+    const uintptr_t slab_base = (uintptr_t)((uint8_t *)s->slab + sizeof(CSlab));
+    if ((d_addr >= slab_base) && ((d_addr + (uintptr_t)old_aligned) == (uintptr_t)s->cur) && (((uintptr_t)s->endp - d_addr) >= (uintptr_t)new_aligned)) {
+      s->cur = (uint8_t *)g->data + new_aligned;
+      g->cap = ncap;
+      return;
+    }
+  }
+  int *nd = (int *)cstk_alloc(g->stk, nbytes);
+  if (g->len > (int32_t)0) {
+    memcpy(nd, g->data, (size_t)g->len * sizeof(int));
+  }
+  g->data = nd;
+  g->cap = ncap;
 }
 
 __attribute__((noinline)) static void VRegs_grow(VRegs *g, int32_t need) {
@@ -31348,57 +32742,6 @@ __attribute__((noinline)) static void U64s_grow(U64s *g, int32_t need) {
   uint64_t *nd = (uint64_t *)cstk_alloc(g->stk, nbytes);
   if (g->len > (int32_t)0) {
     memcpy(nd, g->data, (size_t)g->len * sizeof(uint64_t));
-  }
-  g->data = nd;
-  g->cap = ncap;
-}
-
-__attribute__((noinline)) static void Ints_grow(Ints *g, int32_t need) {
-  if (need < (int32_t)0) {
-    abort();
-  }
-  if (need <= g->cap) {
-    return;
-  }
-  int32_t ncap = (g->cap > (int32_t)0) ? g->cap : (int32_t)4;
-  while (ncap < need) {
-    if (ncap > (int32_t)1073741823) {
-      ncap = need;
-      break;
-    }
-    ncap = ncap * (int32_t)2;
-  }
-  const size_t nbytes = (size_t)ncap * sizeof(int);
-  if (g->stk < 0) {
-    int *nd = (int *)realloc(g->data, nbytes);
-    if ((nd == NULL) && (nbytes > (size_t)0)) {
-      abort();
-    }
-    g->data = nd;
-    g->cap = ncap;
-    return;
-  }
-  CStack *s = &t_cstk[g->stk];
-  size_t new_aligned = (nbytes + (size_t)15) & ~(size_t)15;
-  if (new_aligned == (size_t)0) {
-    new_aligned = (size_t)16;
-  }
-  if ((g->data != NULL) && (g->cap > (int32_t)0) && (s->slab != NULL)) {
-    size_t old_aligned = ((size_t)g->cap * sizeof(int) + (size_t)15) & ~(size_t)15;
-    if (old_aligned == (size_t)0) {
-      old_aligned = (size_t)16;
-    }
-    const uintptr_t d_addr = (uintptr_t)g->data;
-    const uintptr_t slab_base = (uintptr_t)((uint8_t *)s->slab + sizeof(CSlab));
-    if ((d_addr >= slab_base) && ((d_addr + (uintptr_t)old_aligned) == (uintptr_t)s->cur) && (((uintptr_t)s->endp - d_addr) >= (uintptr_t)new_aligned)) {
-      s->cur = (uint8_t *)g->data + new_aligned;
-      g->cap = ncap;
-      return;
-    }
-  }
-  int *nd = (int *)cstk_alloc(g->stk, nbytes);
-  if (g->len > (int32_t)0) {
-    memcpy(nd, g->data, (size_t)g->len * sizeof(int));
   }
   g->data = nd;
   g->cap = ncap;

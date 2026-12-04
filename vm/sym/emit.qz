@@ -185,7 +185,7 @@ fun emit_sym_emit () = c.within do
     else if wv == V_TRUE then e_op BC_PUSH_TRUE 0
     else if wv == V_FALSE then e_op BC_PUSH_FALSE 0
     else if is_int wv and as_int wv >= -32768 and as_int wv <= 32767 then e_op BC_PUSH_I (as_int wv)
-    else e_op BC_PUSH_K (e_const wv) end end end end end
+    else e_op BC_PUSH_K (e_const wv) end
   end
 
   fun e_reg_val k v = c.within do
@@ -223,7 +223,7 @@ fun emit_sym_emit () = c.within do
   fun escape w = c.within do
     let wv = w
     if is_v wv then c.raw.stmt("(void)mat_rec(" .. (c.u32 (payload wv))._c .. ");")
-    else if is_ptr wv then call_escape_real (as_hdr wv) end end
+    else if is_ptr wv then call_escape_real (as_hdr wv) end
   end
 
   fun e_push_word w = c.within do
@@ -236,10 +236,10 @@ fun emit_sym_emit () = c.within do
       else if loc >= SYM_RETS and loc < SYM_RETS + u32 8 then e_op BC_GET_RET (i32 (loc - SYM_RETS))
       else if loc == LOC_NRETS then e_op BC_PUSH_NRETS 0
       else if loc == LOC_HEAP then vm_error "internal: heap location pushed without object"
-      else e_op BC_PUSH_L (i32 (loc - u32 1)) end end end end
+      else e_op BC_PUSH_L (i32 (loc - u32 1)) end
     else
       e_push_val wv
-    end end
+    end
   end
 
   -- materialize a virtual object into the residue (PE.md §7.2): identity first (cycles end), then fields
@@ -253,7 +253,9 @@ fun emit_sym_emit () = c.within do
     let nf = int ((rec_of id).f.len)
     for i in range(0, nf) do escape ((rec_of id).f[i].w) end
     let r0 = rec_of id
-    let kind = r0.kind; let sop = r0.sop; let gk = r0.gkind; let qp = r0.proto
+    let kind = r0.kind
+    let sop = select(r0.sop >= 0 and r0.scid == active_scope (r0.sop), r0.sop, -1)
+    let gk = r0.gkind; let qp = r0.proto
     if kind == RK_TABLE then
       if sop >= 0 then e_op BC_NEWOBJ_S (i32 sop) else e_op BC_NEWOBJ 0 end
     else if kind == RK_GROW then
@@ -261,7 +263,7 @@ fun emit_sym_emit () = c.within do
     else
       let cbc = select(sop == 0, BC_NEWCLO_S0, select(sop == 1, BC_NEWCLO_S1, BC_NEWCLO))
       e_op cbc (e_const (mk_ptr (qp.closure)))
-    end end
+    end
     e_op BC_POP_L (i32 res)
     for i in range(0, int ((rec_of id).f.len)) do
       let key = (rec_of id).f[i].key
@@ -270,7 +272,7 @@ fun emit_sym_emit () = c.within do
       e_push_word w
       if kind == RK_TABLE then e_op BC_SETF (i32 key)
       else if kind == RK_GROW then e_op BC_PUSH 0
-      else e_op BC_SETU (i32 key) end end
+      else e_op BC_SETU (i32 key) end
     end
     -- closure upvalues are immutable; other objects may be mutated by unknown code from here
     if kind != RK_CLO then (rec_of id).f:clear () end
@@ -323,7 +325,7 @@ fun emit_sym_emit () = c.within do
       else if h.type == OBJ_CLOSURE then
         let cl = obj_as ObjClosure h
         for i in range(u32 0, cl.h.aux) do escape (cl.upv[i]) end
-      end end end
+      end
     end
     rs_unspill sp
   end
@@ -365,7 +367,7 @@ fun emit_sym_emit () = c.within do
     for j in range(dd - nn, dd) do
       if not (is_u (t_of rp j)) then
         if first < 0 then first = j end
-      else if first >= 0 then mixed = 1 end end
+      else if first >= 0 then mixed = 1 end
     end
     if first >= 0 then
       if mixed != 0 then
@@ -397,10 +399,10 @@ fun emit_sym_emit () = c.within do
       let loc = payload wv
       if loc == U_HERE then vm_error "internal: implicit unknown loaded"
       else if loc < SYM_RETS then e_opr BC_LDL_R kk (i32 loc - 1)
-      else e_push_word wv; e_opr BC_POP_R kk 0 end end
+      else e_push_word wv; e_opr BC_POP_R kk 0 end
     else
       e_reg_val kk wv
-    end end
+    end
   end
 
   fun e_reg_input regs k = c.within do
@@ -411,7 +413,7 @@ fun emit_sym_emit () = c.within do
       e_opr BC_LDL_R kk (i32 (call_mat_rec (payload w)))
     else
       e_reg_val kk w
-    end end
+    end
   end
 
   fun e_store l w = c.within do

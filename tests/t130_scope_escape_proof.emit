@@ -1,0 +1,4 @@
+obj.new.s0 ()
+obj.new.s1 ()
+scope.enter.s0
+scope.exit.s0

@@ -698,7 +698,7 @@ fun emit_obs_builtins ot = c.within do
           if ok != 0 then hit = 1; break () end
         end
       end
-    end end
+    end
     hit
   end
 
@@ -860,7 +860,7 @@ fun emit_obs_builtins ot = c.within do
             else if vl[0] != char 0 and sa[0] != char 0 then snprintf(buf, sizeof buf, "%s [%s]", vl, sa)
             else if ty[0] != char 0 then snprintf(buf, sizeof buf, "%s", ty)
             else if vl[0] != char 0 then snprintf(buf, sizeof buf, "%s", vl)
-            else snprintf(buf, sizeof buf, "alloc: %s", sa) end end end end end end
+            else snprintf(buf, sizeof buf, "alloc: %s", sa) end
           else
             hsp = select(best_ri >= 0, ms.refs.data[best_ri].use_span, sym_ent.span)
             if sym_ent.sig != null and sym_ent.sig[0] != char 0 then snprintf(buf, sizeof buf, "%s", sym_ent.sig)
@@ -1031,7 +1031,7 @@ fun emit_obs_builtins ot = c.within do
           var (arr char 128) lbuf = zero
           if has_ty != 0 and sa[0] != char 0 then snprintf(lbuf, sizeof lbuf, ": %s %s", f.type_str, sa)
           else if has_ty != 0 then snprintf(lbuf, sizeof lbuf, ": %s", f.type_str)
-          else snprintf(lbuf, sizeof lbuf, " %s", sa) end end
+          else snprintf(lbuf, sizeof lbuf, " %s", sa) end
           let t = table_new_unrooted (); pins[1] = mk_ptr t
           vm_set_field(t, "line",     mk_int (i32 ln))
           vm_set_field(t, "col",      mk_int (i32 ecl))

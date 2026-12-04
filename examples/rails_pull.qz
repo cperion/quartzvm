@@ -94,7 +94,7 @@ fun html_escape_into(buf, s) =
     else if c == 60 then buf:put "&lt;"
     else if c == 62 then buf:put "&gt;"
     else if c == 34 then buf:put "&quot;"
-    else buf:byte c end end end end
+    else buf:byte c end
     i = i + 1
   end
   nil
@@ -110,7 +110,7 @@ fun json_escape_into(buf, s) =
     else if c == 10 then buf:put "\\n"
     else if c == 13 then buf:put "\\r"
     else if c == 9  then buf:put "\\t"
-    else buf:byte c end end end end end
+    else buf:byte c end
     i = i + 1
   end
   buf:byte 34
@@ -121,7 +121,7 @@ fun hex_digit c =
   if c >= 48 and c <= 57 then c - 48
   else if c >= 65 and c <= 70 then c - 55
   else if c >= 97 and c <= 102 then c - 87
-  else -1 end end end
+  else -1 end
 end
 
 fun url_decode s =
@@ -135,7 +135,7 @@ fun url_decode s =
       let h1 = hex_digit (s[i + 1]); let h2 = hex_digit (s[i + 2])
       if h1 >= 0 and h2 >= 0 then buf:byte (h1 * 16 + h2); i = i + 3
       else buf:byte c; i = i + 1 end
-    else buf:byte c; i = i + 1 end end
+    else buf:byte c; i = i + 1 end
   end
   string buf
 end
@@ -152,7 +152,7 @@ fun parse_kv(s, out) =
       out[url_decode (str_slice(s, i, eq))] = url_decode (str_slice(s, eq + 1, amp))
     else if amp > i then
       out[url_decode (str_slice(s, i, amp))] = ""
-    end end
+    end
     i = amp + 1
   end
   out
@@ -408,7 +408,7 @@ fun build_pull_app(sq, db) =
       let id = (str_slice(path, 7, path.len)):to_int ()
       delete_post id
       return format_wire(200, "OK", "application/json", "{\"deleted\":" .. str id .. "}", ka)
-    end end end end
+    end
     format_wire(404, "Not Found", "text/plain", "404 Not Found", ka)
   end
 

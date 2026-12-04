@@ -7,7 +7,7 @@ end
 print fib 20
 
 fun clamp(x: dbl, lo: dbl, hi: dbl): dbl =
-  if x < lo then lo else if x > hi then hi else x end end
+  if x < lo then lo else if x > hi then hi else x end
 end
 print clamp(7.5, 0.0, 5.0)
 

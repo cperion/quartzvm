@@ -63,7 +63,7 @@ fun is_space c = c == 32 or c == 9 or c == 10 or c == 13
 fun hex_val c =
   if c >= 48 and c <= 57 then c - 48
   else if c >= 65 and c <= 70 then c - 55
-  else c - 87 end end
+  else c - 87 end
 end
 
 -- Check `[===...[` starting at `p`; returns number of `=` signs, or -1 if not a long bracket
@@ -93,7 +93,7 @@ fun push_qz_escaped(buf, ch) =
   else if ch == 13 then buf:push 92; buf:push 114
   else if ch == 9  then buf:push 92; buf:push 116
   else if ch == 0  then buf:push 92; buf:push 48
-  else buf:push ch end end end end end end
+  else buf:push ch end
 end
 
 fun lex_lua src =
@@ -141,7 +141,7 @@ fun lex_lua src =
             push_qz_escaped(buf, v & 255)
           else
             buf:push nx; p = p + 2
-          end end end end end end end end end
+          end
         else
           push_qz_escaped(buf, ch)
           p = p + 1
@@ -194,8 +194,8 @@ fun lex_lua src =
         toks:push [ k = "op", v = s2 ]; p = p + 2
       else
         toks:push [ k = "op", v = str_slice(src, p, p + 1) ]; p = p + 1
-      end end
-    end end end end end end
+      end
+    end
   end
   toks:push [ k = "eof", v = "" ]
   toks
@@ -345,7 +345,7 @@ fun parse_table p =
       let ve = parse_expr p
       fields:push [ kind = "arr", v = ve ]
       has_arr = true
-    end end
+    end
     if p_is_op(p, ",") or p_is_op(p, ";") then p_eat p end
   end
   p_expect_op(p, "}")
@@ -381,7 +381,7 @@ fun parse_table p =
     let f = fields[i]
     if f.kind == "dyn" then out = out .. "; " .. tn .. "[" .. f.k .. "] = " .. f.v
     else if f.kind == "rec" then out = out .. "; " .. tn .. "." .. f.k .. " = " .. f.v
-    else out = out .. "; " .. tn .. "[" .. str idx .. "] = " .. f.v; idx = idx + 1 end end
+    else out = out .. "; " .. tn .. "[" .. str idx .. "] = " .. f.v; idx = idx + 1 end
     i = i + 1
   end
   out .. "; " .. tn .. " end) ()"
@@ -422,7 +422,7 @@ fun parse_postfix(p, base) =
       e = e .. "(" .. parse_table p .. ")"
     else
       return e
-    end end end end end end
+    end
   end
   e
 end
@@ -501,7 +501,7 @@ fun parse_unary p =
   else if p_is_op(p, "-") then p_eat p; "(-(" .. parse_unary p .. "))"
   else if p_is_op(p, "#") then p_eat p; "_lua_len(" .. parse_unary p .. ")"
   else if p_is_op(p, "~") then p_eat p; "(~(" .. parse_unary p .. "))"
-  else parse_primary p end end end end
+  else parse_primary p end
 end
 
 fun parse_prec(p, min_p) =
@@ -516,7 +516,7 @@ fun parse_prec(p, min_p) =
     else if op == ".." then a = "_lua_cat(" .. a .. ", " .. b .. ")"
     else if op == "~=" then a = a .. " != " .. b
     else if op == "~"  then a = a .. " ^ " .. b
-    else a = a .. " " .. op .. " " .. b end end end end end
+    else a = a .. " " .. op .. " " .. b end
     pr = bin_prec (p_cur p)
   end
   a
@@ -700,7 +700,7 @@ fun parse_stmt p =
         else
           e_step = parse_expr p
           step_dir = 0
-        end end
+        end
       end
       p_expect_id(p, "do")
       scope_push p
@@ -739,7 +739,7 @@ fun parse_stmt p =
              pad .. "    " .. v0 .. " = " .. v0 .. " + " .. stp .. "\n" ..
              pad .. "  end\n" ..
              pad .. "end\n"
-      end end
+      end
       return wrap_brk_loop(pad, tok, used, lp)
     end
     -- Generic for: `for k, v in iter_expr do ... end`
@@ -768,7 +768,7 @@ fun parse_stmt p =
       pad .. "  let " .. f_v .. " = " .. iters[0] .. "; let " .. s_v .. " = " .. iters[1] .. "; let " .. c_v .. "0 = nil\n"
     else
       pad .. "  let " .. f_v .. " = " .. iters[0] .. "; let " .. s_v .. " = " .. iters[1] .. "; let " .. c_v .. "0 = " .. iters[2] .. "\n"
-    end end
+    end
     let lp = pad .. "if true then\n" ..
              init_line ..
              pad .. "  var " .. c_v .. " = " .. c_v .. "0\n" ..
@@ -955,7 +955,7 @@ meta LuaTblM = [
   @set = fun (self, k, v) do
     if k is int then lua_arr_set(self._arr, k, v)
     else if k is str then lua_rawset_str(self, k, v)
-    else @.error ("lua: unsupported table key " .. str k) end end
+    else @.error ("lua: unsupported table key " .. str k) end
   end
 ]
 
@@ -1042,7 +1042,7 @@ end
 fun lua_tostring v =
   if v == nil then "nil"
   else if v is str then v
-  else str v end end
+  else str v end
 end
 
 fun lua_type v =
@@ -1051,7 +1051,7 @@ fun lua_type v =
   else if v is int or v is dbl then "number"
   else if v is str then "string"
   else if v is table or v is grow then "table"
-  else "function" end end end end end
+  else "function" end
 end
 
 fun lua_tonumber(v, base...) =
@@ -1064,7 +1064,7 @@ fun lua_tonumber(v, base...) =
   if i >= n then return nil end
   var neg = false
   if s[i] == 45 then neg = true; i = i + 1
-  else if s[i] == 43 then i = i + 1 end end
+  else if s[i] == 43 then i = i + 1 end
   if base.len > 0 and base[0] != nil then
     let b = base[0]
     var acc = 0
@@ -1074,7 +1074,7 @@ fun lua_tonumber(v, base...) =
       let d = if c >= 48 and c <= 57 then c - 48
               else if c >= 65 and c <= 90 then c - 55
               else if c >= 97 and c <= 122 then c - 87
-              else -1 end end end
+              else -1 end
       if d < 0 or d >= b then return nil end
       acc = acc * b + d; any = true; i = i + 1
     end
@@ -1102,14 +1102,14 @@ fun lua_tonumber(v, base...) =
     is_flt = true; i = i + 1
     var eneg = false
     if i < n and s[i] == 45 then eneg = true; i = i + 1
-    else if i < n and s[i] == 43 then i = i + 1 end end
+    else if i < n and s[i] == 43 then i = i + 1 end
     var ev = 0
     for i < n and is_digit (s[i]) do ev = ev * 10 + (s[i] - 48); i = i + 1 end
     if eneg then ev = -ev end
     fv = fv * LIBM.pow(10.0, dbl ev)
   end
   if is_flt then if neg then -fv else fv end
-  else if neg then -iv else iv end end
+  else if neg then -iv else iv end
 end
 
 fun lua_str_sub(s, i, j...) =
@@ -1243,7 +1243,7 @@ fun lua_str_format(fmt, args...) =
         else if spec == 88  then piece = lua_hex_str(a, true)
         else if spec == 99  then piece = lua_str_char (int a)
         else if spec == 113 then piece = "\"" .. lua_tostring a .. "\""
-        else piece = lua_tostring a end end end end end end end
+        else piece = lua_tostring a end
         if width > piece.len then
           let padc = if zero_pad and not left_align then 48 else 32 end
           let pad_n = width - piece.len
@@ -1400,7 +1400,7 @@ fun make_lua_env () =
     let a = @.arity f
     if a == 0 then f ()
     else if a == 1 then f s
-    else f(s, v) end end
+    else f(s, v) end
   end
   env["_lua_pow"] = fun (a, b) do LIBM.pow(dbl a, dbl b) end
   env["_lua_idiv"] = fun (a, b) do int (LIBM.floor (dbl a / dbl b)) end
@@ -1522,8 +1522,8 @@ fun make_lua_env () =
     modf       = fun x do let ip = LIBM.floor (dbl x); int ip, dbl x - ip end,
     rad        = fun x do dbl x * (3.141592653589793 / 180.0) end,
     deg        = fun x do dbl x * (180.0 / 3.141592653589793) end,
-    tointeger  = fun x do if x is int then x else if x is dbl and dbl (int x) == x then int x else nil end end end,
-    type       = fun x do if x is int then "integer" else if x is dbl then "float" else nil end end end,
+    tointeger  = fun x do if x is int then x else if x is dbl and dbl (int x) == x then int x else nil end end,
+    type       = fun x do if x is int then "integer" else if x is dbl then "float" else nil end end,
     min        = fun (a, xs...) do
       var m = a; var i = 0
       for i < xs.len do if xs[i] < m then m = xs[i] end; i = i + 1 end
@@ -1539,7 +1539,7 @@ fun make_lua_env () =
       rng_seed = (rng_seed * 1103515245 + 12345) & 2147483647
       if a.len == 0 then dbl rng_seed / 2147483648.0
       else if a.len == 1 then (rng_seed % a[0]) + 1
-      else a[0] + (rng_seed % (a[1] - a[0] + 1)) end end
+      else a[0] + (rng_seed % (a[1] - a[0] + 1)) end
     end,
     pi         = 3.141592653589793,
     huge       = 1.0 / 0.0,
@@ -1632,4 +1632,4 @@ else
   run_lua_file("bench/fib.lua",    false)
   run_lua_file("bench/inline.lua", false)
   run_lua_file("bench/alloc.lua",  false)
-end end
+end

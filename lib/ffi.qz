@@ -102,7 +102,7 @@ fun build_struct(name: str, spec) =
       let ct = ctype_id ft
       if ct <= 0 then @.error ("ffi.struct: unsupported field type for '" .. f.name .. "'") end
       cfields:push [ name = f.name, offset = off, ctype = ct, sub_cid = 0 ]
-    end end
+    end
     off = off + fl.sz
   end
   let total_sz = align_up(off, max_al)

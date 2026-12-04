@@ -305,7 +305,7 @@ fun lbbv_cfg_module () =
           end
         end
       end
-    end end
+    end
 
     let loop_writes = []
     if has_writes then
@@ -377,7 +377,7 @@ fun lbbv_cfg_module () =
           let sb = string:new
           sb:put ("  pc " .. str u)
           if leader[u] == 2 then sb:put " [LOOP]"
-          else if leader[u] == 1 then sb:put " [L1]" end end
+          else if leader[u] == 1 then sb:put " [L1]" end
           if loop_depth[u] > 0 then sb:put (" d=" .. str (loop_depth[u])) end
           sb:put " -> ["
           var first = true

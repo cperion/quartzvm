@@ -52,7 +52,7 @@ fun scan_csv(s: str, on_field, on_row) =
         on_row ()
       else
         fail("unexpected byte after a quoted field", i)
-      end end
+      end
     end
   end
 end
@@ -80,7 +80,7 @@ fun put_string(out, s: str, a: int, b: int, quoted: bool) =
       out:put "\\u00"
       out:byte (HEX[c >> 4])
       out:byte (HEX[c & 15])
-    end end end end end end end end
+    end
     j = j + 1
   end
   out:byte 34
@@ -133,7 +133,7 @@ end
 fun put_value(out, s: str, a: int, b: int, quoted: bool) =
   if a == b then out:put "null"
   else if is_word(s, a, b, "true") or is_word(s, a, b, "false") or is_number(s, a, b) then put_bytes(out, s, a, b)
-  else put_string(out, s, a, b, quoted) end end
+  else put_string(out, s, a, b, quoted) end
 end
 
 -- ── The converter ───────────────────────────────────────────────────────────

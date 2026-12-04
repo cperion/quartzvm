@@ -30,7 +30,7 @@ fun emit_str_dispatch s rules on_miss = c.within do
           let cond =
             if rest.len == 0 then s[1] == char 0
             else if rest.len == 1 then s[1] == rest[0] and s[2] == char 0
-            else strcmp(s + 1, rest) == 0 end end
+            else strcmp(s + 1, rest) == 0 end
           if cond then r.run (); return end
         end
       end
@@ -216,7 +216,7 @@ c.unit bc_qasm = do
             if s[0] == char "+" or s[0] == char "-" then s = s + 1 end
             for isdigit (int (u8 (s[0]))) != 0 do s = s + 1 end
           end
-        end end
+        end
         push_tok QT_NUM line (s1_slice_dup(st, s))
         continue ()
       end
@@ -281,7 +281,7 @@ c.unit bc_qasm = do
     var int res = 0
     if t.k == QT_NUM or t.k == QT_STR or t.k == QT_META then res = 1
     else if t.k == QT_ID and strcmp(t.s, "end") != 0 then res = 1
-    else res = int (qp_is_p cp (char "(") or qp_is_p cp (char "[") or qp_colon_blk cp) end end
+    else res = int (qp_is_p cp (char "(") or qp_is_p cp (char "[") or qp_colon_blk cp) end
     res
   end
 
@@ -319,7 +319,7 @@ c.unit bc_qasm = do
           c.p = c.p + i32 1; qp_skip_nl c
           qn_add_kv(c, tb, key, qp_call c); qp_skip_nl c
           if qp_is_p c (char ",") then c.p = c.p + i32 1; qp_skip_nl c
-          else if not (qp_is_p c (char "]")) then asm_set_loc(null, (qp_pk c).line); asm_die "expected ',' or ']' in table" end end
+          else if not (qp_is_p c (char "]")) then asm_set_loc(null, (qp_pk c).line); asm_die "expected ',' or ']' in table" end
         end
         c.p = c.p + i32 1; return tb
       end
@@ -327,7 +327,7 @@ c.unit bc_qasm = do
       for not (qp_is_p c (char "]")) do
         qn_add(c, ls, qp_call c); qp_skip_nl c
         if qp_is_p c (char ",") then c.p = c.p + i32 1; qp_skip_nl c
-        else if not (qp_is_p c (char "]")) then asm_set_loc(null, (qp_pk c).line); asm_die "expected ',' or ']' in list" end end
+        else if not (qp_is_p c (char "]")) then asm_set_loc(null, (qp_pk c).line); asm_die "expected ',' or ']' in list" end
       end
       c.p = c.p + i32 1; return ls
     end
@@ -518,7 +518,7 @@ c.unit bc_qasm = do
         if ep[0] != char 0 then asm_die("bad literal '%s'", sv) end
         l.v = val_mkdbl d
       end
-    end end end end end
+    end
     l
   end
 
@@ -579,7 +579,7 @@ c.unit bc_qasm = do
     else if strcmp(sv, "i32") == 0 then k = 2
     else if strcmp(sv, "f64") == 0 then k = 3
     else if strcmp(sv, "boxed") == 0 then k = 4
-    else k = int (parse_int sv) end end end end end
+    else k = int (parse_int sv) end
     k
   end
 
@@ -620,8 +620,8 @@ c.unit bc_qasm = do
       let idx = find_named_local(c, s)
       if idx >= 0 then asm_fn_op_raw(fid, BC_PUSH_L, i32 idx, line)
       else if is_small_int(s, ref si) != 0 then asm_fn_op_raw(fid, BC_PUSH_I, si, line)
-      else asm_fn_op_raw(fid, BC_PUSH_K, add_qlit(fid, parse_lit_str s), line) end end
-    end end end end
+      else asm_fn_op_raw(fid, BC_PUSH_K, add_qlit(fid, parse_lit_str s), line) end
+    end
   end
 
   fun emit_reg_set(ctx, r, vid) = c.within do
@@ -648,11 +648,11 @@ c.unit bc_qasm = do
         let idx = find_named_local(cp, s)
         if idx >= 0 then asm_fn_op_raw(fid, BC_LDL_R + rv, i32 idx, line)
         else asm_fn_op_raw(fid, BC_MOVK_R + rv, add_qlit(fid, parse_lit_str s), line) end
-      end end
+      end
     else
       emit_val(cp, vv)
       asm_fn_op_raw(fid, BC_POP_R + rv, i32 0, line)
-    end end
+    end
     nil
   end
 
@@ -1016,12 +1016,12 @@ c.unit bc_qasm = do
           else if strcmp(key, "upvs")   == 0 then nup[0] = v
           else if strcmp(key, "vararg") == 0 then vap[0] = v
           else if strcmp(key, "over")   == 0 then ovp[0] = v
-          else asm_die("unknown function spec key '%s'", key) end end end end end
+          else asm_die("unknown function spec key '%s'", key) end
           ch = cp.nodes.data[ch].next_sib
         end
       else
         asm_die "expected param count or [params = N, locals = M, upvs = K]"
-      end end
+      end
     end
     nil
   end
@@ -1089,8 +1089,8 @@ c.unit bc_qasm = do
         commit_dataset(cp, ref ds, qn_kid(cp, sid, i32 1), qn_kid(cp, sid, i32 3), i32 (-1))
       else
         asm_die("unknown top-level form '%s'", kwv)
-      end end end end
-    end end
+      end
+    end
     nil
   end
 
@@ -1124,7 +1124,7 @@ c.unit bc_qasm = do
         if rhs.nkids != i32 4 then asm_die "data <name> = path <base> sym.<f>" end
         dd.kind = DK_PATH; dd.base = q_parse_lit(cp, qn_kid(cp, rhs_id, i32 2))
         dd.sym = sym_intern (q_need_sym(cp, qn_kid(cp, rhs_id, i32 3), "path"))
-      else asm_die("unknown data form '%s'", fk) end end end end
+      else asm_die("unknown data form '%s'", fk) end
       cp.ddecls:push dd
     else if strcmp(kw, "global") == 0 or strcmp(kw, "const") == 0 then
       let isconst = int (kw[0] == char "c")
@@ -1155,7 +1155,7 @@ c.unit bc_qasm = do
       emit_block(cp, body_id)
     else
       asm_die("unknown top-level declaration '%s'", kw)
-    end end end end
+    end
     nil
   end
 
@@ -1241,7 +1241,7 @@ c.unit bc_qasm = do
           g_globals[dd.g] = mk_ptr (closure_new_upv qp)
         else
           g_globals[dd.g] = vm_getf(dd.sym, resolve_qlit (ref (dd.base)))
-        end end end
+        end
       end
       for i in range(i32 0, cp.dsets.len) do
         let ds = ref (cp.dsets.data[i])
@@ -1255,7 +1255,7 @@ c.unit bc_qasm = do
           end
         else
           vm_setu(ds.idx, ov, resolve_qlit (ref (ds.val)))
-        end end
+        end
       end
       for i in range(i32 0, cp.dsets.len) do
         let ds = ref (cp.dsets.data[i])
@@ -1432,7 +1432,7 @@ c.unit bc_qasm = do
     else if h.type == u8 OBJ_CLOSURE then
       let cl = obj_as ObjClosure h
       for i in range(u32 0, cl.h.aux) do d_collect(d, cl.upv[i]) end
-    end end end
+    end
   end
 
   fun dump_const(d, out, v) = c.within do
@@ -1460,7 +1460,7 @@ c.unit bc_qasm = do
         if idx >= 0 then d_name(dp, op, idx); printed = 1 end
       end
       if printed == 0 then fputs("nil", op) end
-    end end end end end end
+    end
     nil
   end
 
@@ -1478,7 +1478,7 @@ c.unit bc_qasm = do
       else if h.type == u8 OBJ_TABLE then fputs("table ()\n", op)
       else if h.type == u8 OBJ_GROW then let gk = h.aux & u32 255; fprintf(op, "grow %s\n", gk_names[select(gk < u32 5, gk, u32 0)])
       else if h.type == u8 OBJ_CLOSURE then fprintf(op, "clo %s\n", (obj_as ObjClosure h).proto.name)
-      else fputs("table ()\n", op) end end end end
+      else fputs("table ()\n", op) end
     end
     for i in range(i32 0, dp.objs.len) do
       let h = dp.objs.data[i].h
@@ -1506,7 +1506,7 @@ c.unit bc_qasm = do
             if (g.h.aux & 255) == u32 GK_U8 then fprintf(op, "%u", u32 (((ptr u8) (g.data))[gi]))
             else if (g.h.aux & 255) == u32 GK_I32 then fprintf(op, "%d", int (((ptr i32) (g.data))[gi]))
             else if (g.h.aux & 255) == u32 GK_F64 then dump_const(dp, op, val_mkdbl (((ptr f64) (g.data))[gi]))
-            else dump_const(dp, op, ((ptr Val) (g.data))[gi]) end end end
+            else dump_const(dp, op, ((ptr Val) (g.data))[gi]) end
           end
           fputs("]\n", op)
         end
@@ -1516,7 +1516,7 @@ c.unit bc_qasm = do
           fputs("  set.upv ", op); d_name(dp, op, int i)
           fprintf(op, " %u ", ui); dump_const(dp, op, cl.upv[ui]); fputc(10, op)
         end
-      end end end
+      end
     end
     for i in range(u32 1, pg.nglobals) do
       if gu[i] == u8 0 then continue () end

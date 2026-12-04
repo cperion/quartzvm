@@ -165,12 +165,15 @@ static Val vm_scope_builtin(Val *a, int n, GcRoots *r) {
   rv->cstk[1] = cstk_mark(1);
   gc_sstack_mark(rv->sstk);
   gc_sdepth_mark(rv->sdepth);
+  g_sdepth[0] = g_sdepth[0] + (uint32_t)1;
+  g_sdepth[1] = g_sdepth[1] + (uint32_t)1;
   rv->sym = sym_nl_save();
   rv->prev = nl_top;
   nl_top = rv;
   if (setjmp(rec.jb) == 0) {
     rec.vals[2] = vm_call_closure((ObjClosure *)AS_PTR(a[2]), NULL, 0, r);
     nl_top = rec.prev;
+    gc_sdepth_reset(rec.sdepth);
     Val *ds = &rec.vals[1];
     GcRoots *rv_1 = r;
     if (IS_PTR(ds[0]) && (((ObjHeader *)AS_PTR(ds[0]))->type == OBJ_GROW)) {
@@ -293,12 +296,15 @@ static Val vm_trap_return_builtin(Val *a, int n, GcRoots *r) {
   rv->cstk[1] = cstk_mark(1);
   gc_sstack_mark(rv->sstk);
   gc_sdepth_mark(rv->sdepth);
+  g_sdepth[0] = g_sdepth[0] + (uint32_t)1;
+  g_sdepth[1] = g_sdepth[1] + (uint32_t)1;
   rv->sym = sym_nl_save();
   rv->prev = nl_top;
   nl_top = rv;
   if (setjmp(rec.jb) == 0) {
     rec.vals[2] = vm_call_closure((ObjClosure *)AS_PTR(a[0]), &rec.vals[2], 1, r);
     nl_top = rec.prev;
+    gc_sdepth_reset(rec.sdepth);
   } else {
     NlRec *rv_1 = &rec;
     cstk_rewind(0, rv_1->cstk[0]);

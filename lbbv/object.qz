@@ -112,7 +112,7 @@ fun lbbv_object_module () =
     else if kind == "staged" then StagedMethod rec
     else if kind == "query" then QueryMethod rec
     else if kind == "memo" then MemoMethod rec
-    else ProcMethod rec end end end end
+    else ProcMethod rec end
   end
 
   fun is_method_desc v =
@@ -299,7 +299,7 @@ fun lbbv_object_module () =
         end
         enqueue(self, d)
       end
-    end end end
+    end
   end
 
   fun make_staged_invoker(mname: str, mval, op_pinfo, batch_n: int, flush_fn, st_obj) =
@@ -521,7 +521,7 @@ fun lbbv_object_module () =
           end
           state[fid] = "sym"
           vals[fid]  = s.term(var_names[fid], staged.tag_of (vals[fid]))
-        end end
+        end
         nil
       end
 
@@ -539,7 +539,7 @@ fun lbbv_object_module () =
       fun compat_kind(pk: str, ck: str): bool =
         if pk == ck then true
         else if (pk == "query" or pk == "memo") and (ck == "query" or ck == "memo") then true
-        else false end end
+        else false end
       end
 
       -- A composite argument term (`d / 2`) is bound once before the parent body is inlined, so a
@@ -615,7 +615,7 @@ fun lbbv_object_module () =
                 for a in args do cargs:push a end
                 call_n(m.fn, cargs)
               end
-            end end
+            end
           end
           @.error ("lbbv.object." .. cname .. ": unknown field '" .. str key .. "'")
         end,
@@ -648,7 +648,7 @@ fun lbbv_object_module () =
             end
             state[fid] = "sym"
             vals[fid]  = s.term(var_names[fid], s.tag_of_t rhs)
-          end end
+          end
           nil
         end
       ]
@@ -857,7 +857,7 @@ fun lbbv_object_module () =
       else if q.len == 1 or stats.fused_plans < cfg.plan_cap then
         plan = compile_plan(self._sig .. "|" .. okey, q, vals, q.len == 1)
         by_ops[okey] = plan
-      end end
+      end
       if plan != nil then
         (plan.fn)(vals, ver, q_args)
         if plan.retags then self._sig_ok = false end
@@ -1142,7 +1142,7 @@ fun lbbv_object_module () =
           let v = resolve_version(self._vals, args)
           call_version(self, v, args)
         end
-      end end
+      end
     end
 
     -- ── 5. Assemble Instance Metatable (`@get`, `@set`, `flush`, Methods) ───
@@ -1183,7 +1183,7 @@ fun lbbv_object_module () =
         inst_spec[mname] = make_method_dispatcher(mname, mval, owner_parent_of mname)
       else
         inst_spec[mname] = mval
-      end end end
+      end
     end
 
     let inst_meta = meta inst_spec
@@ -1247,7 +1247,7 @@ fun lbbv_object_module () =
         else
           cols:push (grow.val 0)
           col_tags:push nil
-        end end
+        end
         ci = ci + 1
       end
 
@@ -1273,7 +1273,7 @@ fun lbbv_object_module () =
             s.code v
           else
             "dbl(" .. s.code v .. ")"
-          end end
+          end
         else
           s.code v
         end
@@ -1652,7 +1652,7 @@ fun lbbv_object_module () =
         else
           let c0 = cs[0]; let c1 = cs[1]; let c2 = cs[2]; let c3 = cs[3]
           return (fun i do if i < n then i + 1, c0[i], c1[i], c2[i], c3[i] end end), 0
-        end end end
+        end
       end
       arena_spec["icols"] = fun (self, fnames_in...) do
         let k = fnames_in.len
@@ -1680,7 +1680,7 @@ fun lbbv_object_module () =
         else
           let c0 = cs[0]; let c1 = cs[1]; let c2 = cs[2]
           return (fun i do if i < n then i + 1, i, c0[i], c1[i], c2[i] end end), 0
-        end end
+        end
       end
       arena_spec["get"] = fun (self, row: int, fname: str) do
         let id = fidx[fname]
@@ -1781,7 +1781,7 @@ fun lbbv_object_module () =
           end
         else if mval is StagedMethod then
           arena_spec[mname] = make_staged_invoker(mname, mval, owner_parent_of mname, cfg.batch, force_arena, a_stats)
-        end end end
+        end
       end
 
       let arena_meta = meta arena_spec

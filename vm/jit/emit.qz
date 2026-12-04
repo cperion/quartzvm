@@ -181,7 +181,7 @@ fun emit_emit () = c.within do
     for fld in JIT_SPEC.JSTATE_HDR_FIELDS do
       if fld.kind == "i8" then d[fld.name] = i8 (up_b(b, n))
       else if fld.kind == "u8" then d[fld.name] = up_b(b, n)
-      else up_m(b, n, d[fld.name]) end end
+      else up_m(b, n, d[fld.name]) end
     end
     memcpy(d.phys, b + n, sizeof (d.phys)); n = n + sizeof (d.phys)
     for i in range(0, int NREGS) do d.v[i] = up_vval(b, n) end
@@ -191,7 +191,7 @@ fun emit_emit () = c.within do
       for i in range(0, knl) do d.loc[i] = up_vval(b, n) end
     else if knl > 0 then
       memset(d.loc, 0, usize knl * sizeof VVal)
-    end end
+    end
     memset(d.ret, 0, sizeof (d.ret))
     if d.last_nrets >= i8 2 then
       for j in range(1, int (d.last_nrets)) do d.ret[j] = up_vval(b, n) end
@@ -223,7 +223,7 @@ fun emit_emit () = c.within do
       for fld in JIT_SPEC.IFRAME_HDR_FIELDS do
         if fld.kind == "i8" then f[fld.name] = i8 (up_b(b, n))
         else if fld.kind == "u8" then f[fld.name] = up_b(b, n)
-        else up_m(b, n, f[fld.name]) end end
+        else up_m(b, n, f[fld.name]) end
       end
       f.clo = up_vval(b, n)
       let sm = up_b(b, n)
@@ -519,7 +519,7 @@ fun emit_emit () = c.within do
           add_site(P, int (h.kind), int (h.sym), h.add, dst, int (id == UOP_JMP))
         end
         S = select(is_site (int (h.sym)), u64 (uintptr tend), hv[h.sym])
-      end end
+      end
       write_reloc(P, int (h.kind), S, i64 (h.add))
     end
     curp[0] = tend
@@ -590,7 +590,7 @@ fun emit_emit () = c.within do
     end
     if g_jit.cur_frames_n != u8 0 then
       if curp == ref (g_jit.code_cur) then code_span_record(uintptr p, uintptr (curp[0]))
-      else if curp == ref (g_jit.stub_cur) then stub_span_record(uintptr p, uintptr (curp[0])) end end
+      else if curp == ref (g_jit.stub_cur) then stub_span_record(uintptr p, uintptr (curp[0])) end
     end
     p
   end
@@ -673,7 +673,7 @@ fun emit_emit () = c.within do
         for k in SITES do
           case (c.name (k.sym)) do
             if op[k.code] != null then patch_site(ref s, op[k.code])
-            else if op[k.stub] != null then stub_site(op[k.stub], s) end end
+            else if op[k.stub] != null then stub_site(op[k.stub], s) end
           end
         end
       end
@@ -891,7 +891,7 @@ fun emit_emit () = c.within do
           done[c0] = u8 1; rem = rem - 1
           for j in range(0, ng) do
             if done[j] == u8 0 then
-              if gs[j] == a then gs[j] = b else if gs[j] == b then gs[j] = a end end
+              if gs[j] == a then gs[j] = b else if gs[j] == b then gs[j] = a end
             end
           end
           for j in range(0, ng) do
@@ -1147,7 +1147,7 @@ fun emit_edges () = c.within do
         ubuf_flush (); align_code(g_jit.ecur, deref (g_jit.eend))
         void (vinsert_entry(js, deref (g_jit.ecur)))
         if widened == 0 and nv[0] < u8 255 then nv[0] = nv[0] + u8 1 end
-      end end
+      end
     end
   end
 
@@ -1277,7 +1277,7 @@ fun emit_edges () = c.within do
           iv = int (bop.dst); end_r = int (bop.a); ok_bh = 1
         else if bop.kind == u8 TK_BGE_RI then
           iv = int (bop.dst); end_r = -1; end_k = i32 (i64 (bop.imm)); ok_bh = 1
-        end end
+        end
         if ok_bh != 0 then
           let vh = (ptr VHead) (jit_alloc (sizeof VHead))
           vh.addr = g_jit.vh_pend_addr

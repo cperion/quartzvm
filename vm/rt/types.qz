@@ -51,7 +51,7 @@ c.unit types_mod = do
     if is_ptr vv then
       let h = as_hdr vv
       if h.type == OBJ_TABLE then res = shape_meta (h.aux)
-      else if h.type == OBJ_GROW then res = (obj_as ObjGrow h).meta end end
+      else if h.type == OBJ_GROW then res = (obj_as ObjGrow h).meta end
     end
     res
   end
@@ -486,7 +486,7 @@ c.unit types_mod = do
       res = tgv
     else
       vm_error("meta target must be a table or grow, got %s", val_type_name tgv)
-    end end
+    end
     res
   end
 
@@ -595,6 +595,7 @@ c.unit types_mod = do
     if nm != V_NIL then table_set_raw(ref sv, FSYM_AT_NAME, nm, r) end
     table_set_raw(ref sv, FSYM_AT_CHECKED, V_TRUE, r)
     table_set_raw(ref sv, SYM_META, mk_ptr g_meta_type, r)
+    (as_hdr sv).flags = (as_hdr sv).flags | u8 OF_SEALED
     sv
   end
 
@@ -608,6 +609,7 @@ c.unit types_mod = do
     var Val sv = spec
     table_set_raw(ref sv, FSYM_AT_CHECKED, V_TRUE, r)
     table_set_raw(ref sv, SYM_META, mk_ptr g_meta_type, r)
+    (as_hdr sv).flags = (as_hdr sv).flags | u8 OF_SEALED
     sv
   end
 

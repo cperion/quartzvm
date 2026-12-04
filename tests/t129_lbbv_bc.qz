@@ -198,7 +198,7 @@ let m3 = lbbv.machine 16:
     loop 1
   else
     halt (reg 14)
-  end end
+  end
 end
 let run3 = m3.entry 0
 assert_eq(run3(5, 0, 0, 0, 0, 0, 0, 0), 225, "stencil wide 16 regs")
@@ -218,7 +218,7 @@ let m_guard = lbbv.machine 3:
     halt (reg 0)
   else
     halt (-1)
-  end end
+  end
 end
 let run_g = m_guard.entry 0
 assert_eq(run_g(5, 42, 0), 8.4, "stencil guard+swap+move nz")
@@ -238,7 +238,7 @@ let m_wg = lbbv.machine 2:
     else
       branch(op_lt(reg 0, 0), 10)
       halt (op_dbl (reg 0))
-    end end end
+    end
   end
 end
 let run_wg = m_wg.entry 0
@@ -258,7 +258,7 @@ let m_f64 = lbbv.machine 4:
     loop 1
   else
     halt (reg 3)
-  end end
+  end
 end
 let run_f64 = m_f64.entry 0
 let f64_arr = grow.f64 0

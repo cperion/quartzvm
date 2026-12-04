@@ -57,7 +57,7 @@ let m_disp = lbbv.machine 2:
     dispatch (reg 1)
   else
     halt (reg (ins.a))
-  end end end
+  end
 end
 let r_disp = ((m_disp.entry) 0)(5, 0)
 let r_disp2 = ((m_disp.entry) 0)(22, 0)
@@ -128,7 +128,7 @@ fun walk_my(ast, n) =
     fun eval_cond c =
       if c.k == "const" then c.b
       else if c.k == "eq" then regs[c.r] == c.v
-      else regs[c.a] < regs[c.b] end end
+      else regs[c.a] < regs[c.b] end
     end
     fun eval_ret r = regs[r]
   end)
@@ -156,7 +156,7 @@ def my_jit_handlers =
   fun emit_cond(w, c) =
     if c.k == "const" then Cond.Const (c.b)
     else if c.k == "eq" then Cond.Expr (op_eq((w.reg)(c.r), c.v))
-    else Cond.Expr (op_lt((w.reg)(c.a), (w.reg)(c.b))) end end
+    else Cond.Expr (op_lt((w.reg)(c.a), (w.reg)(c.b))) end
   end
   fun emit_ret(w, r) = (w.reg) r
 end
@@ -234,7 +234,7 @@ fun emit_e(w, e: Expr) =
         (w.as_tag)(rt_num, op_add(vl, vr))
       else
         op_dyn_add(vl, vr)
-      end end
+      end
     end
   end
 end

@@ -24,7 +24,7 @@ fun emit_lang_codegen () = c.within do
     let np = nd nid
     if fp.sa_on != 0 and np.sa_gen == fp.sa_gen and np.sa_site != u8 0 then
       if np.sa_k == u8 1 then r = sa_tstack f
-      else if np.sa_k == u8 2 and fp.sa_D != 0 then r = fp.sa_D - 1 end end
+      else if np.sa_k == u8 2 and fp.sa_D != 0 then r = fp.sa_D - 1 end
     end
     r
   end
@@ -276,7 +276,7 @@ fun emit_lang_codegen () = c.within do
       if k1 == HA_INT then bc_opr(f, BC_MOVI_R, 1, v1)
       else if k1 == HA_STR then
         bc_opr(f, BC_MOVK_R, 1, asm_fn_const_val(fid_of f, mk_ptr (grow_from_str(s1, u32 (strlen s1), null))))
-      else bc_movk_nil(f, 1) end end
+      else bc_movk_nil(f, 1) end
     end
     if nargs >= 3 and t2 < i32 0 then
       bc_opr(f, BC_MOVK_R, 2, asm_fn_const_val(fid_of f, select(t2 == i32 (-1), V_NIL, select(t2 == i32 (-3), V_TRUE, V_FALSE))))
@@ -335,7 +335,7 @@ fun emit_lang_codegen () = c.within do
           let tid = L.kids[np.koff + i]
           let tp = nd tid
           if tp.k == N_VAR then stage_assigned(s, tp.vr, -1)
-          else if tp.k == N_UPV then stage_assigned(s, tp.vr, int (tp.i)) end end
+          else if tp.k == N_UPV then stage_assigned(s, tp.vr, int (tp.i)) end
         end
       end
       case(N_LET, N_LETIN) do stage_put(d, np.vr, -1) end
@@ -521,7 +521,7 @@ fun emit_lang_codegen () = c.within do
     for i in range(0, nip) do
       if ipk[i] == 1 then bc_vreg(f, BC_INC_R, ip[i], 0)
       else if ipk[i] == -1 then bc_vreg(f, BC_DEC_R, ip[i], 0)
-      else bc_vreg(f, BC_ADD_RI, ip[i], ipk[i]) end end
+      else bc_vreg(f, BC_ADD_RI, ip[i], ipk[i]) end
     end
   end
 
@@ -565,7 +565,7 @@ fun emit_lang_codegen () = c.within do
           if nd(k0).k == N_INT and nd(k0).i == i64 0 then
             direct_gk = select(np.sa_bi == u8 SABI_GROW_I32, int GK_I32, select(np.sa_bi == u8 SABI_GROW_F64, int GK_F64, int GK_VAL))
           end
-        end end
+        end
         if direct_gk >= 0 then
           bc_opa(f, BC_NEWGROW_S, direct_gk * 2 + stk)
           if is_tail != 0 then push f; ret_top f else bc_opr(f, BC_POP_R, 0, 0) end
@@ -582,7 +582,7 @@ fun emit_lang_codegen () = c.within do
         else if bi == SABI_SUB then sfx = "sub"
         else if bi == SABI_TAIL then sfx = "tail"
         else if bi == SABI_LOWER then sfx = "lower"
-        else if bi == SABI_UPPER then sfx = "upper" end end end end end end end end end end
+        else if bi == SABI_UPPER then sfx = "upper" end
         if sfx != null then
           var (arr char 32) bname = zero
           snprintf(bname, 32, "_s%d_%s", stk, sfx)
@@ -666,7 +666,7 @@ fun emit_lang_codegen () = c.within do
       let v = L.vids[np.voff + i]
       if v == NO_ID then dsts[i] = i32 (-1); tmps[i] = i32 (-1)
       else if vr(v).kind == V_LOCAL and vr(v).boxed == 0 and vr(v).type == NO_ID then dsts[i] = var_dst v; tmps[i] = i32 (-1)
-      else let t = vtemp (); dsts[i] = t; tmps[i] = t end end
+      else let t = vtemp (); dsts[i] = t; tmps[i] = t end
     end
     gen_multi(f, np.a, dsts, np.nvars, -1)
     for i in range(0, np.nvars) do
@@ -685,7 +685,7 @@ fun emit_lang_codegen () = c.within do
         bc_opa(f, BC_SETG, asm_global (vp.gname)); pop(f, 1)
       else
         store_dst(f, var_dst v)
-      end end
+      end
     end
   end
 
@@ -715,7 +715,7 @@ fun emit_lang_codegen () = c.within do
           bc_opa(f, BC_SETG, asm_global (vp.gname)); pop(f, 1)
         else
           store_dst(f, var_dst v)
-        end end
+        end
         continue ()
       end
       if lp.k == N_UPV then
@@ -962,7 +962,7 @@ fun emit_lang_codegen () = c.within do
           put_label(f, le)
           if np.c_ != NO_ID then gen_multi(f, np.c_, dsts, want, l_stop)
           else if l_stop >= 0 then bc_jmp(f, BC_JMP, l_stop)
-          else for i in range(0, want) do store_nil_dst(f, dsts[i]) end end end
+          else for i in range(0, want) do store_nil_dst(f, dsts[i]) end end
           put_label(f, lend)
           return
         end
@@ -1103,7 +1103,7 @@ fun emit_lang_codegen () = c.within do
       gen(f, np.b, want)
       if np.c_ != NO_ID or want != 0 then bc_jmp(f, BC_JMP, lend) end
       put_label(f, le); fp.sd = sd0
-      if np.c_ != NO_ID then gen(f, np.c_, want) else if want != 0 then bc_op(f, BC_PUSH_NIL); push f end end
+      if np.c_ != NO_ID then gen(f, np.c_, want) else if want != 0 then bc_op(f, BC_PUSH_NIL); push f end
       if np.c_ != NO_ID or want != 0 then put_label(f, lend) end
       return
     end
@@ -1176,12 +1176,12 @@ fun emit_lang_codegen () = c.within do
         if nd(ch).k != N_INT then all_i = 0 end
         if nd(ch).k != N_NUM then all_f = 0 end
       end
-      if all_i != 0 then gk = int GK_I32 else if all_f != 0 then gk = int GK_F64 end end
+      if all_i != 0 then gk = int GK_I32 else if all_f != 0 then gk = int GK_F64 end
     end
     let gks = select(np.packed != u8 0, int GK_VAL, gk)
     let stk = sa_alloc_stack(f, nid)
     if stk >= 0 then bc_opa(f, BC_NEWGROW_S, gks * 2 + stk)
-    else if np.packed != u8 0 then bc_opa(f, BC_NEWGROW, int GK_VAL) else bc_opa(f, BC_NEWGROW, gk) end end
+    else if np.packed != u8 0 then bc_opa(f, BC_NEWGROW, int GK_VAL) else bc_opa(f, BC_NEWGROW, gk) end
     push f
     for i in range(0, np.n) do
       bc_op(f, BC_DUP); push f
@@ -1345,7 +1345,7 @@ fun emit_lang_codegen () = c.within do
             bc_op(f, BC_DUP); push f
             if u.is_self != 0 then bc_op(f, BC_DUP); push f
             else if u.in_local != 0 then load_cell(f, u.src_var)
-            else bc_opa(f, BC_GETU, u.src_idx); push f end end
+            else bc_opa(f, BC_GETU, u.src_idx); push f end
             bc_opa(f, BC_SETU, int i); pop(f, 2)
           end
           return
@@ -1555,7 +1555,7 @@ fun emit_lang_codegen () = c.within do
             put_label(f, le)
             if np.c_ != NO_ID then gen_tail(f, np.c_)
             else if fp.ret_type != NO_ID then bc_op(f, BC_PUSH_NIL); push f; ret_top f
-            else bc_ret_n(f, 0) end end
+            else bc_ret_n(f, 0) end
             return
           end
           let cv = vtemp (); let hv = vtemp (); let vt = vtemp ()
@@ -1567,7 +1567,7 @@ fun emit_lang_codegen () = c.within do
           put_label(f, le)
           if np.c_ != NO_ID then gen_tail(f, np.c_)
           else if fp.ret_type != NO_ID then bc_op(f, BC_PUSH_NIL); push f; ret_top f
-          else bc_ret_n(f, 0) end end
+          else bc_ret_n(f, 0) end
           put_label(f, lst); fp.sd = 0
           bc_v2v(f, hv, cv)
           emit_hook_phase(f, hv, "@if", 0, -1, 0)

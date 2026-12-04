@@ -436,7 +436,7 @@ fun immdb_value_mod H =
     else if v is string then 3
     else if v is grow   then 4
     else if v is Ptr    then 5
-    else @.error "immdb: unsupported B+Tree key type" end end end end end end
+    else @.error "immdb: unsupported B+Tree key type" end
   end
 
   fun slot_rank(h, p, off) =
@@ -465,7 +465,7 @@ fun immdb_value_mod H =
     if a_nan and b_nan then return 0 end
     if a_nan then return 1 end
     if b_nan then return -1 end
-    if a < b then -1 else if a > b then 1 else 0 end end
+    if a < b then -1 else if a > b then 1 else 0 end
   end
 
   fun cmp_str_with_slot(h, s, p, off) =
@@ -538,7 +538,7 @@ fun immdb_value_mod H =
     let rq = qval_rank q
     if rq != 2 then return rq - 2 end
     if q is int and num_v is int then
-      return if q < num_v then -1 else if q > num_v then 1 else 0 end end
+      return if q < num_v then -1 else if q > num_v then 1 else 0 end
     end
     cmp_dbl(dbl q, dbl num_v)
   end
@@ -557,7 +557,7 @@ fun immdb_value_mod H =
       let hi = r_i32(p, off + 4)
       if key is int and hi == TAG_INT then
         let sv = r_i32(p, off)
-        return if key < sv then -1 else if key > sv then 1 else 0 end end
+        return if key < sv then -1 else if key > sv then 1 else 0 end
       end
       let sv = if hi == TAG_INT then dbl (r_i32(p, off)) else r_f64(p, off) end
       return cmp_dbl(dbl key, sv)
@@ -617,7 +617,7 @@ fun immdb_value_mod H =
     -- rk == 5: Ptr
     let ra = key.ref
     let rb = r_i32(p, off)
-    if ra < rb then -1 else if ra > rb then 1 else 0 end end
+    if ra < rb then -1 else if ra > rb then 1 else 0 end
   end
 
   fun cmp_slot_slot(h, pa, oa, pb, ob) =
@@ -633,7 +633,7 @@ fun immdb_value_mod H =
     end
     if ra == 2 then
       if hia == TAG_INT and hib == TAG_INT then
-        return if loa < lob then -1 else if loa > lob then 1 else 0 end end
+        return if loa < lob then -1 else if loa > lob then 1 else 0 end
       end
       let da = if hia == TAG_INT then dbl loa else r_f64(pa, oa) end
       let db = if hib == TAG_INT then dbl lob else r_f64(pb, ob) end
@@ -647,7 +647,7 @@ fun immdb_value_mod H =
       let ka = unpack_ref(h, loa)
       return cmp_key_slot(h, ka, pb, ob)
     end
-    if loa < lob then -1 else if loa > lob then 1 else 0 end end
+    if loa < lob then -1 else if loa > lob then 1 else 0 end
   end
 
   -- Prefix check supporting BOTH string prefixes AND composite tuple prefixes!
@@ -764,7 +764,7 @@ fun immdb_value_mod H =
       let base = H.payload_off ((r_i32(p, 0) >> 8) & 255)
       let soff = base + 8 + idx * 8
       if is_ref_col[idx] != 0 then
-        let rr = if v == nil then 0 else if v is Ptr then v.ref else v end end
+        let rr = if v == nil then 0 else if v is Ptr then v.ref else v end
         write_slot_ref(p, soff, rr)
       else
         let lo, hi = pack_val_raw(h, v)
@@ -868,7 +868,7 @@ fun immdb_value_mod H =
             let base = H.payload_off ((r_i32(p, 0) >> 8) & 255)
             read_slot_val(h, p, base + 8 + idx * 8)
           end
-        end end end
+        end
         k = k + 1
       end
       bv
@@ -924,7 +924,7 @@ fun immdb_value_mod H =
           let base = H.payload_off ((r_i32(p, 0) >> 8) & 255)
           read_slot_val(h, p, base + 8 + idx * 8)
         end
-      end end end
+      end
       i = i + 1
     end
     RecordSchema schema

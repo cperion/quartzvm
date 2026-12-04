@@ -22,7 +22,7 @@ fun emit_lang_inst () = c.within do
     let i32 pid = L.vars.len
     let p = L.vars:alloc ()
     p[0] = vr(vid)[0]
-    p.next = NO_ID; p.pv = NO_ID; p.sa_head = NO_ID
+    p.next = NO_ID; p.pv = NO_ID; p.sa_grp = NO_ID
     vr(vid).pv = pid
     vr(pid).type = snap_node (vr(vid).type)
   end
@@ -94,7 +94,7 @@ fun emit_lang_inst () = c.within do
     let i32 wid = L.vars.len
     let wp = L.vars:alloc ()
     wp[0] = vr(pv)[0]
-    wp.next = NO_ID; wp.pv = NO_ID; wp.type = NO_ID; wp.sa_head = NO_ID
+    wp.next = NO_ID; wp.pv = NO_ID; wp.type = NO_ID; wp.sa_grp = NO_ID
     x.vmap:put(v, wid)
     vr(wid).fn = inst_owner(x, vp.fn)
     vr(wid).type = inst_node(x, vr(pv).type)

@@ -581,7 +581,7 @@ fun immdb_tree_mod V =
     let idxs = grow.i32 16
     var top = -1
     var cur = 0 + root
-    let seek = if lo != nil then lo else if pfx != nil then pfx else nil end end
+    let seek = if lo != nil then lo else if pfx != nil then pfx else nil end
     var leaf = 0
     var lp = B.NULL_P
     var cnt = 0
@@ -1464,7 +1464,7 @@ fun immdb_tree_mod V =
                 end
                 sa.pos = sa.pos + 1
                 sb.pos = sb.pos + 1
-              end end
+              end
             end
           else if ha then
             let oa = 8 + sa.pos * 16
@@ -1474,10 +1474,10 @@ fun immdb_tree_mod V =
             let ob = 8 + sb.pos * 16
             out:push (DiffOp.Added [ key = V.read_slot_val(h, sb.lp, ob), val = V.read_slot_val(h, sb.lp, ob + 8) ])
             sb.pos = sb.pos + 1
-          end end end
+          end
         end
       end
-    end end
+    end
 
     Seq [
       _pull = fun () do

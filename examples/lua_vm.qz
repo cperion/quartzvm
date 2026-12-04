@@ -147,7 +147,7 @@ fun read_proto(b, pos) =
       let sv, pn = read_str(b, p); ks:push sv; p = pn
     else
       @.error ("lua_vm: unsupported constant tag " .. str tag)
-    end end end end end end
+    end
     i = i + 1
   end
   let nu, p9 = read_varint(b, p)
@@ -215,7 +215,7 @@ fun get_r(idx, r0, r1, r2, r3, r4, r5, ex) =
   else if idx == 3 then r3
   else if idx == 4 then r4
   else if idx == 5 then r5
-  else ex[idx - 6] end end end end end end
+  else ex[idx - 6] end
 end
 
 fun make_getter idx =
@@ -228,7 +228,7 @@ fun make_getter idx =
   else
     let off = idx - 6
     fun (r0, r1, r2, r3, r4, r5, ex) do ex[off] end
-  end end end end end end
+  end
 end
 
 -- Wrap a value-producing op into an 8-arg tailcall that stores into Lua register `a` and calls `nxt` directly (immutable upvalue!)
@@ -269,7 +269,7 @@ fun make_set(a, nxt, eval_v) =
       ex[off] = eval_v(r0, r1, r2, r3, r4, r5, ex, upvs)
       nxt(r0, r1, r2, r3, r4, r5, ex, upvs)
     end
-  end end end end end end
+  end
 end
 
 fun make_branch(t_fn, f_fn, k, cmp_fn) =
@@ -333,7 +333,7 @@ fun make_call_eval(a, nargs) =
     end
   else
     @.error ("lua_vm: unsupported call arity " .. str nargs)
-  end end end end
+  end
 end
 
 fun compile_proto proto =
@@ -683,4 +683,4 @@ else
   run_luac("dbl",   "/tmp/dbl.luac")
   run_luac("field", "/tmp/field.luac")
   run_luac("fib",   "/tmp/fib.luac")
-end end
+end

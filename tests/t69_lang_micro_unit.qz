@@ -40,11 +40,11 @@ let U = staged.jit:
 
   -- `if/else` as value + `and`/`or`/`not` + bitwise/mod
   staged fun classify(n: int): int =
-    let sgn = if n < 0 then -1 else if n == 0 then 0 else 1 end end
+    let sgn = if n < 0 then -1 else if n == 0 then 0 else 1 end
     let even = (n & 1) == 0
     if sgn > 0 and even then (n >> 1) | 16
     else if sgn < 0 or not even then (n * 3 + 1) % 97
-    else 0 end end
+    else 0 end
   end
 
   -- `for` loops: `range` with step, `down`, and `while`

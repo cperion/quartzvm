@@ -1,0 +1,4 @@
+type Foo = def
+  fun get self = self.x
+end
+Foo.get = fun self do 0 end

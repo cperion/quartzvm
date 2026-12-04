@@ -545,7 +545,7 @@ c.unit gc = do
   export fun gc_alloc_for(owner: ptr ObjHeader, size: u32, roots: ptr GcRoots): ptr void =
     if owner != null and (owner.flags & u8 (OF_S0 | OF_S1)) != u8 0 then
       let k = select((owner.flags & u8 OF_S1) != u8 0, u32 1, u32 0)
-      if owner.sdepth < u8 255 and u32 (owner.sdepth) == g_sdepth[k] then
+      if owner.sdepth > u8 0 and owner.sdepth < u8 255 and u32 (owner.sdepth) == g_sdepth[k] then
         let p = gc_salloc(k, size)
         if p != null then return p end
       end
@@ -557,7 +557,7 @@ c.unit gc = do
     if owner == null or buf == null or (owner.flags & u8 (OF_S0 | OF_S1)) == u8 0 then return 0 end
     let k = select((owner.flags & u8 OF_S1) != u8 0, u32 1, u32 0)
     let sf = u8 (select(k == u32 0, OF_S0, OF_S1))
-    if (buf.flags & sf) == u8 0 or owner.sdepth >= u8 255 or u32 (owner.sdepth) != g_sdepth[k] then return 0 end
+    if (buf.flags & sf) == u8 0 or owner.sdepth == u8 0 or owner.sdepth >= u8 255 or u32 (owner.sdepth) != g_sdepth[k] then return 0 end
     let osz = (old_size + 7) & ~(u32 7)
     let nsz = (new_size + 7) & ~(u32 7)
     if nsz > MEDIUM_MAX then return 0 end
@@ -748,7 +748,7 @@ c.unit gc = do
             b.audit_starts[w0 >> 6] = b.audit_starts[w0 >> 6] & ~(lit(u64, "0xFFFFull") << (w0 & u32 63))
           end
           memset((ptr u8) b + l * LINE_SIZE, 221, usize LINE_SIZE)
-        end end
+        end
       end
       if gc_audit != 0 and marked != 0 and b.audit_starts != null then
         for wi in range(0, 64) do

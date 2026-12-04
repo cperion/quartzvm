@@ -15,14 +15,14 @@ let DEG2RAD = 0.017453292519943295
 fun wrap_angle a =
   if a > PI then wrap_angle (a - TAU)
   else if a < -PI then wrap_angle (a + TAU)
-  else a end end
+  else a end
 end
 
 let HALF_PI = 1.5707963267948966
 
 fun m_sin a =
   let w = wrap_angle a
-  let x = if w > HALF_PI then PI - w else if w < -HALF_PI then -PI - w else w end end
+  let x = if w > HALF_PI then PI - w else if w < -HALF_PI then -PI - w else w end
   let x2 = x * x
   -- 11th-order Taylor polynomial on [-pi/2, pi/2] (~1e-11 accuracy)
   x * (1.0 - x2 * (1.0 / 6.0 - x2 * (1.0 / 120.0 - x2 * (1.0 / 5040.0 - x2 * (1.0 / 362880.0 - x2 / 39916800.0)))))

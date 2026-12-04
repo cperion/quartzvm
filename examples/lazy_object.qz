@@ -56,7 +56,7 @@ lbbv.object Account = do
         self.balance = dbl (self.balance) + dbl (self.rate)
       else
         self.balance = self.balance + self.rate
-      end end
+      end
     end
     self.balance
   end

@@ -1,0 +1,2 @@
+error: cannot shadow method 'norm' of sealed type
+  at main (tests/t133_err_sealed_shadow.qz:5)

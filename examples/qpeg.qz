@@ -114,7 +114,7 @@ fun unescape_json_str(s: str) =
       else if nxt == 110 then out:byte 10
       else if nxt == 114 then out:byte 13
       else if nxt == 116 then out:byte 9
-      else out:byte nxt end end end end end end
+      else out:byte nxt end
       j = j + 2
     else
       out:byte b
@@ -271,7 +271,7 @@ fun apply_add(a, op, b) = if op == "+" then a + b else a - b end
 fun apply_mul(a, op, b) =
   if op == "*" then a * b
   else if op == "/" then int (a / dbl b)
-  else a % b end end
+  else a % b end
 end
 
 let calc_grammar = qpeg.grammar:

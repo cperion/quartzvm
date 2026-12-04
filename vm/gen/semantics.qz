@@ -230,7 +230,7 @@ fun kern_expr(r, x, y, dd) =
       "MKINT((int32_t)((uint32_t)AS_INT(" .. x .. ") " .. r.kern .. " (uint32_t)AS_INT(" .. y .. ")))"
     end
   else if r.kind == "ibnot" then "MKINT((int32_t)(~(uint32_t)AS_INT(" .. x .. ")))"
-  else die ("no expr kernel for " .. r.kind) end end end end end end end end end
+  else die ("no expr kernel for " .. r.kind) end
 end
 
 fun cond_expr(r, x, y, neg) =
@@ -304,7 +304,7 @@ for p in PRIMS:
     else if r.kind == "ibnot" then
       r.rr = "BNOT_R"
       tpl(r.rr, "da", "$D = (uint32_t)(~(uint32_t)AS_INT($A)); NEXT();")
-    end end end end end end end end end end end
+    end
   end
 end
 
@@ -928,11 +928,11 @@ vtpl("VRED_WADD_I32", "Dp",    "$D = _mm256_castsi256_pd(_mm256_add_epi32(_mm256
 -- 4. Variant Spec, Fast Expansion & Interpreter Operand Layout
 -- ============================================================================
 fun cls_count c =
-  if c == "f" then NF else if c == "p" then NVP else if c == "v" then NVS else NR end end end
+  if c == "f" then NF else if c == "p" then NVP else if c == "v" then NVS else NR end
 end
 
 fun cls_names(c, gnames) =
-  if c == "f" then FREGS else if c == "p" then VPREGS else if c == "v" then VSREGS else gnames end end end
+  if c == "f" then FREGS else if c == "p" then VPREGS else if c == "v" then VSREGS else gnames end
 end
 
 fun argspec t =
@@ -950,7 +950,7 @@ fun argspec t =
           let tok = a:sub st (i - st)
           let lt = tok:sub 0 1
           let c2 = if tok.len >= 2 then tok[1] else 0 end
-          let cls = if c2 == 102 then "f" else if c2 == 112 then "p" else if c2 == 118 then "v" else "g" end end end
+          let cls = if c2 == 102 then "f" else if c2 == 112 then "p" else if c2 == 118 then "v" else "g" end
           sp:push [ letter = lt, cls = cls ]
         end
       end
@@ -965,7 +965,7 @@ fun argspec t =
           i + 1
         end
       end
-    end end
+    end
     t.spec = sp
     sp
   end
@@ -998,7 +998,7 @@ fun visit_vars(sp, depth, st, cb) =
         if lt == "D" then st.d = i; st.dc = a.cls
         else if lt == "S" then st.s = i; st.sc = a.cls
         else if lt == "A" then st.a = i; st.ac = a.cls
-        else if lt == "B" then st.b = i; st.bc = a.cls end end end end
+        else if lt == "B" then st.b = i; st.bc = a.cls end
         visit_vars(sp, depth + 1, st, cb)
         i + 1
       end
@@ -1058,7 +1058,7 @@ fun layout t =
       else if o.k == "K2" then lay.K2 = n
       else if o.k == "T" then lay.T = n
       else if o.k == "BL" then lay.BL = n
-      else lay.BL2 = n end end end end end end end
+      else lay.BL2 = n end
     end
   end
   [ lay = lay, mask = mask, n = n ]
@@ -1197,7 +1197,7 @@ end)
 sv_def("ret",      "SVS_NONE", 1, fun (b, d, k, v, ps) do sv_add(ps, "RET", [ ], [ ]) end)
 sv_def("ret_pass", "SVS_NONE", 1, fun (b, d, k, v, ps) do sv_add(ps, "RET_PASS", [ ], [ ]) end)
 sv_def("ret_n", "SVS_A", 9, fun (b, d, k, v, ps) do
-  sv_add(ps, if v == 0 then "RET_0" else if v == 1 then "RET" else "RET_" .. str v end end, [ ], [ ])
+  sv_add(ps, if v == 0 then "RET_0" else if v == 1 then "RET" else "RET_" .. str v end, [ ], [ ])
 end)
 sv_def("get_ret", "SVS_A0", 2, fun (b, d, k, v, ps) do
   if v == 0 then sv_add(ps, "MOV_RR", [ D = SV_T[d], S = 0 ], [ ])         -- r0 holds the first result
@@ -1297,7 +1297,7 @@ fun sv_depth_ok(b, d) =
   let pu = if b.push != nil then b.push else 0 end
   let k = class_named b.cls
   let fixed = k.call != nil or k.ret != nil or k.name == "patch"
-  if d < po or d - po + pu > 3 then false else if fixed then d == po else true end end
+  if d < po or d - po + pu > 3 then false else if fixed then d == po else true end
 end
 
 -- ---- The symbolic sibling (PE.md §9.1): the same compositions, wrapped in known checks ----
@@ -1341,7 +1341,7 @@ fun ss_moved(b, d, k) =
   if (c == "push_r" or c == "push_l" or c == "dup") then SV_T[d]
   else if (c == "pop_r" or c == "ldl" or c == "stl") then k
   else if c == "pop_l" then SV_T[d - 1]
-  else nil end end end
+  else nil end
 end
 fun ss_pieces(b, d, k, real) =
   let ps = grow ()
@@ -1380,7 +1380,7 @@ fun ss_pieces(b, d, k, real) =
     sv_lbl(sv_add(ps, "SYM_RT", [ ], [ ]), "rt")
   else
     sv_add(ps, "SYM_RT", [ ], [ ])
-  end end end end end end end end end
+  end
   ps
 end
 
@@ -1468,13 +1468,13 @@ fun rtpred(cls, x) =
   if cls == "INT" then "IS_INT(" .. x .. ")"
   else if cls == "DBL" then "IS_DBL(" .. x .. ")"
   else if cls == "NUM" then "(IS_INT(" .. x .. ") || IS_DBL(" .. x .. "))"
-  else "1" end end end
+  else "1" end
 end
 fun ttpred(cls, x) =
   if cls == "INT" then x .. " == TG_INT"
   else if cls == "DBL" then x .. " == TG_DBL"
   else if cls == "NUM" then "(" .. x .. " == TG_INT || " .. x .. " == TG_DBL)"
-  else "1" end end end
+  else "1" end
 end
 fun rk_name k =
   if k == "iovf" then "RK_IOVF" else if k == "dop" then "RK_DOP"
@@ -1482,15 +1482,15 @@ fun rk_name k =
   else if k == "bits" then "RK_BITS" else if k == "lit" then "RK_LIT"
   else if k == "ineg" then "RK_INEG" else if k == "dneg" then "RK_DNEG"
   else if k == "not" then "RK_NOT" else if k == "imod" then "RK_IMOD"
-  else if k == "ibit" then "RK_IBIT" else "RK_IBNOT" end end end end end end end end end end end
+  else if k == "ibit" then "RK_IBIT" else "RK_IBNOT" end
 end
 fun res_tag r =
-  if r == "INT" then "TG_INT" else if r == "DBL" then "TG_DBL" else "TG_BOOL" end end
+  if r == "INT" then "TG_INT" else if r == "DBL" then "TG_DBL" else "TG_BOOL" end
 end
 fun uop_or_neg n = if n != nil then "UOP_" .. n else "-1" end
 fun arg_kind a =
   if a == "U" then "ARG_U" else if a == "I" then "ARG_I"
-  else if a == "J" then "ARG_J" else "ARG_N" end end end
+  else if a == "J" then "ARG_J" else "ARG_N" end
 end
 
 -- ---- The stack VM's handlers and the loader's tables (`svm_gen.c`) ----
@@ -1983,7 +1983,7 @@ fun run_gen(dir, nchunks) =
           buf_put(fc, "    if (" .. cond .. " && AS_INT(b) != 0) { int32_t _b = AS_INT(b); *r = MKINT(_b == -1 ? 0 : AS_INT(a) % _b); return 1; }\n")
         else
           buf_put(fc, "    if (" .. cond .. ") { *r = " .. kern_expr(r, "a", "b", false) .. "; return 1; }\n")
-        end end
+        end
       end
       buf_put(fc, "    return 0;\n")
     end
@@ -2028,7 +2028,7 @@ fun run_gen(dir, nchunks) =
       let c0 =
         if p.arity == 1 then ttpred(r.a, "ta")
         else if r.a == "SAME" then "(ta == tb && ta != TG_INT && ta != TG_DBL)"
-        else ttpred(r.a, "ta") .. " && " .. ttpred(r.b, "tb") end end
+        else ttpred(r.a, "ta") .. " && " .. ttpred(r.b, "tb") end
       let cond = if (r.kind == "iovf" or (r.kind == "ineg" or r.kind == "imod")) then "!skip_iovf && " .. c0 else c0 end
       let litv = if r.kind == "lit" then r.kern else "0" end
       buf_put(fc, "    if (" .. cond .. ") { *o = (PrimSel){ " .. rk_name r.kind .. ", " .. res_tag r.res .. ", " ..
@@ -2079,7 +2079,7 @@ fun hole_id name =
   else if name == "HOLE_BAIL" then 2 else if name == "HOLE_A" then 3
   else if name == "HOLE_B" then 4 else if name == "HOLE_C" then 5
   else if name == "HOLE_K64" then 6 else if name == "HOLE_K64B" then 7
-  else if name == "HOLE_BAIL2" then 8 else -1 end end end end end end end end end
+  else if name == "HOLE_BAIL2" then 8 else -1 end
 end
 
 fun rkind_name typ =
@@ -2088,7 +2088,7 @@ fun rkind_name typ =
   else if typ == 10 then "RK_ABS32"
   else if typ == 11 then "RK_ABS32S"
   else if typ == 23 then "RK_TPOFF32"
-  else nil end end end end end
+  else nil end
 end
 
 fun hole_at(holes, off) =
@@ -2129,7 +2129,7 @@ fun targeted(bytes, len, holes, t) =
             end
           end
         end
-      end end end
+      end
       o + 1
     end
   end

@@ -155,7 +155,7 @@ fun forth_jit_module () =
           end
         else
           toks:push tok
-        end end
+        end
       end
     end
     toks
@@ -466,7 +466,7 @@ fun forth_jit_module () =
             out[top.idx] = Op.Jmp (out.len)
           else
             @.error "forth: 'then' does not match 'if'/'else'"
-          end end
+          end
         else if tok == "begin" then
           ctrl:push [ kind = "begin", start = out.len ]
         else if tok == "while" then
@@ -548,7 +548,7 @@ fun forth_jit_module () =
                 out:push (relocate_op(src_ops[j], base, end_ip))
                 j = j + 1
               end
-            end end end
+            end
           else
             let bi = BUILTINS[tok]
             if bi != nil then
@@ -562,7 +562,7 @@ fun forth_jit_module () =
               end
             end
           end
-        end end end end end end end end end end end end end end end end end end end end end
+        end
       end
       if cur_word_name != nil then @.error ("forth: missing ';' for word " .. cur_word_name) end
       if ctrl.len != 0 then @.error "forth: unclosed control block at end of program" end
@@ -872,7 +872,7 @@ fun forth_jit_module () =
     else if k == 3 then ef_call3(cell, args[0], args[1], args[2])
     else if k == 4 then ef_call4(cell, args[0], args[1], args[2], args[3])
     else if k == 5 then ef_call5(cell, args[0], args[1], args[2], args[3], args[4])
-    else ef_call6(cell, args[0], args[1], args[2], args[3], args[4], args[5]) end end end end end end
+    else ef_call6(cell, args[0], args[1], args[2], args[3], args[4], args[5]) end
   end
 
   -- ── 5. LBBV Stack-Caching Compiler ─────────────────────────────────────────
@@ -1194,7 +1194,7 @@ fun forth_jit_module () =
               let a = dc - 2; let b = dc - 1
               if known b and value b == 0 then nil
               else if known a and value a == 0 then move(a, b)
-              else set_as(a, "int", st_add(reg a, reg b)) end end
+              else set_as(a, "int", st_add(reg a, reg b)) end
               pop_d_dead ()
               step_next ()
             end
@@ -1226,8 +1226,8 @@ fun forth_jit_module () =
                   set_as(a, "int", st_shl(reg b, sh_a))
                 else
                   set_as(a, "int", st_mul(reg a, reg b))
-                end end
-              end end end end
+                end
+              end
               pop_d_dead ()
               step_next ()
             end
@@ -1240,7 +1240,7 @@ fun forth_jit_module () =
                 nil
               else
                 set_as(a, "int", st_div(reg a, reg b))
-              end end
+              end
               pop_d_dead ()
               step_next ()
             end

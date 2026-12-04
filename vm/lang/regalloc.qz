@@ -187,7 +187,7 @@ fun emit_lang_regalloc_dce () = c.within do
             if needed[it.v1] == u8 0 then needed[it.v1] = u8 1; ch = 1 end
           else if it.kind == VK_V2V then
             if needed[it.v1] != u8 0 and needed[it.v2] == u8 0 then needed[it.v2] = u8 1; ch = 1 end
-          end end
+          end
           i = i - i32 1
         end
         if ch == 0 then break () end
@@ -219,7 +219,7 @@ fun emit_lang_regalloc_dce () = c.within do
               it.dead = u8 1; pp.dead = u8 1; dce_ch = 1
             end
           end
-        end end end end
+        end
         i = i - i32 1
       end
       if dce_ch == 0 then break () end
@@ -281,7 +281,7 @@ fun emit_lang_regalloc_dce () = c.within do
           else if it.kind == VK_JMP then
             if it.a >= i32 0 and it.a < nlbl then s1 = lbl_pos[it.a] end
             if it.op != i32 BC_JMP then s2 = i + i32 1 end
-          else s1 = i + i32 1 end end end
+          else s1 = i + i32 1 end
           if s1 >= i32 0 and s1 < n then
             for wi in range(i32 0, words) do lout[ob + wi] = lout[ob + wi] | lin[s1 * words + wi] end
           end
@@ -300,7 +300,7 @@ fun emit_lang_regalloc_dce () = c.within do
                 let op = int (it.op)
                 if op == BC_PUSH_R then set_v (it.v1)
                 else if op == BC_POP_R or op == BC_MOVI_R or op == BC_MOVK_R then clear_v (it.v1)
-                else set_v (it.v1) end end
+                else set_v (it.v1) end
               end
               default do nil end
             end
@@ -346,7 +346,7 @@ fun emit_lang_regalloc_dce () = c.within do
           continue ()
         end
         if it.kind == VK_OP and (it.op == i32 BC_CALL_STATIC or it.op == i32 BC_CALL_S) then forbid_live_out(i, 1)
-        else if it.kind == VK_PREG and preg_writes (it.op) != 0 then forbid_live_out(i, 1 << int (it.v1)) end end
+        else if it.kind == VK_PREG and preg_writes (it.op) != 0 then forbid_live_out(i, 1 << int (it.v1)) end
         i = i + i32 1
       end
     end
@@ -492,7 +492,7 @@ fun emit_lang_regalloc_emit () = c.within do
     else if dp.spill_slot != sp.spill_slot then
       asm_fn_op(fid, BC_PUSH_L, i32 (sp.spill_slot))
       asm_fn_op(fid, BC_POP_L, i32 (dp.spill_slot))
-    end end end end
+    end
   end
 
   static fun emit_spill_vreg(fid: int, op: int, slot: i32, a: i32): void =
@@ -578,7 +578,7 @@ fun emit_lang_regalloc_emit () = c.within do
             end
           else if vp.spill_slot >= i16 0 then
             asm_fn_opr(VB.fid, BC_STL_R, pr, i32 (vp.spill_slot))
-          end end
+          end
         end
         case(VK_V2V) do emit_v2v(VB.fid, it.v1, it.v2) end
         case(VK_VREG):
@@ -730,7 +730,7 @@ fun emit_lang_regalloc_run () = c.within do
           if active[r] >= 0 then
             let av = i32 (active[r])
             if first[av] > bi then active[r] = -1; free_since[r] = first[av] - i32 1
-            else if av == copy_u and first[av] == bi then active[r] = -1; free_since[r] = bi end end
+            else if av == copy_u and first[av] == bi then active[r] = -1; free_since[r] = bi end
           end
         end
         var i32 v = last_head[bi]

@@ -29,7 +29,7 @@ fun t_fmt v =
   if v is TExprM then v.code
   else if v == nil then "nil"
   else if v is str then "\"" .. v .. "\""
-  else str v end end end
+  else str v end
 end
 fun t_spec s =
   if s is int then str s
@@ -167,7 +167,7 @@ fun j_small v = v is int and v >= -128 and v <= 127
 
 fun j_nargs spec =
   if spec is int then spec
-  else if spec.params != nil then spec.params else 0 end end
+  else if spec.params != nil then spec.params else 0 end
 end
 
 fun j_push v =
@@ -176,7 +176,7 @@ fun j_push v =
     else if v == true then M.op(J_FN.b, M.PUSH_TRUE, 0)
     else if v == false then M.op(J_FN.b, M.PUSH_FALSE, 0)
     else if j_small v then M.op(J_FN.b, M.PUSH_I, v)
-    else M.op(J_FN.b, M.PUSH_K, M.const(J_FN.b, v)) end end end end
+    else M.op(J_FN.b, M.PUSH_K, M.const(J_FN.b, v)) end
     return nil
   end
   let k = v.k
@@ -190,7 +190,7 @@ fun j_push v =
   else if k == "getf"    then j_push (v.a); M.op(J_FN.b, M.GETF, v.b.a)
   else if k == "newgrow" then M.op(J_FN.b, M.NEWGROW, v.a.a)
   else if k == "geti"    then j_push (v.a); j_push (v.b); M.op(J_FN.b, M.GETI, 0)
-  else @.error ("qasm.jit: cannot push expr kind " .. k) end end end end end end end end end end
+  else @.error ("qasm.jit: cannot push expr kind " .. k) end
   nil
 end
 
@@ -205,7 +205,7 @@ fun j_reg_set(r, v) =
     if v.a != ri then M.opr(J_FN.b, M.PUSH_R, v.a, 0); M.opr(J_FN.b, M.POP_R, ri, 0) end
   else if v.k == "loc" then M.opr(J_FN.b, M.LDL_R, ri, v.a)
   else if v.k == "fn"  then M.opr(J_FN.b, M.MOVK_R, ri, M.const(J_FN.b, v.clo))
-  else j_push v; M.opr(J_FN.b, M.POP_R, ri, 0) end end end
+  else j_push v; M.opr(J_FN.b, M.POP_R, ri, 0) end
   nil
 end
 

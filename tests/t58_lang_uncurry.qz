@@ -11,7 +11,7 @@ let v6 = v2 3
 print v6 4
 print (vol 1) 5 6
 
-fun clamp(lo: int, hi: int) x = if x < lo then lo else if x > hi then hi else x end end
+fun clamp(lo: int, hi: int) x = if x < lo then lo else if x > hi then hi else x end
 let c = clamp(0, 10)                             -- a parenthesized stage, then a bare one
 print c 42
 print c (-3)

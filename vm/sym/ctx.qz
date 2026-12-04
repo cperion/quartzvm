@@ -356,7 +356,7 @@ fun emit_sym_ctx () = c.within do
             else if shape_meta (tt.h.aux) == null and shape_find(tt.h.aux, SYM_AT_CHECK) < 0 then
               uf.tag = u8 TG_TABLE
               uf.shape = type_table_to_shape tt
-            end end
+            end
           end
         end
       end

@@ -1,7 +1,7 @@
 -- t54: the call rule — juxtaposition applies one argument (`f a b` is `(f a) b`); several arguments
 --      go in a touching, comma-separated list `f(a, b)`; `f ()` and `f()` call with none
 
-fun clamp(x, lo, hi) = if x < lo then lo else if x > hi then hi else x end end
+fun clamp(x, lo, hi) = if x < lo then lo else if x > hi then hi else x end
 print clamp(7.5, 0.0, 5.0)
 print clamp(2 - 3, 0, 10)                       -- arguments are full expressions
 print clamp(

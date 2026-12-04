@@ -56,7 +56,7 @@ fun t1_on_patch sid =
     M.opr(t1_a, M.POP_R, 0, 0)
     M.op(t1_a, M.RET, 0)
     M.commit t1_a
-  end end end
+  end
 end
 
 t1_a = M.arena("t1_sum", 4, 0, t1_on_patch)
@@ -180,7 +180,7 @@ fun t6_on_patch sid =
     M.opr(t6_a, M.POP_R, 0, 0)
     M.op(t6_a, M.RET, 0)
     M.commit t6_a
-  end end end
+  end
 end
 t6_a = M.arena("t6_f64_sum", 4, 0, t6_on_patch)
 M.patch(t6_a, 0)

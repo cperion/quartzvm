@@ -41,7 +41,7 @@ fun lbbv_kit_module () =
     else if v is bool then if v then "T" else "F" end
     else if v is str then str v.len .. ":" .. v
     else if v is int or v is dbl then str v
-    else nil end end end end
+    else nil end
   end
 
   -- ── 2. Speculative Type-Tag & Value Helpers (`kit.spec`) ──────────────────

@@ -195,7 +195,7 @@ fun decl(t0, name) =          -- a C declarator, inside out
   else if k == "arr" then decl(t.inner, name .. "[" .. code t.n .. "]")
   else if k == "flex" then decl(t.inner, name .. "[]")
   else if k == "fn" then decl(t.ret, name .. "(" .. params_text(t, false) .. ")")
-  else if name == "" then t.cname else t.cname .. " " .. name end end end end end end
+  else if name == "" then t.cname else t.cname .. " " .. name end
 end
 fun tname t = decl(t, "")
 
@@ -217,14 +217,14 @@ let variadic = meta [
 ] [ f = fun (ms) do ms.variadic = true end ]
 
 fun is_void t = t.k == "prim" and t.cname == "void"
-fun pointee t = if t.k == "ptr" or t.k == "arr" or t.k == "flex" then t.inner else if t.k == "qual" then pointee t.inner else nil end end
+fun pointee t = if t.k == "ptr" or t.k == "arr" or t.k == "flex" then t.inner else if t.k == "qual" then pointee t.inner else nil end
 fun strip t = if t != nil and t.k == "qual" then strip t.inner else t end
 fun record_of t =             -- the record a value of type t (or a pointer to one) has fields of
   let s = strip t
   if s == nil then nil
   else if s.k == "rec" then s
   else if s.k == "ptr" then (let r = strip s.inner in if r != nil and r.k == "rec" then r else nil end end)
-  else nil end end end
+  else nil end
 end
 
 -- a Quartz signature `fun (A, B): R` (or `variadic (fun …)`) as a C function type
@@ -245,14 +245,14 @@ TyM.@call = fun (t, x) do
   if x is str and t == T_CHAR then mk_expr("'" .. esc x .. "'", T_CHAR, 100, false)   -- char "a"
   else if (x is table or x is grow) and meta.of x == nil then
     mk_expr("(" .. tname t .. ")" .. braces x, t, 100, false)            -- a compound literal
-  else cast(t, coerce x) end end                                          -- a conversion
+  else cast(t, coerce x) end                                          -- a conversion
 end
 fun cast(t, e) = mk_expr("(" .. tname t .. ")" .. wrap_l(e, 90), t, 90, false)
 TyM.@named = fun (t, name) do fun (init) do DeclM [ k = "var", name = name, ty = t, init = init, mods = mods_new () ] end end
 TyM.@get = fun (t, key) do
   if t.k == "enum" then mk_expr(key, t, 100, false)
   else if t.k == "rec" then FieldM [ rec = t, field = key ]
-  else fail ("type " .. tname t .. " has no member " .. key) end end
+  else fail ("type " .. tname t .. " has no member " .. key) end
 end
 
 -- ============================================================================
@@ -284,7 +284,7 @@ fun coerce v =
   else if v == false then mk_expr("false", T_BOOL, 100, false)
   else if v == nil then mk_expr("NULL", ptr T_VOID, 100, false)
   else if v is str then mk_expr("\"" .. esc v .. "\"", T_CSTR, 100, false)
-  else fail "not a C value" end end end end end end end
+  else fail "not a C value" end
 end
 fun code v = (coerce v)._c
 
@@ -296,7 +296,7 @@ end
 fun rank t =
   let n = if t == nil or t.k != "prim" then "" else t.cname end
   if n == "double" then 6 else if n == "float" then 5 else if n == "uint64_t" or n == "size_t" then 4
-  else if n == "int64_t" or n == "ptrdiff_t" then 3 else if n == "uint32_t" then 2 else 1 end end end end end
+  else if n == "int64_t" or n == "ptrdiff_t" then 3 else if n == "uint32_t" then 2 else 1 end
 end
 fun bin(op, prec, non_assoc, cmp, a0, b0) = bin_c(op, prec, non_assoc, cmp, coerce a0, coerce b0)
 fun bin_c(op, prec, non_assoc, cmp, a, b) =
@@ -304,7 +304,7 @@ fun bin_c(op, prec, non_assoc, cmp, a, b) =
     if cmp then T_BOOL
     else if op == "-" and a._t.k == "ptr" and b._t.k == "ptr" then T_ISIZE
     else if a._t.k == "ptr" then a._t
-    else if rank b._t > rank a._t then b._t else a._t end end end end
+    else if rank b._t > rank a._t then b._t else a._t end
   mk_expr(wrap_l(a, prec) .. " " .. op .. " " .. wrap_r(b, prec, non_assoc), rt, prec, false)
 end
 fun un(op, t, a0) = un_c(op, t, coerce a0)
@@ -391,7 +391,7 @@ EM.@let = fun (v, name, is_var) do
     let t = if v._t == nil then T_INT else decay v._t end
     emit (decl(t, nm) .. " = " .. v._c .. ";")
     imm_if(local_lval(nm, t), not is_var)
-  end end
+  end
 end
 fun imm_if(lv, imm) =
   lv._imm = imm
@@ -417,11 +417,11 @@ fun emit_return v =
     else
       run_cleanups_from(0, false)
       emit ("return " .. code v .. ";")
-    end end end
+    end
   else
     if is_nil v then emit "return;"
     else if v is TailM then emit ("__attribute__((musttail)) return " .. code v.e .. ";")
-    else emit ("return " .. code v .. ";") end end
+    else emit ("return " .. code v .. ";") end
   end
   F.terminated = true
 end
@@ -452,7 +452,7 @@ EM.@if = fun (c, phase, v) do
     if not is_nil v then set_tmp(fr, v) end
     dedent (); emit "}"
     if fr.tmp != nil then lvalue(fr.tmp, fr.ty) else nil end
-  else emit_return v end end end
+  else emit_return v end
 end
 EM.@while = fun (c, phase, v) do
   if phase == 0 then
@@ -460,7 +460,7 @@ EM.@while = fun (c, phase, v) do
     F.break_marks:push F.cleanups.len; F.cont_marks:push F.cleanups.len
   else if phase == 2 then
     F.break_marks:pop (); F.cont_marks:pop (); dedent (); emit "}"
-  else emit_return v end end
+  else emit_return v end
 end
 EM.@for = fun (self, phase, v) do
   let r = record_of self._t
@@ -474,7 +474,7 @@ end
 fun mods_new() = [ link = "", attrs = "", cname = nil ]
 fun linkage(d, is_fn) =       -- static by default; export: external; inline; extern: a declaration
   let m = d.mods
-  let l = if m.link == "export" then "" else if m.link == "extern" then "extern " else if m.link == "inline" then "static inline " else "static " end end end
+  let l = if m.link == "export" then "" else if m.link == "extern" then "extern " else if m.link == "inline" then "static inline " else "static " end
   m.attrs .. l
 end
 fun init_val x =
@@ -497,7 +497,7 @@ fun init_text(t, init) =        -- the initializer part of a declaration
   if same(init, undef) then ""
   else if same(init, zero) then " = {0}"
   else if (init is table or init is grow) and meta.of init == nil then " = " .. braces init
-  else " = " .. code init end end end
+  else " = " .. code init end
 end
 fun constify t =              -- the type of a `let`: the object is const (an array's elements)
   if t.k == "arr" then arr (constify t.inner) t.n else qual("const", t) end
@@ -603,7 +603,7 @@ fun declare(d, nm, is_var) =
     U.pending:push [ d = d, name = nm, ty = t ]
     cfun(nm, t)
   else if k == "label" then LabelM [ name = unique nm ]
-  else fail ("cannot declare " .. k) end end end end end end end end end end
+  else fail ("cannot declare " .. k) end
 end
 
 -- A C function with `known` parameters (SPEC §17.5): each call names the known values; the first call with
@@ -618,7 +618,7 @@ fun spec_suffix(v, i) =
   if v is table and meta.of v == nil and v.name is str then v.name
   else if v is str then v
   else if v is int then str v
-  else "s" .. str i end end end
+  else "s" .. str i end
 end
 fun known_spec(kf, args) =            -- the specialization for these arguments' known values
   let ts = kf.d.sig.types
@@ -729,7 +729,7 @@ RangeM.@for = fun (r, phase, v) do
     F.break_marks:pop ()
     F.cont_marks:pop ()
     dedent (); emit "}"
-  else emit_return v end end
+  else emit_return v end
 end
 fun after_loop_head res =
   F.ind = F.ind + 1
@@ -762,7 +762,7 @@ fun finish_frame(base, v) =
     else
       run_cleanups_from(base, true)
       v
-    end end
+    end
   else v end
 end
 fun c_frame blk =
@@ -811,7 +811,7 @@ let forever = meta [ @while = fun (c, phase, v) do
     F.break_marks:push F.cleanups.len; F.cont_marks:push F.cleanups.len
   else if phase == 2 then
     F.break_marks:pop (); F.cont_marks:pop (); dedent (); emit "}"
-  else emit_return v end end
+  else emit_return v end
 end ] []
 
 

@@ -551,13 +551,13 @@ c.unit micro = do
     else
       let k = builder_add_const(b, v, roots)
       add_item(b, BC_PUSH_K, k, ARG_U, -1)
-    end end end end
+    end
   end
 
   static fun emit_push_arg(b: ptr MBuilder, r: i32, v: Val, roots: ptr GcRoots): void =
     if r < i32 0 then emit_push_const(b, v, roots)
     else if r < i32 8 then add_item(b, BC_PUSH_R + int r, i32 0, ARG_N, -1)
-    else add_item(b, BC_PUSH_L, r - i32 8, ARG_U, -1) end end
+    else add_item(b, BC_PUSH_L, r - i32 8, ARG_U, -1) end
   end
 
   static fun emit_dst_from_tos(b: ptr MBuilder, dst_mode: int, dst_arg: int): void =
@@ -573,7 +573,7 @@ c.unit micro = do
     else
       add_item(b, BC_POP_R, i32 0, ARG_N, -1)
       add_item(b, BC_RET, i32 0, ARG_N, -1)
-    end end end end
+    end
   end
 
   static fun new_lbl_slot(b: ptr MBuilder): int =
@@ -662,10 +662,10 @@ c.unit micro = do
             end
             if bi.rread != u8 0 then
               if ins.k >= na then scratch_mask = scratch_mask | u8 (u32 1 << (u32 (ins.k) & u32 7))
-              else if cls != CLS_PUSH_R then fast_ok = 0 end end
+              else if cls != CLS_PUSH_R then fast_ok = 0 end
             end
           end
-        end end
+        end
         pc = next
       end
       if nrets != 1 or pc_to_lbl.data[ret_pc] >= 0 then fast_ok = 0 end
@@ -711,7 +711,7 @@ c.unit micro = do
             else if prev_op == CLS_MOVK then
               let k = builder_add_const(b, src_p.consts[ins.a], roots)
               add_item(b, BC_PUSH_K, k, ARG_U, -1)
-            end end
+            end
             emit_dst_from_tos(b, dst_mode, dst_arg)
             break ()
           end
@@ -731,7 +731,7 @@ c.unit micro = do
             let op_out  = select(bi.banked != u8 0, ins.op + rmap[ins.k], ins.op)
             let arg_out = select(is_const_cls cls != 0, builder_add_const(b, src_p.consts[ins.a], roots), ins.a)
             add_item(b, op_out, arg_out, int (bi.kind), -1)
-          end end end
+          end
           pc = next
         end
         return V_NIL
@@ -765,7 +765,7 @@ c.unit micro = do
           add_item(b, BC_POP_R + i, i32 0, ARG_N, -1)
         else
           add_item(b, BC_LDL_R + i, ar - i32 8, ARG_U, -1)
-        end end end
+        end
       end
 
       let k_clo = builder_add_const(b, a[1], roots)
@@ -791,8 +791,8 @@ c.unit micro = do
         else
           add_item(b, BC_PUSH_L, i32 res_slot, ARG_U, -1)
           add_item(b, BC_JF, i32 0, ARG_J, dst_arg)
-        end end
-      end end
+        end
+      end
     end
     V_NIL
   end

@@ -91,8 +91,8 @@ fun emit_vec () = c.within do
         else if ovf_sites != null and novf != null then
           if novf[0] >= 48 then fatal "too many vec ovf sites" end
           ovf_sites[novf[0]] = g_jit.sites[i]; novf[0] = novf[0] + 1
-        end end
-      end end
+        end
+      end
     end
   end
 
@@ -128,7 +128,7 @@ fun emit_vec () = c.within do
     if s.kind == u8 SV_INV_GPR then orig = u8 VO_GPR; reg = i8 (s.id)
     else if s.kind == u8 SV_INV_FP then orig = u8 VO_FP; off = s.val
     else if s.kind == u8 SV_CONST then orig = u8 VO_CONST; off = s.val
-    else return -1 end end end
+    else return -1 end
     var int idx = -1
     for i in range(0, vp.nbases) do
       let b = ref (vp.bases[i])
@@ -265,7 +265,7 @@ fun emit_vec () = c.within do
         return find_or_add_bcast(vp, u8 VB_U8_GPR, int (s.id), u64 0, u64 0, i32 0)
       end
       if s.kind == u8 SV_CONST then return find_or_add_bcast(vp, u8 VB_U8_K, -1, u64 0, u64 0, i32 (i64 (s.val))) end
-    end end end
+    end
     i16 (-1)
   end
 
@@ -421,7 +421,7 @@ fun emit_vec () = c.within do
           gs.has_grow = u8 1; gs.unboxed = u8 1
         else if src.kind == u8 SV_CONST then
           gs.arr_orig = u8 VO_CONST; gs.arr_reg = i8 (-1); gs.arr_off = src.val
-        else return -1 end end end
+        else return -1 end
         st.gpr[d] = gs; return 1
       end
       case(TK_STORE_FP) do
@@ -506,10 +506,10 @@ fun emit_vec () = c.within do
         vp.end_off = u64 (uintptr hdr)
       else
         vp.end_need_grow = u8 1; vp.end_need_unbox = u8 1
-      end end
+      end
     else if es.kind == u8 SV_CONST then
       vp.end_kind = u8 VEND_CONST; vp.end_k = i32 (i64 (es.val))
-    else return 0 end end end end
+    else return 0 end
     1
   end
 
@@ -640,7 +640,7 @@ fun emit_vec () = c.within do
           aid = find_or_add_aff(vp, u8 AF_GPR, int (oth.id), u64 0, cur.k32)
         else if is_sub == 0 and oth.kind == u8 SV_INV_FP and cur.off_kind == u8 AF_NONE then
           aid = find_or_add_aff(vp, u8 AF_FP, -1, oth.val, cur.k32)
-        else return 0 end end end
+        else return 0 end
         if aid < i16 0 then return 0 end
         memset(ref (st.gpr[d]), 0, sizeof VSym); st.gpr[d].kind = u8 SV_AFF; st.gpr[d].id = aid
         return 1
@@ -689,7 +689,7 @@ fun emit_vec () = c.within do
     if need_i32 != 0 and vp.elem_kind != u8 GK_I32 then return 0 end
     if vp.elem_kind == u8 GK_U8 then
       if nop == u8 VN_ADD_I32 or nop == u8 VN_WADD_I32 then nop = u8 VN_ADD_U8; is_ovf = 0
-      else if nop == u8 VN_SUB_I32 or nop == u8 VN_WSUB_I32 then nop = u8 VN_SUB_U8; is_ovf = 0 end end
+      else if nop == u8 VN_SUB_I32 or nop == u8 VN_WSUB_I32 then nop = u8 VN_SUB_U8; is_ovf = 0 end
     end
     if d == iv or (vp.end_kind == u8 VEND_GPR and d == int (vp.end_reg)) then return 0 end
 
@@ -800,7 +800,7 @@ fun emit_vec () = c.within do
         if st.gpr[r].kind != u8 SV_RED_I32 then return 0 end
       else
         if st.gpr[r].kind != u8 SV_INV_GPR or int (st.gpr[r].id) != r then return 0 end
-      end end end
+      end
     end
 
     for i in range(0, vp.nbases) do
@@ -825,7 +825,7 @@ fun emit_vec () = c.within do
         let sh = hdr.aux
         if (sh & u32 255) != u32 (vp.elem_kind) then return 0 end
         b.off = u64 (uintptr hdr); b.shape = sh; b.has_shape = u8 1; b.need_shape = u8 1
-      end end
+      end
     end
     1
   end
@@ -866,7 +866,7 @@ fun emit_vec () = c.within do
             end
           end
         end
-      end end
+      end
     end
     compute_uses vp
   end
@@ -952,7 +952,7 @@ fun emit_vec () = c.within do
     else
       let g = alloc_gpr (ref gmask); if g < 0 then return 0 end
       vp.end_phys_g = i8 g
-    end end
+    end
 
     for i in range(0, vp.nbases) do
       let b = ref (vp.bases[i])
@@ -1036,11 +1036,11 @@ fun emit_vec () = c.within do
             let ok1 = int (check_eval(vp, n.a, 0, 0) != 0 and check_eval(vp, n.b, 1, 0) != 0)
             let ok2 = int (check_eval(vp, n.b, 0, 0) != 0 and check_eval(vp, n.a, 1, 0) != 0)
             if ok1 == 0 and ok2 == 0 then return 0 end
-          end end end
+          end
         else
           if check_eval(vp, i16 i, 0, 1) == 0 then return 0 end
-        end end
-      end end
+        end
+      end
     end
     1
   end
@@ -1165,7 +1165,7 @@ fun emit_vec () = c.within do
           emit_eval(vp, n.b, 1, 0, ovf_sites, novf); emit_eval(vp, n.a, 2, 0, ovf_sites, novf)
         end
         v_emit(UOP_VFMA_F64_S0, hv)
-      end end end
+      end
       return
     end
     let pa = is_pinned_ref(vp, n.a); let pb = is_pinned_ref(vp, n.b)
@@ -1184,7 +1184,7 @@ fun emit_vec () = c.within do
         emit_eval(vp, n.b, d, 0, ovf_sites, novf); emit_eval(vp, n.a, d + 1, 0, ovf_sites, novf)
         emit_bin_s(n.op, d, select(is_commut_vop (n.op) != 0, 0, 1), ovf_sites, novf)
       end
-    end end end
+    end
   end
 
   static fun emit_preheader(vp: ptr VPlan, scalar_addr: ptr (const void)): void =
@@ -1222,8 +1222,8 @@ fun emit_vec () = c.within do
       else
         memset(hv, 0, sizeof hv); hv[H_K64] = vp.end_off; v_emit(U1 UOP_MOV_IMM ep, hv)
         memset(hv, 0, sizeof hv); v_emit(U2 UOP_GROW_LEN ep ep, hv)
-      end end
-    end end end
+      end
+    end
 
     memset(hv, 0, sizeof hv); hv[H_A] = u64 (vp.vl)
     if vp.end_kind != u8 VEND_CONST then
@@ -1251,7 +1251,7 @@ fun emit_vec () = c.within do
         memset(hv, 0, sizeof hv); hv[H_A] = u64 (b.shape); hv[H_K64] = b.off
         v_emit_site(UOP_GUARD_SHAPE_K, hv, null, scalar_addr, null, null)
         memset(hv, 0, sizeof hv); hv[H_K64] = b.off; v_emit(U1 UOP_MOV_IMM pg, hv)
-      end end
+      end
       if (b.aff_mask & u16 1) != u16 0 then
         memset(hv, 0, sizeof hv)
         if vp.end_kind != u8 VEND_CONST then v_emit_site(U2 UOP_VGUARD_BOUNDS pg ep, hv, null, scalar_addr, null, null)
@@ -1371,7 +1371,7 @@ fun emit_vec () = c.within do
       v_emit(UP UOP_VONE_UPPER_F64 (int (vp.red_reg)), hv)
     else if vp.red_kind == u8 RED_I32_ADD or vp.red_kind == u8 RED_I32_WADD then
       memset(hv, 0, sizeof hv); v_emit(UP UOP_VZERO_VEC (int (vp.red_vf)), hv)
-    end end end
+    end
 
     align_code(ref (g_jit.code_cur), g_jit.code_end)
     let vloop = g_jit.code_cur
@@ -1405,7 +1405,7 @@ fun emit_vec () = c.within do
             emit_eval(vp, n.b, 0, 0, ovf_sites, ref novf); emit_eval(vp, n.a, 1, 0, ovf_sites, ref novf)
           end
           v_emit(UP UOP_VRED_FMA_F64 (int (vp.red_reg)), hv)
-        end end end
+        end
       else if n.op == u8 VN_RED_I32_ADD then
         emit_eval(vp, n.a, 0, 0, ovf_sites, ref novf)
         v_emit_site(UP UOP_VRED_ADD_I32 (int (vp.red_vf)), hv, null, null, ovf_sites, ref novf)
@@ -1413,7 +1413,7 @@ fun emit_vec () = c.within do
         emit_eval(vp, n.a, 0, 0, ovf_sites, ref novf); v_emit(UP UOP_VRED_WADD_I32 (int (vp.red_vf)), hv)
       else if n.uses == i16 0 and n.is_ovf != u8 0 then
         emit_eval(vp, i16 i, 0, 1, ovf_sites, ref novf)
-      end end end end end end end end
+      end
     end
 
     for ai in range(1, vp.naffs) do
@@ -1431,7 +1431,7 @@ fun emit_vec () = c.within do
       v_emit_site(UGP UOP_VHADD_I32 (int (vp.red_reg)) (int (vp.red_vf)), hv, null, null, ovf_sites, ref novf)
     else if vp.red_kind == u8 RED_I32_WADD then
       v_emit(UGP UOP_VHADD_I32_W (int (vp.red_reg)) (int (vp.red_vf)), hv)
-    end end end end
+    end
     memset(hv, 0, sizeof hv); v_emit(UOP_VZEROUPPER, hv)
     if vp.has_red_fp != u8 0 and (vp.red_kind == u8 RED_F64_ADD or vp.red_kind == u8 RED_F64_MUL) then
       memset(hv, 0, sizeof hv); hv[H_A] = vp.red_fp_off; v_emit(U1 UOP_STORE_FP_F (int (vp.red_reg)), hv)

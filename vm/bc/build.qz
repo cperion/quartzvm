@@ -427,7 +427,7 @@ c.unit bc_build = do
       d.decl_len = span_len (fv.decl_span)
     else if g_file_id != u16 0 then
       d.file_id  = g_file_id
-    end end
+    end
     d.decl_line = select(fv.decl_line != u32 0, fv.decl_line, u32 g_line)
     d.body_len  = fv.body_len
     nil
@@ -493,7 +493,7 @@ c.unit bc_build = do
             else if exts.len < i32 65534 then
               eidx = int (exts.len)
               exts:push sp
-            end end
+            end
             if eidx >= 0 then rel = (u32 eidx << 12) | u32 4095 end
           end
         end
@@ -545,7 +545,7 @@ c.unit bc_build = do
         h = hash_u64_mix(h, ch)
       else
         h = hash_u64_mix(h, cv)
-      end end
+      end
     end
     d.code_hash = h
     nil
@@ -609,7 +609,7 @@ c.unit bc_build = do
       end
     else
       res = asm_resolve_name (lp.name)
-    end end
+    end
     res
   end
 
@@ -707,7 +707,7 @@ c.unit bc_build = do
       else if h.type == u8 OBJ_GROW then
         let g = obj_as ObjGrow h
         if g.meta != null then meta_obj_add((ptr ObjHeader) (g.meta), qi, SYM_META) end
-      end end
+      end
       qi = qi + 1
     end
     nil

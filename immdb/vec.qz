@@ -158,7 +158,7 @@ fun immdb_vec_mod V =
     let cp = H.obj_payload_ptr(h, nleaf)
     if ek == EK_F64 then w_f64(cp, coff * 8, dbl v)
     else if ek == EK_I32 then w_i32(cp, coff * 4, int v)
-    else w_u8(cp, coff, int v) end end
+    else w_u8(cp, coff, int v) end
     if nleaf == leaf then return hdr_ref end
     let nr = radix_set_raw(h, root, shift, cidx, nleaf, TAG_REF)
     let nh = cow_hdr(h, hdr_ref, ek)
@@ -240,8 +240,8 @@ fun immdb_vec_mod V =
     -- Typed chunked vector append
     let cidx = int (len / CHUNK_SIZE)
     let coff = len - cidx * CHUNK_SIZE
-    let sub = if ek == EK_F64 then SUB_F64 else if ek == EK_I32 then SUB_I32 else SUB_U8 end end
-    let esz = if ek == EK_F64 then 8 else if ek == EK_I32 then 4 else 1 end end
+    let sub = if ek == EK_F64 then SUB_F64 else if ek == EK_I32 then SUB_I32 else SUB_U8 end
+    let esz = if ek == EK_F64 then 8 else if ek == EK_I32 then 4 else 1 end
     var nroot = root
     var nshift = shift
     if coff == 0 then
@@ -252,7 +252,7 @@ fun immdb_vec_mod V =
       let dp = H.obj_payload_ptr(h, ch)
       if ek == EK_F64 then w_f64(dp, 0, dbl v)
       else if ek == EK_I32 then w_i32(dp, 0, int v)
-      else w_u8(dp, 0, int v) end end
+      else w_u8(dp, 0, int v) end
       let r2, s2 = radix_push_item(h, root, shift, cidx, ch, TAG_REF)
       nroot = r2
       nshift = s2
@@ -272,7 +272,7 @@ fun immdb_vec_mod V =
       let dp = H.obj_payload_ptr(h, nleaf)
       if ek == EK_F64 then w_f64(dp, coff * 8, dbl v)
       else if ek == EK_I32 then w_i32(dp, coff * 4, int v)
-      else w_u8(dp, coff, int v) end end
+      else w_u8(dp, coff, int v) end
       if nleaf != leaf then
         nroot = radix_set_raw(h, root, shift, cidx, nleaf, TAG_REF)
       end
@@ -302,8 +302,8 @@ fun immdb_vec_mod V =
     if cur_ek != ek then @.error "immdb.Vec: typed extend kind mismatch" end
     -- Fast aligned chunk-copy path when starting on a chunk boundary
     if (len0 % CHUNK_SIZE) == 0 then
-      let sub = if ek == EK_F64 then SUB_F64 else if ek == EK_I32 then SUB_I32 else SUB_U8 end end
-      let esz = if ek == EK_F64 then 8 else if ek == EK_I32 then 4 else 1 end end
+      let sub = if ek == EK_F64 then SUB_F64 else if ek == EK_I32 then SUB_I32 else SUB_U8 end
+      let esz = if ek == EK_F64 then 8 else if ek == EK_I32 then 4 else 1 end
       var root = root0
       var shift = shift0
       var cidx = int (len0 / CHUNK_SIZE)
@@ -320,7 +320,7 @@ fun immdb_vec_mod V =
           for i < clen do w_i32(dp, i * 4, src[pos + i]); i = i + 1 end
         else
           for i < clen do w_u8(dp, i, src[pos + i]); i = i + 1 end
-        end end
+        end
         let r2, s2 = radix_push_item(h, root, shift, cidx, ch, TAG_REF)
         root = r2
         shift = s2
@@ -408,7 +408,7 @@ fun immdb_vec_mod V =
     let rleaf = radix_leaf_for(h, root, shift, cidx)
     let leaf = V.slot_ref(H.ref_ptr(h, rleaf), 8 + (cidx & RADIX_MASK) * 8)
     let p, kind, _, blen = H.obj_hdr(h, leaf)
-    let esz = if ek == EK_F64 then 8 else if ek == EK_I32 then 4 else 1 end end
+    let esz = if ek == EK_F64 then 8 else if ek == EK_I32 then 4 else 1 end
     return ptr_add(p, H.payload_off kind), int (blen / esz)
   end
 

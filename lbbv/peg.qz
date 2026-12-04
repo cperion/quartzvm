@@ -290,13 +290,13 @@ fun qpeg_module () =
     if cs.kind == "empty" then mk_pat (PatNode.Fail ())
     else if cs.kind == "single" then mk_pat (PatNode.Char (cs.lo))
     else if cs.kind == "full" then mk_pat (PatNode.Any 1)
-    else mk_pat (PatNode.Set cs) end end end
+    else mk_pat (PatNode.Set cs) end
   end
 
   fun mk_text(s: str) =
     if s.len == 0 then mk_pat (PatNode.Empty ())
     else if s.len == 1 then mk_pat (PatNode.Char (s[0]))
-    else mk_pat (PatNode.Str s) end end
+    else mk_pat (PatNode.Str s) end
   end
 
   fun coerce_pat x =
@@ -1068,7 +1068,7 @@ fun qpeg_module () =
         let k = cap_k[st.i]
         st.i = st.i + 1
         if k == CAP_CLOSE then depth = depth - 1
-        else if k != CAP_POS and k != CAP_CONST then depth = depth + 1 end end
+        else if k != CAP_POS and k != CAP_CONST then depth = depth + 1 end
       end
     end
 
@@ -1196,7 +1196,7 @@ fun qpeg_module () =
     end
     if top.len == 0 then nil
     else if top.len == 1 then top[0]
-    else top end end
+    else top end
   end
 
   -- ── 10. Reference Bytecode Interpreter (`qpeg.interpret`) ─────────────────
@@ -1473,7 +1473,7 @@ fun qpeg_module () =
     else if k == "full" then false
     else if k == "single" then st_ne(ch, cs.lo)
     else if k == "range" then st_not_rng(ch, cs.lo, cs.hi)
-    else st_not_tbl(ch, cs.tbl) end end end end
+    else st_not_tbl(ch, cs.tbl) end
   end
 
   -- `scan` prefilter: a match can only start on a byte of the pattern's FIRST set (`head_of_in`
@@ -1743,7 +1743,7 @@ fun qpeg_module () =
                   set(R_POS, st_add1 (reg R_POS))
                   clear R_CH
                   advance ()
-                end end
+                end
               end
 
               fun Str lit =
@@ -1761,7 +1761,7 @@ fun qpeg_module () =
                 else if tag R_CH == "ch" then
                   guard(st_ne(reg R_CH, lit[0]), FAIL_PC) refine_fail
                   i0 = 1
-                end end
+                end
                 if i0 < k then
                   guard(st_str_nomatch(reg R_S, reg R_POS, lit, i0), FAIL_PC) refine_fail
                 end
@@ -1800,7 +1800,7 @@ fun qpeg_module () =
                     set(R_POS, st_add1 (reg R_POS))
                     clear R_CH
                     advance ()
-                  end end
+                  end
                   return nil
                 end
                 if known R_CH then
@@ -1850,7 +1850,7 @@ fun qpeg_module () =
                   set(R_POS, st_span_range(reg R_S, reg R_POS, reg R_LEN, cs.lo, cs.hi))
                 else
                   set(R_POS, st_span_tbl(reg R_S, reg R_POS, reg R_LEN, cs.tbl))
-                end end
+                end
                 clear R_CH
                 advance ()
               end
@@ -1933,7 +1933,7 @@ fun qpeg_module () =
                   guard(st_ne(reg R_CH, c), t) (fun tx do tx.set_tag(R_CH, "ch") end)
                   set_const(R_CH, c)
                   advance ()
-                end end
+                end
               end
 
               fun TestSet(cs, t) =
@@ -1954,7 +1954,7 @@ fun qpeg_module () =
                     guard(st_ne(reg R_CH, cs.lo), t) (fun tx do tx.set_tag(R_CH, "ch") end)
                     set_const(R_CH, cs.lo)
                     advance ()
-                  end end
+                  end
                   return nil
                 end
                 if known R_CH then

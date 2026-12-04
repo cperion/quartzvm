@@ -79,7 +79,7 @@ fun lbbv_ir_module () =
         item.else_pc = map_target (item.else_pc)
       else if item.kind == "jmp" then
         item.target_pc = map_target (item.target_pc)
-      end end end
+      end
     end
     out
   end
@@ -122,8 +122,8 @@ fun lbbv_ir_module () =
           next_bb = resolve_bb (t.target_bb)
         else if t.kind == "branch" then
           if idx == 0 then dfs_i[top] = 1; next_bb = resolve_bb (t.else_bb)
-          else if idx == 1 then dfs_i[top] = 2; next_bb = resolve_bb (t.then_bb) end end
-        end end
+          else if idx == 1 then dfs_i[top] = 2; next_bb = resolve_bb (t.then_bb) end
+        end
       end
       if next_bb >= 0 then
         if vis[next_bb] == 0 then
@@ -205,7 +205,7 @@ fun lbbv_ir_module () =
         ]
       else
         ins:push [ kind = "ret", payload = t.payload, reads = t.reads ]
-      end end end
+      end
     end
     ins
   end
@@ -221,7 +221,7 @@ fun lbbv_ir_module () =
         if it.kind == "op" then out:push (it.next_pc)
         else if it.kind == "branch" then out:push (it.then_pc); out:push (it.else_pc)
         else if it.kind == "jmp" then out:push (it.target_pc)
-        end end end
+        end
         out
       end,
       reads = fun pc do
@@ -459,7 +459,7 @@ fun lbbv_ir_module () =
       else
         p_reads:push nil
         p_writes:push nil
-      end end
+      end
       i = i + 1
     end
     lbbv_cfg.analyze [
@@ -472,7 +472,7 @@ fun lbbv_ir_module () =
         if it.kind == "op" then out:push (it.next_pc)
         else if it.kind == "branch" then out:push (it.then_pc); out:push (it.else_pc)
         else if it.kind == "jmp" then out:push (it.target_pc)
-        end end end
+        end
         out
       end,
       reads  = fun pc do p_reads[pc] end,
@@ -513,13 +513,13 @@ fun lbbv_ir_module () =
               else
                 (w.branch)(cv, node.then_pc)
                 (w.jump)(node.else_pc)
-              end end end
+              end
             else if node.kind == "jmp" then
               (w.jump)(node.target_pc)
             else
               let rv = emit_ret(w, node.payload, color)
               (w.halt) rv
-            end end end
+            end
           end)
         end)
       end)

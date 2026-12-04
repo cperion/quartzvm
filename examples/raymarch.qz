@@ -136,7 +136,7 @@ fun march_loop scene t steps =
     let d = eval_sdf(scene, RAY.ox + RAY.dx * t, RAY.oy + RAY.dy * t, RAY.oz + RAY.dz * t)
     if d < 0.002 then t
     else if t > 18.0 then -1.0
-    else march_loop scene (t + d) (steps - 1) end end
+    else march_loop scene (t + d) (steps - 1) end
   end
 end
 
@@ -149,7 +149,7 @@ fun shadow_loop(scene, t, res, steps) =
     else
       let nr = m_min res (6.0 * d / t)
       shadow_loop(scene, t + m_max d 0.04, nr, steps - 1)
-    end end
+    end
   end
 end
 

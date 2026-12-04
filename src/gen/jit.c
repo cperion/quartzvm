@@ -37253,12 +37253,14 @@ static void setf_slots(Ctx *cx, int o, int v, uint32_t sym, int npop) {
     if (sym == (uint32_t)SYM_META) {
       if ((js->v[v].loc == (uint8_t)LOC_CONST) && ((js->v[v].kval == V_NIL) || (val_tag(js->v[v].kval) == TG_TABLE))) {
         ObjTable *mt = (js->v[v].kval == V_NIL) ? (ObjTable *)NULL : (ObjTable *)AS_PTR(js->v[v].kval);
-        js->vobjs[vid].aux = shape_set_meta(js->vobjs[vid].aux, mt);
-        for (int i = 0; i < npop; i++) {
-          js->depth = js->depth - (uint8_t)1;
-          vval_set(js, &js->v[(int)REG_T0 + (int)js->depth], v_dead());
+        if ((shape_is_sealed(js->vobjs[vid].aux) == 0) && (shape_sealed_ok(js->vobjs[vid].aux, mt) != 0)) {
+          js->vobjs[vid].aux = shape_set_meta(js->vobjs[vid].aux, mt);
+          for (int i = 0; i < npop; i++) {
+            js->depth = js->depth - (uint8_t)1;
+            vval_set(js, &js->v[(int)REG_T0 + (int)js->depth], v_dead());
+          }
+          return;
         }
-        return;
       }
       JitState *js_1 = cx->js;
       if (js_1->v[o].loc == (uint8_t)LOC_VOBJ) {
@@ -37267,12 +37269,15 @@ static void setf_slots(Ctx *cx, int o, int v, uint32_t sym, int npop) {
     } else {
       uint32_t sh0 = js->vobjs[vid].aux;
       int idx0 = shape_find(sh0, sym);
-      int can_vset = 1;
-      if (idx0 < 0) {
+      int can_vset = (shape_is_sealed(sh0) == 0) ? 1 : 0;
+      if ((can_vset != 0) && (idx0 < 0)) {
         ObjTable *m0 = shape_meta(sh0);
         if (m0 != NULL) {
           guard_shape_k(cx, m0, m0->h.aux);
           if (shape_find(m0->h.aux, (uint32_t)SYM_AT_SET) >= 0) {
+            can_vset = 0;
+          }
+          if (((m0->h.flags & (uint8_t)OF_SEALED) != (uint8_t)0) && IS_PTR(table_get(m0, sym)) && (((ObjHeader *)AS_PTR(table_get(m0, sym)))->type == OBJ_CLOSURE)) {
             can_vset = 0;
           }
         }
@@ -37637,30 +37642,33 @@ static void setf_slots(Ctx *cx, int o, int v, uint32_t sym, int npop) {
     int vconst = (int)(js->v[v].loc == (uint8_t)LOC_CONST);
     Val vval = (vconst != 0) ? js->v[v].kval : (uint64_t)0;
     if (sym == (uint32_t)SYM_META) {
-      if ((sh == 1) && (vconst != 0) && ((vval == V_NIL) || (val_tag(vval) == TG_TABLE))) {
-        uint32_t ns = shape_set_meta(shape, (vval == V_NIL) ? (ObjTable *)NULL : (ObjTable *)AS_PTR(vval));
-        int is_fr = (int)((js->v[o].flags & (uint8_t)VF_FRESH) != (uint8_t)0);
-        int ro = to_ptr(cx, o, (uint32_t)0);
-        if (ns != shape) {
-          Ctx *cp = (Ctx *)cx;
-          if (cp != NULL) {
-            cp->bail = NULL;
-            cp->peek = NULL;
-            cp->peek_fp = NULL;
-            cp->peek_fregs = NULL;
+      if ((sh == 1) && (vconst != 0) && ((vval == V_NIL) || (val_tag(vval) == TG_TABLE)) && (shape_is_sealed(shape) == 0)) {
+        ObjTable *mt = (vval == V_NIL) ? (ObjTable *)NULL : (ObjTable *)AS_PTR(vval);
+        if (shape_sealed_ok(shape, mt) != 0) {
+          uint32_t ns = shape_set_meta(shape, mt);
+          int is_fr = (int)((js->v[o].flags & (uint8_t)VF_FRESH) != (uint8_t)0);
+          int ro = to_ptr(cx, o, (uint32_t)0);
+          if (ns != shape) {
+            Ctx *cp = (Ctx *)cx;
+            if (cp != NULL) {
+              cp->bail = NULL;
+              cp->peek = NULL;
+              cp->peek_fp = NULL;
+              cp->peek_fregs = NULL;
+            }
+            tile(UOP_SET_SHAPE + ro, (uint64_t)(uint64_t)ns, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
+            if (is_fr == 0) {
+              tile(UOP_BUMP_EPOCH, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
+            }
+            widen_shapes(js, ro);
+            refine_reg_fact(js, ro, fk_shape(TG_TABLE, ns));
           }
-          tile(UOP_SET_SHAPE + ro, (uint64_t)(uint64_t)ns, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
-          if (is_fr == 0) {
-            tile(UOP_BUMP_EPOCH, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0);
+          for (int i = 0; i < npop; i++) {
+            js->depth = js->depth - (uint8_t)1;
+            vval_set(js, &js->v[(int)REG_T0 + (int)js->depth], v_dead());
           }
-          widen_shapes(js, ro);
-          refine_reg_fact(js, ro, fk_shape(TG_TABLE, ns));
+          done = 1;
         }
-        for (int i = 0; i < npop; i++) {
-          js->depth = js->depth - (uint8_t)1;
-          vval_set(js, &js->v[(int)REG_T0 + (int)js->depth], v_dead());
-        }
-        done = 1;
       }
       if (done == 0) {
         sh = -1;
@@ -37668,12 +37676,20 @@ static void setf_slots(Ctx *cx, int o, int v, uint32_t sym, int npop) {
     }
     if (done == 0) {
       if (sh == 1) {
+        if (shape_is_sealed(shape) != 0) {
+          sh = -1;
+        }
+      }
+      if (sh == 1) {
         int idx0 = shape_find(shape, sym);
         if ((idx0 < 0) && (shape_meta(shape) != NULL)) {
           ObjTable *m = shape_meta(shape);
           uint32_t ms = m->h.aux;
           guard_shape_k(cx, m, ms);
           if (shape_find(ms, (uint32_t)SYM_AT_SET) >= 0) {
+            sh = -1;
+          }
+          if (((m->h.flags & (uint8_t)OF_SEALED) != (uint8_t)0) && IS_PTR(table_get(m, sym)) && (((ObjHeader *)AS_PTR(table_get(m, sym)))->type == OBJ_CLOSURE)) {
             sh = -1;
           }
         }
@@ -41437,7 +41453,7 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
           if (ws == 0) {
             done = 1;
           }
-          if ((done == 0) && (ws == 1)) {
+          if ((done == 0) && (ws == 1) && (shape_is_sealed(sh) == 0) && (shape_sealed_ok(sh, mt) != 0)) {
             uint32_t ns = shape_set_meta(sh, mt);
             int is_fr = (int)((js->v[0].flags & (uint8_t)VF_FRESH) != (uint8_t)0);
             js->depth = js->depth - (uint8_t)1;

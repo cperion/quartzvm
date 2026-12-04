@@ -17,12 +17,12 @@ let TAU = 6.283185307179586
 fun wrap_angle a =
   if a > PI then wrap_angle (a - TAU)
   else if a < -PI then wrap_angle (a + TAU)
-  else a end end
+  else a end
 end
 
 fun s_sin a =
   let w = wrap_angle a
-  let x = if w > HALF_PI then PI - w else if w < -HALF_PI then -PI - w else w end end
+  let x = if w > HALF_PI then PI - w else if w < -HALF_PI then -PI - w else w end
   let x2 = x * x
   x * (1.0 - x2 * (1.0 / 6.0 - x2 * (1.0 / 120.0 - x2 * (1.0 / 5040.0 - x2 * (1.0 / 362880.0 - x2 / 39916800.0)))))
 end

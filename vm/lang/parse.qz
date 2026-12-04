@@ -32,7 +32,7 @@ fun emit_lang_parse () = c.within do
       q = q + 1
       for L.toks[q].k != TK_EOF and d > 0 do
         if L.toks[q].k == TK_OP and (strcmp(L.toks[q].s, "(") == 0 or strcmp(L.toks[q].s, "[") == 0) then d = d + 1
-        else if L.toks[q].k == TK_OP and (strcmp(L.toks[q].s, ")") == 0 or strcmp(L.toks[q].s, "]") == 0) then d = d - 1 end end
+        else if L.toks[q].k == TK_OP and (strcmp(L.toks[q].s, ")") == 0 or strcmp(L.toks[q].s, "]") == 0) then d = d - 1 end
         q = q + 1
       end
     else
@@ -145,7 +145,13 @@ fun emit_lang_parse () = c.within do
 
   static fun block_opener(i: int, depth: int, lhdr: ptr int, nlh: ptr int): int =
     let t = ref (L.toks[i])
-    if t.k == TK_KW and strcmp(t.s, "if") == 0 then return 1 end
+    if t.k == TK_KW and strcmp(t.s, "if") == 0 then
+      if i > 0 and L.toks[i - 1].k == TK_KW and strcmp(L.toks[i - 1].s, "else") == 0 and
+         not (i > 1 and L.toks[i - 2].k == TK_OP and strcmp(L.toks[i - 2].s, ".") == 0) then
+        return 0
+      end
+      return 1
+    end
     if t.k == TK_KW and strcmp(t.s, "in") == 0 then
       if i > 0 and L.toks[i - 1].k == TK_OP and strcmp(L.toks[i - 1].s, ".") == 0 then return 0 end
       return int (not (nlh[0] > 0 and lhdr[nlh[0] - 1] == depth))
@@ -185,7 +191,7 @@ fun emit_lang_parse () = c.within do
     for forever do
       if L.toks[q].k == TK_EOF then return q end
       if L.toks[q].k == TK_OP and (strcmp(L.toks[q].s, "(") == 0 or strcmp(L.toks[q].s, "[") == 0) then d = d + 1
-      else if L.toks[q].k == TK_OP and (strcmp(L.toks[q].s, ")") == 0 or strcmp(L.toks[q].s, "]") == 0) then d = d - 1 end end
+      else if L.toks[q].k == TK_OP and (strcmp(L.toks[q].s, ")") == 0 or strcmp(L.toks[q].s, "]") == 0) then d = d - 1 end
       q = q + 1
       if d <= 0 then break () end
     end
@@ -489,7 +495,7 @@ fun emit_lang_parse () = c.within do
           vs:push (parse_expr ())
           skip_nl ()
           if isop "," != 0 then L.pos = L.pos + 1; skip_nl ()
-          else if isop "]" == 0 then lerr(peek().line, "expected ',' or ']' in grow literal") end end
+          else if isop "]" == 0 then lerr(peek().line, "expected ',' or ']' in grow literal") end
         end
         expect_op "]"
         nd(a).n = int (vs.len)
@@ -826,7 +832,7 @@ fun emit_lang_parse () = c.within do
         for i in range(0, nextra) do L.kids[ckoff + 1 + i] = L.kids[extra_koff + i] end
       else if nextra > 0 then
         L.kids[ckoff + 1] = extra0
-      end end
+      end
       return cid
     end
     let tv = bind_detached (hidden_name "recv")
@@ -841,7 +847,7 @@ fun emit_lang_parse () = c.within do
       for i in range(0, nextra) do L.kids[ckoff + 1 + i] = L.kids[extra_koff + i] end
     else if nextra > 0 then
       L.kids[ckoff + 1] = extra0
-    end end
+    end
     let letn = mk(N_LETIN, line); nd(letn).vr = tv; nd(letn).a = recv; nd(letn).b = cid
     letn
   end
@@ -1047,7 +1053,17 @@ fun emit_lang_parse () = c.within do
     let n = mk(N_IF, line)
     nd(n).a = parse_expr (); expect_kw "then"
     nd(n).b = parse_lines("else", "end")
-    if iskw "else" != 0 then L.pos = L.pos + 1; nd(n).c_ = parse_lines("end", null) end
+    if iskw "else" != 0 then
+      L.pos = L.pos + 1
+      if iskw "if" != 0 then
+        let eline = peek().line; L.pos = L.pos + 1
+        let saved_sc = L.scope
+        nd(n).c_ = parse_if eline
+        L.scope = saved_sc
+        return n
+      end
+      nd(n).c_ = parse_lines("end", null)
+    end
     expect_end ()
     n
   end
@@ -1338,7 +1354,7 @@ fun emit_lang_parse () = c.within do
           vs:push (parse_expr ())
           skip_nl ()
           if isop "," != 0 then L.pos = L.pos + 1; skip_nl ()
-          else if isop ")" == 0 then lerr(peek().line, "arguments are separated by commas: name(a, b)") end end
+          else if isop ")" == 0 then lerr(peek().line, "arguments are separated by commas: name(a, b)") end
         end
         nd(k).n = int (vs.len)
         nd(k).koff = commit_kids (ref vs)
@@ -1881,7 +1897,7 @@ fun emit_lang_parse () = c.within do
       if peek().k == TK_ID and L.toks[L.pos + 1].k == TK_OP and strcmp(L.toks[L.pos + 1].s, ":") == 0 then L.pos = L.pos + 2 end
       args[nargs] = parse_type (); nargs = nargs + 1; skip_nl ()
       if isop "," != 0 then L.pos = L.pos + 1; skip_nl ()
-      else if isop ")" == 0 then lerr(peek().line, "parameter types are separated by commas: (T1, T2)") end end
+      else if isop ")" == 0 then lerr(peek().line, "parameter types are separated by commas: (T1, T2)") end
     end
     L.pos = L.pos + 1; expect_op ":"
     let ret = parse_type ()
@@ -2059,7 +2075,7 @@ fun emit_lang_parse () = c.within do
         if peek().k != TK_ID then lerr(peek().line, "a parameter list holds names with optional types: (a: int, b)") end
         parse_param(f, line); parse_rest f; skip_nl ()
         if isop "," != 0 then L.pos = L.pos + 1; skip_nl ()
-        else if isop ")" == 0 then lerr(peek().line, "parameters are separated by commas: (a, b)") end end
+        else if isop ")" == 0 then lerr(peek().line, "parameters are separated by commas: (a, b)") end
       end
       L.pos = L.pos + 1
       finish_over(f, line)
@@ -2126,7 +2142,7 @@ fun emit_lang_parse () = c.within do
       if peek().k != TK_ID then lerr(peek().line, "a lambda's parameters are names: do(a, b) expr") end
       parse_param(f, line); parse_rest f; skip_nl ()
       if isop "," != 0 then L.pos = L.pos + 1; skip_nl ()
-      else if isop ")" == 0 then lerr(peek().line, "a lambda's parameters are separated by commas: do(a, b) expr") end end
+      else if isop ")" == 0 then lerr(peek().line, "a lambda's parameters are separated by commas: do(a, b) expr") end
     end
     L.pos = L.pos + 1
     finish_over(f, line)

@@ -53,7 +53,7 @@ let json = (fun () do
           b:put "\\u00"
           b:byte (HEX[(ch >> 4) & 15])
           b:byte (HEX[ch & 15])
-        end end end end end end end
+        end
         run = i + 1
       end
       i = i + 1
@@ -93,7 +93,7 @@ let json = (fun () do
       b:byte C_RCR
     else
       @.error "json.encode: unsupported value type"
-    end end end end end end
+    end
   end
 
   fun encode v =
@@ -138,7 +138,7 @@ let json = (fun () do
       b:byte (128 | ((cp >> 12) & 63))
       b:byte (128 | ((cp >> 6) & 63))
       b:byte (128 | (cp & 63))
-    end end end
+    end
   end
 
   fun parse_u16 st =
@@ -190,7 +190,7 @@ let json = (fun () do
           push_utf8(b, cp)
         else
           @.error "json.decode: invalid string escape"
-        end end end end end end end end end
+        end
         run = st.pos
       else
         if ch < 32 then @.error "json.decode: unescaped control character" end

@@ -1,0 +1,92 @@
+-- Same-line `else if` chains share a single `end`; `else` + newline + `if` stays a nested `if`.
+
+-- 1. Expression and statement chains (with and without final `else`)
+fun classify x =
+  if x < 0 then "neg"
+  else if x == 0 then "zero"
+  else if x < 10 then "small"
+  else "big"
+  end
+end
+
+-- 2. Verify `prescan()` depth stays balanced across `else if` chains:
+--    mutually recursive top-level functions declared AFTER an `else if` chain
+fun is_even n =
+  if n == 0 then true
+  else if n < 0 then is_even (-n)
+  else is_odd (n - 1)
+  end
+end
+
+fun is_odd n =
+  if n == 0 then false
+  else if n < 0 then is_odd (-n)
+  else is_even (n - 1)
+  end
+end
+
+-- 3. Single-line chain + chain inside call arguments (`comma_depth > 0`)
+fun add2(a, b) = a + b
+fun clamp(x, lo, hi) = if x < lo then lo else if x > hi then hi else x end
+
+-- 4. Chain without final `else` (returns 0 values / terminates stateful `for`)
+fun sum_pos xs =
+  var acc = 0
+  for x in xs do
+    if x < 0 then acc = acc - x
+    else if x > 0 then acc = acc + x * 2
+    end
+  end
+  acc
+end
+
+-- 5. `else` followed by a newline keeps a nested `if` with its own `end` and follow-up statements
+fun nested_else(a, b) =
+  var r = 0
+  if a then
+    r = 1
+  else
+    if b then r = 2 end
+    r = r + 10
+  end
+  r
+end
+
+-- 6. `@if` hook with chained `else if`
+meta Sym = [
+  @if = fun (self, phase, v) do
+    if phase == 0 then
+      self.log:push "then"
+    else if phase == 1 then
+      self.log:push ("v1=" .. str v)
+    else
+      self.log:push ("v2=" .. str v)
+      "merged"
+    end
+  end
+]
+
+fun test_hook () =
+  let lg = grow ()
+  let s = Sym [ log = lg ]
+  let res = if s then 10
+    else if false then 20
+    else 30
+    end
+  var out = res
+  for e in lg do out = out .. "|" .. e end
+  out
+end
+
+print classify (-5)
+print classify 0
+print classify 7
+print classify 42
+print is_even 6
+print is_odd 7
+print add2(if false then 1 else if true then 2 else 3 end, clamp(15, 0, 10))
+print sum_pos [-3, 0, 4, -1]
+print nested_else(true, true)
+print nested_else(false, true)
+print nested_else(false, false)
+print test_hook ()

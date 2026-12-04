@@ -45,7 +45,7 @@ c.unit value = do
     if is_ptr vv then
       let h = as_hdr vv
       if h.type == OBJ_TABLE then res = shape_meta (h.aux)
-      else if h.type == OBJ_GROW then res = (obj_as ObjGrow h).meta end end
+      else if h.type == OBJ_GROW then res = (obj_as ObjGrow h).meta end
     end
     res
   end
@@ -131,7 +131,7 @@ c.unit value = do
               top_span = mk_span(p.dbg.file_id, p.dbg.anchor, p.dbg.decl_len)
             end
           end
-        end end
+        end
       end
     end
 
@@ -164,9 +164,9 @@ c.unit value = do
           else
             push_fl(p, u32 0, u8 0)
           end
-        end end
+        end
       end
-    end end
+    end
     void (jit_resolve_frame(null, null, uintptr 0, null, null, 0))
     if otsp != null then otsp[0] = top_span end
     if otgp != null then otgp[0] = top_gen end
@@ -289,7 +289,7 @@ c.unit value = do
           snprintf(buf, n, "<carray len=%u>", g.len)
         else
           snprintf(buf, n, "<grow len=%u>", g.len)
-        end end end
+        end
         nil
       end
       default:
@@ -507,22 +507,41 @@ c.unit value = do
       vm_error("attempt to write field '%s' of %s", sym_name sym, val_type_name (op[0]))
     end
     let t = expect_table(op[0], "write", sym)
+    if (t.h.flags & u8 OF_SEALED) != u8 0 then
+      vm_error "cannot mutate sealed type"
+    end
     if sym == SYM_META then
       var u32 ns = t.h.aux
       if vp[0] == V_NIL then
         ns = shape_set_meta(t.h.aux, null)
       else
         if not (is_obj (vp[0]) OBJ_TABLE) then vm_error "metatable must be a table or nil" end
-        ns = shape_set_meta(t.h.aux, as_ptr ObjTable (vp[0]))
+        let mt = as_ptr ObjTable (vp[0])
+        if (mt.h.flags & u8 OF_SEALED) != u8 0 then
+          let nf = shape_nfields (t.h.aux)
+          for i in range(u32 0, nf) do
+            let fsym = shape_field_sym(t.h.aux, int i)
+            if is_obj (table_get(mt, fsym)) OBJ_CLOSURE then
+              vm_error("cannot shadow method '%s' of sealed type", sym_name fsym)
+            end
+          end
+        end
+        ns = shape_set_meta(t.h.aux, mt)
       end
       if ns != t.h.aux then g_vm.shape_epoch = g_vm.shape_epoch + u32 1 end
       t.h.aux = ns
       return
     end
     var int idx = shape_find(t.h.aux, sym)
-    if idx < 0 and raw_set == 0 then
-      let h = find_hook (op[0]) SYM_AT_SET
-      if h != null then call_set_hook h (op[0]) sym (vp[0]) roots; return end
+    if idx < 0 then
+      let mt = shape_meta (t.h.aux)
+      if mt != null and (mt.h.flags & u8 OF_SEALED) != u8 0 and is_obj (table_get(mt, sym)) OBJ_CLOSURE then
+        vm_error("cannot shadow method '%s' of sealed type", sym_name sym)
+      end
+      if raw_set == 0 then
+        let h = find_hook (op[0]) SYM_AT_SET
+        if h != null then call_set_hook h (op[0]) sym (vp[0]) roots; return end
+      end
     end
     var u32 ns = 0
     if idx < 0 then
@@ -602,6 +621,21 @@ c.unit value = do
     t.ext = null
     for i in range(0, int TABLE_INLINE) do t.slot[i] = V_NIL end
     t
+  end
+
+  export fun shape_is_sealed(sh: u32): int =
+    if g_meta_type == null then return 0 end
+    int (shape_meta sh == g_meta_type and shape_find(sh, u32 FSYM_AT_CHECKED) >= 0)
+  end
+
+  export fun shape_sealed_ok(sh: u32, mt: ptr ObjTable): int =
+    if mt == null or (mt.h.flags & u8 OF_SEALED) == u8 0 then return 1 end
+    let nf = shape_nfields sh
+    for i in range(u32 0, nf) do
+      let fsym = shape_field_sym(sh, int i)
+      if is_obj (table_get(mt, fsym)) OBJ_CLOSURE then return 0 end
+    end
+    1
   end
 
   export fun vm_pack_varargs(q: ptr Proto, regs: ptr Val, nargs: int): int =

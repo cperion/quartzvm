@@ -428,7 +428,7 @@ type CallSign = def
   fun new(cls, value) = cls [value = value]
   fun compare_to(self, other) =
     if self.value == other.value then 0
-    else if self.value < other.value then -1 else 1 end end
+    else if self.value < other.value then -1 else 1 end
   end
 end
 
@@ -458,7 +458,7 @@ type Motion = def
         let in_range = if v1 <= v2 then
           if if v1 <= 1.0 then 1.0 <= v2 else false end then true
           else if if v1 <= 0.0 then 0.0 <= v2 else false end then true
-          else if 0.0 <= v1 then v2 <= 1.0 else false end end end
+          else if 0.0 <= v1 then v2 <= 1.0 else false end
         else false end
         if in_range then
           let v = if v1 <= 0.0 then 0.0 else v1 end
@@ -497,7 +497,7 @@ fun in_axis(dv, v_c, c0, r, v_s, lo, hi) =
   else
     if if lo <= 1.0 then 1.0 <= hi else false end then true
     else if if lo <= 0.0 then 0.0 <= hi else false end then true
-    else if 0.0 <= lo then hi <= 1.0 else false end end end
+    else if 0.0 <= lo then hi <= 1.0 else false end
   end
 end
 
@@ -539,10 +539,10 @@ type CollisionDetector = def
           else if yv == 0.0 then true
           else if if low_y <= high_x then high_x <= high_y else false end then true
           else if if low_y <= low_x then low_x <= high_y else false end then true
-          else if low_x <= low_y then high_y <= high_x else false end end end end end
+          else if low_x <= low_y then high_y <= high_x else false end
         else false end
       else false end
-    end end end end
+    end
   end
   fun put_into_map(self, voxel_map, voxel, motion) =
     var arr = voxel_map:get voxel

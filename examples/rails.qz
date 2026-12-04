@@ -73,7 +73,7 @@ fun html_escape s =
     else if c == 60 then buf:put "&lt;"
     else if c == 62 then buf:put "&gt;"
     else if c == 34 then buf:put "&quot;"
-    else buf:byte c end end end end
+    else buf:byte c end
     i = i + 1
   end
   string buf
@@ -89,7 +89,7 @@ fun json_escape_into(buf, s) =
     else if c == 10 then buf:put "\\n"
     else if c == 13 then buf:put "\\r"
     else if c == 9  then buf:put "\\t"
-    else buf:byte c end end end end end
+    else buf:byte c end
     i = i + 1
   end
   buf:byte 34
@@ -139,7 +139,7 @@ fun hex_digit c =
   if c >= 48 and c <= 57 then c - 48
   else if c >= 65 and c <= 70 then c - 55
   else if c >= 97 and c <= 102 then c - 87
-  else -1 end end end
+  else -1 end
 end
 
 fun url_decode s =
@@ -159,7 +159,7 @@ fun url_decode s =
       end
     else
       buf:byte c; i = i + 1
-    end end
+    end
   end
   string buf
 end
@@ -178,7 +178,7 @@ fun parse_kv(s, out) =
       out[k] = v
     else if amp > i then
       out[url_decode (str_slice(s, i, amp))] = ""
-    end end
+    end
     i = amp + 1
   end
   out
@@ -213,7 +213,7 @@ fun quote_qz_str s =
     else if c == 10 then buf:put "\\n"
     else if c == 13 then buf:put "\\r"
     else if c == 9  then buf:put "\\t"
-    else buf:byte c end end end end end
+    else buf:byte c end
     i = i + 1
   end
   buf:byte 34
@@ -254,7 +254,7 @@ fun compile_erb(name, tmpl, helpers) =
         -- `<% stmt %>` raw Quartz code
         let stmt = str_slice(tmpl, open + 2, close)
         code:put ("  " .. stmt .. "\n")
-      end end
+      end
       p = close + 2
     end
   end
@@ -279,7 +279,7 @@ fun status_text code =
   else if code == 400 then "Bad Request"
   else if code == 404 then "Not Found"
   else if code == 500 then "Internal Server Error"
-  else "OK" end end end end end end end
+  else "OK" end
 end
 
 fun resp_html(status, body) = [ status = status, ctype = "text/html; charset=utf-8", body = body, extra = nil ]
@@ -406,7 +406,7 @@ fun compile_route_matcher(method, pattern, handler) =
         handler req
       end
     end
-  end end end end
+  end
 end
 
 fun new_router () =
@@ -895,4 +895,4 @@ else
 
   print "=== 2. 4-Actor Parallel Benchmark (240,000 full HTTP requests) ==="
   run_actor_bench(4, 200000, 40000)
-end end
+end

@@ -52,7 +52,7 @@ meta Proxy = def
     if k == "alpha" then 111
     else if k == "beta" then 222
     else if k is int then k * 10
-    else 999 end end end
+    else 999 end
   end
   fun @set(self, k, v) =
     log.writes = log.writes + 1

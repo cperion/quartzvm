@@ -1,0 +1,3 @@
+error: cannot shadow method 'norm' of sealed type
+  at @meta_type.@call
+  at main (tests/t134_err_sealed_ctor_shadow.qz:4)

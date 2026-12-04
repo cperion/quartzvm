@@ -129,7 +129,7 @@ fun sdl_module () =
         out:push (if kind == EVENT_QUIT then Event.Quit ()
                   else if kind == EVENT_KEY_DOWN then Event.KeyDown (ACT.c_read(event_buf, 28, CT_U32))
                   else if kind == EVENT_KEY_UP then Event.KeyUp (ACT.c_read(event_buf, 28, CT_U32))
-                  else Event.Other () end end end)
+                  else Event.Other () end)
       end
       out
     end

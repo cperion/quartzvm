@@ -65,7 +65,7 @@ let FFI_KINDS  = [ "FFI_NONE", "FFI_D_D", "FFI_DD_D", "FFI_I_I", "FFI_II_I", "FF
 let TG_KINDS   = [ "TG_NONE", "TG_INT", "TG_DBL", "TG_NIL", "TG_BOOL", "TG_CLOSURE", "TG_TABLE", "TG_GROW", "TG_ACTOR", "TG_CPTR" ]
 let TY_KINDS   = [ "TY_VAL", "TY_INT", "TY_DBL", "TY_NIL", "TY_BOOL", "TY_FN", "TY_TABLE", "TY_GROW", "TY_ACTOR", "TY_STR", "TY_VOID", "TY_CPTR" ]
 let ARG_KINDS  = [ "ARG_N", "ARG_U", "ARG_I", "ARG_J" ]
-let OBJ_FLAGS  = [ [ name = "OF_LARGE", val = 1 ], [ name = "OF_IMMORTAL", val = 2 ], [ name = "OF_S0", val = 4 ], [ name = "OF_S1", val = 8 ] ]
+let OBJ_FLAGS  = [ [ name = "OF_LARGE", val = 1 ], [ name = "OF_IMMORTAL", val = 2 ], [ name = "OF_S0", val = 4 ], [ name = "OF_S1", val = 8 ], [ name = "OF_SEALED", val = 16 ] ]
 
 -- Canonical C FFI type table: shared by `objs.h`, `rt/ffi.qz`, and `jit/ops.qz` / `jit/ffi.qz`
 fun ct id val cname sz align reg signed =
@@ -507,7 +507,7 @@ for n in VAL_CONSTS do vm_bind n (c.lit(T_VAL, n)) end
 let U32_CONSTS = [
   "NREGS", "NFREGS", "REG_T0", "TABLE_INLINE", "TABLE_SIZE", "GROW_SIZE", "ACTOR_SIZE",
   "DATA_STACK_SLOTS", "CALL_STACK_DEPTH", "MAX_GLOBALS",
-  "OF_LARGE", "OF_IMMORTAL", "OF_S0", "OF_S1",
+  "OF_LARGE", "OF_IMMORTAL", "OF_S0", "OF_S1", "OF_SEALED",
   "GK_EMPTY", "GK_U8", "GK_I32", "GK_F64", "GK_VAL", "GK_RAW", "GK_CARRAY",
   "SYM__META_COUNT", "SYM__PREINTERN_COUNT", "SYMC_LEADER", "SYM_TAG_U", "SYM_TAG_V", "SYM_RETS",
   "UF_NONE", "UF_POISON"
@@ -728,6 +728,8 @@ let VM_FNS_RT = [
   [ "closure_new",   fun (c.ptr T_Proto): c.ptr T_ObjClosure ],
   [ "closure_new_upv", fun (c.ptr T_Proto): c.ptr T_ObjClosure ],
   [ "table_new_unrooted", fun (): c.ptr T_ObjTable ],
+  [ "shape_is_sealed", fun (c.u32): c.int ],
+  [ "shape_sealed_ok", fun (c.u32, c.ptr T_ObjTable): c.int ],
   [ "vm_call_closure", fun (c.ptr T_ObjClosure, c.ptr (c.const T_VAL), c.int, c.ptr T_GcRoots): T_VAL ],
   [ "vm_call_meta",  fun (c.u32, T_VAL, c.ptr T_VAL, c.ptr T_VAL, c.u32, c.u32, c.u32): T_VAL, [ hdr = "objs" ] ],
   [ "vm_call_actor", fun (c.ptr T_ObjActor, c.ptr (c.const T_VAL), c.int, c.ptr T_GcRoots): T_VAL ],

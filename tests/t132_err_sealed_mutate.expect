@@ -1,0 +1,2 @@
+error: cannot mutate sealed type
+  at main (tests/t132_err_sealed_mutate.qz:4)

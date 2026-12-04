@@ -65,7 +65,7 @@ fun make_handlers spec_mode =
                 (w.set_as)(cmap[dst], "int", op_add((w.reg) pa, (w.reg) pb))
               else
                 (w.set)(cmap[dst], op_add((w.reg) pa, (w.reg) pb))
-              end end
+              end
             end
           else
             (w.set)(cmap[dst], op_add((w.reg)(cmap[a]), (w.reg)(cmap[b])))
@@ -98,7 +98,7 @@ fun make_handlers spec_mode =
                 (w.set_as)(cmap[dst], "int", op_mul((w.reg) pa, (w.reg) pb))
               else
                 (w.set)(cmap[dst], op_mul((w.reg) pa, (w.reg) pb))
-              end end
+              end
             end
           else
             (w.set)(cmap[dst], op_mul((w.reg)(cmap[a]), (w.reg)(cmap[b])))

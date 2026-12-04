@@ -356,7 +356,7 @@ fun compile_program(params: grow, src: str) =
         else
           src_v:push (ef_get(frame, fslot[nm]))
           src_t:push (if a_r != nil then (w.tag) a_r else nil end)
-        end end
+        end
         r = r + 1
       end
       r = 0
@@ -364,7 +364,7 @@ fun compile_program(params: grow, src: str) =
         if r >= rb.vars.len then (w.set_const)(r, 0)
         else if src_k[r] == 1 then (w.set_const)(r, src_v[r])
         else if src_t[r] != nil then (w.set_as)(r, src_t[r], src_v[r])
-        else (w.set)(r, src_v[r]) end end end
+        else (w.set)(r, src_v[r]) end
         r = r + 1
       end
     end

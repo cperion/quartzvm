@@ -148,7 +148,7 @@ fun wasm_module () =
       else if o == 14 then fail "br_table is not supported yet"
       else if o == 17 then fail "call_indirect is not supported yet"
       else if o == 28 or o == 252 then fail ("opcode " .. str o .. " is not supported yet")
-      else emit(o, nil, nil) end end end end end end end end end end
+      else emit(o, nil, nil) end
     end
     code
   end
@@ -200,7 +200,7 @@ fun wasm_module () =
           var v = 0
           if init_op == 65 then v = sleb rd
           else if init_op == 68 then v = f64_at rd
-          else fail "unsupported global initializer" end end
+          else fail "unsupported global initializer" end
           if (byte rd) != 11 then fail "bad global initializer" end
           m.globals:push v
           n = n - 1
@@ -239,7 +239,7 @@ fun wasm_module () =
           fi = fi + 1
           n = n - 1
         end
-      end end end end end end
+      end
       rd.pos = section_end
     end
     m
@@ -283,7 +283,7 @@ fun wasm_module () =
       else if o == 12 or o == 13 then
         let e = stack[stack.len - 1 - code.a[pc]]
         if e.kind == 0 then target[pc] = -1 else e.users:push pc end
-      end end end end
+      end
       pc = pc + 1
     end
     [ target = target, to_loop = to_loop, false_to = false_to ]
@@ -369,7 +369,7 @@ fun wasm_module () =
     else if n == 5 then ef_call5(cell, args[0], args[1], args[2], args[3], args[4])
     else if n == 6 then ef_call6(cell, args[0], args[1], args[2], args[3], args[4], args[5])
     else if n == 7 then ef_call7(cell, args[0], args[1], args[2], args[3], args[4], args[5], args[6])
-    else ef_call8(cell, args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7]) end end end end end end end end
+    else ef_call8(cell, args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7]) end
   end
 
   op(2, fun e do e.advance () end)                                   -- block
@@ -386,7 +386,7 @@ fun wasm_module () =
     let t = e.lk.target[e.pc]
     if t < 0 then e.halt (e.result_expr ())
     else if e.lk.to_loop[e.pc] != 0 then e.exit t
-    else e.jump t end end
+    else e.jump t end
   end)
   op(13, fun e do                                                    -- br_if
     let c = e.cond (e.pop ())

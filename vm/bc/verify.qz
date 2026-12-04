@@ -190,7 +190,7 @@ c.unit bc_verify = do
         let popped = u8 (select(bi.pop != u8 0, ((u32 1 << bi.pop) - u32 1) << (d - int (bi.pop)), u32 0))
         -- a consumed fresh value may now be observed: forget every fresh local too (it may be a copy)
         if (fr & popped) != u8 0 then fr = u8 0; fl = u64 0 else fr = fr & u8 ((u32 1 << (d - int (bi.pop))) - u32 1) end
-      end end end end end end end end
+      end
 
       if cls_where cls (do(k) k.call != nil) then
         let is_dyn  = cls_where cls (do(k) k.call == "dyn")
@@ -271,10 +271,10 @@ c.unit bc_verify = do
               q = q + u32 (qins.len)
             end
             if has_idx != 0 then pv.leader[t] = u8 2
-            else if pv.leader[t] == u8 0 then pv.leader[t] = u8 1 end end
+            else if pv.leader[t] == u8 0 then pv.leader[t] = u8 1 end
           else if pv.leader[t] == u8 0 then
             pv.leader[t] = u8 1
-          end end
+          end
           succ[ns] = u32 t; ns = ns + 1
           if cls_where cls (do(k) k.jump == "cond") then succ[ns] = next; ns = ns + 1 end
         end
@@ -328,7 +328,7 @@ c.unit bc_verify = do
           end
         else if not (cls_where cls (do(k) k.ret != nil or k.tail == true or k.name == "patch")) then
           out = pv.live[next]; rout = pv.ret_live[next]; lout = pv.loc_live[next]; cout = pv.clo_live[next]
-        end end
+        end
 
         -- the running closure is live while a GETU can still be reached
         let cin = cout | u8 (select(cls == CLS_GETU, 1, 0))
@@ -379,7 +379,7 @@ c.unit bc_verify = do
           if sl >= i32 0 and sl < i32 64 then ldef = u64 1 << u64 sl end
         else if cls == CLS_PATCH then
           luse = select(pv.nlocals == u8 0, u64 0, select(pv.nlocals >= u8 64, ~u64 0, (u64 1 << pv.nlocals) - u64 1))
-        end end end end end
+        end
         let lin = (lout & ~ldef) | luse
         if lin != pv.loc_live[pc] then pv.loc_live[pc] = lin; changed = 1 end
       end

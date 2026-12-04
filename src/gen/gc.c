@@ -759,7 +759,7 @@ void *gc_salloc(uint32_t k, uint32_t size) {
 void *gc_alloc_for(ObjHeader *owner, uint32_t size, GcRoots *roots) {
   if ((owner != NULL) && ((owner->flags & (uint8_t)(OF_S0 | OF_S1)) != (uint8_t)0)) {
     uint32_t k = ((owner->flags & (uint8_t)OF_S1) != (uint8_t)0) ? (uint32_t)1 : (uint32_t)0;
-    if ((owner->sdepth < (uint8_t)255) && ((uint32_t)owner->sdepth == g_sdepth[k])) {
+    if ((owner->sdepth > (uint8_t)0) && (owner->sdepth < (uint8_t)255) && ((uint32_t)owner->sdepth == g_sdepth[k])) {
       void *p = gc_salloc(k, size);
       if (p != NULL) {
         return p;
@@ -775,7 +775,7 @@ int gc_sextend(ObjHeader *owner, ObjHeader *buf, uint32_t old_size, uint32_t new
   }
   uint32_t k = ((owner->flags & (uint8_t)OF_S1) != (uint8_t)0) ? (uint32_t)1 : (uint32_t)0;
   uint8_t sf = (uint8_t)((k == (uint32_t)0) ? OF_S0 : OF_S1);
-  if (((buf->flags & sf) == (uint8_t)0) || (owner->sdepth >= (uint8_t)255) || ((uint32_t)owner->sdepth != g_sdepth[k])) {
+  if (((buf->flags & sf) == (uint8_t)0) || (owner->sdepth == (uint8_t)0) || (owner->sdepth >= (uint8_t)255) || ((uint32_t)owner->sdepth != g_sdepth[k])) {
     return 0;
   }
   uint32_t osz = (old_size + 7) & ~(uint32_t)7;

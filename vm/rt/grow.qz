@@ -169,7 +169,7 @@ c.unit grow_mod = do
           -- C string from the start
           if kind == u8 GK_U8 then r.data[0] = 0 end
           gp.buf = ref (r.h); gp.data = r.data; gp.cap = cap
-        end end end
+        end
         g = gp
       end)
     end
@@ -184,7 +184,7 @@ c.unit grow_mod = do
     else if kind == u8 GK_RAW then bsz = u32 (sizeof ObjRaw) + cap + u32 16
     else if kind != u8 GK_EMPTY and (kind == u8 GK_U8 or cap > 0) then
       bsz = u32 (sizeof ObjRaw) + cap * elem_size kind + select(kind == u8 GK_U8, u32 1, u32 0)
-    end end end
+    end
     if bsz > u32 8192 then return grow_new(kind, cap, meta, roots) end
     let k = u32 (dst - 1)
     let gp = (ptr ObjGrow) (gc_salloc(k, GROW_SIZE))
@@ -212,7 +212,7 @@ c.unit grow_mod = do
         r.h.type = u8 OBJ_RAW; r.h.aux = bytes
         if kind == u8 GK_U8 then r.data[0] = 0 end
         gp.buf = ref (r.h); gp.data = r.data; gp.cap = cap
-      end end
+      end
     end
     gp
   end
@@ -286,7 +286,7 @@ c.unit grow_mod = do
           else if ok == u8 GK_U8 then
             let s = (ptr u8) (g.data)
             for i in range(u32 0, n) do d[i] = f64 (s[i]) end
-          end end
+          end
           g.buf = ref (r.h); g.data = d; g.cap = nc; g.h.aux = (g.h.aux & ~u32 255) | GK_F64
         else if nk == u8 GK_VAL then
           let a = alloc_val_buf_for(ref (g.h), nc, roots)
@@ -304,7 +304,7 @@ c.unit grow_mod = do
         else
           g.h.aux = (g.h.aux & ~u32 255) | u32 nk
           grow_reserve(g, nc, roots)
-        end end
+        end
       end)
     end)
   end

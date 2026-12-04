@@ -124,7 +124,7 @@ c.unit actor = do
       let wa = (ptr WireVal) (w.buf)
       for i in range(u32 0, w.len) do wire_free (ref (wa[i])) end
       free wa; w.buf = null
-    end end
+    end
   end
 
   static fun check_sendable(v: Val, active: ptr HdrPtrs): void =

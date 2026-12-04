@@ -2062,7 +2062,15 @@ static int mat_rec(uint32_t id) {
   }
   Rec *r0 = &g_sym.L.recs.data[i_5];
   int kind = r0->kind;
-  int sop = r0->sop;
+  int target = r0->sop;
+  int res_7 = 0;
+  for (int i_6 = g_sym.L.nsc; i_6-- > 0; ) {
+    if ((int)g_sym.L.sc_sk[i_6] == target) {
+      res_7 = g_sym.L.sc_id[i_6];
+      break;
+    }
+  }
+  int sop = ((r0->sop >= 0) && (r0->scid == res_7)) ? r0->sop : -1;
   int gk = r0->gkind;
   Proto *qp = r0->proto;
   if (kind == RK_TABLE) {
@@ -2247,42 +2255,42 @@ static int mat_rec(uint32_t id) {
   g_sym.rd = g_sym.rd - (int)bc_info[opp].pop + (int)bc_info[opp].push;
   St *sp_6 = &g_sym.L;
   int tid_6 = (int)id;
-  int res_7 = -1;
+  int res_8 = -1;
   for (int i_6 = (int)sp_6->recs.len; i_6-- > 0; ) {
     if ((sp_6->recs.data[i_6].kind != 0) && (sp_6->recs.data[i_6].id == tid_6)) {
-      res_7 = i_6;
+      res_8 = i_6;
       break;
     }
   }
-  int i_6 = res_7;
+  int i_6 = res_8;
   if (i_6 < 0) {
     vm_error("internal: symbolic object without a record");
   }
   for (int i_7 = 0; i_7 < (int)(&g_sym.L.recs.data[i_6])->f.len; i_7++) {
     St *sp_7 = &g_sym.L;
     int tid_7 = (int)id;
-    int res_8 = -1;
+    int res_9 = -1;
     for (int i_8 = (int)sp_7->recs.len; i_8-- > 0; ) {
       if ((sp_7->recs.data[i_8].kind != 0) && (sp_7->recs.data[i_8].id == tid_7)) {
-        res_8 = i_8;
+        res_9 = i_8;
         break;
       }
     }
-    int i_8 = res_8;
+    int i_8 = res_9;
     if (i_8 < 0) {
       vm_error("internal: symbolic object without a record");
     }
     uint32_t key = (&g_sym.L.recs.data[i_8])->f.data[i_7].key;
     St *sp_8 = &g_sym.L;
     int tid_8 = (int)id;
-    int res_9 = -1;
+    int res_10 = -1;
     for (int i_9 = (int)sp_8->recs.len; i_9-- > 0; ) {
       if ((sp_8->recs.data[i_9].kind != 0) && (sp_8->recs.data[i_9].id == tid_8)) {
-        res_9 = i_9;
+        res_10 = i_9;
         break;
       }
     }
-    int i_9 = res_9;
+    int i_9 = res_10;
     if (i_9 < 0) {
       vm_error("internal: symbolic object without a record");
     }
@@ -2725,14 +2733,14 @@ static int mat_rec(uint32_t id) {
   if (kind != RK_CLO) {
     St *sp_7 = &g_sym.L;
     int tid_7 = (int)id;
-    int res_8 = -1;
+    int res_9 = -1;
     for (int i_7 = (int)sp_7->recs.len; i_7-- > 0; ) {
       if ((sp_7->recs.data[i_7].kind != 0) && (sp_7->recs.data[i_7].id == tid_7)) {
-        res_8 = i_7;
+        res_9 = i_7;
         break;
       }
     }
-    int i_7 = res_8;
+    int i_7 = res_9;
     if (i_7 < 0) {
       vm_error("internal: symbolic object without a record");
     }

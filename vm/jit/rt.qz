@@ -55,7 +55,7 @@ fun emit_rt_resolve () = c.within do
         else if kp.proto != null and kp.proto.leader[kp.pc] == u8 2 then
           g_jit.vh_pend_active = 1; g_jit.vh_pend_nops = 0; g_jit.vh_pend_addr = start
           g_jit.vh_pend_stub = si; js_copy(ref (g_jit.vh_pend_js), kp)
-        end end
+        end
       end
       compile(ref js, null, null, null, 0)
       g_jit.vh_pend_active = 0; g_jit.vrec_active = 0
@@ -100,7 +100,7 @@ fun emit_rt_resolve () = c.within do
             rv = mk_ptr t
           else
             rv = mk_ptr (g_prog.protos[vc.aux].closure)
-          end end
+          end
         end
         case(LOC_VVIEW) do
           let cs = cstruct_by_aux (v.fact.aux)
@@ -585,7 +585,7 @@ fun emit_rt_trace () = c.within do
       let w = words[i]
       var int n = 0
       if w > lo0 and w <= hi0 then n = span_frames(g_jit.code_spans, span_find(g_jit.code_spans, w, 1), exp_proto, out, cap)
-      else if w > slo and w <= shi then n = span_frames(g_jit.stub_spans, span_find(g_jit.stub_spans, w, 1), exp_proto, out, cap) end end
+      else if w > slo and w <= shi then n = span_frames(g_jit.stub_spans, span_find(g_jit.stub_spans, w, 1), exp_proto, out, cap) end
       if n > 0 then
         if cursor != null then cursor[0] = i + 1 end
         return n
@@ -652,7 +652,7 @@ fun emit_rt_trace () = c.within do
     let tk = tok; let fp = is_f; var int r = -1
     if tk[0] == char "r" and tk[1] >= char "0" and tk[1] <= char "7" and tk[2] == u8 0 then fp[0] = 0; r = int (tk[1] - char "0")
     else if tk[0] == char "t" and tk[1] >= char "0" and tk[1] <= char "2" and tk[2] == u8 0 then fp[0] = 0; r = 8 + int (tk[1] - char "0")
-    else if tk[0] == char "f" and tk[1] >= char "0" and tk[1] <= char "7" and tk[2] == u8 0 then fp[0] = 1; r = int (tk[1] - char "0") end end end
+    else if tk[0] == char "f" and tk[1] >= char "0" and tk[1] <= char "7" and tk[2] == u8 0 then fp[0] = 1; r = int (tk[1] - char "0") end
     r
   end
 

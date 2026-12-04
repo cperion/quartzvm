@@ -28,7 +28,9 @@ fun emit_lang_load () = c.within do
     L.kids = grow_on S0 Ids (i32 0)
     L.names = grow_on S0 CStrs (i32 0)
     L.vids = grow_on S0 Ids (i32 0)
-    L.sa_links = grow_on S0 SaLinks (i32 0)
+    L.sa_types = grow_on S0 SaTypes (i32 0)
+    L.sa_methods = grow_on S0 SaMethods (i32 0)
+    L.sa_types_scanned = 0
     L.reach = grow_on S0 Ids (i32 0)
     L.imported = map_on S0 StrMap (i32 16)
     L.fn_names = map_on S0 StrMap (i32 64)
@@ -45,7 +47,7 @@ fun emit_lang_load () = c.within do
   static fun new_root_fn(nm: cstr, file: cstr, is_main: int): i32 =
     let i32 fid_id = L.fns.len
     let f = L.fns:alloc ()
-    for i in range(0, 8) do f.params[i] = NO_ID; f.sa_pn[i] = NO_ID end
+    for i in range(0, 8) do f.params[i] = NO_ID end
     for i in range(0, 3) do f.sa_ver[i] = NO_ID end
     f.body = NO_ID; f.ret_type = NO_ID; f.openvar = NO_ID
     f.parent = NO_ID; f.curry = NO_ID; f.self = NO_ID

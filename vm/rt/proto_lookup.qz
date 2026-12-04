@@ -40,7 +40,7 @@ fun proto_lookup start_meta sym is_pub max_hops hooks = c.within do
         if r.exact != 0 then
           hooks.on_found (r.val)
         else
-          if hooks.on_unknown != nil then hooks.on_unknown () else if hooks.on_miss != nil then hooks.on_miss () end end
+          if hooks.on_unknown != nil then hooks.on_unknown () else if hooks.on_miss != nil then hooks.on_miss () end
         end
         if not (terminated ()) then break () end
       end
@@ -53,7 +53,7 @@ fun proto_lookup start_meta sym is_pub max_hops hooks = c.within do
     end
     if g.exact == 0 then
       if need_done then done = 1 end
-      if hooks.on_unknown != nil then hooks.on_unknown () else if hooks.on_miss != nil then hooks.on_miss () end end
+      if hooks.on_unknown != nil then hooks.on_unknown () else if hooks.on_miss != nil then hooks.on_miss () end
       if not (terminated ()) then break () end
     end
     let is_tbl = if hooks.is_table != nil then hooks.is_table (g.val) else val_tag (g.val) == TG_TABLE end
@@ -71,7 +71,7 @@ fun proto_lookup start_meta sym is_pub max_hops hooks = c.within do
         if p.exact != 0 then
           hooks.on_found (p.val)
         else
-          if hooks.on_unknown != nil then hooks.on_unknown () else if hooks.on_miss != nil then hooks.on_miss () end end
+          if hooks.on_unknown != nil then hooks.on_unknown () else if hooks.on_miss != nil then hooks.on_miss () end
         end
         if not (terminated ()) then break () end
       end
@@ -90,7 +90,7 @@ fun proto_lookup start_meta sym is_pub max_hops hooks = c.within do
       if need_done then done = 1 end
       if hooks.on_miss != nil then hooks.on_miss () end
       if not (terminated ()) then break () end
-    end end
+    end
   end
   if need_done then
     if done == 0 then hooks.on_too_deep () end

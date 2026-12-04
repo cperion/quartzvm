@@ -87,7 +87,7 @@ fun put_utf8(out, cp: int) =
     out:byte (128 | ((cp >> 12) & 63))
     out:byte (128 | ((cp >> 6) & 63))
     out:byte (128 | (cp & 63))
-  end end end
+  end
 end
 
 -- copies s[from, to) into out
@@ -157,7 +157,7 @@ fun put_string(out, s: str, n: int, i: int): int =
         end
         if cp == 34 then out:put "\"\"" else put_utf8(out, cp) end
         j = j + 4
-      else out:byte e end end end end end end end      -- `\\`, `\/`
+      else out:byte e end      -- `\\`, `\/`
       j = j + 2
     end
   end
@@ -183,7 +183,7 @@ fun put_value(out, s: str, n: int, i: int): int =
   if c == 34 then return put_string(out, s, n, i) end
   let stop = value_end(s, n, i)
   if c == 123 or c == 91 then put_raw(out, s, i, stop)
-  else if c != 110 then put_bytes(out, s, i, stop) end end      -- numbers, true, false; `null` stays empty
+  else if c != 110 then put_bytes(out, s, i, stop) end      -- numbers, true, false; `null` stays empty
   stop
 end
 
@@ -257,7 +257,7 @@ fun json_to_csv(s: str): str =
     i = ws(s, n, put_record(out, s, n, i, cols))
     if i < n and s[i] == 44 then i = ws(s, n, i + 1)
     else if i < n and s[i] == 93 then go = false
-    else fail("expected ',' or ']'", i) end end
+    else fail("expected ',' or ']'", i) end
   end
   out
 end

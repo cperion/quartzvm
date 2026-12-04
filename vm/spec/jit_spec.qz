@@ -204,7 +204,7 @@ fun fu_guard_test g w =
   else if g.k == "fhome" then c.int ((c.name "FHOME")[fu_val (g.vars[0])]) == fu_val (g.vars[1])
   else if g.k == "among" then fu_val (g.a) == fu_val (g.x) or fu_val (g.b) == fu_val (g.x)
   else if g.k == "hole_eq" then w[g.i].hv[c.name ("H_" .. g.h)] == w[g.j].hv[c.name ("H_" .. g.g)]
-  else (c.name "same_bail")(c.ref (w[g.i]), c.ref (w[g.j])) != 0 end end end end
+  else (c.name "same_bail")(c.ref (w[g.i]), c.ref (w[g.j])) != 0 end
 end
 fun fu_ready g last =
   var ok = not g.done
@@ -240,7 +240,7 @@ fun fu_slot r w o k =
         if w[k].id == fu_op (p.op) then fu_decode r w o k p ds end
       else
         if w[k].id >= fu_op (p.op) and w[k].id < fu_op (p.op) + fu_prod ds 0 then fu_decode r w o k p ds end
-      end end
+      end
     end
   end
 end
@@ -521,7 +521,7 @@ fun emit_trace_decode op out = c.within do
           out.imm = op.hv[H_A]; out.imm2 = op.hv[H_K64]
         else if t.imm == "AB" then
           out.imm = op.hv[H_A]; out.imm2 = op.hv[H_B]
-        end end end end
+        end
       end
     end
     default do nil end

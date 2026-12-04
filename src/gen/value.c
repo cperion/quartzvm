@@ -68,6 +68,8 @@ void vm_setu(uint32_t idx, Val clo, Val v);
 ObjClosure *closure_new(Proto *p);
 ObjClosure *closure_new_upv(Proto *p);
 ObjTable *table_new_unrooted(void);
+int shape_is_sealed(uint32_t sh);
+int shape_sealed_ok(uint32_t sh, ObjTable *mt);
 int vm_pack_varargs(Proto *q, Val *regs, int nargs);
 ObjClosure *vm_mk_builtin(const char *name, int nargs, BuiltinFn fn, int pure);
 Proto **vm_builtin_protos(int *out_count);
@@ -1765,6 +1767,9 @@ static void table_set_impl(Val *op, uint32_t sym, Val *vp, GcRoots *roots, int r
     vm_error("attempt to %s field '%s' of %s", "write", sym_name(sv), val_type_name(ov));
   }
   ObjTable *t = (ObjTable *)AS_PTR(ov);
+  if ((t->h.flags & (uint8_t)OF_SEALED) != (uint8_t)0) {
+    vm_error("cannot mutate sealed type");
+  }
   if (sym == SYM_META) {
     uint32_t ns = t->h.aux;
     if (vp[0] == V_NIL) {
@@ -1773,7 +1778,17 @@ static void table_set_impl(Val *op, uint32_t sym, Val *vp, GcRoots *roots, int r
       if (!(IS_PTR(vp[0]) && (((ObjHeader *)AS_PTR(vp[0]))->type == OBJ_TABLE))) {
         vm_error("metatable must be a table or nil");
       }
-      ns = shape_set_meta(t->h.aux, (ObjTable *)AS_PTR(vp[0]));
+      ObjTable *mt = (ObjTable *)AS_PTR(vp[0]);
+      if ((mt->h.flags & (uint8_t)OF_SEALED) != (uint8_t)0) {
+        uint32_t nf = shape_nfields(t->h.aux);
+        for (uint32_t i = (uint32_t)0; i < nf; i++) {
+          uint32_t fsym = shape_field_sym(t->h.aux, (int)i);
+          if (IS_PTR(table_get(mt, fsym)) && (((ObjHeader *)AS_PTR(table_get(mt, fsym)))->type == OBJ_CLOSURE)) {
+            vm_error("cannot shadow method '%s' of sealed type", sym_name(fsym));
+          }
+        }
+      }
+      ns = shape_set_meta(t->h.aux, mt);
     }
     if (ns != t->h.aux) {
       g_vm.shape_epoch = g_vm.shape_epoch + (uint32_t)1;
@@ -1782,51 +1797,57 @@ static void table_set_impl(Val *op, uint32_t sym, Val *vp, GcRoots *roots, int r
     return;
   }
   int idx = shape_find(t->h.aux, sym);
-  if ((idx < 0) && (raw_set == 0)) {
-    Val vv = op[0];
-    ObjTable *res = NULL;
-    if (IS_PTR(vv)) {
-      ObjHeader *h = (ObjHeader *)AS_PTR(vv);
-      if (h->type == OBJ_TABLE) {
-        res = shape_meta(h->aux);
-      } else {
-        if (h->type == OBJ_GROW) {
-          res = ((ObjGrow *)h)->meta;
+  if (idx < 0) {
+    ObjTable *mt = shape_meta(t->h.aux);
+    if ((mt != NULL) && ((mt->h.flags & (uint8_t)OF_SEALED) != (uint8_t)0) && IS_PTR(table_get(mt, sym)) && (((ObjHeader *)AS_PTR(table_get(mt, sym)))->type == OBJ_CLOSURE)) {
+      vm_error("cannot shadow method '%s' of sealed type", sym_name(sym));
+    }
+    if (raw_set == 0) {
+      Val vv = op[0];
+      ObjTable *res = NULL;
+      if (IS_PTR(vv)) {
+        ObjHeader *h = (ObjHeader *)AS_PTR(vv);
+        if (h->type == OBJ_TABLE) {
+          res = shape_meta(h->aux);
+        } else {
+          if (h->type == OBJ_GROW) {
+            res = ((ObjGrow *)h)->meta;
+          }
         }
       }
-    }
-    ObjTable *m = res;
-    ObjClosure *res_1 = NULL;
-    if (m != NULL) {
-      Val h = table_get(m, SYM_AT_SET);
-      if (IS_PTR(h) && (((ObjHeader *)AS_PTR(h))->type == OBJ_CLOSURE)) {
-        res_1 = (ObjClosure *)AS_PTR(h);
+      ObjTable *m = res;
+      ObjClosure *res_1 = NULL;
+      if (m != NULL) {
+        Val h = table_get(m, SYM_AT_SET);
+        if (IS_PTR(h) && (((ObjHeader *)AS_PTR(h))->type == OBJ_CLOSURE)) {
+          res_1 = (ObjClosure *)AS_PTR(h);
+        }
       }
-    }
-    ObjClosure *h = res_1;
-    if (h != NULL) {
-      Val av[3] = { op[0], sym_str_val(sym), vp[0] };
-      Val *ap = av;
-      GcRoots *rv = roots;
-      if (g_hook_call == NULL) {
-        vm_error("internal: no hook caller");
+      ObjClosure *h = res_1;
+      if (h != NULL) {
+        Val av[3] = { op[0], sym_str_val(sym), vp[0] };
+        Val *ap = av;
+        GcRoots *rv = roots;
+        if (g_hook_call == NULL) {
+          vm_error("internal: no hook caller");
+        }
+        Val res_2 = V_NIL;
+        if (rv != NULL) {
+          Val *fp_p = rv->fp;
+          uint32_t ext = rv->extent;
+          gc_push_roots(rv);
+          UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rv };
+          t_unwind = &unw;
+          res_2 = (Val)g_hook_call(h, ap, 3, fp_p, ext);
+          t_unwind = unw.prev;
+          gc_pop_roots();
+        } else {
+          res_2 = (Val)g_hook_call(h, ap, 3, NULL, 0);
+        }
+        Val r = res_2;
+        (void)r;
+        return;
       }
-      Val res_2 = V_NIL;
-      if (rv != NULL) {
-        Val *fp_p = rv->fp;
-        uint32_t ext = rv->extent;
-        gc_push_roots(rv);
-        UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rv };
-        t_unwind = &unw;
-        res_2 = (Val)g_hook_call(h, ap, 3, fp_p, ext);
-        t_unwind = unw.prev;
-        gc_pop_roots();
-      } else {
-        res_2 = (Val)g_hook_call(h, ap, 3, NULL, 0);
-      }
-      Val r = res_2;
-      (void)r;
-      return;
     }
   }
   uint32_t ns = 0;
@@ -1923,6 +1944,27 @@ ObjTable *table_new_unrooted(void) {
     t->slot[i] = V_NIL;
   }
   return t;
+}
+
+int shape_is_sealed(uint32_t sh) {
+  if (g_meta_type == NULL) {
+    return 0;
+  }
+  return (int)((shape_meta(sh) == g_meta_type) && (shape_find(sh, (uint32_t)FSYM_AT_CHECKED) >= 0));
+}
+
+int shape_sealed_ok(uint32_t sh, ObjTable *mt) {
+  if ((mt == NULL) || ((mt->h.flags & (uint8_t)OF_SEALED) == (uint8_t)0)) {
+    return 1;
+  }
+  uint32_t nf = shape_nfields(sh);
+  for (uint32_t i = (uint32_t)0; i < nf; i++) {
+    uint32_t fsym = shape_field_sym(sh, (int)i);
+    if (IS_PTR(table_get(mt, fsym)) && (((ObjHeader *)AS_PTR(table_get(mt, fsym)))->type == OBJ_CLOSURE)) {
+      return 0;
+    }
+  }
+  return 1;
 }
 
 int vm_pack_varargs(Proto *q, Val *regs, int nargs) {

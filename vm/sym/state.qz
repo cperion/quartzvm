@@ -248,7 +248,7 @@ fun emit_sym_state () = c.within do
       else if h.type == OBJ_TABLE and type_prim_id vv >= 0 then res = 0
       else if h.type == OBJ_CLOSURE then res = int (h.aux != 0)
       else if h.type == OBJ_ACTOR and (h.aux & u32 255) != u32 ACT_VM then res = 0
-      else res = 1 end end end end
+      else res = 1 end
     end
     res
   end
@@ -287,7 +287,7 @@ fun emit_sym_state () = c.within do
     if is_ptr vv then
       let h = as_hdr vv
       if h.type == OBJ_TABLE then res = shape_meta (h.aux)
-      else if h.type == OBJ_GROW then res = (obj_as ObjGrow h).meta end end
+      else if h.type == OBJ_GROW then res = (obj_as ObjGrow h).meta end
     end
     res
   end

@@ -47,7 +47,7 @@ fun emit_sym_merge () = c.within do
       for i in range(0, int (sp.gw.len)) do
         if sp.gw[i].key == ka then res = sp.gw[i].w; found = 1; break () end
       end
-    end end
+    end
     if found == 0 then res = select((rf ()).kind == RF_MAIN, g_globals[ka], mk_u LOC_HEAP) end
     res
   end
@@ -246,7 +246,7 @@ fun emit_sym_merge () = c.within do
             if not (is_u sv and payload sv == u32 dl + u32 1) then
               dsts:push dl; srcs:push sv
             end
-          end end
+          end
         end
       end
       for j in range(0, int (m.gw.len)) do
@@ -264,7 +264,7 @@ fun emit_sym_merge () = c.within do
           if not (is_u sv and payload sv == u32 dl + u32 1) then
             dsts:push dl; srcs:push sv
           end
-        end end
+        end
       end
       for k in range(1, 8) do
         if rlive k != 0 and is_u (m.srets[k]) and payload (m.srets[k]) != U_HERE and payload (m.srets[k]) < SYM_RETS then
@@ -299,7 +299,7 @@ fun emit_sym_merge () = c.within do
             end
           else if is_u mw and not (is_u (fr.fp[s])) then
             dsts:push (lmap fr s); srcs:push (fr.fp[s])
-          end end
+          end
         end
       end
       let nst = int (dsts.len)
@@ -353,8 +353,8 @@ fun emit_sym_merge () = c.within do
       if l != g then r = 0 end
     else if payload g != LOC_HEAP then
       if is_u l and payload l == LOC_HEAP then r = 0
-      else if ufac_of g != u16 0 and (not (is_u l) or ufac_of l != ufac_of g) then r = 0 end end
-    end end
+      else if ufac_of g != u16 0 and (not (is_u l) or ufac_of l != ufac_of g) then r = 0 end
+    end
     r
   end
 

@@ -49,7 +49,7 @@ fun emit_inline () = c.within do
             end
           end
         end
-      end end
+      end
     end
     res
   end
@@ -363,7 +363,7 @@ fun emit_inline () = c.within do
       for k in range(1, nargs + 1) do cal_v[k] = js.v[k - 1] end
     else
       for k in range(0, m) do cal_v[k] = js.v[k] end
-    end end
+    end
 
     let cal_clo = select(vobj_id >= 0, v_vclo (u32 vobj_id), select(const_imm != 0, v_const (mk_ptr const_clo), v_dead ()))
     enter_inlined_frame c q cal_clo cal_v need_clo const_clo clo_reg clo_is_ptr is_tail next 1 0 -1 (u8 0)
@@ -435,11 +435,11 @@ fun emit_inline () = c.within do
             vval_set(js, ref (js.v[REG_T0]), v_dead ())
             js.phys[dst].rep = u8 REP_BOX; js.phys[dst].sloc = u8 0
             vval_set(js, ref (js.v[REG_T0]), v_reg(dst, select(jit_nofacts != 0, fk_any (), fk_typed TG_BOOL)))
-          end end end
+          end
         else if jit_nofacts != 0 then
           let r = to_box(cx, int REG_T0, u32 0)
           vval_set(js, ref (js.v[REG_T0]), v_reg(r, fk_any ()))
-        end end
+        end
         js.depth = u8 1
       end
     else
@@ -749,7 +749,7 @@ fun emit_inline () = c.within do
           keep_vobj = keep_vobj | u8 (u32 1 << j)
           seen_vobj = seen_vobj | u8 (u32 1 << vid)
           spare = spare + nslots; ek_nv = ek_nv + 1
-        end end
+        end
       end
       if cr >= 0 and js.v[cr].loc == u8 LOC_VOBJ and q.nupv > u8 0 then
         let cid = int (js.v[cr].reg)
@@ -759,7 +759,7 @@ fun emit_inline () = c.within do
           else if spare + int (q.nupv) <= 8 and ek_nv < MAX_VOBJS then
             pass_clo_vobj = 1; seen_vobj = seen_vobj | u8 (u32 1 << cid)
             spare = spare + int (q.nupv); ek_nv = ek_nv + 1
-          end end
+          end
         end
         if pass_clo_vobj == 0 then
           for j in range(0, fixed) do if int (arg_vid[j]) == cid then keep_vobj = keep_vobj & u8 (~(u32 1 << j)) end end
@@ -878,7 +878,7 @@ fun emit_inline () = c.within do
         vval_set(ref ek, ref (ek.vobjs[item_ek_vobj[i]].el[item_ek_el[i]]), v_reg(d, nf))
       else if item_is_arg[i] != u8 0 and d < pcount then
         vval_set(ref ek, ref (ek.v[d]), v_reg(d, nf))
-      end end
+      end
     end
     ek.nvobjs = u8 nxt_ek_vobj
     normalize (ref ek)

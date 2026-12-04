@@ -309,7 +309,7 @@ c.unit shape = do
           r = shape_child_v_locked r (f.sym) (f.cv)
         else
           r = shape_child_locked r (f.sym) (int (f.tag))
-        end end
+        end
       end
       if r != osh then
         mtv.h.aux = r
@@ -394,7 +394,7 @@ c.unit shape = do
           r = shape_child_v_locked r (f.sym) (f.cv)
         else
           r = shape_child_locked r (f.sym) (int (f.tag))
-        end end
+        end
       end
     end
     r

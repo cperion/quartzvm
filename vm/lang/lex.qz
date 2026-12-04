@@ -93,7 +93,7 @@ fun emit_lang_lex () = c.within do
       for q[0] != char 0 and q[0] != char 10 do q = q + 1 end
     end
     if q[0] == char 10 then line_p[0] = line_p[0] + 1; q = q + 1
-    else if q[0] == char 59 then q = q + 1 end end
+    else if q[0] == char 59 then q = q + 1 end
     mod[ml] = char 0
     var (arr char 300) fpath = zero
     snprintf(fpath, 300, "%s.qz", mod)
@@ -189,7 +189,7 @@ fun emit_lang_lex () = c.within do
     let line0 = line_p[0]
     var cstr p = s + level + 2
     if p[0] == char 13 and p[1] == char 10 then p = p + 2
-    else if p[0] == char 10 then p = p + 1 end end
+    else if p[0] == char 10 then p = p + 1 end
     if p != s + level + 2 then line_p[0] = line_p[0] + 1 end
     activity S0:
       var buf = tmp Chars 32

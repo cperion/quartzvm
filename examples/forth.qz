@@ -340,7 +340,7 @@ fun parse_seq(toks, pos, dict) =
         i = ni + 1
       else
         @.error "forth: expected 'else' or 'then'"
-      end end
+      end
     else if tok == "begin" then
       let p1, ni, stop = parse_seq(toks, i, dict)
       if stop == "while" then
@@ -353,7 +353,7 @@ fun parse_seq(toks, pos, dict) =
         i = ni + 1
       else
         @.error "forth: expected 'while' or 'until'"
-      end end
+      end
     else
       let w = dict[tok]
       if w != nil then
@@ -366,7 +366,7 @@ fun parse_seq(toks, pos, dict) =
           @.error ("forth: unknown word '" .. tok .. "'")
         end
       end
-    end end end
+    end
   end
   chain_words items, i, nil
 end

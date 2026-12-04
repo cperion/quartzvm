@@ -23,90 +23,49 @@ builds on `D` sit in its caller's scope, which is the caller's `T`, and are free
 
 The proof (`sa_pass` in [`vm/lang/scope_alloc.qz`](vm/lang/scope_alloc.qz)) runs immediately after AST lowering (`lower_fn`) and **before** bytecode emission and Transition-1 symbolic PE (`sym_run`). It is disabled when lexical staging hooks (`L.hk_any != 0`) are active.
 
-**Sites.** A site is an allocation (a table literal `N_OBJ`, a grow literal `N_ARR`, a closure with upvalues `N_FN` → `NEWCLO_S0`/`NEWCLO_S1`, a scope-allocated builtin call such as `grow.*`, `string:new`, `str`, `sub`, `tail`, `lower`, `upper` → `@._s{0,1}_*`, or `..` string concatenation → `@._s{0,1}_concat`) or a **destination call**: a call to a known non-vararg, non-tail callee (`sa_dest_callee`) that builds values at its destination (§2.3). A site's **scope** is the innermost loop body containing it, or else the function body.
+It uses a **2-slot union-find lifetime lattice** (`SaGrp`: `self` + lazy `content`) over a 4-point lattice (`ST_NONE < ST_LOCAL(sc) < ST_RET < ST_HEAP`), **Tarjan SCC fixed-point summaries** (`SaSum`) for recursion, a **2-stack nesting check** (`sa_resolve_scopes`), and **closed `type` devirtualization** (`sa_scan_types`).
 
-### 2.1 Local sites
+**Sites.** A site is an allocation (`N_OBJ`, `N_ARR`, a closure with upvalues `N_FN` → `NEWCLO_S0`/`NEWCLO_S1`, a scope-allocated builtin call such as `grow.*`, `string:new`, `str`, `sub`, `tail`, `lower`, `upper` → `@._s{0,1}_*`, or `..` string concatenation → `@._s{0,1}_concat`) or a **destination call** (`sa_dest_callee`) to a known non-vararg callee (including recursive SCC callees and closed-`type` methods) that builds values at its destination (§2.3). A site's syntactic scope is the innermost loop body containing it, or else the function body.
 
-A site is **local** when every use of its value, along every flow, is *harmless*. A value flows from the site into
-the expressions and variables that receive it: `let`, `=`, the `if` arms, the last value of a block. Every use of
-every expression or variable it flows into must be harmless:
+### 2.1 Lifetime groups & containment (`SaGrp`)
 
-| Harmless use of local value `v` | Why it is safe |
-|---|---|
-| reading it: `v.f`, `v[i]`, `v.len`, iteration over it | gives a value out, keeps nothing |
-| comparing it with a scalar literal: `v == nil`, `v != 0` | identity only: no hook can run (`v` has no metatable, and a scalar has none either) |
-| writing *into* it a value that is not local: `v.f = e`, `v[i] = e`, `v:push e` | `v` keeps `e` alive, not the reverse |
-| binding it to a variable declared in the site's scope or a scope inside it | that variable dies with the scope |
-| passing it to a known function whose parameter does not escape (§2.4), in a call that is not a tail call | the callee keeps nothing |
-| primitive type checks (`v is T`, `v: T` where `T` is in `sa_prim_type`) | built-in tag checks never retain `v` |
-| non-escaping builtins/methods: `print v`, `@.scope`, `@.fields`, `@.arity`, `@.same`, saturated `string` calls (`put`, `byte`, `clear`, and `slice`/`find_from`/`replace`/`starts_with`/`ends_with`/`find` at exact arity `np.n`), grow methods (`push`, `pop`, `clear`) | read/mutate `v` without storing `v` outward (partial application conservatively escapes receiver/arguments into the stage closure) |
+Every allocation site, local `Var`, parameter, upvalue, and return slot belongs to a union-find group `SaGrp` with:
+- `state` (`ST_NONE`, `ST_LOCAL(sc)`, `ST_RET`, `ST_HEAP`);
+- `content` (lazy group of values stored *inside* fields/elements of objects in this group);
+- `flags` (`GF_META`: may have metatable hooks, `GF_EXT`: reachable from a caller-owned param/upvalue, `GF_SITE`: contains a callee-created allocation site).
 
-**Any other use escapes**, except returning (§2.2). That includes:
-- storing `v` anywhere: into another object (local or not), a global, an upvalue;
-- binding `v` to a variable declared in an enclosing scope;
-- capturing `v` in an escaping closure (non-escaping local closures such as activity blocks are scope-allocated via `NEWCLO_S0`/`NEWCLO_S1`);
-- passing `v` to an unknown or dynamic callee, an escaping builtin, or a parameter that escapes;
-- setting `v`'s metatable, or using `v` as an operand that could call a hook;
-- comparing `v` with anything but a scalar literal: comparing two objects can run the *other* operand's `@eq` hook,
-  which receives `v`;
-- a non-primitive type check (`v is T`, a typed `let` or parameter on a user `meta`/`type`/`@check` or structural record): a user type's `@check` hook receives `v`;
-- passing `v` to a **tail call**: the frame and its scopes are gone before the callee runs;
-- using `v` as a table key.
+**Core rules:**
+- **Containment (`grp_store_into`):** Storing `v` into `dst` (`[f = v]`, `[v]`, `dst.f = v`, `dst[i] = v`, `dst:push v`, or capturing `v` in closure `dst`) unifies `content(dst)` with `v` and enforces `state(content(dst)) >= state(dst)` monotonically (so if `dst` becomes `ST_RET` or `ST_HEAP`, all stored children promote with it). Spreads (`[..src, ...]`) store `content(src)` into `dst`.
+- **Reads (`N_GETF`, `N_GETI`, `for x in iter`, `g:pop`):** Yield `content(dst)` rather than `dst`, so leaking a scalar/GC field (`G = v.x`) or one container element (`for x in arr do G = x end`) only promotes `content(dst)` without escaping `dst` itself.
+- **External mutation guard (`GF_EXT`):** Parameters and upvalues carry `GF_EXT` (propagated along `content` edges). If a callee-created allocation (`GF_SITE`) ever lands in `content(g)` of a `GF_EXT` root, it promotes to `ST_HEAP` — preventing a callee, closure, or `@.scope`/`defer` body from storing a shorter-lived object into a caller-owned container. `NlRec` (`@.scope` / `@.trap_return` in [`vm/rt/control.qz`](vm/rt/control.qz)) bumps `g_sdepth[0..1]` on entry and restores on exit/unwind so pre-scope `S0`/`S1` `grow`/table owners never extend backing buffers above an unwind mark.
+- **2-stack nesting check (`sa_resolve_scopes`):** Merging `ST_LOCAL(sc1)` and `ST_LOCAL(sc2)` lifts to `ST_LOCAL(lca(sc1, sc2))` (allowing e.g. a loop to populate an outer local container on `T`). Before classification, any `ST_LOCAL(target_sc)` site executing inside a deeper scope `site_sc` is checked along `sa_scpar`: if any intermediate loop emits `SCOPE_ENTER`/`SCOPE_EXIT` on `T` (`sa_need[x] != 0`), that group demotes to `ST_HEAP`. `ST_RET` sites never conflict because a function never pops `D`.
+- **Loop-overwrite anti-leak guard:** Reassigning an outer `var` or loop accumulator (`N_ASSIGN` / `N_LOOP` back-edge) from inside a loop promotes loop-local RHS values to `ST_HEAP`, preventing dead previous iterations from accumulating on an outer bump stack.
+- **Harmless uses** (keep group unchanged): reading fields/elements on metatable-free groups, `==`/`!=` against a scalar literal or between two `GF_META == 0, GF_EXT == 0` locals, primitive or hook-free closed-`type` checks (`is`/`check`), non-escaping builtins/methods (`print`, `@.scope`, `@.fields`, `@.arity`, `@.same`, saturated `string` methods, `grow` `push`/`pop`/`clear`), and calls to known functions whose `SaSum` does not escape the argument.
+- **Escaping uses (`ST_HEAP`):** storing into a global, boxed var, or `GF_EXT` container; passing to an unknown/dynamic callee or escaping param; passing a `ST_LOCAL` argument to a tail call (`np.tail != 0` or `np.sa_tc != 0`); setting `@meta` directly; table keys (`N_GETI`/`N_SETI`); non-local `return` (`@.return_to`); returning an upvalue or its content from a closure (protects higher-order calls and `@.scope`).
 
-A local allocation is placed on the function's `T`. A local destination call calls the callee's version whose
-destination is this function's `T` (§2.6). Either way the value is freed when its scope exits.
+### 2.2 Destination sites & recursion (Tarjan SCC fixed-point)
 
-### 2.2 Destination sites (returning)
+Any site whose group converges to `ST_RET` (including owned children stored inside a returned struct/array/tree, and general tail calls targeting `D`) is a **destination site** (`sa_k = 2`), allocated on `D`.
 
-A site whose value is **returned** (a tail value, `return v`, a value of a multi-return), and whose other uses
-are all harmless, is a **destination site**. Its "scope" for the harmless rules is the whole function body. It is
-placed on the function's destination `D`:
-- **a destination allocation** is allocated at `D`;
-- **a destination call** calls the callee's version whose destination is this function's `D`.
+Functions are analyzed bottom-up over **Tarjan SCCs** of the call graph (`sa_tarjan` / `sa_analyze_scc`):
+- Non-recursive functions run once (`sa_analyze_one`).
+- Recursive SCCs initialize optimistically (`SaSum` escapes = `0`, `builds = 1`) and iterate monotonically to a fixed point.
+- Each function's `SaSum` records bitmasks for up to 8 params (`pesc`, `pcesc`, `pmeta`, `pret`, `pret_c`, `pcret`, `pcret_c`, `pinto[8]`, `palias[8]`, `pcinto[8]`), return flags (`ret_esc`, `ret_cesc`, `ret_meta`, `builds`), and upvalue escape masks (`uesc`, `ucesc`).
+- In `sa_version`, `op.sa_ver[d] = l` is registered *before* rewriting `l`, so recursive `S0`/`S1` builders call their own specialized clone (and recursive local-temp builders ping-pong cleanly between `S0` and `S1` in ≤ 2 clones).
 
-In the heap version, a destination allocation is an ordinary GC object.
+### 2.3 Sealed `type` devirtualization (`OF_SEALED`, `sa_scan_types`)
 
-### 2.3 Which functions build at their destination
+`type Foo = def ... end` creates a runtime-sealed nominal type (`OF_SEALED` in `ObjHeader.flags`; `meta` remains open and mutable):
+- **Immutable type table & unshadowable methods:** Mutating an `OF_SEALED` table raises `"cannot mutate sealed type"` ([`vm/rt/value.qz`](vm/rt/value.qz), compile-time shape-guarded in [`vm/jit/ops.qz`](vm/jit/ops.qz)). Adding a field on an instance (or attaching a sealed `type` to a table) whose name matches a method (`OBJ_CLOSURE`) of the sealed `type` raises `"cannot shadow method … of sealed type"`.
+- Because sealed `type`s cannot be mutated or shadowed, `meta.of` and type exports never disqualify devirtualization (only `meta.clear` / `meta nil` closes types in a unit, and subtype method overrides are marked `overridden`).
+- For closed hook-free types (`has_hooks == 0`), `Foo [...]` (and `cls [...]` inside `Foo.new` when `Foo` has no subclasses) does not escape the literal table, `is`/`check` and `meta.of` do not escape, and `Foo:m(...)` / `v:m(...)` on statically known non-nil `Foo` receivers devirtualize to direct static/destination calls.
 
-A function **builds at its destination** if it has at least one destination site. Only calls to such functions are
-destination calls. A call to any other function, or to an unknown one, is not a site: its result is whatever the
-callee returned, a GC object or a value that already exists, never something on the caller's stacks.
+### 2.4 Destination by specialization
 
-Returning something that is not a destination site (a parameter, a field read, a GC object) is always safe: the
-caller only uses it in harmless ways, which never extend a lifetime.
-
-### 2.4 Parameters that do not escape
-
-For each parameter `p` of a function `f`: `p` **does not escape** if every use of `p` inside `f` is harmless under
-§2.1 (with `f`'s body as `p`'s scope), and `p` is not returned. Summaries are computed bottom-up over the call
-graph. A parameter of a function in a recursive cycle escapes, and so does any parameter of a function without a
-summary. Destination sites are computed the same way, and a recursive cycle has none.
-
-### 2.5 The two restrictions that keep it simple
-
-- **Locals are never stored into objects**, not even into other locals. So a read from any object never yields a
-  local value, and the analysis tracks no aliasing through fields. Nested literals (`[p = [x = 1]]`) make the inner
-  one escape. Because a local is never stored, it is also never given a metatable, so no hook ever sees it.
-- **No hoisting**, except through returns. A value never moves to an enclosing scope of the same function: if it
-  flows there, it escapes to the GC. A loop that keeps one object per iteration in an outer variable allocates
-  those objects on the GC, never piling them up on an outer scope. The only way a value outlives its scope is
-  being returned, into the caller's scope, which the caller has proven local itself.
-
-### 2.6 Destination by specialization
-
-A function that builds at its destination has up to three versions, one per destination: the **heap** version
-(the original), and the **`S0`** and **`S1`** versions. A version's destination and temporary stack are
-constants of its code.
-
-- **Making the versions (`sa_version` in `vm/lang/scope_alloc.qz`).** A version is cloned from the pre-lowered AST snapshot (`op.src`) via `inst_node`/`inst_var` (`ICtx` maps on `S1`), run through `lower_fn`, and memoized in `op.sa_ver[0..2]` (`0` heap, `1` `S0`, `2` `S1`). `sa_pass` processes newly appended versions iteratively, so cloned versions specialize their own callees and can also rewrite local upvalued builder closures (`sa_rewrite`).
-- **Choosing a version.** A call site picks a version from the static facts it has: a local destination call takes
-  the version for the caller's `T`, a destination call that is a destination site takes the version for the
-  caller's `D`, and any other call takes the heap version.
-- **Unknown callers** (dynamic calls, hooks, other threads, the runtime) always reach the heap version, through
-  the function's ordinary closure. So the heap version is the only one that escapes, and it is correct for any
-  caller.
-- **The number of versions is bounded.** There are at most three per function, and only for functions that have
-  a destination site. A function in a recursive cycle has none (§2.4), so specialization always terminates.
+A function with `sa_builds != 0` has up to three versions: **heap** (the original), **`S0`**, and **`S1`**. A version's `D` and `T` are constants of its code:
+- **Making the versions (`sa_version`):** Cloned from `op.src` via `inst_node`/`inst_var`, lowered via `lower_fn`, memoized in `op.sa_ver[0..2]` before rewriting, and classified against finalized `SaSum`s.
+- **Choosing a version (`sa_rewrite`):** A local destination call takes the version for caller's `T`; a `ST_RET` destination call takes the version for caller's `D`; any other call takes the heap version. Unknown/dynamic callers always reach the heap version.
+- **Bounded versions:** At most 3 versions per destination-building function, even for recursive SCCs.
 
 ## 3. Runtime
 
@@ -133,10 +92,9 @@ At the exit of a scope of a call, the objects it frees are those allocated on th
 mark. They come from its local sites, and from callees building at the destination it passed them. Each is
 unreachable:
 
-- **No object points to it.** Locals and destination values are never stored (§2.5).
-- **No global, upvalue or closure holds it.** All of those escape (§2.1).
-- **No variable outside the scope holds it.** Binding to an enclosing scope's variable escapes; the scope's own
-  variables are dead.
+- **No longer-lived object points to it.** Containment (`grp_store_into`) ensures any object stored into a container lives at least as long as the container, and `GF_EXT` prevents storing callee-created sites into caller-owned params/upvalues.
+- **No global, upvalue or escaping closure holds it.** All of those promote to `ST_HEAP` (and closures returning captured locals escape them).
+- **No outer scope or popped loop holds it.** Reassigning outer vars escapes, and `sa_resolve_scopes` demotes any cross-scope `T` site if an intermediate loop pops `T`.
 - **No caller holds it.** What reaches the caller is built on `D`, not `T` (§1).
 - **No callee keeps it.** Callees are known, and their parameter does not escape (§2.4).
 - **Registers holding it are dead.** If one is still a GC root, `visit_obj` ignores it (§3).
@@ -154,7 +112,7 @@ referenced from a stack, because it scans both stacks as roots.
 
 - **`--gc-audit`:** `vm_sexit_audit` overwrites popped scope-stack slices with `0xDD` (`221`). Any use of a freed object hits an invalid type tag or poisoned pointer at runtime (`visit_obj` skips non-heap blocks without an explicit `0xDD` abort check).
 - **The full suite across all modes (`make test` / `make test-gc`):** [`tests/run.sh`](tests/run.sh) runs `--gc-audit` across Tier 0 (`--jit`), Tier 1 (`--interp`), and `--tier=stack` by default (plus `--gc-stress` with `make test-gc`), ensuring scope allocation never changes program behavior.
-- **Dedicated scope-stack & escape tests:** [`tests/t78_scope_stacks.qasm`](tests/t78_scope_stacks.qasm), [`tests/t79_lang_scope_alloc.qz`](tests/t79_lang_scope_alloc.qz), [`tests/t109_scope_types_activities.qz`](tests/t109_scope_types_activities.qz), and [`tests/t124_boundary_vk_obj.qz`](tests/t124_boundary_vk_obj.qz) cover loop and function temporaries, destination-built constructors and strings, pass-through returns, escape rules, non-escaping parameters, scope-allocated closures (`NEWCLO_S0`/`NEWCLO_S1`), `sa_pass` curried string capture safety, and `@.scope` / `@.return_to` unwinding.
+- **Dedicated scope-stack & escape tests:** [`tests/t78_scope_stacks.qasm`](tests/t78_scope_stacks.qasm), [`tests/t79_lang_scope_alloc.qz`](tests/t79_lang_scope_alloc.qz), [`tests/t109_scope_types_activities.qz`](tests/t109_scope_types_activities.qz), [`tests/t124_boundary_vk_obj.qz`](tests/t124_boundary_vk_obj.qz), [`tests/t130_scope_escape_proof.qz`](tests/t130_scope_escape_proof.qz), [`tests/t131_sealed_type_nlrec.qz`](tests/t131_sealed_type_nlrec.qz), and [`tests/t132_err_sealed_mutate.qz`](tests/t132_err_sealed_mutate.qz)–[`t134_err_sealed_ctor_shadow.qz`](tests/t134_err_sealed_ctor_shadow.qz) cover loop and function temporaries, owned nested objects & containers, 2-stack nesting conflicts, recursive SCC builders & ping-pong, `NlRec` `g_sdepth` unwind safety, sealed-`type` immutability/unshadowability, multi-level containment, multi-returns, and spreads.
 - **Measurements:** `--stats` reports JIT and GC statistics alongside `bench/`.
 
 ## 6. Implementation
@@ -166,4 +124,4 @@ referenced from a stack, because it scans both stacks as roots.
 
 ## 7. Possible future extensions
 
-- **Locals inside locals** (nested literals such as `[p = [x = 1]]`), with alias tracking through fields.
+- **Polymorphic / open-type stack allocation in Tier 0 JIT** (using inline-cache devirtualization + speculative `VK_OBJ`/scope allocation for open OOP hierarchies such as `JsonValue` / `Constraint`).

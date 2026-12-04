@@ -85,7 +85,7 @@ fun unwrap_type t =
     let out = []
     for f in @fields t do out[f.name] = unwrap_type (f.val) end
     out
-  else t end end end
+  else t end
 end
 
 fun fmt_type t =
@@ -112,7 +112,7 @@ fun fmt_type t =
   else if t == void then "void"
   else if t == actor then "actor"
   else if U != nil and U.env != nil then env_add t
-  else nil end end end end end end end end end end end end end
+  else nil end
 end
 
 fun mk_mty(real_ty, qname) = MTy [ real = real_ty, qname = qname ]
@@ -145,7 +145,7 @@ fun type_tag_name t =
   else if rt == grow then "grow"
   else if rt == table then "table"
   else if is_nil rt then "nil"
-  else nil end end end end end end end
+  else nil end
 end
 
 fun runtime_tag_of v =
@@ -156,7 +156,7 @@ fun runtime_tag_of v =
   else if not (is_t v) and v is str then "str"
   else if not (is_t v) and v is grow then "grow"
   else if not (is_t v) and v is table then "table"
-  else nil end end end end end end end
+  else nil end
 end
 
 fun is_scalar v =
@@ -197,7 +197,7 @@ fun t_coerce v =
   else if meta.of v == nil and v is dbl then mk_tv_ex(str v, 100, false, false, "dbl", nil)
   else if not (is_t v) and v is str then mk_tv_ex("\"" .. t_esc v .. "\"", 100, false, false, "str", nil)
   else if U != nil and U.env != nil then mk_tv(env_add v, 100, false, false)
-  else fail "cannot format non-scalar runtime value in staged.text (pass a name to lift(v, \"name\"))" end end end end end end end end
+  else fail "cannot format non-scalar runtime value in staged.text (pass a name to lift(v, \"name\"))" end
 end
 fun t_code v = (t_coerce v)._c
 
@@ -283,9 +283,9 @@ fun bin_res_tag(op, ta, tb) =
   else if op == "+" or op == "-" or op == "*" or op == "%" then
     if ta == "dbl" or tb == "dbl" then "dbl"
     else if ta == "int" and tb == "int" then "int"
-    else nil end end
+    else nil end
   else if op == "/" and (ta == "dbl" or tb == "dbl" or (ta == "int" and tb == "int")) then "dbl"
-  else nil end end end end end
+  else nil end
 end
 fun t_bin_c(op, prec, non_assoc, a, b) =
   let rt = bin_res_tag(op, a._t, b._t)
@@ -294,7 +294,7 @@ end
 fun t_bin(op, prec, non_assoc, a0, b0) = t_bin_c(op, prec, non_assoc, t_coerce a0, t_coerce b0)
 fun t_un_c(op, prec, a) =
   t_use a
-  let rt = if op == "not " then "bool" else if op == "~" then "int" else a._t end end
+  let rt = if op == "not " then "bool" else if op == "~" then "int" else a._t end
   mk_tv_ex(op .. (if a._p < prec then "(" .. a._c .. ")" else a._c end), prec, false, false, rt, nil)
 end
 
@@ -371,7 +371,7 @@ fun t_emit_return v =
     if F.on_return != nil then (F.on_return) () end
     t_emit ("return " .. (t_call_list(t_coerce (v.callee), v.args))._c)
   else if is_nil v then t_emit "return nil"
-  else t_emit ("return " .. t_code v) end end end
+  else t_emit ("return " .. t_code v) end
   nil
 end
 
@@ -395,7 +395,7 @@ TM.@let = fun (v, name, is_var) do
     let kw = if is_var then "var " else "let " end
     t_emit (kw .. nm .. " = " .. v._c)
     mk_tv_ex(nm, 100, true, false, v._t, nil, F.elide_imm and not is_var)
-  end end
+  end
 end
 
 TM.@assign  = fun (x, v) do t_use x; t_emit (x._c .. " = " .. t_code v); nil end
@@ -416,7 +416,7 @@ TM.@if = fun (c, phase, v) do
     t_dedent (); t_emit "end"
     cf_exit ()
     if fr.tmp != nil then mk_tv(fr.tmp, 100, true, false) else nil end
-  else t_emit_return v end end end
+  else t_emit_return v end
 end
 
 TM.@while = fun (c, phase, v) do
@@ -426,7 +426,7 @@ TM.@while = fun (c, phase, v) do
     cf_enter ()
     t_emit ("for " .. c._c .. " do"); t_indent (); nil
   else if phase == 2 then t_dedent (); t_emit "end"; cf_exit (); nil
-  else t_emit_return v end end
+  else t_emit_return v end
 end
 
 TM.@for = fun (iter, phase, v) do
@@ -471,7 +471,7 @@ TM.@for = fun (iter, phase, v) do
     t_emit "end"
     cf_exit ()
     nil
-  else t_emit_return v end end
+  else t_emit_return v end
 end
 
 -- ============================================================================
@@ -519,7 +519,7 @@ RangeM.@for = fun (r, phase, v) do
     t_dedent (); t_emit "end"
     cf_exit ()
     nil
-  else t_emit_return v end end
+  else t_emit_return v end
 end
 
 fun range(lo, hi, step...) = RangeM [ lo = lo, hi = hi, step = (if step.len > 0 then step[0] else nil end), down = false ]
@@ -530,7 +530,7 @@ let forever = meta [ @while = fun (c, phase, v) do
     cf_enter ()
     t_emit "for true do"; t_indent (); nil
   else if phase == 2 then t_dedent (); t_emit "end"; cf_exit (); nil
-  else t_emit_return v end end
+  else t_emit_return v end
 end ] []
 
 -- ============================================================================
@@ -630,7 +630,7 @@ DeclM.@let = fun (d, name, is_var) do
     else
       compile_standalone(name, s.params, s.types, s.ret, d.fn)
     end
-  end end
+  end
 end
 
 fun make_mod exported = meta [
@@ -756,7 +756,7 @@ fun s_lift(v, nm...) =
   else if nm.len == 0 and is_scalar v then t_coerce v
   else if U != nil and U.env != nil then mk_tv(env_add v, 100, false, false)
   else if nm.len > 0 then mk_tv(nm[0], 100, false, false)
-  else t_coerce v end end end end
+  else t_coerce v end
 end
 fun s_tailcall(callee, args...) =
   TailM [ callee = callee, args = (if args is grow then args else [args] end) ]
@@ -901,7 +901,7 @@ meta [
     fun (body) do
       if STAGED_HANDLER != nil then STAGED_HANDLER(sig.name, body)
       else if U != nil then DeclM [ k = "fn", fn = body, sig = sig, exported = true ]
-      else compile_standalone(sig.name, sig.params, sig.types, sig.ret, body) end end
+      else compile_standalone(sig.name, sig.params, sig.types, sig.ret, body) end
     end
   end,
   @call  = fun (self, blk) do run_unit("jit", "staged", blk) end

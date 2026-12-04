@@ -30,7 +30,7 @@ fun lbbv_core_module () =
     else if n == 5 then fn(args[0], args[1], args[2], args[3], args[4])
     else if n == 6 then fn(args[0], args[1], args[2], args[3], args[4], args[5])
     else if n == 7 then fn(args[0], args[1], args[2], args[3], args[4], args[5], args[6])
-    else fn(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7]) end end end end end end end end
+    else fn(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7]) end
   end
 
   fun wrap_stencil(fn, pure: bool) =
@@ -74,7 +74,7 @@ fun lbbv_core_module () =
     else if v is int then "int"
     else if v is dbl then "dbl"
     else if v is str then "str"
-    else nil end end end end end end
+    else nil end
   end
 
   fun runtime_tag_of v =
@@ -85,7 +85,7 @@ fun lbbv_core_module () =
     else if v is str then "str"
     else if v is grow then "grow"
     else if v is table then "table"
-    else "dyn" end end end end end end end
+    else "dyn" end
   end
 
   fun type_of_tag t =
@@ -95,7 +95,7 @@ fun lbbv_core_module () =
     else if t == "str" then str
     else if t == "grow" then grow
     else if t == "table" then table
-    else nil end end end end end end
+    else nil end
   end
 
   -- ── 2. Bytecode Stencil LBBV Machine Builder ──────────────────────────────
@@ -185,7 +185,7 @@ fun lbbv_core_module () =
       var r = 0
       for r < nreg:
         if x.known[r] != 0 then k:put ("|" .. str r .. "=" .. str (x.val[r]))
-        else if x.tag[r] != nil then k:put ("|" .. str r .. ":" .. str (x.tag[r])) end end
+        else if x.tag[r] != nil then k:put ("|" .. str r .. ":" .. str (x.tag[r])) end
         r = r + 1
       end
       if x.istack != nil and (x.istack).len > 0 then
@@ -300,7 +300,7 @@ fun lbbv_core_module () =
         if v == nil then M.op(arena, M.PUSH_NIL, 0)
         else if v is bool then M.op(arena, (if v then M.PUSH_TRUE else M.PUSH_FALSE end), 0)
         else if is_small_int v then M.op(arena, M.PUSH_I, v)
-        else M.op(arena, M.PUSH_K, M.const(arena, v)) end end end
+        else M.op(arena, M.PUSH_K, M.const(arena, v)) end
         M.op(arena, M.POP_L, q - 8)
       end
     end
@@ -337,7 +337,7 @@ fun lbbv_core_module () =
         else
           regs[i] = -1
           vals[i] = a
-        end end
+        end
         i = i + 1
       end
       stats.stamps = stats.stamps + 1
@@ -357,7 +357,7 @@ fun lbbv_core_module () =
         M.op(arena, M.RET, 0)
       else
         emit_stamp(expr.fn, expr.args, 4, 0)
-      end end
+      end
     end
 
     fun flush_dirty(cx, dirty: grow, tpc) =
@@ -440,7 +440,7 @@ fun lbbv_core_module () =
           stubs:push [ kind = "edge", gpc = tpc, ctx = bx ]
           stats.patches = stats.patches + 1
           M.patch(arena, sid)
-        end end
+        end
       end
 
       fun emit_cond_jump(cond, tpc: int, negate: bool, refine_opt) =
@@ -509,7 +509,7 @@ fun lbbv_core_module () =
         else
           emit_stamp(v.fn, v.args, 0, q)
           x.known[q] = 0; x.tag[q] = v.tag; dirty_const[q] = 0
-        end end
+        end
       end
 
       fun count_in_itargets(target: int): int =

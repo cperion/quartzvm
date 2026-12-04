@@ -203,7 +203,7 @@ let m2_guard = lbbv.machine 3:
     halt (reg 2)
   else
     halt (-1)
-  end end
+  end
 end
 let q_ok = (m2_guard.entry 0)(5, 42, 0)
 let q_zero = (m2_guard.entry 0)(0, 42, 0)
@@ -213,7 +213,7 @@ let m2_stack = lbbv.machine 2:
   if pc == 0 then swap(0, 1); advance ()
   else if pc == 1 then set(0, st_sub(reg 0, reg 1)); advance ()
   else if pc == 2 then move(1, 0); advance ()
-  else halt (st_add(reg 0, reg 1)) end end end
+  else halt (st_add(reg 0, reg 1)) end
 end
 let stack_res = (m2_stack.entry 0)(10, 3)
 ensure(stack_res == -14, "Chapter 2b move/swap mismatch")
@@ -269,13 +269,13 @@ let m4_poly = lbbv.machine 4:
         set_as(0, "int", st_add(reg 0, reg 1))
       else
         set(0, st_dyn_add(reg 0, reg 1))
-      end end end
+      end
       set(2, st_add(reg 2, 1))
       exit 0
     end
   else
     halt (reg 0)
-  end end
+  end
 end
 
 let run4 = m4_poly.entry 0
@@ -295,7 +295,7 @@ let m4_sub = lbbv.inline_depth 4:
     else if pc == 2 then
       set(0, st_add(reg 0, reg 1))
       ret_sub ()
-    end end end
+    end
   end
 end
 ensure((m4_sub.entry 0)(32, 0, 0) == 42 and m4_sub.stats.inlined == 1, "Chapter 4b call_sub mismatch")
@@ -307,7 +307,7 @@ let m4_wg = lbbv.machine 2:
   end)
   if tg == "nonneg" then halt (st_m2p1 (reg 0))
   else if tg == "neg" then halt (st_m2m1 (reg 0))
-  else halt 0 end end
+  else halt 0 end
 end
 ensure((m4_wg.entry 0)(5, 0) == 11 and (m4_wg.entry 0)(-3, 0) == -7, "Chapter 4b want_guard mismatch")
 
@@ -335,7 +335,7 @@ let m4_disp = lbbv.machine 2:
     dispatch (reg 1)
   else
     halt (reg (ins.a))
-  end end end
+  end
 end
 let d_res = (m4_disp.entry 0)(3, 0)
 ensure(d_res == 15, "Chapter 4c in-arena dispatch mismatch")
@@ -457,7 +457,7 @@ fun walk_tast n =
     fun eval_cond c =
       if c.const_b != nil then c.const_b
       else if c.k != nil then rs[c.r] == c.k
-      else rs[c.a] < rs[c.b] end end
+      else rs[c.a] < rs[c.b] end
     end
     fun eval_ret r = rs[r]
   end)
