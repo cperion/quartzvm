@@ -10,7 +10,7 @@ function that builds at its destination is specialized per destination.
 
 Each thread has two scope stacks, `S0` and `S1`, plus the GC heap. Each stack is a bump pointer over 32 KiB slabs.
 
-A function version has a **destination** `D`, one of `S0`, `S1` or the heap, fixed when it is compiled (§2.6). It
+A function version has a **destination** `D`, one of `S0`, `S1` or the heap, fixed when it is compiled (§2.4). It
 also has a **temporary stack** `T`: the other stack when `D` is a stack, and `S0` when `D` is the heap. The function keeps its own objects on `T`, and
 builds the values it returns on `D`. Its scopes (the body, each loop iteration) mark `T` on entry and restore it on
 exit. It never restores `D`. So a callee's scope exit never frees the result it is building for its caller.
@@ -25,7 +25,7 @@ The proof (`sa_pass` in [`vm/lang/scope_alloc.qz`](vm/lang/scope_alloc.qz)) runs
 
 It uses a **2-slot union-find lifetime lattice** (`SaGrp`: `self` + lazy `content`) over a 4-point lattice (`ST_NONE < ST_LOCAL(sc) < ST_RET < ST_HEAP`), **Tarjan SCC fixed-point summaries** (`SaSum`) for recursion, a **2-stack nesting check** (`sa_resolve_scopes`), and **closed `type` devirtualization** (`sa_scan_types`).
 
-**Sites.** A site is an allocation (`N_OBJ`, `N_ARR`, a closure with upvalues `N_FN` → `NEWCLO_S0`/`NEWCLO_S1`, a scope-allocated builtin call such as `grow.*`, `string:new`, `str`, `sub`, `tail`, `lower`, `upper` → `@._s{0,1}_*`, or `..` string concatenation → `@._s{0,1}_concat`) or a **destination call** (`sa_dest_callee`) to a known non-vararg callee (including recursive SCC callees and closed-`type` methods) that builds values at its destination (§2.3). A site's syntactic scope is the innermost loop body containing it, or else the function body.
+**Sites.** A site is an allocation (`N_OBJ`, `N_ARR`, a closure with upvalues `N_FN` → `NEWCLO_S0`/`NEWCLO_S1`, a scope-allocated builtin call such as `grow.*`, `string:new`, `str`, `sub`, `tail`, `lower`, `upper` → `@._s{0,1}_*`, or `..` string concatenation → `@._s{0,1}_concat`) or a **destination call** (`sa_dest_callee`) to a known non-vararg callee (including recursive SCC callees and closed-`type` methods) that builds values at its destination (§2.2). A site's syntactic scope is the innermost loop body containing it, or else the function body.
 
 ### 2.1 Lifetime groups & containment (`SaGrp`)
 
@@ -70,12 +70,12 @@ A function with `sa_builds != 0` has up to three versions: **heap** (the origina
 ## 3. Runtime
 
 - **Stacks.** `S0` and `S1` per thread, over a per-thread slab pool (`32,768`-byte `SSlab`s). Slabs are never given to the GC heap, and never freed while the thread lives.
-- **No runtime destination.** `D` and `T` are constants of each version (§2.6). There is no `g_dest`, no
+- **No runtime destination.** `D` and `T` are constants of each version (§2.4). There is no `g_dest`, no
   destination op, and no frame slot for it.
 - **`SCOPE_ENTER` / `SCOPE_EXIT`.** Entering a scope saves `T`'s pointer in a frame slot; exiting restores it, one
   store. A scope gets them only if one of its local sites, or a callee building at a destination it passes, can
   allocate on `T`.
-- **Allocation & backing buffers.** `NEWOBJ_S`/`NEWGROW_S`/`NEWCLO_S0`/`NEWCLO_S1` bump-allocate on `S0` or `S1` (`vm_salloc` on slab overflow). They are used for local allocations (on `T`) and for destination allocations in the `S0`/`S1` versions (on `D`). In the heap version, destination allocations are ordinary `NEWOBJ`/`NEWGROW`/`NEWCLO`. Grow and table-overflow backing buffers are also allocated and extended in place on `S0`/`S1` via `gc_alloc_for`, `grow_new_on`, and `gc_sextend` (guarded by `ObjHeader.sdepth == g_sdepth[k]`); stack objects may point to GC objects.
+- **Allocation & backing buffers.** `NEWOBJ_S`/`NEWGROW_S`/`NEWCLO_S0`/`NEWCLO_S1` (plus JIT-inlined sized grow allocations `ALLOC_GVAL_S{0,1}` / `ALLOC_GRAW_S{0,1}` and slow path `vm_salloc_grow_slow`) bump-allocate on `S0` or `S1` (`vm_salloc` on slab overflow). They are used for local allocations (on `T`) and for destination allocations in the `S0`/`S1` versions (on `D`). In the heap version, destination allocations are ordinary `NEWOBJ`/`NEWGROW`/`NEWCLO` (`ALLOC_GVAL_H` / `ALLOC_GRAW_H`). Grow and table-overflow backing buffers are also allocated and extended in place on `S0`/`S1` via `gc_alloc_for`, `grow_new_on`, and `gc_sextend` (guarded by `ObjHeader.sdepth == g_sdepth[k]`); stack objects may point to GC objects.
 - **GC roots.** At each collection the GC walks the live part of `S0` and `S1` (`sstack_trace`: objects are contiguous, sizes come from `obj_size`) and traces their fields as roots.
 - **The GC ignores stack objects.** `visit_obj` skips objects in blocks the heap doesn't own (`block_of(o).owner != h`), so a stale register pointing at a popped object is harmless: its slab is still mapped, and never a heap block.
 - **Every exit restores.** Loop iteration end, function `return`, self-tail-loop `JMP 0`, tail calls, and fallthrough all execute `SCOPE_EXIT`. `NlRec` saves and restores both scope cursors (`g_sstk[2]`, `g_sdepth[2]`). The verifier checks that enter and exit balance on every path (`sdep == 0` at every `RET*` and `TAILCALL*`).
@@ -96,7 +96,7 @@ unreachable:
 - **No global, upvalue or escaping closure holds it.** All of those promote to `ST_HEAP` (and closures returning captured locals escape them).
 - **No outer scope or popped loop holds it.** Reassigning outer vars escapes, and `sa_resolve_scopes` demotes any cross-scope `T` site if an intermediate loop pops `T`.
 - **No caller holds it.** What reaches the caller is built on `D`, not `T` (§1).
-- **No callee keeps it.** Callees are known, and their parameter does not escape (§2.4).
+- **No callee keeps it.** Callees are known, and their parameter does not escape (§2.1–§2.2).
 - **Registers holding it are dead.** If one is still a GC root, `visit_obj` ignores it (§3).
 
 **What a call builds on `D`** lives in the caller's scope. The caller called the version for its `T` only after
@@ -119,8 +119,8 @@ referenced from a stack, because it scans both stacks as roots.
 
 1. **Runtime ([`vm/rt/gc.qz`](vm/rt/gc.qz), [`vm/rt/grow.qz`](vm/rt/grow.qz), [`vm/rt/control.qz`](vm/rt/control.qz)):** `g_sstk[2]`, `g_sdepth[2]`, `vm_salloc`, `gc_alloc_for`, `gc_sextend`, `sstack_trace`, `NlRec` save/restore, and `vm_sexit_audit` (`0xDD` poisoning).
 2. **Verifier ([`vm/bc/verify.qz`](vm/bc/verify.qz)):** Balanced `sdep` across CFG merges and `sdep == 0` at every `RET*` / `TAILCALL*`.
-3. **Frontend & Codegen ([`vm/lang/scope_alloc.qz`](vm/lang/scope_alloc.qz), [`vm/lang/codegen.qz`](vm/lang/codegen.qz)):** `sa_pass` escape summaries, `sa_version` destination specialization, and emission of `SCOPE_ENTER`/`SCOPE_EXIT`/`NEWOBJ_S`/`NEWGROW_S`/`NEWCLO_S0`/`NEWCLO_S1` and `@._s{0,1}_*` builtins.
-4. **Transition 1 & Transition 2 ([`vm/sym/`](vm/sym/unit.qz), [`vm/jit/`](vm/jit/unit.qz)):** Symbolic tracking/reclamation of scoped `Rec`s (`scid`/`sop`) and native `ALLOC_*_S{0,1}` / `SCOPE_ENTER_{0,1}` / `SCOPE_EXIT_{0,1}` / `SCOPE_EXIT_AUD_{0,1}` micro-op lowering (plus `VK_OBJ` `stk` demotion across `SCOPE_ENTER`/`SCOPE_EXIT` to prevent out-of-scope slab emission).
+3. **Frontend & Codegen ([`vm/lang/scope_alloc.qz`](vm/lang/scope_alloc.qz), [`vm/lang/{cg_emit,cg_stage,codegen,cg_fn}.qz`](vm/lang/codegen.qz)):** `sa_pass` escape summaries, `sa_version` destination specialization, and emission of `SCOPE_ENTER`/`SCOPE_EXIT`/`NEWOBJ_S`/`NEWGROW_S`/`NEWCLO_S0`/`NEWCLO_S1` and `@._s{0,1}_*` builtins (`s0_g*`/`s1_g*`/`h_g*` sized-grow intrinsics in `vm/spec/op_spec.qz`).
+4. **Transition 1 & Transition 2 ([`vm/sym/`](vm/sym/unit.qz), [`vm/jit/`](vm/jit/unit.qz)):** Symbolic tracking/reclamation of scoped `Rec`s (`scid`/`sop`) and native `ALLOC_*_S{0,1}` / `ALLOC_G{VAL,RAW}_S{0,1}` / `ALLOC_G{VAL,RAW}_H` / `SCOPE_ENTER_{0,1}` / `SCOPE_EXIT_{0,1}` / `SCOPE_EXIT_AUD_{0,1}` micro-op lowering (plus `VK_OBJ` `stk` demotion across `SCOPE_ENTER`/`SCOPE_EXIT` to prevent out-of-scope slab emission).
 
 ## 7. Possible future extensions
 

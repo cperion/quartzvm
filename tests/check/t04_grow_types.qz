@@ -1,0 +1,13 @@
+-- t04_grow_types: `grow.{u8,i32,f64,val}` type checks in `quartz check`
+fun sum_bytes(s: grow.u8): int = s[0] + s.len
+fun sum_ints(xs: grow.i32): int = xs[0]
+fun sum_dbls(fs: grow.f64): dbl = fs[0]
+fun first_val(vs: grow.val): val = vs[0]
+
+let u = grow.u8 2
+let i = grow.i32 2
+let f = grow.f64 2
+let v = grow.val 2
+print (sum_bytes u + sum_ints i)
+print (sum_dbls f)
+print (first_val v)

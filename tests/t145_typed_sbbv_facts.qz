@@ -1,0 +1,95 @@
+-- t145: Source type annotations, first-class grow.* types, and `is` branch narrowing become JIT facts
+
+-- 1. `s: str` parameter narrows to FK_GKIND(GK_U8) from the first instruction
+fun sum_bytes(s: str): int =
+  var acc = 0
+  for i = 0:
+    if i < s.len then
+      acc = acc + s[i]
+      i + 1
+    end
+  end
+  acc
+end
+print (sum_bytes "ABC")
+
+-- 2. First-class `grow.{u8,i32,f64,val}` as both type values and constructors
+let gu = grow.u8 3
+gu[0] = 65; gu[1] = 66; gu[2] = 67
+let gi = grow.i32 4
+gi[0] = 10; gi[1] = 20; gi[2] = 30; gi[3] = 40
+let gf = grow.f64 2
+gf[0] = 1.5; gf[1] = 2.5
+let gv = grow.val 2
+gv[0] = "ok"; gv[1] = 99
+let ge = grow.i32 ()
+
+print (grow.u8 is type)
+print (gi is grow.i32)
+print (gi is grow.f64)
+print (gf is grow.f64)
+print (gv is grow.val)
+print (ge is grow.i32)
+print (ge.len)
+print (str grow.i32)
+
+fun sum_i32(a: grow.i32): int =
+  var s = 0
+  for i = 0:
+    if i < a.len then
+      s = s + a[i]
+      i + 1
+    end
+  end
+  s
+end
+print (sum_i32 gi)
+
+fun dot_f64(a: grow.f64, b: grow.f64): dbl =
+  var s = 0.0
+  for i = 0:
+    if i < a.len then
+      s = s + a[i] * b[i]
+      i + 1
+    end
+  end
+  s
+end
+print (dot_f64(gf, gf))
+
+-- 3. Nominal `type Point` parameter narrowing via `FK_META` (table & grow.val elements)
+type Point = def
+  fun mag2 self = self.x * self.x + self.y * self.y
+end
+fun get_mag2(p: Point): int = p:mag2
+let pt1 = Point [ x = 3, y = 4 ]
+let pt2 = Point [ x = 5, y = 12, z = 99 ]
+print (get_mag2 pt1)
+print (get_mag2 pt2)
+print (pt1 is Point)
+print (123 is Point)
+
+-- 4. Branch narrowing via `x is T` (`JT` and `JF`)
+fun describe(x: val): int =
+  if x is int then x + 1
+  else if x is str then x.len * 10 + x[0]
+  else if x is grow.i32 then x[0] + x.len
+  else if x is Point then x.x + x.y
+  else -1 end
+end
+print (describe 41)
+print (describe "hi")
+print (describe gi)
+print (describe pt2)
+print (describe nil)
+
+fun neg_guard(x: val): int =
+  if not (x is Point) then -10 else x.x * 2 end
+end
+print (neg_guard pt1)
+print (neg_guard "no")
+
+-- 5. Structural record annotation
+let Pair = [ a = int, b = int ]
+fun sum_pair(p: Pair): int = p.a + p.b
+print (sum_pair [ a = 7, b = 8, c = 1 ])

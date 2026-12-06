@@ -355,4 +355,9 @@ fun run_jit blk =
   out
 end
 
-let qasm = [ text = run_text, jit = run_jit ]
+let qasm = [
+  text = run_text,
+  jit = run_jit,
+  save_qbin = fun (mod, path) do @savebin(fun () do mod end, path) end,
+  load_qbin = fun path do (@loadbin path) () end
+]

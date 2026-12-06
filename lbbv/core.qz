@@ -908,10 +908,71 @@ fun lbbv_core_module () =
       end
     end
 
+    fun seal dispatch_targets =
+      var si = 0
+      for si < stubs.len:
+        if not (M.is_patched(arena, si)) then
+          let st = stubs[si]
+          if st.kind == "edge" then
+            let npc = compile_version(st.gpc, st.ctx, nil)
+            M.resolve(arena, si, npc)
+          else if st.kind == "pic" then
+            let tlist = grow ()
+            if dispatch_targets != nil then
+              var ti = 0
+              for ti < dispatch_targets.len:
+                let tpc = dispatch_targets[ti]
+                if tpc != nil then
+                  tlist:push [ tpc = tpc, npc = compile_version(tpc, st.ctx, nil) ]
+                end
+                ti = ti + 1
+              end
+            end
+            var lj = 0
+            for lj < tlist.len:
+              let e      = tlist[lj]
+              let l_miss = M.label arena
+              emit_stamp(_box_ne, [disp_box, e.tpc], 1, l_miss)
+              M.jmp_pc(arena, M.JMP, e.npc)
+              M.bind(arena, l_miss)
+              lj = lj + 1
+            end
+            M.op(arena, M.RET, 0)
+            let pic_pc = M.commit arena
+            M.resolve(arena, si, pic_pc)
+          else if st.kind == "entry_pic" then
+            let elist = grow ()
+            var eid = 0
+            for eid < entries.len:
+              let en = entries[eid]
+              elist:push [ eid = eid, npc = compile_version(en.gpc, en.ctx, nil) ]
+              eid = eid + 1
+            end
+            var ej = 0
+            for ej < elist.len:
+              let e      = elist[ej]
+              let l_miss = M.label arena
+              emit_stamp(_box_ne, [entry_id_box, e.eid], 1, l_miss)
+              emit_stamp(_box_reset, [entry_id_box], 3, 0)
+              M.jmp_pc(arena, M.JMP, e.npc)
+              M.bind(arena, l_miss)
+              ej = ej + 1
+            end
+            M.op(arena, M.RET, 0)
+            let ep_pc = M.commit arena
+            M.resolve(arena, si, ep_pc)
+          end
+        end
+        si = si + 1
+      end
+      nil
+    end
+
     [
       entry      = fun pc0 do version_fn(pc0, ctx ()) end,
       entry_args = fun pc0 do entry_args_fn(pc0, ctx ()) end,
       version    = version_fn,
+      seal       = seal,
       ctx        = ctx,
       cfg        = CFG,
       stats      = stats,

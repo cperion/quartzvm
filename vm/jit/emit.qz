@@ -6,14 +6,17 @@ import vm.spec.abi
 import vm.spec.jit_spec
 import vm.jit.ctx
 
-fun t0 id          = c.within do tile(id, u64 0, u64 0, u64 0, u64 0, u64 0) end
-fun tA id a        = c.within do tile(id, u64 a, u64 0, u64 0, u64 0, u64 0) end
-fun tAB id a b     = c.within do tile(id, u64 a, u64 b, u64 0, u64 0, u64 0) end
-fun tK id k        = c.within do tile(id, u64 0, u64 0, u64 0, u64 k, u64 0) end
-fun tAK id a k     = c.within do tile(id, u64 a, u64 0, u64 0, u64 k, u64 0) end
+fun t0 id          = c.within do tile_h(id, u64 0, u64 0, u64 0, u64 0, u64 0, u8 QH_DEFAULT) end
+fun tA id a        = c.within do tile_h(id, u64 a, u64 0, u64 0, u64 0, u64 0, u8 QH_DEFAULT) end
+fun tA_h id a h    = c.within do tile_h(id, u64 a, u64 0, u64 0, u64 0, u64 0, h) end
+fun tAB id a b     = c.within do tile_h(id, u64 a, u64 b, u64 0, u64 0, u64 0, u8 QH_DEFAULT) end
+fun tK id k        = c.within do tile_h(id, u64 0, u64 0, u64 0, u64 k, u64 0, u8 QH_DEFAULT) end
+fun tK_h id k h    = c.within do tile_h(id, u64 0, u64 0, u64 0, u64 k, u64 0, h) end
+fun tAK id a k     = c.within do tile_h(id, u64 a, u64 0, u64 0, u64 k, u64 0, u8 QH_DEFAULT) end
+fun tAK_h id a k h = c.within do tile_h(id, u64 a, u64 0, u64 0, u64 k, u64 0, h) end
 fun tGC id js k k2 = c.within do
   fp_check_extent(js, "tGC")
-  tile(id, u64 (extent js), u64 (livemask js), u64 (rawmask js), u64 k, u64 k2)
+  tile_h(id, u64 (extent js), u64 (livemask js), u64 (rawmask js), u64 k, u64 k2, u8 QH_DEFAULT)
   fp_clamp_hwm js
   nil
 end
@@ -46,7 +49,7 @@ let NOP_FORMS = [
 
 fun emit_emit () = c.within do
   use [
-    t0 = t0, tA = tA, tAB = tAB, tK = tK, tAK = tAK, tGC = tGC,
+    t0 = t0, tA = tA, tA_h = tA_h, tAB = tAB, tK = tK, tK_h = tK_h, tAK = tAK, tAK_h = tAK_h, tGC = tGC,
     proto_nloc = proto_nloc, js_nloc = js_nloc, with_code_buf = with_code_buf
   ]
 
@@ -68,293 +71,130 @@ fun emit_emit () = c.within do
     nil
   end
 
-  fun pk_b(b, n, x) = c.within do b[n] = u8 x; n = n + usize 1; nil end
-  fun pk_m(b, n, x) = c.within do memcpy(b + n, ref x, sizeof x); n = n + sizeof x; nil end
+  fun jit_schema_env () = c.within do [
+    Fact = Fact, VVal = VVal, IFrame = IFrame, VObj = VObj,
+    NBANK = NBANK, NREGS = NREGS, REG_T0 = REG_T0,
+    MAX_VOBJS = MAX_VOBJS, MAX_VOBJ_SLOTS = MAX_VOBJ_SLOTS, INLOC = INLOC,
+    FK_ANY = FK_ANY, FK_TYPED = FK_TYPED, FK_SHAPE = FK_SHAPE, FK_CLOSURE = FK_CLOSURE, FK_RANGE = FK_RANGE,
+    FK_META = FK_META, FK_GKIND = FK_GKIND,
+    LOC_DEAD = LOC_DEAD, LOC_CONST = LOC_CONST, LOC_VOBJ = LOC_VOBJ, LOC_VVIEW = LOC_VVIEW,
+    LOC_REG = LOC_REG, LOC_FP = LOC_FP, LOC_RET = LOC_RET,
+    TG_GROW = TG_GROW, VF_FRESH = VF_FRESH,
+    jit_sbbv = jit_sbbv, vval_gid = vval_gid,
+    js_nloc = js_nloc, proto_nloc = proto_nloc
+  ] end
+
+  fun pk_b(b, n, x) = c.within do
+    if n + usize 1 > usize JS_SCRATCH_CAP then fatal "js snapshot buffer overflow" end
+    b[n] = u8 x; n = n + usize 1; nil
+  end
+  fun pk_m(b, n, x) = c.within do
+    if n + sizeof x > usize JS_SCRATCH_CAP then fatal "js snapshot buffer overflow" end
+    memcpy(b + n, ref x, sizeof x); n = n + sizeof x; nil
+  end
+  fun pk_phys_arr(b, n, phys) = c.within do
+    if n + sizeof phys > usize JS_SCRATCH_CAP then fatal "js snapshot buffer overflow" end
+    memcpy(b + n, phys, sizeof phys); n = n + sizeof phys; nil
+  end
   fun up_b(b, n) = c.within do let v = b[n]; n = n + usize 1; v end
   fun up_m(b, n, dst) = c.within do memcpy(ref dst, b + n, sizeof dst); n = n + sizeof dst; nil end
 
-  fun pk_fact(b, n, fp) = c.within do
-    pk_b(b, n, fp.kind)
-    if fp.kind != u8 FK_ANY then
-      pk_b(b, n, fp.tag)
-      if fp.kind == u8 FK_SHAPE or fp.kind == u8 FK_CLOSURE then pk_m(b, n, fp.aux) end
-    end
-    nil
-  end
-
-  fun up_fact(b, n) = c.within do
-    var Fact f = zero
-    f.kind = up_b(b, n)
-    if f.kind != u8 FK_ANY then
-      f.tag = up_b(b, n)
-      if f.kind == u8 FK_SHAPE or f.kind == u8 FK_CLOSURE then up_m(b, n, f.aux) end
-    end
-    f
-  end
-
-  fun pk_vval(b, n, vp) = c.within do
-    pk_b(b, n, vp.loc)
-    switch (int (vp.loc)):
-      case(LOC_CONST) do pk_m(b, n, vp.kval) end
-      case(LOC_VOBJ)  do pk_b(b, n, vp.reg); pk_b(b, n, vp.fact.tag) end
-      case(LOC_VVIEW) do pk_b(b, n, vp.reg); pk_b(b, n, vp.fp_slot); pk_m(b, n, vp.fact.aux) end
-      case(LOC_REG)   do pk_b(b, n, vp.reg); pk_b(b, n, vp.flags); pk_fact(b, n, ref (vp.fact)) end
-      case(LOC_FP)    do pk_b(b, n, vp.fp_slot); pk_fact(b, n, ref (vp.fact)) end
-      case(LOC_RET)   do pk_b(b, n, vp.reg); pk_fact(b, n, ref (vp.fact)) end
-      default do nil end
-    end
-    nil
-  end
-
-  fun up_vval(b, n) = c.within do
-    var VVal v = zero
-    v.loc = up_b(b, n)
-    switch (int (v.loc)):
-      case(LOC_CONST) do up_m(b, n, v.kval) end
-      case(LOC_VOBJ)  do
-        v.reg = up_b(b, n); v.fact.kind = u8 FK_TYPED; v.fact.tag = up_b(b, n)
-      end
-      case(LOC_VVIEW) do
-        v.reg = up_b(b, n); v.fp_slot = up_b(b, n)
-        v.fact.kind = u8 FK_SHAPE; v.fact.tag = u8 TG_GROW; up_m(b, n, v.fact.aux)
-      end
-      case(LOC_REG)   do v.reg = up_b(b, n); v.flags = up_b(b, n); v.fact = up_fact(b, n) end
-      case(LOC_FP)    do v.fp_slot = up_b(b, n); v.fact = up_fact(b, n) end
-      case(LOC_RET)   do v.reg = up_b(b, n); v.fact = up_fact(b, n) end
-      default do nil end
-    end
-    v
-  end
-
-  static fun js_pack(k: ptr (const JitState), b: ptr u8): usize =
+  static fun js_pack_raw(k: ptr (const JitState), b: ptr u8): usize =
     var usize n = 0
-    for fld in JIT_SPEC.JSTATE_HDR_FIELDS do
-      if fld.kind == "mem" then pk_m(b, n, k[fld.name]) else pk_b(b, n, k[fld.name]) end
-    end
-    memcpy(b + n, k.phys, sizeof (k.phys)); n = n + sizeof (k.phys)
-    for i in range(0, int NREGS) do pk_vval(b, n, (ptr (const VVal)) (ref (k.v[i]))) end
-    pk_vval(b, n, (ptr (const VVal)) (ref (k.clo)))
-    if k.entry == u8 0 then
-      let knl = js_nloc k
-      for i in range(0, knl) do pk_vval(b, n, (ptr (const VVal)) (ref (k.loc[i]))) end
-    end
-    if k.last_nrets >= i8 2 then
-      for j in range(1, int (k.last_nrets)) do pk_vval(b, n, (ptr (const VVal)) (ref (k.ret[j]))) end
-    end
-    for i in range(0, int (k.nksh)) do pk_m(b, n, k.ksh[i].obj); pk_m(b, n, k.ksh[i].shape) end
-    if k.nvobjs != u8 0 then
-      var u8 um = u8 0
-      for v in range(0, MAX_VOBJS) do
-        if k.vobjs[v].used != u8 0 then um = um | u8 (u32 1 << v) end
-      end
-      pk_b(b, n, um)
-      for v in range(0, MAX_VOBJS) do
-        if (u32 um & (u32 1 << v)) != u32 0 then
-          let vc = (ptr (const VObj)) (ref (k.vobjs[v]))
-          for fld in JIT_SPEC.VOBJ_HDR_FIELDS do
-            if fld.kind == "mem" then pk_m(b, n, vc[fld.name]) else pk_b(b, n, vc[fld.name]) end
-          end
-          for j in range(0, int (vc.n)) do pk_vval(b, n, (ptr (const VVal)) (ref (vc.el[j]))) end
-        end
-      end
-    end
-    for i in range(0, int (k.idepth)) do
-      let f = (ptr (const IFrame)) (ref (k.istack[i]))
-      for fld in JIT_SPEC.IFRAME_HDR_FIELDS do
-        if fld.kind == "mem" then pk_m(b, n, f[fld.name]) else pk_b(b, n, f[fld.name]) end
-      end
-      pk_vval(b, n, (ptr (const VVal)) (ref (f.clo)))
-      var u8 sm = u8 0
-      for r in range(0, 8) do if f.saved[r].loc != u8 LOC_DEAD then sm = sm | u8 (u32 1 << r) end end
-      pk_b(b, n, sm)
-      for r in range(0, 8) do
-        if (u32 sm & (u32 1 << r)) != u32 0 then pk_vval(b, n, (ptr (const VVal)) (ref (f.saved[r]))) end
-      end
-      let fnl = proto_nloc(f.proto, INLOC)
-      for l in range(0, fnl) do pk_vval(b, n, (ptr (const VVal)) (ref (f.loc[l]))) end
-    end
+    JIT_SPEC.emit_js_pack k b n (jit_schema_env ()) [
+      logical      = false,
+      put_b        = pk_b,
+      put_m        = pk_m,
+      put_phys     = pk_phys_arr,
+      put_proto    = fun (b, n, p) do pk_m(b, n, p) end,
+      put_val      = fun (b, n, v) do pk_m(b, n, v) end,
+      put_grow_aux = fun (b, n, a) do pk_m(b, n, a) end,
+      put_ksh      = fun (b, n, ks) do pk_m(b, n, ks.obj); pk_m(b, n, ks.shape) end,
+      put_vobj_aux = fun (b, n, vc) do pk_m(b, n, vc.aux) end
+    ]
     n
   end
 
   static fun js_unpack(d: ptr JitState, b: ptr (const u8)): void =
     var usize n = 0
-    for fld in JIT_SPEC.JSTATE_HDR_FIELDS do
-      if fld.kind == "i8" then d[fld.name] = i8 (up_b(b, n))
-      else if fld.kind == "u8" then d[fld.name] = up_b(b, n)
-      else up_m(b, n, d[fld.name]) end
-    end
-    memcpy(d.phys, b + n, sizeof (d.phys)); n = n + sizeof (d.phys)
-    for i in range(0, int NREGS) do d.v[i] = up_vval(b, n) end
-    d.clo = up_vval(b, n)
-    let knl = js_nloc d
-    if d.entry == u8 0 then
-      for i in range(0, knl) do d.loc[i] = up_vval(b, n) end
-    else if knl > 0 then
-      memset(d.loc, 0, usize knl * sizeof VVal)
-    end
-    memset(d.ret, 0, sizeof (d.ret))
-    if d.last_nrets >= i8 2 then
-      for j in range(1, int (d.last_nrets)) do d.ret[j] = up_vval(b, n) end
-    end
-    for i in range(0, int (d.nksh)) do up_m(b, n, d.ksh[i].obj); up_m(b, n, d.ksh[i].shape) end
-    if d.nvobjs != u8 0 then
-      let um = up_b(b, n)
-      for v in range(0, MAX_VOBJS) do
-        if (u32 um & (u32 1 << v)) != u32 0 then
-          let vc = ref (d.vobjs[v])
-          vc.used = u8 1
-          for fld in JIT_SPEC.VOBJ_HDR_FIELDS do
-            if fld.kind == "u8" then vc[fld.name] = up_b(b, n)
-            else up_m(b, n, vc[fld.name]) end
-          end
-          for j in range(0, int (vc.n)) do vc.el[j] = up_vval(b, n) end
-          if int (vc.n) < MAX_VOBJ_SLOTS then
-            memset(ref (vc.el[int (vc.n)]), 0, usize (MAX_VOBJ_SLOTS - int (vc.n)) * sizeof VVal)
-          end
-        else
-          d.vobjs[v].used = u8 0
-        end
-      end
-    else
-      for v in range(0, MAX_VOBJS) do d.vobjs[v].used = u8 0 end
-    end
-    for i in range(0, int (d.idepth)) do
-      let f = ref (d.istack[i])
-      for fld in JIT_SPEC.IFRAME_HDR_FIELDS do
-        if fld.kind == "i8" then f[fld.name] = i8 (up_b(b, n))
-        else if fld.kind == "u8" then f[fld.name] = up_b(b, n)
-        else up_m(b, n, f[fld.name]) end
-      end
-      f.clo = up_vval(b, n)
-      let sm = up_b(b, n)
-      for r in range(0, 8) do
-        if (u32 sm & (u32 1 << r)) != u32 0 then f.saved[r] = up_vval(b, n)
-        else f.saved[r] = VVal [ loc = u8 LOC_DEAD, reg = u8 0, fp_slot = u8 0, flags = u8 0, _pad = u32 0, fact = Fact [ kind = u8 0, tag = u8 0, _pad = u16 0, aux = u32 0 ], kval = u64 0 ] end
-      end
-      let fnl = proto_nloc(f.proto, INLOC)
-      for l in range(0, fnl) do f.loc[l] = up_vval(b, n) end
+    JIT_SPEC.emit_js_unpack d b n (jit_schema_env ()) [
+      get_b        = up_b,
+      get_m        = up_m,
+      get_proto    = fun (b, n, dst) do up_m(b, n, dst) end,
+      get_val      = fun (b, n, dst) do up_m(b, n, dst) end,
+      get_grow_aux = fun (b, n, dst) do up_m(b, n, dst) end,
+      get_ksh      = fun (b, n, ks) do up_m(b, n, ks.obj); up_m(b, n, ks.shape) end
+    ]
+  end
+
+  static fun verify_js_pack_roundtrip(b: ptr (const u8), plen: usize): void =
+    var JitState tmp = undef
+    js_unpack(ref tmp, b)
+    var (arr u8 JS_SCRATCH_CAP) b2 = undef
+    let plen2 = js_pack_raw(ref tmp, b2)
+    if plen2 != plen or memcmp(b, b2, plen) != 0 then
+      fatal "js_pack roundtrip mismatch"
     end
   end
 
-  use [ js_copy = js_copy ]
+  static fun js_pack(k: ptr (const JitState), b: ptr u8): usize =
+    let plen = js_pack_raw(k, b)
+    if gc_audit != 0 then verify_js_pack_roundtrip(b, plen) end
+    plen
+  end
+
+  use [ js_copy = js_copy, jit_schema_env = jit_schema_env ]
 
   -- Walk every active `VVal` in `const JitState` in canonical serialization order.
   fun visit_const_vvals k fn = c.within do
-    let env = [
-      NREGS = NREGS, REG_T0 = REG_T0, MAX_VOBJS = MAX_VOBJS, INLOC = INLOC,
-      VVal = VVal, IFrame = IFrame, js_nloc = js_nloc, proto_nloc = proto_nloc
-    ]
-    JIT_SPEC.visit_vvals k env [ const_ptr = true, include_vobjs = true, v_limit = "depth", skip_entry_loc = false ] fn
+    JIT_SPEC.visit_vvals k (jit_schema_env ()) [ const_ptr = true, include_vobjs = true, v_limit = "depth", skip_entry_loc = false ] fn
   end
 
-  fun ser_put_b(b, n, x) = c.within do b[n] = u8 x; n = n + usize 1; nil end
-  fun ser_put_m(b, n, x) = c.within do memcpy(b + n, ref x, sizeof x); n = n + sizeof x; nil end
-  fun ser_put_fact(b, n, fp) = c.within do
-    ser_put_b(b, n, fp.kind)
-    if fp.kind != u8 FK_ANY then
-      ser_put_b(b, n, fp.tag)
-      if fp.kind == u8 FK_SHAPE or fp.kind == u8 FK_CLOSURE then ser_put_m(b, n, fp.aux) end
+  fun ser_put_gid(b, n, canon_gid, next_gid, g) = c.within do
+    if g <= 0 or g > MAX_GIDS then pk_b(b, n, 0)
+    else
+      if canon_gid[g] < i8 0 then canon_gid[g] = i8 next_gid; next_gid = next_gid + 1 end
+      pk_b(b, n, canon_gid[g])
     end
     nil
   end
   fun ser_put_reg(b, n, k, canon_reg, next_cid, r) = c.within do
-    if k.entry != u8 0 then ser_put_b(b, n, r)
+    if k.entry != u8 0 then pk_b(b, n, r)
     else
       if canon_reg[r] < i8 0 then canon_reg[r] = i8 next_cid; next_cid = next_cid + 1 end
-      ser_put_b(b, n, canon_reg[r])
-    end
-    nil
-  end
-  fun ser_put_vval(b, n, k, canon_reg, next_cid, vp) = c.within do
-    ser_put_b(b, n, vp.loc)
-    switch (int (vp.loc)):
-      case(LOC_CONST) do ser_put_m(b, n, vp.kval) end
-      case(LOC_VOBJ)  do ser_put_b(b, n, vp.reg) end
-      case(LOC_REG)   do
-        let r = int (vp.reg)
-        ser_put_reg(b, n, k, canon_reg, next_cid, r)
-        ser_put_b(b, n, k.phys[r].rep); ser_put_b(b, n, vp.flags & u8 VF_FRESH)
-        ser_put_fact(b, n, ref (vp.fact))
-      end
-      case(LOC_VVIEW) do
-        let r = int (vp.reg)
-        if r < int NREGS then ser_put_reg(b, n, k, canon_reg, next_cid, r) else ser_put_b(b, n, 255) end
-        ser_put_b(b, n, vp.fp_slot); ser_put_m(b, n, vp.fact.aux)
-      end
-      case(LOC_FP)    do ser_put_b(b, n, vp.fp_slot); ser_put_fact(b, n, ref (vp.fact)) end
-      case(LOC_RET)   do ser_put_b(b, n, vp.reg); ser_put_fact(b, n, ref (vp.fact)) end
-      default do nil end
+      pk_b(b, n, canon_reg[r])
     end
     nil
   end
 
   static fun ser_logical(k: ptr (const JitState), b: ptr u8): usize =
     var usize n = 0
-    var (arr i8 11) canon_reg = [ -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 ]
+    var (arr i8 NREGS) canon_reg = [ -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 ]
     var int next_cid = 0
-
-    for fld in JIT_SPEC.JSTATE_HDR_FIELDS do
-      if fld.logical then
-        if fld.kind == "mem" then ser_put_m(b, n, k[fld.name]) else ser_put_b(b, n, k[fld.name]) end
-      end
-    end
-    let vlim = int REG_T0 + int (k.depth)
-    for i in range(0, vlim) do ser_put_vval(b, n, k, canon_reg, next_cid, (ptr (const VVal)) (ref (k.v[i]))) end
-    ser_put_vval(b, n, k, canon_reg, next_cid, (ptr (const VVal)) (ref (k.clo)))
-    if k.entry == u8 0 then
-      let knl = u8 (js_nloc k)
-      for i in range(u8 0, knl) do ser_put_vval(b, n, k, canon_reg, next_cid, (ptr (const VVal)) (ref (k.loc[i]))) end
-    end
-    ser_put_b(b, n, k.last_nrets)
-    if k.last_nrets >= i8 2 then
-      for j in range(1, int (k.last_nrets)) do ser_put_vval(b, n, k, canon_reg, next_cid, (ptr (const VVal)) (ref (k.ret[j]))) end
-    end
-    ser_put_b(b, n, k.nksh)
-    for i in range(u8 0, k.nksh) do ser_put_m(b, n, k.ksh[i].obj); ser_put_m(b, n, k.ksh[i].shape) end
-    ser_put_b(b, n, k.nvobjs)
-    if k.nvobjs != u8 0 then
-      for v in range(0, MAX_VOBJS) do
-        if k.vobjs[v].used != u8 0 then
-          let vc = (ptr (const VObj)) (ref (k.vobjs[v]))
-          for fld in JIT_SPEC.VOBJ_HDR_FIELDS do
-            if fld.kind == "mem" then ser_put_m(b, n, vc[fld.name]) else ser_put_b(b, n, vc[fld.name]) end
-          end
-          for j in range(u8 0, vc.n) do ser_put_vval(b, n, k, canon_reg, next_cid, (ptr (const VVal)) (ref (vc.el[j]))) end
+    var (arr i8 8) canon_gid = [ 0, -1, -1, -1, -1, -1, -1, -1 ]
+    var int next_gid = 1
+    JIT_SPEC.emit_js_pack k b n (jit_schema_env ()) [
+      logical       = true,
+      put_b         = pk_b,
+      put_m         = pk_m,
+      put_proto     = fun (b, n, p) do pk_m(b, n, p) end,
+      put_val       = fun (b, n, v) do pk_m(b, n, v) end,
+      put_grow_aux  = fun (b, n, a) do pk_m(b, n, a) end,
+      put_ksh       = fun (b, n, ks) do pk_m(b, n, ks.obj); pk_m(b, n, ks.shape) end,
+      put_reg       = fun (b, n, k, r) do ser_put_reg(b, n, k, canon_reg, next_cid, r) end,
+      put_gid       = fun (b, n, g) do ser_put_gid(b, n, canon_gid, next_gid, g) end,
+      put_sym_range = fun (b, n, f) do
+        let hk = range_hi_kind f
+        if hk == RHI_CONST then pk_m(b, n, f.aux)
+        else if hk >= RHI_SYM then
+          ser_put_gid(b, n, canon_gid, next_gid, range_sym_gid f)
+          let off = range_sym_off f
+          pk_m(b, n, off)
         end
+        nil
       end
-    end
-    for i in range(u8 0, k.idepth) do
-      let f = (ptr (const IFrame)) (ref (k.istack[i]))
-      for fld in JIT_SPEC.IFRAME_HDR_FIELDS do
-        if fld.logical then
-          if fld.kind == "mem" then ser_put_m(b, n, f[fld.name]) else ser_put_b(b, n, f[fld.name]) end
-        end
-      end
-      ser_put_vval(b, n, k, canon_reg, next_cid, (ptr (const VVal)) (ref (f.clo)))
-      var u8 sm = u8 0
-      for r in range(0, 8) do if f.saved[r].loc != u8 LOC_DEAD then sm = sm | u8 (u32 1 << r) end end
-      ser_put_b(b, n, sm)
-      for r in range(0, 8) do
-        if (u32 sm & (u32 1 << r)) != u32 0 then ser_put_vval(b, n, k, canon_reg, next_cid, (ptr (const VVal)) (ref (f.saved[r]))) end
-      end
-      let fnl = u8 (proto_nloc(f.proto, INLOC))
-      for l in range(u8 0, fnl) do ser_put_vval(b, n, k, canon_reg, next_cid, (ptr (const VVal)) (ref (f.loc[l]))) end
-    end
+    ]
     n
-  end
-
-  static fun collect_canon_regs(k: ptr (const JitState), out_r: ptr int): int =
-    var (arr u8 11) seen = zero
-    var int cnt = 0
-    visit_const_vvals k (fun vp do
-      if vp.loc == u8 LOC_REG or vp.loc == u8 LOC_VVIEW then
-        let r = int (vp.reg)
-        if r >= 0 and r < int NREGS and seen[r] == u8 0 then
-          seen[r] = u8 1; out_r[cnt] = r; cnt = cnt + 1
-        end
-      end
-    end)
-    cnt
   end
 
   fun fnv(b, n) = c.within do
@@ -407,7 +247,7 @@ fun emit_emit () = c.within do
   end
 
   fun align_code(pp, lim) = c.within do
-    if jit_tier == 0 then
+    if g_jit.emit_target == u8 EMIT_REAL and jit_tier == 0 then
       var (ptr u8) p = pp[0]
       var int pad = int ((u64 64 - (u64 (uintptr p) & u64 63)) & u64 63)
       if p + pad + 64 > lim then fatal "code arena full" end
@@ -488,6 +328,7 @@ fun emit_emit () = c.within do
 
   fun patch_site(s, target) = c.within do
     write_reloc(s.p, int (s.kind), u64 (uintptr target), i64 (s.add))
+    if qbin_is_recording() != 0 then qbin_on_patch_site(s, target) end
   end
 
   fun add_site(P, kind, sym, add, insn, is_jmp) = c.within do
@@ -500,7 +341,7 @@ fun emit_emit () = c.within do
     nil
   end
 
-  fun emit_jit(curp, endp, id, hv, record) = c.within do
+  fun emit_jit(curp, endp, id, hv, record, qh) = c.within do
     let d = ref (st_desc[id])
     let dst = curp[0]
     if dst + d.len + 64 > endp then fatal "code arena full" end
@@ -522,6 +363,7 @@ fun emit_emit () = c.within do
       end
       write_reloc(P, int (h.kind), S, i64 (h.add))
     end
+    if qbin_is_recording() != 0 then qbin_on_emit_jit(dst, id, hv, qh) end
     curp[0] = tend
     dst
   end
@@ -580,17 +422,20 @@ fun emit_emit () = c.within do
     dst
   end
 
-  fun emit_at(curp, endp, id, hv, record) = c.within do
-    if record != 0 then g_jit.nsites = 0 end
-    var (ptr u8) p = null
-    if jit_tier != 0 then p = emit_int(curp, endp, id, hv, record)
-    else p = emit_jit(curp, endp, id, hv, record) end
-    for i in range(0, g_jit.nsites) do
-      if g_jit.sites[i].insn_end == null and g_jit.sites[i].insn == p then g_jit.sites[i].insn_end = curp[0] end
-    end
-    if g_jit.cur_frames_n != u8 0 then
-      if curp == ref (g_jit.code_cur) then code_span_record(uintptr p, uintptr (curp[0]))
-      else if curp == ref (g_jit.stub_cur) then stub_span_record(uintptr p, uintptr (curp[0])) end
+  fun emit_at(curp, endp, id, hv, record, qh) = c.within do
+    var (ptr u8) p = curp[0]
+    if g_jit.emit_target == u8 EMIT_REAL then
+      if record != 0 then g_jit.nsites = 0 end
+      if jit_tier != 0 then p = emit_int(curp, endp, id, hv, record)
+      else p = emit_jit(curp, endp, id, hv, record, qh) end
+      for i in range(0, g_jit.nsites) do
+        if g_jit.sites[i].insn_end == null and g_jit.sites[i].insn == p then g_jit.sites[i].insn_end = curp[0] end
+      end
+      if g_jit.cur_frames_n != u8 0 then
+        if qbin_is_recording() != 0 then qbin_record_span(uintptr p, uintptr (curp[0]))
+        else if curp == ref (g_jit.code_cur) then code_span_record(uintptr p, uintptr (curp[0]))
+        else if curp == ref (g_jit.stub_cur) then stub_span_record(uintptr p, uintptr (curp[0])) end
+      end
     end
     p
   end
@@ -602,6 +447,7 @@ fun emit_emit () = c.within do
   end
 
   static fun new_stub(kind: int, js: ptr (const JitState)): ptr StubInfo =
+    if g_jit.emit_target != u8 EMIT_REAL then return null end
     var usize plen = 0
     if js != null then plen = js_pack(js, g_jit.pack_buf) end
     let si = (ptr StubInfo) (jit_alloc (offsetof (StubInfo.snap) + plen))
@@ -615,12 +461,18 @@ fun emit_emit () = c.within do
     end
     var (arr u64 9) hv = zero
     hv[H_K64] = u64 (uintptr si)
-    si.code = emit_at(ref (g_jit.stub_cur), g_jit.stub_end, UOP_LAZY_STUB, hv, 0)
+    if qbin_is_recording() == 0 then
+      si.code = emit_at(ref (g_jit.stub_cur), g_jit.stub_end, UOP_LAZY_STUB, hv, 0, u8 QH_DEFAULT)
+    else
+      si.code = null
+    end
     g_jit.st.stubs = g_jit.st.stubs + u64 1
     si
   end
 
   static fun stub_site(si: ptr StubInfo, s: Site): void =
+    if si == null or g_jit.emit_target != u8 EMIT_REAL then return end
+    if qbin_is_recording() != 0 then qbin_on_stub_site(si, ref s); return end
     if si.nsites == u8 MAX_STUB_SITES then fatal "stub site overflow" end
     if si.nsites == u8 0 then
       si.site0 = s
@@ -652,28 +504,31 @@ fun emit_emit () = c.within do
   end
 
   fun emit_pending op = c.within do
-    if jit_trace != 0 then
-      var (arr char 96) nm = zero
-      uop_format(op.id, nm, sizeof nm)
-      let m = uop_opmask[op.id]
-      var (arr char 160) ops = ""
-      if (int m & OPB_A) != 0 then snprintf(ops + strlen ops, sizeof ops - strlen ops, " A=%lld", llong (i64 (op.hv[H_A]))) end
-      if (int m & OPB_B) != 0 then snprintf(ops + strlen ops, sizeof ops - strlen ops, " B=%lld", llong (i64 (op.hv[H_B]))) end
-      if (int m & OPB_K) != 0 then
-        var (arr char 48) vb = zero; vm_format(op.hv[H_K64], vb, sizeof vb)
-        snprintf(ops + strlen ops, sizeof ops - strlen ops, " K=%s", vb)
+    var (ptr u8) p = deref (g_jit.ecur)
+    if g_jit.emit_target == u8 EMIT_REAL then
+      if jit_trace != 0 then
+        var (arr char 96) nm = zero
+        uop_format(op.id, nm, sizeof nm)
+        let m = uop_opmask[op.id]
+        var (arr char 160) ops = ""
+        if (int m & OPB_A) != 0 then snprintf(ops + strlen ops, sizeof ops - strlen ops, " A=%lld", llong (i64 (op.hv[H_A]))) end
+        if (int m & OPB_B) != 0 then snprintf(ops + strlen ops, sizeof ops - strlen ops, " B=%lld", llong (i64 (op.hv[H_B]))) end
+        if (int m & OPB_K) != 0 then
+          var (arr char 48) vb = zero; vm_format(op.hv[H_K64], vb, sizeof vb)
+          snprintf(ops + strlen ops, sizeof ops - strlen ops, " K=%s", vb)
+        end
+        fprintf(stderr, "  %s %-26s%s\n", select(g_jit.ecur == ref (g_jit.stub_cur), "[adapter]", ""), nm, ops)
       end
-      fprintf(stderr, "  %s %-26s%s\n", select(g_jit.ecur == ref (g_jit.stub_cur), "[adapter]", ""), nm, ops)
-    end
-    if g_jit.cur_frames_n != u8 0 then g_jit.cur_frames[0].pc = op.pc end
-    let p = emit_at(g_jit.ecur, deref (g_jit.eend), op.id, op.hv, 1)
-    for i in range(0, g_jit.nsites) do
-      let s = g_jit.sites[i]
-      switch (int (s.sym)):
-        for k in SITES do
-          case (c.name (k.sym)) do
-            if op[k.code] != null then patch_site(ref s, op[k.code])
-            else if op[k.stub] != null then stub_site(op[k.stub], s) end
+      if g_jit.cur_frames_n != u8 0 then g_jit.cur_frames[0].pc = op.pc end
+      p = emit_at(g_jit.ecur, deref (g_jit.eend), op.id, op.hv, 1, op.qhint)
+      for i in range(0, g_jit.nsites) do
+        let s = g_jit.sites[i]
+        switch (int (s.sym)):
+          for k in SITES do
+            case (c.name (k.sym)) do
+              if op[k.code] != null then patch_site(ref s, op[k.code])
+              else if op[k.stub] != null then stub_site(op[k.stub], s) end
+            end
           end
         end
       end
@@ -699,11 +554,13 @@ fun emit_emit () = c.within do
   end
 
   static fun ubuf_flush(): void =
+    if g_jit.emit_target != u8 EMIT_REAL then g_jit.unbuf = 0; g_jit.uhead = 0; return end
     for g_jit.unbuf > 0 do ubuf_step () end
   end
 
   fun record_trace_op op = c.within do
-    if g_jit.ecur == ref (g_jit.code_cur) and (g_jit.vh_pend_active != 0 or (g_jit.vrec_active != 0 and g_jit.vrec_ok != 0)) then
+    if (g_jit.ecur == ref (g_jit.code_cur) or sbbv_is_main_buf() != 0 or g_jit.emit_target == u8 EMIT_RECORD) and
+       (g_jit.vh_pend_active != 0 or (g_jit.vrec_active != 0 and g_jit.vrec_ok != 0)) then
       var TraceOp tr = zero
       decode_trace_op(op, ref tr)
       if g_jit.vh_pend_active != 0 then
@@ -719,10 +576,18 @@ fun emit_emit () = c.within do
     nil
   end
 
-  static fun tile(id: int, A: u64, B: u64, C: u64, K: u64, K2: u64): ptr u8 =
+  static fun tile_h(id: int, A: u64, B: u64, C: u64, K: u64, K2: u64, qh: u8): ptr u8 =
+    if g_jit.emit_target == u8 EMIT_DISCARD then return deref (g_jit.ecur) end
+    if g_jit.emit_target == u8 EMIT_RECORD then
+      var PendingOp op = zero
+      op.id = id; op.pc = g_jit.cur_pc; op.qhint = qh
+      op.hv[H_A] = A; op.hv[H_B] = B; op.hv[H_C] = C; op.hv[H_K64] = K; op.hv[H_K64B] = K2
+      record_trace_op (ref op)
+      return deref (g_jit.ecur)
+    end
     if jit_nosuper != 0 then
       var PendingOp op = zero
-      op.id = id; op.pc = g_jit.cur_pc
+      op.id = id; op.pc = g_jit.cur_pc; op.qhint = qh
       op.hv[H_A] = A; op.hv[H_B] = B; op.hv[H_C] = C; op.hv[H_K64] = K; op.hv[H_K64B] = K2
       record_trace_op (ref op)
       return emit_pending (ref op)
@@ -733,7 +598,7 @@ fun emit_emit () = c.within do
       g_jit.uhead = 0
     end
     let op = ref (g_jit.ubuf[g_jit.uhead + g_jit.unbuf])
-    op.id = id; op.pc = g_jit.cur_pc
+    op.id = id; op.pc = g_jit.cur_pc; op.qhint = qh
     op.hv[H_A] = A; op.hv[H_B] = B; op.hv[H_C] = C; op.hv[H_K64] = K; op.hv[H_K64B] = K2
     op.t_stub = null; op.b_stub = null; op.b2_stub = null
     op.t_code = null; op.b_code = null; op.b2_code = null
@@ -742,25 +607,33 @@ fun emit_emit () = c.within do
     deref (g_jit.ecur)
   end
 
+  static fun tile(id: int, A: u64, B: u64, C: u64, K: u64, K2: u64): ptr u8 =
+    tile_h(id, A, B, C, K, K2, u8 QH_DEFAULT)
+  end
+
   fun bind_stub k si = c.within do
-    if g_jit.unbuf > 0 then
-      g_jit.ubuf[g_jit.uhead + g_jit.unbuf - 1][k.stub] = si
-    else
-      var (arr Site 16) s = zero; var int n = 0
-      for i in range(0, g_jit.nsites) do
-        if int (g_jit.sites[i].sym) == c.name (k.sym) then s[n] = g_jit.sites[i]; n = n + 1 end
+    if g_jit.emit_target == u8 EMIT_REAL then
+      if g_jit.unbuf > 0 then
+        g_jit.ubuf[g_jit.uhead + g_jit.unbuf - 1][k.stub] = si
+      else
+        var (arr Site 16) s = zero; var int n = 0
+        for i in range(0, g_jit.nsites) do
+          if int (g_jit.sites[i].sym) == c.name (k.sym) then s[n] = g_jit.sites[i]; n = n + 1 end
+        end
+        for i in range(0, n) do stub_site(si, s[i]) end
       end
-      for i in range(0, n) do stub_site(si, s[i]) end
     end
     nil
   end
 
   fun bind_code k t = c.within do
-    if g_jit.unbuf > 0 then
-      g_jit.ubuf[g_jit.uhead + g_jit.unbuf - 1][k.code] = t
-    else
-      for i in range(0, g_jit.nsites) do
-        if int (g_jit.sites[i].sym) == c.name (k.sym) then patch_site(ref (g_jit.sites[i]), t) end
+    if g_jit.emit_target == u8 EMIT_REAL then
+      if g_jit.unbuf > 0 then
+        g_jit.ubuf[g_jit.uhead + g_jit.unbuf - 1][k.code] = t
+      else
+        for i in range(0, g_jit.nsites) do
+          if int (g_jit.sites[i].sym) == c.name (k.sym) then patch_site(ref (g_jit.sites[i]), t) end
+        end
       end
     end
     nil
@@ -770,6 +643,7 @@ fun emit_emit () = c.within do
 
   static fun emit_jmp(target: ptr (const void)): Site =
     var Site res = zero
+    if g_jit.emit_target != u8 EMIT_REAL then return res end
     if target != null and jit_nosuper == 0 then
       t0 UOP_JMP; bind_code TARGET target; ubuf_flush ()
     else
@@ -846,7 +720,7 @@ fun emit_emit () = c.within do
   end
 
   static fun emit_parallel_gpr(ng: int, gd: ptr int, gs: ptr int): void =
-    var (arr u8 11) done = zero
+    var (arr u8 NREGS) done = zero
     var int rem = 0
     for i in range(0, ng) do
       if gd[i] == gs[i] then done[i] = u8 1 else rem = rem + 1 end
@@ -906,64 +780,309 @@ fun emit_emit () = c.within do
 
   use [
     bind_stub = bind_stub, bind_code = bind_code, stub_get_site = stub_get_site,
-    hdr_hash = hdr_hash, vcount = vcount, align_code = align_code, vupdate = vupdate,
-    patch_site = patch_site, emit_jit = emit_jit, emit_int = emit_int,
-    emit_at = emit_at, live_mask = live_mask
+    hdr_hash = hdr_hash, fnv = fnv, vcount = vcount, align_code = align_code, vupdate = vupdate,
+    patch_site = patch_site, write_reloc = write_reloc, emit_jit = emit_jit, emit_int = emit_int,
+    emit_at = emit_at, emit_pending = emit_pending, live_mask = live_mask
   ]
 end
 
 fun emit_edges () = c.within do
   -- ── Edge Transitions & Unified Continuation Jumps ───────────────────────────
 
-  static fun needs_state_transition(cur_js: ptr (const JitState), target_js: ptr (const JitState)): int =
-    var (arr int 11) src_r = zero
-    var (arr int 11) dst_r = zero
-    let n1 = collect_canon_regs(cur_js, src_r)
-    let n2 = collect_canon_regs(target_js, dst_r)
-    if n1 != n2 then return 1 end
-    for i in range(0, n1) do
-      if src_r[i] != dst_r[i] then return 1 end
+  struct EdgeFpStore = [
+    vw     = ptr (const VVal),
+    dst_sl = u8,
+    _pad   = arr u8 7
+  ]
+
+  static fun edge_vobjs_match(a: ptr (const JitState), b: ptr (const JitState)): int =
+    if a.nvobjs != b.nvobjs then return 0 end
+    if a.nvobjs == u8 0 then return 1 end
+    for v in range(0, MAX_VOBJS) do
+      if a.vobjs[v].used != b.vobjs[v].used then return 0 end
+      if a.vobjs[v].used != u8 0 then
+        if a.vobjs[v].n != b.vobjs[v].n or a.vobjs[v].kind != b.vobjs[v].kind or a.vobjs[v].aux != b.vobjs[v].aux then
+          return 0
+        end
+      end
+    end
+    1
+  end
+
+  static fun edge_slot_differs(cur: ptr (const JitState), vc: ptr (const VVal), dst: ptr (const JitState), vd: ptr (const VVal)): int =
+    if vc.loc != vd.loc then return 1 end
+    if vd.loc == u8 LOC_CONST and vc.kval != vd.kval then return 1 end
+    if vd.loc == u8 LOC_VOBJ and vc.reg != vd.reg then return 1 end
+    if vd.loc == u8 LOC_REG then
+      if vc.reg != vd.reg or cur.phys[int (vc.reg)].rep != dst.phys[int (vd.reg)].rep then return 1 end
+    else if vd.loc == u8 LOC_VVIEW then
+      if vc.reg != vd.reg or vc.fp_slot != vd.fp_slot then return 1 end
+    else if vd.loc == u8 LOC_FP then
+      if vc.fp_slot != vd.fp_slot then return 1 end
     end
     0
   end
 
-  static fun emit_state_transition(cur_js: ptr (const JitState), target_js: ptr (const JitState)): void =
-    var (arr int 11) src_r = zero
-    var (arr int 11) dst_r = zero
-    let n = collect_canon_regs(cur_js, src_r)
-    let n2 = collect_canon_regs(target_js, dst_r)
-    if n != n2 then fatal "state transition arity mismatch" end
+  static fun needs_edge_reconcile(cur: ptr (const JitState), dst: ptr (const JitState)): int =
+    if dst.entry == u8 0 and dst.fp_hwm > cur.fp_hwm then return 1 end
+    if edge_vobjs_match(cur, dst) == 0 then return 1 end
+    if dst.last_nrets < i8 0 and cur.last_nrets >= i8 0 then return 1 end
+    var int diff = 0
+    JIT_SPEC.visit_vvals_pair cur dst (jit_schema_env ()) [
+      const_ptr = true, v_limit = "depth", include_locals = true, skip_entry_loc = true,
+      include_ret = true, ret_src = "b", include_vobjs = true, frame_src = "b", flocal_proto = "b"
+    ] (fun (vc, vd, role, idx, fi) do
+      if diff == 0 and edge_slot_differs(cur, vc, dst, vd) != 0 then diff = 1 end
+    end)
+    diff
+  end
 
-    var (arr int 8) fd = zero; var (arr int 8) fs = zero; var int nf = 0
-    var (arr int 11) gd = zero; var (arr int 11) gs = zero; var int ng = 0
-    for i in range(0, n) do
-      if target_js.phys[dst_r[i]].rep == u8 REP_F then
-        fd[nf] = int (FHOME[dst_r[i]]); fs[nf] = int (FHOME[src_r[i]]); nf = nf + 1
+  static fun edge_store_to_fp(wc: ptr Ctx, wjs: ptr JitState, vw: ptr (const VVal), dst_sl: u32, save_off: u64): void =
+    let dst_off = lit(u64, "8ull") * u64 dst_sl
+    if vw.loc == u8 LOC_CONST then
+      store_fp_imm_slot wc dst_sl (vw.kval)
+    else if vw.loc == u8 LOC_REG then
+      let lr = int (vw.reg)
+      let rep = wjs.phys[lr].rep
+      if rep == u8 REP_F and FHOME[lr] >= i8 0 then
+        tA (U1 UOP_STORE_FP_F (int (FHOME[lr]))) dst_off
+      else if rep == u8 REP_INT then
+        tA (U1 UOP_STORE_FP_I lr) dst_off
+      else if rep == u8 REP_PTR then
+        tA (U1 UOP_STORE_FP_P lr) dst_off
       else
-        gd[ng] = dst_r[i]; gs[ng] = src_r[i]; ng = ng + 1
+        tA (U1 UOP_STORE_FP lr) dst_off
+      end
+    else if vw.loc == u8 LOC_FP and u32 (vw.fp_slot) != dst_sl then
+      let src_off = lit(u64, "8ull") * u64 (vw.fp_slot)
+      let tmp = pick_free_bank_gpr(wjs, -1, 0, u32 0)
+      if tmp >= 0 then
+        tA (U1 UOP_LOAD_FP tmp) src_off
+        tA (U1 UOP_STORE_FP tmp) dst_off
+      else
+        tA (U1 UOP_STORE_FP 10) save_off
+        tA (U1 UOP_LOAD_FP 10) src_off
+        tA (U1 UOP_STORE_FP 10) dst_off
+        tA (U1 UOP_LOAD_FP 10) save_off
       end
     end
-    if nf > 0 then emit_parallel_xmm(nf, fd, fs, lit(u64, "8ull") * u64 (extent cur_js)) end
-    if ng > 0 then emit_parallel_gpr(ng, gd, gs) end
+    return
+  end
+
+  static fun edge_add_fp_store(vw: ptr (const VVal), vd: ptr (const VVal),
+                                fstores: ptr EdgeFpStore, nfs: ptr int, read_fp: ptr u64): void =
+    if vd.loc == u8 LOC_FP and vw.loc != u8 LOC_DEAD and
+       not (vw.loc == u8 LOC_FP and vw.fp_slot == vd.fp_slot) then
+      let n = nfs[0]
+      if n >= MAX_FP_SLOTS then fatal "edge coerce fp store overflow" end
+      fstores[n].vw = vw
+      fstores[n].dst_sl = vd.fp_slot
+      nfs[0] = n + 1
+      if vw.loc == u8 LOC_FP then
+        let s = u32 (vw.fp_slot)
+        read_fp[s >> 6] = read_fp[s >> 6] | (u64 1 << (s & u32 63))
+      end
+    end
+  end
+
+  static fun edge_add_move_item(wjs: ptr (const JitState), dst_js: ptr (const JitState),
+                                vw: ptr (const VVal), vd: ptr (const VVal),
+                                items: ptr MoveItem, seen_d: ptr u8, ni: ptr int): void =
+    if vd.loc == u8 LOC_REG or (vd.loc == u8 LOC_VVIEW and int (vd.reg) < int NREGS) then
+      let d = int (vd.reg)
+      if seen_d[d] == u8 0 then
+        seen_d[d] = u8 1
+        let k = ni[0]
+        items[k].dst = u8 d
+        if vw.loc == u8 LOC_VVIEW then
+          items[k].val = v_reg(int (vw.reg), fk_any ())
+          items[k].rep = u8 REP_PTR
+        else
+          items[k].val = vw[0]
+          items[k].rep = select(vw.loc == u8 LOC_REG, wjs.phys[int (vw.reg)].rep, u8 REP_BOX)
+        end
+        items[k].want_box = u8 (int (dst_js.phys[d].rep == u8 REP_BOX))
+        ni[0] = k + 1
+      end
+    end
+  end
+
+  static fun emit_edge_reconcile(cur_js: ptr (const JitState), dst_js: ptr (const JitState)): void =
+    let jenv = jit_schema_env ()
+    if not (dst_js.entry == u8 0 and dst_js.fp_hwm > cur_js.fp_hwm) and
+       edge_vobjs_match(cur_js, dst_js) != 0 and
+       not (dst_js.last_nrets < i8 0 and cur_js.last_nrets >= i8 0) then
+      var (arr i8 NREGS) dst_src = [ -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 ]
+      var (arr u8 NREGS) dst_isf = zero
+      var int pure_rename = 1
+      JIT_SPEC.visit_vvals_pair cur_js dst_js jenv [
+        const_ptr = true, v_limit = "depth", include_locals = true, skip_entry_loc = true,
+        include_ret = true, ret_src = "b", include_vobjs = true, frame_src = "b", flocal_proto = "b"
+      ] (fun (vc, vd, role, idx, fi) do
+        if pure_rename != 0 then
+          if vc.loc != vd.loc then pure_rename = 0
+          else if vd.loc == u8 LOC_CONST then
+            if vc.kval != vd.kval then pure_rename = 0 end
+          else if vd.loc == u8 LOC_VOBJ then
+            if vc.reg != vd.reg then pure_rename = 0 end
+          else if vd.loc == u8 LOC_FP then
+            if vc.fp_slot != vd.fp_slot then pure_rename = 0 end
+          else if vd.loc == u8 LOC_VVIEW then
+            if vc.fp_slot != vd.fp_slot or vc.fact.aux != vd.fact.aux then pure_rename = 0
+            else
+              let s = int (vc.reg); let d = int (vd.reg)
+              if s >= int NREGS or d >= int NREGS or cur_js.phys[s].rep != dst_js.phys[d].rep then
+                pure_rename = 0
+              else if dst_src[d] >= i8 0 and int (dst_src[d]) != s then
+                pure_rename = 0
+              else
+                dst_src[d] = i8 s
+                dst_isf[d] = u8 (int (dst_js.phys[d].rep == u8 REP_F))
+              end
+            end
+          else if vd.loc == u8 LOC_REG then
+            let s = int (vc.reg); let d = int (vd.reg)
+            if cur_js.phys[s].rep != dst_js.phys[d].rep then
+              pure_rename = 0
+            else if dst_src[d] >= i8 0 and int (dst_src[d]) != s then
+              pure_rename = 0
+            else
+              dst_src[d] = i8 s
+              dst_isf[d] = u8 (int (dst_js.phys[d].rep == u8 REP_F))
+            end
+          end
+        end
+      end)
+      if pure_rename != 0 then
+        var (arr int NFREGS) fd = zero; var (arr int NFREGS) fs = zero; var int nf = 0
+        var (arr int NREGS)  gd = zero; var (arr int NREGS)  gs = zero; var int ng = 0
+        for d in range(0, int NREGS) do
+          let s = int (dst_src[d])
+          if s >= 0 and s != d then
+            if dst_isf[d] != u8 0 then
+              fd[nf] = int (FHOME[d]); fs[nf] = int (FHOME[s]); nf = nf + 1
+            else
+              gd[ng] = d; gs[ng] = s; ng = ng + 1
+            end
+          end
+        end
+        if nf > 0 then emit_parallel_xmm(nf, fd, fs, lit(u64, "8ull") * u64 (extent cur_js)) end
+        if ng > 0 then emit_parallel_gpr(ng, gd, gs) end
+        return
+      end
+    end
+
+    var JitState wjs = undef; js_copy(ref wjs, cur_js)
+    var Ctx wc = zero; wc.js = ref wjs
+    if dst_js.last_nrets < i8 0 and wjs.last_nrets >= i8 0 then
+      flush_vrets (ref wc)
+      clear_vrets (ref wjs)
+    end
+    if dst_js.entry == u8 0 and dst_js.fp_hwm > wjs.fp_hwm then
+      fp_ensure_init(ref wc, u32 (dst_js.fp_hwm))
+    end
+    if dst_js.nvobjs == u8 0 and wjs.nvobjs != u8 0 then
+      materialize_all_vobjs (ref wc)
+    end
+    JIT_SPEC.visit_vvals_pair (ref wjs) dst_js jenv [
+      const_ptr = true, v_limit = "depth", include_locals = true, skip_entry_loc = true,
+      include_ret = true, ret_src = "b", include_vobjs = false, frame_src = "b", flocal_proto = "b"
+    ] (fun (vw, vd, role, idx, fi) do
+      if vw.loc == u8 LOC_VVIEW and vd.loc != u8 LOC_VVIEW then
+        materialize_view_reg(ref wc, int (vw.reg))
+      else if (role == "bank" or role == "stack") and vw.loc == u8 LOC_VOBJ and vd.loc != u8 LOC_VOBJ then
+        materialize_vobj_slot(ref wc, idx, u32 0)
+      else if role == "local" and vw.loc == u8 LOC_VOBJ and vd.loc != u8 LOC_VOBJ then
+        materialize_vobj_tree(ref wc, u32 (vw.reg), -1, u32 0)
+      end
+    end)
+
+    let ew = select(wjs.proto != null, extent (ref wjs), u32 0)
+    let ed = select(dst_js.proto != null, extent dst_js, u32 0)
+    let max_ext = select(ew > ed, ew, ed)
+    let save_off = lit(u64, "8ull") * u64 max_ext
+
+    var (arr EdgeFpStore MAX_FP_SLOTS) fstores = zero
+    var int nfs = 0
+    var (arr MoveItem NREGS) items = zero
+    var (arr u8 NREGS) seen_d = zero
+    var int ni = 0
+    var (arr u64 FP_WORDS) read_fp = zero
+    let vmatch = edge_vobjs_match(ref wjs, dst_js)
+
+    JIT_SPEC.visit_vvals_pair (ref wjs) dst_js jenv [
+      const_ptr = true, v_limit = "depth", include_locals = true, skip_entry_loc = true,
+      include_ret = true, ret_src = "b", include_vobjs = true, frame_src = "b", flocal_proto = "b"
+    ] (fun (vw, vd, role, idx, fi) do
+      if role != "vobj_el" or vmatch != 0 then
+        edge_add_fp_store(vw, vd, fstores, ref nfs, read_fp)
+        if role != "local" and role != "flocal" then
+          edge_add_move_item(ref wjs, dst_js, vw, vd, items, seen_d, ref ni)
+        end
+      end
+    end)
+    for k in range(0, ni) do
+      if items[k].val.loc == u8 LOC_FP then
+        let s = u32 (items[k].val.fp_slot)
+        read_fp[s >> 6] = read_fp[s >> 6] | (u64 1 << (s & u32 63))
+      end
+    end
+
+    var int alias = 0
+    for k in range(0, nfs) do
+      let s = u32 (fstores[k].dst_sl)
+      if (read_fp[s >> 6] & (u64 1 << (s & u32 63))) != u64 0 then alias = 1; break () end
+    end
+
+    if alias == 0 then
+      for k in range(0, nfs) do
+        edge_store_to_fp(ref wc, ref wjs, fstores[k].vw, u32 (fstores[k].dst_sl), save_off)
+      end
+      if ni > 0 then emit_abi_moves(ref wc, items, ni, save_off, null) end
+    else
+      let stage_save = lit(u64, "8ull") * u64 (max_ext + u32 nfs)
+      for k in range(0, nfs) do
+        edge_store_to_fp(ref wc, ref wjs, fstores[k].vw, max_ext + u32 k, stage_save)
+      end
+      if ni > 0 then emit_abi_moves(ref wc, items, ni, stage_save, null) end
+      tA (U1 UOP_STORE_FP 10) stage_save
+      for k in range(0, nfs) do
+        tA (U1 UOP_LOAD_FP 10) (lit(u64, "8ull") * u64 (max_ext + u32 k))
+        tA (U1 UOP_STORE_FP 10) (lit(u64, "8ull") * u64 (u32 (fstores[k].dst_sl)))
+      end
+      tA (U1 UOP_LOAD_FP 10) stage_save
+    end
+    return
   end
 
   static fun emit_edge_adapter(cur_js: ptr (const JitState), ve: ptr VEntry): ptr u8 =
     var JitState vjs = undef; js_unpack(ref vjs, ve.snap)
-    if needs_state_transition(cur_js, ref vjs) == 0 then return ve.code end
+    if needs_edge_reconcile(cur_js, ref vjs) == 0 then return ve.code end
     g_jit.st.splits = g_jit.st.splits + u64 1
     var (ptr u8) adapter = null
     with_code_buf (ref (g_jit.stub_cur)) (ref (g_jit.stub_end)):
       adapter = g_jit.stub_cur
-      emit_state_transition(cur_js, ref vjs)
+      emit_edge_reconcile(cur_js, ref vjs)
       void (emit_jmp (ve.code))
     end
     adapter
   end
 
   fun bind_edge key k = c.within do
-    let ve = vlookup_entry key
-    if ve != null then bind_code k (emit_edge_adapter(key, ve))
-    else bind_stub k (new_stub(SK_EDGE, key)) end
+    switch (sbbv_phase ()):
+      case (CM_SBBV_ANALYZE) do
+        if key.entry != u8 0 then sbbv_record_entry key else sbbv_record_edge(key, 1) end
+      end
+      case (CM_SBBV_EMIT) do
+        if key.entry != u8 0 then sbbv_bind_entry_edge(key, c.name (k.sym))
+        else sbbv_bind_site(null, key, c.name (k.sym)) end
+      end
+      default do
+        let ve = vlookup_entry key
+        if ve != null then bind_code k (emit_edge_adapter(key, ve))
+        else bind_stub k (new_stub(SK_EDGE, key)) end
+      end
+    end
     nil
   end
 
@@ -1000,7 +1119,18 @@ fun emit_edges () = c.within do
     hve
   end
 
-  -- Keep loop-invariant `LOC_CONST`s free; generalize only constants that changed since header entry.
+  static fun hdr_int_fact(hv: ptr (const VVal)): Fact =
+    if hv.loc == u8 LOC_CONST and is_int (hv.kval) then
+      let k = i64 (as_int (hv.kval))
+      return fk_range_const(k, k)
+    end
+    if hv.fact.kind == u8 FK_RANGE then return hv.fact end
+    if hv.fact.kind == u8 FK_TYPED and hv.fact.tag == u8 TG_INT then return fk_typed TG_INT end
+    fk_any ()
+  end
+
+  -- Keep loop-invariant `LOC_CONST`s free; generalize only constants that changed since header entry,
+  -- and widen `FK_RANGE` intervals against header entry so loop backedges converge in <= 2 versions.
   static fun generalize_backedge_consts(cx: ptr Ctx, target: u32): void =
     let js = cx.js
     let mlen = vobj_max_vlist_len js
@@ -1016,7 +1146,20 @@ fun emit_edges () = c.within do
           continue ()
         end
         if keep_vlist != 0 and is_int kv and as_int kv >= i32 0 and as_int kv <= i32 mlen then continue () end
-        void (ensure_gpr(cx, i, 0, u32 0))
+        let dr = ensure_gpr(cx, i, 0, u32 0)
+        if jit_nofacts == 0 and is_int kv and hve != null and i < int REG_T0 + int (hjs.depth) and js.v[i].loc == u8 LOC_REG then
+          let hf = hdr_int_fact (ref (hjs.v[i]))
+          if hf.kind != u8 FK_ANY and js.phys[dr].refs == u8 1 then
+            let kv64 = i64 (as_int kv)
+            js.v[i].fact = range_widen_backedge(hf, fk_range_const(kv64, kv64))
+          end
+        end
+      else if jit_nofacts == 0 and (js.v[i].loc == u8 LOC_REG or js.v[i].loc == u8 LOC_FP) and js.v[i].fact.kind == u8 FK_RANGE and
+              hve != null and i < int REG_T0 + int (hjs.depth) then
+        let hf = hdr_int_fact (ref (hjs.v[i]))
+        if hf.kind != u8 FK_ANY then
+          js.v[i].fact = range_widen_backedge(hf, js.v[i].fact)
+        end
       end
     end
     for l in range(0, js_nloc js) do
@@ -1026,7 +1169,21 @@ fun emit_edges () = c.within do
           continue ()
         end
         if keep_vlist != 0 and is_int kv and as_int kv >= i32 0 and as_int kv <= i32 mlen then continue () end
-        vval_set(js, ref (js.loc[l]), v_fp(u8 (u32 (js.bias) + u32 l), fk_typed (val_tag kv)))
+        var Fact nf = fk_typed (val_tag kv)
+        if jit_nofacts == 0 and is_int kv and hve != null and l < js_nloc (ref hjs) then
+          let hf = hdr_int_fact (ref (hjs.loc[l]))
+          if hf.kind != u8 FK_ANY then
+            let kv64 = i64 (as_int kv)
+            nf = range_widen_backedge(hf, fk_range_const(kv64, kv64))
+          end
+        end
+        vval_set(js, ref (js.loc[l]), v_fp(u8 (u32 (js.bias) + u32 l), nf))
+      else if jit_nofacts == 0 and js.loc[l].loc == u8 LOC_FP and js.loc[l].fact.kind == u8 FK_RANGE and
+              hve != null and l < js_nloc (ref hjs) then
+        let hf = hdr_int_fact (ref (hjs.loc[l]))
+        if hf.kind != u8 FK_ANY then
+          js.loc[l].fact = range_widen_backedge(hf, js.loc[l].fact)
+        end
       end
     end
     if js.last_nrets >= i8 2 then
@@ -1094,19 +1251,29 @@ fun emit_edges () = c.within do
     let lv = live_mask(js, target)
     scrub(js, lv)
     scrub_locs(js, js.proto.loc_live[target])
-    if back != 0 then
+    if back != 0 and sbbv_phase() == CM_LBBV then
       generalize_backedge_consts(cx, target)
       scrub(js, lv)
     end
     canonicalize_loop_header(cx, target)
+    coarsen_ranges_for_edge js
     js.pc = target; normalize js
     verify_js(js, "jump_to:post")
     cx.jumped = 1; cx.block_start = 1; touch_state cx
+    switch (sbbv_phase ()):
+      case (CM_SBBV_ANALYZE) do
+        sbbv_record_edge(js, 0); cx.ended = 1; return
+      end
+      case (CM_SBBV_EMIT) do
+        sbbv_emit_jump_to(cx, js); cx.ended = 1; return
+      end
+      default do nil end
+    end
     var (ptr VEntry) ve = vlookup_entry js
     if ve != null then
       let was_vrec = int (g_jit.vrec_active != 0 and g_jit.vrec_ok != 0)
       var JitState vjs = undef; js_unpack(ref vjs, ve.snap)
-      emit_state_transition(js, ref vjs)
+      emit_edge_reconcile(js, ref vjs)
       g_jit.vrec_active = 0
       void (emit_jmp (ve.code)); cx.ended = 1
       if back != 0 and was_vrec != 0 and g_jit.vrec_vh != null and ve.code == g_jit.vrec_vh.addr then
@@ -1127,13 +1294,17 @@ fun emit_edges () = c.within do
     else
       let nv = vcount(js, target)
       var int widened = 0
-      if js.entry == u8 0 and int (nv[0]) >= jit_cap then
+      if js.entry == u8 0 and int (nv[0]) >= 4 and has_any_range js != 0 then
+        strip_all_ranges js; normalize js
+        ve = vlookup_entry js
+      end
+      if ve == null and js.entry == u8 0 and int (nv[0]) >= jit_cap then
         widen_generic cx; normalize js; g_jit.st.generic = g_jit.st.generic + u64 1
         ve = vlookup_entry js; widened = 1
       end
       if ve != null then
         var JitState vjs = undef; js_unpack(ref vjs, ve.snap)
-        emit_state_transition(js, ref vjs)
+        emit_edge_reconcile(js, ref vjs)
         void (emit_jmp (ve.code)); cx.ended = 1
         if g_jit.vrec_active != 0 then g_jit.vrec_ok = 0 end
       else if g_jit.ecur != ref (g_jit.code_cur) or
@@ -1157,6 +1328,7 @@ fun emit_edges () = c.within do
     let lv = live_mask(js, target)
     scrub(js, lv)
     scrub_locs(js, js.proto.loc_live[target])
+    coarsen_ranges_for_edge js
     js.pc = target; normalize js
     nil
   end
@@ -1180,6 +1352,16 @@ fun emit_edges () = c.within do
           continue ()
         end
         return 1
+      else if (kt.v[i].loc == u8 LOC_REG or kt.v[i].loc == u8 LOC_FP) and kt.v[i].fact.kind == u8 FK_RANGE then
+        if hve != null and i < int REG_T0 + int (hjs.depth) then
+          let hf = hdr_int_fact (ref (hjs.v[i]))
+          if hf.kind != u8 FK_ANY then
+            let wf = range_coarsen_edge (range_widen_backedge(hf, kt.v[i].fact))
+            if wf.kind != kt.v[i].fact.kind or wf.rinfo != kt.v[i].fact.rinfo or wf.aux != kt.v[i].fact.aux then
+              return 1
+            end
+          end
+        end
       end
     end
     for l in range(0, js_nloc kt) do
@@ -1188,6 +1370,16 @@ fun emit_edges () = c.within do
           continue ()
         end
         return 1
+      else if kt.loc[l].loc == u8 LOC_FP and kt.loc[l].fact.kind == u8 FK_RANGE then
+        if hve != null and l < js_nloc (ref hjs) then
+          let hf = hdr_int_fact (ref (hjs.loc[l]))
+          if hf.kind != u8 FK_ANY then
+            let wf = range_coarsen_edge (range_widen_backedge(hf, kt.loc[l].fact))
+            if wf.kind != kt.loc[l].fact.kind or wf.rinfo != kt.loc[l].fact.rinfo or wf.aux != kt.loc[l].fact.aux then
+              return 1
+            end
+          end
+        end
       end
     end
     if kt.last_nrets >= i8 2 then
@@ -1219,80 +1411,132 @@ fun emit_edges () = c.within do
     0
   end
 
-  static fun branch(cx: ptr Ctx, st_id: int, A: u64, npop: int, taken: u32, fall: u32): void =
+  static fun build_pending_vhead(hstub: ptr void): ptr VHead =
+    if g_jit.vh_pend_active == 0 or g_jit.vh_pend_nops < 1 then return null end
+    let bop = ref (g_jit.vh_pend_ops[g_jit.vh_pend_nops - 1])
+    var int ok_bh = 0; var int iv = -1; var int end_r = -1; var i32 end_k = i32 0
+    if bop.kind == u8 TK_BGE_RR then
+      iv = int (bop.dst); end_r = int (bop.a); ok_bh = 1
+    else if bop.kind == u8 TK_BGE_RI then
+      iv = int (bop.dst); end_r = -1; end_k = i32 (i64 (bop.imm)); ok_bh = 1
+    end
+    if ok_bh == 0 then return null end
+    let vh = (ptr VHead) (jit_alloc (sizeof VHead))
+    vh.addr = g_jit.vh_pend_addr
+    vh.head_stub = hstub
+    js_copy(ref (vh.head_js), ref (g_jit.vh_pend_js))
+    vh.iv = i8 iv; vh.end_r = i8 end_r; vh.end_k = end_k; vh.done = u8 0
+    vh.nhops = u8 (g_jit.vh_pend_nops)
+    for hi in range(0, g_jit.vh_pend_nops) do vh.hops[hi] = g_jit.vh_pend_ops[hi] end
+    vh
+  end
+
+  static fun branch_ex(cx: ptr Ctx, st_id: int, A: u64, npop: int, taken: u32, fall: u32, rn: ptr (const RangeNarrow)): void =
     let js = cx.js; let pc = js.pc
     verify_js(js, "branch:pre")
     let taken_back = int (taken <= pc)
     let fall_back  = int (fall <= pc)
 
     var JitState kt = undef; js_copy(ref kt, js)
-    prep_branch_edge(ref kt, npop, taken)
+    for i in range(0, npop) do pop_slot (ref kt) end
+    if rn != null then apply_branch_narrow(ref kt, int (rn.ra), rn.t_fa, int (rn.rb), rn.t_fb) end
+    prep_branch_edge(ref kt, 0, taken)
+
+    if sbbv_phase() == CM_SBBV_ANALYZE then
+      sbbv_record_edge(ref kt, 1)
+      for i in range(0, npop) do pop_slot js end
+      if rn != null then apply_branch_narrow(js, int (rn.ra), rn.f_fa, int (rn.rb), rn.f_fb) end
+      scrub_vrets(js, js.proto.ret_live[fall])
+      let flv = live_mask(js, fall)
+      scrub(js, flv)
+      scrub_locs(js, js.proto.loc_live[fall])
+      canonicalize_loop_header(cx, fall)
+      coarsen_ranges_for_edge js
+      js.pc = fall; normalize js
+      sbbv_record_edge(js, 0)
+      cx.ended = 1; touch_state cx
+      return
+    end
 
     var (ptr u8) t_code = null
     var (ptr StubInfo) t_si = null
-    if taken_back != 0 and taken_backedge_needs_jump(ref kt, taken) != 0 then
+    if sbbv_phase() == CM_SBBV_EMIT then
+      t_code = sbbv_emit_branch_target(ref kt, ref t_si)
+    else if taken_back != 0 and taken_backedge_needs_jump(ref kt, taken) != 0 then
       g_jit.st.splits = g_jit.st.splits + u64 1
       with_code_buf (ref (g_jit.stub_cur)) (ref (g_jit.stub_end)):
         t_code = g_jit.stub_cur
         var JitState ka = undef; js_copy(ref ka, js)
         for i in range(0, npop) do pop_slot (ref ka) end
+        if rn != null then apply_branch_narrow(ref ka, int (rn.ra), rn.t_fa, int (rn.rb), rn.t_fb) end
         var Ctx ca = zero; ca.js = ref ka
         jump_to(ref ca, taken, 1)
       end
     else
-      let tve = vlookup_entry (ref kt)
+      var (ptr VEntry) tve = vlookup_entry (ref kt)
+      if tve == null and kt.entry == u8 0 and int ((vcount(ref kt, taken))[0]) >= 4 and has_any_range (ref kt) != 0 then
+        strip_all_ranges (ref kt); normalize (ref kt)
+        tve = vlookup_entry (ref kt)
+      end
       if tve != null then t_code = emit_edge_adapter(ref kt, tve)
       else t_si = new_stub(SK_EDGE, ref kt) end
     end
 
-    tA st_id A
+    tAK st_id A (select(rn != null, rn.k64, u64 0))
     if t_code != null then bind_code TARGET t_code else bind_stub TARGET t_si end
 
     for i in range(0, npop) do pop_slot js end
+    if rn != null then apply_branch_narrow(js, int (rn.ra), rn.f_fa, int (rn.rb), rn.f_fb) end
     scrub_vrets(js, js.proto.ret_live[fall])
     let flv = live_mask(js, fall)
     scrub(js, flv)
     scrub_locs(js, js.proto.loc_live[fall])
-    if fall_back != 0 then
+    if fall_back != 0 and sbbv_phase() == CM_LBBV then
       generalize_backedge_consts(cx, fall)
       scrub(js, flv)
     end
     canonicalize_loop_header(cx, fall)
+    coarsen_ranges_for_edge js
     js.pc = fall; normalize js
     verify_js(js, "branch:fall")
 
-    let fve = vlookup_entry js
+    if sbbv_phase() == CM_SBBV_EMIT then
+      ubuf_flush ()
+      if g_jit.vh_pend_active != 0 and g_jit.vh_pend_nops >= 1 then
+        let vh = build_pending_vhead null
+        if vh != null then sbbv_attach_vhead(js, vh) end
+      end
+      sbbv_emit_jump_to(cx, js)
+      g_jit.vh_pend_active = 0
+      if g_jit.vrec_active != 0 then g_jit.vrec_ok = 0 end
+      cx.ended = 1; touch_state cx
+      return
+    end
+
+    var (ptr VEntry) fve = vlookup_entry js
+    if fve == null and js.entry == u8 0 and int ((vcount(js, fall))[0]) >= 4 and has_any_range js != 0 then
+      strip_all_ranges js; normalize js
+      fve = vlookup_entry js
+    end
     if fve != null then
       var JitState fjs = undef; js_unpack(ref fjs, fve.snap)
-      emit_state_transition(js, ref fjs)
+      emit_edge_reconcile(js, ref fjs)
       void (emit_jmp (fve.code))
     else
       let s = emit_jmp null
       let fsi = new_stub(SK_EDGE, js)
       stub_site(fsi, s)
       if g_jit.vh_pend_active != 0 and g_jit.vh_pend_nops >= 1 and g_jit.ecur == ref (g_jit.code_cur) then
-        let bop = ref (g_jit.vh_pend_ops[g_jit.vh_pend_nops - 1])
-        var int ok_bh = 0; var int iv = -1; var int end_r = -1; var i32 end_k = i32 0
-        if bop.kind == u8 TK_BGE_RR then
-          iv = int (bop.dst); end_r = int (bop.a); ok_bh = 1
-        else if bop.kind == u8 TK_BGE_RI then
-          iv = int (bop.dst); end_r = -1; end_k = i32 (i64 (bop.imm)); ok_bh = 1
-        end
-        if ok_bh != 0 then
-          let vh = (ptr VHead) (jit_alloc (sizeof VHead))
-          vh.addr = g_jit.vh_pend_addr
-          vh.head_stub = (ptr void) (g_jit.vh_pend_stub)
-          js_copy(ref (vh.head_js), ref (g_jit.vh_pend_js))
-          vh.iv = i8 iv; vh.end_r = i8 end_r; vh.end_k = end_k; vh.done = u8 0
-          vh.nhops = u8 (g_jit.vh_pend_nops)
-          for hi in range(0, g_jit.vh_pend_nops) do vh.hops[hi] = g_jit.vh_pend_ops[hi] end
-          fsi.vhead = vh
-        end
+        fsi.vhead = build_pending_vhead (g_jit.vh_pend_stub)
       end
     end
     g_jit.vh_pend_active = 0
     if g_jit.vrec_active != 0 then g_jit.vrec_ok = 0 end
     cx.ended = 1; touch_state cx
+  end
+
+  static fun branch(cx: ptr Ctx, st_id: int, A: u64, npop: int, taken: u32, fall: u32): void =
+    branch_ex(cx, st_id, A, npop, taken, fall, null)
   end
 
   use [

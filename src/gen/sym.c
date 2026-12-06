@@ -54744,12 +54744,12 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
             }
             Rec *rv0 = &g_sym.L.recs.data[i];
             int k = rv0->kind;
-            int m = (pid == TY_STR) ? (int)((k == RK_GROW) && (rv0->gkind == GK_U8)) : (int)((pid == TY_VAL) || ((pid == TY_TABLE) && (k == RK_TABLE)) || ((pid == TY_GROW) && (k == RK_GROW)) || ((pid == TY_FN) && (k == RK_CLO)));
+            int m = ((pid == TY_STR) || (pid == TY_GROW_U8)) ? (int)((k == RK_GROW) && (rv0->gkind == GK_U8)) : (pid == TY_GROW_I32) ? (int)((k == RK_GROW) && (rv0->gkind == GK_I32)) : (pid == TY_GROW_F64) ? (int)((k == RK_GROW) && (rv0->gkind == GK_F64)) : (pid == TY_GROW_VAL) ? (int)((k == RK_GROW) && (rv0->gkind == GK_VAL)) : (int)((pid == TY_VAL) || ((pid == TY_TABLE) && (k == RK_TABLE)) || ((pid == TY_GROW) && (k == RK_GROW)) || ((pid == TY_FN) && (k == RK_CLO)));
             if (m != 0) {
               regs_1[REG_T0 + d - 1] = V_NIL;
               done = 1;
             } else {
-              if ((g_sym.check_mode != 0) && !((pid == TY_STR) && (rv0->escaped != 0))) {
+              if ((g_sym.check_mode != 0) && !((pid == TY_STR) && (rv0->escaped != 0)) && !((pid >= TY_GROW_U8) && (pid <= TY_GROW_VAL) && (rv0->escaped != 0) && (rv0->gkind == GK_EMPTY))) {
                 const char *rkn = (k == RK_TABLE) ? (const char *)"<table>" : (k == RK_CLO) ? (const char *)"<fn>" : (const char *)"<grow>";
                 Val exp_nm = table_get((ObjTable *)AS_PTR(ty), FSYM_NAME);
                 char mb[160] = {0};
@@ -55751,7 +55751,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                   uf.tag = (uint8_t)TG_TABLE;
                   break;
                 }
-                case TY_GROW: {
+                case TY_GROW: case TY_GROW_U8: case TY_GROW_I32: case TY_GROW_F64: case TY_GROW_VAL: {
                   uf.tag = (uint8_t)TG_GROW;
                   break;
                 }
@@ -56199,6 +56199,10 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                     } else {
                       if ((uf0->meta != NULL) && (ufn->meta != NULL) && (uf0->meta != ufn->meta) && (shape_find(uf0->meta->h.aux, SYM_AT_CHECK) < 0) && (shape_find(ufn->meta->h.aux, SYM_AT_CHECK) < 0)) {
                         bad = 1;
+                      } else {
+                        if ((pid >= TY_GROW_U8) && (pid <= TY_GROW_VAL) && (type_prim_id(uf0->ty) >= TY_GROW_U8) && (type_prim_id(uf0->ty) <= TY_GROW_VAL) && (type_prim_id(uf0->ty) != pid)) {
+                          bad = 1;
+                        }
                       }
                     }
                   }
@@ -57430,7 +57434,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
             }
             Rec *rv0 = &g_sym.L.recs.data[i];
             int k = rv0->kind;
-            int m = (pid == TY_STR) ? (int)((k == RK_GROW) && (rv0->gkind == GK_U8)) : (int)((pid == TY_VAL) || ((pid == TY_TABLE) && (k == RK_TABLE)) || ((pid == TY_GROW) && (k == RK_GROW)) || ((pid == TY_FN) && (k == RK_CLO)));
+            int m = ((pid == TY_STR) || (pid == TY_GROW_U8)) ? (int)((k == RK_GROW) && (rv0->gkind == GK_U8)) : (pid == TY_GROW_I32) ? (int)((k == RK_GROW) && (rv0->gkind == GK_I32)) : (pid == TY_GROW_F64) ? (int)((k == RK_GROW) && (rv0->gkind == GK_F64)) : (pid == TY_GROW_VAL) ? (int)((k == RK_GROW) && (rv0->gkind == GK_VAL)) : (int)((pid == TY_VAL) || ((pid == TY_TABLE) && (k == RK_TABLE)) || ((pid == TY_GROW) && (k == RK_GROW)) || ((pid == TY_FN) && (k == RK_CLO)));
             regs_1[REG_T0 + d - 1] = V_NIL;
             regs_1[REG_T0 + d - 2] = MKBOOL(m);
             done = 1;
@@ -58189,7 +58193,7 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                   uf.tag = (uint8_t)TG_TABLE;
                   break;
                 }
-                case TY_GROW: {
+                case TY_GROW: case TY_GROW_U8: case TY_GROW_I32: case TY_GROW_F64: case TY_GROW_VAL: {
                   uf.tag = (uint8_t)TG_GROW;
                   break;
                 }
@@ -58637,6 +58641,10 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                     } else {
                       if ((uf0->meta != NULL) && (ufn->meta != NULL) && (uf0->meta != ufn->meta) && (shape_find(uf0->meta->h.aux, SYM_AT_CHECK) < 0) && (shape_find(ufn->meta->h.aux, SYM_AT_CHECK) < 0)) {
                         bad = 1;
+                      } else {
+                        if ((pid >= TY_GROW_U8) && (pid <= TY_GROW_VAL) && (type_prim_id(uf0->ty) >= TY_GROW_U8) && (type_prim_id(uf0->ty) <= TY_GROW_VAL) && (type_prim_id(uf0->ty) != pid)) {
+                          bad = 1;
+                        }
                       }
                     }
                   }

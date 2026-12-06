@@ -1,0 +1,132 @@
+-- lib/sdl3/audio.qz — Zero-Copy Push Audio Streams (`SDL_AudioStream`)
+--
+-- Features:
+--   * No C audio callback needed: push `ffi.array(ffi.f32, n)`, `ffi.array(ffi.i16, n)`,
+--     `grow.i32`, `grow.u8`, or `grow.f64` buffers straight into the stream (zero copy).
+--   * Scoped `with_audio spec:` initializes audio subsystem, opens & resumes device, and
+--     guarantees `defer` cleanup across non-local `return`.
+--   * Safe to synthesize buffers in parallel Quartz actors and stream them from the owner thread.
+
+import lib.sdl3.raw
+
+fun sdl3_audio_module () =
+  let raw = sdl3_raw
+  let lib = raw.lib
+  let AF  = raw.AudioFormat
+  let AD  = raw.AudioDevice
+
+  fun sample_bytes(fmt: int): int =
+    if fmt == AF.u8 or fmt == AF.s8 then 1
+    else if fmt == AF.s16 then 2
+    else 4 end
+  end
+
+  type AudioStream = def
+    fun push_bytes(self, buf, nbytes: int) =
+      if nbytes > 0 then
+        raw.check(lib.SDL_PutAudioStreamData(self._ptr, buf, nbytes),
+                  "sdl3.audio", "SDL_PutAudioStreamData")
+      end
+    end
+    fun push_f32(self, buf, nsamples: int) =
+      self:push_bytes(buf, nsamples * 4)
+    end
+    fun push_i16(self, buf, nsamples: int) =
+      self:push_bytes(buf, nsamples * 2)
+    end
+    fun push(self, buf, nbytes...) =
+      let n = if nbytes.len > 0 then nbytes[0]
+        else if buf is str then buf.len
+        else if meta.of buf != nil then buf.len
+        else buf.len * self._sbytes end
+      self:push_bytes(buf, n)
+    end
+    fun queued self = lib.SDL_GetAudioStreamQueued (self._ptr)
+    fun available self = lib.SDL_GetAudioStreamAvailable (self._ptr)
+    fun queued_seconds self =
+      dbl (lib.SDL_GetAudioStreamQueued (self._ptr)) / dbl (self._bytes_per_sec)
+    end
+    fun gain self = lib.SDL_GetAudioStreamGain (self._ptr)
+    fun set_gain(self, g: dbl) =
+      raw.check(lib.SDL_SetAudioStreamGain(self._ptr, g), "sdl3.audio", "SDL_SetAudioStreamGain")
+    end
+    fun pause self =
+      raw.check(lib.SDL_PauseAudioStreamDevice (self._ptr), "sdl3.audio", "SDL_PauseAudioStreamDevice")
+    end
+    fun resume self =
+      raw.check(lib.SDL_ResumeAudioStreamDevice (self._ptr), "sdl3.audio", "SDL_ResumeAudioStreamDevice")
+    end
+    fun paused self = lib.SDL_AudioStreamDevicePaused (self._ptr)
+    fun clear self =
+      raw.check(lib.SDL_ClearAudioStream (self._ptr), "sdl3.audio", "SDL_ClearAudioStream")
+    end
+    fun flush self =
+      raw.check(lib.SDL_FlushAudioStream (self._ptr), "sdl3.audio", "SDL_FlushAudioStream")
+    end
+    fun close self =
+      if not (ffi.is_null (self._ptr)) then
+        lib.SDL_DestroyAudioStream (self._ptr)
+        self._ptr = ffi.null
+      end
+    end
+    fun ptr self = self._ptr
+  end
+
+  fun make_stream cfg =
+    let freq     = if cfg != nil and cfg.freq     != nil then cfg.freq     else 48000 end
+    let channels = if cfg != nil and cfg.channels != nil then cfg.channels else 2 end
+    let format   = if cfg != nil and cfg.format   != nil then cfg.format   else AF.f32 end
+    let dev_id   = if cfg != nil and cfg.device   != nil then cfg.device   else AD.default_playback end
+    let spec     = raw.AudioSpec [ .format, .channels, .freq ]
+    let st       = lib.SDL_OpenAudioDeviceStream(dev_id, spec, ffi.null, ffi.null)
+    if ffi.is_null st then raw.fail("sdl3.audio", "SDL_OpenAudioDeviceStream") end
+    if cfg == nil or cfg.start_paused != true then
+      raw.check(lib.SDL_ResumeAudioStreamDevice st, "sdl3.audio", "SDL_ResumeAudioStreamDevice")
+    end
+    let sbytes = sample_bytes format
+    AudioStream [
+      _ptr = st,
+      .freq, .channels, .format,
+      _sbytes = sbytes,
+      _bytes_per_sec = freq * channels * sbytes
+    ]
+  end
+
+  fun with_audio cfg body =
+    raw.check(lib.SDL_InitSubSystem (raw.Init.audio), "sdl3.audio", "SDL_InitSubSystem")
+    defer lib.SDL_QuitSubSystem (raw.Init.audio)
+    let stream = make_stream cfg
+    defer stream:close
+    body def
+      .stream
+      AudioFormat = AF
+      AudioDevice = AD
+      fun push(buf, n...) =
+        if n.len > 0 then stream:push(buf, n[0]) else stream:push buf end
+      end
+      fun push_bytes(buf, n: int) = stream:push_bytes(buf, n)
+      fun push_f32(buf, n: int) = stream:push_f32(buf, n)
+      fun push_i16(buf, n: int) = stream:push_i16(buf, n)
+      fun queued () = stream:queued
+      fun available () = stream:available
+      fun queued_seconds () = stream:queued_seconds
+      fun gain () = stream:gain
+      fun set_gain(g: dbl) = stream:set_gain g
+      fun pause () = stream:pause
+      fun resume () = stream:resume
+      fun paused () = stream:paused
+      fun clear () = stream:clear
+      fun flush () = stream:flush
+    end
+  end
+
+  def
+    .AudioStream
+    .with_audio
+    open_stream = make_stream
+    AudioFormat = AF
+    AudioDevice = AD
+  end
+end
+
+let sdl3_audio = sdl3_audio_module ()

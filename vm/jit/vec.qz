@@ -76,11 +76,12 @@ fun emit_vec () = c.within do
     inv_need_int = arr u8 8, nfp = int
   ]
 
-  fun v_emit(id, hv) = c.within do void (emit_at(ref (g_jit.code_cur), g_jit.code_end, id, hv, 0)); nil end
+  fun v_emit_h(id, hv, qh) = c.within do void (emit_at(g_jit.ecur, deref (g_jit.eend), id, hv, 0, qh)); nil end
+  fun v_emit(id, hv) = c.within do v_emit_h(id, hv, u8 QH_DEFAULT); nil end
 
-  static fun v_emit_site(id: int, hv: ptr u64, target: ptr (const void), bail: ptr (const void),
-                         ovf_sites: ptr Site, novf: ptr int): void =
-    void (emit_at(ref (g_jit.code_cur), g_jit.code_end, id, hv, 1))
+  static fun v_emit_site_h(id: int, hv: ptr u64, target: ptr (const void), bail: ptr (const void),
+                           ovf_sites: ptr Site, novf: ptr int, qh: u8): void =
+    void (emit_at(g_jit.ecur, deref (g_jit.eend), id, hv, 1, qh))
     for i in range(0, g_jit.nsites) do
       let sym = int (g_jit.sites[i].sym)
       if sym == H_TARGET and target != null then
@@ -94,6 +95,11 @@ fun emit_vec () = c.within do
         end
       end
     end
+  end
+
+  static fun v_emit_site(id: int, hv: ptr u64, target: ptr (const void), bail: ptr (const void),
+                         ovf_sites: ptr Site, novf: ptr int): void =
+    v_emit_site_h(id, hv, target, bail, ovf_sites, novf, u8 QH_DEFAULT)
   end
 
   static fun dead_fp_loc_idx(js: ptr (const JitState), fp_off: u64, pc: u32): int =
@@ -1220,7 +1226,7 @@ fun emit_vec () = c.within do
         memset(hv, 0, sizeof hv); v_emit(U1 UOP_UNBOX_PTR ep, hv)
         memset(hv, 0, sizeof hv); v_emit(U2 UOP_GROW_LEN ep ep, hv)
       else
-        memset(hv, 0, sizeof hv); hv[H_K64] = vp.end_off; v_emit(U1 UOP_MOV_IMM ep, hv)
+        memset(hv, 0, sizeof hv); hv[H_K64] = vp.end_off; v_emit_h(U1 UOP_MOV_IMM ep, hv, u8 QH_PTR)
         memset(hv, 0, sizeof hv); v_emit(U2 UOP_GROW_LEN ep ep, hv)
       end
     end
@@ -1239,18 +1245,18 @@ fun emit_vec () = c.within do
         if b.need_grow != u8 0 then memset(hv, 0, sizeof hv); v_emit_site(U1 UOP_GUARD_GROW pg, hv, null, scalar_addr, null, null) end
         if b.need_shape != u8 0 then
           memset(hv, 0, sizeof hv); hv[H_A] = u64 (b.shape)
-          v_emit_site(U1 (select(b.need_unbox != u8 0, UOP_GUARD_SHAPE, UOP_GUARD_SHAPE_P)) pg, hv, null, scalar_addr, null, null)
+          v_emit_site_h(U1 (select(b.need_unbox != u8 0, UOP_GUARD_SHAPE, UOP_GUARD_SHAPE_P)) pg, hv, null, scalar_addr, null, null, u8 QH_GROW_AUX)
         end
         if b.need_unbox != u8 0 then memset(hv, 0, sizeof hv); v_emit(U1 UOP_UNBOX_PTR pg, hv) end
       else if b.orig == u8 VO_FP then
         memset(hv, 0, sizeof hv); hv[H_A] = b.off; v_emit(U1 UOP_LOAD_FP pg, hv)
         memset(hv, 0, sizeof hv); v_emit_site(U1 UOP_GUARD_GROW pg, hv, null, scalar_addr, null, null)
-        memset(hv, 0, sizeof hv); hv[H_A] = u64 (b.shape); v_emit_site(U1 UOP_GUARD_SHAPE pg, hv, null, scalar_addr, null, null)
+        memset(hv, 0, sizeof hv); hv[H_A] = u64 (b.shape); v_emit_site_h(U1 UOP_GUARD_SHAPE pg, hv, null, scalar_addr, null, null, u8 QH_GROW_AUX)
         memset(hv, 0, sizeof hv); v_emit(U1 UOP_UNBOX_PTR pg, hv)
       else
         memset(hv, 0, sizeof hv); hv[H_A] = u64 (b.shape); hv[H_K64] = b.off
-        v_emit_site(UOP_GUARD_SHAPE_K, hv, null, scalar_addr, null, null)
-        memset(hv, 0, sizeof hv); hv[H_K64] = b.off; v_emit(U1 UOP_MOV_IMM pg, hv)
+        v_emit_site_h(UOP_GUARD_SHAPE_K, hv, null, scalar_addr, null, null, u8 QH_GROW_AUX)
+        memset(hv, 0, sizeof hv); hv[H_K64] = b.off; v_emit_h(U1 UOP_MOV_IMM pg, hv, u8 QH_PTR)
       end
       if (b.aff_mask & u16 1) != u16 0 then
         memset(hv, 0, sizeof hv)
@@ -1340,8 +1346,8 @@ fun emit_vec () = c.within do
     var (arr Site 48) ovf_sites = zero; var int novf = 0
     var (arr u64 9) hv = zero
 
-    ubuf_flush (); align_code(ref (g_jit.code_cur), g_jit.code_end)
-    let vec_entry = g_jit.code_cur
+    ubuf_flush (); align_code(g_jit.ecur, deref (g_jit.eend))
+    let vec_entry = deref (g_jit.ecur)
     emit_preheader(vp, scalar_addr)
 
     for i in range(0, vp.nbcasts) do
@@ -1373,8 +1379,8 @@ fun emit_vec () = c.within do
       memset(hv, 0, sizeof hv); v_emit(UP UOP_VZERO_VEC (int (vp.red_vf)), hv)
     end
 
-    align_code(ref (g_jit.code_cur), g_jit.code_end)
-    let vloop = g_jit.code_cur
+    align_code(g_jit.ecur, deref (g_jit.eend))
+    let vloop = deref (g_jit.ecur)
     let st_op = select(vp.elem_kind == u8 GK_F64, UOP_VSTORE_F64, select(vp.elem_kind == u8 GK_I32, UOP_VSTORE_I32, UOP_VSTORE_U8))
 
     for i in range(0, vp.nnodes) do
@@ -1439,7 +1445,7 @@ fun emit_vec () = c.within do
     memset(hv, 0, sizeof hv); v_emit_site(UOP_JMP, hv, scalar_addr, null, null, null)
 
     if novf > 0 then
-      let ovf_bail = g_jit.code_cur
+      let ovf_bail = deref (g_jit.ecur)
       if vp.red_kind == u8 RED_I32_ADD then
         memset(hv, 0, sizeof hv); v_emit(U2 UOP_VRESTORE_R2 iv (int (vp.red_reg)), hv)
       end

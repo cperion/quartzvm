@@ -274,7 +274,7 @@ c.unit io_mod = do
     a[0]
   end
 
-  static fun string_clear_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+  export fun string_clear_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
     raw.stmt "(void)n;"
     let dst = as_u8_grow(a[0], "string:clear", r)
     dst.len = 0

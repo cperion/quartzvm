@@ -1569,6 +1569,29 @@ fun qpeg_module () =
     end
   end
 
+  fun collect_peg_dispatch_targets(code: grow) =
+    let out  = grow ()
+    let seen = []
+    fun add_t t =
+      let k = str t
+      if seen[k] == nil then
+        seen[k] = true
+        out:push t
+      end
+    end
+    for i = 0:
+      if i < code.len then
+        (code[i]) def
+          fun Choice t = add_t t
+          fun Call t   = add_t (i + 1)
+          fun _ ()     = nil
+        end
+        i + 1
+      end
+    end
+    out
+  end
+
   meta Compiled = def
     fun parse_at(self, s: str, init: int): Match =
       let n = s.len
@@ -1591,6 +1614,13 @@ fun qpeg_module () =
     fun scan(self, s: str)                 = ScanIter [ _pat = self, _s = s, _init = 0 ]
     fun show self   = (self._mach.show) ()
     fun disasm self = self.program:disasm
+    fun save_qbin(self, path: str) =
+      if self._mach != nil and self.program != nil then
+        (self._mach.seal) (collect_peg_dispatch_targets (self.program.code))
+      end
+      let aot_self = Compiled [ ..self, _mach = nil, program = nil, stats = nil, versions = nil, order = nil ]
+      @savebin(fun () do aot_self end, path)
+    end
   end
 
   fun compile_with(cfg, pat_or_prog) =
@@ -2072,7 +2102,8 @@ fun qpeg_module () =
         if n < 1 then @.error "qpeg.cap: at least 1 version per pc" end
         body (policy_vocab [ ..cfg, cap = n ])
       end
-      compile = fun pat_or_prog do compile_with(cfg, pat_or_prog) end
+      compile   = fun pat_or_prog do compile_with(cfg, pat_or_prog) end
+      load_qbin = fun (path: str) do (@loadbin path) () end
     end
   end
 

@@ -57,7 +57,7 @@ fun emit_lang_ctx () = c.within do
     i = i64, d = f64, line = int, file = cstr, span = u64, negatom = int, sp = int, pre = i32
   ]
 
-  enum SaKind = [ SAK_NONE = 0, SAK_STR = 1, SAK_GROW = 2, SAK_STR_NS = 3, SAK_MIXED = 4, SAK_TYPE_BASE = 16 ]
+  enum SaKind = [ SAK_NONE = 0, SAK_STR = 1, SAK_GROW = 2, SAK_STR_NS = 3, SAK_MIXED = 4, SAK_SCALAR = 5, SAK_TYPE_BASE = 16 ]
   enum SaBuiltin = [
     SABI_NONE = 0, SABI_GROW_EMPTY = 1, SABI_GROW_U8 = 2, SABI_GROW_I32 = 3, SABI_GROW_F64 = 4,
     SABI_GROW_VAL = 5, SABI_STR_NEW = 6, SABI_STR = 7, SABI_CONCAT = 8,

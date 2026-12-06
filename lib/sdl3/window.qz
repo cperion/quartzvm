@@ -1,0 +1,277 @@
+-- lib/sdl3/window.qz — SDL3 Window Policies, Frame Loop, Timing, Cursor & Clipboard
+--
+-- Activities stack cleanly in a flat spine terminated by `endall`:
+--   sdl3.vsync:
+--   resizable:
+--   title_fps:
+--   window "Title" 1280 720:
+--     frames: ... end
+--   endall
+
+import lib.sdl3.raw
+import lib.sdl3.input
+import lib.sdl3.draw
+
+fun sdl3_window_module () =
+  let raw = sdl3_raw
+  let inp = sdl3_input
+  let drw = sdl3_draw
+  let lib = raw.lib
+  let WF  = raw.WindowFlags
+  let Log = raw.Logical
+
+  fun compute_window_flags cfg =
+    (if cfg.fullscreen then WF.fullscreen else 0 end) |
+    (if cfg.hidden     then WF.hidden     else 0 end) |
+    (if cfg.borderless then WF.borderless else 0 end) |
+    (if cfg.resizable  then WF.resizable  else 0 end) |
+    (if cfg.high_dpi   then WF.high_pixel_density else 0 end)
+  end
+
+  fun open_window(cfg, title: str, w: int, h: int) body =
+    let init_flags = raw.Init.video | (if cfg.gamepad then raw.Init.gamepad else 0 end)
+    raw.check(lib.SDL_InitSubSystem init_flags, "sdl3.window", "SDL_InitSubSystem")
+    defer lib.SDL_QuitSubSystem init_flags
+
+    -- Window-scoped LIFO resource cleanup stack (textures, batches, TTF engines, gamepads)
+    let cleanups = grow ()
+    fun own fn = cleanups:push fn
+    fun run_cleanups () =
+      var i = cleanups.len - 1
+      for i >= 0 do
+        (cleanups[i]) ()
+        i = i - 1
+      end
+    end
+    defer run_cleanups ()
+
+    let flags = compute_window_flags cfg
+    let win = lib.SDL_CreateWindow(title, w * cfg.scale, h * cfg.scale, flags)
+    if ffi.is_null win then raw.fail("sdl3.window", "SDL_CreateWindow") end
+    defer lib.SDL_DestroyWindow win
+
+    let ren = lib.SDL_CreateRenderer(win, ffi.null)
+    if ffi.is_null ren then raw.fail("sdl3.window", "SDL_CreateRenderer") end
+    defer lib.SDL_DestroyRenderer ren
+
+    if cfg.vsync then
+      let _ = lib.SDL_SetRenderVSync(ren, 1)
+    end
+    let logical_mode = if cfg.pixel_art then Log.integer_scale else cfg.logical end
+    if logical_mode != Log.disabled then
+      raw.check(lib.SDL_SetRenderLogicalPresentation(ren, w, h, logical_mode),
+                "sdl3.window", "SDL_SetRenderLogicalPresentation")
+    end
+
+    let t0 = lib.SDL_GetTicksNS ()
+    let sz_w = grow.i32 1
+    let sz_h = grow.i32 1
+
+    let canvas = drw.make_canvas(ren, own)
+    let in_st  = inp.make_input_state win
+
+    fun seconds () = dbl (lib.SDL_GetTicksNS () - t0) / 1000000000.0
+    fun set_title(t: str) =
+      let _ = lib.SDL_SetWindowTitle(win, t)
+    end
+    fun set_fullscreen(on: bool) =
+      raw.check(lib.SDL_SetWindowFullscreen(win, on), "sdl3.window", "SDL_SetWindowFullscreen")
+    end
+    fun set_logical(lw: int, lh: int, mode: int) =
+      raw.check(lib.SDL_SetRenderLogicalPresentation(ren, lw, lh, mode),
+                "sdl3.window", "SDL_SetRenderLogicalPresentation")
+    end
+    fun window_size () =
+      let _ = lib.SDL_GetWindowSize(win, sz_w, sz_h)
+      [ width = sz_w[0], height = sz_h[0] ]
+    end
+    fun pixel_size () =
+      let _ = lib.SDL_GetWindowSizeInPixels(win, sz_w, sz_h)
+      [ width = sz_w[0], height = sz_h[0] ]
+    end
+
+    let cursor = def
+      fun show () =
+        let _ = lib.SDL_ShowCursor ()
+      end
+      fun hide () =
+        let _ = lib.SDL_HideCursor ()
+      end
+      fun relative(on: bool) =
+        raw.check(lib.SDL_SetWindowRelativeMouseMode(win, on), "sdl3.cursor", "SDL_SetWindowRelativeMouseMode")
+      end
+    end
+
+    let clipboard = def
+      fun get () =
+        let p = lib.SDL_GetClipboardText ()
+        if ffi.is_null p then ""
+        else
+          defer lib.SDL_free p
+          ffi.string p
+        end
+      end
+      fun set(s: str) =
+        raw.check(lib.SDL_SetClipboardText s, "sdl3.clipboard", "SDL_SetClipboardText")
+      end
+      fun has () = lib.SDL_HasClipboardText ()
+    end
+
+    let window_words = def
+      ..canvas
+      width  = w
+      height = h
+      .seconds
+      .set_title
+      .set_fullscreen
+      .set_logical
+      .window_size
+      .pixel_size
+      .cursor
+      .clipboard
+      .own
+      raw_window   = win
+      raw_renderer = ren
+      -- Input surface
+      held              = in_st.held
+      pressed           = in_st.pressed
+      released          = in_st.released
+      scancode_held     = in_st.scancode_held
+      scancode_pressed  = in_st.scancode_pressed
+      scancode_released = in_st.scancode_released
+      mods              = in_st.mods
+      mouse             = in_st.mouse
+      text_input        = in_st.text_input
+      gamepad           = in_st.gamepad
+      -- Vocabularies
+      Event         = inp.Event
+      IgnoreEvents  = inp.IgnoreEvents
+      Key           = inp.Key
+      Scancode      = inp.Scancode
+      Mod           = inp.Mod
+      MouseButton   = inp.MouseButton
+      GamepadButton = inp.GamepadButton
+      GamepadAxis   = inp.GamepadAxis
+      Color         = drw.Color
+      Blend         = raw.Blend
+      Scale         = raw.Scale
+      Flip          = raw.Flip
+      Logical       = raw.Logical
+      PixelFormat   = raw.PixelFormat
+      TextureAccess = raw.TextureAccess
+    end
+
+    fun frames frame_body =
+      let state = [
+        running = true, frame = 0,
+        last_ns = lib.SDL_GetTicksNS (),
+        last_title = 0.0, title_frames = 0
+      ]
+      let frame_ns = if cfg.fps > 0 then 1000000000 / cfg.fps else 0 end
+
+      for state.running do
+        let start_ns = lib.SDL_GetTicksNS ()
+        let dt = if state.frame == 0 then 0.0 else dbl (start_ns - state.last_ns) / 1000000000.0 end
+        state.last_ns = start_ns
+        let elapsed = dbl (start_ns - t0) / 1000000000.0
+
+        in_st.begin_frame ()
+        let evs = in_st.poll_all ()
+        for ev in evs do
+          ev def
+            ..inp.IgnoreEvents
+            fun Quit () = state.running = false
+          end
+        end
+
+        frame_body def
+          ..window_words
+          frame   = state.frame
+          dt      = dt
+          elapsed = elapsed
+          fun events () = evs
+          fun stop ()   = state.running = false
+        end
+
+        state.frame = state.frame + 1
+        if cfg.title_fps then
+          state.title_frames = state.title_frames + 1
+          let now = seconds ()
+          if now - state.last_title >= 1.0 then
+            let fps_val = dbl (state.title_frames) / (now - state.last_title)
+            set_title (title .. " — " .. str (int fps_val) .. " fps")
+            state.last_title = now
+            state.title_frames = 0
+          end
+        end
+        if frame_ns > 0 then
+          let spent = lib.SDL_GetTicksNS () - start_ns
+          if spent < frame_ns then lib.SDL_DelayNS (frame_ns - spent) end
+        end
+      end
+      state.frame
+    end
+
+    window_words.frames = frames
+    body window_words
+  end
+
+  fun policy_vocab cfg =
+    def
+      fun vsync body        = body (policy_vocab [ ..cfg, vsync = true ])
+      fun resizable body    = body (policy_vocab [ ..cfg, resizable = true ])
+      fun fullscreen body   = body (policy_vocab [ ..cfg, fullscreen = true ])
+      fun borderless body   = body (policy_vocab [ ..cfg, borderless = true ])
+      fun high_dpi body     = body (policy_vocab [ ..cfg, high_dpi = true ])
+      fun hidden body       = body (policy_vocab [ ..cfg, hidden = true ])
+      fun pixel_art body    = body (policy_vocab [ ..cfg, pixel_art = true ])
+      fun title_fps body    = body (policy_vocab [ ..cfg, title_fps = true ])
+      fun with_gamepad body = body (policy_vocab [ ..cfg, gamepad = true ])
+      fun scale(n: int) body =
+        if n < 1 then @.error "sdl3.scale: expected positive scale factor" end
+        body (policy_vocab [ ..cfg, scale = n ])
+      end
+      fun fps(n: int) body =
+        if n < 0 then @.error "sdl3.fps: expected non-negative fps" end
+        body (policy_vocab [ ..cfg, fps = n ])
+      end
+      fun logical(mode: int) body =
+        body (policy_vocab [ ..cfg, logical = mode ])
+      end
+      fun window (title: str) (w: int) (h: int) body =
+        open_window(cfg, title, w, h) body
+      end
+      -- Vocabularies accessible right after `import lib.sdl3`
+      Event         = inp.Event
+      IgnoreEvents  = inp.IgnoreEvents
+      Key           = inp.Key
+      Scancode      = inp.Scancode
+      Mod           = inp.Mod
+      MouseButton   = inp.MouseButton
+      GamepadButton = inp.GamepadButton
+      GamepadAxis   = inp.GamepadAxis
+      Color         = drw.Color
+      Blend         = raw.Blend
+      Scale         = raw.Scale
+      Flip          = raw.Flip
+      Logical       = raw.Logical
+      PixelFormat   = raw.PixelFormat
+      TextureAccess = raw.TextureAccess
+    end
+  end
+
+  let default_cfg = [
+    vsync = false, scale = 1, fps = 0, logical = Log.letterbox,
+    resizable = false, fullscreen = false, borderless = false,
+    high_dpi = false, hidden = false, pixel_art = false,
+    title_fps = false, gamepad = false
+  ]
+
+  def
+    .policy_vocab
+    .default_cfg
+    root = policy_vocab default_cfg
+  end
+end
+
+let sdl3_window = sdl3_window_module ()

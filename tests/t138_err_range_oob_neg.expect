@@ -1,0 +1,2 @@
+error: grow index out of bounds
+  at main (tests/t138_err_range_oob_neg.qz:6)

@@ -344,6 +344,16 @@ tpl("STORE_FP",       "d",     "FPSLOT(HOLE_A) = $D; NEXT();")
 tpl("STORE_FP_IMM",   "",      "FPSLOT(HOLE_A) = K64(); NEXT();")
 tpl("BR_TRUTHY",      "d",     "if (!IS_FALSY($D)) TARGET(); NEXT();")
 tpl("BR_FALSY",       "d",     "if (IS_FALSY($D)) TARGET(); NEXT();")
+tpl("BR_TAG",         "d",     "if (jit_val_tag($D) == (int)AU) TARGET(); NEXT();")
+tpl("BR_NTAG",        "d",     "if (jit_val_tag($D) != (int)AU) TARGET(); NEXT();")
+tpl("BR_GKIND",       "d",     "if (TAG_OF($D) == TAG_PTR && ((ObjHeader*)AS_PTR($D))->type == OBJ_GROW && (((ObjHeader*)AS_PTR($D))->aux & 255u) == AU) TARGET(); NEXT();")
+tpl("BR_NGKIND",      "d",     "if (!(TAG_OF($D) == TAG_PTR && ((ObjHeader*)AS_PTR($D))->type == OBJ_GROW && (((ObjHeader*)AS_PTR($D))->aux & 255u) == AU)) TARGET(); NEXT();")
+tpl("BR_GKIND_P",     "d",     "if ((((ObjHeader*)(uintptr_t)$D)->aux & 255u) == AU) TARGET(); NEXT();")
+tpl("BR_NGKIND_P",    "d",     "if ((((ObjHeader*)(uintptr_t)$D)->aux & 255u) != AU) TARGET(); NEXT();")
+tpl("BR_META",        "d",     "if (TAG_OF($D) == TAG_PTR && ((((ObjHeader*)AS_PTR($D))->type == OBJ_TABLE && g_shape_metas[((ObjHeader*)AS_PTR($D))->aux] == (ObjTable*)K64()) || (((ObjHeader*)AS_PTR($D))->type == OBJ_GROW && ((ObjGrow*)AS_PTR($D))->meta == (ObjTable*)K64()))) TARGET(); NEXT();")
+tpl("BR_NMETA",       "d",     "if (!(TAG_OF($D) == TAG_PTR && ((((ObjHeader*)AS_PTR($D))->type == OBJ_TABLE && g_shape_metas[((ObjHeader*)AS_PTR($D))->aux] == (ObjTable*)K64()) || (((ObjHeader*)AS_PTR($D))->type == OBJ_GROW && ((ObjGrow*)AS_PTR($D))->meta == (ObjTable*)K64())))) TARGET(); NEXT();")
+tpl("BR_META_P",      "d",     "if (g_shape_metas[((ObjHeader*)(uintptr_t)$D)->aux] == (ObjTable*)K64()) TARGET(); NEXT();")
+tpl("BR_NMETA_P",     "d",     "if (g_shape_metas[((ObjHeader*)(uintptr_t)$D)->aux] != (ObjTable*)K64()) TARGET(); NEXT();")
 tpl("GUARD_INT",      "d",     "if (TAG_OF($D) != TAG_INT) BAIL(); NEXT();")
 tpl("GUARD_DBL",      "d",     "if (!IS_DBL($D)) BAIL(); NEXT();")
 tpl("GUARD_NIL",      "d",     "if ($D != V_NIL) BAIL(); NEXT();")
@@ -353,6 +363,10 @@ tpl("GUARD_TABLE",    "d",     "if (TAG_OF($D) != TAG_PTR || ((ObjHeader*)AS_PTR
 tpl("GUARD_GROW",     "d",     "if (TAG_OF($D) != TAG_PTR || ((ObjHeader*)AS_PTR($D))->type != OBJ_GROW) BAIL(); NEXT();")
 tpl("GUARD_ACTOR",    "d",     "if (TAG_OF($D) != TAG_PTR || ((ObjHeader*)AS_PTR($D))->type != OBJ_ACTOR) BAIL(); NEXT();")
 tpl("GUARD_CPTR",     "d",     "if (TAG_OF($D) != TAG_CPTR) BAIL(); NEXT();")
+tpl("GUARD_GKIND",    "d",     "if ((((ObjHeader*)AS_PTR($D))->aux & 255u) != AU) BAIL(); NEXT();")
+tpl("GUARD_GKIND_P",  "d",     "if ((((ObjHeader*)(uintptr_t)$D)->aux & 255u) != AU) BAIL(); NEXT();")
+tpl("GUARD_META",     "d",     "if (g_shape_metas[((ObjHeader*)AS_PTR($D))->aux] != (ObjTable*)K64()) BAIL(); NEXT();")
+tpl("GUARD_META_P",   "d",     "if (g_shape_metas[((ObjHeader*)(uintptr_t)$D)->aux] != (ObjTable*)K64()) BAIL(); NEXT();")
 tpl("GUARD_ACTOR_K",  "d",     "if ($D != K64()) BAIL(); NEXT();")
 -- a boxed value specialized on: the register still holds exactly this constant
 tpl("GUARD_EQ_K",     "d",     "if ($D != K64()) BAIL(); NEXT();")
@@ -473,6 +487,55 @@ tpl("ALLOC_GROW", "d",
   "  *(uint64_t*)&g->h = OBJ_GROW | ((uint64_t)(uint32_t)K64() << 32);\n" ..
   "  g->meta = 0; g->data = 0; g->len = 0; g->cap = 0; g->buf = 0;\n" ..
   "  $D = (Val)(uintptr_t)g; NEXT();")
+tpl("ALLOC_GVAL_H", "ds",
+  "int32_t _n = AS_INT($S);\n" ..
+  "  uint32_t _un = (uint32_t)_n;\n" ..
+  "  uint32_t _gsz = (GROW_SIZE + 7u) & ~7u;\n" ..
+  "  uint32_t _bsz = _un ? (uint32_t)(sizeof(ObjArray) + (size_t)_un * sizeof(Val)) : 0u;\n" ..
+  "  uint32_t _tot = _gsz + _bsz;\n" ..
+  "  uint8_t* p = g_alloc.cur; uint8_t* nxt = p + _tot;\n" ..
+  "  if (__builtin_expect(_un > 15u || nxt > g_alloc.limit, 0)) {\n" ..
+  "    SPILL; ObjGrow* _g = vm_salloc_grow_slow(0u, GK_VAL, _n, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD;\n" ..
+  "    $D = (Val)(uintptr_t)_g; NEXT();\n" ..
+  "  }\n" ..
+  "  g_alloc.cur = nxt;\n" ..
+  "  ObjGrow* g = (ObjGrow*)p;\n" ..
+  "  *(uint64_t*)&g->h = OBJ_GROW | ((uint64_t)GK_VAL << 32);\n" ..
+  "  g->meta = 0; g->len = _un; g->cap = _un;\n" ..
+  "  if (_un) {\n" ..
+  "    ObjArray* _a = (ObjArray*)(p + _gsz);\n" ..
+  "    *(uint64_t*)&_a->h = OBJ_ARRAY | ((uint64_t)_un << 32);\n" ..
+  "    for (uint32_t _i = 0; _i < _un; _i++) { _a->v[_i] = V_NIL; __asm__(\"\" : \"+r\"(_i)); }\n" ..
+  "    g->buf = &_a->h; g->data = _a->v;\n" ..
+  "  } else { g->buf = 0; g->data = 0; }\n" ..
+  "  $D = (Val)(uintptr_t)g; NEXT();")
+tpl("ALLOC_GRAW_H", "ds",
+  "int32_t _n = AS_INT($S); uint32_t _gk = (uint32_t)K64();\n" ..
+  "  uint32_t _es = (_gk == GK_U8) ? 1u : (_gk == GK_I32 ? 4u : 8u);\n" ..
+  "  uint32_t _nul = (_gk == GK_U8);\n" ..
+  "  uint32_t _max = (128u - (uint32_t)sizeof(ObjRaw) - _nul) / _es;\n" ..
+  "  uint32_t _un = (uint32_t)_n;\n" ..
+  "  uint32_t _gsz = (GROW_SIZE + 7u) & ~7u;\n" ..
+  "  uint32_t _bytes = _un * _es + _nul;\n" ..
+  "  uint32_t _bsz = _bytes ? (((uint32_t)sizeof(ObjRaw) + _bytes + 7u) & ~7u) : 0u;\n" ..
+  "  uint32_t _tot = _gsz + _bsz;\n" ..
+  "  uint8_t* p = g_alloc.cur; uint8_t* nxt = p + _tot;\n" ..
+  "  if (__builtin_expect(_un > _max || nxt > g_alloc.limit, 0)) {\n" ..
+  "    SPILL; ObjGrow* _g = vm_salloc_grow_slow(0u, _gk, _n, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD;\n" ..
+  "    $D = (Val)(uintptr_t)_g; NEXT();\n" ..
+  "  }\n" ..
+  "  g_alloc.cur = nxt;\n" ..
+  "  ObjGrow* g = (ObjGrow*)p;\n" ..
+  "  *(uint64_t*)&g->h = OBJ_GROW | ((uint64_t)_gk << 32);\n" ..
+  "  g->meta = 0; g->len = _un; g->cap = _un;\n" ..
+  "  if (_bsz) {\n" ..
+  "    ObjRaw* _r = (ObjRaw*)(p + _gsz);\n" ..
+  "    *(uint64_t*)&_r->h = OBJ_RAW | ((uint64_t)_bytes << 32);\n" ..
+  "    uint32_t _qw = (_bytes + 7u) >> 3;\n" ..
+  "    for (uint32_t _i = 0; _i < _qw; _i++) { ((uint64_t*)_r->data)[_i] = 0; __asm__(\"\" : \"+r\"(_i)); }\n" ..
+  "    g->buf = &_r->h; g->data = _r->data;\n" ..
+  "  } else { g->buf = 0; g->data = 0; }\n" ..
+  "  $D = (Val)(uintptr_t)g; NEXT();")
 -- on a scope stack (GC.md §3): the same bump, on g_sstk[k]; the slow path moves to the next slab, never collects
 for k = 0:
   if k < 2 then
@@ -488,6 +551,61 @@ for k = 0:
       "  uint64_t _fl = ((uint64_t)" .. sf .. " << 16) | ((uint64_t)(_sd < 255u ? _sd : 255u) << 24);\n" ..
       "  *(uint64_t*)&g->h = OBJ_GROW | _fl | ((uint64_t)(uint32_t)K64() << 32);\n" ..
       "  g->meta = 0; g->data = 0; g->len = 0; g->cap = 0; g->buf = 0;\n" ..
+      "  $D = (Val)(uintptr_t)g; NEXT();")
+    tpl("ALLOC_GVAL_S" .. str k, "ds",
+      "int32_t _n = AS_INT($S);\n" ..
+      "  if (__builtin_expect((uint32_t)_n > 1016u, 0)) {\n" ..
+      "    SPILL; ObjGrow* _g = vm_salloc_grow_slow(" .. str (k + 1) .. "u, GK_VAL, _n, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD;\n" ..
+      "    $D = (Val)(uintptr_t)_g; NEXT();\n" ..
+      "  }\n" ..
+      "  uint32_t _un = (uint32_t)_n;\n" ..
+      "  uint32_t _gsz = (GROW_SIZE + 7u) & ~7u;\n" ..
+      "  uint32_t _bsz = _un ? (uint32_t)(sizeof(ObjArray) + (size_t)_un * sizeof(Val)) : 0u;\n" ..
+      "  uint32_t _tot = _gsz + _bsz;\n" ..
+      "  uint8_t* p = " .. sk .. ".cur; uint8_t* nxt = p + _tot;\n" ..
+      "  if (__builtin_expect(nxt > " .. sk .. ".limit, 0)) p = (uint8_t*)vm_salloc(" .. str k .. ", _tot);\n" ..
+      "  else " .. sk .. ".cur = nxt;\n" ..
+      "  uint32_t _sd = " .. sd .. ";\n" ..
+      "  uint64_t _fl = ((uint64_t)" .. sf .. " << 16) | ((uint64_t)(_sd < 255u ? _sd : 255u) << 24);\n" ..
+      "  ObjGrow* g = (ObjGrow*)p;\n" ..
+      "  *(uint64_t*)&g->h = OBJ_GROW | _fl | ((uint64_t)GK_VAL << 32);\n" ..
+      "  g->meta = 0; g->len = _un; g->cap = _un;\n" ..
+      "  if (_un) {\n" ..
+      "    ObjArray* _a = (ObjArray*)(p + _gsz);\n" ..
+      "    *(uint64_t*)&_a->h = OBJ_ARRAY | _fl | ((uint64_t)_un << 32);\n" ..
+      "    for (uint32_t _i = 0; _i < _un; _i++) { _a->v[_i] = V_NIL; __asm__(\"\" : \"+r\"(_i)); }\n" ..
+      "    g->buf = &_a->h; g->data = _a->v;\n" ..
+      "  } else { g->buf = 0; g->data = 0; }\n" ..
+      "  $D = (Val)(uintptr_t)g; NEXT();")
+    tpl("ALLOC_GRAW_S" .. str k, "ds",
+      "int32_t _n = AS_INT($S); uint32_t _gk = (uint32_t)K64();\n" ..
+      "  uint32_t _es = (_gk == GK_U8) ? 1u : (_gk == GK_I32 ? 4u : 8u);\n" ..
+      "  uint32_t _nul = (_gk == GK_U8);\n" ..
+      "  uint32_t _gsz = (GROW_SIZE + 7u) & ~7u;\n" ..
+      "  uint32_t _max = (8192u - _gsz - (uint32_t)sizeof(ObjRaw) - 8u) / _es;\n" ..
+      "  if (__builtin_expect((uint32_t)_n > _max, 0)) {\n" ..
+      "    SPILL; ObjGrow* _g = vm_salloc_grow_slow(" .. str (k + 1) .. "u, _gk, _n, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD;\n" ..
+      "    $D = (Val)(uintptr_t)_g; NEXT();\n" ..
+      "  }\n" ..
+      "  uint32_t _un = (uint32_t)_n;\n" ..
+      "  uint32_t _bytes = _un * _es + _nul;\n" ..
+      "  uint32_t _bsz = _bytes ? (((uint32_t)sizeof(ObjRaw) + _bytes + 7u) & ~7u) : 0u;\n" ..
+      "  uint32_t _tot = _gsz + _bsz;\n" ..
+      "  uint8_t* p = " .. sk .. ".cur; uint8_t* nxt = p + _tot;\n" ..
+      "  if (__builtin_expect(nxt > " .. sk .. ".limit, 0)) p = (uint8_t*)vm_salloc(" .. str k .. ", _tot);\n" ..
+      "  else " .. sk .. ".cur = nxt;\n" ..
+      "  uint32_t _sd = " .. sd .. ";\n" ..
+      "  uint64_t _fl = ((uint64_t)" .. sf .. " << 16) | ((uint64_t)(_sd < 255u ? _sd : 255u) << 24);\n" ..
+      "  ObjGrow* g = (ObjGrow*)p;\n" ..
+      "  *(uint64_t*)&g->h = OBJ_GROW | _fl | ((uint64_t)_gk << 32);\n" ..
+      "  g->meta = 0; g->len = _un; g->cap = _un;\n" ..
+      "  if (_bsz) {\n" ..
+      "    ObjRaw* _r = (ObjRaw*)(p + _gsz);\n" ..
+      "    *(uint64_t*)&_r->h = OBJ_RAW | _fl | ((uint64_t)_bytes << 32);\n" ..
+      "    uint32_t _qw = (_bytes + 7u) >> 3;\n" ..
+      "    for (uint32_t _i = 0; _i < _qw; _i++) { ((uint64_t*)_r->data)[_i] = 0; __asm__(\"\" : \"+r\"(_i)); }\n" ..
+      "    g->buf = &_r->h; g->data = _r->data;\n" ..
+      "  } else { g->buf = 0; g->data = 0; }\n" ..
       "  $D = (Val)(uintptr_t)g; NEXT();")
     tpl("ALLOC_TABLE_S" .. str k, "d",
       "uint8_t* p = " .. sk .. ".cur; uint8_t* n = p + TABLE_SIZE;\n" ..
@@ -532,7 +650,18 @@ tpl("GROW_SET_I32",   "das",    "ObjGrow* g = (ObjGrow*)(uintptr_t)$D; uint32_t 
 tpl("GROW_SET_I32_K", "ds",     "ObjGrow* g = (ObjGrow*)(uintptr_t)$D; uint32_t i = (uint32_t)AS_INT($S); if (__builtin_expect(i >= g->len, 0)) BAIL(); ((int32_t*)g->data)[i] = A32; NEXT();")
 tpl("GROW_SET_F64",   "D A Bf", "ObjGrow* g = (ObjGrow*)(uintptr_t)$D; uint32_t i = (uint32_t)AS_INT($A); if (__builtin_expect(i >= g->len, 0)) BAIL(); ((double*)g->data)[i] = $B; NEXT();")
 tpl("GROW_SET_VAL",   "das",    "ObjGrow* g = (ObjGrow*)(uintptr_t)$D; uint32_t i = (uint32_t)AS_INT($A); if (__builtin_expect(i >= g->len, 0)) BAIL(); ((Val*)g->data)[i] = $B; NEXT();")
-tpl("GROW_SET_VAL_K", "ds",     "ObjGrow* g = (ObjGrow*)(uintptr_t)$D; uint32_t i = (uint32_t)AS_INT($S); if (__builtin_expect(i >= g->len, 0)) BAIL(); ((Val*)g->data)[i] = K64(); NEXT();")
+tpl("GROW_SET_VAL_K",    "ds",     "ObjGrow* g = (ObjGrow*)(uintptr_t)$D; uint32_t i = (uint32_t)AS_INT($S); if (__builtin_expect(i >= g->len, 0)) BAIL(); ((Val*)g->data)[i] = K64(); NEXT();")
+tpl("GROW_GET_U8_NB",    "das",    "ObjGrow* g = (ObjGrow*)(uintptr_t)$A; uint32_t i = (uint32_t)AS_INT($B); $D = (uint32_t)((uint8_t*)g->data)[i]; NEXT();")
+tpl("GROW_GET_I32_NB",   "das",    "ObjGrow* g = (ObjGrow*)(uintptr_t)$A; uint32_t i = (uint32_t)AS_INT($B); $D = (uint32_t)((int32_t*)g->data)[i]; NEXT();")
+tpl("GROW_GET_F64_NB",   "Df A B", "ObjGrow* g = (ObjGrow*)(uintptr_t)$A; uint32_t i = (uint32_t)AS_INT($B); $D = ((double*)g->data)[i]; NEXT();")
+tpl("GROW_GET_VAL_NB",   "das",    "ObjGrow* g = (ObjGrow*)(uintptr_t)$A; uint32_t i = (uint32_t)AS_INT($B); $D = ((Val*)g->data)[i]; NEXT();")
+tpl("GROW_SET_U8_NB",    "das",    "ObjGrow* g = (ObjGrow*)(uintptr_t)$D; uint32_t i = (uint32_t)AS_INT($A); ((uint8_t*)g->data)[i] = (uint8_t)AS_INT($B); NEXT();")
+tpl("GROW_SET_U8_K_NB",  "ds",     "ObjGrow* g = (ObjGrow*)(uintptr_t)$D; uint32_t i = (uint32_t)AS_INT($S); ((uint8_t*)g->data)[i] = (uint8_t)A32; NEXT();")
+tpl("GROW_SET_I32_NB",   "das",    "ObjGrow* g = (ObjGrow*)(uintptr_t)$D; uint32_t i = (uint32_t)AS_INT($A); ((int32_t*)g->data)[i] = AS_INT($B); NEXT();")
+tpl("GROW_SET_I32_K_NB", "ds",     "ObjGrow* g = (ObjGrow*)(uintptr_t)$D; uint32_t i = (uint32_t)AS_INT($S); ((int32_t*)g->data)[i] = A32; NEXT();")
+tpl("GROW_SET_F64_NB",   "D A Bf", "ObjGrow* g = (ObjGrow*)(uintptr_t)$D; uint32_t i = (uint32_t)AS_INT($A); ((double*)g->data)[i] = $B; NEXT();")
+tpl("GROW_SET_VAL_NB",   "das",    "ObjGrow* g = (ObjGrow*)(uintptr_t)$D; uint32_t i = (uint32_t)AS_INT($A); ((Val*)g->data)[i] = $B; NEXT();")
+tpl("GROW_SET_VAL_K_NB", "ds",     "ObjGrow* g = (ObjGrow*)(uintptr_t)$D; uint32_t i = (uint32_t)AS_INT($S); ((Val*)g->data)[i] = K64(); NEXT();")
 
 fun grow_push_body(slow_arg, store_stmt) =
   "ObjGrow* g = (ObjGrow*)(uintptr_t)$D; uint32_t n = g->len;\n" ..
@@ -541,6 +670,17 @@ fun grow_push_body(slow_arg, store_stmt) =
   "  } else { " .. store_stmt .. " g->len = n + 1; }\n" ..
   "  NEXT();"
 end
+-- `a:push [..]` on a C struct array: the next element (zeroed), its address in $D, the buffer pinned in the frame
+-- slot K64B (the element is a view); K64 is the CStructMeta. The buffer grows on the slow path only.
+tpl("CARRAY_PUSH_PTR", "ds",
+  "ObjGrow* _g = (ObjGrow*)(uintptr_t)$S; uint32_t _es = ((CStructMeta*)K64())->size; uint32_t _n = _g->len;\n" ..
+  "  if (__builtin_expect(_g->buf == 0 || (_n + 1) * _es > _g->buf->aux, 0)) {\n" ..
+  "    SPILL; vm_carray_reserve_slow(_g, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD;\n" ..
+  "    _g = (ObjGrow*)(uintptr_t)$S;\n" ..
+  "  }\n" ..
+  "  uint8_t* _p = (uint8_t*)_g->data + (uintptr_t)_n * _es; __builtin_memset(_p, 0, _es); _g->len = _n + 1;\n" ..
+  "  FPSLOT(K64B()) = MKPTR(_g->buf);\n" ..
+  "  $D = (Val)(uintptr_t)_p; NEXT();")
 tpl("GROW_PUSH_U8",  "ds",   grow_push_body("MKINT(AS_INT($S))", "((uint8_t*)g->data)[n] = (uint8_t)AS_INT($S); ((uint8_t*)g->data)[n + 1] = 0;"))
 tpl("GROW_PUSH_I32", "ds",   grow_push_body("MKINT(AS_INT($S))", "((int32_t*)g->data)[n] = AS_INT($S);"))
 tpl("GROW_PUSH_F64", "D Sf", grow_push_body("val_mkdbl($S)",     "((double*)g->data)[n] = $S;"))
@@ -568,6 +708,7 @@ tpl("GROW_APPEND_U8", "ds",
   "    uint32_t a, b; __builtin_memcpy(&a, p, 4); __builtin_memcpy(&b, p + m - 4, 4); __builtin_memcpy(d, &a, 4); __builtin_memcpy(d + m - 4, &b, 4);\n" ..
   "  } else if (m != 0) { uint8_t a = p[0], b = p[m >> 1], c = p[m - 1]; d[0] = a; d[m >> 1] = b; d[m - 1] = c; }\n" ..
   "  d[m] = 0; g->len = n + m; NEXT();")
+tpl("GROW_CLEAR_U8", "d", "ObjGrow* g = (ObjGrow*)(uintptr_t)$D; g->len = 0; if (g->data) ((uint8_t*)g->data)[0] = 0; NEXT();")
 
 tpl("GENERIC_GETI",  "das", "SPILL; $D = vm_grow_geti($A, $B, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); NEXT();")
 tpl("GENERIC_SETI",  "das", "SPILL; vm_grow_seti(regs, $DI, $AI, $BI, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();")
@@ -577,8 +718,11 @@ tpl("GENERIC_IS",    "das", "SPILL; $D = vm_is_type($A, $B, regs, fp, AU, (uint3
 tpl("ERROR_BOUNDS",  "",    "NOTE_IP; vm_error_bounds();")
 tpl("GUARD_SHAPE",   "d",   "if (((ObjHeader*)AS_PTR($D))->aux != AU) BAIL(); NEXT();")
 tpl("GUARD_SHAPE_P", "d",   "if (((ObjHeader*)(uintptr_t)$D)->aux != AU) BAIL(); NEXT();")
+tpl("TEST_SHAPE_BIT",   "d", "if ((((ObjHeader*)AS_PTR($D))->aux & AU) != 0u) BAIL(); NEXT();")
+tpl("TEST_SHAPE_BIT_P", "d", "if ((((ObjHeader*)(uintptr_t)$D)->aux & AU) != 0u) BAIL(); NEXT();")
 tpl("GUARD_SHAPE_K", "",    "if (((ObjHeader*)K64())->aux != AU) BAIL(); NEXT();")
 tpl("SET_SHAPE",     "d",   "((ObjHeader*)(uintptr_t)$D)->aux = AU; NEXT();")
+tpl("SET_GROW_META", "d",   "ObjGrow* _g = (ObjGrow*)(uintptr_t)$D; _g->meta = (ObjTable*)K64(); _g->h.aux = AU; NEXT();")
 tpl("GUARD_PROTO",   "d",   "if (((ObjClosure*)AS_PTR($D))->proto != (struct Proto*)K64()) BAIL(); NEXT();")
 tpl("GUARD_PROTO_P", "d",   "if (((ObjClosure*)(uintptr_t)$D)->proto != (struct Proto*)K64()) BAIL(); NEXT();")
 tpl("GUARD_ARITY",   "d",
@@ -1392,6 +1536,21 @@ let COMMON =
   "#define DBITS(x)  ({ double _x = (x); uint64_t _u; __builtin_memcpy(&_u, &_x, 8); _u; })\n" ..
   "#define FPSLOT(off) (*(Val*)((char*)fp + (intptr_t)(off)))\n" ..
   "#define CALLEE_FP ((Val*)((char*)fp + (intptr_t)HOLE_A))\n" ..
+  "static inline int jit_val_tag(Val v) {\n" ..
+  "  if (IS_INT(v)) return 1;\n" ..
+  "  if (IS_DBL(v)) return 2;\n" ..
+  "  if (v == V_NIL) return 3;\n" ..
+  "  if (v == V_FALSE || v == V_TRUE) return 4;\n" ..
+  "  if (IS_CPTR(v)) return 9;\n" ..
+  "  if (IS_PTR(v)) {\n" ..
+  "    uint8_t t = ((ObjHeader*)AS_PTR(v))->type;\n" ..
+  "    if (t == OBJ_CLOSURE) return 5;\n" ..
+  "    if (t == OBJ_TABLE) return 6;\n" ..
+  "    if (t == OBJ_GROW) return 7;\n" ..
+  "    if (t == OBJ_ACTOR) return 8;\n" ..
+  "  }\n" ..
+  "  return 0;\n" ..
+  "}\n" ..
   "static inline Val ffi_box_u64(uint64_t x) {\n" ..
   "  if (x <= (uint64_t)INT32_MAX) return MKINT((int32_t)x);\n" ..
   "  if ((int64_t)x >= 0) return val_mkdbl((double)(int64_t)x);\n" ..
@@ -2362,9 +2521,23 @@ fun run_extract(outh, outbin, objs, keys) =
     ninv = ninv + st.inverted
   end
 
+  var h1 = 216613626
+  var h2 = 16777619
+  for hi = 0:
+    if hi < fb.len then
+      let b = fb[hi]
+      h1 = ((h1 & 1073741823) << 1) ^ (h1 >> 30) ^ b ^ ((h1 & 16777215) << 7)
+      h2 = ((h2 & 134217727) << 4) ^ (h2 >> 27) ^ (b << 11) ^ (h1 & 255)
+      hi + 1
+    end
+  end
+  h1 = (h1 ^ idx ^ (hcount << 7)) & 2147483647
+  h2 = (h2 ^ codeoff ^ (rtsyms.len << 13)) & 2147483647
+
   let fo = buf_new ()
   buf_put(fo, "/* GENERATED by gen/semantics.qz extract — do not edit. */\n")
   buf_put(fo, "#define ST_COUNT " .. str idx .. "\n#define ST_CODE_BYTES " .. str codeoff .. "\n")
+  buf_put(fo, "#define ST_CODE_HASH_HI " .. str h1 .. "u\n#define ST_CODE_HASH_LO " .. str h2 .. "u\n")
   buf_put(fo, "static const StencilDesc st_desc[ST_COUNT] = {\n")
   buf_put(fo, descs)
   buf_put(fo, "\n};\nstatic const StencilHole st_holes[" .. str (if hcount > 0 then hcount else 1 end) .. "] = {\n")

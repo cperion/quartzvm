@@ -1,0 +1,2366 @@
+-- vm/jit/qbin.qz — `.qbin` AOT Binary Serializer, Relocations, & Single-Pass Loader (Slice 2)
+--
+-- Serializes SBBV-compiled programs or reachable closures into relocatable `.qbin`
+-- images (`QBIN`), and loads them in one linear pass for `qvm`, `quartz run`,
+-- `@loadbin`, `lbbv/peg.qz`, and `lib/qasm.qz`.
+
+import lib.c
+import lib.c_arena
+import vm.kit.c_kit
+import vm.spec.abi
+import vm.spec.bc_spec
+import vm.spec.jit_spec
+import vm.gen.semantics
+import vm.jit.ctx
+import vm.jit.emit
+import vm.jit.state
+import vm.jit.sbbv
+
+-- Staging-time helper: build UOP range predicate directly from `SEM.T` in exact order
+fun uop_range_expr(id_c, target_names) =
+  var expr = "(0"
+  for k = 0:
+    if k < SEM.T.len then
+      let nm = SEM.T[k].name
+      var hit = false
+      for j = 0:
+        if j < target_names.len then
+          if nm == target_names[j] then hit = true end
+          j + 1
+        end
+      end
+      if hit then
+        let lo = "UOP_" .. nm
+        let hi = if k + 1 < SEM.T.len then "UOP_" .. SEM.T[k + 1].name else "UOP__COUNT" end
+        expr = expr .. " || ((" .. id_c .. ") >= " .. lo .. " && (" .. id_c .. ") < " .. hi .. ")"
+      end
+      k + 1
+    end
+  end
+  expr .. ")"
+end
+
+fun emit_qbin () = c.within do
+  raw.stmt "#define QBIN_RT_COUNT (0 RT_SYM_LIST(RT_COUNT_X))"
+  raw.decl "__asm__(\".section .rodata\\n.balign 16\\n.globl qz_prelude_qbin_start\\n.globl qz_prelude_qbin_end\\nqz_prelude_qbin_start:\\n.incbin \\\"prelude.qbin\\\"\\nqz_prelude_qbin_end:\\n.previous\\n\");"
+  raw.decl "extern const uint8_t qz_prelude_qbin_start[];"
+  raw.decl "extern const uint8_t qz_prelude_qbin_end[];"
+
+  define QBIN_MAGIC          = lit(u32, "0x4E494251u")
+  define QBIN_VERSION        = 1
+  define QBIN_HYBRID         = 1
+  define QBIN_STRICT         = 2
+  define QBIN_FEAT_AVX2_FMA  = 4
+  define QBIN_PRELUDE        = 8
+
+  -- QRelocTarget kinds
+  define QR_RT_SYM     = 0   -- idx -> rt_addr[idx]
+  define QR_SYM        = 1   -- idx -> loaded_syms[idx]
+  define QR_GLOBAL     = 2   -- idx -> uintptr(&g_globals[loaded_globals[idx]])
+  define QR_PROTO      = 3   -- idx -> uintptr(loaded_protos[idx])
+  define QR_PROTO_CFUNC = 4  -- idx -> uintptr(loaded_protos[idx].cfunc)
+  define QR_PROTO_ENTRY = 5  -- idx -> uintptr(loaded_protos[idx].entry)
+  define QR_CONST      = 6   -- idx -> Val(loaded_consts[idx])
+  define QR_CONST_PTR  = 7   -- idx -> uintptr(as_ptr ObjHeader (loaded_consts[idx]))
+  define QR_SHAPE      = 8   -- idx -> u64(loaded_shapes[idx])
+  define QR_GROW_AUX   = 9   -- idx -> u64(loaded_grow_aux[idx])
+  define QR_STUB       = 10  -- idx -> stub_site(loaded_stubs[idx], Site)
+  define QR_CODE_OFF   = 11  -- idx -> uintptr(code_base + idx)
+
+  -- QConstKind
+  define QC_SCALAR      = 0  -- sval: Val
+  define QC_STR         = 1  -- UTF-8 slice (bytes_off, len)
+  define QC_GLOBAL_META = 2  -- g_globals[0]
+  define QC_STRING_META = 3  -- g_string_meta
+  define QC_META_FIELD  = 4  -- table_get(parent_const, sym)
+  define QC_PROTO_CLO   = 5  -- loaded_protos[pidx].closure
+  define QC_TABLE       = 6  -- shape_idx, flags (OF_SEALED), items (fields_off, nfields)
+  define QC_GROW        = 7  -- gk, aux_idx, len, items/bytes_off
+  define QC_CLOSURE     = 8  -- pidx, items (upv_off, nupv)
+  define QC_OBJ_META    = 9  -- shape_meta / grow_meta of parent_const (aux)
+
+  -- QProtoKind
+  define QP_USER         = 0
+  define QP_BASE_PROTO   = 1
+  define QP_BUILTIN_NAME = 2
+
+  -- QValKind (typed tagged value reference in QConst/QShape/QProto)
+  define QV_RAW   = 0  -- inline scalar Val (`raw`)
+  define QV_CONST = 1  -- `QConst` index (`idx`)
+
+  struct QVal = [
+    kind = u8,
+    _p0  = u8,
+    _p1  = u16,
+    idx  = u32,
+    raw  = Val
+  ]
+
+  struct QSym = [
+    off = u32,
+    len = u32
+  ]
+
+  struct QGrowAuxRec = [
+    gk         = u8,
+    has_meta   = u8,
+    _pad       = u16,
+    meta_const = u32
+  ]
+
+  struct QShapeFieldRec = [
+    sym  = u32,
+    tag  = u8,
+    isc  = u8,
+    _pad = u16,
+    cv   = QVal
+  ]
+
+  struct QShapeRec = [
+    has_meta   = u8,
+    _p0        = u8,
+    _p1        = u16,
+    meta_const = u32,
+    field0     = u32,
+    nfields    = u32
+  ]
+
+  struct QConstRec = [
+    kind       = u8,
+    sub_kind   = u8,
+    obj_flags  = u8,
+    _pad       = u8,
+    aux        = u32,    -- parent_const / pidx / shape_idx / grow_aux_idx
+    sym        = u32,    -- QSym idx for QC_META_FIELD
+    off        = u32,    -- byte offset / qval item offset
+    len        = u32,    -- string bytes / field count / grow len / nupv
+    sval       = Val
+  ]
+
+  struct QGlobalRec = [
+    name_sym = u32,
+    is_const = u8,
+    is_once  = u8,
+    _pad     = u16,
+    init_val = QVal
+  ]
+
+  struct QLocalDbgRec = [
+    sym      = u32,
+    decl_rel = u32,
+    start_pc = u16,
+    end_pc   = u16,
+    home_reg = i8,
+    slot_idx = u8,
+    _pad     = u16
+  ]
+
+  struct QProtoRec = [
+    kind         = u8,
+    nargs        = u8,
+    vararg       = u8,
+    nlocals      = u8,
+    nupv         = u8,
+    wmask        = u8,
+    shape_pure   = u8,
+    mutates_upv  = u8,
+    over         = u8,
+    pure         = u8,
+    has_dbg      = u8,
+    _pad         = u8,
+    base_idx     = u32,  -- QP_BASE_PROTO: index in base prelude; QP_BUILTIN_NAME: QSym idx
+    name_sym     = u32,
+    entry_off    = u32,  -- offset into code[], or UINT32_MAX
+    code_off     = u32,  -- byte offset of u16[] code in blob
+    ncode        = u32,
+    const0       = u32,  -- index into qvals[]
+    nconsts      = u32,
+    dbg_file_sym = u32,
+    dbg_decl_len = u16,
+    dbg_nloc     = u16,
+    dbg_decl_line = u32,
+    dbg_anchor   = u32,
+    dbg_body_len = u32,
+    dbg_pcrel_off = u32,
+    dbg_loc0     = u32
+  ]
+
+  struct QReloc = [
+    code_off    = u32,
+    rkind       = u8,
+    target_kind = u8,
+    site_sym    = u8,
+    site_is_jmp = u8,
+    add         = i32,
+    idx         = u32,
+    insn_off    = u32
+  ]
+
+  struct QStubRec = [
+    kind        = u8,
+    aux         = u8,
+    aux2        = u8,
+    has_js      = u8,
+    pc          = u32,
+    proto_idx   = u32,
+    entry_proto = u32,
+    aux_qval    = QVal,
+    snap_off    = u32,
+    snap_len    = u32
+  ]
+
+  struct QSpanRec = [
+    lo_off = u32,
+    hi_off = u32,
+    region = u8,
+    n      = u8,
+    _pad   = u16,
+    protos = arr u32 9,
+    pcs    = arr u32 9,
+    has_pc = arr u8 9,
+    _p3    = arr u8 3
+  ]
+
+  struct QInternalFixup = [
+    patch_in_adap  = u8,
+    target_in_adap = u8,
+    rkind          = u8,
+    _pad           = u8,
+    patch_off      = u32,
+    target_off     = u32,
+    add            = i32
+  ]
+
+  struct QBinHeader = [
+    magic           = u32,
+    version         = u16,
+    flags           = u16,
+    stencil_hash    = u64,
+    entry_proto     = u32,
+    entry_clo_const = u32,
+    nglobals        = u32,
+    has_meta        = u8,
+    has_meta_root   = u8,
+    upv_immutable   = u8,
+    has_vararg      = u8,
+    sym_off         = u32, nsyms       = u32,
+    grow_aux_off    = u32, ngrow_aux   = u32,
+    sfield_off      = u32, nsfields    = u32,
+    shape_off       = u32, nshapes     = u32,
+    qval_off        = u32, nqvals      = u32,
+    const_off       = u32, nconsts     = u32,
+    global_off      = u32, nglobal_rec = u32,
+    proto_off       = u32, nprotos     = u32,
+    locdbg_off      = u32, nlocdbg     = u32,
+    code_off        = u32, code_len    = u32,
+    reloc_off       = u32, nrelocs     = u32,
+    stub_off        = u32, nstubs      = u32,
+    span_off        = u32, nspans      = u32,
+    blob_off        = u32, blob_len    = u32
+  ]
+
+  struct QMetaPath = [
+    parent_ptr = u64,
+    sym        = u32,
+    _pad       = u32
+  ]
+
+  grow_vec QSymVec       = QSym
+  grow_vec QGrowAuxVec   = QGrowAuxRec
+  grow_vec QSFieldVec    = QShapeFieldRec
+  grow_vec QShapeVec     = QShapeRec
+  grow_vec QValVec       = QVal
+  grow_vec QConstVec     = QConstRec
+  grow_vec QGlobalVec    = QGlobalRec
+  grow_vec QProtoVec     = QProtoRec
+  grow_vec QLocDbgVec    = QLocalDbgRec
+  grow_vec QRelocVec     = QReloc
+  grow_vec QStubVec      = QStubRec
+  grow_vec QSpanVec      = QSpanRec
+  grow_vec QFixupVec     = QInternalFixup
+  grow_vec QByteVec      = u8
+  grow_vec QU32Vec       = u32
+
+  hash_map QPtrMap = [
+    key  = u64,
+    val  = u32,
+    hash = fun k do u32 ((k ^ (k >> u64 32)) * lit(u64, "2654435761ull")) end,
+    eq   = fun a b do a == b end
+  ]
+  hash_map QU32Map = [
+    key  = u32,
+    val  = u32,
+    hash = fun k do u32 (k * lit(u32, "2654435761u")) end,
+    eq   = fun a b do a == b end
+  ]
+  hash_map QMetaMap = [
+    key  = u64,
+    val  = QMetaPath,
+    hash = fun k do u32 ((k ^ (k >> u64 32)) * lit(u64, "2654435761ull")) end,
+    eq   = fun a b do a == b end
+  ]
+
+  struct QBinCtx = [
+    recording    = int,
+    base_nprotos = int,
+    syms         = QSymVec,
+    sym_map      = QU32Map,
+    grow_auxs    = QGrowAuxVec,
+    gaux_map     = QU32Map,
+    sfields      = QSFieldVec,
+    shapes       = QShapeVec,
+    shape_map    = QU32Map,
+    qvals        = QValVec,
+    consts       = QConstVec,
+    const_map    = QPtrMap,
+    globals      = QGlobalVec,
+    global_orig  = QU32Vec,
+    global_map   = QU32Map,
+    protos       = QProtoVec,
+    proto_map    = QPtrMap,
+    locdbgs      = QLocDbgVec,
+    relocs       = QRelocVec,
+    stubs        = QStubVec,
+    stub_map     = QPtrMap,
+    spans        = QSpanVec,
+    fixups       = QFixupVec,
+    blob         = QByteVec,
+    meta_map     = QMetaMap,
+    prelude_delta = ptr ObjGrow,
+    reloc_err    = int
+  ]
+
+  var QBinCtx g_qbin = zero
+
+  static fun qbin_reset(): void =
+    g_qbin.recording = 0
+    g_qbin.base_nprotos = asm_base_nprotos ()
+    g_qbin.prelude_delta = null
+    g_qbin.syms.stk        = i32 (-1); g_qbin.syms.len        = i32 0
+    g_qbin.grow_auxs.stk   = i32 (-1); g_qbin.grow_auxs.len   = i32 0
+    g_qbin.sfields.stk     = i32 (-1); g_qbin.sfields.len     = i32 0
+    g_qbin.shapes.stk      = i32 (-1); g_qbin.shapes.len      = i32 0
+    g_qbin.qvals.stk       = i32 (-1); g_qbin.qvals.len       = i32 0
+    g_qbin.consts.stk      = i32 (-1); g_qbin.consts.len      = i32 0
+    g_qbin.globals.stk     = i32 (-1); g_qbin.globals.len     = i32 0
+    g_qbin.global_orig.stk = i32 (-1); g_qbin.global_orig.len = i32 0
+    g_qbin.protos.stk      = i32 (-1); g_qbin.protos.len      = i32 0
+    g_qbin.locdbgs.stk     = i32 (-1); g_qbin.locdbgs.len     = i32 0
+    g_qbin.relocs.stk      = i32 (-1); g_qbin.relocs.len      = i32 0
+    g_qbin.stubs.stk       = i32 (-1); g_qbin.stubs.len       = i32 0
+    g_qbin.spans.stk       = i32 (-1); g_qbin.spans.len       = i32 0
+    g_qbin.fixups.stk      = i32 (-1); g_qbin.fixups.len      = i32 0
+    g_qbin.blob.stk        = i32 (-1); g_qbin.blob.len        = i32 0
+    g_qbin.sym_map         = map_on HEAP QU32Map 512
+    g_qbin.gaux_map        = map_on HEAP QU32Map 128
+    g_qbin.shape_map       = map_on HEAP QU32Map 512
+    g_qbin.const_map       = map_on HEAP QPtrMap 512
+    g_qbin.global_map      = map_on HEAP QU32Map 256
+    g_qbin.proto_map       = map_on HEAP QPtrMap 256
+    g_qbin.stub_map        = map_on HEAP QPtrMap 512
+    g_qbin.meta_map        = map_on HEAP QMetaMap 512
+    g_qbin.reloc_err       = 0
+  end
+
+  static fun qbin_free_ctx(): void =
+    g_qbin.syms:free ()
+    g_qbin.grow_auxs:free ()
+    g_qbin.sfields:free ()
+    g_qbin.shapes:free ()
+    g_qbin.qvals:free ()
+    g_qbin.consts:free ()
+    g_qbin.globals:free ()
+    g_qbin.global_orig:free ()
+    g_qbin.protos:free ()
+    g_qbin.locdbgs:free ()
+    g_qbin.relocs:free ()
+    g_qbin.stubs:free ()
+    g_qbin.spans:free ()
+    g_qbin.fixups:free ()
+    g_qbin.blob:free ()
+    g_qbin.sym_map:free ()
+    g_qbin.gaux_map:free ()
+    g_qbin.shape_map:free ()
+    g_qbin.const_map:free ()
+    g_qbin.global_map:free ()
+    g_qbin.proto_map:free ()
+    g_qbin.stub_map:free ()
+    g_qbin.meta_map:free ()
+  end
+
+  static fun qbin_is_recording(): int = int (g_qbin.recording != 0 and g_jit.emit_target == u8 EMIT_REAL)
+
+  static fun qbin_hash_mix_base(): u64 =
+    var u64 h = lit(u64, "14695981039346656037ull")
+    h = (h ^ u64 ST_COUNT) * lit(u64, "1099511628211ull")
+    h = (h ^ u64 ST_CODE_BYTES) * lit(u64, "1099511628211ull")
+    h = (h ^ u64 ST_CODE_HASH_HI) * lit(u64, "1099511628211ull")
+    h = (h ^ u64 ST_CODE_HASH_LO) * lit(u64, "1099511628211ull")
+    let rtc = raw.expr(u64, "(uint64_t)QBIN_RT_COUNT")
+    h = (h ^ rtc) * lit(u64, "1099511628211ull")
+    h
+  end
+
+  static fun qbin_stencil_hash(): u64 =
+    var u64 h = qbin_hash_mix_base ()
+    h = (h ^ asm_prelude_hash ()) * lit(u64, "1099511628211ull")
+    select(h == u64 0, u64 1, h)
+  end
+
+  static fun qbin_prelude_hash(): u64 =
+    var u64 h = qbin_hash_mix_base ()
+    h = (h ^ asm_prelude_raw_hash ()) * lit(u64, "1099511628211ull")
+    select(h == u64 0, u64 1, h)
+  end
+
+  static fun qbin_blob_append(p: ptr (const void), len: usize): u32 =
+    let off = u32 (g_qbin.blob.len)
+    if len > usize 0 then
+      let old = g_qbin.blob.len
+      g_qbin.blob:resize_zero (old + i32 len)
+      memcpy(g_qbin.blob.data + old, p, len)
+    end
+    off
+  end
+
+  static fun qbin_intern_sym(sym: u32): u32 =
+    let p = g_qbin.sym_map:get_ptr sym
+    if p != null then return p[0] end
+    let nm = sym_name sym
+    let len = u32 (strlen nm)
+    let off = qbin_blob_append(nm, usize len + usize 1)
+    let idx = u32 (g_qbin.syms.len)
+    g_qbin.syms:push (QSym [ off = off, len = len ])
+    g_qbin.sym_map:put(sym, idx)
+    idx
+  end
+
+  static fun qbin_intern_cstr(s: cstr): u32 =
+    qbin_intern_sym (sym_intern (select(s != null, s, "")))
+  end
+
+  static fun qbin_intern_global(gi: u32): u32 =
+    let p = g_qbin.global_map:get_ptr gi
+    if p != null then return p[0] end
+    var cstr gnm = ""
+    var u8 ic = u8 0
+    var u8 io = u8 0
+    if gi == u32 0 then
+      gnm = "__meta"
+    else if g_prog != null and gi < g_prog.nglobals then
+      if g_prog.gnames != null and g_prog.gnames[gi] != null then gnm = g_prog.gnames[gi] end
+      if g_prog.gconst != null then ic = g_prog.gconst[gi] end
+      if g_prog.gonce != null then io = g_prog.gonce[gi] end
+    end
+    let idx = u32 (g_qbin.globals.len)
+    g_qbin.globals:push (QGlobalRec [
+      name_sym = qbin_intern_cstr gnm,
+      is_const = ic,
+      is_once  = io,
+      _pad     = u16 0,
+      init_val = QVal [ kind = u8 QV_RAW, _p0 = u8 0, _p1 = u16 0, idx = u32 0, raw = V_NIL ]
+    ])
+    g_qbin.global_orig:push gi
+    g_qbin.global_map:put(gi, idx)
+    idx
+  end
+
+  static fun qbin_build_meta_index(): void =
+    if g_prog == null then return end
+    let root = g_globals[0]
+    if not (is_obj root OBJ_TABLE) then return end
+    var QPtrMap vis = map_on HEAP QPtrMap 512
+    var SbbvU32 q_lo = zero
+    var SbbvU32 q_hi = zero
+    q_lo.stk = i32 (-1); q_hi.stk = i32 (-1)
+    fun push_ptr p64 =
+      if vis:get_ptr p64 == null then
+        vis:put(p64, u32 1)
+        q_lo:push (u32 (p64 & lit(u64, "0xFFFFFFFFull")))
+        q_hi:push (u32 (p64 >> u64 32))
+      end
+      nil
+    end
+    let rp = u64 (uintptr (as_ptr ObjTable root))
+    g_qbin.meta_map:put(rp, QMetaPath [ parent_ptr = u64 0, sym = u32 0, _pad = u32 0 ])
+    push_ptr rp
+    var i32 hd = i32 0
+    for hd < q_lo.len do
+      let cur = (u64 (q_hi.data[hd]) << u64 32) | u64 (q_lo.data[hd])
+      hd = hd + i32 1
+      let t = (ptr ObjTable) (uintptr cur)
+      let tmt = shape_meta (t.h.aux)
+      if tmt != null then
+        let mp = u64 (uintptr (ref (tmt.h)))
+        if g_qbin.meta_map:get_ptr mp == null then
+          g_qbin.meta_map:put(mp, QMetaPath [ parent_ptr = cur, sym = UINT32_MAX, _pad = u32 0 ])
+        end
+        push_ptr mp
+      end
+      let nf = shape_nfields (t.h.aux)
+      for i in range(u32 0, nf) do
+        let fsym = shape_field_sym(t.h.aux, int i)
+        let fv = select(i < u32 TABLE_INLINE, t.slot[i], t.ext.v[i - u32 TABLE_INLINE])
+        if is_ptr fv then
+          let cp = u64 (uintptr (as_ptr ObjHeader fv))
+          if g_qbin.meta_map:get_ptr cp == null then
+            g_qbin.meta_map:put(cp, QMetaPath [ parent_ptr = cur, sym = fsym, _pad = u32 0 ])
+          end
+          if is_obj fv OBJ_TABLE then
+            push_ptr cp
+          else if is_obj fv OBJ_GROW then
+            let gm = (as_ptr ObjGrow fv).meta
+            if gm != null then
+              let gmp = u64 (uintptr (ref (gm.h)))
+              if g_qbin.meta_map:get_ptr gmp == null then
+                g_qbin.meta_map:put(gmp, QMetaPath [ parent_ptr = cp, sym = UINT32_MAX, _pad = u32 0 ])
+              end
+              push_ptr gmp
+            end
+          end
+        end
+      end
+    end
+    q_lo:free (); q_hi:free (); vis:free ()
+  end
+
+  raw.decl "static uint32_t qbin_intern_const_obj(ObjHeader *oh);"
+  raw.decl "static QVal qbin_intern_val(Val v);"
+  raw.decl "static uint32_t qbin_intern_proto(Proto *q);"
+
+  static fun qbin_intern_val(v: Val): QVal =
+    var QVal qv = zero
+    if is_ptr v then
+      qv.kind = u8 QV_CONST
+      qv.idx = qbin_intern_const_obj (as_hdr v)
+    else
+      qv.kind = u8 QV_RAW
+      qv.raw = v
+    end
+    qv
+  end
+
+  static fun qbin_intern_grow_aux(aux: u32): u32 =
+    let p = g_qbin.gaux_map:get_ptr aux
+    if p != null then return p[0] end
+    let cid = aux >> 8
+    var u32 mc = UINT32_MAX
+    var u8 hm = u8 0
+    if cid != u32 0 then
+      let mt = class_meta cid
+      if mt != null then
+        hm = u8 1
+        mc = qbin_intern_const_obj (ref (mt.h))
+      end
+    end
+    let idx = u32 (g_qbin.grow_auxs.len)
+    g_qbin.grow_auxs:push (QGrowAuxRec [ gk = u8 (aux & u32 255), has_meta = hm, _pad = u16 0, meta_const = mc ])
+    g_qbin.gaux_map:put(aux, idx)
+    idx
+  end
+
+  static fun qbin_intern_shape(sh: u32): u32 =
+    let p = g_qbin.shape_map:get_ptr sh
+    if p != null then return p[0] end
+    let nf = shape_nfields sh
+    let mt = shape_meta sh
+    var u8 hm = u8 0
+    var u32 mc = UINT32_MAX
+    if mt != null then
+      hm = u8 1
+      mc = qbin_intern_const_obj (ref (mt.h))
+    end
+    let f0 = u32 (g_qbin.sfields.len)
+    if nf > u32 0 then
+      let idx_start = g_qbin.sfields.len
+      g_qbin.sfields:resize_zero (idx_start + i32 nf)
+      for i in range(u32 0, nf) do
+        let sym = qbin_intern_sym (shape_field_sym(sh, int i))
+        let tag = u8 (shape_field_tag(sh, int i))
+        var Val cv = V_NIL
+        let isc = u8 (shape_field_const(sh, int i, ref cv))
+        var QVal qcv = zero
+        if isc != u8 0 then qcv = qbin_intern_val cv end
+        g_qbin.sfields.data[idx_start + i32 i] = QShapeFieldRec [
+          sym = sym, tag = tag, isc = isc, _pad = u16 0, cv = qcv
+        ]
+      end
+    end
+    let idx = u32 (g_qbin.shapes.len)
+    g_qbin.shapes:push (QShapeRec [
+      has_meta = hm, _p0 = u8 0, _p1 = u16 0, meta_const = mc,
+      field0 = f0, nfields = nf
+    ])
+    g_qbin.shape_map:put(sh, idx)
+    idx
+  end
+
+  static fun qbin_intern_proto(q: ptr Proto): u32 =
+    if q == null then return UINT32_MAX end
+    let qp = u64 (uintptr q)
+    let p = g_qbin.proto_map:get_ptr qp
+    if p != null then return p[0] end
+    let idx = u32 (g_qbin.protos.len)
+    g_qbin.protos:push (QProtoRec [
+      kind = u8 QP_USER, nargs = q.nargs, vararg = q.vararg, nlocals = q.nlocals,
+      nupv = q.nupv, wmask = q.wmask, shape_pure = q.shape_pure, mutates_upv = q.mutates_upv,
+      over = q.over, pure = q.pure, has_dbg = u8 0, _pad = u8 0,
+      base_idx = u32 0, name_sym = qbin_intern_cstr (q.name), entry_off = UINT32_MAX,
+      code_off = u32 0, ncode = q.ncode, const0 = u32 0, nconsts = q.nconsts,
+      dbg_file_sym = u32 0, dbg_decl_len = u16 0, dbg_nloc = u16 0,
+      dbg_decl_line = u32 0, dbg_anchor = u32 0, dbg_body_len = u32 0,
+      dbg_pcrel_off = u32 0, dbg_loc0 = u32 0
+    ])
+    g_qbin.proto_map:put(qp, idx)
+    if q.cfunc != null then
+      let pr = ref (g_qbin.protos.data[idx])
+      pr.kind = u8 QP_BUILTIN_NAME
+      pr.base_idx = pr.name_sym
+      return idx
+    end
+    if int (q.id) < g_qbin.base_nprotos and g_prog != null and g_prog.protos[q.id] == q then
+      let pr = ref (g_qbin.protos.data[idx])
+      pr.kind = u8 QP_BASE_PROTO
+      pr.base_idx = u32 (q.id)
+      return idx
+    end
+    let q0 = u32 (g_qbin.qvals.len)
+    if q.nconsts > u32 0 then
+      let base = g_qbin.qvals.len
+      g_qbin.qvals:resize_zero (base + i32 (q.nconsts))
+      for i in range(u32 0, q.nconsts) do
+        let qv = qbin_intern_val (q.consts[i])
+        g_qbin.qvals.data[base + i32 i] = qv
+      end
+    end
+    var u32 coff = u32 0
+    if q.ncode > u32 0 and q.code != null then
+      let tmp = (ptr u16) (malloc (usize (q.ncode + u32 1) * usize 2))
+      oom_check tmp
+      memcpy(tmp, q.code, usize (q.ncode) * usize 2)
+      tmp[q.ncode] = u16 0
+      var u32 pc = u32 0
+      for pc < q.ncode do
+        let ins = bc_decode(tmp, pc)
+        let cls = int (bc_info[ins.op].cls)
+        if (cls == CLS_GETF or cls == CLS_SETF) and ins.len == u8 2 then
+          let nsym = qbin_intern_sym (u32 (ins.a))
+          let raw_op = int (tmp[pc + u32 1] >> u16 8)
+          tmp[pc]     = u16 ((BC_EXT << 8) | int ((nsym >> 8) & u32 255))
+          tmp[pc + 1] = u16 ((raw_op << 8) | int (nsym & u32 255))
+        else if (cls == CLS_GETG or cls == CLS_SETG) and ins.len == u8 2 then
+          let ngi = qbin_intern_global (u32 (ins.a))
+          let raw_op = int (tmp[pc + u32 1] >> u16 8)
+          tmp[pc]     = u16 ((BC_EXT << 8) | int ((ngi >> 8) & u32 255))
+          tmp[pc + 1] = u16 ((raw_op << 8) | int (ngi & u32 255))
+        end
+        pc = pc + u32 (ins.len)
+      end
+      coff = qbin_blob_append(tmp, usize (q.ncode) * usize 2)
+      free tmp
+    end
+    g_qbin.protos.data[idx].code_off = coff
+    g_qbin.protos.data[idx].const0 = q0
+    if q.dbg != null then
+      let d = q.dbg
+      let pr = ref (g_qbin.protos.data[idx])
+      pr.has_dbg = u8 1
+      pr.dbg_file_sym = qbin_intern_cstr (src_path (d.file_id))
+      pr.dbg_decl_len = d.decl_len
+      pr.dbg_nloc = d.nloc_dbg
+      pr.dbg_decl_line = d.decl_line
+      pr.dbg_anchor = d.anchor
+      pr.dbg_body_len = d.body_len
+      if d.pc_rel != null and q.ncode > u32 0 then
+        pr.dbg_pcrel_off = qbin_blob_append(d.pc_rel, usize (q.ncode) * sizeof u32)
+      end
+      if d.nloc_dbg > u16 0 and d.locals != null then
+        pr.dbg_loc0 = u32 (g_qbin.locdbgs.len)
+        for li in range(0, int (d.nloc_dbg)) do
+          let ld = ref (d.locals[li])
+          g_qbin.locdbgs:push (QLocalDbgRec [
+            sym = qbin_intern_sym (ld.sym), decl_rel = ld.decl_rel,
+            start_pc = ld.start_pc, end_pc = ld.end_pc,
+            home_reg = ld.home_reg, slot_idx = ld.slot_idx, _pad = u16 0
+          ])
+        end
+      end
+    end
+    idx
+  end
+
+  static fun qbin_intern_const_obj(oh: ptr ObjHeader): u32 =
+    if oh == null then return UINT32_MAX end
+    let key = u64 (uintptr oh)
+    let p = g_qbin.const_map:get_ptr key
+    if p != null then return p[0] end
+
+    let idx = u32 (g_qbin.consts.len)
+    g_qbin.consts:push (QConstRec [
+      kind = u8 QC_SCALAR, sub_kind = u8 0, obj_flags = oh.flags & u8 OF_SEALED, _pad = u8 0,
+      aux = u32 0, sym = u32 0, off = u32 0, len = u32 0, sval = V_NIL
+    ])
+    g_qbin.const_map:put(key, idx)
+
+    if g_globals[0] != V_NIL and oh == as_hdr (g_globals[0]) then
+      g_qbin.consts.data[idx].kind = u8 QC_GLOBAL_META
+      return idx
+    end
+    if g_string_meta != null and oh == ref (g_string_meta.h) then
+      g_qbin.consts.data[idx].kind = u8 QC_STRING_META
+      return idx
+    end
+    let mp = g_qbin.meta_map:get_ptr key
+    if mp != null and mp.parent_ptr != u64 0 then
+      let par_idx = qbin_intern_const_obj ((ptr ObjHeader) (uintptr (mp.parent_ptr)))
+      if mp.sym == UINT32_MAX then
+        let rec = ref (g_qbin.consts.data[idx])
+        rec.kind = u8 QC_OBJ_META
+        rec.aux = par_idx
+        rec.sym = u32 0
+        return idx
+      end
+      let sym_idx = qbin_intern_sym (mp.sym)
+      let rec = ref (g_qbin.consts.data[idx])
+      rec.kind = u8 QC_META_FIELD
+      rec.aux = par_idx
+      rec.sym = sym_idx
+      return idx
+    end
+
+    if oh.type == u8 OBJ_CLOSURE then
+      let cl = (ptr ObjClosure) oh
+      let qp = (ptr Proto) (cl.proto)
+      let pidx = qbin_intern_proto qp
+      if qp.closure == cl and cl.h.aux == u32 0 then
+        let rec = ref (g_qbin.consts.data[idx])
+        rec.kind = u8 QC_PROTO_CLO
+        rec.aux = pidx
+        return idx
+      end
+      let nu = cl.h.aux
+      let q0 = u32 (g_qbin.qvals.len)
+      if nu > u32 0 then
+        let base = g_qbin.qvals.len
+        g_qbin.qvals:resize_zero (base + i32 nu)
+        for i in range(u32 0, nu) do
+          let qv = qbin_intern_val (cl.upv[i])
+          g_qbin.qvals.data[base + i32 i] = qv
+        end
+      end
+      let rec = ref (g_qbin.consts.data[idx])
+      rec.kind = u8 QC_CLOSURE
+      rec.aux = pidx
+      rec.off = q0
+      rec.len = nu
+      return idx
+    end
+
+    if oh.type == u8 OBJ_GROW then
+      let g = (ptr ObjGrow) oh
+      let gk = u8 (g.h.aux & u32 255)
+      let gaux_idx = qbin_intern_grow_aux (g.h.aux)
+      var u32 data_off = u32 0
+      if gk == u8 GK_U8 then
+        if g.data != null then data_off = qbin_blob_append(g.data, usize (g.len) + usize 1) end
+      else if gk == u8 GK_RAW then
+        if g.data != null and g.len > u32 0 then data_off = qbin_blob_append(g.data, usize (g.len)) end
+      else if gk == u8 GK_I32 then
+        if g.data != null and g.len > u32 0 then data_off = qbin_blob_append(g.data, usize (g.len) * usize 4) end
+      else if gk == u8 GK_F64 then
+        if g.data != null and g.len > u32 0 then data_off = qbin_blob_append(g.data, usize (g.len) * usize 8) end
+      else if gk == u8 GK_VAL then
+        data_off = u32 (g_qbin.qvals.len)
+        if g.len > u32 0 then
+          let base = g_qbin.qvals.len
+          g_qbin.qvals:resize_zero (base + i32 (g.len))
+          let vp = (ptr Val) (g.data)
+          for i in range(u32 0, g.len) do
+            let qv = qbin_intern_val (vp[i])
+            g_qbin.qvals.data[base + i32 i] = qv
+          end
+        end
+      else if gk == u8 GK_CARRAY then
+        g_qbin.reloc_err = 1
+      end
+      let rec = ref (g_qbin.consts.data[idx])
+      rec.kind = u8 QC_GROW
+      rec.sub_kind = gk
+      rec.aux = gaux_idx
+      rec.off = data_off
+      rec.len = g.len
+      return idx
+    end
+
+    if oh.type == u8 OBJ_TABLE then
+      let t = (ptr ObjTable) oh
+      let sh_idx = qbin_intern_shape (t.h.aux)
+      let nf = shape_nfields (t.h.aux)
+      let q0 = u32 (g_qbin.qvals.len)
+      if nf > u32 0 then
+        let base = g_qbin.qvals.len
+        g_qbin.qvals:resize_zero (base + i32 nf)
+        for i in range(u32 0, nf) do
+          let fv = select(i < u32 TABLE_INLINE, t.slot[i], t.ext.v[i - u32 TABLE_INLINE])
+          let qv = qbin_intern_val fv
+          g_qbin.qvals.data[base + i32 i] = qv
+        end
+      end
+      let rec = ref (g_qbin.consts.data[idx])
+      rec.kind = u8 QC_TABLE
+      rec.aux = sh_idx
+      rec.off = q0
+      rec.len = nf
+      return idx
+    end
+
+    g_qbin.reloc_err = 1
+    idx
+  end
+
+  static fun qbin_region_off(addr: uintptr, out_in_adap: ptr u8): u32 =
+    if addr >= uintptr (g_sbbv.adap_base) and addr < uintptr (g_sbbv.adap_end) then
+      if out_in_adap != null then out_in_adap[0] = u8 1 end
+      return u32 (addr - uintptr (g_sbbv.adap_base))
+    end
+    if out_in_adap != null then out_in_adap[0] = u8 0 end
+    u32 (addr - uintptr (g_sbbv.main_base))
+  end
+
+  fun qp_b(b, n, x) = c.within do
+    if n + usize 1 > usize JS_SCRATCH_CAP then fatal "qbin snapshot buffer overflow" end
+    b[n] = u8 x; n = n + usize 1; nil
+  end
+  fun qp_m(b, n, x) = c.within do
+    if n + sizeof x > usize JS_SCRATCH_CAP then fatal "qbin snapshot buffer overflow" end
+    memcpy(b + n, ref x, sizeof x); n = n + sizeof x; nil
+  end
+  fun qp_phys_arr(b, n, phys) = c.within do
+    if n + sizeof phys > usize JS_SCRATCH_CAP then fatal "qbin snapshot buffer overflow" end
+    memcpy(b + n, phys, sizeof phys); n = n + sizeof phys; nil
+  end
+  fun qu_b(b, n) = c.within do let v = b[n]; n = n + usize 1; v end
+  fun qu_m(b, n, dst) = c.within do memcpy(ref dst, b + n, sizeof dst); n = n + sizeof dst; nil end
+
+  static fun qbin_swizzle_fact_copy(src: ptr (const Fact)): Fact =
+    var Fact f = src[0]
+    if f.kind == u8 FK_CLOSURE then
+      let pid = u32 (f.aux)
+      if g_prog != null and pid < u32 (g_prog.nprotos) then
+        f.aux = qbin_intern_proto (g_prog.protos[pid])
+      end
+    else if f.kind == u8 FK_SHAPE then
+      if int (f.tag) == TG_GROW then
+        f.aux = qbin_intern_grow_aux (f.aux)
+      else
+        f.aux = qbin_intern_shape (f.aux)
+      end
+    else if f.kind == u8 FK_META then
+      let m = class_meta (f.aux)
+      if m != null then
+        f.aux = qbin_intern_const_obj (ref (m.h))
+      else
+        f.kind = u8 FK_ANY; f.tag = u8 0; f.aux = u32 0
+      end
+    end
+    f
+  end
+
+  static fun qbin_pack_js(k: ptr (const JitState), b: ptr u8): usize =
+    var usize n = 0
+    JIT_SPEC.emit_js_pack k b n (jit_schema_env ()) [
+      logical      = false,
+      put_b        = qp_b,
+      put_m        = qp_m,
+      put_phys     = qp_phys_arr,
+      put_proto    = fun (b, n, p) do var u32 pidx = qbin_intern_proto p; qp_m(b, n, pidx) end,
+      put_val      = fun (b, n, v) do var QVal qv = qbin_intern_val v; qp_m(b, n, qv) end,
+      put_grow_aux = fun (b, n, a) do var u32 ga = qbin_intern_grow_aux a; qp_m(b, n, ga) end,
+      put_ksh      = fun (b, n, ks) do
+        var u32 kobj = qbin_intern_const_obj ((ptr ObjHeader) (uintptr (ks.obj)))
+        var u32 ksh = qbin_intern_shape (ks.shape)
+        qp_m(b, n, kobj); qp_m(b, n, ksh)
+      end,
+      put_vobj_aux = fun (b, n, vc) do
+        var u32 vaux = vc.aux
+        if vc.kind == u8 VK_OBJ then
+          vaux = qbin_intern_shape (vc.aux)
+        else if vc.kind == u8 VK_CLO then
+          let cid = vc.aux
+          if g_prog != null and cid < u32 (g_prog.nprotos) then
+            vaux = qbin_intern_proto (g_prog.protos[cid])
+          end
+        end
+        qp_m(b, n, vaux)
+      end,
+      swizzle_fact = fun (fp) do qbin_swizzle_fact_copy fp end
+    ]
+    n
+  end
+
+  static fun qbin_intern_stub(si: ptr (const StubInfo)): u32 =
+    let key = u64 (uintptr si)
+    let p = g_qbin.stub_map:get_ptr key
+    if p != null then return p[0] end
+    let idx = u32 (g_qbin.stubs.len)
+    g_qbin.stubs:push (QStubRec [
+      kind = si.kind, aux = si.aux, aux2 = si.aux2, has_js = si.has_js,
+      pc = si.pc, proto_idx = qbin_intern_proto (si.proto), entry_proto = qbin_intern_proto (si.entry_proto),
+      aux_qval = qbin_intern_val (si.aux_val), snap_off = u32 0, snap_len = u32 0
+    ])
+    g_qbin.stub_map:put(key, idx)
+    if si.has_js != u8 0 then
+      var JitState js = undef; js_unpack(ref js, si.snap)
+      var (arr u8 JS_SCRATCH_CAP) sbuf = zero
+      let plen = qbin_pack_js(ref js, sbuf)
+      let soff = qbin_blob_append(sbuf, plen)
+      g_qbin.stubs.data[idx].snap_off = soff
+      g_qbin.stubs.data[idx].snap_len = u32 plen
+    end
+    idx
+  end
+
+  static fun qbin_add_hole_reloc(dst: ptr (const u8), h: ptr (const StencilHole), tk_flags: int, idx: u32): void =
+    var u8 in_adap = u8 0
+    let off = qbin_region_off(uintptr (dst + h.off), ref in_adap)
+    var u8 iadap = u8 0
+    let ioff = qbin_region_off(uintptr dst, ref iadap)
+    let targ_adap = tk_flags & 64
+    let rkind = u8 (int (h.kind) | targ_adap | select(in_adap != u8 0, 128, 0))
+    g_qbin.relocs:push (QReloc [
+      code_off = off, rkind = rkind, target_kind = u8 (tk_flags & 63),
+      site_sym = u8 0, site_is_jmp = u8 0, add = h.add, idx = idx, insn_off = ioff
+    ])
+  end
+
+  static fun qbin_add_site_reloc(s: ptr (const Site), target_kind: int, idx: u32): void =
+    var u8 in_adap = u8 0
+    let off = qbin_region_off(uintptr (s.p), ref in_adap)
+    var u8 iadap = u8 0
+    let ioff = select(s.insn != null, qbin_region_off(uintptr (s.insn), ref iadap), off)
+    let rkind = select(in_adap != u8 0, u8 (int (s.kind) | 128), s.kind)
+    g_qbin.relocs:push (QReloc [
+      code_off = off, rkind = rkind, target_kind = u8 target_kind,
+      site_sym = s.sym, site_is_jmp = s.is_jmp, add = s.add, idx = idx, insn_off = ioff
+    ])
+  end
+
+  static fun qbin_on_emit_jit(dst: ptr (const u8), id: int, hv: ptr (const u64), qhint: u8): void =
+    if qbin_is_recording() == 0 then return end
+    let d = ref (st_desc[id])
+    let tend = dst + d.len
+    for i in range(u32 0, d.nholes) do
+      let h = ref (st_holes[d.hole0 + i])
+      let hsym = int (h.sym)
+      if hsym >= RT_SYM_BASE then
+        qbin_add_hole_reloc(dst, h, QR_RT_SYM, u32 (hsym - RT_SYM_BASE))
+        continue ()
+      end
+      if hsym == H_NEXT then
+        if int (h.kind) != RK_PC32 then
+          var u8 in_adap = u8 0
+          let toff = qbin_region_off(uintptr tend, ref in_adap)
+          let tk_f = select(in_adap != u8 0, QR_CODE_OFF | 64, QR_CODE_OFF)
+          qbin_add_hole_reloc(dst, h, tk_f, toff)
+        end
+        continue ()
+      end
+      if is_site hsym then continue () end
+
+      let v = hv[hsym]
+      if hsym == H_A and raw.expr(int, uop_range_expr("id", ["LOAD_GLOBAL", "LOAD_GLOBAL_MUT", "STORE_GLOBAL", "STORE_GLOBAL_K", "LOAD_GLOBAL_JMP"])) != 0 then
+        let gp = (ptr Val) (uintptr v)
+        let gi = u32 (gp - ref (g_globals[0]))
+        qbin_add_hole_reloc(dst, h, QR_GLOBAL, qbin_intern_global gi)
+      else if hsym == H_K64 and raw.expr(int, uop_range_expr("id", ["ALLOC_CLOSURE", "ALLOC_CLOSURE_S0", "ALLOC_CLOSURE_S1", "GUARD_PROTO", "GUARD_PROTO_P", "GUARD_CLOSURE_PROTO"])) != 0 then
+        let qp = (ptr Proto) (uintptr v)
+        qbin_add_hole_reloc(dst, h, QR_PROTO, qbin_intern_proto qp)
+      else if hsym == H_K64B and raw.expr(int, uop_range_expr("id", ["CALL_STATIC", "TAILCALL_STATIC"])) != 0 then
+        let clo = (ptr ObjClosure) (uintptr v)
+        if clo != null then
+          qbin_add_hole_reloc(dst, h, QR_CONST_PTR, qbin_intern_const_obj (ref (clo.h)))
+        end
+      else if hsym == H_K64 and raw.expr(int, uop_range_expr("id", [
+        "SET_GROW_META", "GUARD_SHAPE_K", "GUARD_META", "GUARD_META_P",
+        "BR_META", "BR_NMETA", "BR_META_P", "BR_NMETA_P"
+      ])) != 0 then
+        let oh = (ptr ObjHeader) (uintptr v)
+        if oh != null then
+          qbin_add_hole_reloc(dst, h, QR_CONST_PTR, qbin_intern_const_obj oh)
+        end
+      else if hsym == H_K64 and raw.expr(int, uop_range_expr("id", ["CALL_CFUNC", "CALL_C"])) != 0 then
+        var int nb = 0
+        let bps = vm_builtin_protos (ref nb)
+        var (ptr Proto) hit = null
+        for bi in range(0, nb) do
+          if u64 (uintptr (bps[bi].cfunc)) == v then hit = bps[bi]; break () end
+        end
+        if hit != null then
+          qbin_add_hole_reloc(dst, h, QR_PROTO_CFUNC, qbin_intern_proto hit)
+        else
+          g_qbin.reloc_err = 1
+        end
+      else if hsym == H_A and raw.expr(int, uop_range_expr("id", ["GENERIC_GETF", "GENERIC_SETF"])) != 0 then
+        qbin_add_hole_reloc(dst, h, QR_SYM, qbin_intern_sym (u32 v))
+      else if hsym == H_A and raw.expr(int, uop_range_expr("id", ["GUARD_SHAPE_K"])) != 0 then
+        if qhint == u8 QH_GROW_AUX then
+          qbin_add_hole_reloc(dst, h, QR_GROW_AUX, qbin_intern_grow_aux (u32 v))
+        else
+          qbin_add_hole_reloc(dst, h, QR_SHAPE, qbin_intern_shape (u32 v))
+        end
+      else if (hsym == H_A and raw.expr(int, uop_range_expr("id", ["SET_SHAPE", "GUARD_TABLE_SHAPE"])) != 0) or
+              (hsym == H_B and raw.expr(int, uop_range_expr("id", ["SET_FIELD_ADD", "BOX_INT_SET_FIELD_ADD", "BOX_PTR_SET_FIELD_ADD", "MOV_IMM_SET_FIELD_ADD"])) != 0) then
+        qbin_add_hole_reloc(dst, h, QR_SHAPE, qbin_intern_shape (u32 v))
+      else if hsym == H_A and raw.expr(int, uop_range_expr("id", ["GUARD_SHAPE", "GUARD_SHAPE_P"])) != 0 then
+        if qhint == u8 QH_GROW_AUX then
+          qbin_add_hole_reloc(dst, h, QR_GROW_AUX, qbin_intern_grow_aux (u32 v))
+        else if qhint == u8 QH_DEFAULT then
+          qbin_add_hole_reloc(dst, h, QR_SHAPE, qbin_intern_shape (u32 v))
+        end
+      else if hsym == H_A and raw.expr(int, uop_range_expr("id", ["SET_GROW_META"])) != 0 then
+        qbin_add_hole_reloc(dst, h, QR_GROW_AUX, qbin_intern_grow_aux (u32 v))
+      else if hsym == H_K64 and raw.expr(int, uop_range_expr("id", ["ALLOC_GROW", "ALLOC_GROW_S0", "ALLOC_GROW_S1", "ALLOC_GRAW_H", "ALLOC_GRAW_S0", "ALLOC_GRAW_S1"])) != 0 then
+        if (v >> u64 8) != u64 0 then
+          qbin_add_hole_reloc(dst, h, QR_GROW_AUX, qbin_intern_grow_aux (u32 v))
+        end
+      else if hsym == H_K64 and raw.expr(int, uop_range_expr("id", ["GUARD_EQ_K"])) != 0 then
+        if qhint == u8 QH_PTR then
+          let oh = (ptr ObjHeader) (uintptr v)
+          if oh != null then qbin_add_hole_reloc(dst, h, QR_CONST_PTR, qbin_intern_const_obj oh) end
+        else if is_ptr v then
+          qbin_add_hole_reloc(dst, h, QR_CONST, qbin_intern_const_obj (as_hdr v))
+        end
+      else if hsym == H_K64 and raw.expr(int, uop_range_expr("id", ["MOV_IMM"])) != 0 then
+        if qhint == u8 QH_PTR then
+          let oh = (ptr ObjHeader) (uintptr v)
+          if oh != null then qbin_add_hole_reloc(dst, h, QR_CONST_PTR, qbin_intern_const_obj oh) end
+        else if is_ptr v then
+          qbin_add_hole_reloc(dst, h, QR_CONST, qbin_intern_const_obj (as_hdr v))
+        end
+      else if (hsym == H_K64 and raw.expr(int, uop_range_expr("id", [
+                "STORE_FP_IMM", "STORE_FP_IMM2", "STORE_GLOBAL_K", "STORE_RET_K",
+                "SET_FIELD_K", "GROW_SET_VAL_K", "GROW_SET_VAL_K_NB", "GROW_PUSH_VAL_K",
+                "GENERIC2_K", "MOV_IMM_SET_FIELD_ADD", "GUARD_ACTOR_K"
+              ])) != 0) or
+              (hsym == H_K64B and raw.expr(int, uop_range_expr("id", ["STORE_FP_IMM2"])) != 0) then
+        if is_ptr v then
+          qbin_add_hole_reloc(dst, h, QR_CONST, qbin_intern_const_obj (as_hdr v))
+        end
+      end
+    end
+  end
+
+  static fun qbin_on_patch_site(s: ptr (const Site), target: ptr (const void)): void =
+    if qbin_is_recording() == 0 then return end
+    let tp = uintptr target
+    if (tp >= uintptr (g_sbbv.main_base) and tp < uintptr (g_sbbv.main_end)) or
+       (tp >= uintptr (g_sbbv.adap_base) and tp < uintptr (g_sbbv.adap_end)) then
+      var u8 p_in_a = u8 0; var u8 t_in_a = u8 0
+      let p_off = qbin_region_off(uintptr (s.p), ref p_in_a)
+      let t_off = qbin_region_off(tp, ref t_in_a)
+      g_qbin.fixups:push (QInternalFixup [
+        patch_in_adap = p_in_a, target_in_adap = t_in_a, rkind = s.kind, _pad = u8 0,
+        patch_off = p_off, target_off = t_off, add = s.add
+      ])
+      return
+    end
+    var (ptr Proto) hit = null
+    if g_prog != null then
+      for i in range(0, g_prog.nprotos) do
+        let qp = g_prog.protos[i]
+        if qp != null and qp.entry == target then hit = qp; break () end
+      end
+    end
+    if hit == null then
+      var int nb = 0
+      let bps = vm_builtin_protos (ref nb)
+      for bi in range(0, nb) do
+        if bps[bi] != null and bps[bi].entry == target then hit = bps[bi]; break () end
+      end
+    end
+    if hit != null then
+      qbin_add_site_reloc(s, QR_PROTO_ENTRY, qbin_intern_proto hit)
+    else
+      g_qbin.reloc_err = 1
+    end
+  end
+
+  static fun qbin_on_stub_site(si: ptr (const StubInfo), s: ptr (const Site)): void =
+    if qbin_is_recording() == 0 then return end
+    let sidx = qbin_intern_stub si
+    qbin_add_site_reloc(s, QR_STUB, sidx)
+  end
+
+  static fun qbin_record_span(lo: uintptr, hi: uintptr): void =
+    if qbin_is_recording() == 0 or g_jit.cur_frames_n == u8 0 then return end
+    let is_adap = u8 (int (lo >= uintptr (g_sbbv.adap_base) and lo < uintptr (g_sbbv.adap_end)))
+    let rbase = select(is_adap != u8 0, uintptr (g_sbbv.adap_base), uintptr (g_sbbv.main_base))
+    let lo_off = u32 (lo - rbase)
+    let hi_off = u32 (hi - rbase)
+    let skip = select(g_jit.cur_frames_skip_top != u8 0 and g_jit.cur_frames_n > u8 1, u8 1, u8 0)
+    let nf = g_jit.cur_frames_n - skip
+    if g_qbin.spans.len > i32 0 then
+      let prev = ref (g_qbin.spans.data[g_qbin.spans.len - i32 1])
+      if prev.region == is_adap and prev.hi_off == lo_off and prev.n == nf then
+        var int same = 1
+        for i in range(u8 0, nf) do
+          let fl = ref (g_jit.cur_frames[skip + i])
+          if prev.protos[i] != qbin_intern_proto ((ptr Proto) (fl.proto)) or prev.pcs[i] != fl.pc then
+            same = 0; break ()
+          end
+        end
+        if same != 0 then prev.hi_off = hi_off; return end
+      end
+    end
+    var QSpanRec sp = zero
+    sp.lo_off = lo_off; sp.hi_off = hi_off; sp.region = is_adap; sp.n = nf
+    for i in range(u8 0, nf) do
+      let fl = ref (g_jit.cur_frames[skip + i])
+      sp.protos[i] = qbin_intern_proto ((ptr Proto) (fl.proto))
+      sp.pcs[i] = fl.pc
+      sp.has_pc[i] = u8 (fl.has_pc)
+    end
+    g_qbin.spans:push sp
+  end
+
+  -- Widen 1-word GETF/SETF/GETG/SETG into 2-word `BC_EXT` form so load-time sym/global remapping
+  -- patches any 16-bit ID in place with zero PC shift.
+  static fun qbin_widen_proto_bc(q: ptr Proto, nglobals: u32, preserve_orig: int): void =
+    if q == null or q.cfunc != null or q.code == null or q.ncode == u32 0 then return end
+    let oldn = q.ncode
+    let old_code = q.code
+    var int need_any = 0
+    var u32 scan = u32 0
+    for scan < oldn do
+      let ins = bc_decode(old_code, scan)
+      let cls = int (bc_info[ins.op].cls)
+      if ins.len == u8 1 and (cls == CLS_GETF or cls == CLS_SETF or cls == CLS_GETG or cls == CLS_SETG) then
+        need_any = 1; break ()
+      end
+      scan = scan + u32 (ins.len)
+    end
+    if need_any == 0 then return end
+
+    let pc_map = (ptr u32) (malloc (usize (oldn + u32 1) * sizeof u32))
+    let force_long = (ptr u8) (calloc(usize oldn, usize 1))
+    oom_check pc_map; oom_check force_long
+    var u32 newn = u32 0
+    var int changed = 1
+    for changed != 0 do
+      changed = 0
+      var u32 pos = u32 0
+      var u32 pc = u32 0
+      for pc < oldn do
+        let ins = bc_decode(old_code, pc)
+        let cls = int (bc_info[ins.op].cls)
+        let wl = select(ins.len == u8 2 or cls == CLS_GETF or cls == CLS_SETF or cls == CLS_GETG or cls == CLS_SETG or force_long[pc] != u8 0, 1, 0)
+        pc_map[pc] = pos
+        pos = pos + u32 (1 + wl)
+        pc = pc + u32 (ins.len)
+      end
+      pc_map[oldn] = pos
+      newn = pos
+      pc = u32 0
+      for pc < oldn do
+        let ins = bc_decode(old_code, pc)
+        let cls = int (bc_info[ins.op].cls)
+        if cls == CLS_JMP or cls == CLS_JF or cls == CLS_JT then
+          let t_old = u32 (i64 pc + i64 (ins.len) + i64 (ins.a))
+          let wl = select(ins.len == u8 2 or force_long[pc] != u8 0, 1, 0)
+          let off = i64 (pc_map[t_old]) - i64 (pc_map[pc] + u32 (1 + wl))
+          if (off < i64 (-128) or off > i64 127) and force_long[pc] == u8 0 then
+            force_long[pc] = u8 1; changed = 1
+          end
+        end
+        pc = pc + u32 (ins.len)
+      end
+    end
+
+    let new_code = (ptr u16) (calloc(usize (newn + u32 1), usize 2))
+    oom_check new_code
+    var u32 wpos = u32 0
+    var u32 pc = u32 0
+    for pc < oldn do
+      let ins = bc_decode(old_code, pc)
+      let cls = int (bc_info[ins.op].cls)
+      let wl = select(ins.len == u8 2 or cls == CLS_GETF or cls == CLS_SETF or cls == CLS_GETG or cls == CLS_SETG or force_long[pc] != u8 0, 1, 0)
+      let raw_op = int (old_code[pc + u32 (ins.len - u8 1)] >> u16 8)
+      var i32 imm = ins.a
+      if cls == CLS_JMP or cls == CLS_JF or cls == CLS_JT then
+        let t_old = u32 (i64 pc + i64 (ins.len) + i64 (ins.a))
+        imm = i32 (i64 (pc_map[t_old]) - i64 (pc_map[pc] + u32 (1 + wl)))
+      end
+      let uv = u32 imm
+      if wl != 0 then
+        new_code[wpos] = u16 ((BC_EXT << 8) | int ((uv >> 8) & u32 255))
+        wpos = wpos + u32 1
+      end
+      new_code[wpos] = u16 ((raw_op << 8) | int (uv & u32 255))
+      wpos = wpos + u32 1
+      pc = pc + u32 (ins.len)
+    end
+    q.code = new_code
+    q.ncode = newn
+    if q.dbg != null then
+      let d = q.dbg
+      if d.pc_rel != null then
+        let new_pr = (ptr u32) (calloc(usize (newn + u32 1), sizeof u32))
+        oom_check new_pr
+        pc = u32 0
+        for pc < oldn do
+          let ins = bc_decode(old_code, pc)
+          new_pr[pc_map[pc]] = d.pc_rel[pc]
+          if pc_map[pc + u32 (ins.len)] > pc_map[pc] + u32 1 then
+            new_pr[pc_map[pc] + u32 1] = d.pc_rel[pc]
+          end
+          pc = pc + u32 (ins.len)
+        end
+        d.pc_rel = new_pr
+      end
+      if d.locals != null and d.nloc_dbg > u16 0 then
+        if preserve_orig != 0 then
+          let nl = usize (d.nloc_dbg)
+          let new_locs = (ptr LocalDbg) (malloc (nl * sizeof LocalDbg))
+          oom_check new_locs
+          memcpy(new_locs, d.locals, nl * sizeof LocalDbg)
+          d.locals = new_locs
+        end
+        for li in range(0, int (d.nloc_dbg)) do
+          let ld = ref (d.locals[li])
+          if u32 (ld.start_pc) <= oldn then ld.start_pc = u16 (pc_map[ld.start_pc]) end
+          if u32 (ld.end_pc) <= oldn then ld.end_pc = u16 (pc_map[ld.end_pc]) end
+        end
+      end
+    end
+    free pc_map; free force_long
+    bc_verify_proto(q, nglobals)
+  end
+
+  raw.decl "static void qbin_collect_reachable_val(Val v, uint8_t *mask, QPtrMap *vis, const Program *p, int start_p);"
+  static fun qbin_collect_reachable_proto(q: ptr Proto, mask: ptr u8, vis: ptr QPtrMap, p: ptr (const Program), start_p: int): void =
+    if q == null or q.cfunc != null then return end
+    if int (q.id) < start_p or int (q.id) >= p.nprotos then return end
+    if mask[q.id] != u8 0 then return end
+    mask[q.id] = u8 1
+    for i in range(u32 0, q.nconsts) do
+      qbin_collect_reachable_val(q.consts[i], mask, vis, p, start_p)
+    end
+    if q.code != null and q.ncode > u32 0 then
+      var u32 pc = u32 0
+      for pc < q.ncode do
+        let ins = bc_decode(q.code, pc)
+        let cls = int (bc_info[ins.op].cls)
+        if (cls == CLS_GETG or cls == CLS_SETG) and ins.a > 0 and u32 (ins.a) < p.nglobals then
+          qbin_collect_reachable_val(g_globals[ins.a], mask, vis, p, start_p)
+        end
+        pc = pc + u32 (ins.len)
+      end
+    end
+  end
+
+  static fun qbin_collect_reachable_val(v: Val, mask: ptr u8, vis: ptr QPtrMap, p: ptr (const Program), start_p: int): void =
+    if not (is_ptr v) then return end
+    let oh = as_hdr v
+    let key = u64 (uintptr oh)
+    if vis:get_ptr key != null then return end
+    vis:put(key, u32 1)
+    if oh.type == u8 OBJ_CLOSURE then
+      let cl = (ptr ObjClosure) oh
+      qbin_collect_reachable_proto((ptr Proto) (cl.proto), mask, vis, p, start_p)
+      for i in range(u32 0, cl.h.aux) do
+        qbin_collect_reachable_val(cl.upv[i], mask, vis, p, start_p)
+      end
+    else if oh.type == u8 OBJ_TABLE then
+      let t = (ptr ObjTable) oh
+      let mt = shape_meta (t.h.aux)
+      if mt != null then qbin_collect_reachable_val(mk_ptr mt, mask, vis, p, start_p) end
+      let nf = shape_nfields (t.h.aux)
+      for i in range(u32 0, nf) do
+        let fv = select(i < u32 TABLE_INLINE, t.slot[i], t.ext.v[i - u32 TABLE_INLINE])
+        qbin_collect_reachable_val(fv, mask, vis, p, start_p)
+      end
+    else if oh.type == u8 OBJ_GROW then
+      let g = (ptr ObjGrow) oh
+      if g.meta != null then qbin_collect_reachable_val(mk_ptr (g.meta), mask, vis, p, start_p) end
+      if (g.h.aux & u32 255) == u32 GK_VAL and g.data != null then
+        let vp = (ptr Val) (g.data)
+        for i in range(u32 0, g.len) do qbin_collect_reachable_val(vp[i], mask, vis, p, start_p) end
+      end
+    end
+  end
+
+  struct SavedProtoBc = [
+    orig_code   = ptr u16,
+    orig_ncode  = u32,
+    widened     = u8,
+    _p0         = u8,
+    _p1         = u16,
+    orig_pc_rel = ptr u32,
+    orig_locals = ptr LocalDbg
+  ]
+
+  static fun qbin_alloc_sec(cur: ptr u32, cnt: i32, elem_sz: usize, out_off: ptr u32, out_cnt: ptr u32): void =
+    out_off[0] = cur[0]
+    out_cnt[0] = u32 cnt
+    cur[0] = (cur[0] + u32 cnt * u32 elem_sz + u32 7) & ~(u32 7)
+  end
+
+  static fun qbin_copy_sec(out_buf: ptr u8, off: u32, data: ptr (const void), cnt: i32, esz: usize): void =
+    if cnt > 0 and data != null then memcpy(out_buf + off, data, usize cnt * esz) end
+  end
+
+  static fun qbin_save_impl(p: ptr Program, entry_clo: ptr ObjClosure, active_only: int, is_prelude: int, out_path: cstr): int =
+    if p == null or out_path == null then return 0 end
+    if g_is_actor != u8 0 then vm_error "@savebin cannot run inside actors" end
+    jit_ctx_ensure ()
+    if g_jit.code_base == null then jit_init () end
+
+    let saved_tier = jit_tier
+    let saved_prof = jit_profile
+    let saved_vec  = jit_novec
+    jit_tier = 0; jit_profile = 0
+    if is_prelude != 0 then jit_novec = 1 end
+
+    if is_prelude == 0 then
+      qbin_reset ()
+      void (qbin_intern_global (u32 0))
+    end
+    let base_np = g_qbin.base_nprotos
+    if jit_ready == 0 then jit_init () end
+    micro_load_builtins ()
+    void (grow_iter_proto ())
+    var int nb_pre = 0
+    let bps_pre = vm_builtin_protos (ref nb_pre)
+    for bi in range(0, nb_pre) do
+      if bps_pre[bi] != null and bps_pre[bi].entry == null then jit_attach_proto (bps_pre[bi]) end
+    end
+    for i in range(0, base_np) do
+      if p.protos[i] != null and p.protos[i].entry == null then jit_attach_proto (p.protos[i]) end
+    end
+
+    var (ptr u8) active_mask = null
+    if active_only != 0 and p.nprotos > 0 then
+      active_mask = (ptr u8) (calloc(usize (p.nprotos), usize 1))
+      oom_check active_mask
+      var QPtrMap rvis = map_on HEAP QPtrMap 512
+      if entry_clo != null then qbin_collect_reachable_val(mk_ptr entry_clo, active_mask, ref rvis, p, base_np) end
+      rvis:free ()
+    end
+
+    -- Widen user protos in place; for `active_only != 0`, snapshot original pointers and restore afterwards
+    -- so `Proto*` identity stays intact while live protos remain unmodified.
+    var (ptr SavedProtoBc) saved_bc = null
+    if active_only != 0 then
+      saved_bc = (ptr SavedProtoBc) (calloc(usize (p.nprotos + 1), sizeof SavedProtoBc))
+      oom_check saved_bc
+    end
+    for i in range(base_np, p.nprotos) do
+      if active_mask != null and active_mask[i] == u8 0 then continue () end
+      let q = p.protos[i]
+      if active_only != 0 then
+        let sb = ref (saved_bc[i])
+        sb.orig_code = q.code
+        sb.orig_ncode = q.ncode
+        if q.dbg != null then
+          sb.orig_pc_rel = q.dbg.pc_rel
+          sb.orig_locals = q.dbg.locals
+        end
+        qbin_widen_proto_bc(q, p.nglobals, 1)
+        if q.code != sb.orig_code then sb.widened = u8 1 end
+      else
+        qbin_widen_proto_bc(q, p.nglobals, 0)
+      end
+    end
+
+    -- Preserve exact `Proto.id` order (`base0 .. p.nprotos-1`) when saving prelude
+    if is_prelude != 0 then
+      for i in range(base_np, p.nprotos) do
+        void (qbin_intern_proto (p.protos[i]))
+      end
+    end
+
+    let entry_offs = (ptr u32) (malloc (usize (p.nprotos + 1) * sizeof u32))
+    oom_check entry_offs
+    var u32 main_len = u32 0
+    var u32 adap_len = u32 0
+
+    let vec_before = g_jit.st.vec_loops
+    g_qbin.recording = 1
+    if is_prelude == 0 then qbin_build_meta_index () end
+    sbbv_compile_internal(p, base_np, active_mask, 1, entry_offs, ref main_len, ref adap_len)
+    g_qbin.recording = 0
+
+    -- Intern entry proto, entry closure (or prelude delta), active user protos, and globals
+    var u32 eproto_idx = UINT32_MAX
+    var u32 eclo_const = UINT32_MAX
+    if is_prelude != 0 then
+      if g_qbin.prelude_delta != null then
+        eclo_const = qbin_intern_const_obj (ref (g_qbin.prelude_delta.h))
+      end
+    else
+      let eproto = select(entry_clo != null, (ptr Proto) (entry_clo.proto), p.entry)
+      eproto_idx = qbin_intern_proto eproto
+      if entry_clo != null then eclo_const = qbin_intern_const_obj (ref (entry_clo.h)) end
+    end
+
+    for i in range(base_np, p.nprotos) do
+      if active_mask != null and active_mask[i] == u8 0 then continue () end
+      let pidx = qbin_intern_proto (p.protos[i])
+      g_qbin.protos.data[pidx].entry_off = entry_offs[i]
+    end
+    if active_only == 0 then
+      for gi in range(u32 1, p.nglobals) do
+        void (qbin_intern_global gi)
+      end
+    end
+    var i32 gk = i32 1
+    for gk < g_qbin.globals.len do
+      let orig_gi = g_qbin.global_orig.data[gk]
+      if orig_gi < p.nglobals then
+        g_qbin.globals.data[gk].init_val = qbin_intern_val (g_globals[orig_gi])
+      end
+      gk = gk + i32 1
+    end
+
+    -- Restore live protos before widening if `active_only != 0`
+    if saved_bc != null then
+      for i in range(base_np, p.nprotos) do
+        let sb = ref (saved_bc[i])
+        if sb.widened != u8 0 then
+          let q = p.protos[i]
+          if q.code != sb.orig_code then free (q.code); q.code = sb.orig_code end
+          q.ncode = sb.orig_ncode
+          if q.dbg != null then
+            if q.dbg.pc_rel != sb.orig_pc_rel then free (q.dbg.pc_rel); q.dbg.pc_rel = sb.orig_pc_rel end
+            if q.dbg.locals != sb.orig_locals then free (q.dbg.locals); q.dbg.locals = sb.orig_locals end
+          end
+          bc_verify_proto(q, p.nglobals)
+        end
+      end
+      free saved_bc
+    end
+    free entry_offs
+    if active_mask != null then free active_mask end
+
+    -- Concatenate `[main_bytes | adap_bytes]` and resolve internal fixups + region offsets
+    let total_code_len = main_len + adap_len
+    var (ptr u8) code_buf = null
+    if total_code_len > u32 0 then
+      code_buf = (ptr u8) (malloc (usize total_code_len))
+      oom_check code_buf
+      if main_len > u32 0 then memcpy(code_buf, g_sbbv.main_base, usize main_len) end
+      if adap_len > u32 0 then memcpy(code_buf + main_len, g_sbbv.adap_base, usize adap_len) end
+    end
+    for i in range(i32 0, g_qbin.fixups.len) do
+      let fx = ref (g_qbin.fixups.data[i])
+      let po = select(fx.patch_in_adap != u8 0, main_len + fx.patch_off, fx.patch_off)
+      let to = select(fx.target_in_adap != u8 0, main_len + fx.target_off, fx.target_off)
+      let P = code_buf + po
+      let S = u64 (uintptr (code_buf + to))
+      write_reloc(P, int (fx.rkind), S, i64 (fx.add))
+    end
+    for i in range(i32 0, g_qbin.relocs.len) do
+      let rl = ref (g_qbin.relocs.data[i])
+      let raw_rk = rl.rkind & u8 63
+      let in_adap = (rl.rkind & u8 128) != u8 0
+      let targ_in_adap = (rl.rkind & u8 64) != u8 0
+      rl.rkind = raw_rk
+      if in_adap then rl.code_off = main_len + rl.code_off; rl.insn_off = main_len + rl.insn_off end
+      if rl.target_kind == u8 QR_CODE_OFF and targ_in_adap then rl.idx = main_len + rl.idx end
+    end
+    for i in range(i32 0, g_qbin.spans.len) do
+      let sp = ref (g_qbin.spans.data[i])
+      if sp.region != u8 0 then sp.lo_off = main_len + sp.lo_off; sp.hi_off = main_len + sp.hi_off end
+    end
+
+    if g_qbin.reloc_err != 0 then
+      if code_buf != null then free code_buf end
+      qbin_free_ctx ()
+      jit_tier = saved_tier; jit_profile = saved_prof; jit_novec = saved_vec
+      return 0
+    end
+
+    var QBinHeader hdr = zero
+    hdr.magic           = QBIN_MAGIC
+    hdr.version         = u16 QBIN_VERSION
+    var int hflags      = select(jit_aot_strict != 0, QBIN_STRICT, QBIN_HYBRID)
+    if g_jit.st.vec_loops > vec_before then hflags = hflags | QBIN_FEAT_AVX2_FMA end
+    if is_prelude != 0 then hflags = hflags | QBIN_PRELUDE end
+    hdr.flags           = u16 hflags
+    hdr.stencil_hash    = select(is_prelude != 0, qbin_prelude_hash (), qbin_stencil_hash ())
+    hdr.entry_proto     = eproto_idx
+    hdr.entry_clo_const = eclo_const
+    hdr.nglobals        = u32 (g_qbin.globals.len)
+    hdr.has_meta        = p.has_meta
+    hdr.has_meta_root   = p.has_meta_root
+    hdr.upv_immutable   = p.upv_immutable
+    hdr.has_vararg      = p.has_vararg
+
+    var u32 cur = u32 (sizeof QBinHeader)
+    qbin_alloc_sec(ref cur, g_qbin.syms.len,      sizeof QSym,           ref (hdr.sym_off),      ref (hdr.nsyms))
+    qbin_alloc_sec(ref cur, g_qbin.grow_auxs.len, sizeof QGrowAuxRec,    ref (hdr.grow_aux_off), ref (hdr.ngrow_aux))
+    qbin_alloc_sec(ref cur, g_qbin.sfields.len,   sizeof QShapeFieldRec, ref (hdr.sfield_off),   ref (hdr.nsfields))
+    qbin_alloc_sec(ref cur, g_qbin.shapes.len,    sizeof QShapeRec,      ref (hdr.shape_off),    ref (hdr.nshapes))
+    qbin_alloc_sec(ref cur, g_qbin.qvals.len,     sizeof QVal,           ref (hdr.qval_off),     ref (hdr.nqvals))
+    qbin_alloc_sec(ref cur, g_qbin.consts.len,    sizeof QConstRec,      ref (hdr.const_off),    ref (hdr.nconsts))
+    qbin_alloc_sec(ref cur, g_qbin.globals.len,   sizeof QGlobalRec,     ref (hdr.global_off),   ref (hdr.nglobal_rec))
+    qbin_alloc_sec(ref cur, g_qbin.protos.len,    sizeof QProtoRec,      ref (hdr.proto_off),    ref (hdr.nprotos))
+    qbin_alloc_sec(ref cur, g_qbin.locdbgs.len,   sizeof QLocalDbgRec,   ref (hdr.locdbg_off),   ref (hdr.nlocdbg))
+    cur = (cur + u32 15) & ~(u32 15)
+    hdr.code_off = cur; hdr.code_len = total_code_len
+    cur = (cur + total_code_len + u32 7) & ~(u32 7)
+    qbin_alloc_sec(ref cur, g_qbin.relocs.len,    sizeof QReloc,         ref (hdr.reloc_off),    ref (hdr.nrelocs))
+    qbin_alloc_sec(ref cur, g_qbin.stubs.len,     sizeof QStubRec,       ref (hdr.stub_off),     ref (hdr.nstubs))
+    qbin_alloc_sec(ref cur, g_qbin.spans.len,     sizeof QSpanRec,       ref (hdr.span_off),     ref (hdr.nspans))
+    hdr.blob_off = cur; hdr.blob_len = u32 (g_qbin.blob.len)
+    cur = cur + hdr.blob_len
+
+    let out_buf = (ptr u8) (calloc(usize cur, usize 1))
+    oom_check out_buf
+    memcpy(out_buf, ref hdr, sizeof QBinHeader)
+    qbin_copy_sec(out_buf, hdr.sym_off,      g_qbin.syms.data,      g_qbin.syms.len,      sizeof QSym)
+    qbin_copy_sec(out_buf, hdr.grow_aux_off, g_qbin.grow_auxs.data, g_qbin.grow_auxs.len, sizeof QGrowAuxRec)
+    qbin_copy_sec(out_buf, hdr.sfield_off,   g_qbin.sfields.data,   g_qbin.sfields.len,   sizeof QShapeFieldRec)
+    qbin_copy_sec(out_buf, hdr.shape_off,    g_qbin.shapes.data,    g_qbin.shapes.len,    sizeof QShapeRec)
+    qbin_copy_sec(out_buf, hdr.qval_off,     g_qbin.qvals.data,     g_qbin.qvals.len,     sizeof QVal)
+    qbin_copy_sec(out_buf, hdr.const_off,    g_qbin.consts.data,    g_qbin.consts.len,    sizeof QConstRec)
+    qbin_copy_sec(out_buf, hdr.global_off,   g_qbin.globals.data,   g_qbin.globals.len,   sizeof QGlobalRec)
+    qbin_copy_sec(out_buf, hdr.proto_off,    g_qbin.protos.data,    g_qbin.protos.len,    sizeof QProtoRec)
+    qbin_copy_sec(out_buf, hdr.locdbg_off,   g_qbin.locdbgs.data,   g_qbin.locdbgs.len,   sizeof QLocalDbgRec)
+    if total_code_len > u32 0 and code_buf != null then memcpy(out_buf + hdr.code_off, code_buf, usize total_code_len) end
+    qbin_copy_sec(out_buf, hdr.reloc_off,    g_qbin.relocs.data,    g_qbin.relocs.len,    sizeof QReloc)
+    qbin_copy_sec(out_buf, hdr.stub_off,     g_qbin.stubs.data,     g_qbin.stubs.len,     sizeof QStubRec)
+    qbin_copy_sec(out_buf, hdr.span_off,     g_qbin.spans.data,     g_qbin.spans.len,     sizeof QSpanRec)
+    qbin_copy_sec(out_buf, hdr.blob_off,     g_qbin.blob.data,      g_qbin.blob.len,      usize 1)
+
+    var int ok = 0
+    let fp = fopen(out_path, "wb")
+    if fp != null then
+      if fwrite(out_buf, usize 1, usize cur, fp) == usize cur then ok = 1 end
+      fclose fp
+    end
+    free out_buf
+    if code_buf != null then free code_buf end
+    qbin_free_ctx ()
+    jit_tier = saved_tier; jit_profile = saved_prof; jit_novec = saved_vec
+    ok
+  end
+
+  static fun qbin_save_core(p: ptr Program, entry_clo: ptr ObjClosure, active_only: int, out_path: cstr): int =
+    qbin_save_impl(p, entry_clo, active_only, 0, out_path)
+  end
+
+  struct QLoadTables = [
+    syms       = ptr u32,
+    nsyms      = u32,
+    globals    = ptr u32,
+    nglobals   = u32,
+    protos     = ptr (ptr Proto),
+    nprotos    = u32,
+    consts     = ptr Val,
+    nconsts    = u32,
+    grow_auxs  = ptr u32,
+    ngrow_aux  = u32,
+    shapes     = ptr u32,
+    nshapes    = u32
+  ]
+
+  static fun qbin_unswizzle_fact(f: ptr Fact, is_vobj_mat: int, lt: ptr (const QLoadTables)): int =
+    if f.kind == u8 FK_CLOSURE then
+      if f.aux >= lt.nprotos or lt.protos[f.aux] == null then return 0 end
+      f.aux = u32 (lt.protos[f.aux].id)
+    else if f.kind == u8 FK_SHAPE then
+      if int (f.tag) == TG_GROW and is_vobj_mat == 0 then
+        if f.aux >= lt.ngrow_aux then return 0 end
+        f.aux = lt.grow_auxs[f.aux]
+      else
+        if f.aux >= lt.nshapes then return 0 end
+        f.aux = lt.shapes[f.aux]
+      end
+    else if f.kind == u8 FK_META then
+      if f.aux >= lt.nconsts or not (is_obj (lt.consts[f.aux]) OBJ_TABLE) then return 0 end
+      let mt = as_ptr ObjTable (lt.consts[f.aux])
+      f.aux = select(mt == g_string_meta, g_string_class, class_of_meta mt)
+    end
+    1
+  end
+
+  static fun qbin_load_qval(qv: ptr (const QVal), l_consts: ptr Val, n_consts: u32): Val =
+    if qv.kind == u8 QV_CONST then
+      if qv.idx >= n_consts then return V_NIL end
+      return l_consts[qv.idx]
+    end
+    qv.raw
+  end
+
+  static fun qbin_unpack_js(d: ptr JitState, b: ptr (const u8), lt: ptr (const QLoadTables)): int =
+    var usize n = 0
+    JIT_SPEC.emit_js_unpack d b n (jit_schema_env ()) [
+      get_b = qu_b,
+      get_m = qu_m,
+      get_proto = fun (b, n, dst) do
+        var u32 pidx = u32 0
+        qu_m(b, n, pidx)
+        if pidx >= lt.nprotos then return 0 end
+        dst = lt.protos[pidx]
+      end,
+      get_val = fun (b, n, dst) do
+        var QVal qv = zero
+        qu_m(b, n, qv)
+        if qv.kind == u8 QV_CONST and qv.idx >= lt.nconsts then return 0 end
+        dst = qbin_load_qval(ref qv, lt.consts, lt.nconsts)
+      end,
+      get_grow_aux = fun (b, n, dst) do
+        var u32 gidx = u32 0
+        qu_m(b, n, gidx)
+        if gidx >= lt.ngrow_aux then return 0 end
+        dst = lt.grow_auxs[gidx]
+      end,
+      get_ksh = fun (b, n, ks) do
+        var u32 ci = u32 0; var u32 si = u32 0
+        qu_m(b, n, ci); qu_m(b, n, si)
+        if ci >= lt.nconsts or si >= lt.nshapes then return 0 end
+        ks.obj = u64 (uintptr (as_hdr (lt.consts[ci])))
+        ks.shape = lt.shapes[si]
+      end,
+      unswizzle_fact = fun (fp) do
+        if qbin_unswizzle_fact(fp, 0, lt) == 0 then return 0 end
+      end,
+      unswizzle_vobj = fun (vc) do
+        if vc.kind == u8 VK_OBJ then
+          if vc.aux >= lt.nshapes then return 0 end
+          vc.aux = lt.shapes[vc.aux]
+        else if vc.kind == u8 VK_CLO then
+          if vc.aux >= lt.nprotos then return 0 end
+          vc.aux = u32 (lt.protos[vc.aux].id)
+        end
+      end
+    ]
+    1
+  end
+
+  static fun qbin_find_builtin_proto(nm: cstr): ptr Proto =
+    var int nb = 0
+    let bps = vm_builtin_protos (ref nb)
+    for bi in range(0, nb) do
+      if bps[bi] != null and strcmp(bps[bi].name, nm) == 0 then return bps[bi] end
+    end
+    null
+  end
+
+  -- ── Single-Pass `.qbin` Loader (`qbin_load_buf_ex`) ──────────────────────
+
+  struct QLoadArgs = [
+    out_prog   = ptr (ptr Program),
+    out_delta  = ptr Val,
+    err        = ptr char,
+    err_sz     = usize,
+    is_prelude = int,
+    ok         = int
+  ]
+
+  static fun qbin_load_buf_ex(buf: ptr (const u8), len: usize, args: ptr QLoadArgs): ptr ObjClosure =
+    let is_pre = args.is_prelude
+    let out_prog = args.out_prog
+    let err = args.err
+    let err_sz = args.err_sz
+    args.ok = 0
+    fun fail_msg msg = c.within do
+      if err != null and err_sz > usize 0 then snprintf(err, err_sz, "%s", msg) end
+      nil
+    end
+    if buf == null or len < sizeof QBinHeader then fail_msg "qbin: truncated header"; return null end
+    let hdr = (ptr (const QBinHeader)) buf
+    if hdr.magic != QBIN_MAGIC then fail_msg "qbin: invalid magic"; return null end
+    if hdr.version != u16 QBIN_VERSION then fail_msg "qbin: unsupported version"; return null end
+    if is_pre != 0 then
+      if (int (hdr.flags) & QBIN_PRELUDE) == 0 then fail_msg "qbin: not a prelude image"; return null end
+      if hdr.stencil_hash != qbin_prelude_hash () then fail_msg "qbin: prelude hash mismatch"; return null end
+    else
+      if hdr.stencil_hash != qbin_stencil_hash () then fail_msg "qbin: stencil hash mismatch (rebuild .qbin)"; return null end
+    end
+    if (int (hdr.flags) & QBIN_FEAT_AVX2_FMA) != 0 and g_jit.has_avx2 == 0 then
+      fail_msg "qbin: CPU lacks AVX2+FMA"; return null
+    end
+    if usize (hdr.blob_off) + usize (hdr.blob_len) > len then fail_msg "qbin: truncated image"; return null end
+    if usize (hdr.code_off) + usize (hdr.code_len) > len then fail_msg "qbin: truncated code"; return null end
+
+    let blob = buf + hdr.blob_off
+    let syms_sec     = (ptr (const QSym))           (buf + hdr.sym_off)
+    let gaux_sec     = (ptr (const QGrowAuxRec))    (buf + hdr.grow_aux_off)
+    let sf_sec       = (ptr (const QShapeFieldRec)) (buf + hdr.sfield_off)
+    let sh_sec       = (ptr (const QShapeRec))      (buf + hdr.shape_off)
+    let qv_sec       = (ptr (const QVal))           (buf + hdr.qval_off)
+    let const_sec    = (ptr (const QConstRec))      (buf + hdr.const_off)
+    let global_sec   = (ptr (const QGlobalRec))     (buf + hdr.global_off)
+    let proto_sec    = (ptr (const QProtoRec))      (buf + hdr.proto_off)
+    let locdbg_sec   = (ptr (const QLocalDbgRec))   (buf + hdr.locdbg_off)
+    let reloc_sec    = (ptr (const QReloc))         (buf + hdr.reloc_off)
+    let stub_sec     = (ptr (const QStubRec))       (buf + hdr.stub_off)
+    let span_sec     = (ptr (const QSpanRec))       (buf + hdr.span_off)
+
+    if is_pre == 0 then
+      if g_prog == null then asm_begin null end
+      jit_ctx_ensure ()
+      if g_jit.code_base == null then jit_init () end
+      micro_load_builtins ()
+      void (grow_iter_proto ())
+    else
+      jit_ctx_ensure ()
+    end
+
+    let l_syms     = (ptr u32)           (calloc(usize (hdr.nsyms + u32 1), sizeof u32))
+    let l_globals  = (ptr u32)           (calloc(usize (hdr.nglobal_rec + u32 1), sizeof u32))
+    let l_protos   = (ptr (ptr Proto))   (calloc(usize (hdr.nprotos + u32 1), sizeof (ptr Proto)))
+    let l_consts   = (ptr Val)           (calloc(usize (hdr.nconsts + u32 1), sizeof Val))
+    let l_gaux     = (ptr u32)           (calloc(usize (hdr.ngrow_aux + u32 1), sizeof u32))
+    let l_shapes   = (ptr u32)           (calloc(usize (hdr.nshapes + u32 1), sizeof u32))
+    let l_stubs    = (ptr (ptr StubInfo)) (calloc(usize (hdr.nstubs + u32 1), sizeof (ptr StubInfo)))
+    oom_check l_syms; oom_check l_globals; oom_check l_protos
+    oom_check l_consts; oom_check l_gaux; oom_check l_shapes; oom_check l_stubs
+    fun cleanup_lt () = c.within do
+      free l_syms; free l_globals; free l_protos
+      free l_consts; free l_gaux; free l_shapes; free l_stubs
+      nil
+    end
+
+    -- 1. Intern symbols
+    for i in range(u32 0, hdr.nsyms) do
+      let sr = ref (syms_sec[i])
+      if sr.off + sr.len + u32 1 > hdr.blob_len then cleanup_lt (); fail_msg "qbin: bad sym offset"; return null end
+      l_syms[i] = sym_intern (cstr (blob + sr.off))
+    end
+
+    -- 2. Allocate globals (preserve g_globals[0] `__meta`)
+    for i in range(u32 0, hdr.nglobal_rec) do
+      if i == u32 0 then
+        l_globals[0] = u32 0
+      else
+        let gr = ref (global_sec[i])
+        let nm = select(gr.name_sym < hdr.nsyms, sym_name (l_syms[gr.name_sym]), cstr "")
+        l_globals[i] = asm_alloc_global(nm, int (gr.is_const), int (gr.is_once))
+      end
+    end
+
+    -- 3. Allocate/resolve protos (`QP_USER`, `QP_BASE_PROTO`, `QP_BUILTIN_NAME`)
+    let base_np = asm_base_nprotos ()
+    for i in range(u32 0, hdr.nprotos) do
+      let pr = ref (proto_sec[i])
+      if pr.kind == u8 QP_BASE_PROTO then
+        if int (pr.base_idx) >= base_np or int (pr.base_idx) >= g_prog.nprotos then
+          cleanup_lt (); fail_msg "qbin: base proto index mismatch"; return null
+        end
+        l_protos[i] = g_prog.protos[pr.base_idx]
+      else if pr.kind == u8 QP_BUILTIN_NAME then
+        let nm = select(pr.base_idx < hdr.nsyms, sym_name (l_syms[pr.base_idx]), cstr "")
+        let bp = qbin_find_builtin_proto nm
+        if bp == null then cleanup_lt (); fail_msg "qbin: missing builtin proto"; return null end
+        l_protos[i] = bp
+      else
+        let q = asm_alloc_proto ()
+        l_protos[i] = q
+        let nm = select(pr.name_sym < hdr.nsyms, sym_name (l_syms[pr.name_sym]), cstr "")
+        snprintf(q.name, sizeof (q.name), "%s", nm)
+        q.nargs = pr.nargs; q.vararg = pr.vararg; q.nlocals = pr.nlocals
+        q.nupv = pr.nupv; q.wmask = pr.wmask; q.shape_pure = pr.shape_pure
+        q.mutates_upv = pr.mutates_upv; q.over = pr.over; q.pure = pr.pure
+        q.ncode = pr.ncode; q.nconsts = pr.nconsts
+      end
+    end
+
+    -- 4. Materialize `QConst[]` (Pass 1 allocate containers/meta + `Proto.closure`; Pass 2a populate values)
+    with_immortal:
+      for i in range(u32 0, hdr.nprotos) do
+        if proto_sec[i].kind == u8 QP_USER and l_protos[i].closure == null then
+          l_protos[i].closure = closure_new (l_protos[i])
+        end
+      end
+
+      for i in range(u32 0, hdr.nconsts) do
+        let cr = ref (const_sec[i])
+        switch (int (cr.kind)):
+          case(QC_SCALAR) do l_consts[i] = cr.sval end
+          case(QC_GLOBAL_META) do l_consts[i] = g_globals[0] end
+          case(QC_STRING_META) do l_consts[i] = select(g_string_meta != null, mk_ptr g_string_meta, V_NIL) end
+          case(QC_META_FIELD) do
+            if cr.aux < i and cr.sym < hdr.nsyms and is_obj (l_consts[cr.aux]) OBJ_TABLE then
+              l_consts[i] = table_get(as_ptr ObjTable (l_consts[cr.aux]), l_syms[cr.sym])
+            else
+              l_consts[i] = V_NIL
+            end
+          end
+          case(QC_OBJ_META) do
+            l_consts[i] = V_NIL
+            if cr.aux < i then
+              let pv = l_consts[cr.aux]
+              if is_obj pv OBJ_TABLE then
+                let mt = shape_meta ((as_ptr ObjTable pv).h.aux)
+                if mt != null then l_consts[i] = mk_ptr mt end
+              else if is_obj pv OBJ_GROW then
+                let gm = (as_ptr ObjGrow pv).meta
+                if gm != null then l_consts[i] = mk_ptr gm end
+              end
+            end
+          end
+          case(QC_PROTO_CLO) do
+            l_consts[i] = select(cr.aux < hdr.nprotos, mk_ptr (l_protos[cr.aux].closure), V_NIL)
+          end
+          case(QC_CLOSURE) do
+            let qp = l_protos[cr.aux]
+            l_consts[i] = mk_ptr (closure_new_upv qp)
+          end
+          case(QC_TABLE) do
+            l_consts[i] = mk_ptr (table_new_unrooted ())
+          end
+          case(QC_GROW) do
+            let gk = cr.sub_kind
+            if gk == u8 GK_U8 then
+              let s = select(cr.len > u32 0 or cr.off < hdr.blob_len, cstr (blob + cr.off), cstr "")
+              l_consts[i] = mk_ptr (grow_from_str(s, cr.len, null))
+            else
+              let g = grow_new(gk, cr.len, null, null)
+              g.len = cr.len
+              if gk == u8 GK_RAW and cr.len > u32 0 then
+                memcpy(g.data, blob + cr.off, usize (cr.len))
+              else if gk == u8 GK_I32 and cr.len > u32 0 then
+                memcpy(g.data, blob + cr.off, usize (cr.len) * usize 4)
+              else if gk == u8 GK_F64 and cr.len > u32 0 then
+                memcpy(g.data, blob + cr.off, usize (cr.len) * usize 8)
+              end
+              l_consts[i] = mk_ptr g
+            end
+          end
+          default do l_consts[i] = V_NIL end
+        end
+      end
+
+      -- Retry any out-of-order `QC_META_FIELD` / `QC_OBJ_META` to a fixed point
+      var int progress = 1
+      for progress != 0 do
+        progress = 0
+        for i in range(u32 0, hdr.nconsts) do
+          let cr = ref (const_sec[i])
+          if l_consts[i] == V_NIL and cr.aux < hdr.nconsts then
+            if cr.kind == u8 QC_META_FIELD and cr.sym < hdr.nsyms then
+              if is_obj (l_consts[cr.aux]) OBJ_TABLE then
+                l_consts[i] = table_get(as_ptr ObjTable (l_consts[cr.aux]), l_syms[cr.sym])
+              end
+            else if cr.kind == u8 QC_OBJ_META then
+              let pv = l_consts[cr.aux]
+              if is_obj pv OBJ_TABLE then
+                let mt = shape_meta ((as_ptr ObjTable pv).h.aux)
+                if mt != null then l_consts[i] = mk_ptr mt end
+              else if is_obj pv OBJ_GROW then
+                let gm = (as_ptr ObjGrow pv).meta
+                if gm != null then l_consts[i] = mk_ptr gm end
+              end
+            end
+            if l_consts[i] != V_NIL then progress = 1 end
+          end
+        end
+      end
+
+      -- Pass 2a: fill closure upvalues, `GK_VAL` elements, and table slots (`h.aux` assigned after shapes)
+      for i in range(u32 0, hdr.nconsts) do
+        let cr = ref (const_sec[i])
+        if cr.kind == u8 QC_CLOSURE then
+          let cl = as_ptr ObjClosure (l_consts[i])
+          for j in range(u32 0, cr.len) do
+            cl.upv[j] = qbin_load_qval(ref (qv_sec[cr.off + j]), l_consts, hdr.nconsts)
+          end
+        else if cr.kind == u8 QC_GROW and cr.sub_kind == u8 GK_VAL and cr.len > u32 0 then
+          let g = as_ptr ObjGrow (l_consts[i])
+          let vp = (ptr Val) (g.data)
+          for j in range(u32 0, cr.len) do
+            vp[j] = qbin_load_qval(ref (qv_sec[cr.off + j]), l_consts, hdr.nconsts)
+          end
+        else if cr.kind == u8 QC_TABLE then
+          let t = as_ptr ObjTable (l_consts[i])
+          if cr.len > u32 TABLE_INLINE then
+            let ncap = cr.len - u32 TABLE_INLINE
+            let na = (ptr ObjArray) (gc_alloc(u32 (sizeof ObjArray) + ncap * u32 (sizeof Val), null))
+            na.h.type = u8 OBJ_ARRAY; na.h.aux = ncap
+            t.ext = na
+          end
+          for j in range(u32 0, cr.len) do
+            let fv = qbin_load_qval(ref (qv_sec[cr.off + j]), l_consts, hdr.nconsts)
+            if j < u32 TABLE_INLINE then t.slot[j] = fv else t.ext.v[j - u32 TABLE_INLINE] = fv end
+          end
+        end
+      end
+
+      -- Build `QGrowAux[]` and attach Grow metatables
+      for i in range(u32 0, hdr.ngrow_aux) do
+        let ga = ref (gaux_sec[i])
+        var u32 full = u32 (ga.gk)
+        if ga.has_meta != u8 0 and ga.meta_const < hdr.nconsts and is_obj (l_consts[ga.meta_const]) OBJ_TABLE then
+          let mt = as_ptr ObjTable (l_consts[ga.meta_const])
+          let cid = select(mt == g_string_meta, g_string_class, class_of_meta mt)
+          full = full | (cid << 8)
+        end
+        l_gaux[i] = full
+      end
+      for i in range(u32 0, hdr.nconsts) do
+        let cr = ref (const_sec[i])
+        if cr.kind == u8 QC_GROW and cr.aux < hdr.ngrow_aux then
+          let g = as_ptr ObjGrow (l_consts[i])
+          let ga = ref (gaux_sec[cr.aux])
+          if ga.has_meta != u8 0 and ga.meta_const < hdr.nconsts and is_obj (l_consts[ga.meta_const]) OBJ_TABLE then
+            g.meta = as_ptr ObjTable (l_consts[ga.meta_const])
+          end
+          g.h.aux = l_gaux[cr.aux]
+        end
+      end
+
+      -- Build `QShape[]` and Pass 2b assign exact shapes + `OF_SEALED` onto `QC_TABLE`
+      for i in range(u32 0, hdr.nshapes) do
+        let sr = ref (sh_sec[i])
+        var u32 sh = u32 0
+        if sr.has_meta != u8 0 and sr.meta_const < hdr.nconsts and is_obj (l_consts[sr.meta_const]) OBJ_TABLE then
+          sh = shape_set_meta(u32 0, as_ptr ObjTable (l_consts[sr.meta_const]))
+        end
+        for j in range(u32 0, sr.nfields) do
+          let f = ref (sf_sec[sr.field0 + j])
+          let fsym = l_syms[f.sym]
+          if f.isc != u8 0 then
+            let cv = qbin_load_qval(ref (f.cv), l_consts, hdr.nconsts)
+            sh = shape_child_const(sh, fsym, cv)
+          else
+            sh = shape_child(sh, fsym, int (f.tag))
+          end
+        end
+        l_shapes[i] = sh
+      end
+      for i in range(u32 0, hdr.nconsts) do
+        let cr = ref (const_sec[i])
+        if cr.kind == u8 QC_TABLE then
+          let t = as_ptr ObjTable (l_consts[i])
+          if cr.aux < hdr.nshapes then t.h.aux = l_shapes[cr.aux] end
+          t.h.flags = t.h.flags | cr.obj_flags
+        end
+      end
+
+      -- Populate globals & user proto `consts[]` + bytecode + debug metadata + verify
+      for i in range(u32 1, hdr.nglobal_rec) do
+        let iv = qbin_load_qval(ref (global_sec[i].init_val), l_consts, hdr.nconsts)
+        if iv != V_NIL then g_globals[l_globals[i]] = iv end
+      end
+      for i in range(u32 0, hdr.nprotos) do
+        let pr = ref (proto_sec[i])
+        if pr.kind != u8 QP_USER then continue () end
+        let q = l_protos[i]
+        if pr.nconsts > u32 0 then
+          q.consts = (ptr Val) (malloc (usize (pr.nconsts) * sizeof Val))
+          oom_check (q.consts)
+          for j in range(u32 0, pr.nconsts) do
+            q.consts[j] = qbin_load_qval(ref (qv_sec[pr.const0 + j]), l_consts, hdr.nconsts)
+          end
+        end
+        if pr.ncode > u32 0 then
+          let cb = (ptr u16) (malloc (usize (pr.ncode + u32 1) * usize 2))
+          oom_check cb
+          memcpy(cb, blob + pr.code_off, usize (pr.ncode) * usize 2)
+          cb[pr.ncode] = u16 0
+          var u32 pc = u32 0
+          for pc < pr.ncode do
+            let ins = bc_decode(cb, pc)
+            let cls = int (bc_info[ins.op].cls)
+            if (cls == CLS_GETF or cls == CLS_SETF) and ins.len == u8 2 then
+              let nsym = l_syms[ins.a]
+              let raw_op = int (cb[pc + u32 1] >> u16 8)
+              cb[pc]     = u16 ((BC_EXT << 8) | int ((nsym >> 8) & u32 255))
+              cb[pc + 1] = u16 ((raw_op << 8) | int (nsym & u32 255))
+            else if (cls == CLS_GETG or cls == CLS_SETG) and ins.len == u8 2 then
+              let ngi = l_globals[ins.a]
+              let raw_op = int (cb[pc + u32 1] >> u16 8)
+              cb[pc]     = u16 ((BC_EXT << 8) | int ((ngi >> 8) & u32 255))
+              cb[pc + 1] = u16 ((raw_op << 8) | int (ngi & u32 255))
+            end
+            pc = pc + u32 (ins.len)
+          end
+          q.code = cb
+        end
+        if pr.has_dbg != u8 0 then
+          let d = (ptr ProtoDbg) (calloc(1, sizeof ProtoDbg))
+          oom_check d
+          q.dbg = d
+          if pr.dbg_file_sym < hdr.nsyms then d.file_id = src_intern_path (sym_name (l_syms[pr.dbg_file_sym])) end
+          d.decl_len = pr.dbg_decl_len; d.nloc_dbg = pr.dbg_nloc
+          d.decl_line = pr.dbg_decl_line; d.anchor = pr.dbg_anchor; d.body_len = pr.dbg_body_len
+          if pr.ncode > u32 0 then
+            d.pc_rel = (ptr u32) (malloc (usize (pr.ncode) * sizeof u32))
+            oom_check (d.pc_rel)
+            memcpy(d.pc_rel, blob + pr.dbg_pcrel_off, usize (pr.ncode) * sizeof u32)
+          end
+          if pr.dbg_nloc > u16 0 then
+            d.locals = (ptr LocalDbg) (calloc(usize (pr.dbg_nloc), sizeof LocalDbg))
+            oom_check (d.locals)
+            for li in range(0, int (pr.dbg_nloc)) do
+              let lr = ref (locdbg_sec[pr.dbg_loc0 + u32 li])
+              let out_l = ref (d.locals[li])
+              out_l.sym = l_syms[lr.sym]; out_l.decl_rel = lr.decl_rel
+              out_l.start_pc = lr.start_pc; out_l.end_pc = lr.end_pc
+              out_l.home_reg = lr.home_reg; out_l.slot_idx = lr.slot_idx
+            end
+          end
+        end
+        bc_verify_proto(q, g_prog.nglobals)
+      end
+    end -- with_immortal
+
+    if is_pre == 0 then
+      if hdr.has_meta != u8 0 then g_prog.has_meta = u8 1 end
+      if hdr.has_meta_root != u8 0 then g_prog.has_meta_root = u8 1 end
+    end
+    if hdr.upv_immutable == u8 0 then g_prog.upv_immutable = u8 0 end
+    if hdr.has_vararg != u8 0 then g_prog.has_vararg = u8 1 end
+    g_prog.nsyms = sym_count ()
+
+    -- Non-x86/Tier-1/SVM fallback: attach user protos to interpreter/stack VM and skip native code[]
+    if jit_tier != 0 or svm_on != 0 then
+      for i in range(u32 0, hdr.nprotos) do
+        if proto_sec[i].kind == u8 QP_USER then jit_attach_proto (l_protos[i]) end
+      end
+      var (ptr ObjClosure) ec = null
+      if is_pre != 0 then
+        if args.out_delta != null and hdr.entry_clo_const != UINT32_MAX and hdr.entry_clo_const < hdr.nconsts then
+          args.out_delta[0] = l_consts[hdr.entry_clo_const]
+        end
+      else
+        if hdr.entry_clo_const != UINT32_MAX and hdr.entry_clo_const < hdr.nconsts and is_obj (l_consts[hdr.entry_clo_const]) OBJ_CLOSURE then
+          ec = as_ptr ObjClosure (l_consts[hdr.entry_clo_const])
+        else if hdr.entry_proto < hdr.nprotos then
+          ec = l_protos[hdr.entry_proto].closure
+        end
+        if out_prog != null and hdr.entry_proto < hdr.nprotos then
+          g_prog.entry = l_protos[hdr.entry_proto]
+          out_prog[0] = g_prog
+        end
+      end
+      args.ok = 1
+      cleanup_lt ()
+      return ec
+    end
+
+    -- 5. Copy `code[]`, materialize `QStub[]`, apply `QReloc[]`, bind entries & append `QSpan[]`
+    var QLoadTables lt = [
+      syms = l_syms, nsyms = hdr.nsyms, globals = l_globals, nglobals = hdr.nglobal_rec,
+      protos = l_protos, nprotos = hdr.nprotos, consts = l_consts, nconsts = hdr.nconsts,
+      grow_auxs = l_gaux, ngrow_aux = hdr.ngrow_aux, shapes = l_shapes, nshapes = hdr.nshapes
+    ]
+    var (ptr u8) base = null
+    var int bad_stub = 0
+    with_lock (ref g_jit_mu):
+      align_code(ref (g_jit.code_cur), g_jit.code_end)
+      if g_jit.code_cur + hdr.code_len + 64 > g_jit.code_end then fatal "code arena full" end
+      base = g_jit.code_cur
+      if hdr.code_len > u32 0 then
+        memcpy(base, buf + hdr.code_off, usize (hdr.code_len))
+        g_jit.code_cur = g_jit.code_cur + hdr.code_len
+      end
+      for i in range(u32 0, hdr.nstubs) do
+        let sr = ref (stub_sec[i])
+        var JitState sjs = zero
+        if sr.has_js != u8 0 then
+          if qbin_unpack_js(ref sjs, blob + sr.snap_off, ref lt) == 0 then
+            bad_stub = 1; break ()
+          end
+        end
+        let si = new_stub(int (sr.kind), select(sr.has_js != u8 0, ref sjs, (ptr (const JitState)) null))
+        si.aux = sr.aux; si.aux2 = sr.aux2; si.pc = sr.pc
+        si.proto = select(sr.proto_idx < hdr.nprotos, l_protos[sr.proto_idx], (ptr Proto) null)
+        si.entry_proto = select(sr.entry_proto < hdr.nprotos, l_protos[sr.entry_proto], (ptr Proto) null)
+        si.aux_val = qbin_load_qval(ref (sr.aux_qval), l_consts, hdr.nconsts)
+        l_stubs[i] = si
+      end
+      if bad_stub == 0 then
+        for i in range(u32 0, hdr.nprotos) do
+          let pr = ref (proto_sec[i])
+          let q = l_protos[i]
+          if pr.kind == u8 QP_USER then
+            if pr.entry_off != UINT32_MAX then
+              q.entry = base + pr.entry_off
+            else
+              var JitState uk = undef; entry_key(ref uk, q, null)
+              let si = new_stub(SK_ENTRY, ref uk); si.entry_proto = q; q.entry = si.code
+            end
+          else if q != null and q.entry == null then
+            var JitState uk = undef; entry_key(ref uk, q, null)
+            let si = new_stub(SK_ENTRY, ref uk); si.entry_proto = q; q.entry = si.code
+          end
+        end
+        for i in range(u32 0, hdr.nrelocs) do
+          let r = ref (reloc_sec[i])
+          let P = base + r.code_off
+          if r.target_kind == u8 QR_STUB then
+            let s = Site [
+              p = P, kind = r.rkind, sym = r.site_sym, is_jmp = r.site_is_jmp,
+              add = r.add, insn = base + r.insn_off, insn_end = base + r.insn_off
+            ]
+            stub_site(l_stubs[r.idx], s)
+          else
+            var u64 S = u64 0
+            switch (int (r.target_kind)):
+              case(QR_RT_SYM)      do S = u64 (uintptr (rt_addr[r.idx])) end
+              case(QR_SYM)         do S = u64 (l_syms[r.idx]) end
+              case(QR_GLOBAL)      do S = u64 (uintptr (ref (g_globals[l_globals[r.idx]]))) end
+              case(QR_PROTO)       do S = u64 (uintptr (l_protos[r.idx])) end
+              case(QR_PROTO_CFUNC) do S = u64 (uintptr (l_protos[r.idx].cfunc)) end
+              case(QR_PROTO_ENTRY) do S = u64 (uintptr (l_protos[r.idx].entry)) end
+              case(QR_CONST)       do S = l_consts[r.idx] end
+              case(QR_CONST_PTR)   do S = u64 (uintptr (as_hdr (l_consts[r.idx]))) end
+              case(QR_SHAPE)       do S = u64 (l_shapes[r.idx]) end
+              case(QR_GROW_AUX)    do S = u64 (l_gaux[r.idx]) end
+              case(QR_CODE_OFF)    do S = u64 (uintptr (base + r.idx)) end
+              default do nil end
+            end
+            write_reloc(P, int (r.rkind), S, i64 (r.add))
+          end
+        end
+        for i in range(u32 0, hdr.nspans) do
+          let sp = ref (span_sec[i])
+          var CodeSpan cs = zero
+          cs.lo = uintptr (base + sp.lo_off)
+          cs.hi = uintptr (base + sp.hi_off)
+          cs.n = sp.n
+          for k in range(u8 0, sp.n) do
+            cs.frames[k].proto = select(sp.protos[k] < hdr.nprotos, l_protos[sp.protos[k]], (ptr (const Proto)) null)
+            cs.frames[k].pc = sp.pcs[k]
+            cs.frames[k].has_pc = u32 (sp.has_pc[k])
+          end
+          g_jit.code_spans:push cs
+        end
+      end
+    end -- with_lock g_jit_mu
+    if bad_stub != 0 then cleanup_lt (); fail_msg "qbin: bad stub snapshot"; return null end
+
+    if is_pre != 0 then
+      if args.out_delta != null and hdr.entry_clo_const != UINT32_MAX and hdr.entry_clo_const < hdr.nconsts then
+        args.out_delta[0] = l_consts[hdr.entry_clo_const]
+      end
+      args.ok = 1
+      cleanup_lt ()
+      return null
+    end
+
+    var (ptr ObjClosure) ec = null
+    if hdr.entry_clo_const != UINT32_MAX and hdr.entry_clo_const < hdr.nconsts and is_obj (l_consts[hdr.entry_clo_const]) OBJ_CLOSURE then
+      ec = as_ptr ObjClosure (l_consts[hdr.entry_clo_const])
+    else if hdr.entry_proto < hdr.nprotos then
+      ec = l_protos[hdr.entry_proto].closure
+    end
+    if out_prog != null and hdr.entry_proto < hdr.nprotos then
+      g_prog.entry = l_protos[hdr.entry_proto]
+      out_prog[0] = g_prog
+    end
+    args.ok = 1
+    cleanup_lt ()
+    ec
+  end
+
+  static fun qbin_load_buf(buf: ptr (const u8), len: usize, out_prog: ptr (ptr Program), err: ptr char, err_sz: usize): ptr ObjClosure =
+    var QLoadArgs la = [ out_prog = out_prog, out_delta = null, err = err, err_sz = err_sz, is_prelude = 0, ok = 0 ]
+    qbin_load_buf_ex(buf, len, ref la)
+  end
+
+  struct QPreSnapTbl = [
+    t         = ptr ObjTable,
+    orig_nf   = u32,
+    _pad      = u32,
+    orig_meta = ptr ObjTable,
+    vals      = ptr Val
+  ]
+  grow_vec QPreSnapVec = QPreSnapTbl
+
+  export fun qbin_save_prelude(out_path: cstr): int =
+    if g_prog == null or out_path == null then return 0 end
+    let root = g_globals[0]
+    if not (is_obj root OBJ_TABLE) then return 0 end
+
+    var QPreSnapVec snaps = zero
+    snaps.stk = i32 (-1)
+    var QPtrMap vis = map_on HEAP QPtrMap 256
+    fun push_tbl p64 =
+      if vis:get_ptr p64 == null then
+        vis:put(p64, u32 1)
+        let t = (ptr ObjTable) (uintptr p64)
+        let nf = shape_nfields (t.h.aux)
+        var (ptr Val) vs = null
+        if nf > u32 0 then
+          vs = (ptr Val) (malloc (usize nf * sizeof Val))
+          oom_check vs
+          for i in range(u32 0, nf) do
+            vs[i] = select(i < u32 TABLE_INLINE, t.slot[i], t.ext.v[i - u32 TABLE_INLINE])
+          end
+        end
+        snaps:push (QPreSnapTbl [ t = t, orig_nf = nf, _pad = u32 0, orig_meta = shape_meta (t.h.aux), vals = vs ])
+      end
+      nil
+    end
+    push_tbl (u64 (uintptr (as_ptr ObjTable root)))
+    var i32 si = i32 0
+    for si < snaps.len do
+      let nf = snaps.data[si].orig_nf
+      for i in range(u32 0, nf) do
+        let fv = snaps.data[si].vals[i]
+        if is_obj fv OBJ_TABLE then push_tbl (u64 (uintptr (as_ptr ObjTable fv))) end
+      end
+      si = si + i32 1
+    end
+    vis:free ()
+
+    qbin_reset ()
+    void (qbin_intern_global (u32 0))
+    qbin_build_meta_index ()
+    asm_run_prelude_qasm ()
+
+    var (ptr ObjGrow) delta = null
+    with_immortal:
+      delta = grow_new(u8 GK_VAL, u32 128, null, null)
+      let dv = mk_ptr delta
+      for k in range(i32 0, snaps.len) do
+        let sp = ref (snaps.data[k])
+        let t = sp.t
+        let tv = mk_ptr t
+        let cur_meta = shape_meta (t.h.aux)
+        if cur_meta != sp.orig_meta then
+          let mv = select(cur_meta != null, mk_ptr cur_meta, V_NIL)
+          grow_push_raw(dv, tv, null)
+          grow_push_raw(dv, mk_ptr (grow_from_str("@meta", u32 5, null)), null)
+          grow_push_raw(dv, mv, null)
+        end
+        let cnf = shape_nfields (t.h.aux)
+        for fi in range(u32 0, cnf) do
+          let fv = select(fi < u32 TABLE_INLINE, t.slot[fi], t.ext.v[fi - u32 TABLE_INLINE])
+          var int chg = int (fi >= sp.orig_nf)
+          if fi < sp.orig_nf and fv != sp.vals[fi] then chg = 1 end
+          if chg != 0 then
+            let fsym = shape_field_sym(t.h.aux, int fi)
+            let nm = sym_name fsym
+            grow_push_raw(dv, tv, null)
+            grow_push_raw(dv, mk_ptr (grow_from_str(nm, u32 (strlen nm), null)), null)
+            grow_push_raw(dv, fv, null)
+          end
+        end
+      end
+    end
+    for k in range(i32 0, snaps.len) do
+      if snaps.data[k].vals != null then free (snaps.data[k].vals) end
+    end
+    snaps:free ()
+
+    g_qbin.prelude_delta = delta
+    qbin_save_impl(g_prog, null, 0, 1, out_path)
+  end
+
+  export fun qbin_try_load_prelude(): int =
+    if g_jit.code_base == null or jit_tier != 0 or svm_on != 0 then return 0 end
+    let b0 = raw.lval(ptr (const u8), "qz_prelude_qbin_start")
+    let b1 = raw.lval(ptr (const u8), "qz_prelude_qbin_end")
+    let sz = usize (uintptr b1 - uintptr b0)
+    if sz < sizeof QBinHeader then return 0 end
+    var Val delta_v = V_NIL
+    var QLoadArgs la = [ out_prog = null, out_delta = ref delta_v, err = null, err_sz = usize 0, is_prelude = 1, ok = 0 ]
+    void (qbin_load_buf_ex(b0, sz, ref la))
+    if la.ok == 0 or not (is_obj delta_v OBJ_GROW) then return 0 end
+    let delta = as_ptr ObjGrow delta_v
+    let vp = (ptr Val) (delta.data)
+    with_immortal:
+      var u32 i = u32 0
+      for i + u32 2 < delta.len do
+        var Val tv = vp[i]
+        let kv = vp[i + u32 1]
+        if is_str kv then
+          let kg = as_ptr ObjGrow kv
+          if kg.data != null then
+            let sym = sym_intern (cstr (kg.data))
+            table_set_raw(ref tv, sym, vp[i + u32 2], null)
+          end
+        end
+        i = i + u32 3
+      end
+    end
+    1
+  end
+
+  -- ── Public C / Builtin API (`quartz aot`, `qvm <.qbin>`, `@loadbin`, `@savebin`) ──
+
+  export fun qbin_is_file(path: cstr): int =
+    if path == null then return 0 end
+    let fp = fopen(path, "rb")
+    if fp == null then return 0 end
+    var u32 mg = u32 0
+    let got = fread(ref mg, usize 1, usize 4, fp)
+    fclose fp
+    int (got == usize 4 and mg == QBIN_MAGIC)
+  end
+
+  export fun qbin_save_program(p: ptr Program, out_path: cstr): int =
+    qbin_save_core(p, null, 0, out_path)
+  end
+
+  export fun qbin_load_file(path: cstr, out_prog: ptr (ptr Program), err: ptr char, err_sz: usize): ptr ObjClosure =
+    if path == null then
+      if err != null and err_sz > usize 0 then snprintf(err, err_sz, "qbin: null path") end
+      return null
+    end
+    let fp = fopen(path, "rb")
+    if fp == null then
+      if err != null and err_sz > usize 0 then snprintf(err, err_sz, "qbin: cannot open '%s'", path) end
+      return null
+    end
+    fseek(fp, 0, SEEK_END)
+    let fsz = ftell fp
+    fseek(fp, 0, SEEK_SET)
+    if fsz <= 0 then
+      fclose fp
+      if err != null and err_sz > usize 0 then snprintf(err, err_sz, "qbin: empty file '%s'", path) end
+      return null
+    end
+    let buf = (ptr u8) (malloc (usize fsz))
+    oom_check buf
+    if fread(buf, usize 1, usize fsz, fp) != usize fsz then
+      free buf; fclose fp
+      if err != null and err_sz > usize 0 then snprintf(err, err_sz, "qbin: read error '%s'", path) end
+      return null
+    end
+    fclose fp
+    let ec = qbin_load_buf(buf, usize fsz, out_prog, err, err_sz)
+    free buf
+    ec
+  end
+
+  export fun qbin_loadbin_fn(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)roots;"
+    if n < 1 or not (is_str (a[0])) then vm_error "@loadbin expects a path string" end
+    if g_is_actor != u8 0 then vm_error "@loadbin cannot run inside actors" end
+    let g = as_ptr ObjGrow (a[0])
+    let pbuf = (ptr char) (malloc (usize (g.len) + usize 1))
+    oom_check pbuf
+    if g.len > u32 0 and g.data != null then memcpy(pbuf, g.data, usize (g.len)) end
+    pbuf[g.len] = char 0
+    var (arr char 256) ebuf = zero
+    let clo = qbin_load_file(pbuf, null, ebuf, sizeof ebuf)
+    free pbuf
+    if clo == null then vm_error("%s", ebuf) end
+    mk_ptr clo
+  end
+
+  export fun qbin_savebin_fn(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)roots;"
+    if n < 2 or not (is_obj (a[0]) OBJ_CLOSURE) or not (is_str (a[1])) then
+      vm_error "@savebin expects (closure, path)"
+    end
+    if g_is_actor != u8 0 then vm_error "@savebin cannot run inside actors" end
+    let clo = as_ptr ObjClosure (a[0])
+    let g = as_ptr ObjGrow (a[1])
+    let pbuf = (ptr char) (malloc (usize (g.len) + usize 1))
+    oom_check pbuf
+    if g.len > u32 0 and g.data != null then memcpy(pbuf, g.data, usize (g.len)) end
+    pbuf[g.len] = char 0
+    let ok = qbin_save_core(g_prog, clo, 1, pbuf)
+    free pbuf
+    if ok == 0 then vm_error "@savebin: failed to serialize module" end
+    V_TRUE
+  end
+end

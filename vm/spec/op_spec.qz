@@ -51,7 +51,20 @@ let INTRINSICS = [
   [ fn = "io_append_byte_fn", args = [ "u8grow", "int" ],    ret = "arg0", lower = "push"      ],
   [ fn = "io_append_fn",      args = [ "u8grow", "u8grow" ], ret = "arg0", lower = "append_u8" ],
   [ fn = "ab_c_read",         args = [ "cptr", "int", "ctype" ], ret = "val", lower = "c_read" ],
-  [ fn = "ab_c_ptr_add",      args = [ "cptr", "int" ],          ret = "val", lower = "c_ptr_add" ]
+  [ fn = "ab_c_ptr_add",      args = [ "cptr", "int" ],          ret = "val", lower = "c_ptr_add" ],
+  [ fn = "gb_s0_gval",        args = [ "int" ],                  ret = "val", lower = "s0_gval" ],
+  [ fn = "gb_s1_gval",        args = [ "int" ],                  ret = "val", lower = "s1_gval" ],
+  [ fn = "gb_s0_gu8",         args = [ "int" ],                  ret = "val", lower = "s0_gu8" ],
+  [ fn = "gb_s1_gu8",         args = [ "int" ],                  ret = "val", lower = "s1_gu8" ],
+  [ fn = "gb_s0_gi32",        args = [ "int" ],                  ret = "val", lower = "s0_gi32" ],
+  [ fn = "gb_s1_gi32",        args = [ "int" ],                  ret = "val", lower = "s1_gi32" ],
+  [ fn = "gb_s0_gf64",        args = [ "int" ],                  ret = "val", lower = "s0_gf64" ],
+  [ fn = "gb_s1_gf64",        args = [ "int" ],                  ret = "val", lower = "s1_gf64" ],
+  [ fn = "gb_val",            args = [ "int" ],                  ret = "val", lower = "h_gval"  ],
+  [ fn = "gb_u8",             args = [ "int" ],                  ret = "val", lower = "h_gu8"   ],
+  [ fn = "gb_i32",            args = [ "int" ],                  ret = "val", lower = "h_gi32"  ],
+  [ fn = "gb_f64",            args = [ "int" ],                  ret = "val", lower = "h_gf64"  ],
+  [ fn = "string_clear_fn",   args = [ "u8grow" ],               ret = "arg0", lower = "clear_u8" ]
 ]
 
 let OP_SPEC = [

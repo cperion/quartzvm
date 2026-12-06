@@ -51,6 +51,7 @@ static Val type_ns_at_str(Val *a, int n, GcRoots *r);
 static Val str_s0_fn(Val *a, int n, GcRoots *roots);
 static Val str_s1_fn(Val *a, int n, GcRoots *roots);
 ObjTable *types_init(ObjTable *dot);
+void types_seal(void);
 
 ObjTable *g_type_meta = NULL;
 ObjTable *g_arrow_meta = NULL;
@@ -59,7 +60,7 @@ ObjTable *g_meta_type = NULL;
 ObjTable *g_meta_named_meta = NULL;
 ObjTable *g_type_named_meta = NULL;
 ObjClosure *g_meta_clear_clo = NULL;
-static ObjTable *g_prim_types[16] = {0};
+static ObjTable *g_prim_types[20] = {0};
 static ObjClosure *g_union_fallback_clo = NULL;
 static ObjClosure *g_union_check_clo = NULL;
 static ObjClosure *g_variant_check_clo = NULL;
@@ -122,7 +123,7 @@ int type_prim_id(Val ty) {
     return -1;
   }
   ObjTable *t = (ObjTable *)AS_PTR(ty);
-  for (int i = 0; i < (TY_CPTR + 1); i++) {
+  for (int i = 0; i < (TY_GROW_VAL + 1); i++) {
     if (g_prim_types[i] == t) {
       return i;
     }
@@ -164,7 +165,7 @@ uint32_t type_table_to_shape(ObjTable *t) {
         tg = TG_TABLE;
         break;
       }
-      case TY_GROW: case TY_STR: {
+      case TY_GROW: case TY_STR: case TY_GROW_U8: case TY_GROW_I32: case TY_GROW_F64: case TY_GROW_VAL: {
         tg = TG_GROW;
         break;
       }
@@ -226,6 +227,18 @@ static int type_matches(Val v, Val ty, GcRoots *roots) {
       }
       case TY_CPTR: {
         return (int)IS_CPTR(v);
+      }
+      case TY_GROW_U8: {
+        return (int)(IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(v))->h.aux & 255u) == GK_U8));
+      }
+      case TY_GROW_I32: {
+        return (int)(IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(v))->h.aux & 255u) == GK_I32));
+      }
+      case TY_GROW_F64: {
+        return (int)(IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(v))->h.aux & 255u) == GK_F64));
+      }
+      case TY_GROW_VAL: {
+        return (int)(IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(v))->h.aux & 255u) == GK_VAL));
       }
       default: {
         return 0;
@@ -345,16 +358,22 @@ static Val type_at_str(Val *a, int n, GcRoots *roots) {
 
 static Val type_at_call(Val *a, int n, GcRoots *roots) {
   int tid = type_prim_id(a[0]);
-  if (tid == TY_GROW) {
+  if ((tid == TY_GROW) || (tid == TY_GROW_U8) || (tid == TY_GROW_I32) || (tid == TY_GROW_F64) || (tid == TY_GROW_VAL)) {
+    uint8_t gk = (tid == TY_GROW_U8) ? (uint8_t)GK_U8 : (tid == TY_GROW_I32) ? (uint8_t)GK_I32 : (tid == TY_GROW_F64) ? (uint8_t)GK_F64 : (tid == TY_GROW_VAL) ? (uint8_t)GK_VAL : (uint8_t)GK_EMPTY;
     if (n == 1) {
-      return MKPTR(grow_new((uint8_t)GK_EMPTY, 0, NULL, roots));
+      return MKPTR(grow_new(gk, 0, NULL, roots));
     }
     if (n == 2) {
       if (!IS_INT(a[1]) || (AS_INT(a[1]) < 0)) {
         vm_error("grow: expected non-negative int length");
       }
       uint32_t len = (uint32_t)AS_INT(a[1]);
-      ObjGrow *g = grow_new((uint8_t)GK_VAL, len, NULL, roots);
+      uint8_t eff_gk = (tid == TY_GROW) ? (uint8_t)GK_VAL : gk;
+      ObjGrow *g = grow_new(eff_gk, len, NULL, roots);
+      if ((eff_gk != (uint8_t)GK_VAL) && (len != (uint32_t)0)) {
+        size_t es = (eff_gk == (uint8_t)GK_U8) ? (size_t)1 : (eff_gk == (uint8_t)GK_I32) ? (size_t)4 : (size_t)8;
+        memset(g->data, 0, (size_t)len * es);
+      }
       g->len = len;
       return MKPTR(g);
     }
@@ -1023,86 +1042,118 @@ ObjTable *types_init(ObjTable *dot) {
   vm_set_field(root, "type", MKPTR(type_ns));
   vm_set_field(root, "arrow", MKPTR(g_arrow_meta));
   vm_set_field(root, "union", MKPTR(vm_mk_builtin("union", 1, (BuiltinFn)vm_union_fn, 1)));
-  int iv = TY_VAL;
+  int iv = TY_GROW_U8;
   ObjTable *t = table_new_unrooted();
   Val tv = MKPTR(t);
   table_set_slot(&tv, SYM_META, MKPTR(g_type_meta), NULL, NULL, 0, 0);
   vm_set_field(t, "id", MKINT((int32_t)iv));
-  vm_set_field(t, "name", MKPTR(grow_from_str("val", (uint32_t)strlen("val"), NULL)));
+  vm_set_field(t, "name", MKPTR(grow_from_str("grow.u8", (uint32_t)strlen("grow.u8"), NULL)));
   g_prim_types[iv] = t;
-  vm_set_field(root, "val", MKPTR(t));
-  int iv_1 = TY_INT;
+  vm_set_field(gr, "u8", MKPTR(t));
+  int iv_1 = TY_GROW_I32;
   ObjTable *t_1 = table_new_unrooted();
   Val tv_1 = MKPTR(t_1);
   table_set_slot(&tv_1, SYM_META, MKPTR(g_type_meta), NULL, NULL, 0, 0);
   vm_set_field(t_1, "id", MKINT((int32_t)iv_1));
-  vm_set_field(t_1, "name", MKPTR(grow_from_str("int", (uint32_t)strlen("int"), NULL)));
+  vm_set_field(t_1, "name", MKPTR(grow_from_str("grow.i32", (uint32_t)strlen("grow.i32"), NULL)));
   g_prim_types[iv_1] = t_1;
-  vm_set_field(root, "int", MKPTR(t_1));
-  int iv_2 = TY_DBL;
+  vm_set_field(gr, "i32", MKPTR(t_1));
+  int iv_2 = TY_GROW_F64;
   ObjTable *t_2 = table_new_unrooted();
   Val tv_2 = MKPTR(t_2);
   table_set_slot(&tv_2, SYM_META, MKPTR(g_type_meta), NULL, NULL, 0, 0);
   vm_set_field(t_2, "id", MKINT((int32_t)iv_2));
-  vm_set_field(t_2, "name", MKPTR(grow_from_str("dbl", (uint32_t)strlen("dbl"), NULL)));
+  vm_set_field(t_2, "name", MKPTR(grow_from_str("grow.f64", (uint32_t)strlen("grow.f64"), NULL)));
   g_prim_types[iv_2] = t_2;
-  vm_set_field(root, "dbl", MKPTR(t_2));
-  int iv_3 = TY_NIL;
+  vm_set_field(gr, "f64", MKPTR(t_2));
+  int iv_3 = TY_GROW_VAL;
   ObjTable *t_3 = table_new_unrooted();
   Val tv_3 = MKPTR(t_3);
   table_set_slot(&tv_3, SYM_META, MKPTR(g_type_meta), NULL, NULL, 0, 0);
   vm_set_field(t_3, "id", MKINT((int32_t)iv_3));
-  vm_set_field(t_3, "name", MKPTR(grow_from_str("nil", (uint32_t)strlen("nil"), NULL)));
+  vm_set_field(t_3, "name", MKPTR(grow_from_str("grow.val", (uint32_t)strlen("grow.val"), NULL)));
   g_prim_types[iv_3] = t_3;
-  vm_set_field(root, "nil", MKPTR(t_3));
-  int iv_4 = TY_BOOL;
+  vm_set_field(gr, "val", MKPTR(t_3));
+  int iv_4 = TY_VAL;
   ObjTable *t_4 = table_new_unrooted();
   Val tv_4 = MKPTR(t_4);
   table_set_slot(&tv_4, SYM_META, MKPTR(g_type_meta), NULL, NULL, 0, 0);
   vm_set_field(t_4, "id", MKINT((int32_t)iv_4));
-  vm_set_field(t_4, "name", MKPTR(grow_from_str("bool", (uint32_t)strlen("bool"), NULL)));
+  vm_set_field(t_4, "name", MKPTR(grow_from_str("val", (uint32_t)strlen("val"), NULL)));
   g_prim_types[iv_4] = t_4;
-  vm_set_field(root, "bool", MKPTR(t_4));
-  int iv_5 = TY_FN;
+  vm_set_field(root, "val", MKPTR(t_4));
+  int iv_5 = TY_INT;
   ObjTable *t_5 = table_new_unrooted();
   Val tv_5 = MKPTR(t_5);
   table_set_slot(&tv_5, SYM_META, MKPTR(g_type_meta), NULL, NULL, 0, 0);
   vm_set_field(t_5, "id", MKINT((int32_t)iv_5));
-  vm_set_field(t_5, "name", MKPTR(grow_from_str("fn", (uint32_t)strlen("fn"), NULL)));
+  vm_set_field(t_5, "name", MKPTR(grow_from_str("int", (uint32_t)strlen("int"), NULL)));
   g_prim_types[iv_5] = t_5;
-  vm_set_field(root, "fn", MKPTR(t_5));
-  int iv_6 = TY_TABLE;
+  vm_set_field(root, "int", MKPTR(t_5));
+  int iv_6 = TY_DBL;
   ObjTable *t_6 = table_new_unrooted();
   Val tv_6 = MKPTR(t_6);
   table_set_slot(&tv_6, SYM_META, MKPTR(g_type_meta), NULL, NULL, 0, 0);
   vm_set_field(t_6, "id", MKINT((int32_t)iv_6));
-  vm_set_field(t_6, "name", MKPTR(grow_from_str("table", (uint32_t)strlen("table"), NULL)));
+  vm_set_field(t_6, "name", MKPTR(grow_from_str("dbl", (uint32_t)strlen("dbl"), NULL)));
   g_prim_types[iv_6] = t_6;
-  vm_set_field(root, "table", MKPTR(t_6));
-  int iv_7 = TY_STR;
+  vm_set_field(root, "dbl", MKPTR(t_6));
+  int iv_7 = TY_NIL;
   ObjTable *t_7 = table_new_unrooted();
   Val tv_7 = MKPTR(t_7);
   table_set_slot(&tv_7, SYM_META, MKPTR(g_type_meta), NULL, NULL, 0, 0);
   vm_set_field(t_7, "id", MKINT((int32_t)iv_7));
-  vm_set_field(t_7, "name", MKPTR(grow_from_str("str", (uint32_t)strlen("str"), NULL)));
+  vm_set_field(t_7, "name", MKPTR(grow_from_str("nil", (uint32_t)strlen("nil"), NULL)));
   g_prim_types[iv_7] = t_7;
-  vm_set_field(root, "str", MKPTR(t_7));
-  int iv_8 = TY_VOID;
+  vm_set_field(root, "nil", MKPTR(t_7));
+  int iv_8 = TY_BOOL;
   ObjTable *t_8 = table_new_unrooted();
   Val tv_8 = MKPTR(t_8);
   table_set_slot(&tv_8, SYM_META, MKPTR(g_type_meta), NULL, NULL, 0, 0);
   vm_set_field(t_8, "id", MKINT((int32_t)iv_8));
-  vm_set_field(t_8, "name", MKPTR(grow_from_str("void", (uint32_t)strlen("void"), NULL)));
+  vm_set_field(t_8, "name", MKPTR(grow_from_str("bool", (uint32_t)strlen("bool"), NULL)));
   g_prim_types[iv_8] = t_8;
-  vm_set_field(root, "void", MKPTR(t_8));
-  int iv_9 = TY_CPTR;
+  vm_set_field(root, "bool", MKPTR(t_8));
+  int iv_9 = TY_FN;
   ObjTable *t_9 = table_new_unrooted();
   Val tv_9 = MKPTR(t_9);
   table_set_slot(&tv_9, SYM_META, MKPTR(g_type_meta), NULL, NULL, 0, 0);
   vm_set_field(t_9, "id", MKINT((int32_t)iv_9));
-  vm_set_field(t_9, "name", MKPTR(grow_from_str("cptr", (uint32_t)strlen("cptr"), NULL)));
+  vm_set_field(t_9, "name", MKPTR(grow_from_str("fn", (uint32_t)strlen("fn"), NULL)));
   g_prim_types[iv_9] = t_9;
-  vm_set_field(root, "cptr", MKPTR(t_9));
+  vm_set_field(root, "fn", MKPTR(t_9));
+  int iv_10 = TY_TABLE;
+  ObjTable *t_10 = table_new_unrooted();
+  Val tv_10 = MKPTR(t_10);
+  table_set_slot(&tv_10, SYM_META, MKPTR(g_type_meta), NULL, NULL, 0, 0);
+  vm_set_field(t_10, "id", MKINT((int32_t)iv_10));
+  vm_set_field(t_10, "name", MKPTR(grow_from_str("table", (uint32_t)strlen("table"), NULL)));
+  g_prim_types[iv_10] = t_10;
+  vm_set_field(root, "table", MKPTR(t_10));
+  int iv_11 = TY_STR;
+  ObjTable *t_11 = table_new_unrooted();
+  Val tv_11 = MKPTR(t_11);
+  table_set_slot(&tv_11, SYM_META, MKPTR(g_type_meta), NULL, NULL, 0, 0);
+  vm_set_field(t_11, "id", MKINT((int32_t)iv_11));
+  vm_set_field(t_11, "name", MKPTR(grow_from_str("str", (uint32_t)strlen("str"), NULL)));
+  g_prim_types[iv_11] = t_11;
+  vm_set_field(root, "str", MKPTR(t_11));
+  int iv_12 = TY_VOID;
+  ObjTable *t_12 = table_new_unrooted();
+  Val tv_12 = MKPTR(t_12);
+  table_set_slot(&tv_12, SYM_META, MKPTR(g_type_meta), NULL, NULL, 0, 0);
+  vm_set_field(t_12, "id", MKINT((int32_t)iv_12));
+  vm_set_field(t_12, "name", MKPTR(grow_from_str("void", (uint32_t)strlen("void"), NULL)));
+  g_prim_types[iv_12] = t_12;
+  vm_set_field(root, "void", MKPTR(t_12));
+  int iv_13 = TY_CPTR;
+  ObjTable *t_13 = table_new_unrooted();
+  Val tv_13 = MKPTR(t_13);
+  table_set_slot(&tv_13, SYM_META, MKPTR(g_type_meta), NULL, NULL, 0, 0);
+  vm_set_field(t_13, "id", MKINT((int32_t)iv_13));
+  vm_set_field(t_13, "name", MKPTR(grow_from_str("cptr", (uint32_t)strlen("cptr"), NULL)));
+  g_prim_types[iv_13] = t_13;
+  vm_set_field(root, "cptr", MKPTR(t_13));
   vm_set_field(root, "ptr", MKPTR(g_prim_types[TY_TABLE]));
   grow_init_s(root);
   vm_set_field(root, "_s0_str", MKPTR(vm_mk_builtin("@_s0_str", 1, (BuiltinFn)str_s0_fn, 1)));
@@ -1110,5 +1161,16 @@ ObjTable *types_init(ObjTable *dot) {
   t_unwind = unw.prev;
   gc_immortal_end();
   return root;
+}
+
+void types_seal(void) {
+  if (g_type_meta != NULL) {
+    g_type_meta->h.flags = g_type_meta->h.flags | (uint8_t)OF_SEALED;
+  }
+  for (int i = 0; i < (TY_GROW_VAL + 1); i++) {
+    if (g_prim_types[i] != NULL) {
+      g_prim_types[i]->h.flags = g_prim_types[i]->h.flags | (uint8_t)OF_SEALED;
+    }
+  }
 }
 

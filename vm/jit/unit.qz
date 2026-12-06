@@ -14,6 +14,8 @@ import vm.jit.vec
 import vm.jit.inline
 import vm.jit.ffi
 import vm.jit.ops
+import vm.jit.sbbv
+import vm.jit.qbin
 import vm.jit.rt
 
 c.unit jit = do
@@ -22,6 +24,7 @@ c.unit jit = do
   c_kit.install ()
 
   emit_ctx ()
+  emit_range ()
   emit_emit ()
   emit_state ()
   emit_edges ()
@@ -31,6 +34,9 @@ c.unit jit = do
   emit_ops_helpers ()
   emit_ops_calls ()
   emit_ops ()
+  emit_sbbv ()
+  emit_qbin ()
+  emit_rt_gtree ()
   emit_rt_resolve ()
   emit_rt ()
   emit_rt_trace ()

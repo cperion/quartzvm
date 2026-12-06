@@ -6,7 +6,7 @@ let unit = CLI_SPEC.build [
   prog      = "qvm",
   is_quartz = false,
   title     = "QuartzVM (qvm) — standalone Tile-Removal bytecode VM",
-  usage     = "qvm [options] <file.qasm>",
+  usage     = "qvm [options] <file.qasm|.qbin>",
   sections  = [
     [ title = "Execution tier",          items = CLI_SPEC.TIER ],
     [ title = "JIT / optimizer options", items = CLI_SPEC.OPT ],

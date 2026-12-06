@@ -1,0 +1,577 @@
+-- examples/forth_direct.qz — Forth-to-Quartz Compiler via First-Class Staging (`lib/staged.qz`)
+--
+-- Zero hand-built `.qz` code strings and zero user-space `lbbv.machine` JIT:
+--   * Parses Forth into a tiny structured AST (`parse_forth`).
+--   * Drives ordinary Quartz + `lib/staged.qz` (`staged.jit` & `staged.text`) with a small
+--     per-block virtual stack cache (`vstk`).
+--   * Non-recursive words (`sq`, `gcd`, `collatz_steps`, `do-prime`) expand inline at Stage 0;
+--     recursive words (`fib`, `ack`) emit clean native self-recursive Quartz functions.
+--   * `staged.jit` compiles via `@loadstring` straight to QuartzVM's native LBBV JIT;
+--     `staged.text` prints the exact generated `.qz` source (`--dump`).
+--
+-- Run:
+--   ./quartz run examples/forth_direct.qz
+--   ./quartz run --stats examples/forth_direct.qz --dump
+
+import lib.staged
+
+let args = @.args
+let show_dump = args.len >= 1 and args[0] == "--dump"
+
+-- ── 1. Tokenizer & Recursive-Descent Forth AST Parser ────────────────────────
+fun to_lower s =
+  let out = string:new (s.len)
+  var i = 0
+  for i < s.len do
+    let c = s[i]
+    out:byte (if c >= 65 and c <= 90 then c + 32 else c end)
+    i = i + 1
+  end
+  out
+end
+
+fun is_ws c = c == 32 or c == 9 or c == 10 or c == 13
+
+fun tokenize src =
+  let toks = grow ()
+  let n = src.len
+  var i = 0
+  for i < n do
+    for i < n and is_ws (src[i]) do i = i + 1 end
+    if i < n then
+      let start = i
+      for i < n and not (is_ws (src[i])) do i = i + 1 end
+      let w = to_lower (src:sub(start, i - start))
+      if w == "(" then
+        for i < n and src[i] != 41 do i = i + 1 end
+        if i < n then i = i + 1 end
+      else
+        toks:push w
+      end
+    end
+  end
+  toks
+end
+
+fun parse_int s =
+  if s.len == 0 then return nil end
+  var i = 0
+  var neg = false
+  if s[0] == 45 then
+    if s.len == 1 then return nil end
+    neg = true
+    i = 1
+  end
+  var acc = 0
+  for i < s.len do
+    let c = s[i]
+    if c < 48 or c > 57 then return nil end
+    acc = acc * 10 + (c - 48)
+    i = i + 1
+  end
+  if neg then -acc else acc end
+end
+
+fun parse_forth src =
+  let toks   = tokenize src
+  let consts = []
+  let words  = []
+  let order  = grow ()
+  let st     = [ ti = 0, mem_sz = 0, entry = nil ]
+
+  fun parse_block(stops, meta_f) =
+    let nodes = grow ()
+    for st.ti < toks.len do
+      let tk = toks[st.ti]
+      st.ti = st.ti + 1
+      for s in stops do
+        if tk == s then return nodes, tk end
+      end
+      let nv = parse_int tk
+      if nv != nil then
+        nodes:push [ k = "lit", v = nv ]
+      else if consts[tk] != nil then
+        nodes:push [ k = "lit", v = consts[tk] ]
+      else if tk == "if" then
+        let th, sep = parse_block(["else", "then"], meta_f)
+        let el = if sep == "else" then
+          let eb, _ = parse_block(["then"], meta_f); eb
+        else grow () end
+        nodes:push [ k = "if", th = th, el = el ]
+      else if tk == "begin" then
+        let b1, sep = parse_block(["while", "until"], meta_f)
+        if sep == "while" then
+          let b2, _ = parse_block(["repeat"], meta_f)
+          nodes:push [ k = "while", cond = b1, body = b2 ]
+        else
+          nodes:push [ k = "until", body = b1 ]
+        end
+      else if tk == "do" then
+        let b, _ = parse_block(["loop"], meta_f)
+        nodes:push [ k = "do", body = b ]
+      else if tk == "exit" then
+        meta_f.has_exit = true
+        nodes:push [ k = "exit" ]
+      else if tk == "recurse" then
+        meta_f.has_rec = true
+        nodes:push [ k = "recurse" ]
+      else if words[tk] != nil then
+        nodes:push [ k = "call", name = tk ]
+      else
+        nodes:push [ k = "op", name = tk ]
+      end
+    end
+    @.error "forth: unexpected end of word body"
+  end
+
+  for st.ti < toks.len do
+    let tk = toks[st.ti]
+    let nv = parse_int tk
+    if nv != nil and st.ti + 2 < toks.len and toks[st.ti + 1] == "constant" then
+      consts[toks[st.ti + 2]] = nv
+      st.ti = st.ti + 3
+    else if tk == "create" and st.ti + 3 < toks.len and toks[st.ti + 3] == "allot" then
+      let cname = toks[st.ti + 1]
+      let sz_tok = toks[st.ti + 2]
+      let sz = if consts[sz_tok] != nil then consts[sz_tok] else parse_int sz_tok end
+      consts[cname] = st.mem_sz
+      st.mem_sz = st.mem_sz + sz
+      st.ti = st.ti + 4
+    else if tk == ":" then
+      st.ti = st.ti + 1
+      let wname = toks[st.ti]
+      st.ti = st.ti + 1
+      let mf = [ has_rec = false, has_exit = false ]
+      let body, _ = parse_block([";"], mf)
+      let wdef = [ name = wname, body = body, has_rec = mf.has_rec, has_exit = mf.has_exit ]
+      words[wname] = wdef
+      order:push wdef
+      st.entry = wname
+    else
+      if words[tk] != nil then st.entry = tk end
+      st.ti = st.ti + 1
+    end
+  end
+
+  def .words; .order; mem_sz = st.mem_sz; entry = st.entry end
+end
+
+-- ── 2. Staged Forth Compiler (`lib/staged.qz`, zero `.qz` string building) ───
+fun host_nil x = meta.of x == nil and x == nil
+
+fun stage_word_unit(prog, word_name) =
+  let wdef = prog.words[word_name]
+  let words = prog.words
+  let compiled_sub = []
+  fun host_grow () = grow ()
+
+  -- Compile any non-inlineable sub-word (recursive or early-exit) separately so all calls work
+  fun get_sub_fn nm =
+    if compiled_sub[nm] != nil then return compiled_sub[nm] end
+    let m = staged.jit (stage_word_unit(prog, nm))
+    compiled_sub[nm] = m.entry
+    m.entry
+  end
+
+  do
+    staged fun entry(x_in: int, ds: grow, rs: grow, mem: grow, sp: grow): int =
+      var int tos  = x_in
+      var int dp   = sp[0]
+      var int rtos = sp[2]
+      var int rp   = sp[1]
+
+      let vstk  = host_grow ()
+      let dvars = host_grow ()
+      vstk:push [ v = tos, cond = nil, orig = true ]
+
+      fun val_of box =
+        if not (host_nil (box.v)) then box.v
+        else if box.cond then -1 else 0 end
+      end
+
+      fun cond_of box =
+        if not (host_nil (box.cond)) then box.cond
+        else box.v != 0 end
+      end
+
+      fun pop_box () =
+        if vstk.len > 0 then return vstk:pop () end
+        dp = dp - 1
+        let sv = ds[dp]
+        [ v = sv, cond = nil, orig = false ]
+      end
+
+      fun push_val x  = vstk:push [ v = x, cond = nil, orig = false ]
+      fun push_cond c = vstk:push [ v = nil, cond = c, orig = false ]
+
+      fun flush_v () =
+        let n = vstk.len
+        if n == 0 then
+          dp = dp - 1
+          tos = ds[dp]
+        else if n == 1 then
+          if not (vstk[0].orig) then tos = val_of (vstk[0]) end
+        else
+          var k = 0
+          for k < n - 1 do
+            ds[dp + k] = val_of (vstk[k])
+            k = k + 1
+          end
+          dp = dp + (n - 1)
+          tos = val_of (vstk[n - 1])
+        end
+        for vstk.len > 0 do let _ = vstk:pop () end
+        vstk:push [ v = tos, cond = nil, orig = true ]
+        nil
+      end
+
+      fun emit_op name =
+        if name == "dup" then
+          let a = pop_box ()
+          let v = val_of a
+          push_val v; push_val v
+        else if name == "drop" then
+          let _ = pop_box ()
+        else if name == "2drop" then
+          let _ = pop_box (); let _ = pop_box ()
+        else if name == "swap" then
+          let b = pop_box (); let a = pop_box ()
+          push_val (val_of b); push_val (val_of a)
+        else if name == "over" then
+          let b = pop_box (); let a = pop_box ()
+          let av = val_of a
+          push_val av; push_val (val_of b); push_val av
+        else if name == "rot" then
+          let c = pop_box (); let b = pop_box (); let a = pop_box ()
+          push_val (val_of b); push_val (val_of c); push_val (val_of a)
+        else if name == "nip" then
+          let b = pop_box (); let _ = pop_box ()
+          push_val (val_of b)
+        else if name == "tuck" then
+          let b = pop_box (); let a = pop_box ()
+          let bv = val_of b
+          push_val bv; push_val (val_of a); push_val bv
+        else if name == "+" then
+          let b = val_of (pop_box ()); let a = val_of (pop_box ())
+          let r = a + b
+          push_val r
+        else if name == "-" then
+          let b = val_of (pop_box ()); let a = val_of (pop_box ())
+          let r = a - b
+          push_val r
+        else if name == "*" then
+          let b = val_of (pop_box ()); let a = val_of (pop_box ())
+          let r = a * b
+          push_val r
+        else if name == "/" then
+          let b = val_of (pop_box ()); let a = val_of (pop_box ())
+          let r = int (a / b)
+          push_val r
+        else if name == "mod" then
+          let b = val_of (pop_box ()); let a = val_of (pop_box ())
+          let r = a % b
+          push_val r
+        else if name == "1+" then
+          let a = val_of (pop_box ())
+          let r = a + 1
+          push_val r
+        else if name == "1-" then
+          let a = val_of (pop_box ())
+          let r = a - 1
+          push_val r
+        else if name == "2*" then
+          let a = val_of (pop_box ())
+          let r = a * 2
+          push_val r
+        else if name == "negate" then
+          let a = val_of (pop_box ())
+          let r = -a
+          push_val r
+        else if name == "=" then
+          let b = val_of (pop_box ()); let a = val_of (pop_box ())
+          push_cond (a == b)
+        else if name == "<>" then
+          let b = val_of (pop_box ()); let a = val_of (pop_box ())
+          push_cond (a != b)
+        else if name == "<" then
+          let b = val_of (pop_box ()); let a = val_of (pop_box ())
+          push_cond (a < b)
+        else if name == ">" then
+          let b = val_of (pop_box ()); let a = val_of (pop_box ())
+          push_cond (a > b)
+        else if name == "0=" then
+          let a = val_of (pop_box ())
+          push_cond (a == 0)
+        else if name == ">r" then
+          let a = val_of (pop_box ())
+          rs[rp] = rtos; rp = rp + 1; rtos = a
+        else if name == "r>" then
+          let r = rtos; rp = rp - 1; rtos = rs[rp]
+          push_val r
+        else if name == "r@" then
+          let r = rtos
+          push_val r
+        else if name == "c@" then
+          let addr = val_of (pop_box ())
+          let v = mem[addr]
+          push_val v
+        else if name == "c!" then
+          let addr = val_of (pop_box ()); let v = val_of (pop_box ())
+          mem[addr] = v
+        else if name == "i" then
+          push_val (dvars[dvars.len - 1])
+        else
+          @.error ("forth_direct: unknown op '" .. name .. "'")
+        end
+        nil
+      end
+
+      fun emit_range(nodes, start_i, stop_i) =
+        var idx_n = start_i
+        for idx_n < stop_i do
+          let nd = nodes[idx_n]
+          let k = nd.k
+          if k == "lit" then
+            push_val (nd.v)
+          else if k == "op" then
+            emit_op (nd.name)
+          else if k == "if" then
+            let th = nd.th
+            let has_th_exit = th.len > 0 and th[th.len - 1].k == "exit"
+            let c = cond_of (pop_box ())
+            flush_v ()
+            if (nd.el).len > 0 then
+              if c then emit_range(th, 0, th.len); flush_v ()
+              else emit_range(nd.el, 0, (nd.el).len); flush_v () end
+            else if has_th_exit and idx_n + 1 < stop_i then
+              if c then emit_range(th, 0, th.len); flush_v ()
+              else emit_range(nodes, idx_n + 1, stop_i); flush_v () end
+              idx_n = stop_i
+            else
+              if c then emit_range(th, 0, th.len); flush_v () end
+            end
+          else if k == "while" then
+            flush_v ()
+            var bool go = true
+            for go do
+              emit_range(nd.cond, 0, (nd.cond).len)
+              let c = cond_of (pop_box ())
+              flush_v ()
+              if c then emit_range(nd.body, 0, (nd.body).len); flush_v ()
+              else go = false end
+            end
+          else if k == "until" then
+            flush_v ()
+            var bool go = true
+            for go do
+              emit_range(nd.body, 0, (nd.body).len)
+              let c = cond_of (pop_box ())
+              flush_v ()
+              if c then go = false end
+            end
+          else if k == "do" then
+            let st_v = val_of (pop_box ())
+            let lim_v = val_of (pop_box ())
+            flush_v ()
+            for idx in range(st_v, lim_v) do
+              dvars:push idx
+              emit_range(nd.body, 0, (nd.body).len)
+              let _ = dvars:pop ()
+              flush_v ()
+            end
+          else if k == "exit" then
+            flush_v ()
+            idx_n = stop_i
+          else if k == "recurse" then
+            flush_v ()
+            sp[0] = dp; sp[1] = rp; sp[2] = rtos
+            tos = entry(tos, ds, rs, mem, sp)
+            dp = sp[0]; rp = sp[1]; rtos = sp[2]
+          else if k == "call" then
+            let callee = words[nd.name]
+            if not callee.has_rec and not callee.has_exit then
+              emit_range(callee.body, 0, (callee.body).len)
+            else
+              flush_v ()
+              sp[0] = dp; sp[1] = rp; sp[2] = rtos
+              let sub = lift(get_sub_fn (nd.name), nd.name)
+              tos = sub(tos, ds, rs, mem, sp)
+              dp = sp[0]; rp = sp[1]; rtos = sp[2]
+            end
+          end
+          idx_n = idx_n + 1
+        end
+        nil
+      end
+
+      emit_range(wdef.body, 0, (wdef.body).len)
+      flush_v ()
+      sp[0] = dp; sp[1] = rp; sp[2] = rtos
+      tos
+    end
+  end
+end
+
+fun compile_forth src =
+  let prog  = parse_forth src
+  let ds    = grow.i32 16384
+  let rs    = grow.i32 16384
+  let sp    = grow.i32 4
+  let mem   = grow.u8 (if prog.mem_sz > 0 then prog.mem_sz else 1 end)
+  let unit  = stage_word_unit(prog, prog.entry)
+  let M     = staged.jit unit
+  let entry = M.entry
+
+  fun call1 x =
+    sp[0] = 4; sp[1] = 4; sp[2] = 0
+    entry(x, ds, rs, mem, sp)
+  end
+
+  fun call2(a, b) =
+    ds[4] = a
+    sp[0] = 5; sp[1] = 4; sp[2] = 0
+    entry(b, ds, rs, mem, sp)
+  end
+
+  fun dump () = staged.text unit
+
+  def .call1; .call2; .dump end
+end
+
+-- ── 3. Identical 6 Benchmarks as `examples/forth_jit.qz` ─────────────────────
+fun fmt_ms dt = str (int (dt * 10000.0) / 10.0) .. " ms"
+
+let PROG_SUM_SQ =
+  "( n -- 1^2 + 2^2 + ... + n^2 ) " ..
+  ": sq dup * ; " ..
+  ": sum_sq " ..
+  "  0 >r " ..
+  "  begin dup 0 > while " ..
+  "    dup sq r> + >r " ..
+  "    1- " ..
+  "  repeat " ..
+  "  drop r> ; " ..
+  "sum_sq"
+
+let PROG_GCD_SUM =
+  "( n -- sum of gcd of i and 1234567 for i=1..n ) " ..
+  ": gcd " ..
+  "  begin dup while " ..
+  "    tuck mod " ..
+  "  repeat " ..
+  "  drop ; " ..
+  ": gcd_sum " ..
+  "  0 >r " ..
+  "  begin dup 0 > while " ..
+  "    dup 1234567 gcd r> + >r " ..
+  "    1- " ..
+  "  repeat " ..
+  "  drop r> ; " ..
+  "gcd_sum"
+
+let PROG_COLLATZ =
+  "( n -- sum of collatz step counts for 1..n ) " ..
+  ": collatz_steps " ..
+  "  0 >r " ..
+  "  begin dup 1 > while " ..
+  "    dup 2 mod 0= if " ..
+  "      2 / " ..
+  "    else " ..
+  "      3 * 1+ " ..
+  "    then " ..
+  "    r> 1+ >r " ..
+  "  repeat " ..
+  "  drop r> ; " ..
+  ": collatz_sum " ..
+  "  0 >r " ..
+  "  begin dup 0 > while " ..
+  "    dup collatz_steps r> + >r " ..
+  "    1- " ..
+  "  repeat " ..
+  "  drop r> ; " ..
+  "collatz_sum"
+
+let PROG_SIEVE =
+  "8192 constant size " ..
+  "create flags size allot " ..
+  ": do-prime " ..
+  "  size 0 do 1 flags i + c! loop " ..
+  "  0 " ..
+  "  size 0 do " ..
+  "    flags i + c@ if " ..
+  "      i 2* 3 + dup i + " ..
+  "      begin dup size < while " ..
+  "        0 over flags + c! " ..
+  "        over + " ..
+  "      repeat " ..
+  "      2drop 1+ " ..
+  "    then " ..
+  "  loop ; " ..
+  ": bench ( iters -- count ) " ..
+  "  0 swap 0 do drop do-prime loop ; " ..
+  "bench"
+
+let PROG_FIB =
+  ": fib ( n -- fib[n] ) " ..
+  "  dup 2 < if exit then " ..
+  "  dup 1- recurse " ..
+  "  swap 2 - recurse + ; " ..
+  "fib"
+
+let PROG_ACK =
+  ": ack ( m n -- a ) " ..
+  "  over 0= if nip 1+ exit then " ..
+  "  dup 0= if drop 1- 1 recurse exit then " ..
+  "  over 1- rot rot 1- recurse recurse ; " ..
+  "ack"
+
+let t_start = @sys.clock ()
+let f_sum_sq  = compile_forth PROG_SUM_SQ
+let f_gcd_sum = compile_forth PROG_GCD_SUM
+let f_collatz = compile_forth PROG_COLLATZ
+let f_sieve   = compile_forth PROG_SIEVE
+let f_fib     = compile_forth PROG_FIB
+let f_ack     = compile_forth PROG_ACK
+
+let tc0 = @sys.clock ()
+let c_sum = f_sum_sq.call1 1000
+let c_gcd = f_gcd_sum.call1 200000
+let c_col = f_collatz.call1 100000
+let tc1 = @sys.clock ()
+
+let tw0 = @sys.clock ()
+let w_sum = f_sum_sq.call1 1000
+let tw1 = @sys.clock ()
+let w_gcd = f_gcd_sum.call1 200000
+let tw2 = @sys.clock ()
+let w_col = f_collatz.call1 100000
+let tw3 = @sys.clock ()
+
+print "=== Direct Staged Forth -> Quartz (`lib/staged.qz`, ZERO lbbv.machine) ==="
+print ("  sum_sq(1000)        = " .. str w_sum .. "   (" .. fmt_ms (tw1 - tw0) .. ")")
+print ("  gcd_sum(200000)     = " .. str w_gcd .. "      (" .. fmt_ms (tw2 - tw1) .. ")")
+print ("  collatz_sum(100000) = " .. str w_col .. "  (" .. fmt_ms (tw3 - tw2) .. ")")
+print ("  total cold (parse+stage+JIT+run): " .. fmt_ms (tc1 - t_start))
+print ("  total warm (native QuartzVM):     " .. fmt_ms (tw3 - tw0))
+
+let _ = f_sieve.call1 1
+let _ = f_fib.call1 10
+let _ = f_ack.call2(3, 3)
+
+let ts0 = @sys.clock ()
+let r_sieve = f_sieve.call1 1000
+let ts1 = @sys.clock ()
+let r_fib = f_fib.call1 35
+let ts2 = @sys.clock ()
+let r_ack = f_ack.call2(3, 9)
+let ts3 = @sys.clock ()
+
+print "\n=== Classic Forth Benchmarks (Sieve, Fib, Ackermann) ==="
+print ("  byte sieve (8192 x 1000) = " .. str r_sieve .. " primes  (" .. fmt_ms (ts1 - ts0) .. ")")
+print ("  fib(35)                  = " .. str r_fib .. "     (" .. fmt_ms (ts2 - ts1) .. ")")
+print ("  ack(3, 9)                = " .. str r_ack .. "        (" .. fmt_ms (ts3 - ts2) .. ")")
+
+if show_dump then
+  print "\n=== `staged.text` output for PROG_GCD_SUM ==="
+  print (f_gcd_sum.dump ())
+end

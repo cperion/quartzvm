@@ -1,0 +1,490 @@
+-- lib/sdl3/draw.qz — SDL3 2D Canvas, Packed Zero-Alloc Colors, Textures & Batched Geometry
+--
+-- Features:
+--   * Zero-alloc packed ARGB8888 `Color` helpers + `FColor` floats for `VertexBatch`.
+--   * Pre-allocated scratch `FRect` / `Rect` / `FPoint` structs for zero-GC-pressure draw calls.
+--   * Scoped `defer`-guarded state activities: `draw:`, `clip:`, `viewport:`, `blend:`, `render_to:`.
+--   * Streaming `PixelSurface` (`grow.i32` ARGB) + contiguous `ffi.array` `RectBatch` / `PointBatch` / `VertexBatch`.
+
+import lib.sdl3.raw
+
+fun sdl3_draw_module () =
+  let raw     = sdl3_raw
+  let lib     = raw.lib
+  let FRect   = raw.FRect
+  let Rect    = raw.Rect
+  let FPoint  = raw.FPoint
+  let FColor  = raw.FColor
+  let Vertex  = raw.Vertex
+  let PixFmt  = raw.PixelFormat
+  let TexAcc  = raw.TextureAccess
+  let ScaleM  = raw.Scale
+  let BlendM  = raw.Blend
+  let FlipM   = raw.Flip
+
+  -- Packed signed ARGB8888 `int` colors: 0 heap bytes to pass or store
+  fun pack_rgba(r: int, g: int, b: int, a: int): int =
+    ((a & 255) << 24) | ((r & 255) << 16) | ((g & 255) << 8) | (b & 255)
+  end
+
+  fun pack_rgb(r: int, g: int, b: int): int = pack_rgba(r, g, b, 255)
+
+  fun col_r(c: int): int = (c >> 16) & 255
+  fun col_g(c: int): int = (c >> 8) & 255
+  fun col_b(c: int): int = c & 255
+  fun col_a(c: int): int = (c >> 24) & 255
+
+  fun color_to_f c =
+    FColor [
+      r = dbl (col_r c) / 255.0,
+      g = dbl (col_g c) / 255.0,
+      b = dbl (col_b c) / 255.0,
+      a = dbl (col_a c) / 255.0
+    ]
+  end
+
+  fun hex_nibble(ch: int): int =
+    if ch >= 48 and ch <= 57 then ch - 48
+    else if ch >= 65 and ch <= 70 then ch - 55
+    else if ch >= 97 and ch <= 102 then ch - 87
+    else @.error "sdl3.Color.hex: invalid hex digit" end
+  end
+
+  fun parse_hex(s: str): int =
+    let start = if s.len > 0 and s[0] == 35 then 1 else 0 end
+    let rem = s.len - start
+    if rem != 6 and rem != 8 then
+      @.error "sdl3.Color.hex: expected '#RRGGBB' or '#RRGGBBAA'"
+    end
+    let r = (hex_nibble (s[start]) << 4) | hex_nibble (s[start + 1])
+    let g = (hex_nibble (s[start + 2]) << 4) | hex_nibble (s[start + 3])
+    let b = (hex_nibble (s[start + 4]) << 4) | hex_nibble (s[start + 5])
+    let a = if rem == 8 then (hex_nibble (s[start + 6]) << 4) | hex_nibble (s[start + 7]) else 255 end
+    pack_rgba(r, g, b, a)
+  end
+
+  fun color_hex v =
+    if v is str then parse_hex v
+    else if v is int then (255 << 24) | (v & 16777215)
+    else @.error "sdl3.Color.hex: expected hex string or int" end
+  end
+
+  let Color = [
+    rgba       = pack_rgba,
+    rgb        = pack_rgb,
+    hex        = color_hex,
+    with_alpha = fun (c: int, a: int): int do (c & 16777215) | ((a & 255) << 24) end,
+    r          = col_r,
+    g          = col_g,
+    b          = col_b,
+    a          = col_a,
+    f          = color_to_f,
+    frgba      = fun (r: dbl, g: dbl, b: dbl, a: dbl) do FColor [ .r, .g, .b, .a ] end,
+    -- Palette
+    transparent = 0,
+    black       = pack_rgba(0, 0, 0, 255),
+    white       = pack_rgba(255, 255, 255, 255),
+    red         = pack_rgba(235, 75, 75, 255),
+    green       = pack_rgba(70, 210, 115, 255),
+    blue        = pack_rgba(70, 145, 245, 255),
+    yellow      = pack_rgba(245, 210, 75, 255),
+    cyan        = pack_rgba(75, 225, 235, 255),
+    magenta     = pack_rgba(225, 85, 210, 255),
+    amber       = pack_rgba(255, 185, 65, 255),
+    coral       = pack_rgba(255, 115, 95, 255),
+    emerald     = pack_rgba(55, 215, 155, 255),
+    sky         = pack_rgba(95, 195, 255, 255),
+    slate       = pack_rgba(24, 30, 44, 255)
+  ]
+
+  type Texture = def
+    fun size self = [ width = self._w, height = self._h ]
+    fun set_scale(self, mode: int) =
+      raw.check(lib.SDL_SetTextureScaleMode(self._ptr, mode), "sdl3.texture", "SDL_SetTextureScaleMode")
+    end
+    fun set_blend(self, mode: int) =
+      raw.check(lib.SDL_SetTextureBlendMode(self._ptr, mode), "sdl3.texture", "SDL_SetTextureBlendMode")
+    end
+    fun set_color(self, r: int, g: int, b: int) =
+      raw.check(lib.SDL_SetTextureColorMod(self._ptr, r, g, b), "sdl3.texture", "SDL_SetTextureColorMod")
+    end
+    fun set_alpha(self, a: int) =
+      raw.check(lib.SDL_SetTextureAlphaMod(self._ptr, a), "sdl3.texture", "SDL_SetTextureAlphaMod")
+    end
+    fun upload(self, pixels, pitch...) =
+      let p = if pitch.len > 0 then pitch[0] else self._w * 4 end
+      raw.check(lib.SDL_UpdateTexture(self._ptr, ffi.null, pixels, p), "sdl3.texture", "SDL_UpdateTexture")
+    end
+    fun destroy self =
+      if not (ffi.is_null (self._ptr)) then
+        lib.SDL_DestroyTexture (self._ptr)
+        self._ptr = ffi.null
+      end
+    end
+    fun ptr self = self._ptr
+  end
+
+  type PixelSurface = def
+    fun upload self =
+      raw.check(lib.SDL_UpdateTexture(self._tex_ptr, ffi.null, self.pixels, self._pitch),
+                "sdl3.surface", "SDL_UpdateTexture")
+    end
+    fun clear(self, col: int) =
+      let px = self.pixels
+      let n = self._len
+      var i = 0
+      for i < n do
+        px[i] = col
+        i = i + 1
+      end
+    end
+    fun set(self, x: int, y: int, col: int) =
+      if x >= 0 and x < self.width and y >= 0 and y < self.height then
+        self.pixels[y * self.width + x] = col
+      end
+    end
+    fun get(self, x: int, y: int): int =
+      self.pixels[y * self.width + x]
+    end
+    fun fill_rect(self, x: int, y: int, w: int, h: int, col: int) =
+      let x0 = if x < 0 then 0 else x end
+      let y0 = if y < 0 then 0 else y end
+      let x1 = if x + w > self.width then self.width else x + w end
+      let y1 = if y + h > self.height then self.height else y + h end
+      let px = self.pixels
+      let stride = self.width
+      var yy = y0
+      for yy < y1 do
+        let base = yy * stride
+        var xx = x0
+        for xx < x1 do
+          px[base + xx] = col
+          xx = xx + 1
+        end
+        yy = yy + 1
+      end
+    end
+    fun texture self = self._tex
+    fun ptr self = self._tex_ptr
+    fun destroy self = self._tex:destroy
+  end
+
+  type RectBatch = def
+    fun push(self, x: dbl, y: dbl, w: dbl, h: dbl) =
+      let idx = self._count
+      if idx >= self._cap then @.error "sdl3.RectBatch: capacity exceeded" end
+      let r = self._arr[idx]
+      r.x = x; r.y = y; r.w = w; r.h = h
+      self._count = idx + 1
+    end
+    fun clear self = self._count = 0
+    fun len self = self._count
+    fun capacity self = self._cap
+    fun ptr self = self._arr
+  end
+
+  type PointBatch = def
+    fun push(self, x: dbl, y: dbl) =
+      let idx = self._count
+      if idx >= self._cap then @.error "sdl3.PointBatch: capacity exceeded" end
+      let p = self._arr[idx]
+      p.x = x; p.y = y
+      self._count = idx + 1
+    end
+    fun clear self = self._count = 0
+    fun len self = self._count
+    fun capacity self = self._cap
+    fun ptr self = self._arr
+  end
+
+  type VertexBatch = def
+    fun push(self, x: dbl, y: dbl, col: int, u: dbl, v: dbl) =
+      let idx = self._count
+      if idx >= self._cap then @.error "sdl3.VertexBatch: vertex capacity exceeded" end
+      let vx = self._verts[idx]
+      vx.position.x = x
+      vx.position.y = y
+      vx.color.r = dbl (col_r col) / 255.0
+      vx.color.g = dbl (col_g col) / 255.0
+      vx.color.b = dbl (col_b col) / 255.0
+      vx.color.a = dbl (col_a col) / 255.0
+      vx.tex_coord.x = u
+      vx.tex_coord.y = v
+      self._count = idx + 1
+    end
+    fun index(self, i: int) = self._indices:push i
+    fun quad(self, x: dbl, y: dbl, w: dbl, h: dbl, col: int, u0: dbl, v0: dbl, u1: dbl, v1: dbl) =
+      let base = self._count
+      self:push(x, y, col, u0, v0)
+      self:push(x + w, y, col, u1, v0)
+      self:push(x + w, y + h, col, u1, v1)
+      self:push(x, y + h, col, u0, v1)
+      let ix = self._indices
+      ix:push base; ix:push (base + 1); ix:push (base + 2)
+      ix:push base; ix:push (base + 2); ix:push (base + 3)
+    end
+    fun clear self =
+      self._count = 0
+      self._indices = grow.i32 0
+    end
+    fun len self = self._count
+    fun index_len self = self._indices.len
+    fun ptr self = self._verts
+  end
+
+  fun unwrap_tex t =
+    if t == nil then ffi.null
+    else if t is Texture or t is PixelSurface then t._ptr
+    else t end
+  end
+
+  fun make_canvas(ren, own_fn) =
+    let frect1 = FRect [ x = 0.0, y = 0.0, w = 0.0, h = 0.0 ]
+    let frect2 = FRect [ x = 0.0, y = 0.0, w = 0.0, h = 0.0 ]
+    let rect1  = Rect  [ x = 0, y = 0, w = 0, h = 0 ]
+    let fpt1   = FPoint [ x = 0.0, y = 0.0 ]
+    let out_i1 = grow.i32 1
+    let out_f1 = grow.i32 1
+    let out_f2 = grow.i32 1
+
+    fun color(c: int) =
+      let _ = lib.SDL_SetRenderDrawColor(ren, col_r c, col_g c, col_b c, col_a c)
+    end
+
+    fun color_rgba(r: int, g: int, b: int, a: int) =
+      let _ = lib.SDL_SetRenderDrawColor(ren, r, g, b, a)
+    end
+
+    fun color_f(r: dbl, g: dbl, b: dbl, a: dbl) =
+      let _ = lib.SDL_SetRenderDrawColorFloat(ren, r, g, b, a)
+    end
+
+    fun clear(col...) =
+      if col.len > 0 then color (col[0]) end
+      raw.check(lib.SDL_RenderClear ren, "sdl3.draw", "SDL_RenderClear")
+    end
+
+    fun point(x: dbl, y: dbl) =
+      let _ = lib.SDL_RenderPoint(ren, x, y)
+    end
+
+    fun line(x1: dbl, y1: dbl, x2: dbl, y2: dbl) =
+      let _ = lib.SDL_RenderLine(ren, x1, y1, x2, y2)
+    end
+
+    fun fill_rect(x: dbl, y: dbl, w: dbl, h: dbl) =
+      frect1.x = x; frect1.y = y; frect1.w = w; frect1.h = h
+      let _ = lib.SDL_RenderFillRect(ren, frect1)
+    end
+
+    fun stroke_rect(x: dbl, y: dbl, w: dbl, h: dbl) =
+      frect1.x = x; frect1.y = y; frect1.w = w; frect1.h = h
+      let _ = lib.SDL_RenderRect(ren, frect1)
+    end
+
+    fun fill_rects(batch: RectBatch) =
+      if batch._count > 0 then
+        raw.check(lib.SDL_RenderFillRects(ren, batch._arr, batch._count), "sdl3.draw", "SDL_RenderFillRects")
+      end
+    end
+
+    fun stroke_rects(batch: RectBatch) =
+      if batch._count > 0 then
+        raw.check(lib.SDL_RenderRects(ren, batch._arr, batch._count), "sdl3.draw", "SDL_RenderRects")
+      end
+    end
+
+    fun draw_points(batch: PointBatch) =
+      if batch._count > 0 then
+        raw.check(lib.SDL_RenderPoints(ren, batch._arr, batch._count), "sdl3.draw", "SDL_RenderPoints")
+      end
+    end
+
+    fun draw_lines(batch: PointBatch) =
+      if batch._count > 1 then
+        raw.check(lib.SDL_RenderLines(ren, batch._arr, batch._count), "sdl3.draw", "SDL_RenderLines")
+      end
+    end
+
+    fun draw_geometry(batch: VertexBatch, tex...) =
+      if batch._count > 0 then
+        let tptr = if tex.len > 0 then unwrap_tex (tex[0]) else ffi.null end
+        let ix = batch._indices
+        let has_ix = ix.len > 0
+        raw.check(
+          lib.SDL_RenderGeometry(
+            ren, tptr, batch._verts, batch._count,
+            if has_ix then ix else ffi.null end,
+            if has_ix then ix.len else 0 end
+          ),
+          "sdl3.draw", "SDL_RenderGeometry"
+        )
+      end
+    end
+
+    fun blit(tex, x: dbl, y: dbl) =
+      frect2.x = x; frect2.y = y; frect2.w = dbl (tex.width); frect2.h = dbl (tex.height)
+      let _ = lib.SDL_RenderTexture(ren, tex._ptr, ffi.null, frect2)
+    end
+
+    fun blit_scaled(tex, x: dbl, y: dbl, w: dbl, h: dbl) =
+      frect2.x = x; frect2.y = y; frect2.w = w; frect2.h = h
+      let _ = lib.SDL_RenderTexture(ren, tex._ptr, ffi.null, frect2)
+    end
+
+    fun blit_rect(tex, sx: dbl, sy: dbl, sw: dbl, sh: dbl, dx: dbl, dy: dbl, dw: dbl, dh: dbl) =
+      frect1.x = sx; frect1.y = sy; frect1.w = sw; frect1.h = sh
+      frect2.x = dx; frect2.y = dy; frect2.w = dw; frect2.h = dh
+      let _ = lib.SDL_RenderTexture(ren, tex._ptr, frect1, frect2)
+    end
+
+    fun blit_ex(tex, src, dst, angle: dbl, pivot, flip: int) =
+      let sp = if src == nil then ffi.null
+        else frect1.x = src.x; frect1.y = src.y; frect1.w = src.w; frect1.h = src.h; frect1 end
+      let dp = if dst == nil then ffi.null
+        else frect2.x = dst.x; frect2.y = dst.y; frect2.w = dst.w; frect2.h = dst.h; frect2 end
+      let cp = if pivot == nil then ffi.null
+        else fpt1.x = pivot.x; fpt1.y = pivot.y; fpt1 end
+      let _ = lib.SDL_RenderTextureRotated(ren, tex._ptr, sp, dp, angle, cp, flip)
+    end
+
+    fun debug_text(x: dbl, y: dbl, msg: str) =
+      let _ = lib.SDL_RenderDebugText(ren, x, y, msg)
+    end
+
+    fun wrap_tex(raw_tex, w: int, h: int) =
+      let t = Texture [ _ptr = raw_tex, _w = w, _h = h, width = w, height = h ]
+      own_fn (fun () do t:destroy end)
+      t
+    end
+
+    fun create_texture(w: int, h: int, opts...) =
+      let cfg = if opts.len > 0 and opts[0] != nil then opts[0] else [] end
+      let acc = if cfg.access != nil then cfg.access else TexAcc.static_tex end
+      let fmt = if cfg.format != nil then cfg.format else PixFmt.argb8888 end
+      let t = lib.SDL_CreateTexture(ren, fmt, acc, w, h)
+      if ffi.is_null t then raw.fail("sdl3.draw", "SDL_CreateTexture") end
+      if cfg.scale != nil then let _ = lib.SDL_SetTextureScaleMode(t, cfg.scale) end
+      if cfg.blend != nil then let _ = lib.SDL_SetTextureBlendMode(t, cfg.blend) end
+      wrap_tex(t, w, h)
+    end
+
+    fun create_stream_texture(w: int, h: int) =
+      let tex = create_texture(w, h, [ access = TexAcc.streaming, scale = ScaleM.nearest ])
+      let pixels = grow.i32 (w * h)
+      PixelSurface [
+        .pixels,
+        width = w, height = h,
+        _tex = tex, _tex_ptr = tex._ptr, _ptr = tex._ptr,
+        _pitch = w * 4, _len = w * h
+      ]
+    end
+
+    fun create_target_texture(w: int, h: int, opts...) =
+      let base = if opts.len > 0 and opts[0] != nil then opts[0] else [] end
+      create_texture(w, h, [ ..base, access = TexAcc.target, blend = BlendM.blend ])
+    end
+
+    fun load_bmp(path: str) =
+      let surf = lib.SDL_LoadBMP path
+      if ffi.is_null surf then raw.fail("sdl3.draw", "SDL_LoadBMP(" .. path .. ")") end
+      defer lib.SDL_DestroySurface surf
+      let sv = ffi.view(surf, raw.Surface)
+      let sw, sh = sv.w, sv.h
+      let tex = lib.SDL_CreateTextureFromSurface(ren, surf)
+      if ffi.is_null tex then raw.fail("sdl3.draw", "SDL_CreateTextureFromSurface") end
+      wrap_tex(tex, sw, sh)
+    end
+
+    fun rect_batch(cap: int) =
+      RectBatch [ _arr = ffi.array(FRect, cap), _cap = cap, _count = 0 ]
+    end
+
+    fun point_batch(cap: int) =
+      PointBatch [ _arr = ffi.array(FPoint, cap), _cap = cap, _count = 0 ]
+    end
+
+    fun vertex_batch(cap: int) =
+      VertexBatch [ _verts = ffi.array(Vertex, cap), _indices = grow.i32 0, _cap = cap, _count = 0 ]
+    end
+
+    -- Forward declaration so scoped activities inside `draw:` see each other cleanly
+    let draw_vocab = def
+      .clear; .color; .color_rgba; .color_f
+      .point; .line; .fill_rect; .stroke_rect
+      .fill_rects; .stroke_rects; .draw_points; .draw_lines; .draw_geometry
+      .blit; .blit_scaled; .blit_rect; .blit_ex; .debug_text
+      Color = Color; Blend = BlendM; Scale = ScaleM; Flip = FlipM
+    end
+
+    fun blend(mode: int) body =
+      let _ = lib.SDL_GetRenderDrawBlendMode(ren, out_i1)
+      let prev = out_i1[0]
+      defer lib.SDL_SetRenderDrawBlendMode(ren, prev)
+      raw.check(lib.SDL_SetRenderDrawBlendMode(ren, mode), "sdl3.blend", "SDL_SetRenderDrawBlendMode")
+      body draw_vocab
+    end
+
+    fun clip(x: int, y: int, w: int, h: int) body =
+      let was_enabled = lib.SDL_RenderClipEnabled ren
+      let prev = Rect [ x = 0, y = 0, w = 0, h = 0 ]
+      if was_enabled then let _ = lib.SDL_GetRenderClipRect(ren, prev) end
+      fun restore_clip () =
+        if was_enabled then let _ = lib.SDL_SetRenderClipRect(ren, prev)
+        else let _ = lib.SDL_SetRenderClipRect(ren, ffi.null) end
+      end
+      defer restore_clip ()
+      rect1.x = x; rect1.y = y; rect1.w = w; rect1.h = h
+      raw.check(lib.SDL_SetRenderClipRect(ren, rect1), "sdl3.clip", "SDL_SetRenderClipRect")
+      body draw_vocab
+    end
+
+    fun viewport(x: int, y: int, w: int, h: int) body =
+      let prev = Rect [ x = 0, y = 0, w = 0, h = 0 ]
+      let _ = lib.SDL_GetRenderViewport(ren, prev)
+      defer lib.SDL_SetRenderViewport(ren, prev)
+      rect1.x = x; rect1.y = y; rect1.w = w; rect1.h = h
+      raw.check(lib.SDL_SetRenderViewport(ren, rect1), "sdl3.viewport", "SDL_SetRenderViewport")
+      body draw_vocab
+    end
+
+    fun render_to(target: Texture) body =
+      let prev = lib.SDL_GetRenderTarget ren
+      defer lib.SDL_SetRenderTarget(ren, prev)
+      raw.check(lib.SDL_SetRenderTarget(ren, target._ptr), "sdl3.render_to", "SDL_SetRenderTarget")
+      body draw_vocab
+    end
+
+    draw_vocab.blend = blend
+    draw_vocab.clip = clip
+    draw_vocab.viewport = viewport
+    draw_vocab.render_to = render_to
+
+    fun draw body =
+      defer lib.SDL_RenderPresent ren
+      body draw_vocab
+    end
+
+    def
+      .draw; .blend; .clip; .viewport; .render_to
+      .clear; .color; .color_rgba; .color_f
+      .point; .line; .fill_rect; .stroke_rect
+      .fill_rects; .stroke_rects; .draw_points; .draw_lines; .draw_geometry
+      .blit; .blit_scaled; .blit_rect; .blit_ex; .debug_text
+      .create_texture; .create_stream_texture; .create_target_texture; .load_bmp
+      .rect_batch; .point_batch; .vertex_batch
+    end
+  end
+
+  def
+    .Color
+    .Texture
+    .PixelSurface
+    .RectBatch
+    .PointBatch
+    .VertexBatch
+    .make_canvas
+  end
+end
+
+let sdl3_draw = sdl3_draw_module ()

@@ -1,0 +1,492 @@
+-- lib/sdl3/gpu.qz — Modern SDL3 GPU Device, Passes & Buffers as `defer`-Safe Activities
+--
+-- Features:
+--   * Scoped `device`, `commands`, `render_pass`, `copy_pass`, `compute_pass`, and `map_transfer`.
+--   * `Swapchain` union (`Ready [ texture, width, height ]` / `Minimized ()`).
+--   * Every resource & pass obeys `defer` cleanup on normal exit or non-local `return`.
+
+import lib.sdl3.raw
+
+fun sdl3_gpu_module () =
+  let raw = sdl3_raw
+  let lib = raw.lib
+  let G   = raw.Gpu
+
+  union Swapchain = def
+    Ready     = [ texture = cptr, width = int, height = int ]
+    Minimized = void
+  end
+
+  type GpuDevice         = def fun ptr self = self._ptr end
+  type GpuShader         = def fun ptr self = self._ptr end
+  type GpuBuffer         = def fun ptr self = self._ptr end
+  type GpuTexture        = def fun ptr self = self._ptr end
+  type GpuSampler        = def fun ptr self = self._ptr end
+  type GpuPipeline       = def fun ptr self = self._ptr end
+  type GpuComputePipeline = def fun ptr self = self._ptr end
+  type GpuTransferBuffer = def fun ptr self = self._ptr end
+
+  fun drivers () =
+    let n = lib.SDL_GetNumGPUDrivers ()
+    let out = grow ()
+    var i = 0
+    for i < n do
+      out:push (ffi.string (lib.SDL_GetGPUDriver i))
+      i = i + 1
+    end
+    out
+  end
+
+  fun supports(formats: int, name...) =
+    let nm = if name.len > 0 and name[0] != nil then name[0] else ffi.null end
+    lib.SDL_GPUSupportsShaderFormats(formats, nm)
+  end
+
+  fun device cfg body =
+    let fmts  = if cfg != nil and cfg.formats != nil then cfg.formats else G.ShaderFormat.spirv end
+    let dbg   = if cfg != nil and cfg.debug   != nil then cfg.debug   else false end
+    let dname = if cfg != nil and cfg.driver  != nil then cfg.driver  else ffi.null end
+
+    let dev = lib.SDL_CreateGPUDevice(fmts, dbg, dname)
+    if ffi.is_null dev then raw.fail("sdl3.gpu", "SDL_CreateGPUDevice") end
+    defer lib.SDL_DestroyGPUDevice dev
+
+    let cleanups = grow ()
+    fun own fn = cleanups:push fn
+    fun run_cleanups () =
+      var i = cleanups.len - 1
+      for i >= 0 do
+        (cleanups[i]) ()
+        i = i - 1
+      end
+    end
+    defer run_cleanups ()
+
+    let box_ptr = ffi.bytes (ffi.sizeof cptr)
+    let box_w   = grow.i32 1
+    let box_h   = grow.i32 1
+    let dev_obj = GpuDevice [ _ptr = dev ]
+
+    fun opt(tbl, key, defv) =
+      if tbl != nil and tbl[key] != nil then tbl[key] else defv end
+    end
+
+    fun unwrap_win w = if w is table and w.raw_window != nil then w.raw_window else w end
+
+    fun claim_window w =
+      let rw = unwrap_win w
+      raw.check(lib.SDL_ClaimWindowForGPUDevice(dev, rw), "sdl3.gpu", "SDL_ClaimWindowForGPUDevice")
+      own (fun () do lib.SDL_ReleaseWindowFromGPUDevice(dev, rw) end)
+    end
+
+    fun swapchain_format w = lib.SDL_GetGPUSwapchainTextureFormat(dev, unwrap_win w)
+    fun driver_name () = ffi.string (lib.SDL_GetGPUDeviceDriver dev)
+    fun shader_formats () = lib.SDL_GetGPUShaderFormats dev
+    fun wait_idle () = raw.check(lib.SDL_WaitForGPUIdle dev, "sdl3.gpu", "SDL_WaitForGPUIdle")
+
+    fun create_buffer spec =
+      let info = raw.GpuBufferCreateInfo [ usage = spec.usage, size = spec.size, props = 0 ]
+      let b = lib.SDL_CreateGPUBuffer(dev, info)
+      if ffi.is_null b then raw.fail("sdl3.gpu", "SDL_CreateGPUBuffer") end
+      let obj = GpuBuffer [ _ptr = b, size = spec.size, usage = spec.usage ]
+      own (fun () do if not (ffi.is_null (obj._ptr)) then lib.SDL_ReleaseGPUBuffer(dev, obj._ptr); obj._ptr = ffi.null end end)
+      obj
+    end
+
+    fun create_transfer spec =
+      let usage = opt(spec, "usage", G.TransferUsage.upload)
+      let info = raw.GpuTransferBufferCreateInfo [ usage = usage, size = spec.size, props = 0 ]
+      let tb = lib.SDL_CreateGPUTransferBuffer(dev, info)
+      if ffi.is_null tb then raw.fail("sdl3.gpu", "SDL_CreateGPUTransferBuffer") end
+      let obj = GpuTransferBuffer [ _ptr = tb, size = spec.size ]
+      own (fun () do if not (ffi.is_null (obj._ptr)) then lib.SDL_ReleaseGPUTransferBuffer(dev, obj._ptr); obj._ptr = ffi.null end end)
+      obj
+    end
+
+    fun create_texture spec =
+      let info = raw.GpuTextureCreateInfo [
+        tex_type             = opt(spec, "type", G.TextureType.tex2d),
+        format               = spec.format,
+        usage                = spec.usage,
+        width                = spec.width,
+        height               = spec.height,
+        layer_count_or_depth = opt(spec, "depth", 1),
+        num_levels           = opt(spec, "levels", 1),
+        sample_count         = opt(spec, "samples", G.SampleCount.x1),
+        props                = 0
+      ]
+      let t = lib.SDL_CreateGPUTexture(dev, info)
+      if ffi.is_null t then raw.fail("sdl3.gpu", "SDL_CreateGPUTexture") end
+      let obj = GpuTexture [ _ptr = t, width = spec.width, height = spec.height, format = spec.format ]
+      own (fun () do if not (ffi.is_null (obj._ptr)) then lib.SDL_ReleaseGPUTexture(dev, obj._ptr); obj._ptr = ffi.null end end)
+      obj
+    end
+
+    fun create_sampler spec =
+      let s_cfg = if spec == nil then [] else spec end
+      let info = raw.GpuSamplerCreateInfo [
+        min_filter        = opt(s_cfg, "min_filter", G.Filter.linear),
+        mag_filter        = opt(s_cfg, "mag_filter", G.Filter.linear),
+        mipmap_mode       = opt(s_cfg, "mipmap_mode", G.MipmapMode.linear),
+        address_mode_u    = opt(s_cfg, "address_u", G.AddressMode.clamp_to_edge),
+        address_mode_v    = opt(s_cfg, "address_v", G.AddressMode.clamp_to_edge),
+        address_mode_w    = opt(s_cfg, "address_w", G.AddressMode.clamp_to_edge),
+        mip_lod_bias      = opt(s_cfg, "mip_lod_bias", 0.0),
+        max_anisotropy    = opt(s_cfg, "max_anisotropy", 1.0),
+        compare_op        = opt(s_cfg, "compare_op", G.CompareOp.never),
+        min_lod           = opt(s_cfg, "min_lod", 0.0),
+        max_lod           = opt(s_cfg, "max_lod", 1000.0),
+        enable_anisotropy = if opt(s_cfg, "anisotropy", false) then 1 else 0 end,
+        enable_compare    = if opt(s_cfg, "compare", false) then 1 else 0 end,
+        padding1 = 0, padding2 = 0, props = 0
+      ]
+      let sp = lib.SDL_CreateGPUSampler(dev, info)
+      if ffi.is_null sp then raw.fail("sdl3.gpu", "SDL_CreateGPUSampler") end
+      let obj = GpuSampler [ _ptr = sp ]
+      own (fun () do if not (ffi.is_null (obj._ptr)) then lib.SDL_ReleaseGPUSampler(dev, obj._ptr); obj._ptr = ffi.null end end)
+      obj
+    end
+
+    fun load_shader spec =
+      let info = raw.GpuShaderCreateInfo [
+        code_size            = spec.code.len,
+        code                 = spec.code,
+        entrypoint           = opt(spec, "entry", "main"),
+        format               = opt(spec, "format", fmts),
+        stage                = spec.stage,
+        num_samplers         = opt(spec, "samplers", 0),
+        num_storage_textures = opt(spec, "storage_textures", 0),
+        num_storage_buffers  = opt(spec, "storage_buffers", 0),
+        num_uniform_buffers  = opt(spec, "uniforms", 0),
+        props                = 0
+      ]
+      let sh = lib.SDL_CreateGPUShader(dev, info)
+      if ffi.is_null sh then raw.fail("sdl3.gpu", "SDL_CreateGPUShader") end
+      let obj = GpuShader [ _ptr = sh ]
+      own (fun () do if not (ffi.is_null (obj._ptr)) then lib.SDL_ReleaseGPUShader(dev, obj._ptr); obj._ptr = ffi.null end end)
+      obj
+    end
+
+    fun release_shader(sh: GpuShader) =
+      if not (ffi.is_null (sh._ptr)) then
+        lib.SDL_ReleaseGPUShader(dev, sh._ptr)
+        sh._ptr = ffi.null
+      end
+    end
+
+    fun map_transfer(tb: GpuTransferBuffer, cycle: bool) map_body =
+      let mapped = lib.SDL_MapGPUTransferBuffer(dev, tb._ptr, cycle)
+      if ffi.is_null mapped then raw.fail("sdl3.gpu", "SDL_MapGPUTransferBuffer") end
+      defer lib.SDL_UnmapGPUTransferBuffer(dev, tb._ptr)
+      map_body def
+        ptr = mapped
+        fun copy_from(src, len_bytes: int) = (raw.libc).memcpy(mapped, src, len_bytes)
+        fun copy_to(dst, len_bytes: int)   = (raw.libc).memcpy(dst, mapped, len_bytes)
+        fun read(ty, off: int)             = ffi.read(mapped, ty, off)
+        fun write(ty, off: int, val)       = ffi.write(mapped, ty, off, val)
+      end
+    end
+
+    fun graphics_pipeline spec =
+      let vb_list = opt(spec, "vertex_buffers", nil)
+      let va_list = opt(spec, "vertex_attributes", nil)
+      let n_vb = if vb_list != nil then vb_list.len else 0 end
+      let n_va = if va_list != nil then va_list.len else 0 end
+      let vb_arr = if n_vb > 0 then ffi.array(raw.GpuVertexBufferDescription, n_vb) else nil end
+      let va_arr = if n_va > 0 then ffi.array(raw.GpuVertexAttribute, n_va) else nil end
+      var i = 0
+      for i < n_vb do
+        let src = vb_list[i]
+        let dst = vb_arr[i]
+        dst.slot = opt(src, "slot", i)
+        dst.pitch = src.pitch
+        dst.input_rate = opt(src, "input_rate", G.InputRate.vertex)
+        dst.instance_step_rate = opt(src, "step_rate", 0)
+        i = i + 1
+      end
+      i = 0
+      for i < n_va do
+        let src = va_list[i]
+        let dst = va_arr[i]
+        dst.location = src.location
+        dst.buffer_slot = opt(src, "slot", 0)
+        dst.format = src.format
+        dst.offset = src.offset
+        i = i + 1
+      end
+      let blends = opt(spec, "blend", false)
+      let ctd = raw.GpuColorTargetDescription [
+        format = spec.target_format,
+        blend_state = [
+          src_color_blendfactor = opt(spec, "src_blend", G.BlendFactor.src_alpha),
+          dst_color_blendfactor = opt(spec, "dst_blend", G.BlendFactor.one_minus_src_alpha),
+          color_blend_op        = G.BlendOp.add,
+          src_alpha_blendfactor = G.BlendFactor.one,
+          dst_alpha_blendfactor = G.BlendFactor.one_minus_src_alpha,
+          alpha_blend_op        = G.BlendOp.add,
+          color_write_mask      = G.ColorMask.rgba,
+          enable_blend          = if blends then 1 else 0 end,
+          enable_color_write_mask = 0,
+          padding1 = 0, padding2 = 0
+        ]
+      ]
+      let has_depth = spec.depth_format != nil
+      let info = raw.GpuGraphicsPipelineCreateInfo [
+        vertex_shader   = (spec.vertex)._ptr,
+        fragment_shader = (spec.fragment)._ptr,
+        vertex_input_state = [
+          vertex_buffer_descriptions = if vb_arr != nil then vb_arr else ffi.null end,
+          num_vertex_buffers = n_vb,
+          vertex_attributes = if va_arr != nil then va_arr else ffi.null end,
+          num_vertex_attributes = n_va
+        ],
+        primitive_type = opt(spec, "primitive", G.PrimitiveType.triangle_list),
+        rasterizer_state = [
+          fill_mode = opt(spec, "fill_mode", G.FillMode.fill),
+          cull_mode = opt(spec, "cull_mode", G.CullMode.none),
+          front_face = opt(spec, "front_face", G.FrontFace.ccw),
+          depth_bias_constant_factor = 0.0,
+          depth_bias_clamp = 0.0,
+          depth_bias_slope_factor = 0.0,
+          enable_depth_bias = 0,
+          enable_depth_clip = 1,
+          padding1 = 0, padding2 = 0
+        ],
+        multisample_state = [
+          sample_count = opt(spec, "samples", G.SampleCount.x1),
+          sample_mask = 0, enable_mask = 0, enable_alpha_to_coverage = 0,
+          padding2 = 0, padding3 = 0
+        ],
+        depth_stencil_state = [
+          compare_op = opt(spec, "depth_compare", G.CompareOp.less),
+          back_stencil_state = [ fail_op = 0, pass_op = 0, depth_fail_op = 0, compare_op = 0 ],
+          front_stencil_state = [ fail_op = 0, pass_op = 0, depth_fail_op = 0, compare_op = 0 ],
+          compare_mask = 0, write_mask = 0,
+          enable_depth_test  = if opt(spec, "depth_test", false) then 1 else 0 end,
+          enable_depth_write = if opt(spec, "depth_write", false) then 1 else 0 end,
+          enable_stencil_test = 0,
+          padding1 = 0, padding2 = 0, padding3 = 0
+        ],
+        target_info = [
+          color_target_descriptions = ctd,
+          num_color_targets = 1,
+          depth_stencil_format = if has_depth then spec.depth_format else 0 end,
+          has_depth_stencil_target = if has_depth then 1 else 0 end,
+          padding1 = 0, padding2 = 0, padding3 = 0
+        ],
+        props = 0
+      ]
+      let gp = lib.SDL_CreateGPUGraphicsPipeline(dev, info)
+      if ffi.is_null gp then raw.fail("sdl3.gpu", "SDL_CreateGPUGraphicsPipeline") end
+      let obj = GpuPipeline [ _ptr = gp ]
+      own (fun () do if not (ffi.is_null (obj._ptr)) then lib.SDL_ReleaseGPUGraphicsPipeline(dev, obj._ptr); obj._ptr = ffi.null end end)
+      obj
+    end
+
+    fun compute_pipeline spec =
+      let info = raw.GpuComputePipelineCreateInfo [
+        code_size                      = spec.code.len,
+        code                           = spec.code,
+        entrypoint                     = opt(spec, "entry", "main"),
+        format                         = opt(spec, "format", fmts),
+        num_samplers                   = opt(spec, "samplers", 0),
+        num_readonly_storage_textures  = opt(spec, "ro_textures", 0),
+        num_readonly_storage_buffers   = opt(spec, "ro_buffers", 0),
+        num_readwrite_storage_textures = opt(spec, "rw_textures", 0),
+        num_readwrite_storage_buffers  = opt(spec, "rw_buffers", 0),
+        num_uniform_buffers            = opt(spec, "uniforms", 0),
+        threadcount_x                  = opt(spec, "threads_x", 1),
+        threadcount_y                  = opt(spec, "threads_y", 1),
+        threadcount_z                  = opt(spec, "threads_z", 1),
+        props                          = 0
+      ]
+      let cp = lib.SDL_CreateGPUComputePipeline(dev, info)
+      if ffi.is_null cp then raw.fail("sdl3.gpu", "SDL_CreateGPUComputePipeline") end
+      let obj = GpuComputePipeline [ _ptr = cp ]
+      own (fun () do if not (ffi.is_null (obj._ptr)) then lib.SDL_ReleaseGPUComputePipeline(dev, obj._ptr); obj._ptr = ffi.null end end)
+      obj
+    end
+
+    fun commands cmd_body =
+      let cmd = lib.SDL_AcquireGPUCommandBuffer dev
+      if ffi.is_null cmd then raw.fail("sdl3.gpu", "SDL_AcquireGPUCommandBuffer") end
+      let st = [ done = false ]
+      fun finish_cmd () =
+        if not st.done then let _ = lib.SDL_CancelGPUCommandBuffer cmd end
+      end
+      defer finish_cmd ()
+
+      fun acquire_swapchain w =
+        raw.check(
+          lib.SDL_WaitAndAcquireGPUSwapchainTexture(cmd, unwrap_win w, box_ptr, box_w, box_h),
+          "sdl3.gpu", "SDL_WaitAndAcquireGPUSwapchainTexture"
+        )
+        let tp = raw.read_ptr(box_ptr, 0)
+        if ffi.is_null tp then Swapchain.Minimized ()
+        else Swapchain.Ready [ texture = tp, width = box_w[0], height = box_h[0] ] end
+      end
+
+      fun render_pass target_cfg rp_body =
+        let ctarget = raw.GpuColorTargetInfo [
+          texture = target_cfg.texture,
+          mip_level = opt(target_cfg, "mip_level", 0),
+          layer_or_depth_plane = opt(target_cfg, "layer", 0),
+          clear_color = opt(target_cfg, "clear", [ r = 0.0, g = 0.0, b = 0.0, a = 1.0 ]),
+          load_op  = if target_cfg.clear != nil then G.LoadOp.clear else opt(target_cfg, "load_op", G.LoadOp.load) end,
+          store_op = opt(target_cfg, "store_op", G.StoreOp.store),
+          resolve_texture = ffi.null, resolve_mip_level = 0, resolve_layer = 0,
+          cycle = if opt(target_cfg, "cycle", false) then 1 else 0 end,
+          cycle_resolve_texture = 0, padding1 = 0, padding2 = 0
+        ]
+        let ds_ptr = if target_cfg.depth != nil then target_cfg.depth else ffi.null end
+        let rp = lib.SDL_BeginGPURenderPass(cmd, ctarget, 1, ds_ptr)
+        if ffi.is_null rp then raw.fail("sdl3.gpu", "SDL_BeginGPURenderPass") end
+        defer lib.SDL_EndGPURenderPass rp
+
+        rp_body def
+          fun bind_pipeline(p: GpuPipeline) = lib.SDL_BindGPUGraphicsPipeline(rp, p._ptr)
+          fun set_viewport(x: dbl, y: dbl, w: dbl, h: dbl, min_d: dbl, max_d: dbl) =
+            lib.SDL_SetGPUViewport(rp, raw.GpuViewport [ .x, .y, .w, .h, min_depth = min_d, max_depth = max_d ])
+          end
+          fun set_scissor(x: int, y: int, w: int, h: int) =
+            lib.SDL_SetGPUScissor(rp, raw.Rect [ .x, .y, .w, .h ])
+          end
+          fun bind_vertex_buffer(slot: int, buf: GpuBuffer, offset: int) =
+            lib.SDL_BindGPUVertexBuffers(rp, slot, raw.GpuBufferBinding [ buffer = buf._ptr, .offset ], 1)
+          end
+          fun bind_index_buffer(buf: GpuBuffer, offset: int, index_size: int) =
+            lib.SDL_BindGPUIndexBuffer(rp, raw.GpuBufferBinding [ buffer = buf._ptr, .offset ], index_size)
+          end
+          fun bind_fragment_sampler(slot: int, tex: GpuTexture, smp: GpuSampler) =
+            lib.SDL_BindGPUFragmentSamplers(rp, slot, raw.GpuTextureSamplerBinding [ texture = tex._ptr, sampler = smp._ptr ], 1)
+          end
+          fun draw_primitives(verts: int, instances: int, first_v: int, first_inst: int) =
+            lib.SDL_DrawGPUPrimitives(rp, verts, instances, first_v, first_inst)
+          end
+          fun draw_indexed(indices: int, instances: int, first_ix: int, voff: int, first_inst: int) =
+            lib.SDL_DrawGPUIndexedPrimitives(rp, indices, instances, first_ix, voff, first_inst)
+          end
+          fun push_vertex_uniform(slot: int, data, len_bytes: int) =
+            lib.SDL_PushGPUVertexUniformData(cmd, slot, data, len_bytes)
+          end
+          fun push_fragment_uniform(slot: int, data, len_bytes: int) =
+            lib.SDL_PushGPUFragmentUniformData(cmd, slot, data, len_bytes)
+          end
+          raw_pass = rp
+        end
+      end
+
+      fun copy_pass cp_body =
+        let cp = lib.SDL_BeginGPUCopyPass cmd
+        if ffi.is_null cp then raw.fail("sdl3.gpu", "SDL_BeginGPUCopyPass") end
+        defer lib.SDL_EndGPUCopyPass cp
+
+        cp_body def
+          fun upload_buffer(tb: GpuTransferBuffer, tb_off: int, dst: GpuBuffer, dst_off: int, size: int, cycle: bool) =
+            let src = raw.GpuTransferBufferLocation [ transfer_buffer = tb._ptr, offset = tb_off ]
+            let reg = raw.GpuBufferRegion [ buffer = dst._ptr, offset = dst_off, .size ]
+            lib.SDL_UploadToGPUBuffer(cp, src, reg, cycle)
+          end
+          fun download_buffer(src_buf: GpuBuffer, src_off: int, size: int, tb: GpuTransferBuffer, tb_off: int) =
+            let reg = raw.GpuBufferRegion [ buffer = src_buf._ptr, offset = src_off, .size ]
+            let dst = raw.GpuTransferBufferLocation [ transfer_buffer = tb._ptr, offset = tb_off ]
+            lib.SDL_DownloadFromGPUBuffer(cp, reg, dst)
+          end
+          fun copy_buffer(src_buf: GpuBuffer, src_off: int, dst_buf: GpuBuffer, dst_off: int, size: int, cycle: bool) =
+            let s = raw.GpuBufferLocation [ buffer = src_buf._ptr, offset = src_off ]
+            let d = raw.GpuBufferLocation [ buffer = dst_buf._ptr, offset = dst_off ]
+            lib.SDL_CopyGPUBufferToBuffer(cp, s, d, size, cycle)
+          end
+          raw_copy_pass = cp
+        end
+      end
+
+      fun compute_pass comp_cfg comp_body =
+        let tex_b = if comp_cfg != nil and comp_cfg.textures != nil then comp_cfg.textures else ffi.null end
+        let n_tex = if comp_cfg != nil and comp_cfg.num_textures != nil then comp_cfg.num_textures else 0 end
+        let buf_b = if comp_cfg != nil and comp_cfg.buffers != nil then comp_cfg.buffers else ffi.null end
+        let n_buf = if comp_cfg != nil and comp_cfg.num_buffers != nil then comp_cfg.num_buffers else 0 end
+        let cp = lib.SDL_BeginGPUComputePass(cmd, tex_b, n_tex, buf_b, n_buf)
+        if ffi.is_null cp then raw.fail("sdl3.gpu", "SDL_BeginGPUComputePass") end
+        defer lib.SDL_EndGPUComputePass cp
+
+        comp_body def
+          fun bind_pipeline(p: GpuComputePipeline) = lib.SDL_BindGPUComputePipeline(cp, p._ptr)
+          fun push_uniform(slot: int, data, len_bytes: int) =
+            lib.SDL_PushGPUComputeUniformData(cmd, slot, data, len_bytes)
+          end
+          fun dispatch(gx: int, gy: int, gz: int) = lib.SDL_DispatchGPUCompute(cp, gx, gy, gz)
+          raw_compute_pass = cp
+        end
+      end
+
+      let res = cmd_body def
+        .acquire_swapchain
+        .render_pass
+        .copy_pass
+        .compute_pass
+        raw_commands = cmd
+      end
+      st.done = true
+      raw.check(lib.SDL_SubmitGPUCommandBuffer cmd, "sdl3.gpu", "SDL_SubmitGPUCommandBuffer")
+      res
+    end
+
+    fun upload_to_buffer(dst: GpuBuffer, dst_off: int, src_data, len_bytes: int) =
+      let tb = create_transfer [ usage = G.TransferUsage.upload, size = len_bytes ]
+      map_transfer(tb, false):
+        copy_from(src_data, len_bytes)
+      end
+      commands:
+        copy_pass:
+          upload_buffer(tb, 0, dst, dst_off, len_bytes, false)
+        end
+      end
+    end
+
+    body def
+      device = dev_obj
+      .claim_window; .swapchain_format; .driver_name; .shader_formats; .wait_idle
+      .load_shader; .release_shader; .graphics_pipeline; .compute_pipeline
+      .create_buffer; .create_transfer; .create_texture; .create_sampler
+      .map_transfer; .upload_to_buffer; .commands
+      .Swapchain
+      ShaderFormat  = G.ShaderFormat
+      ShaderStage   = G.ShaderStage
+      BufferUsage   = G.BufferUsage
+      TransferUsage = G.TransferUsage
+      TextureType   = G.TextureType
+      TextureUsage  = G.TextureUsage
+      TextureFormat = G.TextureFormat
+      PrimitiveType = G.PrimitiveType
+      VertexFormat  = G.VertexFormat
+      IndexSize     = G.IndexSize
+      LoadOp        = G.LoadOp
+      StoreOp       = G.StoreOp
+      Filter        = G.Filter
+      raw_device    = dev
+    end
+  end
+
+  def
+    .Swapchain
+    .GpuDevice; .GpuShader; .GpuBuffer; .GpuTexture; .GpuSampler
+    .GpuPipeline; .GpuComputePipeline; .GpuTransferBuffer
+    .drivers; .supports; .device
+    ShaderFormat  = G.ShaderFormat
+    ShaderStage   = G.ShaderStage
+    BufferUsage   = G.BufferUsage
+    TransferUsage = G.TransferUsage
+    TextureType   = G.TextureType
+    TextureUsage  = G.TextureUsage
+    TextureFormat = G.TextureFormat
+    PrimitiveType = G.PrimitiveType
+    VertexFormat  = G.VertexFormat
+    IndexSize     = G.IndexSize
+    LoadOp        = G.LoadOp
+    StoreOp       = G.StoreOp
+    Filter        = G.Filter
+  end
+end
+
+let sdl3_gpu = sdl3_gpu_module ()

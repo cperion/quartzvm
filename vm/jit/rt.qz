@@ -12,6 +12,190 @@ import vm.jit.state
 import vm.jit.inline
 import vm.jit.ops
 
+fun emit_rt_gtree () = c.within do
+  static fun emit_gtree_node(gt: ptr GuardTree, idxs: ptr int, count: int, miss_code: ptr u8): void =
+    if count <= 1 then
+      var PendingOp op = zero
+      op.id = U1 (select(gt.is_p != u8 0, UOP_GUARD_SHAPE_P, UOP_GUARD_SHAPE)) (int (gt.reg))
+      op.hv[H_A] = u64 (gt.keys[idxs[0]])
+      op.b_code = miss_code
+      void (emit_pending (ref op))
+      var PendingOp jop = zero
+      jop.id = UOP_JMP
+      jop.t_code = gt.targets[idxs[0]]
+      void (emit_pending (ref jop))
+      return
+    end
+    var u32 or_all = u32 0
+    var u32 and_all = u32 (-1)
+    for i in range(0, count) do
+      let k = gt.keys[idxs[i]]
+      or_all = or_all | k
+      and_all = and_all & k
+    end
+    let diff = or_all ^ and_all
+    var int best_b = 0
+    var int best_score = count + 1
+    for b in range(0, 32) do
+      let m = u32 1 << u32 b
+      if (diff & m) != u32 0 then
+        var int nz = 0
+        for i in range(0, count) do
+          if (gt.keys[idxs[i]] & m) == u32 0 then nz = nz + 1 end
+        end
+        var int sc = nz * 2 - count
+        if sc < 0 then sc = 0 - sc end
+        if sc < best_score then best_score = sc; best_b = b end
+      end
+    end
+    let mask = u32 1 << u32 best_b
+    var (arr int GTREE_MAX) left = zero
+    var (arr int GTREE_MAX) right = zero
+    var int nl = 0
+    var int nr = 0
+    for i in range(0, count) do
+      let idx = idxs[i]
+      if (gt.keys[idx] & mask) == u32 0 then left[nl] = idx; nl = nl + 1
+      else right[nr] = idx; nr = nr + 1 end
+    end
+    var PendingOp top = zero
+    top.id = U1 (select(gt.is_p != u8 0, UOP_TEST_SHAPE_BIT_P, UOP_TEST_SHAPE_BIT)) (int (gt.reg))
+    top.hv[H_A] = u64 mask
+    top.b_code = null
+    void (emit_pending (ref top))
+    let right_site = g_jit.sites[0]
+    emit_gtree_node(gt, left, nl, miss_code)
+    var Site rs = right_site
+    patch_site(ref rs, g_jit.code_cur)
+    emit_gtree_node(gt, right, nr, miss_code)
+  end
+
+  static fun emit_gtree(gt: ptr GuardTree, miss_code: ptr u8): ptr u8 =
+    g_jit.ecur = ref (g_jit.code_cur)
+    g_jit.eend = ref (g_jit.code_end)
+    g_jit.cur_frames_n = u8 0
+    g_jit.vrec_active = 0
+    g_jit.vh_pend_active = 0
+    ubuf_flush ()
+    align_code(ref (g_jit.code_cur), g_jit.code_end)
+    let start = g_jit.code_cur
+    var (arr int GTREE_MAX) idxs = zero
+    for i in range(0, int (gt.n)) do idxs[i] = i end
+    emit_gtree_node(gt, idxs, int (gt.n), miss_code)
+    ubuf_flush ()
+    start
+  end
+
+  static fun resolve_gtree(si: ptr StubInfo, sjs: ptr JitState, regs: ptr Val, fp: ptr Val, fregs: ptr f64, t0_: u64): ptr void =
+    let r = int (si.aux2 & u8 15)
+    let is_p = int ((si.aux2 >> 4) & u8 1)
+    let tag_const = select((si.aux2 >> 5) != u8 0, TG_GROW, TG_TABLE)
+    let hdr = select(is_p != 0, (ptr ObjHeader) (uintptr (regs[r])), as_hdr (regs[r]))
+    let sh = hdr.aux
+    let nv = vcount(sjs, sjs.pc)
+    if int (nv[0]) >= jit_cap then
+      g_jit.ecur = ref (g_jit.code_cur); g_jit.eend = ref (g_jit.code_end)
+      ubuf_flush (); align_code(ref (g_jit.code_cur), g_jit.code_end)
+      let body = g_jit.code_cur
+      g_jit.vrec_wait_stub = null; g_jit.vrec_active = 0
+      compile(sjs, null, null, null, int (si.aux))
+      ubuf_flush ()
+      raw.stmt "__atomic_thread_fence(__ATOMIC_RELEASE);"
+      for i in range(0, int (si.nsites)) do patch_site(stub_get_site(si, i), body) end
+      atomic.store_rel(si.result, body)
+      g_jit.st.ns = g_jit.st.ns + (nsnow () - t0_)
+      return (ptr void) body
+    end
+    if nv[0] < u8 255 then nv[0] = nv[0] + u8 1 end
+    g_jit.ecur = ref (g_jit.code_cur); g_jit.eend = ref (g_jit.code_end)
+    ubuf_flush (); align_code(ref (g_jit.code_cur), g_jit.code_end)
+    let body = g_jit.code_cur
+    var JitState bjs = undef; js_copy(ref bjs, sjs)
+    refine_reg_fact(ref bjs, r, fk_shape(tag_const, sh))
+    g_jit.st.peeks = g_jit.st.peeks + u64 1
+    g_jit.vrec_wait_stub = null; g_jit.vrec_active = 0
+    compile(ref bjs, regs, fp, fregs, int (si.aux))
+    ubuf_flush ()
+
+    let plen = js_pack(sjs, g_jit.pack_buf)
+    let gt = (ptr GuardTree) (jit_alloc (offsetof (GuardTree.snap) + plen))
+    gt.root_site = si.site0
+    gt.reg = u8 r; gt.is_p = u8 is_p; gt.tag = u8 tag_const; gt.force_dbl = si.aux
+    gt.n = u8 1; gt._pad0 = u8 0; gt._pad1 = u16 0
+    gt.keys[0] = sh; gt.targets[0] = body
+    gt.snap_len = u32 plen
+    memcpy(gt.snap, g_jit.pack_buf, plen)
+    let ms = new_stub(SK_GTREE_MISS, null)
+    ms.vhead = (ptr void) gt
+    gt.miss_stub = ms
+    g_jit.st.gtrees = g_jit.st.gtrees + u64 1
+
+    let tree_code = emit_gtree(gt, ms.code)
+    raw.stmt "__atomic_thread_fence(__ATOMIC_RELEASE);"
+    for i in range(0, int (si.nsites)) do patch_site(stub_get_site(si, i), tree_code) end
+    atomic.store_rel(si.result, tree_code)
+    g_jit.st.ns = g_jit.st.ns + (nsnow () - t0_)
+    (ptr void) body
+  end
+
+  static fun resolve_gtree_miss(si: ptr StubInfo, regs: ptr Val, fp: ptr Val, fregs: ptr f64, t0_: u64): ptr void =
+    let gt = (ptr GuardTree) (si.vhead)
+    let r = int (gt.reg)
+    let hdr = select(gt.is_p != u8 0, (ptr ObjHeader) (uintptr (regs[r])), as_hdr (regs[r]))
+    let sh = hdr.aux
+    for i in range(0, int (gt.n)) do
+      if gt.keys[i] == sh then return (ptr void) (gt.targets[i]) end
+    end
+    var JitState sjs = undef
+    js_unpack(ref sjs, gt.snap)
+    let nv = vcount(ref sjs, sjs.pc)
+    if int (nv[0]) >= jit_cap then
+      g_jit.ecur = ref (g_jit.code_cur); g_jit.eend = ref (g_jit.code_end)
+      ubuf_flush (); align_code(ref (g_jit.code_cur), g_jit.code_end)
+      let body_gen = g_jit.code_cur
+      g_jit.vrec_wait_stub = null; g_jit.vrec_active = 0
+      compile(ref sjs, null, null, null, int (gt.force_dbl))
+      ubuf_flush ()
+      let final_tree = emit_gtree(gt, body_gen)
+      raw.stmt "__atomic_thread_fence(__ATOMIC_RELEASE);"
+      patch_site(ref (gt.root_site), final_tree)
+      atomic.store_rel(si.result, body_gen)
+      g_jit.st.ns = g_jit.st.ns + (nsnow () - t0_)
+      return (ptr void) body_gen
+    end
+    if int (gt.n) >= GTREE_MAX then
+      let tail_si = new_stub(SK_PEEK, ref sjs)
+      tail_si.aux = gt.force_dbl
+      let final_tree = emit_gtree(gt, tail_si.code)
+      raw.stmt "__atomic_thread_fence(__ATOMIC_RELEASE);"
+      patch_site(ref (gt.root_site), final_tree)
+      atomic.store_rel(si.result, tail_si.code)
+      g_jit.st.ns = g_jit.st.ns + (nsnow () - t0_)
+      return (ptr void) (tail_si.code)
+    end
+    if nv[0] < u8 255 then nv[0] = nv[0] + u8 1 end
+    g_jit.ecur = ref (g_jit.code_cur); g_jit.eend = ref (g_jit.code_end)
+    ubuf_flush (); align_code(ref (g_jit.code_cur), g_jit.code_end)
+    let body = g_jit.code_cur
+    var JitState bjs = undef; js_copy(ref bjs, ref sjs)
+    refine_reg_fact(ref bjs, r, fk_shape(int (gt.tag), sh))
+    g_jit.st.peeks = g_jit.st.peeks + u64 1
+    g_jit.vrec_wait_stub = null; g_jit.vrec_active = 0
+    compile(ref bjs, regs, fp, fregs, int (gt.force_dbl))
+    ubuf_flush ()
+
+    let idx = int (gt.n)
+    gt.keys[idx] = sh
+    gt.targets[idx] = body
+    gt.n = u8 (idx + 1)
+    let new_tree = emit_gtree(gt, si.code)
+    raw.stmt "__atomic_thread_fence(__ATOMIC_RELEASE);"
+    patch_site(ref (gt.root_site), new_tree)
+    g_jit.st.ns = g_jit.st.ns + (nsnow () - t0_)
+    (ptr void) body
+  end
+end
+
 fun emit_rt_resolve () = c.within do
   fun inplace_ok si = c.within do
     let sip = si
@@ -32,29 +216,38 @@ fun emit_rt_resolve () = c.within do
     let start = g_jit.code_cur
     var JitState js = undef; js_copy(ref js, kp)
     let nv = vcount(ref js, js.pc)
-    if js.entry == u8 0 and int (nv[0]) >= jit_cap then
+    var (ptr VEntry) rve = null
+    if js.entry == u8 0 and int (nv[0]) >= 4 and has_any_range (ref js) != 0 then
+      strip_all_ranges (ref js); normalize (ref js)
+      rve = vlookup_entry (ref js)
+    end
+    if rve != null then
+      var JitState vjs = undef; js_unpack(ref vjs, rve.snap)
+      emit_edge_reconcile(ref js, ref vjs)
+      void (emit_jmp (rve.code))
+    else if js.entry == u8 0 and int (nv[0]) >= jit_cap then
       var Ctx wc = zero; wc.js = ref js
       widen_generic (ref wc); normalize (ref js); g_jit.st.generic = g_jit.st.generic + u64 1
       let ve = vlookup_entry (ref js)
       if ve != null then
         var JitState vjs = undef; js_unpack(ref vjs, ve.snap)
-        emit_state_transition(ref js, ref vjs)
+        emit_edge_reconcile(ref js, ref vjs)
         void (emit_jmp (ve.code))
       else
         ubuf_flush (); void (vinsert_entry(ref js, g_jit.code_cur))
         compile(ref js, null, null, null, 0)
       end
     else
-      void (vinsert_entry(kp, g_jit.code_cur))
+      void (vinsert_entry(ref js, g_jit.code_cur))
       if js.entry == u8 0 and nv[0] < u8 255 then nv[0] = nv[0] + u8 1 end
       if si != null and si.kind == u8 SK_EDGE and g_jit.has_avx2 != 0 and jit_novec == 0 and jit_nofacts == 0 and jit_profile == 0 then
         let svh = (ptr VHead) (si.vhead)
         if svh != null and svh.done == u8 0 then
           g_jit.vrec_vh = svh; g_jit.vrec_n = 0; g_jit.vrec_ok = 1; g_jit.vrec_active = 1
           g_jit.vrec_wait_stub = null; g_jit.vec_entry = null
-        else if kp.proto != null and kp.proto.leader[kp.pc] == u8 2 then
+        else if js.proto != null and js.proto.leader[js.pc] == u8 2 then
           g_jit.vh_pend_active = 1; g_jit.vh_pend_nops = 0; g_jit.vh_pend_addr = start
-          g_jit.vh_pend_stub = si; js_copy(ref (g_jit.vh_pend_js), kp)
+          g_jit.vh_pend_stub = si; js_copy(ref (g_jit.vh_pend_js), ref js)
         end
       end
       compile(ref js, null, null, null, 0)
@@ -201,7 +394,7 @@ fun emit_rt_resolve () = c.within do
           let ve = vlookup_entry (ref sjs)
           if ve != null then
             var JitState vjs = undef; js_unpack(ref vjs, ve.snap)
-            if emitted_pre == 0 and needs_state_transition(ref sjs, ref vjs) == 0 then
+            if emitted_pre == 0 and needs_edge_reconcile(ref sjs, ref vjs) == 0 then
               if inplace != 0 then
                 g_jit.code_cur = saved_cur
                 g_jit.st.inplace = g_jit.st.inplace - u64 1
@@ -209,7 +402,7 @@ fun emit_rt_resolve () = c.within do
               end
               target = ve.code
             else
-              emit_state_transition(ref sjs, ref vjs)
+              emit_edge_reconcile(ref sjs, ref vjs)
               void (emit_jmp (ve.code))
               target = entry_addr
             end
@@ -260,6 +453,12 @@ fun emit_rt_resolve () = c.within do
             copy_frames_to (ref sjs) (g_jit.err_frames_n) (g_jit.err_frames)
             vm_error "ffi.read: NULL pointer"
           end
+          case(SK_GTREE) do
+            res = resolve_gtree(si, ref sjs, regs, fp, fregs, t0_)
+          end
+          case(SK_GTREE_MISS) do
+            res = resolve_gtree_miss(si, regs, fp, fregs, t0_)
+          end
           default do
             var (ptr u8) target = null; var int inplace = 0
             g_jit.vec_entry = null
@@ -267,7 +466,7 @@ fun emit_rt_resolve () = c.within do
               let ve = vlookup_entry (ref sjs)
               if ve != null then
                 var JitState vjs = undef; js_unpack(ref vjs, ve.snap)
-                if needs_state_transition(ref sjs, ref vjs) == 0 then
+                if needs_edge_reconcile(ref sjs, ref vjs) == 0 then
                   target = ve.code
                 else
                   if inplace_ok si != 0 then
@@ -277,7 +476,7 @@ fun emit_rt_resolve () = c.within do
                     ubuf_flush (); align_code(ref (g_jit.code_cur), g_jit.code_end)
                   end
                   target = g_jit.code_cur
-                  emit_state_transition(ref sjs, ref vjs)
+                  emit_edge_reconcile(ref sjs, ref vjs)
                   void (emit_jmp (ve.code))
                 end
               else
@@ -348,7 +547,7 @@ fun emit_rt () = c.within do
       p = emit_int(ref (g_jit.micro_int_cur), g_jit.micro_int_end, id, hv9, 1)
     else
       ubuf_flush ()
-      p = emit_jit(ref (g_jit.code_cur), g_jit.code_end, id, hv9, 1)
+      p = emit_jit(ref (g_jit.code_cur), g_jit.code_end, id, hv9, 1, u8 QH_DEFAULT)
     end
     if target_site != null then
       memset(target_site, 0, sizeof Site)
@@ -397,6 +596,10 @@ fun emit_rt () = c.within do
   export fun jit_load(p: ptr Program): void =
     micro_load_builtins ()
     grow_iter_proto ()
+    if jit_sbbv != 0 and jit_tier == 0 and jit_profile == 0 then
+      sbbv_compile_program p
+      return
+    end
     for i in range(0, p.nprotos) do
       let q = p.protos[i]
       var JitState k = undef; entry_key(ref k, q, null)
@@ -607,11 +810,11 @@ fun emit_rt_trace () = c.within do
   export fun jit_print_stats(f: ptr FILE): void =
     let mode = select(jit_tier != 0, "interp", "jit")
     let cbytes = usize (g_jit.code_cur - g_jit.code_base)
-    c.call_list(fprintf, [ f, "%s: %llu versions, %llu stubs (%llu resolved, %llu in-place), %llu peek + %llu overflow continuations, %llu generic fallbacks (%llu capped instructions), %llu inlined calls, %llu edge splits, %llu vobjs (%llu materialized), %llu ops fused, %llu vec loops, %zu %s bytes\n",
+    c.call_list(fprintf, [ f, "%s: %llu versions, %llu stubs (%llu resolved, %llu in-place), %llu peek + %llu overflow continuations, %llu generic fallbacks (%llu capped instructions), %llu inlined calls, %llu edge splits, %llu vobjs (%llu materialized), %llu ops fused, %llu vec loops, %llu guard trees, %llu bounds + %llu ovf elided, %zu %s bytes\n",
             mode, ullong (g_jit.st.versions), ullong (g_jit.st.stubs), ullong (g_jit.st.resolves), ullong (g_jit.st.inplace),
             ullong (g_jit.st.peeks), ullong (g_jit.st.overflows), ullong (g_jit.st.generic), ullong (g_jit.st.capped),
             ullong (g_jit.st.inlined), ullong (g_jit.st.splits), ullong (g_jit.st.vobj_new), ullong (g_jit.st.vobj_mat),
-            ullong (g_jit.st.fused), ullong (g_jit.st.vec_loops), cbytes, select(jit_tier != 0, "micro-op", "code") ])
+            ullong (g_jit.st.fused), ullong (g_jit.st.vec_loops), ullong (g_jit.st.gtrees), ullong (g_jit.st.bounds_elided), ullong (g_jit.st.ovf_elided), cbytes, select(jit_tier != 0, "micro-op", "code") ])
     fprintf(f, "%s: compiled %llu bytecode words in %.3f ms (%.0f ns/word, %.1f bytes/word)\n",
             mode, ullong (g_jit.st.words), f64 (g_jit.st.ns) / 1000000.0,
             select(g_jit.st.words != u64 0, f64 (g_jit.st.ns) / f64 (g_jit.st.words), 0.0),
@@ -619,6 +822,10 @@ fun emit_rt_trace () = c.within do
     fprintf(f, "gc: %llu collections, %llu slow-path bytes, %llu blocks (max %llu), %u shapes\n",
             ullong (gc_stats.collections), ullong (gc_stats.bytes_alloc),
             ullong (gc_stats.blocks), ullong (gc_stats.max_blocks), shape_count ())
+    if jit_sbbv != 0 then
+      fprintf(f, "sbbv: %llu blocks, %llu merges, %llu pruned (limit %d)\n",
+              ullong (g_jit.st.sbbv_blocks), ullong (g_jit.st.sbbv_merges), ullong (g_jit.st.sbbv_pruned), jit_sbbv_limit)
+    end
   end
 
   export fun jit_dump_shapes(out_grow: Val, r: ptr GcRoots): void =
@@ -658,7 +865,7 @@ fun emit_rt_trace () = c.within do
 
   fun prof_canon(ids, n, out, cap, out_ng, out_nf) = c.within do
     let ip = ids; let nv = n; let op = out; let cp = cap; let ngp = out_ng; let nfp = out_nf
-    var (arr int 11) gmap = zero; var (arr int 8) fmap = zero; var int ng = 0; var int nf = 0
+    var (arr int NREGS) gmap = zero; var (arr int NFREGS) fmap = zero; var int ng = 0; var int nf = 0
     for i in range(0, 11) do gmap[i] = -1 end
     for i in range(0, 8)  do fmap[i] = -1 end
     var usize pos = usize 0; op[0] = u8 0

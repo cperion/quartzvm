@@ -436,8 +436,8 @@ The design of level 2 (which facts to peek, guard placement, versions) is done w
 
 | Level | Real handler | Symbolic sibling |
 |---|---|---|
-| Stack VM | `491` concrete `sv_*` direct-threaded handlers (`svm_gen.c`) + extracted stencils (`st_svm.c` / `svm_stencils_gen.h`) | `491` `ss_*` siblings + `ss_LEADER` + `ss_EXIT` (`984` total functions/stencils), compiled from the same micro-op compositions |
-| Register VM | `484` templates → `117,304` Tier-0 stencils (`stencils.bin`) and Tier-1 threaded handlers (`st_int_*.c`, `st_vec_int.c`) | *(Transition 2 is implemented by the LBBV compiler in `vm/jit/` rather than a symbolic register VM)* |
+| Stack VM | `492` concrete `sv_*` direct-threaded handlers (`svm_gen.c`) | `492` `ss_*` siblings + `ss_LEADER` + `ss_EXIT` (`986` total functions), compiled from the same micro-op compositions |
+| Register VM | `510` templates → `133,451` Tier-0 stencils (`stencils.bin`, `7,996,247` bytes) and Tier-1 threaded handlers (`st_int_*.c`, `st_vec_int.c`) | *(Transition 2 is implemented by the LBBV compiler in `vm/jit/` rather than a symbolic register VM)* |
 
 Stack VM execution and Transition-1 partial evaluation cannot drift apart, because both are generated from the same definitions.
 
@@ -475,7 +475,7 @@ Conceptually, the tower uses micro-ops to partially evaluate interpreters:
 - Tier 0 (copy-and-patch) is the register interpreter partially evaluated on a micro-op program (§2), Futamura's first projection;
 - the LBBV partially evaluates programs over the register VM with runtime facts.
 
-In the current codebase, `svm_thread_sym` ([`vm/exec/svm.qz`](vm/exec/svm.qz)) threads wordcode into `SymCode` (`svm_sym_fn[491]` + `svm_sym_leader` + `svm_sym_exit`), which [`vm/sym/`](vm/sym/unit.qz) executes directly on Tier 1 `vm_dispatch` (the symbolic VM itself is not currently run through LBBV versioning):
+In the current codebase, `svm_thread_sym` ([`vm/exec/svm.qz`](vm/exec/svm.qz)) threads wordcode into `SymCode` (`svm_sym_fn[492]` + `svm_sym_leader` + `svm_sym_exit`), which [`vm/sym/`](vm/sym/unit.qz) executes directly on Tier 1 `vm_dispatch` (the symbolic VM itself is not currently run through LBBV versioning):
 - **Threading is the specialization key.** Before *P*'s wordcode is evaluated, it is threaded, as the real stack
   VM's loader does it: each instruction becomes its symbolic handler with its operands. The wordcode location is
   then a code position, not a value in a register. Copy-and-patch on that threaded sequence removes the symbolic
@@ -511,7 +511,7 @@ same tiers as any program, without a sandbox, because what the real VM runs is t
 
 ## 10. Correctness
 
-Correctness comes from the design and from expected results, not from comparing against an oracle. There is one compiler and one semantics (`boot/oracle.qz` was removed). Every test in [`tests/`](tests/run.sh) (`26` `.qasm`, `87` `.qz`, `3` `tests/check/*.qz`) and [`tests/pe/`](tests/pe/run.sh) (`9` `.qz`) states what it expects:
+Correctness comes from the design and from expected results, not from comparing against an oracle. There is one compiler and one semantics (`boot/oracle.qz` was removed). Every test in [`tests/`](tests/run.sh) (`31` `.qasm`, `113` `t*.qz`, `3` `tests/check/*.qz`) and [`tests/pe/`](tests/pe/run.sh) (`9` `.qz`) states what it expects:
 
 - `.expect`: the program's output;
 - `.emit`: substrings the residue must contain, and `!`-prefixed ones it must not;

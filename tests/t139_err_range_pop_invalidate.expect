@@ -1,0 +1,2 @@
+error: grow index out of bounds
+  at main (tests/t139_err_range_pop_invalidate.qz:9)

@@ -229,7 +229,7 @@ else if pc == 1 then
   if tag 0 != "nz" then branch(op_eq(reg 0, 0), 99) end
   set(2, op_div(reg 1, reg 0))  -- zero runtime divisor check emitted on specialized block!
   halt (reg 2)
-end end
+end
 ```
 
 #### Convergence Techniques
@@ -273,7 +273,7 @@ Stack shuffles inside a fixed register window emit **zero runtime code** when co
 if pc == 0 then swap(0, 1); advance ()
 else if pc == 1 then set(0, op_sub(reg 0, reg 1)); advance ()
 else if pc == 2 then move(1, 0); advance ()
-else halt (op_add(reg 0, reg 1)) end end end
+else halt (op_add(reg 0, reg 1)) end
 ```
 
 Pair this with a product `pc` (`(ip << 8) | (dc << 4) | rc`, as in [`lib/forth_jit.qz`](../lib/forth_jit.qz)) so spill/refill boundaries are statically known from `pc`.

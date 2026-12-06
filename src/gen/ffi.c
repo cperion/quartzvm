@@ -2235,7 +2235,7 @@ static Val ab_c_ctype(Val *a, int n, GcRoots *roots) {
         ct = CT_CSTR;
         break;
       }
-      case TY_GROW: {
+      case TY_GROW: case TY_GROW_U8: case TY_GROW_I32: case TY_GROW_F64: case TY_GROW_VAL: {
         ct = CT_GROW;
         break;
       }
@@ -2544,7 +2544,7 @@ Val vm_extern_fn(Val *a, int n, GcRoots *roots) {
                 ct = CT_CSTR;
                 break;
               }
-              case TY_GROW: {
+              case TY_GROW: case TY_GROW_U8: case TY_GROW_I32: case TY_GROW_F64: case TY_GROW_VAL: {
                 ct = CT_GROW;
                 break;
               }
@@ -2718,7 +2718,7 @@ Val vm_extern_fn(Val *a, int n, GcRoots *roots) {
                   ct = CT_CSTR;
                   break;
                 }
-                case TY_GROW: {
+                case TY_GROW: case TY_GROW_U8: case TY_GROW_I32: case TY_GROW_F64: case TY_GROW_VAL: {
                   ct = CT_GROW;
                   break;
                 }
@@ -2864,7 +2864,7 @@ Val vm_extern_fn(Val *a, int n, GcRoots *roots) {
                 ct = CT_CSTR;
                 break;
               }
-              case TY_GROW: {
+              case TY_GROW: case TY_GROW_U8: case TY_GROW_I32: case TY_GROW_F64: case TY_GROW_VAL: {
                 ct = CT_GROW;
                 break;
               }
@@ -3006,7 +3006,7 @@ Val vm_extern_fn(Val *a, int n, GcRoots *roots) {
                   ct_1 = CT_CSTR;
                   break;
                 }
-                case TY_GROW: {
+                case TY_GROW: case TY_GROW_U8: case TY_GROW_I32: case TY_GROW_F64: case TY_GROW_VAL: {
                   ct_1 = CT_GROW;
                   break;
                 }
@@ -3153,7 +3153,7 @@ Val vm_extern_fn(Val *a, int n, GcRoots *roots) {
               ct = CT_CSTR;
               break;
             }
-            case TY_GROW: {
+            case TY_GROW: case TY_GROW_U8: case TY_GROW_I32: case TY_GROW_F64: case TY_GROW_VAL: {
               ct = CT_GROW;
               break;
             }
@@ -3461,7 +3461,7 @@ Val vm_extern_fn(Val *a, int n, GcRoots *roots) {
                 ct = CT_CSTR;
                 break;
               }
-              case TY_GROW: {
+              case TY_GROW: case TY_GROW_U8: case TY_GROW_I32: case TY_GROW_F64: case TY_GROW_VAL: {
                 ct = CT_GROW;
                 break;
               }
@@ -3635,7 +3635,7 @@ Val vm_extern_fn(Val *a, int n, GcRoots *roots) {
                   ct = CT_CSTR;
                   break;
                 }
-                case TY_GROW: {
+                case TY_GROW: case TY_GROW_U8: case TY_GROW_I32: case TY_GROW_F64: case TY_GROW_VAL: {
                   ct = CT_GROW;
                   break;
                 }
@@ -3781,7 +3781,7 @@ Val vm_extern_fn(Val *a, int n, GcRoots *roots) {
                 ct = CT_CSTR;
                 break;
               }
-              case TY_GROW: {
+              case TY_GROW: case TY_GROW_U8: case TY_GROW_I32: case TY_GROW_F64: case TY_GROW_VAL: {
                 ct = CT_GROW;
                 break;
               }
@@ -3923,7 +3923,7 @@ Val vm_extern_fn(Val *a, int n, GcRoots *roots) {
                   ct_1 = CT_CSTR;
                   break;
                 }
-                case TY_GROW: {
+                case TY_GROW: case TY_GROW_U8: case TY_GROW_I32: case TY_GROW_F64: case TY_GROW_VAL: {
                   ct_1 = CT_GROW;
                   break;
                 }
@@ -4070,7 +4070,7 @@ Val vm_extern_fn(Val *a, int n, GcRoots *roots) {
               ct = CT_CSTR;
               break;
             }
-            case TY_GROW: {
+            case TY_GROW: case TY_GROW_U8: case TY_GROW_I32: case TY_GROW_F64: case TY_GROW_VAL: {
               ct = CT_GROW;
               break;
             }

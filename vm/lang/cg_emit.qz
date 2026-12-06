@@ -1,0 +1,392 @@
+-- vm/lang/cg_emit.qz — Destination Descriptors, Scope/Stack Helpers & Bytecode Emitters
+--
+-- Foundational emission layer for `cg_stage.qz`, `codegen.qz`, and `cg_fn.qz`.
+-- Tracks scratch stack depth (`fp.sd`) via typed helpers and defines `Dest` so every
+-- expression generator handles discard, operand stack, virtual register, multi-target,
+-- and tail positions uniformly.
+
+import lib.c
+import lib.c_arena
+import vm.kit.c_kit
+import vm.spec.abi
+import vm.spec.lang_spec
+
+fun emit_lang_cg_emit () = c.within do
+  -- ==========================================================================
+  -- Destination Descriptors
+  -- ==========================================================================
+  enum DestKind = [
+    D_DROP  = 0,
+    D_STACK = 1,
+    D_VREG  = 2,
+    D_MULTI = 3,
+    D_TAIL  = 4
+  ]
+
+  struct Dest = [
+    kind   = int,
+    reg    = i32,
+    dsts   = ptr (const i32),
+    n      = int,
+    l_stop = int
+  ]
+
+  inline static fun d_drop(): Dest =
+    Dest [ kind = D_DROP, reg = i32 (-1), dsts = null, n = 0, l_stop = -1 ]
+  end
+
+  inline static fun d_stack(): Dest =
+    Dest [ kind = D_STACK, reg = i32 (-1), dsts = null, n = 0, l_stop = -1 ]
+  end
+
+  inline static fun d_vreg(r: i32): Dest =
+    Dest [ kind = D_VREG, reg = r, dsts = null, n = 0, l_stop = -1 ]
+  end
+
+  inline static fun d_multi(dsts: ptr (const i32), n: int, l_stop: int): Dest =
+    Dest [ kind = D_MULTI, reg = i32 (-1), dsts = dsts, n = n, l_stop = l_stop ]
+  end
+
+  inline static fun d_tail(): Dest =
+    Dest [ kind = D_TAIL, reg = i32 (-1), dsts = null, n = 0, l_stop = -1 ]
+  end
+
+  inline static fun d_want(want: int): Dest =
+    select(want != 0, d_stack (), d_drop ())
+  end
+
+  -- ==========================================================================
+  -- Scope Allocation & Observability Helpers
+  -- ==========================================================================
+  inline static fun fid_of(f: i32): int =
+    fn_of(f).fid
+  end
+
+  static fun sa_alloc_stack(f: i32, nid: i32): int =
+    var int r = -1
+    let fp = fn_of f
+    let np = nd nid
+    if fp.sa_on != 0 and np.sa_gen == fp.sa_gen and np.sa_site != u8 0 then
+      if np.sa_k == u8 1 then r = sa_tstack f
+      else if np.sa_k == u8 2 and fp.sa_D != 0 then r = fp.sa_D - 1 end
+    end
+    r
+  end
+
+  static fun sa_enter(f: i32, slot: int): void =
+    let fp = fn_of f
+    vbuf_pinl(BC_SCOPE_ENTER, i32 (slot * 2 + sa_tstack f))
+    fp.sa_open[fp.sa_nopen] = slot
+    fp.sa_nopen = fp.sa_nopen + 1
+  end
+
+  inline static fun sa_exit(f: i32, slot: int): void =
+    vbuf_pinl(BC_SCOPE_EXIT, i32 (slot * 2 + sa_tstack f))
+  end
+
+  static fun sa_exit_all(f: i32): void =
+    let fp = fn_of f
+    var int i = fp.sa_nopen - 1
+    for i >= 0 do
+      sa_exit(f, fp.sa_open[i])
+      i = i - 1
+    end
+  end
+
+  static fun scope_push(f: i32): int =
+    let fp = fn_of f
+    let s = fp.scope_cur
+    fp.scope_cur = s + 1
+    if fp.scope_cur > fp.scope_max then fp.scope_max = fp.scope_cur end
+    if s > 254 then lerr(0, "function '%s' needs more than 255 locals", fp.name) end
+    s
+  end
+
+  inline static fun scope_pop(f: i32): void =
+    fn_of(f).scope_cur = fn_of(f).scope_cur - 1
+  end
+
+  static fun sa_loop_slot(f: i32, nid: i32): int =
+    var int r = -1
+    let fp = fn_of f
+    let np = nd nid
+    if fp.sa_on != 0 and np.sa_gen == fp.sa_gen and np.sa_sc > 0 and np.sa_sc <= 255 and fp.sa_need[np.sa_sc] != u8 0 then
+      r = scope_push f
+    end
+    r
+  end
+
+  inline static fun obs_record_sa(np: ptr (const Node)): void =
+    if obs_active () != 0 and np.span != u64 0 then
+      obs_add_sa(np.span, u8 (select(np.sa_k != u8 0, np.sa_k, 3)))
+    end
+  end
+
+  -- ==========================================================================
+  -- Scratch Stack Depth, Labels & Virtual Buffer Primitives
+  -- ==========================================================================
+  static fun label(): int =
+    let l = L.nlabels
+    L.nlabels = L.nlabels + 1
+    l
+  end
+
+  inline static fun put_label(l: int): void =
+    vbuf_lbl(l + 1)
+  end
+
+  static fun sd_push(f: i32): void =
+    let fp = fn_of f
+    fp.sd = fp.sd + 1
+    if fp.sd > 3 then
+      fprintf(stderr, "internal: scratch depth > 3 in %s\n", fp.name)
+      exit 3
+    end
+  end
+
+  inline static fun sd_pop(f: i32, k: int): void =
+    fn_of(f).sd = fn_of(f).sd - k
+  end
+
+  inline static fun emit_op(op: int): void =
+    vbuf_op(op, i32 0)
+  end
+
+  inline static fun emit_opa(op: int, a: i32): void =
+    vbuf_op(op, a)
+  end
+
+  inline static fun emit_preg(op: int, pr: int, a: i32): void =
+    vbuf_preg(op, pr, a)
+  end
+
+  inline static fun emit_vreg(op: int, v: i32, a: i32): void =
+    vbuf_vreg(op, v, a)
+  end
+
+  inline static fun emit_mov_vv(dst: i32, src: i32): void =
+    vbuf_v2v(dst, src)
+  end
+
+  inline static fun emit_v2p(pr: int, src: i32): void =
+    vbuf_v2p(pr, src)
+  end
+
+  inline static fun emit_p2v(dst: i32, pr: int): void =
+    vbuf_p2v(dst, pr)
+  end
+
+  inline static fun emit_jmp(op: int, lbl: int): void =
+    vbuf_jmp(op, lbl + 1)
+  end
+
+  inline static fun emit_bind_top(): void =
+    vbuf_lbl 0
+  end
+
+  inline static fun emit_jmp_top(f: i32): void =
+    sa_exit_all f
+    vbuf_jmp(BC_JMP, 0)
+  end
+
+  inline static fun emit_tailcall_s(f: i32, n: int): void =
+    sa_exit_all f
+    vbuf_op(BC_TAILCALL_S, i32 n)
+  end
+
+  inline static fun emit_tailcall_static(f: i32, nm: cstr): void =
+    sa_exit_all f
+    vbuf_op(BC_TAILCALL_STATIC, i32 (asm_fn_const_fn(fid_of f, nm)))
+  end
+
+  inline static fun emit_ret(f: i32): void =
+    sa_exit_all f
+    vbuf_op(BC_RET, i32 0)
+  end
+
+  inline static fun emit_ret_n(f: i32, n: int): void =
+    sa_exit_all f
+    vbuf_op(BC_RET_N, i32 n)
+  end
+
+  inline static fun emit_const_k(f: i32, op: int, v: Val): void =
+    vbuf_op(op, i32 (asm_fn_const_val(fid_of f, v)))
+  end
+
+  inline static fun emit_const_fn(f: i32, op: int, nm: cstr): void =
+    vbuf_op(op, i32 (asm_fn_const_fn(fid_of f, nm)))
+  end
+
+  inline static fun emit_movk_nil(f: i32, pr: int): void =
+    vbuf_preg(BC_MOVK_R, pr, i32 (asm_fn_const_val(fid_of f, V_NIL)))
+  end
+
+  -- Stack-depth-tracked convenience emitters
+  inline static fun emit_push_v(f: i32, v: i32): void =
+    vbuf_vreg(BC_PUSH_R, v, i32 0); sd_push f
+  end
+
+  inline static fun emit_pop_v(f: i32, v: i32): void =
+    vbuf_vreg(BC_POP_R, v, i32 0); sd_pop(f, 1)
+  end
+
+  inline static fun emit_push_p(f: i32, pr: int): void =
+    vbuf_preg(BC_PUSH_R, pr, i32 0); sd_push f
+  end
+
+  inline static fun emit_pop_p(f: i32, pr: int): void =
+    vbuf_preg(BC_POP_R, pr, i32 0); sd_pop(f, 1)
+  end
+
+  inline static fun emit_push_nil(f: i32): void =
+    vbuf_op(BC_PUSH_NIL, i32 0); sd_push f
+  end
+
+  inline static fun emit_push_k(f: i32, v: Val): void =
+    emit_const_k(f, BC_PUSH_K, v); sd_push f
+  end
+
+  inline static fun emit_push_fn(f: i32, nm: cstr): void =
+    emit_const_fn(f, BC_PUSH_K, nm); sd_push f
+  end
+
+  inline static fun emit_dup(f: i32): void =
+    vbuf_op(BC_DUP, i32 0); sd_push f
+  end
+
+  inline static fun emit_drop(f: i32): void =
+    vbuf_op(BC_DROP, i32 0); sd_pop(f, 1)
+  end
+
+  inline static fun emit_getf(sym: u32): void =
+    vbuf_op(BC_GETF, i32 sym)
+  end
+
+  inline static fun emit_getf_s(nm: cstr): void =
+    vbuf_op(BC_GETF, i32 (sym_intern nm))
+  end
+
+  inline static fun emit_setf(f: i32, sym: u32): void =
+    vbuf_op(BC_SETF, i32 sym); sd_pop(f, 2)
+  end
+
+  inline static fun emit_setf_s(f: i32, nm: cstr): void =
+    vbuf_op(BC_SETF, i32 (sym_intern nm)); sd_pop(f, 2)
+  end
+
+  inline static fun emit_in_place_op(d: i32, k: int): void =
+    if k == 1 then emit_vreg(BC_INC_R, d, i32 0)
+    else if k == -1 then emit_vreg(BC_DEC_R, d, i32 0)
+    else emit_vreg(BC_ADD_RI, d, i32 k) end
+  end
+
+  static fun emit_box_wrap(f: i32, val_vreg: i32): void =
+    emit_op BC_NEWOBJ; sd_push f
+    emit_dup f
+    emit_push_v(f, val_vreg)
+    emit_setf(f, FSYM_BOX_V)
+  end
+
+  -- ==========================================================================
+  -- Literals, Variables & Pre-evaluation Helpers
+  -- ==========================================================================
+  inline static fun var_dst(v: i32): i32 =
+    var_vreg v
+  end
+
+  inline static fun small(nid: i32): int =
+    int (nd(nid).k == N_INT and nd(nid).i >= i64 (-128) and nd(nid).i <= i64 127)
+  end
+
+  static fun lit_val(nid: i32): Val =
+    let np = nd nid
+    switch (np.k):
+      case(N_INT)   do return select(np.i >= i64 INT32_MIN and np.i <= i64 INT32_MAX, mk_int (i32 (np.i)), val_mkdbl (f64 (np.i))) end
+      case(N_NUM)   do return val_mkdbl (np.d) end
+      case(N_NIL)   do return V_NIL end
+      case(N_TRUE)  do return V_TRUE end
+      case(N_FALSE) do return V_FALSE end
+      case(N_STR)   do return mk_ptr (grow_from_str(np.str, np.slen, null)) end
+      default       do return V_NIL end
+    end
+    V_NIL
+  end
+
+  static fun is_atom_push(nid: i32): int =
+    var i32 cur_n = nid
+    for cur_n != NO_ID do
+      let np = nd cur_n
+      switch (np.k):
+        case(N_INT, N_NUM, N_NIL, N_TRUE, N_FALSE, N_STR, N_CONST, N_META_ROOT) do fallthrough () end
+        case(N_TEMP, N_VAR, N_UPV) do return 1 end
+        case(N_FN) do return int (fn_of(np.proto).upvs.len == i32 0) end
+        case(N_GETF, N_NEG, N_BNOT) do cur_n = np.a end
+        case(N_NOT) do if L.hk_not != 0 then return 0 end; cur_n = np.a end
+        case(N_BIN):
+          if np.op <= B_MUL and np.op != B_DIV and small (np.b) != 0 then cur_n = np.a
+          else return 0 end
+        end
+        default do return 0 end
+      end
+    end
+    0
+  end
+
+  static fun in_place(aid: i32, d: i32, k: ptr int): int =
+    if d < i32 0 or aid == NO_ID then return 0 end
+    let ap = nd aid
+    if ap.k == N_VAR and ap.vr != NO_ID and vr(ap.vr).kind == V_LOCAL and vr(ap.vr).boxed == 0 and var_vreg (ap.vr) == d then
+      k[0] = 0; return 1
+    end
+    if ap.k == N_BIN and (ap.op == B_ADD or ap.op == B_SUB) and ap.b != NO_ID and small (ap.b) != 0 and nd(ap.b).i != i64 (-128) and
+       ap.a != NO_ID and nd(ap.a).k == N_VAR and nd(ap.a).vr != NO_ID and vr(nd(ap.a).vr).kind == V_LOCAL and vr(nd(ap.a).vr).boxed == 0 and var_vreg (nd(ap.a).vr) == d then
+      k[0] = int (select(ap.op == B_ADD, nd(ap.b).i, -(nd(ap.b).i))); return 1
+    end
+    0
+  end
+
+  static fun load_cell(f: i32, v: i32): void =
+    let vp = vr v
+    switch (vp.kind):
+      case(V_LOCAL)  do emit_push_v(f, var_vreg v); return end
+      case(V_GLOBAL) do emit_opa(BC_GETG, i32 (asm_global (vp.gname))); sd_push f; return end
+      case(V_NONE):
+        if vp.sfn != NO_ID then emit_push_fn(f, fn_of(vp.sfn).name)
+        else emit_push_k(f, vp.cval) end
+        return
+      end
+      default do sd_push f end
+    end
+  end
+
+  static fun load_var(f: i32, v: i32): void =
+    load_cell(f, v)
+    if vr(v).boxed != 0 then emit_getf FSYM_BOX_V end
+  end
+
+  static fun store_dst(f: i32, d: i32): void =
+    if d < i32 0 then emit_drop f
+    else emit_pop_v(f, d) end
+  end
+
+  static fun store_nil_dst(f: i32, d: i32): void =
+    if d < i32 0 then return end
+    emit_vreg(BC_MOVK_R, d, i32 (asm_fn_const_val(fid_of f, V_NIL)))
+  end
+
+  static fun preeval_kids(f: i32, koff: i32, n: int, force_upto: int, heavy: ptr int): void =
+    for i in range(0, n) do
+      let ch = L.kids[koff + i]
+      if i <= force_upto or is_atom_push ch == 0 then
+        let t = vtemp ()
+        gen_expr(f, ch, d_vreg t)
+        heavy[i] = int t + 1
+      end
+    end
+  end
+
+  static fun push_kid_or_tmp(f: i32, kid: i32, tmp: int): void =
+    if tmp != 0 then emit_push_v(f, i32 (tmp - 1))
+    else gen_expr(f, kid, d_stack ()) end
+  end
+end

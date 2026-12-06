@@ -1,0 +1,145 @@
+-- vm/lang/cg_fn.qz — Function Prologue/Epilogue, Reachability & Proto Assembly
+--
+-- Drives per-function bytecode generation (`finish_fn`), `LocalDbg` emission,
+-- reachable-function collection (`reach_node`, `reach_fn`), and shell/proto assembly.
+
+import lib.c
+import lib.c_arena
+import vm.kit.c_kit
+import vm.spec.abi
+import vm.spec.lang_spec
+
+fun emit_lang_cg_fn () = c.within do
+  grow_vec LocalDbgs = LocalDbg
+
+  static fun is_stmt_expr(np: ptr (const Node)): int =
+    if np.k == N_PRINT or np.k == N_LET or np.k == N_MLET or np.k == N_SETF or
+       np.k == N_SETI or np.k == N_PUSH or np.k == N_ASSIGN or np.k == N_HASSIGN or np.k == N_MASSIGN then
+      return 1
+    end
+    int (np.k == N_LOOP and np.nvars == 0)
+  end
+
+  static fun finish_fn(f: i32): void =
+    let fp = fn_of f
+    if fp.coded != 0 then return end
+    fp.coded = 1
+    fp.fid = asm_fn_open(fp.name, fp.nparams, int (fp.upvs.len), fp.vararg, int (fp.overs.len))
+    mark_tail(f, fp.body)
+    mark_returns(f, fp.body)
+    if fp.over_last != NO_ID then fp.over_lbl = label () + 1 end
+    vbuf_begin f
+    fp.scope_cur = 0; fp.scope_max = 0
+    for i in range(0, fp.nparams) do
+      let pv = var_vreg (fp.params[i])
+      VB.vregs[pv].is_param = u8 1
+      VB.entry_v[i] = pv
+    end
+    VB.nentry = fp.nparams
+    if fp.nparams > 0 then vbuf_entry () end
+    for i in range(0, fp.nparams) do
+      let pv = fp.params[i]
+      let pty = vr(pv).type
+      if pty == NO_ID then continue () end
+      let prev_sp = asm_get_span ()
+      if nd(pty).span != u64 0 then asm_set_span (nd(pty).span) end
+      load_var(f, pv)
+      gen_check_top(f, pty)
+      emit_drop f
+      asm_set_span prev_sp
+    end
+    emit_bind_top ()
+    fp.sa_nopen = 0
+    if fp.sa_on != 0 and fp.sa_need[1] != u8 0 then sa_enter(f, scope_push f) end
+    if fp.is_main != 0 then
+      let b = fp.body
+      let bp = nd b
+      if bp.n != 0 then
+        gen_seq_items(f, b, bp.n - 1)
+        let last = L.kids[bp.koff + bp.n - 1]
+        if is_stmt_expr (nd last) != 0 then
+          gen_expr(f, last, d_drop ())
+          emit_push_nil f
+        else
+          gen_expr(f, last, d_stack ())
+        end
+      else
+        emit_push_nil f
+      end
+      ret_top f
+    else
+      gen_expr(f, fp.body, d_tail ())
+    end
+    let nlocals = regalloc_finish f
+    activity S0:
+      var ldbg = tmp LocalDbgs 8
+      for vid in range(i32 0, L.vars.len) do
+        let vp = vr vid
+        if vp.fn == f and vp.kind == V_LOCAL and u8 (vp.name[0]) >= u8 32 then
+          var LocalDbg ld = zero
+          ld.sym = sym_intern (vp.name)
+          if vp.decl_span != u64 0 and span_file (vp.decl_span) == span_file (fp.decl_span) and span_off (vp.decl_span) >= span_off (fp.decl_span) then
+            let roff = span_off (vp.decl_span) - span_off (fp.decl_span)
+            let rlen = select(span_len (vp.decl_span) < u16 4095, u32 (span_len (vp.decl_span)), u32 4095)
+            if roff < u32 1048576 then ld.decl_rel = (roff << 12) | rlen end
+          end
+          ld.home_reg = vp.p_reg
+          ld.slot_idx = select(vp.p_reg < i8 0 and vp.s_slot >= i16 0, u8 (vp.s_slot), u8 0)
+          ldbg:push ld
+        end
+      end
+      asm_fn_set_dbg(fp.fid, fp.decl_span, fp.body_len, ldbg.data, int (ldbg.len))
+    end
+    fp.proto = asm_fn_finish(fp.fid, nlocals)
+  end
+
+  static fun reach_node(nid: i32): void =
+    if nid == NO_ID then return end
+    let np = nd nid
+    if np.k == N_VAR and np.vr != NO_ID and vr(np.vr).kind == V_NONE and vr(np.vr).sfn != NO_ID then
+      reach_fn (vr(np.vr).sfn)
+    end
+    if np.k == N_FN then reach_fn (np.proto); return end
+    if np.k == N_CALL and np.proto != NO_ID then reach_fn (np.proto) end
+    if np.k == N_LOOP or np.k == N_MLET or np.k == N_MLETIN then
+      for i in range(0, np.nvars) do
+        let vid = L.vids[np.voff + i]
+        if vid != NO_ID then reach_node (vr(vid).type) end
+      end
+      for i in range(0, np.nivars) do
+        let vid = L.vids[np.ivoff + i]
+        if vid != NO_ID then reach_node (vr(vid).type) end
+      end
+    end
+    each_child_id(nid, do(ch) reach_node ch)
+  end
+
+  static fun reach_fn(f: i32): void =
+    let fp = fn_of f
+    if fp.proto != null then return end
+    for i in range(i32 0, L.reach.len) do if L.reach[i] == f then return end end
+    L.reach:push f
+    reach_node (fp.body); reach_node (fp.ret_type)
+    for i in range(0, fp.nparams) do reach_node (vr(fp.params[i]).type) end
+  end
+
+  static fun assemble_reach(): void =
+    for i in range(i32 0, L.reach.len) do
+      let rf = L.reach[i]
+      let fp = fn_of rf
+      let prev_sp = asm_get_span ()
+      if fp.decl_span != u64 0 then asm_set_span (fp.decl_span) else asm_set_loc(fp.file, fp.line) end
+      fp.proto = asm_shell(fp.name, fp.nparams, int (fp.upvs.len))
+      asm_set_span prev_sp
+    end
+    for i in range(i32 0, L.reach.len) do
+      let rf = L.reach[i]
+      finish_fn rf
+      if L.runtime != 0 then
+        fn_of(rf).proto.shape_pure = u8 0
+        jit_attach_proto (fn_of(rf).proto)
+      end
+    end
+    L.reach:trunc (i32 0)
+  end
+end

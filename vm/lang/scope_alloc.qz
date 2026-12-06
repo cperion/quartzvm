@@ -764,7 +764,7 @@ fun emit_lang_scope_alloc () = c.within do
         if vp.sa_ty != i16 SAK_STR_NS then vp.sa_ty = i16 SAK_STR_NS; SA.ty_change = 1 end
       else
         var int et = sa_expr_ty e
-        if et == SAK_NONE and sa_is_scalar_expr e != 0 then et = 5 end
+        if et == SAK_NONE and sa_is_scalar_expr e != 0 then et = SAK_SCALAR end
         let fixed_ty = int (sa_type_from_ann (vp.type) != i16 SAK_NONE)
         if et != SAK_NONE and vp.sa_ty == i16 SAK_NONE then
           vp.sa_ty = i16 et; SA.ty_change = 1

@@ -54,7 +54,7 @@ static Val string_new_fn(Val *a, int n, GcRoots *r);
 Val io_append_fn(Val *a, int n, GcRoots *r);
 Val io_append_byte_fn(Val *a, int n, GcRoots *r);
 static Val string_slice_fn(Val *a, int n, GcRoots *r);
-static Val string_clear_fn(Val *a, int n, GcRoots *r);
+Val string_clear_fn(Val *a, int n, GcRoots *r);
 static Val string_find_from_fn(Val *a, int n, GcRoots *r);
 static Val string_eq_at_fn(Val *a, int n, GcRoots *r);
 static Val string_sub_on(int dst, Val *a, int n, GcRoots *r);
@@ -421,7 +421,7 @@ static Val string_slice_fn(Val *a, int n, GcRoots *r) {
   return a[0];
 }
 
-static Val string_clear_fn(Val *a, int n, GcRoots *r) {
+Val string_clear_fn(Val *a, int n, GcRoots *r) {
   (void)n;
   Val vv = a[0];
   GcRoots *rv = r;

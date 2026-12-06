@@ -23,7 +23,7 @@ c.unit types_mod = do
   export var (ptr ObjTable) g_type_named_meta = null
   export var (ptr ObjClosure) g_meta_clear_clo = null
 
-  var (arr (ptr ObjTable) 16) g_prim_types = zero
+  var (arr (ptr ObjTable) 20) g_prim_types = zero
   var (ptr ObjClosure) g_union_fallback_clo = null
   var (ptr ObjClosure) g_union_check_clo    = null
   var (ptr ObjClosure) g_variant_check_clo  = null
@@ -59,7 +59,7 @@ c.unit types_mod = do
   export fun type_prim_id(ty: Val): int =
     if not (is_obj ty OBJ_TABLE) then return -1 end
     let t = as_ptr ObjTable ty
-    for i in range(0, TY_CPTR + 1) do
+    for i in range(0, TY_GROW_VAL + 1) do
       if g_prim_types[i] == t then return i end
     end
     -1
@@ -81,7 +81,7 @@ c.unit types_mod = do
         case TY_NIL   do tg = TG_NIL end
         case TY_FN    do tg = TG_CLOSURE end
         case TY_TABLE do tg = TG_TABLE end
-        case(TY_GROW, TY_STR) do tg = TG_GROW end
+        case(TY_GROW, TY_STR, TY_GROW_U8, TY_GROW_I32, TY_GROW_F64, TY_GROW_VAL) do tg = TG_GROW end
         case TY_ACTOR do tg = TG_ACTOR end
         case TY_CPTR  do tg = TG_CPTR end
         default:
@@ -187,12 +187,21 @@ c.unit types_mod = do
 
   static fun type_at_call(a: ptr Val, n: int, roots: ptr GcRoots): Val =
     let tid = type_prim_id (a[0])
-    if tid == TY_GROW then
-      if n == 1 then return mk_ptr (grow_new(u8 GK_EMPTY, 0, null, roots)) end
+    if tid == TY_GROW or tid == TY_GROW_U8 or tid == TY_GROW_I32 or tid == TY_GROW_F64 or tid == TY_GROW_VAL then
+      let gk = select(tid == TY_GROW_U8, u8 GK_U8,
+               select(tid == TY_GROW_I32, u8 GK_I32,
+               select(tid == TY_GROW_F64, u8 GK_F64,
+               select(tid == TY_GROW_VAL, u8 GK_VAL, u8 GK_EMPTY))))
+      if n == 1 then return mk_ptr (grow_new(gk, 0, null, roots)) end
       if n == 2 then
         if not (is_int (a[1])) or as_int (a[1]) < 0 then vm_error "grow: expected non-negative int length" end
         let len = u32 (as_int (a[1]))
-        let g = grow_new(u8 GK_VAL, len, null, roots)
+        let eff_gk = select(tid == TY_GROW, u8 GK_VAL, gk)
+        let g = grow_new(eff_gk, len, null, roots)
+        if eff_gk != u8 GK_VAL and len != u32 0 then
+          let es = select(eff_gk == u8 GK_U8, usize 1, select(eff_gk == u8 GK_I32, usize 4, usize 8))
+          memset(g.data, 0, usize len * es)
+        end
         g.len = len
         return mk_ptr g
       end
@@ -751,8 +760,13 @@ c.unit types_mod = do
       vm_set_field(root, "arrow", mk_ptr g_arrow_meta)
       vm_set_field(root, "union", mk_ptr (vm_mk_builtin("union", 1, BuiltinFn vm_union_fn, 1)))
 
+      vm_set_field(gr, "u8",  mk_ptr (mk_prim_type(TY_GROW_U8,  "grow.u8")))
+      vm_set_field(gr, "i32", mk_ptr (mk_prim_type(TY_GROW_I32, "grow.i32")))
+      vm_set_field(gr, "f64", mk_ptr (mk_prim_type(TY_GROW_F64, "grow.f64")))
+      vm_set_field(gr, "val", mk_ptr (mk_prim_type(TY_GROW_VAL, "grow.val")))
+
       for pt in ABI.PRIM_TYPES do
-        if pt.name != "grow" and pt.name != "actor" then
+        if pt.in_root != false and pt.name != "grow" and pt.name != "actor" then
           vm_set_field(root, pt.name, mk_ptr (mk_prim_type(lit(int, pt.id), pt.name)))
         end
       end
@@ -764,6 +778,13 @@ c.unit types_mod = do
       ]
     end
     root
+  end
+
+  export fun types_seal(): void =
+    if g_type_meta != null then g_type_meta.h.flags = g_type_meta.h.flags | u8 OF_SEALED end
+    for i in range(0, TY_GROW_VAL + 1) do
+      if g_prim_types[i] != null then g_prim_types[i].h.flags = g_prim_types[i].h.flags | u8 OF_SEALED end
+    end
   end
 end
 

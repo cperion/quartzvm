@@ -1,0 +1,72 @@
+-- lib/sdl3.qz — Unified SDL3 Vocabulary for Quartz
+--
+-- Features:
+--   * Stackable window policies (`vsync`, `scale`, `fps`, `logical`, `resizable`, `fullscreen`,
+--     `borderless`, `high_dpi`, `hidden`, `pixel_art`, `title_fps`, `with_gamepad`) + `window`.
+--   * 2D hardware renderer & `draw:` canvas (`Color`, `Texture`, `PixelSurface`, `RectBatch`,
+--     `PointBatch`, `VertexBatch`, `clip:`, `viewport:`, `blend:`, `render_to:`).
+--   * Full `Event` union + `IgnoreEvents` + zero-alloc `held`/`pressed`/`released`/`mouse`/`Gamepad`.
+--   * Zero-copy push `AudioStream` (`with_audio:`), lazy `SDL3_ttf` (`with_text_engine`),
+--     and modern `SDL_GPUDevice` (`gpu.device:`, `commands:`, `render_pass:`, `copy_pass:`, `compute_pass:`).
+
+import lib.sdl3.raw
+import lib.sdl3.input
+import lib.sdl3.draw
+import lib.sdl3.window
+import lib.sdl3.audio
+import lib.sdl3.ttf
+import lib.sdl3.gpu
+
+fun sdl3_module () =
+  let raw = sdl3_raw
+  let inp = sdl3_input
+  let drw = sdl3_draw
+  let win = sdl3_window
+  let aud = sdl3_audio
+  let ttf = sdl3_ttf
+  let gpu = sdl3_gpu
+
+  def
+    ..win.root
+    -- Handle & union types (first-class for `: T` and `is T`)
+    Texture            = drw.Texture
+    PixelSurface       = drw.PixelSurface
+    RectBatch          = drw.RectBatch
+    PointBatch         = drw.PointBatch
+    VertexBatch        = drw.VertexBatch
+    Gamepad            = inp.Gamepad
+    AudioStream        = aud.AudioStream
+    Font               = ttf.Font
+    Text               = ttf.Text
+    Swapchain          = gpu.Swapchain
+    GpuDevice          = gpu.GpuDevice
+    GpuShader          = gpu.GpuShader
+    GpuBuffer          = gpu.GpuBuffer
+    GpuTexture         = gpu.GpuTexture
+    GpuSampler         = gpu.GpuSampler
+    GpuPipeline        = gpu.GpuPipeline
+    GpuComputePipeline = gpu.GpuComputePipeline
+    GpuTransferBuffer  = gpu.GpuTransferBuffer
+
+    -- Audio (push streams)
+    audio       = aud
+    with_audio  = aud.with_audio
+    AudioFormat = aud.AudioFormat
+    AudioDevice = aud.AudioDevice
+
+    -- Text (lazy libSDL3_ttf)
+    ttf              = ttf
+    with_ttf         = ttf.with_ttf
+    with_text_engine = ttf.with_text_engine
+
+    -- Low-level GPU API
+    gpu = gpu
+
+    -- Raw SDL3 FFI escape hatch & timing utilities
+    raw      = raw
+    ticks_ns = (raw.lib).SDL_GetTicksNS
+    delay_ns = (raw.lib).SDL_DelayNS
+  end
+end
+
+let sdl3 = sdl3_module ()

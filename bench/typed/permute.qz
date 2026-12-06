@@ -1,0 +1,43 @@
+-- Typed AWFY Permute
+type Permute = def
+  fun new cls = cls [count = 0, v = grow.i32 7]
+  fun swap(self, v: grow.i32, i: int, j: int) =
+    let tmp = v[i]
+    v[i] = v[j]
+    v[j] = tmp
+  end
+  fun permute(self, v: grow.i32, n: int) =
+    self.count = self.count + 1
+    if n != 0 then
+      let n1 = n - 1
+      self:permute(v, n1)
+      var i = n
+      for i >= 1:
+        self:swap(v, n, i)
+        self:permute(v, n1)
+        self:swap(v, n, i)
+        i = i - 1
+      end
+    end
+  end
+  fun benchmark(self): int =
+    self.count = 0
+    self.v = grow.i32 7
+    self:permute(self.v, 6)
+    self.count
+  end
+end
+
+fun run_all(bench: Permute, scale: int): bool =
+  var ok = true
+  var iter = 0
+  for iter < 100 * scale:
+    if bench:benchmark() != 8660 then ok = false end
+    iter = iter + 1
+  end
+  ok
+end
+
+let SCALE = if @sys.args.len > 0 then (@sys.args[0]):to_int () else 1 end
+let bench = Permute:new()
+print (run_all(bench, SCALE))

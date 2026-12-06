@@ -1,0 +1,159 @@
+-- lib/sdl3/ttf.qz — Lazy SDL3_ttf Bindings, Cached Renderer Text Engine & Fonts
+--
+-- Features:
+--   * Lazy-loads `libSDL3_ttf.so.0` on first use (importing `lib.sdl3` never requires it).
+--   * `with_text_engine ren:` opens a `TTF_TextEngine` + `defer` LIFO cleanup for fonts & texts.
+--   * Cached `Text` objects (`font:text "hi"`, `label:set s`, `label:draw(x, y)`) render on GPU.
+
+import lib.sdl3.raw
+
+fun sdl3_ttf_module () =
+  let raw = sdl3_raw
+  let lib = raw.lib
+
+  let state = [ ttf = nil ]
+
+  fun load_ttf () =
+    if state.ttf != nil then return state.ttf end
+    let t = ffi.open("libSDL3_ttf.so.0", def
+      TTF_Init                       = fun (): ffi.bool
+      TTF_Quit                       = fun (): ffi.void
+      TTF_OpenFont                   = fun (ffi.cstr, ffi.f32): cptr
+      TTF_CloseFont                  = fun (cptr): ffi.void
+      TTF_SetFontSize                = fun (cptr, ffi.f32): ffi.bool
+      TTF_GetFontHeight              = fun (cptr): ffi.int
+      TTF_GetStringSize              = fun (cptr, ffi.cstr, ffi.usize, cptr, cptr): ffi.bool
+      TTF_CreateRendererTextEngine   = fun (cptr): cptr
+      TTF_DestroyRendererTextEngine  = fun (cptr): ffi.void
+      TTF_CreateText                 = fun (cptr, cptr, ffi.cstr, ffi.usize): cptr
+      TTF_DestroyText                = fun (cptr): ffi.void
+      TTF_SetTextString              = fun (cptr, ffi.cstr, ffi.usize): ffi.bool
+      TTF_SetTextColor               = fun (cptr, ffi.u8, ffi.u8, ffi.u8, ffi.u8): ffi.bool
+      TTF_SetTextColorFloat          = fun (cptr, ffi.f32, ffi.f32, ffi.f32, ffi.f32): ffi.bool
+      TTF_GetTextSize                = fun (cptr, cptr, cptr): ffi.bool
+      TTF_DrawRendererText           = fun (cptr, ffi.f32, ffi.f32): ffi.bool
+    end)
+    state.ttf = t
+    t
+  end
+
+  type Text = def
+    fun set(self, s: str) =
+      let t = self._ttf
+      raw.check(t.TTF_SetTextString(self._ptr, s, s.len), "sdl3.ttf", "TTF_SetTextString")
+    end
+    fun color_rgba(self, r: int, g: int, b: int, a: int) =
+      let t = self._ttf
+      raw.check(t.TTF_SetTextColor(self._ptr, r, g, b, a), "sdl3.ttf", "TTF_SetTextColor")
+    end
+    fun color(self, argb: int) =
+      self:color_rgba((argb >> 16) & 255, (argb >> 8) & 255, argb & 255, (argb >> 24) & 255)
+    end
+    fun color_f(self, r: dbl, g: dbl, b: dbl, a: dbl) =
+      let t = self._ttf
+      raw.check(t.TTF_SetTextColorFloat(self._ptr, r, g, b, a), "sdl3.ttf", "TTF_SetTextColorFloat")
+    end
+    fun size self =
+      let t = self._ttf
+      raw.check(t.TTF_GetTextSize(self._ptr, self._wbox, self._hbox), "sdl3.ttf", "TTF_GetTextSize")
+      [ width = self._wbox[0], height = self._hbox[0] ]
+    end
+    fun draw(self, x: dbl, y: dbl) =
+      let t = self._ttf
+      raw.check(t.TTF_DrawRendererText(self._ptr, x, y), "sdl3.ttf", "TTF_DrawRendererText")
+    end
+    fun destroy self =
+      if not (ffi.is_null (self._ptr)) then
+        (self._ttf).TTF_DestroyText (self._ptr)
+        self._ptr = ffi.null
+      end
+    end
+    fun ptr self = self._ptr
+  end
+
+  type Font = def
+    fun set_size(self, pt: dbl) =
+      raw.check((self._ttf).TTF_SetFontSize(self._ptr, pt), "sdl3.ttf", "TTF_SetFontSize")
+    end
+    fun height self = (self._ttf).TTF_GetFontHeight (self._ptr)
+    fun measure(self, s: str) =
+      raw.check((self._ttf).TTF_GetStringSize(self._ptr, s, s.len, self._wbox, self._hbox),
+                "sdl3.ttf", "TTF_GetStringSize")
+      [ width = self._wbox[0], height = self._hbox[0] ]
+    end
+    fun text(self, s: str) =
+      if ffi.is_null (self._eng) then
+        @.error "sdl3.ttf: font:text requires `with_text_engine`"
+      end
+      let tp = (self._ttf).TTF_CreateText(self._eng, self._ptr, s, s.len)
+      if ffi.is_null tp then raw.fail("sdl3.ttf", "TTF_CreateText") end
+      let obj = Text [ _ptr = tp, _ttf = self._ttf, _wbox = self._wbox, _hbox = self._hbox ]
+      (self._own) (fun () do obj:destroy end)
+      obj
+    end
+    fun close self =
+      if not (ffi.is_null (self._ptr)) then
+        (self._ttf).TTF_CloseFont (self._ptr)
+        self._ptr = ffi.null
+      end
+    end
+    fun ptr self = self._ptr
+  end
+
+  fun run_with_engine(ren, body) =
+    let t = load_ttf ()
+    raw.check(t.TTF_Init (), "sdl3.ttf", "TTF_Init")
+    defer t.TTF_Quit ()
+
+    let eng = if ffi.is_null ren then ffi.null else t.TTF_CreateRendererTextEngine ren end
+    if not (ffi.is_null ren) and ffi.is_null eng then
+      raw.fail("sdl3.ttf", "TTF_CreateRendererTextEngine")
+    end
+    defer (if not (ffi.is_null eng) then t.TTF_DestroyRendererTextEngine eng end)
+
+    let cleanups = grow ()
+    fun own fn = cleanups:push fn
+    fun run_cleanups () =
+      var i = cleanups.len - 1
+      for i >= 0 do
+        (cleanups[i]) ()
+        i = i - 1
+      end
+    end
+    defer run_cleanups ()
+
+    let wbox = grow.i32 1
+    let hbox = grow.i32 1
+
+    fun open_font(path: str, pt: dbl) =
+      let fp = t.TTF_OpenFont(path, pt)
+      if ffi.is_null fp then raw.fail("sdl3.ttf", "TTF_OpenFont(" .. path .. ")") end
+      let f = Font [ _ptr = fp, _ttf = t, _eng = eng, _own = own, _wbox = wbox, _hbox = hbox ]
+      own (fun () do f:close end)
+      f
+    end
+
+    body def
+      .open_font
+      .Font
+      .Text
+      raw_text_engine = eng
+    end
+  end
+
+  fun with_ttf body = run_with_engine(ffi.null, body)
+  fun with_text_engine target body =
+    let ren = if target is table and target.raw_renderer != nil then target.raw_renderer else target end
+    run_with_engine(ren, body)
+  end
+
+  def
+    .Font
+    .Text
+    .with_ttf
+    .with_text_engine
+    raw = load_ttf
+  end
+end
+
+let sdl3_ttf = sdl3_ttf_module ()

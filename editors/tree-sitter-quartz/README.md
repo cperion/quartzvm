@@ -15,7 +15,7 @@ calls `vim.treesitter.start()` and sets tree-sitter folding, `commentstring`, an
 ## How the tree reads Quartz
 
 The grammar follows the compiler's own reading, so it stays almost unambiguous. It declares seven small
-GLR conflicts and parses every file in the repo except the intentional compile-error tests:
+GLR conflicts (note: `grammar.js` and `test/corpus/04_if_chains.txt` still parse `else if` as an `inline_body` requiring one `end` per branch, pending update to match the compiler's same-line single-`end` `else if`):
 
 - **Statements with `=` are assignments.** The left side parses as an expression. A word declaration
   `struct Block = [ … ]` (`<word> <name> <args…> = <expr>`) is an assignment whose left side is the
@@ -36,6 +36,7 @@ The external scanner (`src/scanner.c`) handles the whitespace-sensitive tokens:
 - a `:` that ends its line (block colon)
 - `f -1` / `f ~1` (a unary negative / bitwise-NOT argument)
 - `endall`: zero-width `end`s for every block it closes; the word itself is an extra
+- Lua-style long strings `[[…]]` / `[=[…]=]` (`LONG_OPEN`, `LONG_CONTENT`, `LONG_CLOSE`)
 
 ## Highlighting
 
@@ -56,7 +57,7 @@ The external scanner (`src/scanner.c`) handles the whitespace-sensitive tokens:
 and `lit(t, "…")` as C, the string in `asm "…"` as assembly, and `(comment)` nodes as `comment`.
 
 `indents.scm` indents `body` nodes, not their containers. Neovim counts one indent per row, so the
-two bodies opened by `else if c then` count once and the chain stays flat.
+nested bodies in legacy double-`end` `else if c then` formatting count once and the chain stays flat.
 
 ## Tests
 

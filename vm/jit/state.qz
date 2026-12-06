@@ -47,7 +47,7 @@ fun store_ret_rep cx r idx       = emit_store_rep_names cx 0 r idx OPS_STORE_RET
 
 -- Single source-of-truth visitors over active `VVal`s in `JitState` (backed by `JIT_SPEC.visit_vvals`).
 fun jit_vval_env () = c.within do [
-  NREGS = NREGS, REG_T0 = REG_T0, MAX_VOBJS = MAX_VOBJS, INLOC = INLOC,
+  NBANK = NBANK, NREGS = NREGS, REG_T0 = REG_T0, MAX_VOBJS = MAX_VOBJS, INLOC = INLOC,
   VVal = VVal, IFrame = IFrame, js_nloc = js_nloc, proto_nloc = proto_nloc
 ] end
 
@@ -69,12 +69,503 @@ fun need_tag(cx, idx, pin) = c.within do
 end
 
 fun operand_meta(cx, idx, t, pin) = c.within do
-  var u32 sh = 0
-  var int ws = -1
-  if t == TG_TABLE and cx.js.v[idx].loc != u8 LOC_CONST then ws = want_shape(cx, idx, ref sh, pin) end
-  if ws == 0 then return end
-  select(ws == 1, shape_meta sh,
-    select(t == TG_TABLE and cx.js.v[idx].loc == u8 LOC_CONST, shape_meta ((as_hdr (cx.js.v[idx].kval)).aux), (ptr ObjTable) null))
+  var (ptr ObjTable) om_res = null
+  if t == TG_TABLE then
+    om_res = fact_meta (vfact(cx.js, idx))
+    if om_res == null and cx.js.v[idx].loc == u8 LOC_CONST then
+      om_res = shape_meta ((as_hdr (cx.js.v[idx].kval)).aux)
+    end
+    if om_res == null and cx.js.v[idx].loc != u8 LOC_CONST then
+      var u32 sh = u32 0
+      let ws = want_shape(cx, idx, ref sh, pin)
+      if ws == 0 then return end
+      if ws == 1 then om_res = shape_meta sh end
+    end
+  end
+  om_res
+end
+
+fun emit_range () = c.within do
+  inline static fun fk_any(): Fact =
+    Fact [ kind = u8 FK_ANY, tag = u8 0, rinfo = u16 0, aux = u32 0 ]
+  end
+  inline static fun fk_typed(t: int): Fact =
+    if t <= 0 then Fact [ kind = u8 FK_ANY, tag = u8 0, rinfo = u16 0, aux = u32 0 ]
+    else Fact [ kind = u8 FK_TYPED, tag = u8 t, rinfo = u16 0, aux = u32 0 ] end
+  end
+  inline static fun fk_shape(t: int, a: u32): Fact =
+    Fact [ kind = u8 FK_SHAPE, tag = u8 t, rinfo = u16 0, aux = a ]
+  end
+  inline static fun fk_clo(pid: u32): Fact =
+    Fact [ kind = u8 FK_CLOSURE, tag = u8 TG_CLOSURE, rinfo = u16 0, aux = pid ]
+  end
+  inline static fun fk_meta(t: int, cls: u32): Fact =
+    Fact [ kind = u8 FK_META, tag = u8 t, rinfo = u16 0, aux = cls ]
+  end
+  inline static fun fk_gkind(ek: u32): Fact =
+    Fact [ kind = u8 FK_GKIND, tag = u8 TG_GROW, rinfo = u16 0, aux = ek ]
+  end
+  inline static fun fact_meta(f: Fact): ptr ObjTable =
+    if f.kind == u8 FK_SHAPE and f.tag == u8 TG_TABLE then return shape_meta (f.aux) end
+    if f.kind == u8 FK_SHAPE and f.tag == u8 TG_GROW and (f.aux & u32 255) != u32 GK_CARRAY then
+      return class_meta (f.aux >> 8)
+    end
+    if f.kind == u8 FK_META then return class_meta (f.aux) end
+    null
+  end
+  inline static fun fact_gkind(f: Fact): int =
+    if f.kind == u8 FK_SHAPE and f.tag == u8 TG_GROW then return int (f.aux & u32 255) end
+    if f.kind == u8 FK_GKIND then return int (f.aux) end
+    -1
+  end
+
+  inline static fun range_enc_lo(lo: i64): u16 =
+    if lo < i64 RLO_MIN then u16 0
+    else if lo > i64 RLO_MAX then u16 16383
+    else u16 (lo + i64 RLO_BIAS) end
+  end
+
+  inline static fun range_lo(f: Fact): i32 =
+    if f.kind != u8 FK_RANGE then return INT32_MIN end
+    let e = int (f.rinfo >> u16 2)
+    select(e == 0, INT32_MIN, i32 (e - RLO_BIAS))
+  end
+
+  inline static fun range_hi_kind(f: Fact): int =
+    if f.kind != u8 FK_RANGE then RHI_MAX else int (f.rinfo & u16 3) end
+  end
+
+  inline static fun range_sym_gid(f: Fact): int =
+    int ((f.aux >> u32 24) & u32 7)
+  end
+
+  inline static fun range_sym_off(f: Fact): i32 =
+    i32 (f.aux & u32 RSYM_OFF_MAX)
+  end
+
+  inline static fun range_val_hi(f: Fact): i32 =
+    let hk = range_hi_kind f
+    if hk == RHI_CONST then i32 (f.aux)
+    else if hk == RHI_SYM or hk == RHI_SYM_EQ then INT32_MAX - range_sym_off f
+    else INT32_MAX end
+  end
+
+  inline static fun fk_range_raw(lo: i64, hk: int, aux: u32): Fact =
+    let rlo = range_enc_lo lo
+    if hk == RHI_MAX and rlo == u16 0 then fk_typed TG_INT
+    else Fact [ kind = u8 FK_RANGE, tag = u8 TG_INT, rinfo = (rlo << u16 2) | u16 (hk & 3), aux = aux ] end
+  end
+
+  inline static fun fk_range_const(lo: i64, hi: i64): Fact =
+    if hi > i64 INT32_MAX or hi < i64 INT32_MIN then fk_range_raw(lo, RHI_MAX, u32 0)
+    else fk_range_raw(lo, RHI_CONST, u32 (i32 hi)) end
+  end
+
+  inline static fun fk_range_sym(lo: i64, gid: int, off: i32, exact: int): Fact =
+    if gid <= 0 or gid > 7 or off < i32 0 or off > i32 RSYM_OFF_MAX then
+      fk_range_raw(lo, RHI_MAX, u32 0)
+    else
+      fk_range_raw(lo, select(exact != 0, RHI_SYM_EQ, RHI_SYM), (u32 gid << u32 24) | u32 off)
+    end
+  end
+
+  inline static fun vval_range(v: ptr (const VVal)): Fact =
+    if v.loc == u8 LOC_CONST and is_int (v.kval) then
+      let k = i64 (as_int (v.kval))
+      fk_range_const(k, k)
+    else if v.fact.kind == u8 FK_RANGE then
+      v.fact
+    else
+      fk_typed TG_INT
+    end
+  end
+
+  inline static fun range_strip_sym(f: Fact): Fact =
+    if f.kind == u8 FK_RANGE and range_hi_kind f >= RHI_SYM then
+      fk_range_raw(i64 (range_lo f), RHI_MAX, u32 0)
+    else
+      f
+    end
+  end
+
+  inline static fun vval_gid(v: ptr (const VVal)): int =
+    int ((v.flags & u8 VF_GID_MASK) >> u8 VF_GID_SHIFT)
+  end
+
+  inline static fun vval_set_gid(v: ptr VVal, gid: int): void =
+    v.flags = (v.flags & u8 (~VF_GID_MASK)) | u8 ((gid & 7) << VF_GID_SHIFT)
+  end
+
+  inline static fun v_with_gid(nv: VVal, src_flags: u8): VVal =
+    var VVal out = nv
+    out.flags = out.flags | (src_flags & u8 VF_GID_MASK)
+    out
+  end
+
+  static fun ensure_gid(js: ptr JitState, slot: int): int =
+    let sv = (ptr (const VVal)) (ref (js.v[slot]))
+    if sv.loc != u8 LOC_REG and sv.loc != u8 LOC_FP then return 0 end
+    let cur = vval_gid sv
+    if cur > 0 then return cur end
+    var u32 used = u32 0
+    each_vval js (fun (vp) do
+      if (vp.loc == u8 LOC_REG or vp.loc == u8 LOC_FP or vp.loc == u8 LOC_RET) and vp.fact.tag == u8 TG_GROW then
+        let g = vval_gid vp
+        if g > 0 then used = used | (u32 1 << u32 g) end
+      end
+      if vp.fact.kind == u8 FK_RANGE and range_hi_kind (vp.fact) >= RHI_SYM then
+        let g = range_sym_gid (vp.fact)
+        if g > 0 then used = used | (u32 1 << u32 g) end
+      end
+    end)
+    var int ng = 0
+    for g in range(1, 8) do
+      if (used & (u32 1 << u32 g)) == u32 0 then ng = g; break () end
+    end
+    if ng == 0 then return 0 end
+    let sl_loc = sv.loc; let sl_reg = sv.reg; let sl_fp = sv.fp_slot
+    let sl_cach = select(sl_loc == u8 LOC_REG, js.phys[int sl_reg].sloc, u8 0)
+    each_vval js (fun (vp) do
+      if vp.loc == sl_loc and vp.fact.tag == u8 TG_GROW then
+        if (sl_loc == u8 LOC_REG and vp.reg == sl_reg) or (sl_loc == u8 LOC_FP and vp.fp_slot == sl_fp) then
+          vval_set_gid(vp, ng)
+        end
+      end
+    end)
+    if sl_cach > u8 0 and int sl_cach <= NLOC then
+      let lp = ref (js.loc[int sl_cach - 1])
+      if lp.loc == u8 LOC_FP and lp.fact.tag == u8 TG_GROW then vval_set_gid(lp, ng) end
+    end
+    ng
+  end
+
+  static fun downgrade_gid_exact(js: ptr JitState, gid: int): void =
+    if gid <= 0 then return end
+    each_vval js (fun (vp) do
+      if vp.fact.kind == u8 FK_RANGE and range_hi_kind (vp.fact) == RHI_SYM_EQ and range_sym_gid (vp.fact) == gid then
+        vp.fact = fk_range_sym(i64 (range_lo (vp.fact)), gid, range_sym_off (vp.fact), 0)
+      end
+    end)
+  end
+
+  static fun invalidate_all_gids(js: ptr JitState): void =
+    each_vval js (fun (vp) do
+      vp.flags = vp.flags & u8 (~VF_GID_MASK)
+      if vp.fact.kind == u8 FK_RANGE and range_hi_kind (vp.fact) >= RHI_SYM then
+        vp.fact = range_strip_sym (vp.fact)
+      end
+    end)
+  end
+
+  static fun sweep_dead_gids(js: ptr JitState): void =
+    var u32 live_g = u32 0
+    each_vval js (fun (vp) do
+      if (vp.loc == u8 LOC_REG or vp.loc == u8 LOC_FP or vp.loc == u8 LOC_RET) and vp.fact.tag == u8 TG_GROW then
+        let g = vval_gid vp
+        if g > 0 then live_g = live_g | (u32 1 << u32 g) end
+      end
+    end)
+    each_vval js (fun (vp) do
+      if vp.fact.kind == u8 FK_RANGE and range_hi_kind (vp.fact) >= RHI_SYM then
+        let g = range_sym_gid (vp.fact)
+        if g <= 0 or (live_g & (u32 1 << u32 g)) == u32 0 then
+          vp.fact = range_strip_sym (vp.fact)
+        end
+      end
+    end)
+  end
+
+  static fun range_add_k(fa: Fact, k: i64, out_no_ovf: ptr int): Fact =
+    let lo = i64 (range_lo fa); let hi_num = i64 (range_val_hi fa); let hk = range_hi_kind fa
+    let new_lo = select(lo == i64 INT32_MIN, i64 INT32_MIN, lo + k)
+    let lo_ok = int (lo != i64 INT32_MIN and (lo + k >= i64 INT32_MIN) and (lo + k <= i64 INT32_MAX))
+    let lo_pos_ok = int (lo == i64 INT32_MIN and k >= i64 0)
+    let hi_ok = int (hi_num + k <= i64 INT32_MAX and hi_num + k >= i64 INT32_MIN)
+    out_no_ovf[0] = int ((lo_ok != 0 or lo_pos_ok != 0) and hi_ok != 0)
+    if hk == RHI_CONST then
+      return fk_range_const(new_lo, hi_num + k)
+    end
+    if hk == RHI_SYM or hk == RHI_SYM_EQ then
+      let noff = i64 (range_sym_off fa) - k
+      if noff >= i64 0 and noff <= i64 RSYM_OFF_MAX then
+        return fk_range_sym(new_lo, range_sym_gid fa, i32 noff, int (hk == RHI_SYM_EQ))
+      end
+    end
+    fk_range_raw(new_lo, RHI_MAX, u32 0)
+  end
+
+  static fun range_arith2(p: int, fa: Fact, fb: Fact, out_no_ovf: ptr int): Fact =
+    out_no_ovf[0] = 0
+    let la = i64 (range_lo fa); let ha = i64 (range_val_hi fa); let hka = range_hi_kind fa
+    let lb = i64 (range_lo fb); let hb = i64 (range_val_hi fb); let hkb = range_hi_kind fb
+    if p == PRIM_ADD then
+      let ok_lo = int (la != i64 INT32_MIN and lb != i64 INT32_MIN and la + lb >= i64 INT32_MIN)
+      let ok_hi = int (ha + hb <= i64 INT32_MAX)
+      if ok_lo != 0 and ok_hi != 0 then out_no_ovf[0] = 1 end
+      if hka == RHI_CONST and hkb == RHI_CONST and ha + hb <= i64 INT32_MAX then
+        return fk_range_const(select(la != i64 INT32_MIN and lb != i64 INT32_MIN, la + lb, i64 INT32_MIN), ha + hb)
+      end
+      if la >= i64 0 and lb >= i64 0 then return fk_range_raw(la + lb, RHI_MAX, u32 0) end
+      return fk_typed TG_INT
+    end
+    if p == PRIM_SUB then
+      let ok_lo = int (la != i64 INT32_MIN and hkb == RHI_CONST and la - hb >= i64 INT32_MIN)
+      let ok_hi = int (lb != i64 INT32_MIN and ha - lb <= i64 INT32_MAX)
+      if ok_lo != 0 and ok_hi != 0 then out_no_ovf[0] = 1 end
+      if hka == RHI_CONST and lb != i64 INT32_MIN then
+        let new_lo = select(la != i64 INT32_MIN and hkb == RHI_CONST, la - hb, i64 INT32_MIN)
+        return fk_range_const(new_lo, ha - lb)
+      end
+      if la >= i64 0 and hkb == RHI_CONST and la - hb >= i64 RLO_MIN then
+        return fk_range_raw(la - hb, RHI_MAX, u32 0)
+      end
+      return fk_typed TG_INT
+    end
+    if p == PRIM_MUL then
+      if la != i64 INT32_MIN and lb != i64 INT32_MIN and hka == RHI_CONST and hkb == RHI_CONST then
+        let p00 = la * lb; let p01 = la * hb; let p10 = ha * lb; let p11 = ha * hb
+        var i64 mn = p00; var i64 mx = p00
+        if p01 < mn then mn = p01 end; if p10 < mn then mn = p10 end; if p11 < mn then mn = p11 end
+        if p01 > mx then mx = p01 end; if p10 > mx then mx = p10 end; if p11 > mx then mx = p11 end
+        if mn >= i64 INT32_MIN and mx <= i64 INT32_MAX then
+          out_no_ovf[0] = 1
+          return fk_range_const(mn, mx)
+        end
+      end
+      return fk_typed TG_INT
+    end
+    if p == PRIM_BAND then
+      out_no_ovf[0] = 1
+      var i64 mhi = i64 INT32_MAX + i64 1
+      if hkb == RHI_CONST and lb == hb and lb >= i64 0 then mhi = lb end
+      if hka == RHI_CONST and la == ha and la >= i64 0 and la < mhi then mhi = la end
+      if mhi <= i64 INT32_MAX then return fk_range_const(i64 0, mhi) end
+      if la >= i64 0 and lb >= i64 0 and hka == RHI_CONST and hkb == RHI_CONST then
+        return fk_range_const(i64 0, select(ha < hb, ha, hb))
+      end
+      return fk_typed TG_INT
+    end
+    fk_typed TG_INT
+  end
+
+  static fun range_cmp_known(p: int, fa: Fact, fb: Fact): int =
+    let la = range_lo fa; let ha = range_val_hi fa; let hka = range_hi_kind fa
+    let lb = range_lo fb; let hb = range_val_hi fb; let hkb = range_hi_kind fb
+    if p == PRIM_LT then
+      if hka == RHI_CONST and lb != INT32_MIN and ha < lb then return 1 end
+      if hkb == RHI_CONST and la != INT32_MIN and la >= hb then return 0 end
+    else if p == PRIM_LE then
+      if hka == RHI_CONST and lb != INT32_MIN and ha <= lb then return 1 end
+      if hkb == RHI_CONST and la != INT32_MIN and la > hb then return 0 end
+    else if p == PRIM_GT then
+      return range_cmp_known(PRIM_LT, fb, fa)
+    else if p == PRIM_GE then
+      return range_cmp_known(PRIM_LE, fb, fa)
+    else if p == PRIM_EQ then
+      if (hka == RHI_CONST and lb != INT32_MIN and ha < lb) or
+         (hkb == RHI_CONST and la != INT32_MIN and hb < la) then return 0 end
+    else if p == PRIM_NE then
+      if (hka == RHI_CONST and lb != INT32_MIN and ha < lb) or
+         (hkb == RHI_CONST and la != INT32_MIN and hb < la) then return 1 end
+    end
+    -1
+  end
+
+  static fun range_tighten_upper(cur: Fact, lo_new: i64, hk_b: int, val_b: i64, gid_b: int, off_b: i32): Fact =
+    let hka = range_hi_kind cur
+    if hk_b == RHI_CONST then
+      if hka == RHI_CONST then
+        let ha = i64 (range_val_hi cur)
+        return fk_range_const(lo_new, select(val_b < ha, val_b, ha))
+      end
+      if hka >= RHI_SYM and val_b >= i64 0 then
+        return fk_range_sym(lo_new, range_sym_gid cur, range_sym_off cur, int (hka == RHI_SYM_EQ))
+      end
+      return fk_range_const(lo_new, val_b)
+    end
+    if hk_b == RHI_SYM or hk_b == RHI_SYM_EQ then
+      if hka >= RHI_SYM and range_sym_gid cur == gid_b then
+        let oa = range_sym_off cur
+        let best_off = select(off_b > oa, off_b, oa)
+        let exact = int (hka == RHI_SYM_EQ and oa >= off_b and hk_b == RHI_SYM_EQ and off_b >= oa)
+        return fk_range_sym(lo_new, gid_b, best_off, exact)
+      end
+      if hka == RHI_CONST and range_val_hi cur < i32 0 then
+        return fk_range_const(lo_new, i64 (range_val_hi cur))
+      end
+      return fk_range_sym(lo_new, gid_b, off_b, 0)
+    end
+    fk_range_raw(lo_new, hka, cur.aux)
+  end
+
+  static fun range_lt_narrow(fa: Fact, fb: Fact, strict: int, out_a: ptr Fact, out_b: ptr Fact): void =
+    let la = i64 (range_lo fa); let lb = i64 (range_lo fb); let hkb = range_hi_kind fb
+    var Fact na = fa; var Fact nb = fb
+    if hkb == RHI_CONST then
+      let u = i64 (range_val_hi fb) - i64 strict
+      na = range_tighten_upper(fa, la, RHI_CONST, u, 0, i32 0)
+    else if hkb == RHI_SYM or hkb == RHI_SYM_EQ then
+      let noff = i64 (range_sym_off fb) + i64 strict
+      if noff <= i64 RSYM_OFF_MAX then
+        na = range_tighten_upper(fa, la, RHI_SYM, i64 0, range_sym_gid fb, i32 noff)
+      end
+    end
+    if la != i64 INT32_MIN then
+      let new_lb = la + i64 strict
+      let best_lb = select(new_lb > lb, new_lb, lb)
+      if range_hi_kind fb == RHI_SYM or range_hi_kind fb == RHI_SYM_EQ then
+        nb = fk_range_sym(best_lb, range_sym_gid fb, range_sym_off fb, int (range_hi_kind fb == RHI_SYM_EQ))
+      else
+        nb = fk_range_raw(best_lb, range_hi_kind fb, fb.aux)
+      end
+    end
+    out_a[0] = na; out_b[0] = nb
+  end
+
+  static fun range_narrow_cmp(p: int, fa: Fact, fb: Fact, out_a: ptr Fact, out_b: ptr Fact): void =
+    out_a[0] = fa; out_b[0] = fb
+    if p == PRIM_LT then range_lt_narrow(fa, fb, 1, out_a, out_b); return end
+    if p == PRIM_LE then range_lt_narrow(fa, fb, 0, out_a, out_b); return end
+    if p == PRIM_GT then range_lt_narrow(fb, fa, 1, out_b, out_a); return end
+    if p == PRIM_GE then range_lt_narrow(fb, fa, 0, out_b, out_a); return end
+    if p == PRIM_EQ then
+      let la = i64 (range_lo fa); let lb = i64 (range_lo fb)
+      let best_lo = select(la > lb, la, lb)
+      var Fact tmp = range_tighten_upper(fa, best_lo, range_hi_kind fb, i64 (range_val_hi fb), range_sym_gid fb, range_sym_off fb)
+      tmp = range_tighten_upper(tmp, best_lo, range_hi_kind fa, i64 (range_val_hi fa), range_sym_gid fa, range_sym_off fa)
+      if range_hi_kind fa == RHI_SYM_EQ and range_hi_kind tmp >= RHI_SYM and range_sym_gid tmp == range_sym_gid fa and range_sym_off tmp == range_sym_off fa then
+        tmp = fk_range_sym(best_lo, range_sym_gid fa, range_sym_off fa, 1)
+      else if range_hi_kind fb == RHI_SYM_EQ and range_hi_kind tmp >= RHI_SYM and range_sym_gid tmp == range_sym_gid fb and range_sym_off tmp == range_sym_off fb then
+        tmp = fk_range_sym(best_lo, range_sym_gid fb, range_sym_off fb, 1)
+      end
+      out_a[0] = tmp; out_b[0] = tmp; return
+    end
+    if p == PRIM_NE then
+      if range_hi_kind fb == RHI_SYM_EQ and range_hi_kind fa >= RHI_SYM and range_sym_gid fa == range_sym_gid fb and range_sym_off fa == range_sym_off fb then
+        let noff = range_sym_off fa + i32 1
+        if noff <= i32 RSYM_OFF_MAX then out_a[0] = fk_range_sym(i64 (range_lo fa), range_sym_gid fa, noff, 0) end
+      else if range_hi_kind fa == RHI_SYM_EQ and range_hi_kind fb >= RHI_SYM and range_sym_gid fb == range_sym_gid fa and range_sym_off fb == range_sym_off fa then
+        let noff = range_sym_off fb + i32 1
+        if noff <= i32 RSYM_OFF_MAX then out_b[0] = fk_range_sym(i64 (range_lo fb), range_sym_gid fb, noff, 0) end
+      else if range_hi_kind fb == RHI_CONST and i64 (range_lo fb) == i64 (range_val_hi fb) then
+        let k = i64 (range_val_hi fb)
+        if i64 (range_lo fa) == k then out_a[0] = fk_range_raw(k + i64 1, range_hi_kind fa, fa.aux) end
+      else if range_hi_kind fa == RHI_CONST and i64 (range_lo fa) == i64 (range_val_hi fa) then
+        let k = i64 (range_val_hi fa)
+        if i64 (range_lo fb) == k then out_b[0] = fk_range_raw(k + i64 1, range_hi_kind fb, fb.aux) end
+      end
+    end
+  end
+
+  static fun range_widen_backedge(f_hdr: Fact, f_back: Fact): Fact =
+    if f_hdr.kind != u8 FK_RANGE then return fk_typed TG_INT end
+    let lh = range_lo f_hdr; let lb = range_lo f_back
+    let lo = select(lb >= lh, i64 lh, select(lb >= i32 0, i64 0, i64 INT32_MIN))
+    let hkh = range_hi_kind f_hdr; let hkb = range_hi_kind f_back
+    if hkh == RHI_MAX then return fk_range_raw(lo, RHI_MAX, u32 0) end
+    if hkh == hkb and f_hdr.aux == f_back.aux then return fk_range_raw(lo, hkh, f_hdr.aux) end
+    if hkh >= RHI_SYM and hkb >= RHI_SYM and range_sym_gid f_hdr == range_sym_gid f_back then
+      let oh = range_sym_off f_hdr; let ob = range_sym_off f_back
+      return fk_range_sym(lo, range_sym_gid f_hdr, select(oh < ob, oh, ob), 0)
+    end
+    if hkh == RHI_CONST and hkb == RHI_CONST then
+      if i64 (range_val_hi f_back) <= i64 (range_val_hi f_hdr) then return fk_range_const(lo, i64 (range_val_hi f_hdr)) end
+    end
+    fk_range_raw(lo, RHI_MAX, u32 0)
+  end
+
+  static fun range_coarsen_edge(f: Fact): Fact =
+    if f.kind != u8 FK_RANGE then return f end
+    let lo = range_lo f; let hk = range_hi_kind f
+    let lo_c = select(lo >= i32 0, i64 0,
+               select(lo == i32 (-1) and (hk == RHI_SYM or hk == RHI_SYM_EQ), i64 (-1), i64 INT32_MIN))
+    if hk == RHI_CONST then
+      if lo_c >= i64 0 and range_val_hi f <= i32 255 then
+        return fk_range_const(i64 0, i64 255)
+      end
+      return fk_range_raw(lo_c, RHI_MAX, u32 0)
+    end
+    if hk == RHI_SYM_EQ then
+      let off = range_sym_off f; let gid = range_sym_gid f
+      if off <= i32 8 then return fk_range_sym(lo_c, gid, off, 1) end
+      return fk_range_sym(lo_c, gid, i32 1, 0)
+    end
+    if hk == RHI_SYM then
+      let off = range_sym_off f; let gid = range_sym_gid f
+      let oc = select(off == i32 0, i32 0, select(off >= i32 4, i32 4, i32 1))
+      return fk_range_sym(lo_c, gid, oc, 0)
+    end
+    fk_range_raw(lo_c, RHI_MAX, u32 0)
+  end
+
+  static fun coarsen_ranges_for_edge(js: ptr JitState): void =
+    each_vval js (fun (vp) do
+      if vp.fact.kind == u8 FK_RANGE then vp.fact = range_coarsen_edge (vp.fact) end
+    end)
+  end
+
+  static fun has_any_range(js: ptr JitState): int =
+    var int found = 0
+    each_vval js (fun (vp) do
+      if vp.fact.kind == u8 FK_RANGE or (vp.flags & u8 VF_GID_MASK) != u8 0 then found = 1 end
+    end)
+    found
+  end
+
+  static fun strip_all_ranges(js: ptr JitState): void =
+    each_vval js (fun (vp) do
+      if vp.fact.kind == u8 FK_RANGE then vp.fact = fk_typed TG_INT end
+      if (vp.flags & u8 VF_GID_MASK) != u8 0 then vp.flags = vp.flags & u8 (~VF_GID_MASK) end
+    end)
+  end
+
+  static fun fact_strength(f: Fact): int =
+    if f.kind == u8 FK_ANY then return 0 end
+    if f.kind == u8 FK_TYPED then return 1 end
+    if f.kind == u8 FK_GKIND then return 2 end
+    if f.kind == u8 FK_META then return select(f.tag != u8 0, 3, 2) end
+    if f.kind == u8 FK_RANGE then return 4 end
+    5
+  end
+
+  static fun refine_branch_slot(js: ptr JitState, r: int, f: Fact): void =
+    if r < 0 or f.kind == u8 FK_ANY then return end
+    if f.kind == u8 FK_RANGE then
+      each_vval js (fun (vp) do
+        if vp.loc == u8 LOC_REG and int (vp.reg) == r and vp.fact.tag == u8 TG_INT then vp.fact = f end
+      end)
+      let sr = js.phys[r].sloc
+      if sr > u8 0 and int sr <= NLOC then
+        let lp = ref (js.loc[int sr - 1])
+        if lp.loc == u8 LOC_FP and lp.fact.tag == u8 TG_INT then lp.fact = f end
+      end
+    else
+      let ns = fact_strength f
+      each_vval js (fun (vp) do
+        if vp.loc == u8 LOC_REG and int (vp.reg) == r and fact_strength (vp.fact) < ns then vp.fact = f end
+      end)
+      let sr = js.phys[r].sloc
+      if sr > u8 0 and int sr <= NLOC then
+        let lp = ref (js.loc[int sr - 1])
+        if lp.loc == u8 LOC_FP and fact_strength (lp.fact) < ns then lp.fact = f end
+      end
+    end
+  end
+
+  static fun apply_branch_narrow(js: ptr JitState, ra: int, fa: Fact, rb: int, fb: Fact): void =
+    refine_branch_slot(js, ra, fa)
+    refine_branch_slot(js, rb, fb)
+  end
+
+  static fun is_grow_in_bounds(js: ptr (const JitState), g_slot: int, idx_slot: int): int =
+    if jit_nofacts != 0 then return 0 end
+    let gid = vval_gid (ref (js.v[g_slot]))
+    if gid <= 0 then return 0 end
+    let fi = vval_range (ref (js.v[idx_slot]))
+    if range_lo fi < i32 0 then return 0 end
+    let hk = range_hi_kind fi
+    int ((hk == RHI_SYM or hk == RHI_SYM_EQ) and range_sym_gid fi == gid and range_sym_off fi >= i32 1)
+  end
 end
 
 fun emit_state () = c.within do
@@ -88,19 +579,6 @@ fun emit_state () = c.within do
 
   -- ── `Fact` & `VVal` Constructors (`inline static fun` for C short-circuiting) ─
 
-  inline static fun fk_any(): Fact =
-    Fact [ kind = u8 FK_ANY, tag = u8 0, _pad = u16 0, aux = u32 0 ]
-  end
-  inline static fun fk_typed(t: int): Fact =
-    if t <= 0 then Fact [ kind = u8 FK_ANY, tag = u8 0, _pad = u16 0, aux = u32 0 ]
-    else Fact [ kind = u8 FK_TYPED, tag = u8 t, _pad = u16 0, aux = u32 0 ] end
-  end
-  inline static fun fk_shape(t: int, a: u32): Fact =
-    Fact [ kind = u8 FK_SHAPE, tag = u8 t, _pad = u16 0, aux = a ]
-  end
-  inline static fun fk_clo(pid: u32): Fact =
-    Fact [ kind = u8 FK_CLOSURE, tag = u8 TG_CLOSURE, _pad = u16 0, aux = pid ]
-  end
   inline static fun fact_of_val(v: Val): Fact =
     let t = val_tag v
     if t == TG_CLOSURE then fk_clo (u32 (((ptr Proto) ((as_ptr ObjClosure v).proto)).id)) else fk_typed t end
@@ -193,12 +671,12 @@ fun emit_state () = c.within do
         fprintf(stderr, "verify_js(%s): live stack slot %d above depth %u\n", where, i, u32 (js.depth)); exit 3
       end
     end
-    for b in range(0, 8) do
-      if (js.v[b].loc == u8 LOC_REG or js.v[b].loc == u8 LOC_VVIEW) and int (js.v[b].reg) >= 8 then
+    for b in range(0, NBANK) do
+      if (js.v[b].loc == u8 LOC_REG or js.v[b].loc == u8 LOC_VVIEW) and int (js.v[b].reg) >= NBANK then
         fprintf(stderr, "verify_js(%s): bank slot %d holds temp reg %u\n", where, b, u32 (js.v[b].reg)); exit 3
       end
     end
-    var (arr u8 11) cnt = zero
+    var (arr u8 NREGS) cnt = zero
     var u8 live_vobj_cnt = u8 0
     for v in range(0, MAX_VOBJS) do
       if js.vobjs[v].used != u8 0 then
@@ -268,29 +746,58 @@ fun emit_state () = c.within do
     nil
   end
 
+  inline static fun jit_may_trust_obj(h: ptr (const ObjHeader)): int =
+    int (sbbv_phase() == CM_LBBV or jit_aot_strict == 0 or (h.flags & u8 OF_SEALED) != u8 0)
+  end
+
+  inline static fun jit_may_fold(): int =
+    int (jit_nofacts == 0)
+  end
+
+  inline static fun jit_may_speculate(cx: ptr (const Ctx)): int =
+    int (cx.force_generic == 0 and jit_nofacts == 0 and not (sbbv_phase() != CM_LBBV and jit_aot_strict != 0) and
+         int ((vcount(cx.js, cx.js.pc))[0]) < jit_cap)
+  end
+
+  inline static fun obj_hdr_to_tag(h: ptr (const ObjHeader)): int =
+    select(h.type == u8 OBJ_TABLE, TG_TABLE,
+    select(h.type == u8 OBJ_GROW, TG_GROW,
+    select(h.type == u8 OBJ_CLOSURE, TG_CLOSURE,
+    select(h.type == u8 OBJ_ACTOR, TG_ACTOR, 0))))
+  end
+
+  inline static fun peek_val_tag(pv: Val, is_p: int): int =
+    if is_p != 0 then obj_hdr_to_tag ((ptr (const ObjHeader)) (uintptr pv))
+    else val_tag pv end
+  end
+
   fun vfact(js, idx) = c.within do
-    let v = (ptr (const VVal)) (ref (js.v[idx]))
     var Fact res = fk_any ()
-    switch (int (v.loc)):
-      case(LOC_CONST) do res = fk_typed (val_tag (v.kval)) end
-      case(LOC_VOBJ)  do res = vobj_mat_fact (ref (js.vobjs[int (v.reg)])) end
-      case(LOC_VVIEW, LOC_REG, LOC_FP, LOC_RET) do res = v.fact end
-      default do nil end
+    if jit_nofacts == 0 then
+      let v = (ptr (const VVal)) (ref (js.v[idx]))
+      switch (int (v.loc)):
+        case(LOC_CONST) do res = fk_typed (val_tag (v.kval)) end
+        case(LOC_VOBJ)  do res = vobj_mat_fact (ref (js.vobjs[int (v.reg)])) end
+        case(LOC_VVIEW, LOC_REG, LOC_FP, LOC_RET) do res = v.fact end
+        default do nil end
+      end
     end
     res
   end
 
   fun vtag(js, idx) = c.within do
-    let v = (ptr (const VVal)) (ref (js.v[idx]))
     var int res = 0
-    switch (int (v.loc)):
-      case(LOC_CONST) do res = val_tag (v.kval) end
-      case(LOC_VOBJ)  do res = int (v.fact.tag) end
-      case(LOC_VVIEW) do res = TG_GROW end
-      case(LOC_REG, LOC_FP, LOC_RET) do
-        res = select(v.fact.kind == u8 FK_CLOSURE, TG_CLOSURE, int (v.fact.tag))
+    if jit_nofacts == 0 then
+      let v = (ptr (const VVal)) (ref (js.v[idx]))
+      switch (int (v.loc)):
+        case(LOC_CONST) do res = val_tag (v.kval) end
+        case(LOC_VOBJ)  do res = int (v.fact.tag) end
+        case(LOC_VVIEW) do res = TG_GROW end
+        case(LOC_REG, LOC_FP, LOC_RET) do
+          res = select(v.fact.kind == u8 FK_CLOSURE, TG_CLOSURE, int (v.fact.tag))
+        end
+        default do nil end
       end
-      default do nil end
     end
     res
   end
@@ -578,13 +1085,14 @@ fun emit_state () = c.within do
   end
 
   fun norm_vval v = c.within do
-    v._pad = u32 0; v.fact._pad = u16 0
+    v._pad = u32 0
+    if v.fact.kind != u8 FK_RANGE then v.fact.rinfo = u16 0 end
     switch (int (v.loc)):
       case(LOC_DEAD)  do v[0] = v_dead () end
       case(LOC_CONST) do v[0] = v_const (v.kval) end
       case(LOC_VOBJ)  do v[0] = v_vobj(u32 (v.reg), int (v.fact.tag)) end
       case(LOC_REG)   do
-        let fl = v.flags & u8 VF_FRESH
+        let fl = v.flags & u8 (VF_FRESH | VF_GID_MASK)
         var Fact f = v.fact
         if f.kind == u8 FK_ANY then f = fk_any ()
         else if f.kind == u8 FK_TYPED then f = fk_typed (int (f.tag)) end
@@ -592,16 +1100,18 @@ fun emit_state () = c.within do
       end
       case(LOC_VVIEW) do v[0] = v_vview(int (v.reg), v.fp_slot, v.fact.aux) end
       case(LOC_FP)    do
+        let fl = v.flags & u8 VF_GID_MASK
         var Fact f = v.fact
         if f.kind == u8 FK_ANY then f = fk_any ()
         else if f.kind == u8 FK_TYPED then f = fk_typed (int (f.tag)) end
-        v[0] = v_fp(v.fp_slot, f)
+        v[0] = v_fp(v.fp_slot, f); v.flags = fl
       end
       case(LOC_RET)   do
+        let fl = v.flags & u8 VF_GID_MASK
         var Fact f = v.fact
         if f.kind == u8 FK_ANY then f = fk_any ()
         else if f.kind == u8 FK_TYPED then f = fk_typed (int (f.tag)) end
-        v[0] = v_ret(int (v.reg), f)
+        v[0] = v_ret(int (v.reg), f); v.flags = fl
       end
       default do v[0] = v_dead () end
     end
@@ -611,6 +1121,7 @@ fun emit_state () = c.within do
   static fun normalize(js: ptr JitState): void =
     for i in range(int REG_T0 + int (js.depth), int NREGS) do vval_set(js, ref (js.v[i]), v_dead ()) end
     sweep_vobjs js
+    sweep_dead_gids js
     each_vval js (fun (vp) do norm_vval vp end)
     vobj_compact js
     clear_sloc js
@@ -619,15 +1130,16 @@ fun emit_state () = c.within do
 
   -- ── Low-Level Register Moves & Non-Reentrant Allocation / Spilling ──────────
 
-  fun emit_mov(d, s)     = c.within do if d != s then t0 (U2 UOP_MOV_RR d s) end; nil end
-  fun emit_movimm(d, v)  = c.within do tK (U1 UOP_MOV_IMM d) v; nil end
-  fun emit_fmov(fd, fs)  = c.within do if fd != fs then t0 (UFF UOP_FMOV fd fs) end; nil end
-  fun emit_fimm(fd, b)   = c.within do tK (U1 UOP_FMOV_IMM fd) b; nil end
-  fun emit_f2g(d, fs)    = c.within do t0 (UGF UOP_F2G d fs); nil end
-  fun emit_g2f(fd, s)    = c.within do t0 (UFG UOP_G2F fd s); nil end
+  fun emit_mov(d, s)       = c.within do if d != s then t0 (U2 UOP_MOV_RR d s) end; nil end
+  fun emit_movimm_h(d, v, qh) = c.within do tK_h (U1 UOP_MOV_IMM d) v qh; nil end
+  fun emit_movimm(d, v)    = c.within do emit_movimm_h(d, v, u8 QH_DEFAULT); nil end
+  fun emit_fmov(fd, fs)    = c.within do if fd != fs then t0 (UFF UOP_FMOV fd fs) end; nil end
+  fun emit_fimm(fd, b)     = c.within do tK (U1 UOP_FMOV_IMM fd) b; nil end
+  fun emit_f2g(d, fs)      = c.within do t0 (UGF UOP_F2G d fs); nil end
+  fun emit_g2f(fd, s)      = c.within do t0 (UFG UOP_G2F fd s); nil end
 
   use [
-    emit_mov = emit_mov, emit_movimm = emit_movimm,
+    emit_mov = emit_mov, emit_movimm = emit_movimm, emit_movimm_h = emit_movimm_h,
     emit_fmov = emit_fmov, emit_fimm = emit_fimm,
     emit_f2g = emit_f2g, emit_g2f = emit_g2f
   ]
@@ -699,7 +1211,9 @@ fun emit_state () = c.within do
     store_fp_slot cx p (u32 sl)
     each_vval js (fun (vp) do
       if vp.loc == u8 LOC_REG and int (vp.reg) == p then
-        vp[0] = v_fp(sl, select(jit_nofacts != 0, fk_any (), vp.fact))
+        var VVal nv = v_fp(sl, select(jit_nofacts != 0, fk_any (), vp.fact))
+        if jit_nofacts == 0 then nv = v_with_gid(nv, vp.flags) end
+        vp[0] = nv
       end
     end)
     js.phys[p] = PhysReg [ rep = u8 REP_BOX, refs = u8 0, sloc = u8 0, _pad = u8 0 ]
@@ -902,6 +1416,7 @@ fun emit_state () = c.within do
       tA (U1 UOP_LOAD_FP d) off
       js.phys[d].rep = u8 REP_BOX; js.phys[d].sloc = u8 0
       nv = v_reg(d, select(jit_nofacts != 0, fk_any (), f))
+      if jit_nofacts == 0 then nv = v_with_gid(nv, src.flags) end
     end
     vval_set(js, vp, nv)
     -- Promote any other `js.v[k]` and caller `istack[].saved[k]` sharing spill slot `sl`
@@ -910,7 +1425,7 @@ fun emit_state () = c.within do
       for k in range(0, int REG_T0 + int (js.depth)) do
         if js.v[k].loc == u8 LOC_FP and js.v[k].fp_slot == sl then
           let pf = select(nv.fact.kind > js.v[k].fact.kind, nv.fact, js.v[k].fact)
-          vval_set(js, ref (js.v[k]), v_reg(d, pf))
+          vval_set(js, ref (js.v[k]), v_with_gid(v_reg(d, pf), nv.flags | js.v[k].flags))
         end
       end
       for fi in range(0, int (js.idepth)) do
@@ -918,7 +1433,7 @@ fun emit_state () = c.within do
         for k in range(0, 8) do
           if fr.saved[k].loc == u8 LOC_FP and fr.saved[k].fp_slot == sl then
             let pf = select(nv.fact.kind > fr.saved[k].fact.kind, nv.fact, fr.saved[k].fact)
-            vval_set(js, ref (fr.saved[k]), v_reg(d, pf))
+            vval_set(js, ref (fr.saved[k]), v_with_gid(v_reg(d, pf), nv.flags | fr.saved[k].flags))
           end
         end
       end
@@ -1413,10 +1928,10 @@ fun emit_state () = c.within do
     end
     if js.phys[p].rep != u8 REP_BOX then
       if (pin_mask & (u32 1 << p)) != u32 0 and js.phys[p].refs > u8 1 then
-        let f = js.v[idx].fact
+        let f = js.v[idx].fact; let sf = js.v[idx].flags
         let d = alloc_for_slot(cx, idx, 0, pin_mask | (u32 1 << p))
         copy_phys_reg(cx, d, p)
-        vval_set(js, ref (js.v[idx]), v_reg(d, f))
+        vval_set(js, ref (js.v[idx]), v_with_gid(v_reg(d, f), sf))
         box_phys_reg(cx, d)
         return d
       end
@@ -1431,7 +1946,7 @@ fun emit_state () = c.within do
       let kv = js.v[idx].kval
       let d = alloc_for_slot(cx, idx, 0, pin_mask)
       touch_state cx
-      emit_movimm(d, u64 (uintptr (as_hdr kv)))
+      emit_movimm_h(d, u64 (uintptr (as_hdr kv)), u8 QH_PTR)
       js.phys[d].rep = u8 REP_PTR; js.phys[d].sloc = u8 0
       vval_set(js, ref (js.v[idx]), v_reg(d, fact_of_val kv))
       return d
@@ -1441,10 +1956,10 @@ fun emit_state () = c.within do
     if js.v[idx].loc == u8 LOC_VVIEW then materialize_view_reg(cx, p); return p end
     if js.phys[p].rep == u8 REP_BOX then
       if (pin_mask & (u32 1 << p)) != u32 0 and js.phys[p].refs > u8 1 then
-        let f = js.v[idx].fact
+        let f = js.v[idx].fact; let sf = js.v[idx].flags
         let d = alloc_for_slot(cx, idx, 0, pin_mask | (u32 1 << p))
         copy_phys_reg(cx, d, p)
-        vval_set(js, ref (js.v[idx]), v_reg(d, f))
+        vval_set(js, ref (js.v[idx]), v_with_gid(v_reg(d, f), sf))
         p = d
       end
       touch_state cx
@@ -1460,17 +1975,17 @@ fun emit_state () = c.within do
     if v.loc == u8 LOC_CONST or v.loc == u8 LOC_VOBJ or v.loc == u8 LOC_FP then return v end
     if v.loc == u8 LOC_DEAD then return v_const V_NIL end
     if v.loc == u8 LOC_VVIEW then materialize_view_reg(cx, int (v.reg)) end
-    let p = int (js.v[idx].reg); let f = js.v[idx].fact
-    if p < 8 then return v_reg(p, f) end
+    let p = int (js.v[idx].reg); let f = js.v[idx].fact; let sf = js.v[idx].flags
+    if p < 8 then return v_with_gid(v_reg(p, f), sf) end
     let want_f = int (jit_nofacts == 0 and js.phys[p].rep == u8 REP_F)
     let d = pick_free_bank_gpr(js, -1, want_f, u32 1 << p)
     if d >= 0 then
       copy_phys_reg(cx, d, p)
-      return v_reg(d, f)
+      return v_with_gid(v_reg(d, f), sf)
     end
     let sl = alloc_spill_slot js
     store_fp_slot cx p (u32 sl)
-    v_fp(sl, select(jit_nofacts != 0, fk_any (), f))
+    v_with_gid(v_fp(sl, select(jit_nofacts != 0, fk_any (), f)), select(jit_nofacts != 0, u8 0, sf))
   end
 
   static fun load_vval(cx: ptr Ctx, dst_idx: int, u: VVal): void =
@@ -1528,7 +2043,7 @@ fun emit_state () = c.within do
         let rlim = select(dst_idx < 8, 8, int NREGS)
         for r in range(0, rlim) do
           if js.phys[r].refs > u8 0 and js.phys[r].sloc == u8 (loc_idx + u32 1) then
-            vval_set(js, ref (js.v[dst_idx]), v_reg(r, l.fact))
+            vval_set(js, ref (js.v[dst_idx]), v_with_gid(v_reg(r, l.fact), l.flags))
             return
           end
         end
@@ -1545,7 +2060,7 @@ fun emit_state () = c.within do
         tA (U1 UOP_LOAD_FP d) (fpoff(js, loc_idx))
         js.phys[d].rep = u8 REP_BOX
         js.phys[d].sloc = select(f.kind != u8 FK_SHAPE and f.kind != u8 FK_CLOSURE, u8 (loc_idx + u32 1), u8 0)
-        vval_set(js, ref (js.v[dst_idx]), v_reg(d, f))
+        vval_set(js, ref (js.v[dst_idx]), v_with_gid(v_reg(d, f), l.flags))
       end
       return
     end
@@ -1596,7 +2111,10 @@ fun emit_state () = c.within do
       store_fp_slot cx ps (u32 (js.bias) + u32 loc_idx)
       if loc_idx < NLOC then
         let sl = u8 (u32 (js.bias) + u32 loc_idx)
-        vval_set(js, ref (js.loc[loc_idx]), v_fp(sl, select(jit_nofacts != 0, fk_any (), cur_v.fact)))
+        let nlf = select(jit_nofacts != 0, fk_any (), cur_v.fact)
+        var VVal lv = v_fp(sl, nlf)
+        if jit_nofacts == 0 then lv = v_with_gid(lv, cur_v.flags) end
+        vval_set(js, ref (js.loc[loc_idx]), lv)
         if jit_nofacts == 0 and js.phys[ps].refs > u8 0 and js.phys[ps].sloc == u8 0 then
           js.phys[ps].sloc = u8 (loc_idx + 1)
         end
@@ -1641,6 +2159,7 @@ fun emit_state () = c.within do
     for i in range(0, int NREGS) do
       if js.v[i].loc == u8 LOC_REG and int (js.v[i].reg) != except_r then widen_fact (ref (js.v[i].fact)) end
     end
+    if except_r < 0 then invalidate_all_gids js end
   end
 
   static fun widen_generic(cx: ptr Ctx): void =
@@ -1648,6 +2167,7 @@ fun emit_state () = c.within do
     if js.last_nrets >= i8 0 then flush_vrets cx; clear_vrets js end
     materialize_all_vobjs cx
     widen_saved js
+    invalidate_all_gids js
     for fi in range(0, int (js.idepth)) do
       for k in range(0, 8) do
         if vval_uses_reg (ref (js.istack[fi].saved[k])) != 0 then
@@ -1672,24 +2192,38 @@ fun emit_state () = c.within do
 
   fun generic_here cx = c.within do
     var int res = 0
-    if jit_nofacts != 0 then res = 1
-    else if int ((vcount(cx.js, cx.js.pc))[0]) >= jit_cap then g_jit.st.capped = g_jit.st.capped + u64 1; res = 1 end
+    if jit_may_speculate cx == 0 then
+      if cx.force_generic == 0 and jit_nofacts == 0 and not (sbbv_phase() != CM_LBBV and jit_aot_strict != 0) then
+        g_jit.st.capped = g_jit.st.capped + u64 1
+      end
+      res = 1
+    end
     res
   end
 
   fun bail_stub cx = c.within do
-    if cx.bail == null then cx.bail = new_stub(SK_PEEK, cx.js); cx.bail.aux = u8 (cx.force_dbl) end
+    if cx.bail == null then
+      cx.bail = new_stub(SK_PEEK, cx.js)
+      if cx.bail != null then cx.bail.aux = u8 (cx.force_dbl) end
+    end
     cx.bail
   end
 
   fun ovf_stub cx = c.within do new_stub(SK_OVERFLOW, cx.js) end
 
   fun defer_compile cx = c.within do
-    let si = new_stub(SK_PEEK, cx.js); si.aux = u8 (cx.force_dbl)
-    if g_jit.vrec_active != 0 and g_jit.vrec_ok != 0 then
-      g_jit.vrec_wait_stub = si; g_jit.vrec_active = 0
+    if sbbv_phase() == CM_SBBV_ANALYZE then
+      cx.ended = 1
+    else
+      let si = new_stub(SK_PEEK, cx.js)
+      if si != null then
+        si.aux = u8 (cx.force_dbl)
+        if g_jit.vrec_active != 0 and g_jit.vrec_ok != 0 then
+          g_jit.vrec_wait_stub = si; g_jit.vrec_active = 0
+        end
+      end
+      stub_site(si, emit_jmp null); cx.ended = 1
     end
-    stub_site(si, emit_jmp null); cx.ended = 1
     nil
   end
 
@@ -1735,15 +2269,13 @@ fun emit_state () = c.within do
     let js = cx.js
     let t0_ = vtag(js, idx)
     if t0_ != 0 then return t0_ end
+    if cx.force_generic != 0 then return -1 end
+    if sbbv_phase() != 0 and cx.peek == null then return sbbv_want_tag(cx, idx, pin_mask) end
     if generic_here cx != 0 then return -1 end
     var Val pv = u64 0; var int is_p = 0
     if peek_slot_val(cx, idx, ref pv, ref is_p) == 0 then defer_compile cx; return 0 end
-    let t = select(is_p != 0,
-      select(((ptr ObjHeader) (uintptr pv)).type == u8 OBJ_TABLE, TG_TABLE,
-      select(((ptr ObjHeader) (uintptr pv)).type == u8 OBJ_GROW, TG_GROW,
-      select(((ptr ObjHeader) (uintptr pv)).type == u8 OBJ_CLOSURE, TG_CLOSURE,
-      select(((ptr ObjHeader) (uintptr pv)).type == u8 OBJ_ACTOR, TG_ACTOR, TG_TABLE)))),
-      val_tag pv)
+    let pt0 = peek_val_tag(pv, is_p)
+    let t = select(is_p != 0 and pt0 == 0, TG_TABLE, pt0)
     let r = ensure_gpr(cx, idx, 0, pin_mask)
     let t1_ = vtag(js, idx)
     if t1_ != 0 then return t1_ end
@@ -1754,7 +2286,8 @@ fun emit_state () = c.within do
 
   static fun guard_shape_k(cx: ptr Ctx, obj: ptr void, sh: u32): void =
     let js = cx.js; let a = u64 (uintptr obj)
-    if jit_nofacts == 0 then
+    if sbbv_phase() != CM_LBBV and jit_aot_strict != 0 and (((ptr ObjHeader) obj).flags & u8 OF_SEALED) != u8 0 and ((ptr ObjHeader) obj).aux == sh then return end
+    if jit_may_fold () != 0 then
       for i in range(u8 0, js.nksh) do
         if js.ksh[i].obj == a and js.ksh[i].shape == sh then return end
       end
@@ -1773,6 +2306,23 @@ fun emit_state () = c.within do
     end
   end
 
+  static fun emit_shape_guard(cx: ptr Ctx, r: int, tag_const: int, sh: u32): void =
+    let js = cx.js
+    let is_p = int (js.phys[r].rep == u8 REP_PTR)
+    tA_h (U1 (select(is_p != 0, UOP_GUARD_SHAPE_P, UOP_GUARD_SHAPE)) r) (u64 sh) (u8 (select(tag_const == TG_GROW, QH_GROW_AUX, QH_DEFAULT)))
+    if jit_tier == 0 and jit_nofacts == 0 and jit_profile == 0 and g_jit.vrec_active == 0 then
+      let si = new_stub(SK_GTREE, js)
+      if si != null then
+        si.aux  = u8 (cx.force_dbl)
+        si.aux2 = u8 ((r & 15) | ((is_p & 1) << 4) | (int (tag_const == TG_GROW) << 5))
+        bind_stub BAIL si
+      end
+    else
+      bind_stub BAIL (bail_stub cx)
+    end
+    refine_reg_fact(js, r, fk_shape(tag_const, sh))
+  end
+
   static fun emit_want_aux(cx: ptr Ctx, idx: int, out_aux: ptr u32, tag_const: int, pin_mask: u32): int =
     let js = cx.js; let v = js.v[idx]
     if (v.fact.kind == u8 FK_SHAPE or v.loc == u8 LOC_VVIEW) and int (v.fact.tag) == tag_const then
@@ -1783,11 +2333,16 @@ fun emit_state () = c.within do
     end
     if v.loc == u8 LOC_CONST and val_tag (v.kval) == tag_const then
       let o = as_hdr (v.kval)
+      if jit_may_trust_obj o == 0 then return -1 end
       out_aux[0] = o.aux
       guard_shape_k(cx, o, out_aux[0])
       return 1
     end
     if generic_here cx != 0 then return -1 end
+    if sbbv_phase() != 0 and cx.peek == null then
+      if jit_aot_strict != 0 then return -1 end
+      defer_compile cx; return 0
+    end
     var Val pv = u64 0; var int is_p = 0
     if peek_slot_val(cx, idx, ref pv, ref is_p) == 0 then defer_compile cx; return 0 end
     let o = select(is_p != 0, (ptr ObjHeader) (uintptr pv), as_hdr pv)
@@ -1796,9 +2351,7 @@ fun emit_state () = c.within do
     if js.v[idx].fact.kind == u8 FK_SHAPE and int (js.v[idx].fact.tag) == tag_const then
       out_aux[0] = js.v[idx].fact.aux; return 1
     end
-    tA (U1 (select(js.phys[r].rep == u8 REP_PTR, UOP_GUARD_SHAPE_P, UOP_GUARD_SHAPE)) r) (out_aux[0])
-    bind_stub BAIL (bail_stub cx)
-    refine_reg_fact(js, r, fk_shape(tag_const, out_aux[0]))
+    emit_shape_guard(cx, r, tag_const, out_aux[0])
     1
   end
 
@@ -1931,9 +2484,13 @@ fun emit_state () = c.within do
   end
 
   use [
+    jit_may_trust_obj = jit_may_trust_obj, jit_may_fold = jit_may_fold,
+    jit_may_speculate = jit_may_speculate, obj_hdr_to_tag = obj_hdr_to_tag,
+    peek_val_tag = peek_val_tag,
     copy_phys_to_slot = copy_phys_to_slot, vobj_max_vlist_len = vobj_max_vlist_len,
     materialize_vobj_slot = materialize_vobj_slot, flush_vrets_for_hook = flush_vrets_for_hook,
     generic_here = generic_here, bail_stub = bail_stub, ovf_stub = ovf_stub, defer_compile = defer_compile,
+    emit_shape_guard = emit_shape_guard,
     want_shape = want_shape, want_gkind = want_gkind, pick_scratch = pick_scratch
   ]
 end

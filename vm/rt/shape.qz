@@ -62,6 +62,7 @@ c.unit shape = do
   ]
 
   var (ptr ShapeDesc)  shapes        = null
+  export var (ptr (ptr ObjTable)) g_shape_metas = null
   var (ptr ShapeField) shape_fields  = null
   var u32 nshapes                    = 0
   var u32 nshape_fields              = 0
@@ -90,11 +91,14 @@ c.unit shape = do
     if nshapes == 0 then
       shapes = (ptr ShapeDesc) (mmap(null, usize MAX_SHAPES * sizeof ShapeDesc, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0))
       if shapes == MAP_FAILED then fprintf(stderr, "out of memory\n"); exit 3 end
+      g_shape_metas = (ptr (ptr ObjTable)) (mmap(null, usize MAX_SHAPES * sizeof (ptr ObjTable), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0))
+      if g_shape_metas == MAP_FAILED then fprintf(stderr, "out of memory\n"); exit 3 end
       shape_fields = (ptr ShapeField) (mmap(null, usize MAX_SHAPE_FIELDS * sizeof ShapeField, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0))
       if shape_fields == MAP_FAILED then fprintf(stderr, "out of memory\n"); exit 3 end
       shapes[0].field_off  = 0
       shapes[0].nfields    = 0
       shapes[0].meta       = null
+      g_shape_metas[0]     = null
       shapes[0].meta_actor = 0
       ttab = map_on HEAP TransMap 256
       ctab = map_on HEAP TransMap 64
@@ -128,12 +132,13 @@ c.unit shape = do
     nf.tag = u8 tagv
     nf.isc = u8 icv
     let s = ref (shapes[nshapes])
+    let id = nshapes
     s.field_off  = off
     s.nfields    = n + u32 1
     s.meta       = par.meta
+    g_shape_metas[id] = par.meta
     s.meta_actor = par.meta_actor
     s.cnext      = u32 0
-    let id = nshapes
     atomic.store_rel(nshapes, id + u32 1)
     id
   end
@@ -254,6 +259,15 @@ c.unit shape = do
     res
   end
 
+  export fun shape_child_const(sh: u32, sym: u32, v: Val): u32 =
+    var u32 res = 0
+    with_lock (ref shape_mu):
+      ensure_root_locked ()
+      res = meta_child_v_locked sh sym v
+    end
+    res
+  end
+
   fun shape_set_meta_locked sh meta = c.within do
     let shv = sh; let mv = meta
     ensure_root_locked ()
@@ -272,11 +286,12 @@ c.unit shape = do
           memcpy(ref (shape_fields[off]), ref (shape_fields[par.field_off]), sizeof ShapeField * usize n)
         end
         let s = ref (shapes[nshapes])
+        let id = nshapes
         s.field_off  = off
         s.nfields    = n
         s.meta       = mv
+        g_shape_metas[id] = mv
         s.meta_actor = u8 (select(mv != null and gc_is_thread_local (ref (mv.h)) != 0, 1, 0))
-        let id = nshapes
         atomic.store_rel(nshapes, id + u32 1)
         mtab:put(mk, id)
         res = id

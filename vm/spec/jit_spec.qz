@@ -24,10 +24,12 @@ let JIT_INT_CONSTS = [
   "OPB_A", "OPB_B", "OPB_C", "OPB_K", "OPB_K2", "OPB_T", "OPB_BL", "OPB_BL2",
   "RK_IOVF", "RK_DOP", "RK_ICMP", "RK_DCMP", "RK_BITS", "RK_LIT",
   "RK_INEG", "RK_DNEG", "RK_NOT", "RK_IMOD", "RK_IBIT", "RK_IBNOT",
-  "ST_COUNT", "RT_SYM_BASE", "MAP_FIXED_NOREPLACE"
+  "ST_COUNT", "ST_CODE_BYTES", "RT_SYM_BASE", "MAP_FIXED_NOREPLACE"
 ]
 for n in JIT_INT_CONSTS do jbind n (c.lit(c.int, n)) end
 jbind "UINT32_MAX" (c.lit(c.u32, "UINT32_MAX"))
+jbind "ST_CODE_HASH_HI" (c.lit(c.u32, "ST_CODE_HASH_HI"))
+jbind "ST_CODE_HASH_LO" (c.lit(c.u32, "ST_CODE_HASH_LO"))
 
 -- Single source of truth: populate every UOP_* directly from `SEM.T`!
 for t in SEM.T do jbind ("UOP_" .. t.name) (c.lit(c.int, "UOP_" .. t.name)) end
@@ -68,6 +70,7 @@ let JIT_FNS = [
   [ "shape_store_v",     fun (c.u32, c.int, T_VAL): c.u32 ],
   [ "shape_child",       fun (c.u32, c.u32, c.int): c.u32 ],
   [ "shape_child_v",     fun (c.u32, c.u32, T_VAL): c.u32 ],
+  [ "shape_child_const", fun (c.u32, c.u32, T_VAL): c.u32 ],
   [ "shape_count",       fun (): c.u32 ],
   [ "sym_intern",        fun (c.cstr): c.u32 ],
   [ "grow_iter_proto",   fun (): c.ptr T_Proto ],
@@ -115,7 +118,9 @@ fun is_eternal_shape f =
     ((f.aux & c.u32 255) == c.lit(c.u32, "GK_RAW") or (f.aux & c.u32 255) == c.lit(c.u32, "GK_CARRAY")))
 end
 fun is_mut_shape f =
-  c.int (f.kind) == c.lit(c.int, "FK_SHAPE") and not (is_eternal_shape f)
+  (c.int (f.kind) == c.lit(c.int, "FK_SHAPE") and not (is_eternal_shape f)) or
+  c.int (f.kind) == c.lit(c.int, "FK_META") or
+  c.int (f.kind) == c.lit(c.int, "FK_GKIND")
 end
 
 -- Staged representation-aware store switch
@@ -466,8 +471,16 @@ let TRACE_OPS = [
   [ op = "GROW_SET_F64",   shape = "uggf", kind = "TK_GROW_SET_F64",   imm = nil   ],
   [ op = "GROW_SET_I32",   shape = "u3",   kind = "TK_GROW_SET_I32",   imm = nil   ],
   [ op = "GROW_SET_U8",    shape = "u3",   kind = "TK_GROW_SET_U8",    imm = nil   ],
-  [ op = "GROW_SET_I32_K", shape = "u2",   kind = "TK_GROW_SET_I32_K", imm = "A"   ],
-  [ op = "GROW_SET_U8_K",  shape = "u2",   kind = "TK_GROW_SET_U8_K",  imm = "A"   ],
+  [ op = "GROW_SET_I32_K",    shape = "u2",   kind = "TK_GROW_SET_I32_K", imm = "A"   ],
+  [ op = "GROW_SET_U8_K",     shape = "u2",   kind = "TK_GROW_SET_U8_K",  imm = "A"   ],
+  [ op = "GROW_GET_F64_NB",   shape = "ufgg", kind = "TK_GROW_GET_F64",   imm = nil   ],
+  [ op = "GROW_GET_I32_NB",   shape = "u3",   kind = "TK_GROW_GET_I32",   imm = nil   ],
+  [ op = "GROW_GET_U8_NB",    shape = "u3",   kind = "TK_GROW_GET_U8",    imm = nil   ],
+  [ op = "GROW_SET_F64_NB",   shape = "uggf", kind = "TK_GROW_SET_F64",   imm = nil   ],
+  [ op = "GROW_SET_I32_NB",   shape = "u3",   kind = "TK_GROW_SET_I32",   imm = nil   ],
+  [ op = "GROW_SET_U8_NB",    shape = "u3",   kind = "TK_GROW_SET_U8",    imm = nil   ],
+  [ op = "GROW_SET_I32_K_NB", shape = "u2",   kind = "TK_GROW_SET_I32_K", imm = "A"   ],
+  [ op = "GROW_SET_U8_K_NB",  shape = "u2",   kind = "TK_GROW_SET_U8_K",  imm = "A"   ],
   [ op = "XADD_FFF",       shape = "ufff", kind = "TK_FADD",           imm = nil   ],
   [ op = "XSUB_FFF",       shape = "ufff", kind = "TK_FSUB",           imm = nil   ],
   [ op = "XMUL_FFF",       shape = "ufff", kind = "TK_FMUL",           imm = nil   ],
@@ -596,9 +609,330 @@ fun visit_vvals js env opts fn = c.within do
   for fi in range(0, int (js.idepth)) do
     let fr = if opts.const_ptr then (ptr (const (env.IFrame))) (ref (js.istack[fi])) else ref (js.istack[fi]) end
     emit_vp (ref (fr.clo))
-    for k in range(0, 8) do emit_vp (ref (fr.saved[k])) end
+    for k in range(0, env.NBANK) do emit_vp (ref (fr.saved[k])) end
     let fnl = env.proto_nloc(fr.proto, env.INLOC)
     for l in range(0, fnl) do emit_vp (ref (fr.loc[l])) end
+  end
+  nil
+end
+
+-- Side-by-side active-slot visitor over two `JitState`s (`a`, `b`), reporting each slot's role.
+fun visit_vvals_pair a b env opts fn = c.within do
+  fun emit_pair va vb role idx fi = c.within do
+    if opts.const_ptr then
+      fn((ptr (const (env.VVal))) va, (ptr (const (env.VVal))) vb, role, idx, fi)
+    else
+      fn(va, vb, role, idx, fi)
+    end
+    nil
+  end
+  for i in range(0, int (env.NBANK)) do emit_pair (ref (a.v[i])) (ref (b.v[i])) "bank" i (-1) end
+  let vlim = if opts.v_limit == "depth" then int (env.REG_T0) + int (a.depth) else int (env.NREGS) end
+  for i in range(int (env.REG_T0), vlim) do emit_pair (ref (a.v[i])) (ref (b.v[i])) "stack" i (-1) end
+  emit_pair (ref (a.clo)) (ref (b.clo)) "clo" 0 (-1)
+  if opts.include_locals then
+    fun visit_locs () = c.within do
+      let jnl = env.js_nloc a
+      for l in range(0, jnl) do emit_pair (ref (a.loc[l])) (ref (b.loc[l])) "local" l (-1) end
+      nil
+    end
+    if opts.skip_entry_loc then
+      if a.entry == u8 0 then visit_locs () end
+    else
+      visit_locs ()
+    end
+  end
+  if opts.include_ret then
+    let rsrc = if opts.ret_src == "b" then b else a end
+    if rsrc.last_nrets >= i8 2 then
+      for j in range(1, int (rsrc.last_nrets)) do emit_pair (ref (a.ret[j])) (ref (b.ret[j])) "ret" j (-1) end
+    end
+  end
+  if opts.include_vobjs then
+    if a.nvobjs != u8 0 then
+      for v in range(0, env.MAX_VOBJS) do
+        if a.vobjs[v].used != u8 0 then
+          for j in range(0, int (a.vobjs[v].n)) do emit_pair (ref (a.vobjs[v].el[j])) (ref (b.vobjs[v].el[j])) "vobj_el" j v end
+        end
+      end
+    end
+  end
+  if opts.frame_src != "none" then
+    let fsrc = if opts.frame_src == "b" then b else a end
+    for fi in range(0, int (fsrc.idepth)) do
+      let fa = if opts.const_ptr then (ptr (const (env.IFrame))) (ref (a.istack[fi])) else ref (a.istack[fi]) end
+      let fb = if opts.const_ptr then (ptr (const (env.IFrame))) (ref (b.istack[fi])) else ref (b.istack[fi]) end
+      emit_pair (ref (fa.clo)) (ref (fb.clo)) "fclo" 0 fi
+      for r in range(0, int (env.NBANK)) do emit_pair (ref (fa.saved[r])) (ref (fb.saved[r])) "fsaved" r fi end
+      if opts.include_locals then
+        let fproto = if opts.flocal_proto == "b" then fb.proto else fa.proto end
+        let fnl = env.proto_nloc(fproto, env.INLOC)
+        for l in range(0, fnl) do emit_pair (ref (fa.loc[l])) (ref (fb.loc[l])) "flocal" l fi end
+      end
+    end
+  end
+  nil
+end
+
+-- Unified schema-driven `JitState` packer / unpacker parameterized by a pointer/fact codec.
+fun emit_fact_pack b n fp env codec = c.within do
+  let f = if codec.swizzle_fact != nil then c.bind("sf", codec.swizzle_fact fp) else deref fp end
+  codec.put_b(b, n, f.kind)
+  if f.kind != u8 (env.FK_ANY) then
+    codec.put_b(b, n, f.tag)
+    if f.kind == u8 (env.FK_SHAPE) or f.kind == u8 (env.FK_CLOSURE) or f.kind == u8 (env.FK_META) or f.kind == u8 (env.FK_GKIND) then
+      codec.put_m(b, n, f.aux)
+    else if f.kind == u8 (env.FK_RANGE) then
+      codec.put_m(b, n, f.rinfo)
+      if codec.put_sym_range != nil then
+        codec.put_sym_range(b, n, f)
+      else
+        codec.put_m(b, n, f.aux)
+      end
+    end
+  end
+  nil
+end
+
+fun emit_fact_unpack b n env codec = c.within do
+  var (env.Fact) f = zero
+  f.kind = codec.get_b(b, n)
+  if f.kind != u8 (env.FK_ANY) then
+    f.tag = codec.get_b(b, n)
+    if f.kind == u8 (env.FK_SHAPE) or f.kind == u8 (env.FK_CLOSURE) or f.kind == u8 (env.FK_META) or f.kind == u8 (env.FK_GKIND) then
+      codec.get_m(b, n, f.aux)
+    else if f.kind == u8 (env.FK_RANGE) then
+      codec.get_m(b, n, f.rinfo)
+      codec.get_m(b, n, f.aux)
+    end
+  end
+  if codec.unswizzle_fact != nil then codec.unswizzle_fact(ref f) end
+  f
+end
+
+fun emit_vval_pack k b n vp env codec = c.within do
+  codec.put_b(b, n, vp.loc)
+  switch (int (vp.loc)):
+    case(env.LOC_CONST) do codec.put_val(b, n, vp.kval) end
+    case(env.LOC_VOBJ)  do
+      codec.put_b(b, n, vp.reg)
+      if not codec.logical then codec.put_b(b, n, vp.fact.tag) end
+    end
+    case(env.LOC_VVIEW) do
+      if codec.logical then
+        let r = int (vp.reg)
+        if r < int (env.NREGS) then codec.put_reg(b, n, k, r) else codec.put_b(b, n, 255) end
+      else
+        codec.put_b(b, n, vp.reg)
+      end
+      codec.put_b(b, n, vp.fp_slot)
+      codec.put_grow_aux(b, n, vp.fact.aux)
+    end
+    case(env.LOC_REG) do
+      if codec.logical then
+        let r = int (vp.reg)
+        codec.put_reg(b, n, k, r)
+        codec.put_b(b, n, k.phys[r].rep)
+        codec.put_b(b, n, vp.flags & u8 (env.VF_FRESH))
+        codec.put_gid(b, n, env.vval_gid vp)
+      else
+        codec.put_b(b, n, vp.reg); codec.put_b(b, n, vp.flags)
+      end
+      emit_fact_pack b n (ref (vp.fact)) env codec
+    end
+    case(env.LOC_FP) do
+      codec.put_b(b, n, vp.fp_slot)
+      if codec.logical then
+        codec.put_gid(b, n, env.vval_gid vp)
+      else
+        codec.put_b(b, n, vp.flags)
+      end
+      emit_fact_pack b n (ref (vp.fact)) env codec
+    end
+    case(env.LOC_RET) do
+      codec.put_b(b, n, vp.reg)
+      if codec.logical then
+        codec.put_gid(b, n, env.vval_gid vp)
+      else
+        codec.put_b(b, n, vp.flags)
+      end
+      emit_fact_pack b n (ref (vp.fact)) env codec
+    end
+    default do nil end
+  end
+  nil
+end
+
+fun emit_vval_unpack b n env codec = c.within do
+  var (env.VVal) v = zero
+  v.loc = codec.get_b(b, n)
+  switch (int (v.loc)):
+    case(env.LOC_CONST) do codec.get_val(b, n, v.kval) end
+    case(env.LOC_VOBJ)  do
+      v.reg = codec.get_b(b, n); v.fact.kind = u8 (env.FK_TYPED); v.fact.tag = codec.get_b(b, n)
+    end
+    case(env.LOC_VVIEW) do
+      v.reg = codec.get_b(b, n); v.fp_slot = codec.get_b(b, n)
+      v.fact.kind = u8 (env.FK_SHAPE); v.fact.tag = u8 (env.TG_GROW)
+      codec.get_grow_aux(b, n, v.fact.aux)
+    end
+    case(env.LOC_REG) do
+      v.reg = codec.get_b(b, n); v.flags = codec.get_b(b, n)
+      v.fact = emit_fact_unpack b n env codec
+    end
+    case(env.LOC_FP) do
+      v.fp_slot = codec.get_b(b, n); v.flags = codec.get_b(b, n)
+      v.fact = emit_fact_unpack b n env codec
+    end
+    case(env.LOC_RET) do
+      v.reg = codec.get_b(b, n); v.flags = codec.get_b(b, n)
+      v.fact = emit_fact_unpack b n env codec
+    end
+    default do nil end
+  end
+  v
+end
+
+fun emit_js_pack k b n env codec = c.within do
+  for fld in JSTATE_HDR_FIELDS do
+    if not codec.logical or fld.logical then
+      if fld.name == "proto" then codec.put_proto(b, n, k.proto)
+      else if fld.kind == "mem" then codec.put_m(b, n, k[fld.name])
+      else codec.put_b(b, n, k[fld.name]) end
+    end
+  end
+  if codec.logical then
+    let vlim = int (env.REG_T0) + int (k.depth)
+    for i in range(0, vlim) do emit_vval_pack k b n ((ptr (const (env.VVal))) (ref (k.v[i]))) env codec end
+  else
+    codec.put_phys(b, n, k.phys)
+    for i in range(0, int (env.NREGS)) do emit_vval_pack k b n ((ptr (const (env.VVal))) (ref (k.v[i]))) env codec end
+  end
+  emit_vval_pack k b n ((ptr (const (env.VVal))) (ref (k.clo))) env codec
+  if k.entry == u8 0 then
+    let knl = env.js_nloc k
+    for i in range(0, knl) do emit_vval_pack k b n ((ptr (const (env.VVal))) (ref (k.loc[i]))) env codec end
+  end
+  if codec.logical then codec.put_b(b, n, k.last_nrets) end
+  if k.last_nrets >= i8 2 then
+    for j in range(1, int (k.last_nrets)) do emit_vval_pack k b n ((ptr (const (env.VVal))) (ref (k.ret[j]))) env codec end
+  end
+  if codec.logical then codec.put_b(b, n, k.nksh) end
+  for i in range(0, int (k.nksh)) do codec.put_ksh(b, n, ref (k.ksh[i])) end
+  if codec.logical then codec.put_b(b, n, k.nvobjs) end
+  if k.nvobjs != u8 0 then
+    if not codec.logical then
+      var u8 um = u8 0
+      for v in range(0, env.MAX_VOBJS) do
+        if k.vobjs[v].used != u8 0 then um = um | u8 (u32 1 << v) end
+      end
+      codec.put_b(b, n, um)
+      for v in range(0, env.MAX_VOBJS) do
+        if (u32 um & (u32 1 << v)) != u32 0 then
+          let vc = (ptr (const (env.VObj))) (ref (k.vobjs[v]))
+          for fld in VOBJ_HDR_FIELDS do
+            if fld.name == "aux" then codec.put_vobj_aux(b, n, vc)
+            else if fld.kind == "mem" then codec.put_m(b, n, vc[fld.name])
+            else codec.put_b(b, n, vc[fld.name]) end
+          end
+          for j in range(0, int (vc.n)) do emit_vval_pack k b n ((ptr (const (env.VVal))) (ref (vc.el[j]))) env codec end
+        end
+      end
+    else
+      for v in range(0, env.MAX_VOBJS) do
+        if k.vobjs[v].used != u8 0 then
+          let vc = (ptr (const (env.VObj))) (ref (k.vobjs[v]))
+          for fld in VOBJ_HDR_FIELDS do
+            if fld.kind == "mem" then codec.put_m(b, n, vc[fld.name])
+            else codec.put_b(b, n, vc[fld.name]) end
+          end
+          for j in range(0, int (vc.n)) do emit_vval_pack k b n ((ptr (const (env.VVal))) (ref (vc.el[j]))) env codec end
+        end
+      end
+    end
+  end
+  for i in range(0, int (k.idepth)) do
+    let f = (ptr (const (env.IFrame))) (ref (k.istack[i]))
+    for fld in IFRAME_HDR_FIELDS do
+      if not codec.logical or fld.logical then
+        if fld.name == "proto" then codec.put_proto(b, n, f.proto)
+        else if fld.kind == "mem" then codec.put_m(b, n, f[fld.name])
+        else codec.put_b(b, n, f[fld.name]) end
+      end
+    end
+    emit_vval_pack k b n ((ptr (const (env.VVal))) (ref (f.clo))) env codec
+    var u8 sm = u8 0
+    for r in range(0, env.NBANK) do if f.saved[r].loc != u8 (env.LOC_DEAD) then sm = sm | u8 (u32 1 << r) end end
+    codec.put_b(b, n, sm)
+    for r in range(0, env.NBANK) do
+      if (u32 sm & (u32 1 << r)) != u32 0 then emit_vval_pack k b n ((ptr (const (env.VVal))) (ref (f.saved[r]))) env codec end
+    end
+    let fnl = env.proto_nloc(f.proto, env.INLOC)
+    for l in range(0, fnl) do emit_vval_pack k b n ((ptr (const (env.VVal))) (ref (f.loc[l]))) env codec end
+  end
+  nil
+end
+
+fun emit_js_unpack d b n env codec = c.within do
+  for fld in JSTATE_HDR_FIELDS do
+    if fld.name == "proto" then codec.get_proto(b, n, d.proto)
+    else if fld.kind == "i8" then d[fld.name] = i8 (codec.get_b(b, n))
+    else if fld.kind == "u8" then d[fld.name] = codec.get_b(b, n)
+    else codec.get_m(b, n, d[fld.name]) end
+  end
+  memcpy(d.phys, b + n, sizeof (d.phys)); n = n + sizeof (d.phys)
+  for i in range(0, int (env.NREGS)) do d.v[i] = emit_vval_unpack b n env codec end
+  d.clo = emit_vval_unpack b n env codec
+  let knl = env.js_nloc d
+  if d.entry == u8 0 then
+    for i in range(0, knl) do d.loc[i] = emit_vval_unpack b n env codec end
+  else if knl > 0 then
+    memset(d.loc, 0, usize knl * sizeof (env.VVal))
+  end
+  memset(d.ret, 0, sizeof (d.ret))
+  if d.last_nrets >= i8 2 then
+    for j in range(1, int (d.last_nrets)) do d.ret[j] = emit_vval_unpack b n env codec end
+  end
+  for i in range(0, int (d.nksh)) do codec.get_ksh(b, n, ref (d.ksh[i])) end
+  if d.nvobjs != u8 0 then
+    let um = codec.get_b(b, n)
+    for v in range(0, env.MAX_VOBJS) do
+      if (u32 um & (u32 1 << v)) != u32 0 then
+        let vc = ref (d.vobjs[v])
+        vc.used = u8 1
+        for fld in VOBJ_HDR_FIELDS do
+          if fld.name == "aux" then codec.get_m(b, n, vc.aux)
+          else if fld.kind == "u8" then vc[fld.name] = codec.get_b(b, n)
+          else codec.get_m(b, n, vc[fld.name]) end
+        end
+        if codec.unswizzle_vobj != nil then codec.unswizzle_vobj vc end
+        for j in range(0, int (vc.n)) do vc.el[j] = emit_vval_unpack b n env codec end
+        if int (vc.n) < env.MAX_VOBJ_SLOTS then
+          memset(ref (vc.el[int (vc.n)]), 0, usize (env.MAX_VOBJ_SLOTS - int (vc.n)) * sizeof (env.VVal))
+        end
+      else
+        d.vobjs[v].used = u8 0
+      end
+    end
+  else
+    for v in range(0, env.MAX_VOBJS) do d.vobjs[v].used = u8 0 end
+  end
+  for i in range(0, int (d.idepth)) do
+    let f = ref (d.istack[i])
+    for fld in IFRAME_HDR_FIELDS do
+      if fld.name == "proto" then codec.get_proto(b, n, f.proto)
+      else if fld.kind == "i8" then f[fld.name] = i8 (codec.get_b(b, n))
+      else if fld.kind == "u8" then f[fld.name] = codec.get_b(b, n)
+      else codec.get_m(b, n, f[fld.name]) end
+    end
+    f.clo = emit_vval_unpack b n env codec
+    let sm = codec.get_b(b, n)
+    for r in range(0, env.NBANK) do
+      if (u32 sm & (u32 1 << r)) != u32 0 then f.saved[r] = emit_vval_unpack b n env codec
+      else memset(ref (f.saved[r]), 0, sizeof (env.VVal)) end
+    end
+    let fnl = env.proto_nloc(f.proto, env.INLOC)
+    for l in range(0, fnl) do f.loc[l] = emit_vval_unpack b n env codec end
   end
   nil
 end
@@ -617,6 +951,9 @@ let JIT_SPEC = [
   IFRAME_HDR_FIELDS = IFRAME_HDR_FIELDS,
   VOBJ_HDR_FIELDS = VOBJ_HDR_FIELDS,
   visit_vvals = visit_vvals,
+  visit_vvals_pair = visit_vvals_pair,
+  emit_js_pack = emit_js_pack,
+  emit_js_unpack = emit_js_unpack,
   FUSION = FUSION,
   INTRINSICS = INTRINSICS
 ]

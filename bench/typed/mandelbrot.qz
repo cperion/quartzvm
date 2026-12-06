@@ -1,0 +1,98 @@
+-- Typed AWFY Mandelbrot
+fun bxor8(a: int, b: int): int =
+  var x = a
+  var y = b
+  var r = 0
+  var bit = 1
+  var i = 0
+  for i < 8:
+    let xh = int (x / 2.0)
+    let yh = int (y / 2.0)
+    let xb = x - xh * 2
+    let yb = y - yh * 2
+    if xb != yb then r = r + bit end
+    x = xh
+    y = yh
+    bit = bit * 2
+    i = i + 1
+  end
+  r
+end
+
+fun mandelbrot(size: int, pow2: grow.i32): int =
+  var sum = 0
+  var byte_acc = 0
+  var bit_num = 0
+  let fsize = dbl size
+
+  var y = 0
+  for y < size:
+    let ci = (2.0 * y / fsize) - 1.0
+    var x = 0
+    for x < size:
+      var zrzr = 0.0
+      var zizi = 0.0
+      var zi = 0.0
+      let cr = (2.0 * x / fsize) - 1.5
+
+      var z = 0
+      var not_done = true
+      var escape = 0
+      for not_done:
+        if z < 50 then
+          let zr = zrzr - zizi + cr
+          zi = 2.0 * zr * zi + ci
+          zrzr = zr * zr
+          zizi = zi * zi
+          if zrzr + zizi > 4.0 then
+            not_done = false
+            escape = 1
+          end
+          z = z + 1
+        else
+          not_done = false
+        end
+      end
+
+      byte_acc = byte_acc * 2 + escape
+      bit_num = bit_num + 1
+
+      if bit_num == 8 then
+        sum = bxor8(sum, byte_acc)
+        byte_acc = 0
+        bit_num = 0
+      else
+        if x == size - 1 then
+          byte_acc = byte_acc * pow2[8 - bit_num]
+          sum = bxor8(sum, byte_acc)
+          byte_acc = 0
+          bit_num = 0
+        end
+      end
+      x = x + 1
+    end
+    y = y + 1
+  end
+  sum
+end
+
+fun run_all(n: int): bool =
+  let pow2 = grow.i32 9
+  var b = 1
+  var k = 0
+  for k < 9:
+    pow2[k] = b
+    b = b * 2
+    k = k + 1
+  end
+  var ok = true
+  var iter = 0
+  for iter < n:
+    if mandelbrot(500, pow2) != 191 then ok = false end
+    iter = iter + 1
+  end
+  ok
+end
+
+let SCALE = if @sys.args.len > 0 then (@sys.args[0]):to_int () else 1 end
+print (run_all SCALE)

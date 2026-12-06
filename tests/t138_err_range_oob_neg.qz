@@ -1,0 +1,7 @@
+let a = grow.i32 3
+a[0] = 10; a[1] = 20; a[2] = 30
+let n = a.len
+var i = 0 - 1
+if i < n then
+  print a[i]
+end

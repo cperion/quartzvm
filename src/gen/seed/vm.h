@@ -17,7 +17,7 @@ enum {
   TG_NONE = 0, TG_INT = 1, TG_DBL = 2, TG_NIL = 3, TG_BOOL = 4, TG_CLOSURE = 5, TG_TABLE = 6, TG_GROW = 7, TG_ACTOR = 8, TG_CPTR = 9
 };
 enum {
-  TY_VAL = 0, TY_INT = 1, TY_DBL = 2, TY_NIL = 3, TY_BOOL = 4, TY_FN = 5, TY_TABLE = 6, TY_GROW = 7, TY_ACTOR = 8, TY_STR = 9, TY_VOID = 10, TY_CPTR = 11
+  TY_VAL = 0, TY_INT = 1, TY_DBL = 2, TY_NIL = 3, TY_BOOL = 4, TY_FN = 5, TY_TABLE = 6, TY_GROW = 7, TY_ACTOR = 8, TY_STR = 9, TY_VOID = 10, TY_CPTR = 11, TY_GROW_U8 = 12, TY_GROW_I32 = 13, TY_GROW_F64 = 14, TY_GROW_VAL = 15
 };
 typedef struct Ins Ins;
 struct Ins {
@@ -369,6 +369,9 @@ extern int jit_tier;
 extern int jit_ready;
 extern int jit_self_inline;
 extern int jit_cap;
+extern int jit_sbbv;
+extern int jit_sbbv_limit;
+extern int jit_aot_strict;
 extern int lang_nope;
 extern int lang_check_mode;
 extern int diag_pretty;
@@ -398,10 +401,13 @@ void table_set_raw(Val *, uint32_t, Val, GcRoots *);
 ObjClosure *closure_new(Proto *);
 ObjClosure *closure_new_upv(Proto *);
 ObjTable *table_new_unrooted(void);
+int shape_is_sealed(uint32_t);
+int shape_sealed_ok(uint32_t, ObjTable *);
 Val vm_call_closure(ObjClosure *, const Val *, int, GcRoots *);
 Val vm_call_actor(ObjActor *, const Val *, int, GcRoots *);
 int vm_pack_varargs(Proto *, Val *, int);
 ObjTable *types_init(ObjTable *);
+void types_seal(void);
 int type_prim_id(Val);
 uint32_t type_table_to_shape(ObjTable *);
 void control_init(ObjTable *);
@@ -467,6 +473,19 @@ ObjTable *grow_init(void);
 void grow_init_s(ObjTable *);
 Proto *grow_iter_proto(void);
 Val gb_push_fn(Val *, int, GcRoots *);
+Val gb_u8(Val *, int, GcRoots *);
+Val gb_i32(Val *, int, GcRoots *);
+Val gb_f64(Val *, int, GcRoots *);
+Val gb_val(Val *, int, GcRoots *);
+Val string_clear_fn(Val *, int, GcRoots *);
+Val gb_s0_gu8(Val *, int, GcRoots *);
+Val gb_s1_gu8(Val *, int, GcRoots *);
+Val gb_s0_gi32(Val *, int, GcRoots *);
+Val gb_s1_gi32(Val *, int, GcRoots *);
+Val gb_s0_gf64(Val *, int, GcRoots *);
+Val gb_s1_gf64(Val *, int, GcRoots *);
+Val gb_s0_gval(Val *, int, GcRoots *);
+Val gb_s1_gval(Val *, int, GcRoots *);
 Val io_append_byte_fn(Val *, int, GcRoots *);
 Val ab_c_read(Val *, int, GcRoots *);
 Val ab_c_ptr_add(Val *, int, GcRoots *);
@@ -585,6 +604,12 @@ void asm_fn_jmp_name(int, int, const char *);
 void asm_fn_bind_name(int, const char *);
 const MetaObj *asm_meta_objs(int *);
 int asm_meta_obj_find(ObjHeader *);
+int asm_base_nprotos(void);
+uint64_t asm_prelude_raw_hash(void);
+uint64_t asm_prelude_hash(void);
+void asm_run_prelude_qasm(void);
+Proto *asm_alloc_proto(void);
+uint32_t asm_alloc_global(const char *, int, int);
 Program *lang_load(const char *, FILE *);
 void vm_set_args(int, char **);
 void *svm_thread(Proto *);
@@ -604,6 +629,7 @@ int qz_start_program(Program *);
 CStructMeta *cstruct_by_aux(uint32_t);
 uint32_t class_of_meta(ObjTable *);
 ObjTable *class_meta(uint32_t);
+uint32_t shape_child_const(uint32_t, uint32_t, Val);
 void grow_set_meta(ObjGrow *, ObjTable *);
 int cstruct_get_field(ObjGrow *, CStructMeta *, uint32_t, GcRoots *, Val *);
 int cstruct_set_field(ObjGrow *, CStructMeta *, uint32_t, Val);
@@ -636,6 +662,13 @@ void jit_print_stats(FILE *);
 void jit_print_profile(FILE *);
 void jit_dump(const char *);
 void jit_prof_hit(const uint64_t *);
+int qbin_is_file(const char *);
+int qbin_save_program(Program *, const char *);
+int qbin_save_prelude(const char *);
+int qbin_try_load_prelude(void);
+ObjClosure *qbin_load_file(const char *, Program **, char *, size_t);
+Val qbin_loadbin_fn(Val *, int, GcRoots *);
+Val qbin_savebin_fn(Val *, int, GcRoots *);
 
 static inline Ins bc_decode(const uint16_t* code, uint32_t pc) {
   Ins in; uint16_t w = code[pc]; int ext = -1; in.len = 1;

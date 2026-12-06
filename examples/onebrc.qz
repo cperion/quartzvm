@@ -1,0 +1,1027 @@
+-- examples/onebrc.qz — 100% Pure Quartz One Billion Row Challenge
+--
+-- Zero `lib/c.qz`, zero `clang` — pure straight-line Quartz compiled by QuartzVM's LBBV JIT!
+-- Features:
+--   * Zero-copy `mmap` (`MAP_PRIVATE` + `MADV_SEQUENTIAL`) over arbitrarily large files (> 13 GB)
+--   * Multi-core OS-thread `actor.spawn` workers for both parallel dataset generation & scanning
+--   * Direct JIT-inlined `@actor.c_read` 4-byte SWAR `;` scanning (with 12-byte inline prefix check)
+--   * Branch-minimal single-load 4-byte temperature parsing + flat stride-8 L1/L2 open addressing
+--   * `--verify` checks against a naive scalar reference parser and asserts byte-for-byte parity
+--
+-- Usage:
+--   ./quartz run examples/onebrc.qz --rows 10000000
+--   ./quartz run examples/onebrc.qz --rows 1000000000
+--   ./quartz run examples/onebrc.qz --file path/to/measurements.txt --print
+
+let C_I64 = [ k = "prim", cname = "int64_t" ]
+let C_U64 = [ k = "prim", cname = "uint64_t" ]
+
+extern libc "libc.so.6" = def
+  open    = fun (str, int, int): int
+  close   = fun (int): int
+  lseek   = fun (int, C_I64, int): C_I64
+  write   = fun (int, cptr, C_U64): C_I64
+  mmap    = fun (cptr, C_U64, int, int, int, C_I64): cptr
+  munmap  = fun (cptr, C_U64): int
+  madvise = fun (cptr, C_U64, int): int
+  sysconf = fun (int): C_I64
+  unlink  = fun (str): int
+end
+
+let O_RDONLY               = 0
+let O_WRONLY_CREAT_TRC_APP = 1601  -- O_WRONLY (1) | O_CREAT (64) | O_TRUNC (512) | O_APPEND (1024)
+let MODE_0644              = 420
+let SEEK_END               = 2
+let PROT_READ              = 1
+let MAP_PRIVATE            = 2
+let MADV_SEQUENTIAL        = 2
+let SC_NPROC_ONLN          = 84
+
+-- ============================================================================
+-- 1. Pointer, Numeric & Formatting Helpers
+-- ============================================================================
+fun ptr_advance(base, byte_off: dbl) =
+  let STEP = 536870912
+  var p = base
+  var rem = byte_off
+  for rem >= STEP * 1.0 do
+    p = @actor.c_ptr_add(p, STEP)
+    rem = rem - STEP * 1.0
+  end
+  let tail = int rem
+  if tail > 0 then p = @actor.c_ptr_add(p, tail) end
+  p
+end
+
+fun floor_dbl(x: dbl): dbl =
+  let B = 1000000000.0
+  let hi = int (x / B)
+  let lo = int (x - hi * B)
+  hi * B + lo * 1.0
+end
+
+fun fmt_sec(dt: dbl): str =
+  str (int (dt * 1000.0) / 1000.0) .. " s"
+end
+
+fun fmt_tenths(t: int): str =
+  var n = t
+  var pfx = ""
+  if n < 0 then
+    pfx = "-"
+    n = 0 - n
+  end
+  pfx .. str (int (n / 10)) .. "." .. str (n % 10)
+end
+
+fun round_tenths(sum_t: dbl, cnt: dbl): int =
+  let q = sum_t / cnt + 0.5
+  var r = int q
+  if r > q then r = r - 1 end
+  r
+end
+
+fun split_byte(s: str, sep: int) =
+  let out = grow ()
+  var start = 0
+  var i = 0
+  for i < s.len do
+    if s[i] == sep then
+      out:push (s:sub(start, i - start))
+      start = i + 1
+    end
+    i = i + 1
+  end
+  out:push (s:sub(start, s.len - start))
+  out
+end
+
+-- ============================================================================
+-- 2. Domain Types & Pure Quartz Parallel SWAR Chunk Worker
+-- ============================================================================
+type Chunk = def end
+type StationSpec = def end
+
+type Summary = def
+  fun add_sample(self, t: int) =
+    if t < self.min then self.min = t end
+    if t > self.max then self.max = t end
+    self.cnt = self.cnt + 1.0
+    self.sum = self.sum + t * 1.0
+  end
+
+  fun merge(self, mn: int, mx: int, c: dbl, s: dbl) =
+    if mn < self.min then self.min = mn end
+    if mx > self.max then self.max = mx end
+    self.cnt = self.cnt + c
+    self.sum = self.sum + s
+  end
+
+  fun format(self, name: str, sb) =
+    let mean = round_tenths(self.sum, self.cnt)
+    sb:put name
+    sb:put "="
+    sb:put (fmt_tenths (self.min))
+    sb:put "/"
+    sb:put (fmt_tenths mean)
+    sb:put "/"
+    sb:put (fmt_tenths (self.max))
+  end
+end
+
+-- ============================================================================
+-- 2b. Tail-Call 1BRC Virtual Machine ISA (`parse -> compile -> execute`)
+-- ============================================================================
+-- Each top-level handler has 0 upvalues and <= 7 register args, compiling to
+-- direct machine-code jumps (`BC_TAILCALL_STATIC`) over the mmap byte stream:
+--   vm_fetch      -- decode 8B prefix / SWAR `;`, dispatch SHORT or SCAN_LONG
+--   vm_scan_long  -- self-tail-recursive 4B SWAR scan for stations >= 8 bytes
+--   vm_exec_short -- parse temperature + probe inline 8-field record (<= 7B)
+--   vm_exec_long  -- parse temperature + probe inline 8-field record (>= 8B)
+--   vm_probe_slow -- cold insert / hash collision resolution
+
+fun vm_probe_slow(vm, p, slots, name_start: int, name_len: int, h: int, temp: int) =
+  var w0 = 0
+  var w1 = 0
+  if name_len >= 4 then
+    w0 = @actor.c_read(p, name_start, 6)
+  else if name_len > 0 then
+    var k = 0
+    for k < name_len do
+      w0 = w0 | (@actor.c_read(p, name_start + k, 3) << (k * 8))
+      k = k + 1
+    end
+  end
+  if name_len >= 8 then
+    w1 = @actor.c_read(p, name_start + 4, 6)
+  else if name_len > 4 then
+    var k = 4
+    for k < name_len do
+      w1 = w1 | (@actor.c_read(p, name_start + k, 3) << ((k - 4) * 8))
+      k = k + 1
+    end
+  end
+
+  let used_a = vm.used
+  var un = vm.un
+  var slot = (h ^ (h >> 14)) & 16383
+  var probing = 1
+  for probing != 0 do
+    let st = slots[slot]
+    if st == nil then
+      slots[slot] = [
+        off = name_start, len = name_len, w0 = w0, w1 = w1,
+        min = temp, max = temp, cnt = 1, sum = temp * 1.0
+      ]
+      if un < used_a.len then used_a[un] = slot else used_a:push slot end
+      vm.un = un + 1
+      probing = 0
+    else if st.len == name_len and st.w0 == w0 and st.w1 == w1 then
+      var hit = 1
+      if name_len > 8 then
+        let off0 = st.off
+        var k = 8
+        for k + 4 <= name_len and hit != 0 do
+          if @actor.c_read(p, off0 + k, 6) != @actor.c_read(p, name_start + k, 6) then
+            hit = 0
+          end
+          k = k + 4
+        end
+        for k < name_len and hit != 0 do
+          if @actor.c_read(p, off0 + k, 3) != @actor.c_read(p, name_start + k, 3) then
+            hit = 0
+          end
+          k = k + 1
+        end
+      end
+      if hit != 0 then
+        if temp < st.min then st.min = temp end
+        if temp > st.max then st.max = temp end
+        st.cnt = st.cnt + 1
+        st.sum = st.sum + temp
+        probing = 0
+      else
+        slot = (slot + 1) & 16383
+      end
+    else
+      slot = (slot + 1) & 16383
+    end
+  end
+  nil
+end
+
+fun vm_fetch(vm, p, slots, pc: int) =
+  if pc >= vm.limit then return pc end
+  let w0 = @actor.c_read(p, pc, 6)
+  let x0 = w0 ^ 993737531
+  let m0 = ((x0 & 2139062143) - 16843009) & (~x0) & (~2139062143)
+  if m0 != 0 then
+    if (w0 & 255) == 59 then return vm_exec_short(vm, p, slots, pc + 1, 0, 0, 0) end
+    if ((w0 >> 8) & 255) == 59 then return vm_exec_short(vm, p, slots, pc + 2, 1, w0 & 255, 0) end
+    if ((w0 >> 16) & 255) == 59 then return vm_exec_short(vm, p, slots, pc + 3, 2, w0 & 65535, 0) end
+    if ((w0 >> 24) & 255) == 59 then return vm_exec_short(vm, p, slots, pc + 4, 3, w0 & 16777215, 0) end
+  end
+  let w1 = @actor.c_read(p, pc + 4, 6)
+  let x1 = w1 ^ 993737531
+  let m1 = ((x1 & 2139062143) - 16843009) & (~x1) & (~2139062143)
+  if m1 != 0 then
+    if (w1 & 255) == 59 then return vm_exec_short(vm, p, slots, pc + 5, 4, w0, 0) end
+    if ((w1 >> 8) & 255) == 59 then return vm_exec_short(vm, p, slots, pc + 6, 5, w0, w1 & 255) end
+    if ((w1 >> 16) & 255) == 59 then return vm_exec_short(vm, p, slots, pc + 7, 6, w0, w1 & 65535) end
+    if ((w1 >> 24) & 255) == 59 then return vm_exec_short(vm, p, slots, pc + 8, 7, w0, w1 & 16777215) end
+  end
+  return vm_scan_long(vm, p, slots, pc + 8, pc, (w0 ^ (w0 >> 11)) ^ (w1 << 5) ^ (w1 >> 3))
+end
+
+fun vm_scan_long(vm, p, slots, cur: int, name_start: int, h: int) =
+  if cur + 16 > vm.chunk_len then return name_start end
+  let w = @actor.c_read(p, cur, 6)
+  let x = w ^ 993737531
+  let m = ((x & 2139062143) - 16843009) & (~x) & (~2139062143)
+  if m != 0 then
+    if (w & 255) == 59 then
+      return vm_exec_long(vm, p, slots, cur + 1, name_start, cur - name_start, h)
+    end
+    if ((w >> 8) & 255) == 59 then
+      return vm_exec_long(vm, p, slots, cur + 2, name_start, cur - name_start + 1, (h << 5) ^ (h >> 3) ^ (w & 255))
+    end
+    if ((w >> 16) & 255) == 59 then
+      return vm_exec_long(vm, p, slots, cur + 3, name_start, cur - name_start + 2, (h << 5) ^ (h >> 3) ^ (w & 65535))
+    end
+    if ((w >> 24) & 255) == 59 then
+      return vm_exec_long(vm, p, slots, cur + 4, name_start, cur - name_start + 3, (h << 5) ^ (h >> 3) ^ (w & 16777215))
+    end
+  end
+  return vm_scan_long(vm, p, slots, cur + 4, name_start, (h << 5) ^ (h >> 3) ^ w)
+end
+
+fun vm_exec_short(vm, p, slots, pc: int, name_len: int, w0: int, w1: int) =
+  let tw = @actor.c_read(p, pc, 6)
+  let b0 = tw & 255
+  var temp = 0
+  var next_pc = pc
+  if b0 == 45 then
+    let d0 = (tw >> 8) & 255
+    let b2 = (tw >> 16) & 255
+    if b2 == 46 then
+      temp = 528 - d0 * 10 - ((tw >> 24) & 255)
+      next_pc = pc + 5
+    else
+      temp = 5328 - d0 * 100 - b2 * 10 - @actor.c_read(p, pc + 4, 3)
+      next_pc = pc + 6
+    end
+  else
+    let d1 = (tw >> 8) & 255
+    if d1 == 46 then
+      temp = b0 * 10 + ((tw >> 16) & 255) - 528
+      next_pc = pc + 4
+    else
+      temp = b0 * 100 + d1 * 10 + ((tw >> 24) & 255) - 5328
+      next_pc = pc + 5
+    end
+  end
+
+  let h = (w0 ^ (w0 >> 11)) ^ (w1 << 5) ^ (w1 >> 3)
+  let st = slots[(h ^ (h >> 14)) & 16383]
+  if st != nil and st.len == name_len and st.w0 == w0 and st.w1 == w1 then
+    if temp < st.min then st.min = temp end
+    if temp > st.max then st.max = temp end
+    st.cnt = st.cnt + 1
+    st.sum = st.sum + temp
+  else
+    vm_probe_slow(vm, p, slots, pc - name_len - 1, name_len, h, temp)
+  end
+  return vm_fetch(vm, p, slots, next_pc)
+end
+
+fun vm_exec_long(vm, p, slots, pc: int, name_start: int, name_len: int, h: int) =
+  let tw = @actor.c_read(p, pc, 6)
+  let b0 = tw & 255
+  var temp = 0
+  var next_pc = pc
+  if b0 == 45 then
+    let d0 = (tw >> 8) & 255
+    let b2 = (tw >> 16) & 255
+    if b2 == 46 then
+      temp = 528 - d0 * 10 - ((tw >> 24) & 255)
+      next_pc = pc + 5
+    else
+      temp = 5328 - d0 * 100 - b2 * 10 - @actor.c_read(p, pc + 4, 3)
+      next_pc = pc + 6
+    end
+  else
+    let d1 = (tw >> 8) & 255
+    if d1 == 46 then
+      temp = b0 * 10 + ((tw >> 16) & 255) - 528
+      next_pc = pc + 4
+    else
+      temp = b0 * 100 + d1 * 10 + ((tw >> 24) & 255) - 5328
+      next_pc = pc + 5
+    end
+  end
+
+  let st = slots[(h ^ (h >> 14)) & 16383]
+  if st != nil and st.len == name_len and st.w0 == @actor.c_read(p, name_start, 6) and st.w1 == @actor.c_read(p, name_start + 4, 6) then
+    var hit = 1
+    if name_len > 8 then
+      let off0 = st.off
+      if name_len <= 12 then
+        if @actor.c_read(p, off0 + name_len - 4, 6) != @actor.c_read(p, name_start + name_len - 4, 6) then
+          hit = 0
+        end
+      else
+        var k = 8
+        for k + 4 <= name_len and hit != 0 do
+          if @actor.c_read(p, off0 + k, 6) != @actor.c_read(p, name_start + k, 6) then
+            hit = 0
+          end
+          k = k + 4
+        end
+        for k < name_len and hit != 0 do
+          if @actor.c_read(p, off0 + k, 3) != @actor.c_read(p, name_start + k, 3) then
+            hit = 0
+          end
+          k = k + 1
+        end
+      end
+    end
+    if hit != 0 then
+      if temp < st.min then st.min = temp end
+      if temp > st.max then st.max = temp end
+      st.cnt = st.cnt + 1
+      st.sum = st.sum + temp
+    else
+      vm_probe_slow(vm, p, slots, name_start, name_len, h, temp)
+    end
+  else
+    vm_probe_slow(vm, p, slots, name_start, name_len, h, temp)
+  end
+  return vm_fetch(vm, p, slots, next_pc)
+end
+
+fun qz_chunk_worker () =
+  let slots = grow.val 16384
+  let used  = grow.i32 0
+  let vm    = [ limit = 0, chunk_len = 0, used = used, un = 0 ]
+
+  for true do
+    let job = actor.recv ()
+    if job.stop then return nil end
+
+    var ci = 0
+    for ci < vm.un do
+      slots[used[ci]] = nil
+      ci = ci + 1
+    end
+    vm.un = 0
+
+    let p = job.ptr
+    let chunk_len = job.len
+    vm.chunk_len = chunk_len
+    vm.limit = if chunk_len > 128 then chunk_len - 128 else 0 end
+
+    var pos = 0
+    if vm.limit > 0 then
+      pos = vm_fetch(vm, p, slots, 0)
+    end
+
+    -- Exact scalar tail loop for final <= 128 bytes (handles missing trailing newline safely)
+    for pos < chunk_len do
+      let name_start = pos
+      var w0 = 0
+      var w1 = 0
+      var k = 0
+      var scan_semi = 1
+      for pos < chunk_len and scan_semi != 0 do
+        let ch = @actor.c_read(p, pos, 3)
+        if ch == 59 then
+          scan_semi = 0
+        else
+          if k < 4 then w0 = w0 | (ch << (k * 8))
+          else if k < 8 then w1 = w1 | (ch << ((k - 4) * 8)) end
+          k = k + 1
+          pos = pos + 1
+        end
+      end
+      if pos < chunk_len then
+        let name_len = pos - name_start
+        var h = w0 ^ (w0 >> 11)
+        if name_len > 4 then
+          h = h ^ (w1 << 5) ^ (w1 >> 3)
+        end
+        if name_len > 8 then
+          var j = 8
+          for j < name_len do
+            h = (h << 5) ^ (h >> 3) ^ @actor.c_read(p, name_start + j, 3)
+            j = j + 1
+          end
+        end
+        pos = pos + 1
+
+        var neg = 0
+        if pos < chunk_len and @actor.c_read(p, pos, 3) == 45 then
+          neg = 1
+          pos = pos + 1
+        end
+        var val = 0
+        var scan_nl = 1
+        for pos < chunk_len and scan_nl != 0 do
+          let ch = @actor.c_read(p, pos, 3)
+          if ch == 10 then
+            pos = pos + 1
+            scan_nl = 0
+          else
+            if ch >= 48 and ch <= 57 then
+              val = val * 10 + (ch - 48)
+            end
+            pos = pos + 1
+          end
+        end
+        if neg != 0 then val = 0 - val end
+
+        vm_probe_slow(vm, p, slots, name_start, name_len, h, val)
+      end
+    end
+
+    let un = vm.un
+    let names = grow ()
+    let mins  = grow.i32 un
+    let maxs  = grow.i32 un
+    let cnts  = grow.i32 un
+    let sums  = grow.f64 un
+    var rows  = 0
+    var ui = 0
+    for ui < un do
+      let st = slots[used[ui]]
+      let cnt = st.cnt
+      names:push (@actor.c_str(@actor.c_ptr_add(p, st.off), st.len))
+      mins[ui] = st.min
+      maxs[ui] = st.max
+      cnts[ui] = cnt
+      sums[ui] = st.sum
+      rows = rows + cnt
+      ui = ui + 1
+    end
+
+    actor.send(job.reply, [ names = names, mins = mins, maxs = maxs, cnts = cnts, sums = sums, rows = rows ])
+  end
+  nil
+end
+
+-- ============================================================================
+-- 3. Pure Quartz Parallel 16-Actor Dataset Generator (Zero Upvalues)
+-- ============================================================================
+fun gen_qz_worker () =
+  let temp_strs = grow ()
+  var ti = -999
+  for ti <= 999 do
+    var n = ti
+    var pfx = ""
+    if n < 0 then
+      pfx = "-"
+      n = 0 - n
+    end
+    temp_strs:push (pfx .. str (int (n / 10)) .. "." .. str (n % 10) .. "\n")
+    ti = ti + 1
+  end
+
+  -- 4 MiB reusable string buffer per generator actor -> single big syscall flushes via O_APPEND
+  let buf = string:new 4194304
+
+  for true do
+    let job = actor.recv ()
+    if job.stop then return nil end
+
+    let fd      = job.fd
+    let wr_fn   = job.wr_fn
+    let st_pfx  = job.st_pfx
+    let st_mean = job.st_mean
+    let n_st    = st_pfx.len
+    var s1      = job.seed1
+    var s2      = job.seed2
+    var rem     = job.rows
+    var total_bytes = 0.0
+
+    for rem > 0.0 do
+      let batch = if rem > 200000.0 then 200000 else int rem end
+      var ri = 0
+      for ri < batch do
+        s1 = s1 ^ (s1 << 13)
+        s1 = s1 ^ (s1 >> 17)
+        s1 = s1 ^ (s1 << 5)
+        s2 = s2 ^ (s2 << 7)
+        s2 = s2 ^ (s2 >> 9)
+        let idx = (s1 & 2147483647) % n_st
+        let mean = st_mean[idx]
+        let delta = ((s2 & 127) - 63) + (((s2 >> 8) & 127) - 63) + (((s2 >> 16) & 63) - 31)
+        var t = mean + delta
+        if t < -999 then t = -999 end
+        if t > 999 then t = 999 end
+        buf:put (st_pfx[idx])
+        buf:put (temp_strs[t + 999])
+        if buf.len >= 3900000 then
+          let wr = wr_fn(fd, cptr buf, buf.len)
+          total_bytes = total_bytes + wr * 1.0
+          buf:clear ()
+        end
+        ri = ri + 1
+      end
+      rem = rem - batch * 1.0
+    end
+
+    if buf.len > 0 then
+      let wr = wr_fn(fd, cptr buf, buf.len)
+      total_bytes = total_bytes + wr * 1.0
+      buf:clear ()
+    end
+
+    actor.send(job.reply, [ bytes = total_bytes ])
+  end
+  nil
+end
+
+-- ============================================================================
+-- 4. Authentic World Weather Stations
+-- ============================================================================
+let STATION_SPEC =
+  "Abha;180|Abidjan;260|Abéché;294|Accra;264|Addis Ababa;160|Adelaide;173|Aden;291|Ahvaz;254|" ..
+  "Albuquerque;140|Alexandra;110|Alexandria;200|Algiers;182|Alice Springs;210|Almaty;100|Amsterdam;102|Anadyr;-69|" ..
+  "Anchorage;28|Andorra la Vella;98|Ankara;120|Antananarivo;179|Antsiranana;252|Arkhangelsk;13|Ashgabat;171|Asmara;156|" ..
+  "Assab;305|Astana;35|Athens;192|Atlanta;170|Auckland;152|Austin;207|Baghdad;228|Baguio;195|" ..
+  "Baku;151|Baltimore;131|Bamako;278|Bangkok;286|Bangui;260|Banjul;260|Barcelona;182|Bata;251|" ..
+  "Batumi;140|Beijing;129|Beirut;209|Belgrade;125|Belize City;267|Benghazi;199|Bergen;77|Berlin;103|" ..
+  "Bilbao;147|Birao;265|Bishkek;113|Bissau;270|Blantyre;222|Bloemfontein;156|Boise;114|Bordeaux;142|" ..
+  "Bosaso;300|Boston;109|Bouaké;260|Bratislava;105|Brazzaville;250|Bridgetown;270|Brisbane;214|Brussels;105|" ..
+  "Bucharest;108|Budapest;113|Bujumbura;238|Bulawayo;193|Burnie;131|Busan;150|Cabo San Lucas;239|Cairns;250|" ..
+  "Cairo;214|Calgary;44|Canberra;131|Cape Town;162|Changsha;174|Charlotte;161|Chiang Mai;258|Chicago;98|" ..
+  "Chihuahua;186|Chișinău;102|Chittagong;259|Chongqing;186|Christchurch;122|City of San Marino;118|Colombo;274|Columbus;117|" ..
+  "Conakry;264|Copenhagen;91|Cotonou;272|Cracow;93|Da Lat;179|Da Nang;258|Dakar;240|Dallas;190|" ..
+  "Damascus;170|Dampier;264|Dar es Salaam;258|Darwin;276|Denpasar;237|Denver;104|Detroit;100|Dhaka;259|" ..
+  "Dikson;-111|Dili;266|Djibouti;299|Dodoma;227|Dolisie;240|Douala;267|Dubai;269|Dublin;98|" ..
+  "Dunedin;111|Durban;206|Dushanbe;147|Edinburgh;93|Edmonton;42|El Paso;181|Entebbe;210|Erbil;195|" ..
+  "Erzurum;51|Fairbanks;-23|Fianarantsoa;179|Flores, Petén;264|Frankfurt;106|Fresno;179|Fukuoka;170|Gabès;195|" ..
+  "Gaborone;210|Gagnoa;260|Gangtok;152|Garissa;293|Garoua;283|George Town;279|Ghanzi;214|Gjoa Haven;-144|" ..
+  "Guadalajara;209|Guangzhou;224|Guatemala City;204|Halifax;75|Hamburg;97|Hamilton;138|Hanga Roa;205|Hanoi;236|" ..
+  "Harare;184|Harbin;50|Hargeisa;217|Hat Yai;270|Havana;252|Helsinki;59|Heraklion;189|Hiroshima;163|" ..
+  "Ho Chi Minh City;274|Hobart;127|Hong Kong;233|Honiara;265|Honolulu;254|Houston;208|Ifrane;114|Indianapolis;118|" ..
+  "Iqaluit;-93|Irkutsk;10|Istanbul;139|İzmir;179|Jacksonville;203|Jakarta;267|Jayapura;270|Jerusalem;183|" ..
+  "Johannesburg;155|Jos;228|Juba;278|Kabul;121|Kampala;200|Kandi;277|Kankan;265|Kano;264|" ..
+  "Kansas City;125|Karachi;260|Karonga;244|Katherine;271|Kathmandu;183|Khartoum;299|Kingston;274|Kinshasa;253|" ..
+  "Kolkata;267|Kuala Lumpur;273|Kumasi;260|Kunming;157|Kuopio;34|Kuwait City;257|Kyiv;84|Kyoto;158|" ..
+  "La Ceiba;262|La Paz;237|Lagos;268|Lahore;243|Lake Havasu City;237|Lake Tekapo;87|Las Palmas de Gran Canaria;212|Las Vegas;203|" ..
+  "Launceston;131|Lhasa;76|Libreville;259|Lisbon;175|Livingstone;218|Ljubljana;109|Lodwar;293|Lomé;269|" ..
+  "London;113|Los Angeles;186|Louisville;139|Luanda;258|Lubumbashi;208|Lusaka;199|Luxembourg City;93|Lviv;78|" ..
+  "Lyon;125|Madrid;150|Mahajanga;263|Makassar;267|Makurdi;260|Malabo;263|Malé;280|Malmö;88|" ..
+  "Managua;273|Manama;265|Mandalay;280|Mango;281|Manila;284|Maputo;228|Marrakesh;196|Marseille;158|" ..
+  "Maun;224|Medan;265|Mek'ele;227|Melbourne;151|Memphis;172|Mexicali;231|Mexico City;175|Miami;249|" ..
+  "Milan;130|Milwaukee;89|Minneapolis;78|Minsk;67|Mogadishu;271|Mombasa;263|Monaco;164|Moncton;61|" ..
+  "Monterrey;223|Montreal;68|Moscow;58|Mumbai;271|Murmansk;6|Muscat;280|Mzuzu;177|N'Djamena;283|" ..
+  "Naha;231|Nairobi;178|Nakhon Ratchasima;273|Napier;146|Napoli;159|Nashville;154|Nassau;246|Ndola;203|" ..
+  "New Delhi;250|New Orleans;207|New York City;129|Ngaoundéré;220|Niamey;293|Nicosia;197|Niigata;139|Nouadhibou;213|" ..
+  "Nouakchott;257|Novosibirsk;17|Nuuk;-14|Odesa;107|Odienné;260|Oklahoma City;159|Omaha;106|Oranjestad;281|" ..
+  "Oslo;57|Ottawa;66|Ouagadougou;283|Ouahigouya;286|Ouarzazate;189|Oulu;27|Palembang;273|Palermo;185|" ..
+  "Palm Springs;245|Palmerston North;132|Panama City;280|Parakou;268|Paris;123|Perth;187|Petropavlovsk-Kamchatsky;19|Philadelphia;132|" ..
+  "Phnom Penh;283|Phoenix;239|Pittsburgh;108|Podgorica;153|Pointe-Noire;261|Pontianak;277|Port Moresby;269|Port Sudan;284|" ..
+  "Port Vila;243|Port-Gentil;260|Portland (OR);124|Porto;157|Prague;84|Praia;244|Pretoria;182|Pyongyang;108|" ..
+  "Rabat;172|Rangpur;244|Reggane;283|Reykjavík;43|Riga;62|Riyadh;260|Rome;152|Roseau;262|" ..
+  "Rostov-on-Don;99|Sacramento;163|Saint Petersburg;58|Saint-Pierre;57|Salt Lake City;116|San Antonio;208|San Diego;178|San Francisco;146|" ..
+  "San Jose;164|San José;226|San Juan;272|San Salvador;231|Sana'a;200|Santo Domingo;259|Sapporo;89|Sarajevo;101|" ..
+  "Saskatoon;33|Seattle;113|Ségou;280|Seoul;125|Seville;192|Shanghai;167|Singapore;270|Skopje;124|" ..
+  "Sochi;142|Sofia;106|Sokoto;280|Split;161|St. John's;50|St. Louis;139|Stockholm;66|Surabaya;271|" ..
+  "Suva;256|Suwałki;72|Sydney;177|Tabora;230|Tabriz;126|Taipei;230|Tallinn;64|Tamale;279|" ..
+  "Tamanrasset;217|Tampa;229|Tashkent;148|Tauranga;148|Tbilisi;129|Tegucigalpa;217|Tehran;170|Tel Aviv;200|" ..
+  "Thessaloniki;160|Thiès;240|Tijuana;178|Timbuktu;280|Tirana;152|Toamasina;234|Tokyo;154|Toliara;241|" ..
+  "Toluca;125|Toronto;94|Tripoli;200|Tromsø;29|Tucson;209|Tunis;184|Ulaanbaatar;-4|Upington;204|" ..
+  "Ürümqi;74|Vaduz;101|Valencia;183|Valletta;188|Vancouver;104|Veracruz;254|Vienna;104|Vientiane;259|" ..
+  "Villahermosa;271|Vilnius;60|Virginia Beach;158|Vladivostok;49|Warsaw;85|Washington, D.C.;146|Wau;278|Wellington;129|" ..
+  "Whitehorse;-1|Wichita;139|Willemstad;280|Winnipeg;30|Wrocław;96|Xi'an;141|Yakutsk;-88|Yangon;275|" ..
+  "Yaoundé;238|Yellowknife;-43|Yerevan;124|Yinchuan;90|Zagreb;107|Zanzibar City;260|Zürich;93|Gdańsk;83|Kraków;93"
+
+fun parse_stations () =
+  let parts = split_byte(STATION_SPEC, 124) -- '|'
+  let st_pfx  = grow ()
+  let st_mean = grow.i32 (parts.len)
+  var i = 0
+  for i < parts.len do
+    let kv = split_byte(parts[i], 59) -- ';'
+    st_pfx:push (kv[0] .. ";")
+    st_mean[i] = kv[1]:to_int
+    i = i + 1
+  end
+  StationSpec [ pfx = st_pfx, mean = st_mean, n = parts.len ]
+end
+
+fun generate_file_qz(path: str, total_rows: dbl, n_workers: int): dbl =
+  let st = parse_stations ()
+  let fd = libc.open(path, O_WRONLY_CREAT_TRC_APP, MODE_0644)
+  if fd < 0 then @.error ("onebrc: failed to open output file: " .. path) end
+
+  let ws = grow ()
+  let me = actor.self ()
+  let per_base = floor_dbl (total_rows / n_workers)
+  var rem_rows = total_rows - per_base * (n_workers * 1.0)
+  var wi = 0
+  for wi < n_workers do
+    ws:push (actor.spawn gen_qz_worker)
+    wi = wi + 1
+  end
+
+  wi = 0
+  for wi < n_workers do
+    var w_rows = per_base
+    if wi == 0 then w_rows = w_rows + rem_rows end
+    actor.send(ws[wi], [
+      fd = fd,
+      wr_fn = libc.write,
+      st_pfx = st.pfx,
+      st_mean = st.mean,
+      seed1 = 246353424 + wi * 104729,
+      seed2 = 135792468 + wi * 13001,
+      rows = w_rows,
+      reply = me
+    ])
+    wi = wi + 1
+  end
+
+  var total_bytes = 0.0
+  wi = 0
+  for wi < n_workers do
+    let r = actor.recv ()
+    total_bytes = total_bytes + r.bytes
+    actor.send(ws[wi], [ stop = true ])
+    actor.join (ws[wi])
+    wi = wi + 1
+  end
+
+  let _ = libc.close fd
+  total_bytes
+end
+
+-- ============================================================================
+-- 5. Merge, Lexical Sort, 1BRC Output Formatting & Scalar Reference Verifier
+-- ============================================================================
+fun sort_strs(arr, lo: int, hi: int) =
+  if lo >= hi then return nil end
+  let pivot = arr[(lo + hi) >> 1]
+  var i = lo
+  var j = hi
+  for i <= j do
+    for arr[i] < pivot do i = i + 1 end
+    for arr[j] > pivot do j = j - 1 end
+    if i <= j then
+      let tmp = arr[i]
+      arr[i] = arr[j]
+      arr[j] = tmp
+      i = i + 1
+      j = j - 1
+    end
+  end
+  if lo < j then sort_strs(arr, lo, j) end
+  if i < hi then sort_strs(arr, i, hi) end
+end
+
+fun merge_and_format(parts) =
+  let agg = []
+  let keys = grow ()
+  var total_rows = 0.0
+  var pi = 0
+  for pi < parts.len do
+    let part = parts[pi]
+    total_rows = total_rows + part.rows * 1.0
+    let names = part.names
+    let mins  = part.mins
+    let maxs  = part.maxs
+    let cnts  = part.cnts
+    let sums  = part.sums
+    var si = 0
+    for si < names.len do
+      let nm = names[si]
+      let cur = agg[nm]
+      if cur == nil then
+        keys:push nm
+        agg[nm] = Summary [ min = mins[si], max = maxs[si], cnt = cnts[si] * 1.0, sum = sums[si] ]
+      else
+        cur:merge(mins[si], maxs[si], cnts[si] * 1.0, sums[si])
+      end
+      si = si + 1
+    end
+    pi = pi + 1
+  end
+
+  if keys.len > 1 then sort_strs(keys, 0, keys.len - 1) end
+
+  let sb = string:new
+  sb:put "{"
+  var ki = 0
+  for ki < keys.len do
+    if ki > 0 then sb:put ", " end
+    let nm = keys[ki]
+    agg[nm]:format(nm, sb)
+    ki = ki + 1
+  end
+  sb:put "}"
+
+  [ text = sb, stations = keys.len, rows = total_rows ]
+end
+
+fun parse_naive_reference(base, file_size: dbl) =
+  let agg = []
+  let keys = grow ()
+  var rows = 0.0
+  let CHUNK = 500000000
+  var win_base = base
+  var pos = 0
+  var win_len = if file_size > CHUNK * 1.0 then CHUNK else int file_size end
+  var cur_global = 0.0
+
+  for cur_global < file_size do
+    if pos >= win_len then
+      win_base = @actor.c_ptr_add(win_base, pos)
+      let rem = file_size - cur_global
+      win_len = if rem > CHUNK * 1.0 then CHUNK else int rem end
+      pos = 0
+    end
+    if win_len - pos < 256 and cur_global + (win_len - pos) * 1.0 < file_size then
+      win_base = @actor.c_ptr_add(win_base, pos)
+      let rem = file_size - cur_global
+      win_len = if rem > CHUNK * 1.0 then CHUNK else int rem end
+      pos = 0
+    end
+
+    let name_start = pos
+    for pos < win_len and @actor.c_read(win_base, pos, 3) != 59 do
+      pos = pos + 1
+    end
+    if pos >= win_len then
+      cur_global = file_size
+    else
+      let name_len = pos - name_start
+      let nm = @actor.c_str(@actor.c_ptr_add(win_base, name_start), name_len)
+      pos = pos + 1
+
+      var neg = 0
+      if pos < win_len and @actor.c_read(win_base, pos, 3) == 45 then
+        neg = 1
+        pos = pos + 1
+      end
+      var t = 0
+      var scan_nl = 1
+      for pos < win_len and scan_nl != 0 do
+        let c = @actor.c_read(win_base, pos, 3)
+        if c == 10 then
+          pos = pos + 1
+          scan_nl = 0
+        else
+          if c >= 48 and c <= 57 then
+            t = t * 10 + (c - 48)
+          end
+          pos = pos + 1
+        end
+      end
+      if neg != 0 then t = 0 - t end
+      cur_global = cur_global + (pos - name_start) * 1.0
+
+      let e = agg[nm]
+      if e == nil then
+        keys:push nm
+        agg[nm] = Summary [ min = t, max = t, cnt = 1.0, sum = t * 1.0 ]
+      else
+        e:add_sample t
+      end
+      rows = rows + 1.0
+    end
+  end
+
+  if keys.len > 1 then sort_strs(keys, 0, keys.len - 1) end
+  let sb = string:new
+  sb:put "{"
+  var ki = 0
+  for ki < keys.len do
+    if ki > 0 then sb:put ", " end
+    let nm = keys[ki]
+    agg[nm]:format(nm, sb)
+    ki = ki + 1
+  end
+  sb:put "}"
+  [ text = sb, stations = keys.len, rows = rows ]
+end
+
+-- ============================================================================
+-- 6. Chunk Planning (`\n`-Aligned) & Multi-Actor Driver
+-- ============================================================================
+fun build_chunks(base, file_size: dbl, n_workers: int) =
+  var n_chunks = n_workers
+  for file_size / n_chunks > 900000000.0 do
+    n_chunks = n_chunks + n_workers
+  end
+  if n_chunks < 1 then n_chunks = 1 end
+
+  let chunks = grow ()
+  var start_off = 0.0
+  var ci = 0
+  for ci < n_chunks and start_off < file_size do
+    var end_off = file_size
+    if ci + 1 < n_chunks then
+      let target = floor_dbl ((file_size * ((ci + 1) * 1.0)) / n_chunks)
+      end_off = target
+      if end_off < start_off then end_off = start_off end
+      if end_off > file_size then end_off = file_size end
+      var p = ptr_advance(base, end_off)
+      var step = 0
+      let SEARCH_WIN = 268435456
+      var finding_nl = 1
+      for end_off < file_size and finding_nl != 0 do
+        let b = @actor.c_read(p, step, 3)
+        end_off = end_off + 1.0
+        step = step + 1
+        if b == 10 then
+          finding_nl = 0
+        else if step >= SEARCH_WIN then
+          p = @actor.c_ptr_add(p, step)
+          step = 0
+        end
+      end
+    end
+    let clen = int (end_off - start_off)
+    if clen > 0 then
+      chunks:push (Chunk [ ptr = ptr_advance(base, start_off), len = clen ])
+    end
+    start_off = end_off
+    ci = ci + 1
+  end
+  chunks
+end
+
+fun run_pure_quartz(chunks, n_workers: int) =
+  let me = actor.self ()
+  let ws = grow ()
+  var wi = 0
+  for wi < n_workers do
+    ws:push (actor.spawn qz_chunk_worker)
+    wi = wi + 1
+  end
+
+  let t0 = @sys.clock ()
+  var ci = 0
+  var in_flight = 0
+  let parts = grow ()
+  for ci < chunks.len do
+    let w = ws[in_flight % n_workers]
+    let ch = chunks[ci]
+    actor.send(w, [ ptr = ch.ptr, len = ch.len, reply = me ])
+    in_flight = in_flight + 1
+    ci = ci + 1
+    if in_flight == n_workers then
+      var ri = 0
+      for ri < in_flight do
+        parts:push (actor.recv ())
+        ri = ri + 1
+      end
+      in_flight = 0
+    end
+  end
+  var ri = 0
+  for ri < in_flight do
+    parts:push (actor.recv ())
+    ri = ri + 1
+  end
+
+  let merged = merge_and_format parts
+  let dt = @sys.clock () - t0
+
+  wi = 0
+  for wi < n_workers do
+    actor.send(ws[wi], [ stop = true ])
+    actor.join (ws[wi])
+    wi = wi + 1
+  end
+
+  [ dt = dt, result = merged ]
+end
+
+-- ============================================================================
+-- 7. CLI Parsing & Execution
+-- ============================================================================
+var rows_opt    = 10000000.0
+var file_opt    = ""
+var workers_opt = 0
+var print_full  = false
+var do_verify   = false
+var keep_file   = false
+
+fun parse_rows_dbl(s: str): dbl =
+  var acc = 0.0
+  var i = 0
+  for i < s.len do
+    let b = s[i]
+    if b >= 48 and b <= 57 then
+      acc = acc * 10.0 + (b - 48)
+    end
+    i = i + 1
+  end
+  acc
+end
+
+let argv = @sys.args
+var ai = 0
+for ai < argv.len do
+  let a = argv[ai]
+  if a == "--rows" and ai + 1 < argv.len then
+    rows_opt = parse_rows_dbl (argv[ai + 1])
+    ai = ai + 2
+  else if a == "--file" and ai + 1 < argv.len then
+    file_opt = argv[ai + 1]
+    keep_file = true
+    ai = ai + 2
+  else if a == "--workers" and ai + 1 < argv.len then
+    workers_opt = argv[ai + 1]:to_int
+    ai = ai + 2
+  else if a == "--print" then
+    print_full = true
+    ai = ai + 1
+  else if a == "--verify" then
+    do_verify = true
+    ai = ai + 1
+  else if a == "--keep" then
+    keep_file = true
+    ai = ai + 1
+  else
+    ai = ai + 1
+  end
+end
+
+if workers_opt <= 0 then
+  let nc = libc.sysconf SC_NPROC_ONLN
+  workers_opt = if nc > 0 then nc else 4 end
+end
+
+let custom_file = file_opt != ""
+var target_path = if custom_file then file_opt else "build/measurements_" .. str rows_opt .. ".txt" end
+
+var need_gen = false
+let probe_fd = libc.open(target_path, O_RDONLY, 0)
+if probe_fd < 0 then
+  if custom_file then @.error ("onebrc: file not found: " .. target_path) end
+  need_gen = true
+else
+  let sz = libc.lseek(probe_fd, 0, SEEK_END)
+  let _ = libc.close probe_fd
+  if sz <= 0.0 and not custom_file then need_gen = true end
+end
+
+if need_gen then
+  let tg0 = @sys.clock ()
+  let _ = generate_file_qz(target_path, rows_opt, workers_opt)
+  let tg = @sys.clock () - tg0
+  print ("Generated " .. str rows_opt .. " rows in Pure Quartz (`" .. target_path .. "`) in " .. fmt_sec tg)
+end
+
+let fd = libc.open(target_path, O_RDONLY, 0)
+if fd < 0 then @.error ("onebrc: failed to open " .. target_path) end
+let file_size = libc.lseek(fd, 0, SEEK_END) * 1.0
+if file_size <= 0.0 then @.error ("onebrc: empty file: " .. target_path) end
+
+let base = libc.mmap(cptr nil, file_size, PROT_READ, MAP_PRIVATE, fd, 0)
+if @actor.c_ptr_add(base, 1) == cptr nil then
+  let _ = libc.close fd
+  @.error "onebrc: mmap failed"
+end
+let _ = libc.madvise(base, file_size, MADV_SEQUENTIAL)
+
+let chunks = build_chunks(base, file_size, workers_opt)
+let gib = file_size / 1073741824.0
+let mib = file_size / 1048576.0
+print ("=== Pure Quartz 1BRC (" .. str (int (mib * 10.0) / 10.0) .. " MiB / " .. str (int (gib * 100.0) / 100.0) .. " GiB, " .. str workers_opt .. " actors, " .. str (chunks.len) .. " chunks) ===")
+
+let qz_run = run_pure_quartz(chunks, workers_opt)
+let qz_res = qz_run.result
+let qz_gbps = (file_size / 1000000000.0) / qz_run.dt
+let qz_mrps = (qz_res.rows / 1000000.0) / qz_run.dt
+print ("  Pure Quartz (`actor.spawn` + tail-call VM ISA): " .. fmt_sec (qz_run.dt) ..
+       "  (" .. str (int (qz_mrps * 10.0) / 10.0) .. " M rows/s, " ..
+       str (int (qz_gbps * 100.0) / 100.0) .. " GB/s, " ..
+       str (qz_res.stations) .. " stations, " .. str (qz_res.rows) .. " rows)")
+
+if do_verify then
+  let ref_res = parse_naive_reference(base, file_size)
+  if qz_res.text != ref_res.text then
+    @.error "onebrc: MISMATCH between Pure Quartz and naive reference parser!"
+  end
+  print ("  Verified: Pure Quartz == Naive Scalar Reference (" .. str (ref_res.stations) .. " stations, " .. str (ref_res.rows) .. " rows)")
+end
+
+if print_full then
+  print (qz_res.text)
+else
+  let preview = if qz_res.text.len > 140 then
+    (qz_res.text:sub(0, 80)) .. " ... " .. (qz_res.text:sub(qz_res.text.len - 50, 50))
+  else qz_res.text end
+  print ("  Output: " .. preview)
+end
+
+let _ = libc.munmap(base, file_size)
+let _ = libc.close fd
+
+if not custom_file and not keep_file then
+  let _ = libc.unlink target_path
+end

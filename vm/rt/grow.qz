@@ -490,10 +490,61 @@ c.unit grow_mod = do
     end
   end
 
+  -- A C struct array grows like any grow: its element size stays in `cap` (the layout), its byte capacity is
+  -- the raw buffer's size (`buf.aux`). The buffer doubles when full; views taken before keep the old buffer.
+  -- room for one more element of C struct array `g` (element size `es`)
+  fun carray_reserve(g, es, roots) = c.within do
+    let cg = g; let ce = es; let cr = roots
+    let need = (cg.len + u32 1) * ce
+    let have = select(cg.buf != null, cg.buf.aux, u32 0)
+    if need > have then
+      var u32 nb = select(have >= ce * u32 8, have, ce * u32 8)
+      for nb < need do
+        if nb > (u32 1 << 30) then vm_error "grow: capacity overflow" end
+        nb = nb * u32 2
+      end
+      with_immortal_of cg (fun () do
+        with_val_root (mk_ptr cg) cr (fun _gv do
+          let r = alloc_raw_for(ref (cg.h), nb, cr)
+          if cg.len != u32 0 then memcpy(r.data, cg.data, usize (cg.len) * usize ce) end
+          cg.buf = ref (r.h); cg.data = r.data
+        end)
+      end)
+    end
+  end
+
+  -- `UOP_CARRAY_PUSH_PTR`'s slow path: the buffer is full
+  export fun vm_carray_reserve_slow(g: ptr ObjGrow, regs: ptr Val, fp: ptr Val, ext: u32, mask: u32, rawmask: u32): void =
+    var GcRoots r = [ regs = regs, mask = mask, fp = fp, extent = ext, rawmask = rawmask, prev = null ]
+    let cs = cstruct_by_aux (g.h.aux)
+    if cs == null then vm_error "ffi: invalid carray" end
+    carray_reserve(g, cs.size, ref r)
+  end
+
+  fun carray_push(g, v, roots) = c.within do
+    let cg = g; let cv = v; let cr = roots
+    let cs = cstruct_by_aux (cg.h.aux)
+    if cs == null then vm_error "ffi: invalid carray" end
+    with_val_root cv cr (fun vv do
+      let es = cs.size
+      carray_reserve(cg, es, cr)
+      -- convert into the new slot through a header one element longer: the array's own length moves only
+      -- once the value converted (a mismatch raises and leaves the array as it was)
+      memset((ptr u8) (cg.data) + usize (cg.len) * usize es, 0, usize es)
+      var ObjGrow one_more = [ h = cg.h, meta = cg.meta, data = cg.data, len = cg.len + u32 1, cap = cg.cap, buf = cg.buf ]
+      cstruct_elem_set(ref one_more, i32 (cg.len), vv)
+      cg.len = cg.len + u32 1
+    end)
+  end
+
   export fun grow_push_raw(gv: Val, v: Val, roots: ptr GcRoots): void =
     let g = as_grow(gv, "push to")
-    if (g.h.aux & 255) == GK_RAW or (g.h.aux & 255) == GK_CARRAY then
-      vm_error "cannot push to fixed-size C struct or array"
+    if (g.h.aux & 255) == GK_CARRAY then
+      carray_push(g, v, roots)
+      return
+    end
+    if (g.h.aux & 255) == GK_RAW then
+      vm_error "cannot push to a fixed-size C struct"
     end
     with_val_root v roots (fun vv do
       if (g.h.aux & 255) == GK_EMPTY then
@@ -662,12 +713,13 @@ c.unit grow_mod = do
   ]
   let BUILTIN_PARAMS = [ "a", "n", "r" ]
   let BUILTIN_TYPES  = [ ptr Val, int, ptr GcRoots ]
-  fun def_builtin name body =
-    c.fn_decl(name, BUILTIN_PARAMS, BUILTIN_TYPES, Val, [ link = "", attrs = "", cname = nil ], fun ps do
+  fun def_builtin_link(name, link, body) =
+    c.fn_decl(name, BUILTIN_PARAMS, BUILTIN_TYPES, Val, [ link = link, attrs = "", cname = nil ], fun ps do
       c.raw.stmt "(void)a; (void)n; (void)r;"
       body (ps[0]) (ps[1]) (ps[2])
     end)
   end
+  fun def_builtin name body = def_builtin_link(name, "", body)
   let str_cmp_fns = grow ()
   for sc in STR_CMPS do
     let f = def_builtin (sc.fn_name) (fun a n r do mk_bool (sc.cmp (bytes_cmp (as_u8 (a[0])) (as_u8 (a[1])))) end)
@@ -687,14 +739,23 @@ c.unit grow_mod = do
     mk_ptr g
   end
 
+  export fun vm_salloc_grow_slow(dst: u32, kind: u32, n: i32, regs: ptr Val, fp: ptr Val, ext: u32, mask: u32, rawmask: u32): ptr ObjGrow =
+    var GcRoots r = [ regs = regs, mask = mask, fp = fp, extent = ext, rawmask = rawmask, prev = null ]
+    if n < 0 then vm_error "grow: expected non-negative int length" end
+    let g = grow_new_on(int dst, u8 kind, u32 n, null, ref r)
+    if kind != u32 GK_VAL and n != 0 then memset(g.data, 0, usize n * usize (elem_size (u8 kind))) end
+    g.len = u32 n
+    g
+  end
+
   let grow_ctor_fns = grow ()
   let grow_s_fns = grow ()
   for gk in GROW_KINDS do
-    let f = def_builtin ("gb_" .. gk.name) (fun a n r do mk_sized(0, u8 (lit(int, gk.tag)), a[0], null, r) end)
+    let f = def_builtin_link("gb_" .. gk.name, "export", fun a n r do mk_sized(0, u8 (lit(int, gk.tag)), a[0], null, r) end)
     grow_ctor_fns:push [ name = gk.name, nargs = 1, fn = f ]
     for d in [ 1, 2 ] do
       let sp = if d == 1 then "_s0_g" else "_s1_g" end
-      let fs = def_builtin ("gb" .. sp .. gk.name) (fun a n r do mk_sized(d, u8 (lit(int, gk.tag)), a[0], null, r) end)
+      let fs = def_builtin_link("gb" .. sp .. gk.name, "export", fun a n r do mk_sized(d, u8 (lit(int, gk.tag)), a[0], null, r) end)
       grow_s_fns:push [ name = sp .. gk.name, nargs = 1, fn = fs ]
     end
   end
@@ -755,7 +816,6 @@ c.unit grow_mod = do
       reg_builtins sm "@string." str_cmp_fns
       t = table_new_unrooted ()
       g_grow_ns = t
-      reg_builtins t "@grow." grow_ctor_fns
       reg_builtins t "@grow." [
         [ name = "push",    nargs = 2, fn = gb_push_fn ],
         [ name = "pop",     nargs = 1, fn = gb_pop ],

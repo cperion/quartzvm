@@ -63,7 +63,10 @@ let GROW_KINDS = [ "GK_EMPTY", "GK_U8", "GK_I32", "GK_F64", "GK_VAL", "GK_RAW", 
 let ACT_KINDS  = [ "ACT_VM", "ACT_CFN", "ACT_CSTRUCT" ]
 let FFI_KINDS  = [ "FFI_NONE", "FFI_D_D", "FFI_DD_D", "FFI_I_I", "FFI_II_I", "FFI_G_D", "FFI_GI_D" ]
 let TG_KINDS   = [ "TG_NONE", "TG_INT", "TG_DBL", "TG_NIL", "TG_BOOL", "TG_CLOSURE", "TG_TABLE", "TG_GROW", "TG_ACTOR", "TG_CPTR" ]
-let TY_KINDS   = [ "TY_VAL", "TY_INT", "TY_DBL", "TY_NIL", "TY_BOOL", "TY_FN", "TY_TABLE", "TY_GROW", "TY_ACTOR", "TY_STR", "TY_VOID", "TY_CPTR" ]
+let TY_KINDS   = [
+  "TY_VAL", "TY_INT", "TY_DBL", "TY_NIL", "TY_BOOL", "TY_FN", "TY_TABLE", "TY_GROW", "TY_ACTOR", "TY_STR", "TY_VOID", "TY_CPTR",
+  "TY_GROW_U8", "TY_GROW_I32", "TY_GROW_F64", "TY_GROW_VAL"
+]
 let ARG_KINDS  = [ "ARG_N", "ARG_U", "ARG_I", "ARG_J" ]
 let OBJ_FLAGS  = [ [ name = "OF_LARGE", val = 1 ], [ name = "OF_IMMORTAL", val = 2 ], [ name = "OF_S0", val = 4 ], [ name = "OF_S1", val = 8 ], [ name = "OF_SEALED", val = 16 ] ]
 
@@ -472,8 +475,12 @@ let PRIM_TYPES = [
   [ id = "TY_GROW",  name = "grow",  match = do(v) c.int (is_obj v (k_int "OBJ_GROW")) ],
   [ id = "TY_ACTOR", name = "actor", match = do(v) c.int (is_obj v (k_int "OBJ_ACTOR")) ],
   [ id = "TY_STR",   name = "str",   match = do(v) c.int (is_str v) ],
-  [ id = "TY_VOID",  name = "void",  match = do(v) c.int (v == V_NIL_C) ],
-  [ id = "TY_CPTR",  name = "cptr",  match = do(v) c.int (is_cptr v) ]
+  [ id = "TY_VOID",     name = "void",     match = do(v) c.int (v == V_NIL_C) ],
+  [ id = "TY_CPTR",     name = "cptr",     match = do(v) c.int (is_cptr v) ],
+  [ id = "TY_GROW_U8",  name = "grow.u8",  in_root = false, match = do(v) c.int (is_obj v (k_int "OBJ_GROW") and ((as_ptr T_ObjGrow v).h.aux & k_u32 "255u") == k_u32 "GK_U8") ],
+  [ id = "TY_GROW_I32", name = "grow.i32", in_root = false, match = do(v) c.int (is_obj v (k_int "OBJ_GROW") and ((as_ptr T_ObjGrow v).h.aux & k_u32 "255u") == k_u32 "GK_I32") ],
+  [ id = "TY_GROW_F64", name = "grow.f64", in_root = false, match = do(v) c.int (is_obj v (k_int "OBJ_GROW") and ((as_ptr T_ObjGrow v).h.aux & k_u32 "255u") == k_u32 "GK_F64") ],
+  [ id = "TY_GROW_VAL", name = "grow.val", in_root = false, match = do(v) c.int (is_obj v (k_int "OBJ_GROW") and ((as_ptr T_ObjGrow v).h.aux & k_u32 "255u") == k_u32 "GK_VAL") ]
 ]
 
 -- ============================================================================
@@ -557,6 +564,7 @@ let VM_VARS = [
   [ "g_is_actor", c.u8, [ tls = "TLS_LE", hdr = "objs" ] ],
   [ "g_r7", T_VAL, [ tls = "TLS_LE", hdr = "objs" ] ],
   [ "gc_audit", c.int, [ hdr = "objs" ] ],
+  [ "g_shape_metas", c.ptr (c.ptr T_ObjTable), [ hdr = "objs" ] ],
   [ "g_globals", c.arr T_VAL (c.lit(c.int, "MAX_GLOBALS")) ],
   [ "g_prog", c.ptr T_Program ],
   [ "data_stack", c.arr T_VAL (c.lit(c.int, "DATA_STACK_SLOTS")) ],
@@ -595,6 +603,9 @@ let VM_VARS = [
   [ "jit_ready", c.int ],
   [ "jit_self_inline", c.int ],
   [ "jit_cap", c.int ],
+  [ "jit_sbbv", c.int ],
+  [ "jit_sbbv_limit", c.int ],
+  [ "jit_aot_strict", c.int ],
   [ "lang_nope", c.int ],
   [ "lang_check_mode", c.int ],
   [ "diag_pretty", c.int ],
@@ -744,6 +755,7 @@ let VM_FNS_RT = [
   [ "vm_is_type",    fun (T_VAL, T_VAL, c.ptr T_VAL, c.ptr T_VAL, c.u32, c.u32, c.u32): T_VAL, [ hdr = "objs" ] ],
   [ "vm_iter_init",  fun (T_VAL, c.ptr T_VAL, c.ptr T_VAL, c.u32, c.u32, c.u32): T_VAL, [ hdr = "objs" ] ],
   [ "types_init",    fun (c.ptr T_ObjTable): c.ptr T_ObjTable ],
+  [ "types_seal",    fun (): c.void ],
   [ "type_prim_id",  fun (T_VAL): c.int ],
   [ "type_table_to_shape", fun (c.ptr T_ObjTable): c.u32 ],
   [ "control_init",  fun (c.ptr T_ObjTable): c.void ],
@@ -809,7 +821,21 @@ let VM_FNS_RT = [
   [ "grow_init",     fun (): c.ptr T_ObjTable ],
   [ "grow_init_s",   fun (c.ptr T_ObjTable): c.void ],
   [ "grow_iter_proto", fun (): c.ptr T_Proto ],
+  [ "vm_salloc_grow_slow", fun (c.u32, c.u32, c.i32, c.ptr T_VAL, c.ptr T_VAL, c.u32, c.u32, c.u32): c.ptr T_ObjGrow, [ hdr = "objs" ] ],
   [ "gb_push_fn",        fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
+  [ "gb_u8",             fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
+  [ "gb_i32",            fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
+  [ "gb_f64",            fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
+  [ "gb_val",            fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
+  [ "string_clear_fn",   fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
+  [ "gb_s0_gu8",         fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
+  [ "gb_s1_gu8",         fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
+  [ "gb_s0_gi32",        fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
+  [ "gb_s1_gi32",        fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
+  [ "gb_s0_gf64",        fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
+  [ "gb_s1_gf64",        fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
+  [ "gb_s0_gval",        fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
+  [ "gb_s1_gval",        fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
   [ "io_append_byte_fn", fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
   [ "ab_c_read",         fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
   [ "ab_c_ptr_add",      fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
@@ -827,6 +853,7 @@ let VM_FNS_RT = [
   [ "vm_grow_seti",     fun (c.ptr T_VAL, c.u32, c.u32, c.u32, c.ptr T_VAL, c.u32, c.u32, c.u32): c.void, [ hdr = "objs" ] ],
   [ "vm_grow_push",     fun (c.ptr T_VAL, c.u32, c.u32, c.ptr T_VAL, c.u32, c.u32, c.u32): c.void, [ hdr = "objs" ] ],
   [ "vm_grow_push_slow", fun (c.ptr T_ObjGrow, T_VAL, c.ptr T_VAL, c.ptr T_VAL, c.u32, c.u32, c.u32): c.void, [ hdr = "objs" ] ],
+  [ "vm_carray_reserve_slow", fun (c.ptr T_ObjGrow, c.ptr T_VAL, c.ptr T_VAL, c.u32, c.u32, c.u32): c.void, [ hdr = "objs" ] ],
   [ "vm_grow_append_slow", fun (c.ptr T_ObjGrow, c.ptr T_ObjGrow, c.ptr T_VAL, c.ptr T_VAL, c.u32, c.u32, c.u32): c.void, [ hdr = "objs" ] ],
   [ "vm_setf",          fun (c.u32, c.ptr T_VAL, c.u32, c.u32, c.ptr T_VAL, c.u32, c.u32, c.u32): c.void, [ hdr = "objs" ] ],
   [ "vm_alloc_slow",    fun (c.u32, c.ptr T_VAL, c.ptr T_VAL, c.u32, c.u32, c.u32): c.ptr c.void, [ hdr = "objs" ] ],
@@ -949,6 +976,12 @@ let VM_FNS_UPPER = [
   [ "asm_fn_bind_name",      fun (c.int, c.cstr): c.void ],
   [ "asm_meta_objs",         fun (c.ptr c.int): c.ptr (c.const T_MetaObj) ],
   [ "asm_meta_obj_find",     fun (c.ptr T_ObjHeader): c.int ],
+  [ "asm_base_nprotos",      fun (): c.int ],
+  [ "asm_prelude_raw_hash",  fun (): c.u64 ],
+  [ "asm_prelude_hash",      fun (): c.u64 ],
+  [ "asm_run_prelude_qasm",  fun (): c.void ],
+  [ "asm_alloc_proto",       fun (): c.ptr T_Proto ],
+  [ "asm_alloc_global",      fun (c.cstr, c.int, c.int): c.u32 ],
   [ "lang_load",     fun (c.cstr, c.ptr T_FILE): c.ptr T_Program ],
   [ "vm_set_args",   fun (c.int, c.ptr (c.ptr c.char)): c.void ],
   [ "svm_thread",    fun (c.ptr T_Proto): c.ptr c.void ],
@@ -968,6 +1001,7 @@ let VM_FNS_UPPER = [
   [ "cstruct_by_aux", fun (c.u32): c.ptr T_CStructMeta ],
   [ "class_of_meta",  fun (c.ptr T_ObjTable): c.u32 ],
   [ "class_meta",     fun (c.u32): c.ptr T_ObjTable ],
+  [ "shape_child_const", fun (c.u32, c.u32, T_VAL): c.u32 ],
   [ "grow_set_meta",  fun (c.ptr T_ObjGrow, c.ptr T_ObjTable): c.void ],
   [ "cstruct_get_field", fun (c.ptr T_ObjGrow, c.ptr T_CStructMeta, c.u32, c.ptr T_GcRoots, c.ptr T_VAL): c.int ],
   [ "cstruct_set_field", fun (c.ptr T_ObjGrow, c.ptr T_CStructMeta, c.u32, T_VAL): c.int ],
@@ -999,7 +1033,14 @@ let VM_FNS_UPPER = [
   [ "jit_print_stats",   fun (c.ptr T_FILE): c.void ],
   [ "jit_print_profile", fun (c.ptr T_FILE): c.void ],
   [ "jit_dump",      fun (c.cstr): c.void ],
-  [ "jit_prof_hit",  fun (c.ptr (c.const c.u64)): c.void ]
+  [ "jit_prof_hit",  fun (c.ptr (c.const c.u64)): c.void ],
+  [ "qbin_is_file",      fun (c.cstr): c.int ],
+  [ "qbin_save_program",     fun (c.ptr T_Program, c.cstr): c.int ],
+  [ "qbin_save_prelude",     fun (c.cstr): c.int ],
+  [ "qbin_try_load_prelude", fun (): c.int ],
+  [ "qbin_load_file",        fun (c.cstr, c.ptr (c.ptr T_Program), c.ptr c.char, c.usize): c.ptr T_ObjClosure ],
+  [ "qbin_loadbin_fn",   fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
+  [ "qbin_savebin_fn",   fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ]
 ]
 let VM_FNS = grow ()
 for f in VM_FNS_RT do VM_FNS:push f end

@@ -118,6 +118,7 @@ fun build_cli cfg =
         jit_tier = jit_tier, jit_nofacts = jit_nofacts, jit_nosuper = jit_nosuper,
         jit_novec = jit_novec,
         jit_profile = jit_profile, jit_trace = jit_trace, jit_self_inline = jit_self_inline, jit_cap = jit_cap,
+        jit_sbbv = jit_sbbv, jit_sbbv_limit = jit_sbbv_limit, jit_aot_strict = jit_aot_strict,
         gc_stress = gc_stress, gc_audit = gc_audit, lang_nope = lang_nope,
         lang_check_mode = lang_check_mode, diag_pretty = diag_pretty,
         sym_pe_budget = sym_pe_budget, sym_pe_rec = sym_pe_rec,
@@ -135,6 +136,8 @@ fun build_cli cfg =
         if first_arg < argc then
           if strcmp(argv[first_arg], "run") == 0 then mode = 0; first_arg = first_arg + 1
           else if strcmp(argv[first_arg], "emit") == 0 then mode = 1; first_arg = first_arg + 1
+          else if strcmp(argv[first_arg], "aot") == 0 then mode = 3; first_arg = first_arg + 1
+          else if strcmp(argv[first_arg], "aot-prelude") == 0 then mode = 4; first_arg = first_arg + 1
           else if strcmp(argv[first_arg], "check") == 0 then mode = 2; first_arg = first_arg + 1
           else if strcmp(argv[first_arg], "lsp") == 0 then mode = 0; first_arg = first_arg + 1; path = resolve_lsp_path(lsp_buf, sizeof lsp_buf) end
         end
@@ -148,7 +151,7 @@ fun build_cli cfg =
             if (i + 1) < argc then c.set_ref(st.script_argc, argc - (i + 1)); c.set_ref(st.script_argv, argv + i + 1) end
             break ()
           end
-          if path != null then
+          if path != null and st.mode == 0 then
             c.set_ref(st.script_argc, argc - i)
             c.set_ref(st.script_argv, argv + i)
             break ()
@@ -178,7 +181,7 @@ fun build_cli cfg =
         path = a
       end
 
-      if path == null then show_usage stderr; return 2 end
+      if path == null and (not cfg.is_quartz or st.mode != 4) then show_usage stderr; return 2 end
 
       if cfg.is_quartz then
         var (ptr FILE) qasm_out = null
@@ -197,13 +200,27 @@ fun build_cli cfg =
       bc_init ()
       gc_init ()
       if cfg.is_quartz then
-        if st.mode == 0 then jit_init () end
+        if st.mode == 0 or st.mode == 3 or st.mode == 4 then jit_init () end
       else
         jit_init ()
       end
       gc_enabled = 0
       gc_set_loading 1
-      if cfg.is_quartz then
+      if cfg.is_quartz and st.mode == 4 then
+        asm_begin null
+        gc_set_loading 0
+        gc_enabled = 1
+        jit_sbbv = 1
+        let opath = select(st.out_path != null, st.out_path, cstr "build/prelude.qbin")
+        if qbin_save_prelude opath == 0 then
+          fprintf(stderr, cfg.prog .. ": aot-prelude failed to write '%s'\n", opath)
+          return 2
+        end
+        return 0
+      end
+      let is_qb = int (path != null and qbin_is_file path != 0 and (not cfg.is_quartz or st.mode == 0))
+      var (ptr Program) prog = null
+      if cfg.is_quartz and is_qb == 0 then
         if st.mode == 2 then
           lang_check_mode = 1
           diag_begin_collect ()
@@ -211,9 +228,9 @@ fun build_cli cfg =
         if st.pe_override == 1 then lang_nope = select(st.mode == 2, 1, 0)
         else if st.pe_override == 0 then lang_nope = 1
         else lang_nope = select(st.mode == 1, 0, 1) end
-      end
-      let prog = if cfg.is_quartz then lang_load(path, st.qasm_out) else asm_load path end
-      if cfg.is_quartz then
+        let plen = strlen path
+        let is_qasm = int (st.mode == 3 and plen >= usize 5 and strcmp(path + plen - usize 5, ".qasm") == 0)
+        prog = if is_qasm != 0 then asm_load path else lang_load(path, st.qasm_out) end
         if st.qasm_out != null and st.qasm_out != stdout then fclose (st.qasm_out) end
         if st.mode == 2 then
           if prog != null and st.pe_override != 0 then
@@ -225,12 +242,47 @@ fun build_cli cfg =
           return select(diag_err_count () > 0, 1, 0)
         end
         if st.mode == 1 then return 0 end
+        if st.mode == 3 then
+          if prog == null then return 2 end
+          var (arr char 1024) qbin_out = zero
+          var cstr opath = st.out_path
+          if opath == null then
+            snprintf(qbin_out, sizeof qbin_out, "%s", path)
+            let n = strlen qbin_out
+            if n >= usize 3 and strcmp(qbin_out + n - usize 3, ".qz") == 0 then
+              snprintf(qbin_out + n - usize 3, usize 16, ".qbin")
+            else if n >= usize 5 and strcmp(qbin_out + n - usize 5, ".qasm") == 0 then
+              snprintf(qbin_out + n - usize 5, usize 16, ".qbin")
+            else
+              snprintf(qbin_out + n, sizeof qbin_out - n, ".qbin")
+            end
+            opath = qbin_out
+          end
+          gc_set_loading 0
+          gc_enabled = 1
+          jit_sbbv = 1
+          if qbin_save_program(prog, opath) == 0 then
+            fprintf(stderr, cfg.prog .. ": aot failed to write '%s'\n", opath)
+            return 2
+          end
+          return 0
+        end
+      else if is_qb != 0 then
+        asm_begin path
+        var (arr char 256) qerr = zero
+        if qbin_load_file(path, ref prog, qerr, sizeof qerr) == null then
+          fprintf(stderr, "%s\n", qerr)
+          return 2
+        end
+      else
+        prog = asm_load path
       end
       gc_set_loading 0
       gc_enabled = 1
 
       let t0 = now_s ()
-      if use_stack != 0 then svm_load prog else jit_load prog end
+      if use_stack != 0 then svm_load prog
+      else if is_qb == 0 then jit_load prog end
       let result = jit_run prog
       -- a script's value (its last expression) is printed unless nil
       if result != V_NIL then vm_print_m(result, null, null, u32 0, u32 0, u32 0) end
@@ -270,6 +322,15 @@ let SHARED_OPT_ITEMS = [
   [ usage = "--no-vec",        desc = "Disable LBBV vectorization",
     kind = "exact", flags = ["--no-vec"],
     action = fun st v do c.set_ref(st.jit_novec, 1) end ],
+  [ usage = "--sbbv",          desc = "Compile AOT with Static Basic Block Versioning (in-memory)",
+    kind = "exact", flags = ["--sbbv"],
+    action = fun st v do c.set_ref(st.jit_sbbv, 1) end ],
+  [ usage = "--sbbv-limit=N",  desc = "Max SBBV versions per block before merge (implies --sbbv; default: 2)",
+    kind = "prefix", prefix = "--sbbv-limit=",
+    action = fun st v do c.set_ref(st.jit_sbbv, 1); c.set_ref(st.jit_sbbv_limit, st.atoi v) end ],
+  [ usage = "--aot-strict",    desc = "Disable hybrid runtime shape stubs under --sbbv",
+    kind = "exact", flags = ["--aot-strict"],
+    action = fun st v do c.set_ref(st.jit_aot_strict, 1) end ],
   [ usage = "--cap=N",         desc = "Max versions per bytecode position before the generic one (1..255, default: 255)",
     kind = "prefix", prefix = "--cap=",
     action = fun st v do c.set_ref(st.jit_cap, st.atoi v) end ],

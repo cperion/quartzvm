@@ -1,0 +1,356 @@
+-- lib/sdl3/input.qz — SDL3 Events, Edge-Triggered Keyboard/Mouse Input & Gamepads
+--
+-- Features:
+--   * Closed `Event` union covering window, keyboard, text, mouse, and gamepad events.
+--   * `IgnoreEvents` spread table (`ev def ..IgnoreEvents; fun Quit () = stop () end`).
+--   * Zero-alloc frame-coherent `held`, `pressed`, `released`, `scancode_*`, `mouse`, and `Gamepad`.
+
+import lib.sdl3.raw
+
+fun sdl3_input_module () =
+  let raw  = sdl3_raw
+  let lib  = raw.lib
+  let libc = raw.libc
+  let CT   = raw.CType
+  let ET   = raw.EventType
+
+  union Event = def
+    Quit           = void
+    KeyDown        = [ key = int, scancode = int, mods = int, repeat = bool ]
+    KeyUp          = [ key = int, scancode = int, mods = int ]
+    TextInput      = str
+    MouseMove      = [ x = dbl, y = dbl, dx = dbl, dy = dbl ]
+    MouseDown      = [ button = int, x = dbl, y = dbl, clicks = int ]
+    MouseUp        = [ button = int, x = dbl, y = dbl ]
+    MouseWheel     = [ x = dbl, y = dbl ]
+    Resized        = [ width = int, height = int ]
+    FocusGained    = void
+    FocusLost      = void
+    GamepadAdded   = int
+    GamepadRemoved = int
+    GamepadDown    = [ id = int, button = int ]
+    GamepadUp      = [ id = int, button = int ]
+    GamepadAxis    = [ id = int, axis = int, value = dbl ]
+    Other          = int
+  end
+
+  let IgnoreEvents = def
+    fun Quit ()          = nil
+    fun KeyDown _        = nil
+    fun KeyUp _          = nil
+    fun TextInput _      = nil
+    fun MouseMove _      = nil
+    fun MouseDown _      = nil
+    fun MouseUp _        = nil
+    fun MouseWheel _     = nil
+    fun Resized _        = nil
+    fun FocusGained ()   = nil
+    fun FocusLost ()     = nil
+    fun GamepadAdded _   = nil
+    fun GamepadRemoved _ = nil
+    fun GamepadDown _    = nil
+    fun GamepadUp _      = nil
+    fun GamepadAxis _    = nil
+    fun Other _          = nil
+  end
+
+  let Key = [
+    escape = 27, enter = 13, space = 32, tab = 9, backspace = 8,
+    right = 1073741903, left = 1073741904, down = 1073741905, up = 1073741906,
+    lshift = 1073742049, rshift = 1073742053, lctrl = 1073742048, rctrl = 1073742052,
+    lalt = 1073742050, ralt = 1073742054,
+    f1 = 1073741882, f2 = 1073741883, f3 = 1073741884, f4 = 1073741885,
+    f5 = 1073741886, f6 = 1073741887, f7 = 1073741888, f8 = 1073741889,
+    f9 = 1073741890, f10 = 1073741891, f11 = 1073741892, f12 = 1073741893,
+    n0 = 48, n1 = 49, n2 = 50, n3 = 51, n4 = 52, n5 = 53, n6 = 54, n7 = 55, n8 = 56, n9 = 57,
+    a = 97, b = 98, c = 99, d = 100, e = 101, f = 102, g = 103, h = 104,
+    i = 105, j = 106, k = 107, l = 108, m = 109, n = 110, o = 111, p = 112,
+    q = 113, r = 114, s = 115, t = 116, u = 117, v = 118, w = 119, x = 120,
+    y = 121, z = 122
+  ]
+
+  let Scancode = [
+    a = 4, b = 5, c = 6, d = 7, e = 8, f = 9, g = 10, h = 11,
+    i = 12, j = 13, k = 14, l = 15, m = 16, n = 17, o = 18, p = 19,
+    q = 20, r = 21, s = 22, t = 23, u = 24, v = 25, w = 26, x = 27,
+    y = 28, z = 29,
+    n1 = 30, n2 = 31, n3 = 32, n4 = 33, n5 = 34, n6 = 35, n7 = 36, n8 = 37, n9 = 38, n0 = 39,
+    enter = 40, escape = 41, backspace = 42, tab = 43, space = 44,
+    right = 79, left = 80, down = 81, up = 82,
+    lctrl = 224, lshift = 225, lalt = 226, rctrl = 228, rshift = 229, ralt = 230
+  ]
+
+  let Mod = [
+    none   = 0,
+    lshift = 1, rshift = 2, shift = 3,
+    lctrl  = 64, rctrl = 128, ctrl = 192,
+    lalt   = 256, ralt = 512, alt = 768,
+    lgui   = 1024, rgui = 2048, gui = 3072
+  ]
+
+  let MouseButton = [
+    left = 1, middle = 2, right = 3, x1 = 4, x2 = 5,
+    lmask = 1, mmask = 2, rmask = 4
+  ]
+
+  let GamepadButton = [
+    south = 0, east = 1, west = 2, north = 3,
+    back = 4, guide = 5, start = 6,
+    left_stick = 7, right_stick = 8, left_shoulder = 9, right_shoulder = 10,
+    dpad_up = 11, dpad_down = 12, dpad_left = 13, dpad_right = 14
+  ]
+
+  let GamepadAxis = [
+    left_x = 0, left_y = 1, right_x = 2, right_y = 3,
+    left_trigger = 4, right_trigger = 5
+  ]
+
+  type Gamepad = def
+    fun held(self, button: int): bool =
+      lib.SDL_GetGamepadButton(self._ptr, button)
+    end
+    fun raw_axis(self, axis: int): int =
+      lib.SDL_GetGamepadAxis(self._ptr, axis)
+    end
+    fun axis(self, axis: int): dbl =
+      dbl (lib.SDL_GetGamepadAxis(self._ptr, axis)) / 32767.0
+    end
+    fun name self =
+      ffi.string (lib.SDL_GetGamepadName (self._ptr))
+    end
+    fun close self =
+      if not (ffi.is_null (self._ptr)) then
+        lib.SDL_CloseGamepad (self._ptr)
+        self._ptr = ffi.null
+      end
+    end
+    fun ptr self = self._ptr
+  end
+
+  fun open_gamepad(instance_id: int) =
+    let gp = lib.SDL_OpenGamepad instance_id
+    if ffi.is_null gp then nil
+    else Gamepad [ _ptr = gp ] end
+  end
+
+  fun decode_event event_buf =
+    let kind = raw.c_read(event_buf, 0, CT.u32)
+    if kind == ET.quit or kind == ET.window_close_requested then
+      Event.Quit ()
+    else if kind == ET.key_down then
+      Event.KeyDown [
+        key      = raw.c_read(event_buf, 28, CT.u32),
+        scancode = raw.c_read(event_buf, 24, CT.u32),
+        mods     = raw.c_read(event_buf, 32, CT.u16),
+        repeat   = raw.c_read(event_buf, 37, CT.u8) != 0
+      ]
+    else if kind == ET.key_up then
+      Event.KeyUp [
+        key      = raw.c_read(event_buf, 28, CT.u32),
+        scancode = raw.c_read(event_buf, 24, CT.u32),
+        mods     = raw.c_read(event_buf, 32, CT.u16)
+      ]
+    else if kind == ET.text_input then
+      Event.TextInput (ffi.string (raw.read_ptr(event_buf, 24)))
+    else if kind == ET.mouse_motion then
+      Event.MouseMove [
+        x  = raw.c_read(event_buf, 28, CT.f32),
+        y  = raw.c_read(event_buf, 32, CT.f32),
+        dx = raw.c_read(event_buf, 36, CT.f32),
+        dy = raw.c_read(event_buf, 40, CT.f32)
+      ]
+    else if kind == ET.mouse_button_down then
+      Event.MouseDown [
+        button = raw.c_read(event_buf, 24, CT.u8),
+        clicks = raw.c_read(event_buf, 26, CT.u8),
+        x      = raw.c_read(event_buf, 28, CT.f32),
+        y      = raw.c_read(event_buf, 32, CT.f32)
+      ]
+    else if kind == ET.mouse_button_up then
+      Event.MouseUp [
+        button = raw.c_read(event_buf, 24, CT.u8),
+        x      = raw.c_read(event_buf, 28, CT.f32),
+        y      = raw.c_read(event_buf, 32, CT.f32)
+      ]
+    else if kind == ET.mouse_wheel then
+      Event.MouseWheel [
+        x = raw.c_read(event_buf, 24, CT.f32),
+        y = raw.c_read(event_buf, 28, CT.f32)
+      ]
+    else if kind == ET.window_resized or kind == ET.window_pixel_size_changed then
+      Event.Resized [
+        width  = raw.c_read(event_buf, 20, CT.i32),
+        height = raw.c_read(event_buf, 24, CT.i32)
+      ]
+    else if kind == ET.window_focus_gained then
+      Event.FocusGained ()
+    else if kind == ET.window_focus_lost then
+      Event.FocusLost ()
+    else if kind == ET.gamepad_added then
+      Event.GamepadAdded (raw.c_read(event_buf, 16, CT.u32))
+    else if kind == ET.gamepad_removed then
+      Event.GamepadRemoved (raw.c_read(event_buf, 16, CT.u32))
+    else if kind == ET.gamepad_button_down then
+      Event.GamepadDown [
+        id     = raw.c_read(event_buf, 16, CT.u32),
+        button = raw.c_read(event_buf, 20, CT.u8)
+      ]
+    else if kind == ET.gamepad_button_up then
+      Event.GamepadUp [
+        id     = raw.c_read(event_buf, 16, CT.u32),
+        button = raw.c_read(event_buf, 20, CT.u8)
+      ]
+    else if kind == ET.gamepad_axis_motion then
+      Event.GamepadAxis [
+        id    = raw.c_read(event_buf, 16, CT.u32),
+        axis  = raw.c_read(event_buf, 20, CT.u8),
+        value = dbl (raw.c_read(event_buf, 24, CT.i16)) / 32767.0
+      ]
+    else
+      Event.Other kind
+    end
+  end
+
+  fun make_input_state win =
+    let event_buf = ffi.bytes 128
+    let num_keys_box = grow.i32 1
+    let raw_keys = lib.SDL_GetKeyboardState num_keys_box
+    let raw_n = num_keys_box[0]
+    let nkeys = if raw_n < 512 then raw_n else 512 end
+    let cur_keys = grow.u8 512
+    let prev_keys = grow.u8 512
+    let mouse_box = grow.i32 2       -- 2 x f32 (8 bytes) reused for SDL_GetMouseState / Relative
+    let mstate = [
+      x = 0.0, y = 0.0, dx = 0.0, dy = 0.0,
+      wheel_x = 0.0, wheel_y = 0.0,
+      buttons = 0, prev_buttons = 0
+    ]
+
+    fun begin_frame () =
+      let _cp1 = libc.memcpy(prev_keys, cur_keys, nkeys)
+      let _cp2 = libc.memcpy(cur_keys, raw_keys, nkeys)
+      mstate.prev_buttons = mstate.buttons
+      mstate.buttons = lib.SDL_GetMouseState(mouse_box, ffi.ptr_add(mouse_box, 4))
+      let nx = raw.c_read(mouse_box, 0, CT.f32)
+      let ny = raw.c_read(mouse_box, 4, CT.f32)
+      mstate.dx = nx - mstate.x
+      mstate.dy = ny - mstate.y
+      mstate.x = nx
+      mstate.y = ny
+      mstate.wheel_x = 0.0
+      mstate.wheel_y = 0.0
+    end
+
+    fun note_event ev =
+      let kind = raw.c_read(event_buf, 0, CT.u32)
+      if kind == ET.mouse_wheel then
+        mstate.wheel_x = mstate.wheel_x + raw.c_read(event_buf, 24, CT.f32)
+        mstate.wheel_y = mstate.wheel_y + raw.c_read(event_buf, 28, CT.f32)
+      end
+      ev
+    end
+
+    fun poll_all () =
+      let out = grow ()
+      for lib.SDL_PollEvent event_buf do
+        out:push (note_event (decode_event event_buf))
+      end
+      out
+    end
+
+    fun poll_into handlers =
+      for lib.SDL_PollEvent event_buf do
+        let ev = note_event (decode_event event_buf)
+        ev handlers
+      end
+    end
+
+    fun scancode_held(sc: int): bool =
+      sc >= 0 and sc < nkeys and cur_keys[sc] != 0
+    end
+
+    fun scancode_pressed(sc: int): bool =
+      sc >= 0 and sc < nkeys and cur_keys[sc] != 0 and prev_keys[sc] == 0
+    end
+
+    fun scancode_released(sc: int): bool =
+      sc >= 0 and sc < nkeys and cur_keys[sc] == 0 and prev_keys[sc] != 0
+    end
+
+    fun held(key: int): bool =
+      scancode_held (lib.SDL_GetScancodeFromKey(key, ffi.null))
+    end
+
+    fun pressed(key: int): bool =
+      scancode_pressed (lib.SDL_GetScancodeFromKey(key, ffi.null))
+    end
+
+    fun released(key: int): bool =
+      scancode_released (lib.SDL_GetScancodeFromKey(key, ffi.null))
+    end
+
+    fun mods () = lib.SDL_GetModState ()
+
+    let mouse = def
+      fun x () = mstate.x
+      fun y () = mstate.y
+      fun dx () = mstate.dx
+      fun dy () = mstate.dy
+      fun wheel_x () = mstate.wheel_x
+      fun wheel_y () = mstate.wheel_y
+      fun held(btn: int): bool =
+        let mask = 1 << (btn - 1)
+        (mstate.buttons & mask) != 0
+      end
+      fun pressed(btn: int): bool =
+        let mask = 1 << (btn - 1)
+        (mstate.buttons & mask) != 0 and (mstate.prev_buttons & mask) == 0
+      end
+      fun released(btn: int): bool =
+        let mask = 1 << (btn - 1)
+        (mstate.buttons & mask) == 0 and (mstate.prev_buttons & mask) != 0
+      end
+    end
+
+    let text_input = def
+      fun start () = raw.check(lib.SDL_StartTextInput win, "sdl3.text_input", "SDL_StartTextInput")
+      fun stop ()  = raw.check(lib.SDL_StopTextInput win, "sdl3.text_input", "SDL_StopTextInput")
+    end
+
+    let gamepad = def
+      open = open_gamepad
+    end
+
+    def
+      .begin_frame
+      .poll_all
+      .poll_into
+      .held
+      .pressed
+      .released
+      .scancode_held
+      .scancode_pressed
+      .scancode_released
+      .mods
+      .mouse
+      .text_input
+      .gamepad
+    end
+  end
+
+  def
+    .Event
+    .IgnoreEvents
+    .Key
+    .Scancode
+    .Mod
+    .MouseButton
+    .GamepadButton
+    .GamepadAxis
+    .Gamepad
+    .open_gamepad
+    .make_input_state
+  end
+end
+
+let sdl3_input = sdl3_input_module ()

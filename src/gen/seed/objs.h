@@ -117,7 +117,8 @@ enum {
   OF_LARGE = 1,
   OF_IMMORTAL = 2,
   OF_S0 = 4,
-  OF_S1 = 8
+  OF_S1 = 8,
+  OF_SEALED = 16
 };
 typedef struct ObjHeader ObjHeader;
 struct ObjHeader {
@@ -245,6 +246,7 @@ extern TLS_LE uint32_t g_sdepth[2];
 extern TLS_LE uint8_t g_is_actor;
 extern TLS_LE Val g_r7;
 extern int gc_audit;
+extern ObjTable **g_shape_metas;
 Val VM_CC vm_dispatch(VM_IARGS);
 Val VM_CC vm_tailcall_dyn(VM_ARGS);
 Val VM_CC vm_resolve_tramp(VM_ARGS);
@@ -264,12 +266,14 @@ Val vm_check_type(Val, Val, Val *, Val *, uint32_t, uint32_t, uint32_t);
 Val vm_is_type(Val, Val, Val *, Val *, uint32_t, uint32_t, uint32_t);
 Val vm_iter_init(Val, Val *, Val *, uint32_t, uint32_t, uint32_t);
 __attribute__((noreturn)) void vm_error_actor_global(void);
+ObjGrow *vm_salloc_grow_slow(uint32_t, uint32_t, int32_t, Val *, Val *, uint32_t, uint32_t, uint32_t);
 Val vm_call_cfunc(void *, uint32_t, Val *, Val *, uint32_t, uint32_t, uint32_t);
 Val vm_concat_fold(Val, Val);
 Val vm_grow_geti(Val, Val, Val *, Val *, uint32_t, uint32_t, uint32_t);
 void vm_grow_seti(Val *, uint32_t, uint32_t, uint32_t, Val *, uint32_t, uint32_t, uint32_t);
 void vm_grow_push(Val *, uint32_t, uint32_t, Val *, uint32_t, uint32_t, uint32_t);
 void vm_grow_push_slow(ObjGrow *, Val, Val *, Val *, uint32_t, uint32_t, uint32_t);
+void vm_carray_reserve_slow(ObjGrow *, Val *, Val *, uint32_t, uint32_t, uint32_t);
 void vm_grow_append_slow(ObjGrow *, ObjGrow *, Val *, Val *, uint32_t, uint32_t, uint32_t);
 void vm_setf(uint32_t, Val *, uint32_t, uint32_t, Val *, uint32_t, uint32_t, uint32_t);
 void *vm_alloc_slow(uint32_t, Val *, Val *, uint32_t, uint32_t, uint32_t);

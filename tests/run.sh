@@ -9,11 +9,11 @@
 cd "$(dirname "$0")/.."
 D=$(mktemp -d); trap 'rm -rf "$D"' EXIT
 MODES=("" "--no-facts" "--gc-audit" "--interp" "--interp --no-facts" "--interp --gc-audit"
-       "--tier=stack" "--tier=stack --gc-audit")
+       "--tier=stack" "--tier=stack --gc-audit" "--sbbv")
 # collecting at every allocation is slow: opt in with GC_STRESS=1 (`make test-gc`)
 if [ -n "$GC_STRESS" ]; then
   MODES+=("--gc-stress" "--no-facts --gc-stress" "--gc-audit --gc-stress" "--interp --gc-stress"
-          "--tier=stack --gc-stress" "--tier=stack --gc-audit --gc-stress")
+          "--tier=stack --gc-stress" "--tier=stack --gc-audit --gc-stress" "--sbbv --gc-stress")
 fi
 mode() {                         # one mode of one file against its .expect
   t=$1; k=$2; m=$3; bin=./quartz; [[ "$t" == *.qasm ]] && bin=./qvm
@@ -62,7 +62,38 @@ check_test() {                   # static/check test (`tests/check/*.qz`)
   if cmp -s "$b.expect" "$D/$k.chk.out"; then echo pass > "$D/$k.chk"
   else { echo "FAIL $t [check]"; diff "$b.expect" "$D/$k.chk.out" | head -12; } > "$D/$k.chk"; fi
 }
-export -f mode residue check_test; export D
+qbin_roundtrip() {               # `.qbin` save (`quartz aot`) + standalone load (`qvm`) roundtrip
+  t=$1; k=$2; b=${t%.*}
+  [[ "$t" == *.qz ]] || return
+  [ -f "$b.expect" ] || return
+  # Tests using frontend-only compiler builtins at runtime (`@loadstring`, `lib/staged`, `lib/lsp`, `micro`)
+  # or external C plugins (`extern`) are outside standalone `qvm` execution.
+  case "$(basename "$t")" in
+    t39_lang_micro.qz|t40_lang_grow_string.qz|t42_lang_types_extern.qz|t69_lang_micro_unit.qz|\
+    t74_lang_staged_text.qz|t75_lang_load.qz|t98_lang_load_reader_err.qz|t107_obs_salsa.qz|\
+    t113_immdb_query.qz|t117_vararg_spread_peek.qz|t122_lbbv_object.qz|t123_lbbv_staged_err.qz)
+      return ;;
+  esac
+  ./quartz aot -o "$D/$k.qbin" "$t" > "$D/$k.aot.out" 2>&1; rc=$?
+  if [[ "$t" == *_err* ]]; then
+    if [ $rc -ne 0 ]; then
+      if cmp -s "$b.expect" "$D/$k.aot.out"; then echo pass > "$D/$k.qb"
+      else { echo "FAIL $t [qbin aot err]"; diff "$b.expect" "$D/$k.aot.out" | head -8; } > "$D/$k.qb"; fi
+      return
+    fi
+    ./qvm "$D/$k.qbin" > "$D/$k.qb.out" 2>&1; rc2=$?
+    if [ $rc2 -eq 0 ]; then echo "FAIL $t [qbin]: expected an error" > "$D/$k.qb"; return; fi
+    if cmp -s "$b.expect" "$D/$k.qb.out"; then echo pass > "$D/$k.qb"
+    else { echo "FAIL $t [qbin err]"; diff "$b.expect" "$D/$k.qb.out" | head -8; } > "$D/$k.qb"; fi
+  else
+    if [ $rc -ne 0 ]; then { echo "FAIL $t [qbin aot]: exited $rc"; tail -3 "$D/$k.aot.out"; } > "$D/$k.qb"; return; fi
+    ./qvm "$D/$k.qbin" > "$D/$k.qb.out" 2>&1; rc2=$?
+    if [ $rc2 -ne 0 ]; then { echo "FAIL $t [qbin]: exited $rc2"; tail -3 "$D/$k.qb.out"; } > "$D/$k.qb"; return; fi
+    if cmp -s "$b.expect" "$D/$k.qb.out"; then echo pass > "$D/$k.qb"
+    else { echo "FAIL $t [qbin]"; diff "$b.expect" "$D/$k.qb.out" | head -8; } > "$D/$k.qb"; fi
+  fi
+}
+export -f mode residue check_test qbin_roundtrip; export D
 files=(); chk_files=()
 if [ $# -gt 0 ]; then
   for a in "$@"; do
@@ -75,6 +106,7 @@ fi
 J=${JOBS:-$(nproc)}
 if [ ${#files[@]} -gt 0 ]; then
   for i in "${!files[@]}"; do printf '%s\0%s\0' "${files[$i]}" "$i"; done | xargs -0 -n2 -P "$J" bash -c 'residue "$1" "$2"' _
+  for i in "${!files[@]}"; do printf '%s\0%s\0' "${files[$i]}" "$i"; done | xargs -0 -n2 -P "$J" bash -c 'qbin_roundtrip "$1" "$2"' _
   for i in "${!files[@]}"; do for j in "${!MODES[@]}"; do printf '%s\0%s\0%s\0%s\0' "${files[$i]}" "$i" "${MODES[$j]}" "$j"; done; done |
     xargs -0 -n4 -P "$J" bash -c 'mode "$1" "$2" "$3" "$4"' _
 fi
@@ -83,7 +115,7 @@ if [ ${#chk_files[@]} -gt 0 ]; then
 fi
 pass=0; fail=0
 for i in "${!files[@]}"; do
-  for f in "$D/$i.r" "$D/$i".m*; do
+  for f in "$D/$i.r" "$D/$i.qb" "$D/$i".m*; do
     [ -f "$f" ] || continue
     if [ "$(cat "$f")" == pass ]; then pass=$((pass+1)); else cat "$f"; fail=$((fail+1)); fi
   done

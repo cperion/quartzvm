@@ -1,8 +1,12 @@
--- vm/lang/codegen.qz — Typed Direct-Binary Wordcode Code Generator
+-- vm/lang/codegen.qz — Unified Destination-Driven Bytecode Generator
 --
--- Replaces `boot/lang.qz`'s 86-line `E0`/`Ef` text-string parser with typed plain Quartz
--- wrappers directly over `asm_fn_*`, automatically enforcing `sa_exit_all(f)` before
--- `BC_JMP(0)` (TOP), `BC_TAILCALL_STATIC`, `BC_TAILCALL_S`, `BC_RET`, and `BC_RET_N`.
+-- Compiles lowered & scope-analyzed AST nodes into the `regalloc.qz` virtual-register
+-- IR via a single destination-driven recursive pass `gen_expr(f, nid, dst)` supporting:
+--   * `D_DROP`  — discard result (side effects only)
+--   * `D_STACK` — push 1 result onto the operand stack (`fp.sd + 1`)
+--   * `D_VREG`  — materialize 1 result directly into a target virtual register
+--   * `D_MULTI` — unpack N results into `dst.dsts[0..n-1]` (jumping to `l_stop` on 0-ret)
+--   * `D_TAIL`  — return / self-loop / tailcall from the enclosing function
 
 import lib.c
 import lib.c_arena
@@ -12,493 +16,152 @@ import vm.spec.lang_spec
 
 fun emit_lang_codegen () = c.within do
   -- ==========================================================================
-  -- Typed Stack / Label / Scope / Binary Bytecode Helpers
+  -- Destination Completion & Return Helpers
   -- ==========================================================================
-  grow_vec LocalDbgs = LocalDbg
-
-  fun fid_of f = c.within do fn_of(f).fid end
-
-  fun sa_alloc_stack(f, nid) = c.within do
-    var int r = -1
-    let fp = fn_of f
-    let np = nd nid
-    if fp.sa_on != 0 and np.sa_gen == fp.sa_gen and np.sa_site != u8 0 then
-      if np.sa_k == u8 1 then r = sa_tstack f
-      else if np.sa_k == u8 2 and fp.sa_D != 0 then r = fp.sa_D - 1 end
-    end
-    r
+  static fun ret_top(f: i32): void =
+    gen_check_top(f, fn_of(f).ret_type)
+    emit_pop_p(f, 0)
+    emit_ret f
   end
 
-  fun sa_enter(f, slot) = c.within do
-    let fp = fn_of f
-    let sl = int slot
-    vbuf_pinl(BC_SCOPE_ENTER, i32 (sl * 2 + sa_tstack f))
-    fp.sa_open[fp.sa_nopen] = sl
-    fp.sa_nopen = fp.sa_nopen + 1
-  end
-
-  fun sa_exit(f, slot) = c.within do
-    vbuf_pinl(BC_SCOPE_EXIT, i32 (int slot * 2 + sa_tstack f))
-  end
-
-  fun sa_exit_all f = c.within do
-    let fp = fn_of f
-    var int i = fp.sa_nopen - 1
-    for i >= 0 do
-      sa_exit(f, fp.sa_open[i])
-      i = i - 1
+  static fun deliver_top(f: i32, dst: Dest): void =
+    switch (dst.kind):
+      case(D_DROP)  do emit_drop f end
+      case(D_STACK) do nil end
+      case(D_VREG)  do emit_pop_v(f, dst.reg) end
+      case(D_MULTI):
+        if dst.n > 0 then store_dst(f, dst.dsts[0]) else emit_drop f end
+        for i in range(1, dst.n) do store_nil_dst(f, dst.dsts[i]) end
+      end
+      case(D_TAIL)  do ret_top f end
+      default do nil end
     end
   end
 
-  static fun scope_push(f: i32): int =
-    let fp = fn_of f
-    let s = fp.scope_cur
-    fp.scope_cur = s + 1
-    if fp.scope_cur > fp.scope_max then fp.scope_max = fp.scope_cur end
-    if s > 254 then lerr(0, "function '%s' needs more than 255 locals", fp.name) end
-    s
-  end
-  static fun scope_pop(f: i32): void =
-    fn_of(f).scope_cur = fn_of(f).scope_cur - 1
-  end
-
-  fun sa_loop_slot(f, nid) = c.within do
-    var int r = -1
-    let fp = fn_of f
-    let np = nd nid
-    if fp.sa_on != 0 and np.sa_gen == fp.sa_gen and np.sa_sc > 0 and np.sa_sc <= 255 and fp.sa_need[np.sa_sc] != u8 0 then
-      r = scope_push f
+  static fun finish_nil(f: i32, dst: Dest): void =
+    switch (dst.kind):
+      case(D_DROP)  do nil end
+      case(D_STACK) do emit_push_nil f end
+      case(D_VREG)  do store_nil_dst(f, dst.reg) end
+      case(D_MULTI) do for i in range(0, dst.n) do store_nil_dst(f, dst.dsts[i]) end end
+      case(D_TAIL)  do emit_push_nil f; ret_top f end
+      default do nil end
     end
-    r
   end
 
-  fun bc_op(f, op) = c.within do raw.stmt ("(void)(" .. f._c .. ");"); vbuf_op(int op, i32 0) end
-  fun bc_opa(f, op, a) = c.within do raw.stmt ("(void)(" .. f._c .. ");"); vbuf_op(int op, i32 a) end
-  fun bc_opr(f, op, r, a) = c.within do raw.stmt ("(void)(" .. f._c .. ");"); vbuf_preg(int op, int r, i32 a) end
-  fun bc_vreg(f, op, v, a) = c.within do raw.stmt ("(void)(" .. f._c .. ");"); vbuf_vreg(int op, i32 v, i32 a) end
-  fun bc_v2v(f, dst, src) = c.within do raw.stmt ("(void)(" .. f._c .. ");"); vbuf_v2v(i32 dst, i32 src) end
-  fun bc_v2p(f, pr, src) = c.within do raw.stmt ("(void)(" .. f._c .. ");"); vbuf_v2p(int pr, i32 src) end
-  fun bc_p2v(f, dst, pr) = c.within do raw.stmt ("(void)(" .. f._c .. ");"); vbuf_p2v(i32 dst, int pr) end
-  fun bc_jmp(f, op, lbl) = c.within do raw.stmt ("(void)(" .. f._c .. ");"); vbuf_jmp(int op, int lbl + 1) end
-  fun bc_bind_top f = c.within do raw.stmt ("(void)(" .. f._c .. ");"); vbuf_lbl 0 end
-  fun bc_jmp_top f = c.within do sa_exit_all f; vbuf_jmp(BC_JMP, 0) end
-  fun bc_getf(f, sym) = c.within do raw.stmt ("(void)(" .. f._c .. ");"); vbuf_op(BC_GETF, i32 sym) end
-  fun bc_setf(f, sym) = c.within do raw.stmt ("(void)(" .. f._c .. ");"); vbuf_op(BC_SETF, i32 sym) end
-  fun bc_getf_s(f, nm) = c.within do raw.stmt ("(void)(" .. f._c .. ");"); vbuf_op(BC_GETF, i32 (sym_intern (cstr nm))) end
-  fun bc_setf_s(f, nm) = c.within do raw.stmt ("(void)(" .. f._c .. ");"); vbuf_op(BC_SETF, i32 (sym_intern (cstr nm))) end
-  fun bc_const_k(f, op, v) = c.within do vbuf_op(int op, i32 (asm_fn_const_val(fid_of f, v))) end
-  fun bc_const_fn(f, op, nm) = c.within do vbuf_op(int op, i32 (asm_fn_const_fn(fid_of f, cstr nm))) end
-  fun bc_movk_nil(f, r) = c.within do vbuf_preg(BC_MOVK_R, int r, i32 (asm_fn_const_val(fid_of f, V_NIL))) end
-  fun bc_tailcall_s(f, n) = c.within do sa_exit_all f; vbuf_op(BC_TAILCALL_S, i32 n) end
-  fun bc_tailcall_static(f, nm) = c.within do sa_exit_all f; vbuf_op(BC_TAILCALL_STATIC, i32 (asm_fn_const_fn(fid_of f, cstr nm))) end
-  fun bc_ret f = c.within do sa_exit_all f; vbuf_op(BC_RET, i32 0) end
-  fun bc_ret_n(f, n) = c.within do sa_exit_all f; vbuf_op(BC_RET_N, i32 n) end
-
-  static fun label(): int =
-    let l = L.nlabels; L.nlabels = L.nlabels + 1; l
-  end
-
-  static fun put_label(f: i32, l: int): void =
-    raw.stmt "(void)f;"
-    vbuf_lbl(l + 1)
-  end
-  static fun push(f: i32): void =
-    let fp = fn_of f
-    fp.sd = fp.sd + 1
-    if fp.sd > 3 then fprintf(stderr, "internal: scratch depth > 3 in %s\n", fp.name); exit 3 end
-  end
-  static fun pop(f: i32, k: int): void =
-    fn_of(f).sd = fn_of(f).sd - k
-  end
-
-  static fun lit_val(nid: i32): Val =
-    let np = nd nid
-    switch (np.k):
-      case(N_INT)   do return select(np.i >= i64 INT32_MIN and np.i <= i64 INT32_MAX, mk_int (i32 (np.i)), val_mkdbl (f64 (np.i))) end
-      case(N_NUM)   do return val_mkdbl (np.d) end
-      case(N_NIL)   do return V_NIL end
-      case(N_TRUE)  do return V_TRUE end
-      case(N_FALSE) do return V_FALSE end
-      case(N_STR)   do return mk_ptr (grow_from_str(np.str, np.slen, null)) end
-      default       do return V_NIL end
-    end
-    V_NIL
-  end
-
-  static fun load_cell(f: i32, v: i32): void =
-    let vp = vr v
-    switch (vp.kind):
-      case(V_LOCAL) do bc_vreg(f, BC_PUSH_R, var_vreg v, 0) end
-      case(V_GLOBAL) do bc_opa(f, BC_GETG, asm_global (vp.gname)) end
-      case(V_NONE):
-        if vp.sfn != NO_ID then bc_const_fn(f, BC_PUSH_K, fn_of(vp.sfn).name)
-        else bc_const_k(f, BC_PUSH_K, vp.cval) end
+  static fun finish_void(f: i32, dst: Dest): void =
+    switch (dst.kind):
+      case(D_DROP)  do nil end
+      case(D_STACK) do emit_push_nil f end
+      case(D_VREG)  do store_nil_dst(f, dst.reg) end
+      case(D_MULTI):
+        if dst.l_stop >= 0 then emit_jmp(BC_JMP, dst.l_stop)
+        else for i in range(0, dst.n) do store_nil_dst(f, dst.dsts[i]) end end
+      end
+      case(D_TAIL):
+        if fn_of(f).ret_type != NO_ID then emit_push_nil f; ret_top f
+        else emit_ret_n(f, 0) end
       end
       default do nil end
     end
-    push f
   end
 
-  static fun load_var(f: i32, v: i32): void =
-    load_cell(f, v)
-    if vr(v).boxed != 0 then bc_getf(f, FSYM_BOX_V) end
+  -- ==========================================================================
+  -- Runtime Type Checks & Variable Stores
+  -- ==========================================================================
+  static fun gen_check_top(f: i32, ty: i32): void =
+    if ty == NO_ID then return end
+    if is_atom_push ty == 0 then
+      let t = vtemp ()
+      emit_pop_v(f, t)
+      gen_expr(f, ty, d_stack ())
+      emit_push_v(f, t); emit_op BC_SWAP
+      emit_op BC_CHECK; sd_pop(f, 1)
+    else
+      gen_expr(f, ty, d_stack ()); emit_op BC_CHECK; sd_pop(f, 1)
+    end
   end
 
-  static fun store_dst(f: i32, d: i32): void =
-    if d < i32 0 then bc_op(f, BC_DROP)
-    else bc_vreg(f, BC_POP_R, d, 0) end
-    pop(f, 1)
-  end
-
-  static fun store_nil_dst(f: i32, d: i32): void =
-    if d < i32 0 then return end
-    bc_vreg(f, BC_MOVK_R, d, asm_fn_const_val(fid_of f, V_NIL))
-  end
-
-  fun var_dst v = c.within do var_vreg (i32 v) end
-
-  fun small nid = c.within do
-    int (nd(nid).k == N_INT and nd(nid).i >= i64 (-128) and nd(nid).i <= i64 127)
-  end
-
-  static fun is_atom_push(nid: i32): int =
-    var i32 cur_n = nid
-    for cur_n != NO_ID do
-      let np = nd cur_n
-      switch (np.k):
-        case(N_INT, N_NUM, N_NIL, N_TRUE, N_FALSE, N_STR, N_CONST, N_META_ROOT) do fallthrough () end
-        case(N_TEMP, N_VAR, N_UPV) do return 1 end
-        case(N_FN) do return int (fn_of(np.proto).upvs.len == i32 0) end
-        case(N_GETF, N_NEG, N_BNOT) do cur_n = np.a end
-        case(N_NOT) do if L.hk_not != 0 then return 0 end; cur_n = np.a end
-        case(N_BIN):
-          if np.op <= B_MUL and np.op != B_DIV and small (np.b) != 0 then cur_n = np.a
-          else return 0 end
-        end
-        default do return 0 end
+  static fun store_checked_var_vreg(f: i32, v: i32, src_t: i32, is_init: int): void =
+    let vp = vr v
+    emit_push_v(f, src_t)
+    gen_check_top(f, vp.type)
+    if vp.boxed != 0 then
+      let t2 = vtemp ()
+      emit_pop_v(f, t2)
+      if is_init != 0 then
+        emit_box_wrap(f, t2)
+        store_dst(f, var_dst v)
+      else
+        load_cell(f, v); emit_push_v(f, t2); emit_setf(f, FSYM_BOX_V)
       end
+    else if vp.kind == V_GLOBAL then
+      emit_opa(BC_SETG, i32 (asm_global (vp.gname))); sd_pop(f, 1)
+    else
+      store_dst(f, var_dst v)
     end
-    0
-  end
-
-  static fun in_place(aid: i32, d: i32, k: ptr int): int =
-    if d < i32 0 or aid == NO_ID then return 0 end
-    let ap = nd aid
-    if ap.k == N_VAR and ap.vr != NO_ID and vr(ap.vr).kind == V_LOCAL and vr(ap.vr).boxed == 0 and var_vreg (ap.vr) == d then
-      k[0] = 0; return 1
-    end
-    if ap.k == N_BIN and (ap.op == B_ADD or ap.op == B_SUB) and ap.b != NO_ID and small (ap.b) != 0 and nd(ap.b).i != i64 (-128) and
-       ap.a != NO_ID and nd(ap.a).k == N_VAR and nd(ap.a).vr != NO_ID and vr(nd(ap.a).vr).kind == V_LOCAL and vr(nd(ap.a).vr).boxed == 0 and var_vreg (nd(ap.a).vr) == d then
-      k[0] = int (select(ap.op == B_ADD, nd(ap.b).i, -(nd(ap.b).i))); return 1
-    end
-    0
-  end
-
-  static fun store_v_expr(f: i32, d: i32, init: i32): void =
-    var int ipk = 0
-    if in_place(init, d, ref ipk) != 0 then
-      if ipk == 0 then return end
-      if ipk == 1 then bc_vreg(f, BC_INC_R, d, 0); return end
-      if ipk == -1 then bc_vreg(f, BC_DEC_R, d, 0); return end
-      bc_vreg(f, BC_ADD_RI, d, ipk); return
-    end
-    if is_lit init != 0 then
-      if small init != 0 then bc_vreg(f, BC_MOVI_R, d, i32 (nd(init).i)); return end
-      bc_vreg(f, BC_MOVK_R, d, asm_fn_const_val(fid_of f, lit_val init))
-      return
-    end
-    if nd(init).k == N_CONST then
-      bc_vreg(f, BC_MOVK_R, d, asm_fn_const_val(fid_of f, nd(init).val)); return
-    end
-    if nd(init).k == N_VAR and nd(init).vr != NO_ID and vr(nd(init).vr).kind == V_LOCAL and vr(nd(init).vr).boxed == 0 then
-      let sv = var_vreg (nd(init).vr)
-      if sv != d then bc_v2v(f, d, sv) end
-      return
-    end
-    gen(f, init, 1)
-    bc_vreg(f, BC_POP_R, d, 0)
-    pop(f, 1)
   end
 
   static fun store_var(f: i32, v: i32, init: i32): void =
     let vp = vr v
     if vp.kind == V_NONE then return end
     if vp.boxed != 0 and vp.selfref != 0 then
-      bc_op(f, BC_NEWOBJ); push f
-      bc_vreg(f, BC_POP_R, var_vreg v, 0)
-      pop(f, 1)
-      gen(f, init, 1); load_cell(f, v); bc_op(f, BC_SWAP); bc_setf(f, FSYM_BOX_V); pop(f, 2)
+      emit_op BC_NEWOBJ; sd_push f
+      emit_pop_v(f, var_vreg v)
+      gen_expr(f, init, d_stack ())
+      load_cell(f, v); emit_op BC_SWAP; emit_setf(f, FSYM_BOX_V)
       return
     end
     if vp.boxed != 0 then
       if is_atom_push init == 0 then
         let t = vtemp ()
-        store_v_expr(f, t, init)
-        bc_op(f, BC_NEWOBJ); push f; bc_op(f, BC_DUP); push f; bc_vreg(f, BC_PUSH_R, t, 0); push f
-        bc_setf(f, FSYM_BOX_V); pop(f, 2)
+        gen_expr(f, init, d_vreg t)
+        emit_box_wrap(f, t)
       else
-        bc_op(f, BC_NEWOBJ); push f; bc_op(f, BC_DUP); push f; gen(f, init, 1); bc_setf(f, FSYM_BOX_V); pop(f, 2)
+        emit_op BC_NEWOBJ; sd_push f; emit_dup f
+        gen_expr(f, init, d_stack ())
+        emit_setf(f, FSYM_BOX_V)
       end
-      bc_vreg(f, BC_POP_R, var_vreg v, 0)
-      pop(f, 1)
+      emit_pop_v(f, var_vreg v)
       return
     end
     if vp.kind == V_LOCAL then
-      store_v_expr(f, var_vreg v, init)
+      gen_expr(f, init, d_vreg (var_vreg v))
       return
     end
-    gen(f, init, 1)
-    bc_opa(f, BC_SETG, asm_global (vp.gname))
-    pop(f, 1)
+    gen_expr(f, init, d_stack ())
+    emit_opa(BC_SETG, i32 (asm_global (vp.gname))); sd_pop(f, 1)
   end
 
   -- ==========================================================================
-  -- Staging Hooks & Staged Control Flow
+  -- Pair & Parallel-Assignment Evaluation
   -- ==========================================================================
-  enum HookArg = [ HA_NONE = 0, HA_INT = 1, HA_STR = 2, HA_TEMP = 3 ]
-
-  static fun gen_hook(f: i32, hv: i32, hook: cstr, flags: int, v1: long, s1: cstr, t2: i32): void =
-    let nargs = flags >> 4
-    let k1 = (flags >> 1) & 7
-    let want = flags & 1
-    let fp = fn_of f
-    let sd = fp.sd
-    var (arr i32 3) st = zero
-    var i32 rt = i32 (-1)
-    var int i = sd - 1
-    for i >= 0 do st[i] = vtemp (); bc_vreg(f, BC_POP_R, st[i], 0); i = i - 1 end
-    fp.sd = 0
-    if want != 0 then rt = vtemp () end
-    bc_v2p(f, 0, hv)
-    if nargs >= 2 and k1 == HA_TEMP then bc_v2p(f, 1, i32 v1) end
-    if nargs >= 3 and t2 >= i32 0 then bc_v2p(f, 2, t2) end
-    if nargs >= 2 and k1 != HA_TEMP then
-      if k1 == HA_INT then bc_opr(f, BC_MOVI_R, 1, v1)
-      else if k1 == HA_STR then
-        bc_opr(f, BC_MOVK_R, 1, asm_fn_const_val(fid_of f, mk_ptr (grow_from_str(s1, u32 (strlen s1), null))))
-      else bc_movk_nil(f, 1) end
-    end
-    if nargs >= 3 and t2 < i32 0 then
-      bc_opr(f, BC_MOVK_R, 2, asm_fn_const_val(fid_of f, select(t2 == i32 (-1), V_NIL, select(t2 == i32 (-3), V_TRUE, V_FALSE))))
-    end
-    bc_vreg(f, BC_PUSH_R, hv, 0); bc_getf(f, SYM_META); bc_getf_s(f, hook)
-    bc_opa(f, BC_CALL_S, nargs)
-    if want != 0 then bc_p2v(f, rt, 0) end
-    for j in range(0, sd) do bc_vreg(f, BC_PUSH_R, st[j], 0) end
-    fp.sd = sd
-    if want != 0 then bc_vreg(f, BC_PUSH_R, rt, 0); push f end
-  end
-
-  fun emit_hook1(f, hv, hook, want) =
-    gen_hook(f, i32 hv, hook, (1 << 4) | want, long 0, null, i32 (-1))
-  end
-  fun emit_hook_phase(f, hv, hook, phase, t2, want) =
-    gen_hook(f, i32 hv, hook, (3 << 4) | (1 << 1) | want, long phase, null, i32 t2)
-  end
-  fun emit_hook_str(f, hv, hook, s1, t2, want) =
-    gen_hook(f, i32 hv, hook, (3 << 4) | (2 << 1) | want, long 0, s1, i32 t2)
-  end
-  fun emit_hook_temp(f, hv, hook, t1, want) =
-    gen_hook(f, i32 hv, hook, (2 << 4) | (3 << 1) | want, long t1, null, i32 (-1))
-  end
-
-  static fun gen_hook_test(f: i32, t: i32, hook: cstr, lstaged: int): void =
-    let fp = fn_of f
-    if fp.sd > 1 then fprintf(stderr, "internal: staging test at depth %d in %s\n", fp.sd, fp.name); exit 3 end
-    let lp1 = label (); let lp2 = label ()
-    bc_vreg(f, BC_PUSH_R, t, 0); bc_getf(f, SYM_META); bc_op(f, BC_DUP); bc_jmp(f, BC_JF, lp1)
-    bc_getf_s(f, hook); bc_jmp(f, BC_JT, lstaged); bc_jmp(f, BC_JMP, lp2)
-    put_label(f, lp1); bc_op(f, BC_DROP)
-    put_label(f, lp2)
-  end
-
-  struct StageVar = [ vr = i32, upv = int, t0 = i32, t1 = i32 ]
-  grow_vec StageVars = StageVar
-
-  static fun stage_put(s: ptr StageVars, vid: i32, upv: int): void =
-    if vid == NO_ID then return end
-    for i in range(i32 0, s.len) do if s.data[i].vr == vid then return end end
-    s:push (StageVar [ vr = vid, upv = upv, t0 = i32 (-1), t1 = i32 (-1) ])
-  end
-
-  static fun stage_assigned(s: ptr StageVars, vid: i32, upv: int): void =
-    if vid != NO_ID and vr(vid).is_var != 0 and vr(vid).worded == 0 then stage_put(s, vid, upv) end
-  end
-
-  static fun stage_scan(nid: i32, s: ptr StageVars, d: ptr StageVars): void =
-    if nid == NO_ID or nd(nid).k == N_FN then return end
-    let np = nd nid
-    switch (np.k):
-      case(N_ASSIGN) do stage_assigned(s, np.vr, select(np.op != 0, int (np.i), -1)) end
-      case(N_MASSIGN):
-        for i in range(0, np.n) do
-          let tid = L.kids[np.koff + i]
-          let tp = nd tid
-          if tp.k == N_VAR then stage_assigned(s, tp.vr, -1)
-          else if tp.k == N_UPV then stage_assigned(s, tp.vr, int (tp.i)) end
-        end
-      end
-      case(N_LET, N_LETIN) do stage_put(d, np.vr, -1) end
-      case(N_MLET, N_MLETIN, N_LOOP):
-        for i in range(0, np.nvars) do stage_put(d, L.vids[np.voff + i], -1) end
-        for i in range(0, np.nivars) do stage_put(d, L.vids[np.ivoff + i], -1) end
-        stage_put(d, np.step_var, -1); stage_put(d, np.st_var, -1)
-      end
-      default do nil end
-    end
-    each_child_id(nid, do(ch) stage_scan(ch, s, d))
-  end
-
-  static fun stage_vars(f: i32, a: i32, b: i32, out_s: ptr StageVars, d_buf: ptr StageVars): void =
-    stage_scan(a, out_s, d_buf); stage_scan(b, out_s, d_buf)
-    var i32 k = i32 0
-    for i in range(i32 0, out_s.len) do
-      var int inner = 0
-      for j in range(i32 0, d_buf.len) do if d_buf.data[j].vr == out_s.data[i].vr then inner = 1 end end
-      if inner == 0 then out_s.data[k] = out_s.data[i]; k = k + i32 1 end
-    end
-    out_s.len = k
-    for i in range(i32 0, out_s.len) do
-      let t0 = vtemp ()
-      let t1 = vtemp ()
-      let nil_k = asm_fn_const_val(fid_of f, V_NIL)
-      bc_vreg(f, BC_MOVK_R, t0, nil_k)
-      bc_vreg(f, BC_MOVK_R, t1, nil_k)
-      out_s.data[i].t0 = t0
-      out_s.data[i].t1 = t1
-    end
-  end
-
-  static fun stage_load(f: i32, sv: ptr StageVar): void =
-    if sv.upv >= 0 then
-      bc_opa(f, BC_GETU, sv.upv); push f
-      if vr(sv.vr).boxed != 0 then bc_getf(f, FSYM_BOX_V) end
-    else
-      load_var(f, sv.vr)
-    end
-  end
-
-  static fun stage_save(f: i32, s: ptr StageVars, second: int): void =
-    for i in range(i32 0, s.len) do
-      let sv = ref (s.data[i])
-      stage_load(f, sv); bc_vreg(f, BC_POP_R, select(second != 0, sv.t1, sv.t0), 0); pop(f, 1)
-    end
-  end
-
-  static fun stage_restore(f: i32, s: ptr StageVars, line: int): void =
-    for i in range(i32 0, s.len) do
-      let sv = ref (s.data[i])
-      let t = mk(N_TEMP, line); nd(t).i = i64 (sv.t0)
-      let asg = mk(N_ASSIGN, line); nd(asg).vr = sv.vr; nd(asg).op = int (sv.upv >= 0); nd(asg).i = i64 (sv.upv); nd(asg).a = t
-      gen(f, asg, 0)
-    end
-  end
-
-  static fun stage_check(f: i32, s: ptr StageVars, second: int, line: int, loop: int): void =
-    for i in range(i32 0, s.len) do
-      let sv = ref (s.data[i])
-      let lok = label ()
-      let cur_t = vtemp ()
-      stage_load(f, sv); bc_vreg(f, BC_POP_R, cur_t, 0); pop(f, 1)
-      let a = mk(N_TEMP, line); nd(a).i = i64 cur_t
-      let b = mk(N_TEMP, line); nd(b).i = i64 (select(second != 0, sv.t1, sv.t0))
-      let same = mk(N_CALL, line)
-      let sh = mk(N_GETF, line); nd(sh).a = mk(N_META_ROOT, line); snprintf(nd(sh).name, 48, "same")
-      nd(same).a = sh; nd(same).n = 2
-      let skoff = alloc_kids 2; nd(same).koff = skoff; L.kids[skoff] = a; L.kids[skoff + 1] = b
-      gen(f, same, 1); bc_jmp(f, BC_JT, lok); pop(f, 1)
-      var (arr char 256) msg = zero
-      let vname = vr(sv.vr).name
-      if loop != 0 then
-        snprintf(msg, 256, "`%s` is changed by the body of a staged loop (line %d): the loop runs in the generated code, so declare it `var T %s` (C state) or compute it outside the loop", vname, line, vname)
-      else
-        snprintf(msg, 256, "`%s` gets different generation-time values in the arms of a staged `if` (line %d): declare it `var T %s` (C state) or compute it outside the branch", vname, line, vname)
-      end
-      let ms = mk(N_STR, line); nd(ms).str = str_intern msg; nd(ms).slen = u32 (strlen msg)
-      let err = mk(N_CALL, line)
-      let eh = mk(N_GETF, line); nd(eh).a = mk(N_META_ROOT, line); snprintf(nd(eh).name, 48, "error")
-      nd(err).a = eh; nd(err).n = 1
-      let ekoff = alloc_kids 1; nd(err).koff = ekoff; L.kids[ekoff] = ms
-      gen(f, err, 0)
-      put_label(f, lok)
-    end
-  end
-
-  static fun hk_enter(f: i32, hv: i32, hook: cstr, exit_label: int, sd: int): void =
-    let fp = fn_of f
-    if fp.nhk == 32 then lerr(0, "staging constructs nested more than 32 deep in '%s'", fp.name) end
-    fp.hk_hv[fp.nhk] = int hv; fp.hk_name[fp.nhk] = hook; fp.hk_exit[fp.nhk] = exit_label; fp.hk_sd[fp.nhk] = sd
-    fp.nhk = fp.nhk + 1
-  end
-
-  static fun mk_temp_node(t: i32): i32 =
-    let n = mk(N_TEMP, 0)
-    nd(n).i = i64 t
-    n
-  end
-
-  static fun let_hookable(v: i32, init: i32): int =
-    let vp = vr v
-    if L.hk_let == 0 or vp.kind == V_NONE or vp.name[0] == char 1 then return 0 end
-    switch (nd(init).k):
-      case(N_INT, N_NUM, N_NIL, N_TRUE, N_FALSE, N_STR, N_FN, N_CONST) do fallthrough () end
-      case(N_META_ROOT, N_OBJ, N_ARR, N_NOT, N_IS, N_TEMP):
-        return 0
-      end
-      default do return 1 end
-    end
-    1
-  end
-
-  static fun store_let(f: i32, v: i32, init: i32): void =
-    if let_hookable(v, init) == 0 then store_var(f, v, init); return end
-    let t = vtemp (); let lst = label (); let lend = label ()
-    let vp = vr v
-    let early = vp.boxed != 0 and vp.selfref != 0 and vp.kind == V_LOCAL
-    if early then
-      bc_op(f, BC_NEWOBJ); push f
-      bc_vreg(f, BC_POP_R, var_vreg v, 0)
-      pop(f, 1)
-    end
-    gen(f, init, 1); bc_vreg(f, BC_POP_R, t, 0); pop(f, 1)
-    gen_hook_test(f, t, "@let", lst)
-    bc_jmp(f, BC_JMP, lend)
-    put_label(f, lst)
-    var (arr char 48) nm = zero; snprintf(nm, 48, "%s", vp.name)
-    emit_hook_str(f, t, "@let", nm, select(vp.is_var != 0, -3, -2), 1)
-    bc_vreg(f, BC_POP_R, t, 0); pop(f, 1)
-    put_label(f, lend)
-    if early then
-      load_cell(f, v); bc_vreg(f, BC_PUSH_R, t, 0); push f; bc_setf(f, FSYM_BOX_V); pop(f, 2); return
-    end
-    let tn = mk_temp_node t
-    store_var(f, v, tn)
-  end
-
   static fun gen_pair(f: i32, l: i32, r: i32): void =
     if is_atom_push r != 0 then
-      gen(f, l, 1); gen(f, r, 1); return
+      gen_expr(f, l, d_stack ())
+      gen_expr(f, r, d_stack ())
+      return
     end
     let t = vtemp ()
-    store_v_expr(f, t, l)
-    gen(f, r, 1)
-    bc_vreg(f, BC_PUSH_R, t, 0); push f
-    bc_op(f, BC_SWAP)
+    gen_expr(f, l, d_vreg t)
+    gen_expr(f, r, d_stack ())
+    emit_push_v(f, t)
+    emit_op BC_SWAP
   end
 
   static fun eval_into_all(f: i32, a: ptr i32, n: int, dst: ptr (const i32)): void =
     if n == 1 then
-      if dst[0] >= i32 0 then store_v_expr(f, dst[0], a[0]) else gen(f, a[0], 0) end
+      if dst[0] >= i32 0 then gen_expr(f, a[0], d_vreg (dst[0])) else gen_expr(f, a[0], d_drop ()) end
       return
     end
     var (arr i32 8) tv = zero
     for i in range(0, n - 1) do
       tv[i] = vtemp ()
-      store_v_expr(f, tv[i], a[i])
+      gen_expr(f, a[i], d_vreg (tv[i]))
     end
-    if dst[n - 1] >= i32 0 then store_v_expr(f, dst[n - 1], a[n - 1]) else gen(f, a[n - 1], 0) end
+    if dst[n - 1] >= i32 0 then gen_expr(f, a[n - 1], d_vreg (dst[n - 1])) else gen_expr(f, a[n - 1], d_drop ()) end
     for i in range(0, n - 1) do
-      if dst[i] >= i32 0 then bc_v2v(f, dst[i], tv[i]) end
+      if dst[i] >= i32 0 then emit_mov_vv(dst[i], tv[i]) end
     end
   end
 
@@ -518,11 +181,7 @@ fun emit_lang_codegen () = c.within do
       end
     end
     if m != 0 then eval_into_all(f, rest, m, rd) end
-    for i in range(0, nip) do
-      if ipk[i] == 1 then bc_vreg(f, BC_INC_R, ip[i], 0)
-      else if ipk[i] == -1 then bc_vreg(f, BC_DEC_R, ip[i], 0)
-      else bc_vreg(f, BC_ADD_RI, ip[i], ipk[i]) end
-    end
+    for i in range(0, nip) do emit_in_place_op(ip[i], ipk[i]) end
   end
 
   static fun eval_into_phys(f: i32, a: ptr i32, n: int, pr: ptr (const int)): void =
@@ -530,11 +189,9 @@ fun emit_lang_codegen () = c.within do
     var (arr i32 8) tv = zero
     for i in range(0, n) do
       tv[i] = vtemp ()
-      store_v_expr(f, tv[i], a[i])
+      gen_expr(f, a[i], d_vreg (tv[i]))
     end
-    for i in range(0, n) do
-      bc_v2p(f, pr[i], tv[i])
-    end
+    for i in range(0, n) do emit_v2p(pr[i], tv[i]) end
   end
 
   static fun eval_args(f: i32, koff: i32, n: int): void =
@@ -550,69 +207,76 @@ fun emit_lang_codegen () = c.within do
     int (nd(cur_n).k == N_VAR or nd(cur_n).k == N_META_ROOT)
   end
 
+  -- ==========================================================================
+  -- Calls, Sequence Items, Multi-let & Multi-assign
+  -- ==========================================================================
+  static fun try_gen_sa_builtin_call(f: i32, nid: i32, is_tail: int): int =
+    let np = nd nid
+    if np.sa_bi == u8 0 then return 0 end
+    let stk = sa_alloc_stack(f, nid)
+    if stk < 0 then return 0 end
+    obs_record_sa np
+    var int direct_gk = -1
+    if np.sa_bi == u8 SABI_GROW_EMPTY then direct_gk = int GK_EMPTY
+    else if np.n == 1 and (np.sa_bi == u8 SABI_GROW_I32 or np.sa_bi == u8 SABI_GROW_F64 or np.sa_bi == u8 SABI_GROW_VAL) then
+      let k0 = L.kids[np.koff]
+      if nd(k0).k == N_INT and nd(k0).i == i64 0 then
+        direct_gk = select(np.sa_bi == u8 SABI_GROW_I32, int GK_I32, select(np.sa_bi == u8 SABI_GROW_F64, int GK_F64, int GK_VAL))
+      end
+    end
+    if direct_gk >= 0 then
+      emit_opa(BC_NEWGROW_S, i32 (direct_gk * 2 + stk))
+      if is_tail != 0 then sd_push f; ret_top f else emit_preg(BC_POP_R, 0, i32 0) end
+      return 1
+    end
+    var cstr sfx = null
+    let bi = int (np.sa_bi)
+    if bi == SABI_GROW_U8 then sfx = "gu8"
+    else if bi == SABI_GROW_I32 then sfx = "gi32"
+    else if bi == SABI_GROW_F64 then sfx = "gf64"
+    else if bi == SABI_GROW_VAL then sfx = "gval"
+    else if bi == SABI_STR_NEW then sfx = "snew"
+    else if bi == SABI_STR then sfx = "str"
+    else if bi == SABI_SUB then sfx = "sub"
+    else if bi == SABI_TAIL then sfx = "tail"
+    else if bi == SABI_LOWER then sfx = "lower"
+    else if bi == SABI_UPPER then sfx = "upper" end
+    if sfx == null then return 0 end
+    var (arr char 32) bname = zero
+    snprintf(bname, 32, "_s%d_%s", stk, sfx)
+    eval_args(f, np.koff, np.n)
+    emit_opa(BC_GETG, i32 0); emit_getf_s bname; sd_push f
+    if is_tail != 0 then emit_tailcall_s(f, np.n) else emit_opa(BC_CALL_S, i32 (np.n)) end
+    sd_pop(f, 1)
+    1
+  end
+
   static fun gen_call(f: i32, nid: i32, is_tail: int): void =
     let fp = fn_of f
     if fp.sd != 0 then fprintf(stderr, "internal: call at depth %d in %s\n", fp.sd, fp.name); exit 3 end
+    if try_gen_sa_builtin_call(f, nid, is_tail) != 0 then return end
     let np = nd nid
-    if np.sa_bi != u8 0 then
-      let stk = sa_alloc_stack(f, nid)
-      if stk >= 0 then
-        if obs_active () != 0 and np.span != u64 0 then obs_add_sa(np.span, u8 (select(np.sa_k != u8 0, np.sa_k, 3))) end
-        var int direct_gk = -1
-        if np.sa_bi == u8 SABI_GROW_EMPTY then direct_gk = int GK_EMPTY
-        else if np.n == 1 and (np.sa_bi == u8 SABI_GROW_I32 or np.sa_bi == u8 SABI_GROW_F64 or np.sa_bi == u8 SABI_GROW_VAL) then
-          let k0 = L.kids[np.koff]
-          if nd(k0).k == N_INT and nd(k0).i == i64 0 then
-            direct_gk = select(np.sa_bi == u8 SABI_GROW_I32, int GK_I32, select(np.sa_bi == u8 SABI_GROW_F64, int GK_F64, int GK_VAL))
-          end
-        end
-        if direct_gk >= 0 then
-          bc_opa(f, BC_NEWGROW_S, direct_gk * 2 + stk)
-          if is_tail != 0 then push f; ret_top f else bc_opr(f, BC_POP_R, 0, 0) end
-          return
-        end
-        var cstr sfx = null
-        let bi = int (np.sa_bi)
-        if bi == SABI_GROW_U8 then sfx = "gu8"
-        else if bi == SABI_GROW_I32 then sfx = "gi32"
-        else if bi == SABI_GROW_F64 then sfx = "gf64"
-        else if bi == SABI_GROW_VAL then sfx = "gval"
-        else if bi == SABI_STR_NEW then sfx = "snew"
-        else if bi == SABI_STR then sfx = "str"
-        else if bi == SABI_SUB then sfx = "sub"
-        else if bi == SABI_TAIL then sfx = "tail"
-        else if bi == SABI_LOWER then sfx = "lower"
-        else if bi == SABI_UPPER then sfx = "upper" end
-        if sfx != null then
-          var (arr char 32) bname = zero
-          snprintf(bname, 32, "_s%d_%s", stk, sfx)
-          eval_args(f, np.koff, np.n)
-          bc_opa(f, BC_GETG, 0); bc_getf_s(f, bname); push f
-          if is_tail != 0 then bc_tailcall_s(f, np.n) else bc_opa(f, BC_CALL_S, np.n) end
-          pop(f, 1)
-          return
-        end
-      end
-    end
     if np.proto != NO_ID then
       let callee = np.proto
       let m = fn_of(callee).nparams
       eval_args(f, np.koff, m)
       if np.n <= m then
-        if is_tail != 0 then bc_tailcall_static(f, fn_of(callee).name) else bc_const_fn(f, BC_CALL_STATIC, fn_of(callee).name) end
+        if is_tail != 0 then emit_tailcall_static(f, fn_of(callee).name)
+        else emit_const_fn(f, BC_CALL_STATIC, fn_of(callee).name) end
         return
       end
-      bc_const_fn(f, BC_CALL_STATIC, fn_of(callee).name)
+      emit_const_fn(f, BC_CALL_STATIC, fn_of(callee).name)
       var int off = m
       var i32 cp = fn_of(callee).curry
       for off < np.n do
         let take = select(cp != NO_ID, fn_of(cp).nparams, 1)
         let last = off + take >= np.n
         let t = vtemp ()
-        bc_p2v(f, t, 0)
+        emit_p2v(t, 0)
         eval_args(f, np.koff + i32 off, take)
-        bc_vreg(f, BC_PUSH_R, t, 0)
-        if is_tail != 0 and last then bc_tailcall_s(f, take) else bc_opa(f, BC_CALL_S, take) end
+        emit_push_v(f, t)
+        if is_tail != 0 and last then emit_tailcall_s(f, take) else emit_opa(BC_CALL_S, i32 take) end
+        sd_pop(f, 1)
         off = off + take
         cp = select(cp != NO_ID, fn_of(cp).curry, NO_ID)
       end
@@ -624,37 +288,95 @@ fun emit_lang_codegen () = c.within do
       for off in range(1, np.n) do
         let last = off + 1 == np.n
         let t = vtemp ()
-        bc_p2v(f, t, 0)
+        emit_p2v(t, 0)
         eval_args(f, np.koff + i32 off, 1)
-        bc_vreg(f, BC_PUSH_R, t, 0)
-        if is_tail != 0 and last then bc_tailcall_s(f, 1) else bc_opa(f, BC_CALL_S, 1) end
+        emit_push_v(f, t)
+        if is_tail != 0 and last then emit_tailcall_s(f, 1) else emit_opa(BC_CALL_S, i32 1) end
+        sd_pop(f, 1)
       end
       return
     end
     if simple_callee (np.a) != 0 then
       eval_args(f, np.koff, np.n)
-      gen(f, np.a, 1)
-      if is_tail != 0 then bc_tailcall_s(f, np.n) else bc_opa(f, BC_CALL_S, np.n) end
-      pop(f, 1)
+      gen_expr(f, np.a, d_stack ())
+      if is_tail != 0 then emit_tailcall_s(f, np.n) else emit_opa(BC_CALL_S, i32 (np.n)) end
+      sd_pop(f, 1)
     else
       let t = vtemp ()
-      store_v_expr(f, t, np.a)
+      gen_expr(f, np.a, d_vreg t)
       eval_args(f, np.koff, np.n)
-      bc_vreg(f, BC_PUSH_R, t, 0)
-      if is_tail != 0 then bc_tailcall_s(f, np.n) else bc_opa(f, BC_CALL_S, np.n) end
+      emit_push_v(f, t)
+      if is_tail != 0 then emit_tailcall_s(f, np.n) else emit_opa(BC_CALL_S, i32 (np.n)) end
+      sd_pop(f, 1)
     end
   end
 
-  static fun gen_check_top(f: i32, ty: i32): void =
-    if ty == NO_ID then return end
-    if is_atom_push ty == 0 then
-      let t = vtemp ()
-      bc_vreg(f, BC_POP_R, t, 0); pop(f, 1)
-      gen(f, ty, 1)
-      bc_vreg(f, BC_PUSH_R, t, 0); push f; bc_op(f, BC_SWAP)
-      bc_op(f, BC_CHECK); pop(f, 1)
-    else
-      gen(f, ty, 1); bc_op(f, BC_CHECK); pop(f, 1)
+  static fun gen_over_tail(f: i32, nid: i32): void =
+    let fp = fn_of f
+    let np = nd nid
+    var (arr i32 8) tv = zero
+    for i in range(0, 8) do
+      tv[i] = vtemp ()
+      gen_expr(f, L.kids[np.koff + i], d_vreg (tv[i]))
+    end
+    for i in range(0, 8) do emit_mov_vv(var_dst (fp.params[i]), tv[i]) end
+    if fp.sa_nopen > 0 then
+      sa_exit(f, fp.sa_open[0])
+      vbuf_pinl(BC_SCOPE_ENTER, i32 (fp.sa_open[0] * 2 + sa_tstack f))
+    end
+    emit_jmp(BC_JMP, fp.over_lbl - 1)
+  end
+
+  static fun gen_call_expr(f: i32, nid: i32, dst: Dest): void =
+    let fp = fn_of f
+    let np = nd nid
+    if dst.kind == D_TAIL then
+      if np.tail != 0 and fp.over_lbl != 0 and np.n == 8 then
+        let arg7 = L.kids[np.koff + 7]
+        if nd(arg7).k == N_OBJ and nd(arg7).packed != u8 0 then
+          gen_over_tail(f, nid); return
+        end
+      end
+      if np.tail != 0 then
+        var (arr i32 8) d = zero
+        for i in range(0, fp.nparams) do d[i] = var_vreg (fp.params[i]) end
+        if np.n != 0 then eval_into(f, ref (L.kids[np.koff]), np.n, d) end
+        emit_jmp_top f; return
+      end
+      if fp.ret_type == NO_ID and (fp.sa_on == 0 or np.sa_tc != u8 0) then
+        gen_call(f, nid, 1); return
+      end
+      gen_call(f, nid, 0); emit_push_p(f, 0); ret_top f; return
+    end
+    let sp = np.proto
+    if np.tail != 0 and fp.upvs.len != i32 0 then np.proto = NO_ID end
+    gen_call(f, nid, 0)
+    np.proto = sp
+    switch (dst.kind):
+      case(D_STACK) do emit_push_p(f, 0) end
+      case(D_VREG)  do emit_p2v(dst.reg, 0) end
+      case(D_MULTI):
+        if dst.l_stop >= 0 then
+          emit_op BC_PUSH_NRETS; emit_opa(BC_PUSH_I, i32 0); emit_op BC_EQ_S; emit_jmp(BC_JT, dst.l_stop)
+        end
+        if dst.n > 0 and dst.dsts[0] >= i32 0 then emit_p2v(dst.dsts[0], 0) end
+        for j in range(1, dst.n) do
+          if dst.dsts[j] < i32 0 then continue () end
+          emit_opa(BC_GET_RET, i32 j); sd_push f; store_dst(f, dst.dsts[j])
+        end
+      end
+      case(D_DROP) do if L.hk_discard != 0 then emit_discard_hook f end end
+      default do nil end
+    end
+  end
+
+  static fun gen_seq_items(f: i32, s: i32, upto: int): void =
+    let fp = fn_of f
+    let sp = nd s
+    for i in range(0, upto) do
+      let ch = L.kids[sp.koff + i]
+      gen_expr(f, ch, d_drop ())
+      if fp.over_lbl != 0 and ch == fp.over_last then put_label(fp.over_lbl - 1) end
     end
   end
 
@@ -668,24 +390,9 @@ fun emit_lang_codegen () = c.within do
       else if vr(v).kind == V_LOCAL and vr(v).boxed == 0 and vr(v).type == NO_ID then dsts[i] = var_dst v; tmps[i] = i32 (-1)
       else let t = vtemp (); dsts[i] = t; tmps[i] = t end
     end
-    gen_multi(f, np.a, dsts, np.nvars, -1)
+    gen_expr(f, np.a, d_multi(dsts, np.nvars, -1))
     for i in range(0, np.nvars) do
-      if tmps[i] < i32 0 then continue () end
-      let v = L.vids[np.voff + i]
-      let vp = vr v
-      bc_vreg(f, BC_PUSH_R, tmps[i], 0); push f
-      gen_check_top(f, vp.type)
-      if vp.boxed != 0 then
-        let t2 = vtemp ()
-        bc_vreg(f, BC_POP_R, t2, 0); pop(f, 1)
-        bc_op(f, BC_NEWOBJ); push f; bc_op(f, BC_DUP); push f; bc_vreg(f, BC_PUSH_R, t2, 0); push f
-        bc_setf(f, FSYM_BOX_V); pop(f, 2)
-        store_dst(f, var_dst v)
-      else if vp.kind == V_GLOBAL then
-        bc_opa(f, BC_SETG, asm_global (vp.gname)); pop(f, 1)
-      else
-        store_dst(f, var_dst v)
-      end
+      if tmps[i] >= i32 0 then store_checked_var_vreg(f, L.vids[np.voff + i], tmps[i], 1) end
     end
   end
 
@@ -697,130 +404,100 @@ fun emit_lang_codegen () = c.within do
       if nd(L.kids[np.koff + i]).k == N_DISCARD then dsts[i] = i32 (-1); tmps[i] = i32 (-1)
       else let t = vtemp (); dsts[i] = t; tmps[i] = t end
     end
-    gen_multi(f, np.a, dsts, np.n, -1)
+    gen_expr(f, np.a, d_multi(dsts, np.n, -1))
     for i in range(0, np.n) do
       if tmps[i] < i32 0 then continue () end
-      let lhs = L.kids[np.koff + i]
-      let lp = nd lhs
-      if lp.k == N_VAR then
-        let v = lp.vr
-        let vp = vr v
-        bc_vreg(f, BC_PUSH_R, tmps[i], 0); push f
-        gen_check_top(f, vp.type)
-        if vp.boxed != 0 then
-          let t2 = vtemp ()
-          bc_vreg(f, BC_POP_R, t2, 0); pop(f, 1)
-          load_cell(f, v); bc_vreg(f, BC_PUSH_R, t2, 0); push f; bc_setf(f, FSYM_BOX_V); pop(f, 2)
-        else if vp.kind == V_GLOBAL then
-          bc_opa(f, BC_SETG, asm_global (vp.gname)); pop(f, 1)
-        else
-          store_dst(f, var_dst v)
+      let lp = nd (L.kids[np.koff + i])
+      switch (lp.k):
+        case(N_VAR)  do store_checked_var_vreg(f, lp.vr, tmps[i], 0) end
+        case(N_UPV):
+          emit_opa(BC_GETU, i32 (lp.i)); sd_push f
+          emit_push_v(f, tmps[i]); emit_setf(f, FSYM_BOX_V)
         end
-        continue ()
-      end
-      if lp.k == N_UPV then
-        bc_opa(f, BC_GETU, int (lp.i)); push f
-        bc_vreg(f, BC_PUSH_R, tmps[i], 0); push f
-        bc_setf(f, FSYM_BOX_V); pop(f, 2)
-        continue ()
-      end
-      if lp.k == N_GETF then
-        gen(f, lp.a, 1)
-        bc_vreg(f, BC_PUSH_R, tmps[i], 0); push f
-        bc_setf_s(f, lp.name); pop(f, 2)
-        continue ()
-      end
-      if lp.k == N_GETI then
-        gen_pair(f, lp.a, lp.b)
-        bc_vreg(f, BC_PUSH_R, tmps[i], 0); push f
-        bc_op(f, BC_SETI); pop(f, 3)
+        case(N_GETF):
+          gen_expr(f, lp.a, d_stack ())
+          emit_push_v(f, tmps[i]); emit_setf_s(f, lp.name)
+        end
+        case(N_GETI):
+          gen_pair(f, lp.a, lp.b)
+          emit_push_v(f, tmps[i]); emit_op BC_SETI; sd_pop(f, 3)
+        end
+        default do nil end
       end
     end
   end
 
+  static fun gen_assign(f: i32, nid: i32): void =
+    let np = nd nid
+    if np.op == 0 and vr(np.vr).boxed == 0 then
+      store_var(f, np.vr, np.a)
+      return
+    end
+    if is_atom_push (np.a) == 0 then
+      let t = vtemp ()
+      gen_expr(f, np.a, d_vreg t)
+      if np.op != 0 then emit_opa(BC_GETU, i32 (np.i)); sd_push f else load_cell(f, np.vr) end
+      emit_push_v(f, t)
+    else
+      if np.op != 0 then emit_opa(BC_GETU, i32 (np.i)); sd_push f else load_cell(f, np.vr) end
+      gen_expr(f, np.a, d_stack ())
+    end
+    emit_setf(f, FSYM_BOX_V)
+  end
+
+  -- ==========================================================================
+  -- Loops (`while`, state-step, iterator `for`)
+  -- ==========================================================================
   static fun gen_loop_state_step(f: i32, nid: i32, sdsts: ptr i32, le: int): void =
     let np = nd nid
     var int any_ty = 0
     for i in range(0, np.nvars) do if vr(L.vids[np.voff + i]).type != NO_ID then any_ty = 1 end end
     if any_ty == 0 then
-      gen_multi(f, np.b, sdsts, np.nvars, le)
+      gen_expr(f, np.b, d_multi(sdsts, np.nvars, le))
       return
     end
     var (arr i32 8) tdst = zero
     for i in range(0, np.nvars) do tdst[i] = vtemp () end
-    gen_multi(f, np.b, tdst, np.nvars, le)
+    gen_expr(f, np.b, d_multi(tdst, np.nvars, le))
     for i in range(0, np.nvars) do
-      bc_vreg(f, BC_PUSH_R, tdst[i], 0); push f
+      emit_push_v(f, tdst[i])
       gen_check_top(f, vr(L.vids[np.voff + i]).type)
       store_dst(f, sdsts[i])
     end
   end
 
-  static fun gen_loop_exec(f: i32, nid: i32): void =
+  static fun gen_while_loop(f: i32, nid: i32): void =
+    if L.hk_while != 0 then gen_while_staged(f, nid); return end
     let np = nd nid
-    if np.op == 0 and L.hk_while == 0 then
-      let ls = sa_loop_slot(f, nid)
-      let lt = label (); let le = label ()
-      put_label(f, lt)
-      gen_jf(f, np.a, le)
-      if ls >= 0 then sa_enter(f, ls) end
-      gen(f, np.b, 0)
-      if ls >= 0 then sa_exit(f, ls); fn_of(f).sa_nopen = fn_of(f).sa_nopen - 1 end
-      bc_jmp(f, BC_JMP, lt)
-      put_label(f, le)
-      if ls >= 0 then scope_pop f end
-      return
-    end
-    if np.op == 0 then
-      let cv = vtemp (); let hv = vtemp ()
-      activity S0:
-        var sv = tmp StageVars 4
-        var dbuf = tmp StageVars 4
-        stage_vars(f, np.b, NO_ID, ref sv, ref dbuf)
-        let lst = label (); let lbody = label (); let lbend = label (); let lsend = label (); let le = label ()
-        bc_vreg(f, BC_MOVK_R, hv, asm_fn_const_val(fid_of f, V_NIL))
-        gen(f, np.a, 1); bc_vreg(f, BC_POP_R, cv, 0); pop(f, 1)
-        bc_vreg(f, BC_PUSH_R, cv, 0); bc_jmp(f, BC_JF, le)
-        gen_hook_test(f, cv, "@while", lst)
-        bc_jmp(f, BC_JMP, lbody)
-        put_label(f, lst)
-        bc_v2v(f, hv, cv)
-        emit_hook_phase(f, hv, "@while", 0, -1, 0)
-        stage_save(f, ref sv, 0)
-        put_label(f, lbody)
-        hk_enter(f, hv, "@while", lbend, 0); gen(f, np.b, 0); fn_of(f).nhk = fn_of(f).nhk - 1
-        put_label(f, lbend)
-        bc_vreg(f, BC_PUSH_R, hv, 0); bc_jmp(f, BC_JT, lsend)
-        gen_jf(f, np.a, le)
-        bc_jmp(f, BC_JMP, lbody)
-        put_label(f, lsend)
-        stage_check(f, ref sv, 0, np.line, 1)
-        emit_hook_phase(f, hv, "@while", 2, -1, 0)
-        put_label(f, le)
-      end
-      return
-    end
-    var (arr i32 8) sdsts = zero
-    for i in range(0, np.nvars) do sdsts[i] = var_dst (L.vids[np.voff + i]) end
-    if np.nvars > 0 then eval_into(f, ref (L.kids[np.koff]), np.nvars, sdsts) end
-    let lt = label (); let le = label ()
     let ls = sa_loop_slot(f, nid)
-    if np.op == 1 then
-      put_label(f, lt)
-      if ls >= 0 then sa_enter(f, ls) end
-      gen_loop_state_step(f, nid, sdsts, le)
-      if ls >= 0 then sa_exit(f, ls) end
-      bc_jmp(f, BC_JMP, lt)
-      put_label(f, le)
-      if ls >= 0 then sa_exit(f, ls); fn_of(f).sa_nopen = fn_of(f).sa_nopen - 1; scope_pop f end
-      return
-    end
-    -- op == 2: iterator loop / stateful iterator fold
+    let lt = label (); let le = label ()
+    put_label lt
+    gen_jf(f, np.a, le)
+    if ls >= 0 then sa_enter(f, ls) end
+    gen_expr(f, np.b, d_drop ())
+    if ls >= 0 then sa_exit(f, ls); fn_of(f).sa_nopen = fn_of(f).sa_nopen - 1 end
+    emit_jmp(BC_JMP, lt)
+    put_label le
+    if ls >= 0 then scope_pop f end
+  end
+
+  static fun gen_state_loop(f: i32, nid: i32, sdsts: ptr i32, ls: int, lt: int, le: int): void =
+    put_label lt
+    if ls >= 0 then sa_enter(f, ls) end
+    gen_loop_state_step(f, nid, sdsts, le)
+    if ls >= 0 then sa_exit(f, ls) end
+    emit_jmp(BC_JMP, lt)
+    put_label le
+    if ls >= 0 then sa_exit(f, ls); fn_of(f).sa_nopen = fn_of(f).sa_nopen - 1; scope_pop f end
+  end
+
+  static fun gen_iter_loop(f: i32, nid: i32, sdsts: ptr i32, ls: int, lt: int, le: int): void =
+    let np = nd nid
     let step_d = var_dst (np.step_var); let st_d = var_dst (np.st_var)
     let stg = L.hk_for != 0 and np.nvars == 0 and nd(np.a).k != N_TUPLE
     var i32 cv = i32 (-1); var i32 hv = i32 (-1)
     let lst = label (); let lbody = label (); let lsend = label ()
-    if stg then cv = vtemp (); hv = vtemp (); bc_vreg(f, BC_MOVK_R, hv, asm_fn_const_val(fid_of f, V_NIL)) end
+    if stg then cv = vtemp (); hv = vtemp (); emit_vreg(BC_MOVK_R, hv, i32 (asm_fn_const_val(fid_of f, V_NIL))) end
     activity S0:
       var sv = tmp StageVars 4
       var dbuf = tmp StageVars 4
@@ -831,198 +508,147 @@ fun emit_lang_codegen () = c.within do
         let m = select(ap.n >= 2, 2, 1)
         eval_into(f, ref (L.kids[ap.koff]), m, id)
         if m < 2 then store_nil_dst(f, st_d) end
-        for i in range(2, ap.n) do gen(f, L.kids[ap.koff + i], 0) end
+        for i in range(2, ap.n) do gen_expr(f, L.kids[ap.koff + i], d_drop ()) end
+      else if nd(np.a).k == N_CALL then
+        gen_call(f, np.a, 0)
+        if stg then emit_p2v(cv, 0); gen_hook_test(f, cv, "@for", lst) end
+        let lhave2 = label ()
+        emit_op BC_PUSH_NRETS; emit_opa(BC_PUSH_I, i32 2); emit_op BC_LT_S; emit_jmp(BC_JF, lhave2)
+        emit_preg(BC_PUSH_R, 0, i32 0); emit_op BC_ITER; emit_preg(BC_POP_R, 0, i32 0)
+        put_label lhave2
+        emit_p2v(step_d, 0)
+        emit_opa(BC_GET_RET, i32 1); sd_push f; store_dst(f, st_d)
       else
-        if nd(np.a).k == N_CALL then
-          gen_call(f, np.a, 0)
-          if stg then bc_p2v(f, cv, 0); gen_hook_test(f, cv, "@for", lst) end
-          let lhave2 = label ()
-          bc_op(f, BC_PUSH_NRETS); bc_opa(f, BC_PUSH_I, 2); bc_op(f, BC_LT_S); bc_jmp(f, BC_JF, lhave2)
-          bc_opr(f, BC_PUSH_R, 0, 0); bc_op(f, BC_ITER); bc_opr(f, BC_POP_R, 0, 0)
-          put_label(f, lhave2)
-          bc_p2v(f, step_d, 0)
-          bc_opa(f, BC_GET_RET, 1); push f; store_dst(f, st_d)
-        else
-          gen(f, np.a, 1)
-          if stg then bc_vreg(f, BC_POP_R, cv, 0); pop(f, 1); gen_hook_test(f, cv, "@for", lst); bc_vreg(f, BC_PUSH_R, cv, 0); push f end
-          bc_op(f, BC_ITER); store_dst(f, step_d)
-          bc_opa(f, BC_GET_RET, 1); push f; store_dst(f, st_d)
-        end
+        gen_expr(f, np.a, d_stack ())
+        if stg then emit_pop_v(f, cv); gen_hook_test(f, cv, "@for", lst); emit_push_v(f, cv) end
+        emit_op BC_ITER; store_dst(f, step_d)
+        emit_opa(BC_GET_RET, i32 1); sd_push f; store_dst(f, st_d)
       end
-      put_label(f, lt)
+      put_label lt
       if ls >= 0 then sa_enter(f, ls) end
       if vr(np.st_var).kind == V_LOCAL and vr(np.st_var).boxed == 0 then
-        bc_v2p(f, 0, var_vreg (np.st_var))
+        emit_v2p(0, var_vreg (np.st_var))
       else
-        load_var(f, np.st_var); bc_opr(f, BC_POP_R, 0, 0); pop(f, 1)
+        load_var(f, np.st_var); emit_pop_p(f, 0)
       end
-      load_var(f, np.step_var); bc_opa(f, BC_CALL_S, 1); pop(f, 1)
-      bc_op(f, BC_PUSH_NRETS); bc_opa(f, BC_PUSH_I, 0); bc_op(f, BC_EQ_S); bc_jmp(f, BC_JT, le)
-      bc_p2v(f, st_d, 0)
+      load_var(f, np.step_var); emit_opa(BC_CALL_S, i32 1); sd_pop(f, 1)
+      emit_op BC_PUSH_NRETS; emit_opa(BC_PUSH_I, i32 0); emit_op BC_EQ_S; emit_jmp(BC_JT, le)
+      emit_p2v(st_d, 0)
       for j in range(0, np.nivars) do
         let iv = L.vids[np.ivoff + j]
         if iv == NO_ID then continue () end
-        bc_opa(f, BC_GET_RET, j + 1); push f
+        emit_opa(BC_GET_RET, i32 (j + 1)); sd_push f
         gen_check_top(f, vr(iv).type)
         store_dst(f, var_dst iv)
       end
       if np.nvars == 0 then
         let lbend = label ()
-        if stg then put_label(f, lbody); hk_enter(f, hv, "@for", lbend, 0) end
-        gen(f, np.b, 0)
+        if stg then put_label lbody; hk_enter(f, hv, "@for", lbend, 0) end
+        gen_expr(f, np.b, d_drop ())
         if stg then
           fn_of(f).nhk = fn_of(f).nhk - 1
-          put_label(f, lbend)
-          bc_vreg(f, BC_PUSH_R, hv, 0); bc_jmp(f, BC_JT, lsend)
-          bc_jmp(f, BC_JMP, lt)
-          put_label(f, lst)
-          bc_v2v(f, hv, cv)
+          put_label lbend
+          emit_push_v(f, hv); emit_jmp(BC_JT, lsend); sd_pop(f, 1)
+          emit_jmp(BC_JMP, lt)
+          put_label lst
+          emit_mov_vv(hv, cv)
           store_nil_dst(f, step_d); store_nil_dst(f, st_d)
-          emit_hook_phase(f, hv, "@for", 0, -1, 1)
+          emit_hook_phase(f, hv, "@for", 0, i32 (-1), 1)
           let iv0 = select(np.nivars > 0, L.vids[np.ivoff], NO_ID)
-          if iv0 != NO_ID then store_dst(f, var_dst iv0) else bc_op(f, BC_DROP); pop(f, 1) end
+          if iv0 != NO_ID then store_dst(f, var_dst iv0) else emit_drop f end
           for j in range(1, np.nivars) do
             let ivj = L.vids[np.ivoff + j]
-            if ivj != NO_ID then bc_opa(f, BC_GET_RET, j); push f; store_dst(f, var_dst ivj) end
+            if ivj != NO_ID then emit_opa(BC_GET_RET, i32 j); sd_push f; store_dst(f, var_dst ivj) end
           end
           stage_save(f, ref sv, 0)
-          bc_jmp(f, BC_JMP, lbody)
-          put_label(f, lsend)
+          emit_jmp(BC_JMP, lbody)
+          put_label lsend
           stage_check(f, ref sv, 0, np.line, 1)
-          emit_hook_phase(f, hv, "@for", 2, -1, 0)
-          bc_jmp(f, BC_JMP, le)
+          emit_hook_phase(f, hv, "@for", 2, i32 (-1), 0)
+          emit_jmp(BC_JMP, le)
         end
       else
         gen_loop_state_step(f, nid, sdsts, le)
       end
       if ls >= 0 then sa_exit(f, ls) end
-      bc_jmp(f, BC_JMP, lt)
-      put_label(f, le)
+      emit_jmp(BC_JMP, lt)
+      put_label le
       if ls >= 0 then sa_exit(f, ls); fn_of(f).sa_nopen = fn_of(f).sa_nopen - 1; scope_pop f end
     end
   end
 
-  static fun gen_seq_items(f: i32, s: i32, upto: int): void =
-    let fp = fn_of f
-    let sp = nd s
-    for i in range(0, upto) do
-      let ch = L.kids[sp.koff + i]
-      gen(f, ch, 0)
-      if fp.over_lbl != 0 and ch == fp.over_last then put_label(f, fp.over_lbl - 1) end
-    end
-  end
-
-  -- A self tail call with overflow parameters: the 7 register parameters and the new overflow record (its
-  -- 8th argument, which the JIT keeps virtual) are moved into place, then the loop skips the arity check.
-  static fun gen_over_tail(f: i32, nid: i32): void =
-    let fp = fn_of f
+  static fun gen_loop_exec(f: i32, nid: i32): void =
     let np = nd nid
-    var (arr i32 8) tv = zero
-    for i in range(0, 8) do
-      tv[i] = vtemp ()
-      store_v_expr(f, tv[i], L.kids[np.koff + i])
-    end
-    for i in range(0, 8) do bc_v2v(f, var_dst (fp.params[i]), tv[i]) end
-    if fp.sa_nopen > 0 then
-      sa_exit(f, fp.sa_open[0])
-      vbuf_pinl(BC_SCOPE_ENTER, i32 (fp.sa_open[0] * 2 + sa_tstack f))
-    end
-    bc_jmp(f, BC_JMP, fp.over_lbl - 1)
+    if np.op == 0 then gen_while_loop(f, nid); return end
+    var (arr i32 8) sdsts = zero
+    for i in range(0, np.nvars) do sdsts[i] = var_dst (L.vids[np.voff + i]) end
+    if np.nvars > 0 then eval_into(f, ref (L.kids[np.koff]), np.nvars, sdsts) end
+    let lt = label (); let le = label (); let ls = sa_loop_slot(f, nid)
+    if np.op == 1 then gen_state_loop(f, nid, sdsts, ls, lt, le)
+    else gen_iter_loop(f, nid, sdsts, ls, lt, le) end
   end
 
-  static fun gen_multi(f: i32, nid: i32, dsts: ptr (const i32), want: int, l_stop: int): void =
-    frame:
-      let prev = asm_get_span ()
-      if nid != NO_ID and nd(nid).span != u64 0 then asm_set_span (nd(nid).span) end
-      on_exit do asm_set_span prev end
-      let fp = fn_of f
-      if fp.sd != 0 then fprintf(stderr, "internal: gen_multi at depth %d in %s\n", fp.sd, fp.name); exit 3 end
-      let np = nd nid
-      switch (np.k):
-        case(N_SEQ):
-          if np.n == 0 then
-            if l_stop >= 0 then bc_jmp(f, BC_JMP, l_stop); return end
-            for i in range(0, want) do store_nil_dst(f, dsts[i]) end
-            return
-          end
-          gen_seq_items(f, nid, np.n - 1)
-          gen_multi(f, L.kids[np.koff + np.n - 1], dsts, want, l_stop)
-          return
-        end
-        case(N_IF):
-          if np.c_ == NO_ID and l_stop >= 0 then
-            gen_jf(f, np.a, l_stop)
-            gen_multi(f, np.b, dsts, want, l_stop)
-            return
-          end
-          let le = label (); let lend = label ()
-          gen_jf(f, np.a, le)
-          gen_multi(f, np.b, dsts, want, l_stop)
-          bc_jmp(f, BC_JMP, lend)
-          put_label(f, le)
-          if np.c_ != NO_ID then gen_multi(f, np.c_, dsts, want, l_stop)
-          else if l_stop >= 0 then bc_jmp(f, BC_JMP, l_stop)
-          else for i in range(0, want) do store_nil_dst(f, dsts[i]) end end
-          put_label(f, lend)
-          return
-        end
-        case(N_LETIN) do store_let(f, np.vr, np.a); gen_multi(f, np.b, dsts, want, l_stop); return end
-        case(N_MLETIN) do gen_mlet(f, nid); gen_multi(f, np.b, dsts, want, l_stop); return end
-        case(N_TUPLE):
-          let m = select(np.n < want, np.n, want)
-          if m > 0 then eval_into(f, ref (L.kids[np.koff]), m, dsts) end
-          for i in range(m, np.n) do gen(f, L.kids[np.koff + i], 0) end
-          for i in range(m, want) do store_nil_dst(f, dsts[i]) end
-          return
-        end
-        case(N_CALL):
-          gen_call(f, nid, 0)
-          if l_stop >= 0 then bc_op(f, BC_PUSH_NRETS); bc_opa(f, BC_PUSH_I, 0); bc_op(f, BC_EQ_S); bc_jmp(f, BC_JT, l_stop) end
-          if want > 0 and dsts[0] >= i32 0 then
-            bc_p2v(f, dsts[0], 0)
-          end
-          for j in range(1, want) do
-            if dsts[j] < i32 0 then continue () end
-            bc_opa(f, BC_GET_RET, j); push f; store_dst(f, dsts[j])
-          end
-          return
-        end
-        case(N_LOOP):
-          gen_loop_exec(f, nid)
-          let m = select(np.nvars < want, np.nvars, want)
-          if m > 0 then
-            var (arr i32 8) vp = zero
-            for i in range(0, m) do
-              let vn = mk(N_VAR, np.line)
-              nd(vn).vr = L.vids[np.voff + i]
-              vp[i] = vn
-            end
-            eval_into(f, vp, m, dsts)
-          end
-          for i in range(m, want) do store_nil_dst(f, dsts[i]) end
-          return
-        end
-        default:
-          if want > 0 and dsts[0] >= i32 0 then store_v_expr(f, dsts[0], nid)
-          else gen(f, nid, 0) end
-          for i in range(1, want) do store_nil_dst(f, dsts[i]) end
+  static fun gen_loop_expr(f: i32, nid: i32, dst: Dest): void =
+    let np = nd nid
+    let fp = fn_of f
+    gen_loop_exec(f, nid)
+    switch (dst.kind):
+      case(D_DROP) do nil end
+      case(D_STACK):
+        if np.nvars > 0 then load_var(f, L.vids[np.voff]) else emit_push_nil f end
+      end
+      case(D_VREG):
+        if np.nvars > 0 then
+          let vn = mk(N_VAR, np.line); nd(vn).vr = L.vids[np.voff]
+          gen_expr(f, vn, dst)
+        else
+          store_nil_dst(f, dst.reg)
         end
       end
+      case(D_MULTI):
+        let m = select(np.nvars < dst.n, np.nvars, dst.n)
+        if m > 0 then
+          var (arr i32 8) vp = zero
+          for i in range(0, m) do
+            let vn = mk(N_VAR, np.line); nd(vn).vr = L.vids[np.voff + i]; vp[i] = vn
+          end
+          eval_into(f, vp, m, dst.dsts)
+        end
+        for i in range(m, dst.n) do store_nil_dst(f, dst.dsts[i]) end
+      end
+      case(D_TAIL):
+        if np.nvars > 0 then
+          var (arr int 8) d = zero
+          var (arr i32 8) vp = zero
+          for i in range(0, np.nvars) do
+            d[i] = i
+            let vn = mk(N_VAR, np.line); nd(vn).vr = L.vids[np.voff + i]; vp[i] = vn
+          end
+          eval_into_phys(f, vp, np.nvars, d)
+          if fp.ret_type != NO_ID then emit_push_p(f, 0); gen_check_top(f, fp.ret_type); emit_pop_p(f, 0) end
+          emit_ret_n(f, np.nvars)
+        else
+          finish_nil(f, dst)
+        end
+      end
+      default do nil end
     end
   end
 
-  -- A condition in branch position compiles to jumps: `and` / `or` / `not` (unhooked) never build a boolean.
+  -- ==========================================================================
+  -- Branches, Booleans & Control Flow
+  -- ==========================================================================
   static fun gen_jf(f: i32, nid: i32, lfalse: int): void =
     let np = nd nid
     if np.k == N_AND and L.hk_and == 0 then gen_jf(f, np.a, lfalse); gen_jf(f, np.b, lfalse); return end
     if np.k == N_OR and L.hk_or == 0 then
       let lt = label ()
       gen_jt(f, np.a, lt); gen_jf(f, np.b, lfalse)
-      put_label(f, lt)
+      put_label lt
       return
     end
     if np.k == N_NOT and L.hk_not == 0 then gen_jt(f, np.a, lfalse); return end
-    gen(f, nid, 1); bc_jmp(f, BC_JF, lfalse); pop(f, 1)
+    gen_expr(f, nid, d_stack ()); emit_jmp(BC_JF, lfalse); sd_pop(f, 1)
   end
 
   static fun gen_jt(f: i32, nid: i32, ltrue: int): void =
@@ -1031,143 +657,109 @@ fun emit_lang_codegen () = c.within do
     if np.k == N_AND and L.hk_and == 0 then
       let lf = label ()
       gen_jf(f, np.a, lf); gen_jt(f, np.b, ltrue)
-      put_label(f, lf)
+      put_label lf
       return
     end
     if np.k == N_NOT and L.hk_not == 0 then gen_jf(f, np.a, ltrue); return end
-    gen(f, nid, 1); bc_jmp(f, BC_JT, ltrue); pop(f, 1)
+    gen_expr(f, nid, d_stack ()); emit_jmp(BC_JT, ltrue); sd_pop(f, 1)
   end
 
   static fun gen_and(f: i32, nid: i32): void =
-    let fp = fn_of f
+    if L.hk_and != 0 then gen_and_staged(f, nid); return end
     let np = nd nid
-    if L.hk_and == 0 then
-      let lend = label ()
-      gen(f, np.a, 1); bc_op(f, BC_DUP); push f; bc_jmp(f, BC_JF, lend); pop(f, 1)
-      bc_op(f, BC_DROP); pop(f, 1); gen(f, np.b, 1)
-      put_label(f, lend)
-      return
-    end
-    if fp.sd != 0 then fprintf(stderr, "internal: and at depth %d in %s\n", fp.sd, fp.name); exit 3 end
-    let t = vtemp (); let tb = vtemp (); let lretb = label (); let lend = label ()
-    gen(f, np.a, 1); bc_op(f, BC_DUP); push f; bc_jmp(f, BC_JF, lend); pop(f, 1)
-    bc_vreg(f, BC_POP_R, t, 0); pop(f, 1)
-    gen(f, np.b, 1); bc_vreg(f, BC_POP_R, tb, 0); pop(f, 1)
-    bc_vreg(f, BC_PUSH_R, t, 0); bc_getf(f, SYM_META)
-    bc_op(f, BC_DUP); bc_op(f, BC_PUSH_NIL); bc_op(f, BC_EQ_S); bc_jmp(f, BC_JT, lretb)
-    bc_getf(f, SYM_AT_AND)
-    bc_op(f, BC_DUP); bc_op(f, BC_PUSH_NIL); bc_op(f, BC_EQ_S); bc_jmp(f, BC_JT, lretb)
-    bc_v2p(f, 0, t); bc_v2p(f, 1, tb)
-    bc_opa(f, BC_CALL_S, 2); bc_opr(f, BC_PUSH_R, 0, 0); bc_jmp(f, BC_JMP, lend)
-    put_label(f, lretb); bc_op(f, BC_DROP); bc_vreg(f, BC_PUSH_R, tb, 0)
-    put_label(f, lend); fp.sd = 1
+    let lend = label ()
+    gen_expr(f, np.a, d_stack ()); emit_dup f; emit_jmp(BC_JF, lend); sd_pop(f, 1)
+    emit_drop f; gen_expr(f, np.b, d_stack ())
+    put_label lend
   end
 
   static fun gen_or(f: i32, nid: i32): void =
-    let fp = fn_of f
+    if L.hk_or != 0 then gen_or_staged(f, nid); return end
     let np = nd nid
-    if L.hk_or == 0 then
-      let lend = label ()
-      gen(f, np.a, 1); bc_op(f, BC_DUP); push f; bc_jmp(f, BC_JT, lend); pop(f, 1)
-      bc_op(f, BC_DROP); pop(f, 1); gen(f, np.b, 1)
-      put_label(f, lend)
-      return
-    end
-    if fp.sd != 0 then fprintf(stderr, "internal: or at depth %d in %s\n", fp.sd, fp.name); exit 3 end
-    let t = vtemp (); let th = vtemp (); let tb = vtemp ()
-    let lno = label (); let levalb = label (); let lrett = label (); let lend = label ()
-    gen(f, np.a, 1); bc_vreg(f, BC_POP_R, t, 0); pop(f, 1)
-    bc_vreg(f, BC_PUSH_R, t, 0); bc_jmp(f, BC_JF, lno)
-    bc_vreg(f, BC_PUSH_R, t, 0); bc_getf(f, SYM_META)
-    bc_op(f, BC_DUP); bc_op(f, BC_PUSH_NIL); bc_op(f, BC_EQ_S); bc_jmp(f, BC_JT, lrett)
-    bc_getf(f, SYM_AT_OR)
-    bc_op(f, BC_DUP); bc_op(f, BC_PUSH_NIL); bc_op(f, BC_EQ_S); bc_jmp(f, BC_JT, lrett)
-    bc_vreg(f, BC_POP_R, th, 0); bc_jmp(f, BC_JMP, levalb)
-    put_label(f, lno); bc_vreg(f, BC_MOVK_R, th, asm_fn_const_val(fid_of f, V_NIL))
-    put_label(f, levalb); fp.sd = 0
-    gen(f, np.b, 1)
-    bc_vreg(f, BC_PUSH_R, th, 0); bc_op(f, BC_PUSH_NIL); bc_op(f, BC_EQ_S); bc_jmp(f, BC_JT, lend)
-    bc_vreg(f, BC_POP_R, tb, 0); bc_v2p(f, 0, t); bc_v2p(f, 1, tb); bc_vreg(f, BC_PUSH_R, th, 0)
-    bc_opa(f, BC_CALL_S, 2); bc_opr(f, BC_PUSH_R, 0, 0); bc_jmp(f, BC_JMP, lend)
-    put_label(f, lrett); bc_op(f, BC_DROP); bc_vreg(f, BC_PUSH_R, t, 0)
-    put_label(f, lend); fp.sd = 1
+    let lend = label ()
+    gen_expr(f, np.a, d_stack ()); emit_dup f; emit_jmp(BC_JT, lend); sd_pop(f, 1)
+    emit_drop f; gen_expr(f, np.b, d_stack ())
+    put_label lend
   end
 
-  static fun gen_if(f: i32, nid: i32, want: int): void =
+  static fun gen_if(f: i32, nid: i32, dst: Dest): void =
+    if L.hk_if != 0 and dst.kind != D_MULTI then gen_if_staged(f, nid, dst); return end
     let fp = fn_of f
     let np = nd nid
-    if L.hk_if == 0 then
-      let le = label (); let lend = label ()
-      gen_jf(f, np.a, le)
-      let sd0 = fp.sd
-      gen(f, np.b, want)
-      if np.c_ != NO_ID or want != 0 then bc_jmp(f, BC_JMP, lend) end
-      put_label(f, le); fp.sd = sd0
-      if np.c_ != NO_ID then gen(f, np.c_, want) else if want != 0 then bc_op(f, BC_PUSH_NIL); push f end
-      if np.c_ != NO_ID or want != 0 then put_label(f, lend) end
+    let sd0 = fp.sd
+    if dst.kind == D_MULTI and np.c_ == NO_ID and dst.l_stop >= 0 then
+      gen_jf(f, np.a, dst.l_stop)
+      gen_expr(f, np.b, dst)
       return
     end
-    let cv = vtemp (); let hv = vtemp (); let vt = vtemp (); let sd0 = fp.sd
-    activity S0:
-      var sv = tmp StageVars 4
-      var dbuf = tmp StageVars 4
-      stage_vars(f, np.b, np.c_, ref sv, ref dbuf)
-      let lst = label (); let lthen = label (); let lthen_x = label (); let lthen_n = label ()
-      let lelse = label (); let lelse_x = label (); let lend = label ()
-      gen(f, np.a, 1); bc_vreg(f, BC_POP_R, cv, 0); pop(f, 1)
-      bc_vreg(f, BC_MOVK_R, hv, asm_fn_const_val(fid_of f, V_NIL))
-      bc_vreg(f, BC_PUSH_R, cv, 0); bc_jmp(f, BC_JF, lelse)
-      gen_hook_test(f, cv, "@if", lst)
-      bc_jmp(f, BC_JMP, lthen)
-      put_label(f, lst)
-      bc_v2v(f, hv, cv)
-      emit_hook_phase(f, hv, "@if", 0, -1, 0)
-      stage_save(f, ref sv, 0)
-      put_label(f, lthen)
-      hk_enter(f, hv, "@if", lthen_x, sd0 + want); gen(f, np.b, want); fp.nhk = fp.nhk - 1
-      put_label(f, lthen_x)
-      bc_vreg(f, BC_PUSH_R, hv, 0); bc_jmp(f, BC_JF, lthen_n)
-      if want != 0 then bc_vreg(f, BC_POP_R, vt, 0); pop(f, 1) end
-      if np.c_ != NO_ID then
-        stage_save(f, ref sv, 1); stage_restore(f, ref sv, np.line)
-        emit_hook_phase(f, hv, "@if", 1, select(want != 0, int vt, -1), 0)
-        bc_jmp(f, BC_JMP, lelse)
-      else
-        stage_check(f, ref sv, 0, np.line, 0)
-        emit_hook_phase(f, hv, "@if", 2, select(want != 0, int vt, -1), want)
-        bc_jmp(f, BC_JMP, lend)
+    let le = label ()
+    gen_jf(f, np.a, le)
+    gen_expr(f, np.b, dst)
+    if dst.kind == D_TAIL then
+      put_label le; fp.sd = sd0
+      if np.c_ != NO_ID then gen_expr(f, np.c_, dst) else finish_void(f, dst) end
+      return
+    end
+    let need_merge = np.c_ != NO_ID or dst.kind != D_DROP
+    let lend = select(need_merge, label (), -1)
+    if need_merge then emit_jmp(BC_JMP, lend) end
+    put_label le; fp.sd = sd0
+    if np.c_ != NO_ID then gen_expr(f, np.c_, dst) else finish_void(f, dst) end
+    if need_merge then
+      put_label lend
+      fp.sd = select(dst.kind == D_STACK, sd0 + 1, sd0)
+    end
+  end
+
+  -- ==========================================================================
+  -- Constructors, Binary Ops, Returns & Closures
+  -- ==========================================================================
+  static fun gen_tuple(f: i32, nid: i32, dst: Dest): void =
+    let fp = fn_of f
+    let np = nd nid
+    switch (dst.kind):
+      case(D_DROP) do for i in range(0, np.n) do gen_expr(f, L.kids[np.koff + i], d_drop ()) end end
+      case(D_STACK):
+        if np.n > 1 then
+          let t = vtemp ()
+          gen_expr(f, L.kids[np.koff], d_vreg t)
+          for i in range(1, np.n) do gen_expr(f, L.kids[np.koff + i], d_drop ()) end
+          emit_push_v(f, t)
+        else
+          gen_expr(f, L.kids[np.koff], d_stack ())
+        end
       end
-      put_label(f, lthen_n); fp.sd = sd0 + want
-      bc_jmp(f, BC_JMP, lend)
-      put_label(f, lelse); fp.sd = sd0
-      if np.c_ != NO_ID then
-        hk_enter(f, hv, "@if", lelse_x, sd0 + want)
-        gen(f, np.c_, want)
-        fp.nhk = fp.nhk - 1
-        put_label(f, lelse_x)
-        bc_vreg(f, BC_PUSH_R, hv, 0); bc_jmp(f, BC_JF, lend)
-        if want != 0 then bc_vreg(f, BC_POP_R, vt, 0); pop(f, 1) end
-        stage_check(f, ref sv, 1, np.line, 0)
-        emit_hook_phase(f, hv, "@if", 2, select(want != 0, int vt, -1), want)
-      else
-        if want != 0 then bc_op(f, BC_PUSH_NIL); push f end
+      case(D_VREG):
+        if np.n > 0 then
+          gen_expr(f, L.kids[np.koff], dst)
+          for i in range(1, np.n) do gen_expr(f, L.kids[np.koff + i], d_drop ()) end
+        else
+          store_nil_dst(f, dst.reg)
+        end
       end
-      put_label(f, lend); fp.sd = sd0 + want
+      case(D_MULTI):
+        let m = select(np.n < dst.n, np.n, dst.n)
+        if m > 0 then eval_into(f, ref (L.kids[np.koff]), m, dst.dsts) end
+        for i in range(m, np.n) do gen_expr(f, L.kids[np.koff + i], d_drop ()) end
+        for i in range(m, dst.n) do store_nil_dst(f, dst.dsts[i]) end
+      end
+      case(D_TAIL):
+        var (arr int 8) d = zero
+        for i in range(0, np.n) do d[i] = i end
+        eval_into_phys(f, ref (L.kids[np.koff]), np.n, d)
+        if fp.ret_type != NO_ID then emit_push_p(f, 0); gen_check_top(f, fp.ret_type); emit_pop_p(f, 0) end
+        emit_ret_n(f, np.n)
+      end
+      default do nil end
     end
   end
 
   static fun gen_arr(f: i32, nid: i32): void =
     let np = nd nid
-    var (arr int 256) heavy = zero
     if np.n > 256 then lerr(np.line, "more than 256 elements in one grow literal") end
-    for i in range(0, np.n) do
-      let ch = L.kids[np.koff + i]
-      if is_atom_push ch == 0 then
-        let t = vtemp ()
-        store_v_expr(f, t, ch)
-        heavy[i] = int t + 1
-      end
-    end
+    obs_record_sa np
+    var (arr int 256) heavy = zero
+    preeval_kids(f, np.koff, np.n, -1, heavy)
     var int gk = 0
     if np.n > 0 and np.packed == u8 0 then
       var int all_i = 1; var int all_f = 1
@@ -1180,93 +772,122 @@ fun emit_lang_codegen () = c.within do
     end
     let gks = select(np.packed != u8 0, int GK_VAL, gk)
     let stk = sa_alloc_stack(f, nid)
-    if stk >= 0 then bc_opa(f, BC_NEWGROW_S, gks * 2 + stk)
-    else if np.packed != u8 0 then bc_opa(f, BC_NEWGROW, int GK_VAL) else bc_opa(f, BC_NEWGROW, gk) end
-    push f
+    if stk >= 0 then emit_opa(BC_NEWGROW_S, i32 (gks * 2 + stk))
+    else emit_opa(BC_NEWGROW, i32 gks) end
+    sd_push f
     for i in range(0, np.n) do
-      bc_op(f, BC_DUP); push f
-      if heavy[i] != 0 then bc_vreg(f, BC_PUSH_R, i32 (heavy[i] - 1), 0); push f else gen(f, L.kids[np.koff + i], 1) end
-      bc_op(f, BC_PUSH); pop(f, 2)
+      emit_dup f
+      push_kid_or_tmp(f, L.kids[np.koff + i], heavy[i])
+      emit_op BC_PUSH; sd_pop(f, 2)
     end
   end
 
   static fun gen_obj(f: i32, nid: i32): void =
     let fp = fn_of f
     let np = nd nid
-    var (arr int 256) heavy = zero
     if np.n > 256 then lerr(np.line, "more than 256 fields in one constructor") end
+    obs_record_sa np
+    var (arr int 256) heavy = zero
+    var int last_sp = -1
     if np.op != 0 then
       if fp.sd != 0 then fprintf(stderr, "internal: spread obj at depth %d in %s\n", fp.sd, fp.name); exit 3 end
-      var int last_sp = -1
       for i in range(0, np.n) do if L.names[np.noff + i][0] == char 0 then last_sp = i end end
-      for i in range(0, np.n) do
-        let ch = L.kids[np.koff + i]
-        if i <= last_sp or is_atom_push ch == 0 then
-          let t = vtemp ()
-          store_v_expr(f, t, ch)
-          heavy[i] = int t + 1
-        end
-      end
+    end
+    preeval_kids(f, np.koff, np.n, last_sp, heavy)
+    let stk = sa_alloc_stack(f, nid)
+    if stk >= 0 then emit_opa(BC_NEWOBJ_S, i32 stk) else emit_op BC_NEWOBJ end
+    sd_push f
+    if last_sp >= 0 then
       let tobj = vtemp ()
-      let stk = sa_alloc_stack(f, nid)
-      if stk >= 0 then bc_opa(f, BC_NEWOBJ_S, stk) else bc_op(f, BC_NEWOBJ) end
-      push f; bc_vreg(f, BC_POP_R, tobj, 0); pop(f, 1)
+      emit_pop_v(f, tobj)
       for i in range(0, last_sp + 1) do
         if L.names[np.noff + i][0] == char 0 then
-          bc_v2p(f, 0, tobj)
-          bc_v2p(f, 1, i32 (heavy[i] - 1))
-          bc_opa(f, BC_GETG, 0); bc_getf(f, FSYM_SPREAD)
-          bc_opa(f, BC_CALL_S, 2)
+          emit_v2p(0, tobj)
+          emit_v2p(1, i32 (heavy[i] - 1))
+          emit_opa(BC_GETG, i32 0); emit_getf FSYM_SPREAD
+          emit_opa(BC_CALL_S, i32 2)
         end
       end
-      bc_vreg(f, BC_PUSH_R, tobj, 0); push f
-      for i in range(0, np.n) do
-        let nm = L.names[np.noff + i]
-        if nm[0] != char 0 then
-          bc_op(f, BC_DUP); push f
-          if heavy[i] != 0 then bc_vreg(f, BC_PUSH_R, i32 (heavy[i] - 1), 0); push f else gen(f, L.kids[np.koff + i], 1) end
-          bc_setf_s(f, nm); pop(f, 2)
-        end
+      emit_push_v(f, tobj)
+    end
+    for i in range(0, np.n) do
+      let nm = L.names[np.noff + i]
+      if nm[0] != char 0 then
+        emit_dup f
+        push_kid_or_tmp(f, L.kids[np.koff + i], heavy[i])
+        emit_setf_s(f, nm)
       end
+    end
+  end
+
+  static fun gen_fn_lit(f: i32, nid: i32): void =
+    let np = nd nid
+    let pp = fn_of (np.proto)
+    if pp.upvs.len == i32 0 then emit_push_fn(f, pp.name); return end
+    let stk = sa_alloc_stack(f, nid)
+    if stk >= 0 then
+      obs_record_sa np
+      emit_const_fn(f, select(stk == 0, BC_NEWCLO_S0, BC_NEWCLO_S1), pp.name)
+    else
+      emit_const_fn(f, BC_NEWCLO, pp.name)
+    end
+    sd_push f
+    for i in range(i32 0, pp.upvs.len) do
+      let u = ref (pp.upvs[i])
+      emit_dup f
+      if u.is_self != 0 then emit_dup f
+      else if u.in_local != 0 then load_cell(f, u.src_var)
+      else emit_opa(BC_GETU, i32 (u.src_idx)); sd_push f end
+      emit_opa(BC_SETU, i); sd_pop(f, 2)
+    end
+  end
+
+  static fun gen_bin(f: i32, nid: i32): void =
+    let fp = fn_of f
+    let np = nd nid
+    if np.op == B_CONCAT and fp.sd == 0 then
+      let cstk = sa_alloc_stack(f, nid)
+      if cstk >= 0 then
+        obs_record_sa np
+        var (arr i32 2) ops = [ np.a, np.b ]
+        var (arr int 2) regs = [ 0, 1 ]
+        eval_into_phys(f, ops, 2, regs)
+        emit_opa(BC_GETG, i32 0); emit_getf_s (select(cstk == 0, "_s0_concat", "_s1_concat")); sd_push f
+        emit_opa(BC_CALL_S, i32 2); sd_pop(f, 1)
+        emit_push_p(f, 0)
+        return
+      end
+    end
+    if np.op <= B_MUL and np.op != B_DIV and small (np.b) != 0 then
+      gen_expr(f, np.a, d_stack ())
+      let si_op = select(np.op == B_ADD, BC_ADD_SI, select(np.op == B_SUB, BC_SUB_SI, BC_MUL_SI))
+      emit_opa(si_op, i32 (nd(np.b).i))
       return
     end
-    for i in range(0, np.n) do
-      let ch = L.kids[np.koff + i]
-      if is_atom_push ch == 0 then
-        let t = vtemp ()
-        store_v_expr(f, t, ch)
-        heavy[i] = int t + 1
+    gen_pair(f, np.a, np.b); emit_op (BOP_BC[np.op]); sd_pop(f, 1)
+  end
+
+  static fun gen_seti(f: i32, nid: i32): void =
+    let np = nd nid
+    if is_atom_push (np.b) != 0 and is_atom_push (np.c_) != 0 then
+      gen_expr(f, np.a, d_stack ())
+      gen_expr(f, np.b, d_stack ())
+      gen_expr(f, np.c_, d_stack ())
+    else
+      let t1 = vtemp (); let t2 = vtemp ()
+      gen_expr(f, np.a, d_vreg t1)
+      gen_expr(f, np.b, d_vreg t2)
+      var int t3 = 0
+      if is_atom_push (np.c_) == 0 then
+        let tv = vtemp (); gen_expr(f, np.c_, d_vreg tv); t3 = int tv + 1
       end
+      emit_push_v(f, t1); emit_push_v(f, t2)
+      push_kid_or_tmp(f, np.c_, t3)
     end
-    let stk = sa_alloc_stack(f, nid)
-    if stk >= 0 then bc_opa(f, BC_NEWOBJ_S, stk) else bc_op(f, BC_NEWOBJ) end
-    push f
-    for i in range(0, np.n) do
-      bc_op(f, BC_DUP); push f
-      if heavy[i] != 0 then bc_vreg(f, BC_PUSH_R, i32 (heavy[i] - 1), 0); push f else gen(f, L.kids[np.koff + i], 1) end
-      bc_setf_s(f, L.names[np.noff + i]); pop(f, 2)
-    end
+    emit_op BC_SETI; sd_pop(f, 3)
   end
 
-  static fun gen_call_node(f: i32, nid: i32, want: int): void =
-    let fp = fn_of f
-    let np_node = nd nid
-    let sp = np_node.proto
-    if np_node.tail != 0 and fp.upvs.len != i32 0 then np_node.proto = NO_ID end
-    gen_call(f, nid, 0)
-    np_node.proto = sp
-    if want != 0 then bc_opr(f, BC_PUSH_R, 0, 0); push f; return end
-    if L.hk_discard == 0 then return end
-    let t = vtemp (); let lst = label (); let lend = label ()
-    bc_p2v(f, t, 0)
-    gen_hook_test(f, t, "@discard", lst)
-    bc_jmp(f, BC_JMP, lend)
-    put_label(f, lst)
-    emit_hook1(f, t, "@discard", 0)
-    put_label(f, lend)
-  end
-
-  static fun gen_return_node(f: i32, nid: i32, want: int): void =
+  static fun gen_return(f: i32, nid: i32, dst: Dest): void =
     let fp = fn_of f
     let np = nd nid
     if fp.sd != 0 then lerr(np.line, "`return` is a statement") end
@@ -1275,496 +896,138 @@ fun emit_lang_codegen () = c.within do
     var int k = fp.nhk - 1
     for k >= 0 do
       labels[k] = label ()
-      bc_vreg(f, BC_PUSH_R, i32 (fp.hk_hv[k]), 0); bc_jmp(f, BC_JT, labels[k])
+      emit_push_v(f, i32 (fp.hk_hv[k])); emit_jmp(BC_JT, labels[k]); sd_pop(f, 1)
       k = k - 1
     end
-    if np.op == 1 then gen(f, np.c_, 0); bc_ret_n(f, 0)
-    else gen_tail(f, select(np.a != NO_ID, np.a, empty)) end
+    if np.op == 1 then gen_expr(f, np.c_, d_drop ()); emit_ret_n(f, 0)
+    else gen_expr(f, select(np.a != NO_ID, np.a, empty), d_tail ()) end
     k = fp.nhk - 1
     for k >= 0 do
-      put_label(f, labels[k]); fp.sd = 0
+      put_label(labels[k]); fp.sd = 0
       let te = vtemp ()
-      if np.a != NO_ID then gen(f, np.a, 1); bc_vreg(f, BC_POP_R, te, 0); pop(f, 1)
-      else bc_vreg(f, BC_MOVK_R, te, asm_fn_const_val(fid_of f, V_NIL)) end
-      emit_hook_phase(f, fp.hk_hv[k], fp.hk_name[k], 3, te, 0)
-      for j in range(0, fp.hk_sd[k]) do bc_op(f, BC_PUSH_NIL) end
-      bc_jmp(f, BC_JMP, fp.hk_exit[k])
+      if np.a != NO_ID then gen_expr(f, np.a, d_vreg te) else store_nil_dst(f, te) end
+      emit_hook_phase(f, i32 (fp.hk_hv[k]), fp.hk_name[k], 3, te, 0)
+      for j in range(0, fp.hk_sd[k]) do emit_op BC_PUSH_NIL end
+      emit_jmp(BC_JMP, fp.hk_exit[k])
       k = k - 1
     end
     fp.sd = 0
-    if want != 0 then bc_op(f, BC_PUSH_NIL); push f end
+    if dst.kind != D_TAIL then finish_nil(f, dst) end
   end
 
-  static fun gen(f: i32, nid: i32, want: int): void =
+  -- ==========================================================================
+  -- Unified Destination-Driven Dispatcher
+  -- ==========================================================================
+  static fun gen_expr(f: i32, nid: i32, dst: Dest): void =
     frame:
       let prev = asm_get_span ()
       if nid != NO_ID and nd(nid).span != u64 0 then asm_set_span (nd(nid).span) end
       on_exit do asm_set_span prev end
       let fp = fn_of f
+      if dst.kind == D_MULTI and fp.sd != 0 then
+        fprintf(stderr, "internal: gen_multi at depth %d in %s\n", fp.sd, fp.name)
+        exit 3
+      end
       let np = nd nid
+      if dst.kind == D_VREG then
+        var int ipk = 0
+        if in_place(nid, dst.reg, ref ipk) != 0 then
+          if ipk != 0 then emit_in_place_op(dst.reg, ipk) end
+          return
+        end
+        if is_lit nid != 0 then
+          if small nid != 0 then emit_vreg(BC_MOVI_R, dst.reg, i32 (np.i))
+          else emit_vreg(BC_MOVK_R, dst.reg, i32 (asm_fn_const_val(fid_of f, lit_val nid))) end
+          return
+        end
+        if np.k == N_CONST then
+          emit_vreg(BC_MOVK_R, dst.reg, i32 (asm_fn_const_val(fid_of f, np.val)))
+          return
+        end
+        if np.k == N_VAR and np.vr != NO_ID and vr(np.vr).kind == V_LOCAL and vr(np.vr).boxed == 0 then
+          let sv = var_vreg (np.vr)
+          if sv != dst.reg then emit_mov_vv(dst.reg, sv) end
+          return
+        end
+      end
+      let drop = dst.kind == D_DROP
       switch (np.k):
-        case(N_INT, N_NUM):
-          if want == 0 then return end
-          if small nid != 0 then bc_opa(f, BC_PUSH_I, i32 (np.i))
-          else bc_const_k(f, BC_PUSH_K, lit_val nid) end
-          push f; return
-        end
-        case(N_NIL)   do if want != 0 then bc_op(f, BC_PUSH_NIL); push f end; return end
-        case(N_TRUE)  do if want != 0 then bc_op(f, BC_PUSH_TRUE); push f end; return end
-        case(N_FALSE) do if want != 0 then bc_op(f, BC_PUSH_FALSE); push f end; return end
-        case(N_STR):
-          if want == 0 then return end
-          bc_const_k(f, BC_PUSH_K, mk_ptr (grow_from_str(np.str, np.slen, null)))
-          push f; return
-        end
-        case(N_CONST) do if want != 0 then bc_const_k(f, BC_PUSH_K, np.val); push f end; return end
-        case(N_META_ROOT) do if want != 0 then bc_opa(f, BC_GETG, 0); push f end; return end
-        case(N_UNIT) do lerr(np.line, "() stands only for \"no arguments\"") end
-        case(N_VAR) do if want != 0 then load_var(f, np.vr) end; return end
-        case(N_UPV):
-          if want == 0 then return end
-          bc_opa(f, BC_GETU, int (np.i)); push f
-          if np.vr != NO_ID and vr(np.vr).boxed != 0 then bc_getf(f, FSYM_BOX_V) end
-          return
-        end
-        case(N_FN):
-          if want == 0 then return end
-          let p = np.proto
-          let pp = fn_of p
-          if pp.upvs.len == i32 0 then bc_const_fn(f, BC_PUSH_K, pp.name); push f; return end
-          let stk = sa_alloc_stack(f, nid)
-          if stk >= 0 then
-            if obs_active () != 0 and np.span != u64 0 then obs_add_sa(np.span, u8 (select(np.sa_k != u8 0, np.sa_k, 3))) end
-            bc_const_fn(f, select(stk == 0, BC_NEWCLO_S0, BC_NEWCLO_S1), pp.name)
-          else
-            bc_const_fn(f, BC_NEWCLO, pp.name)
-          end
-          push f
-          for i in range(i32 0, pp.upvs.len) do
-            let u = ref (pp.upvs[i])
-            bc_op(f, BC_DUP); push f
-            if u.is_self != 0 then bc_op(f, BC_DUP); push f
-            else if u.in_local != 0 then load_cell(f, u.src_var)
-            else bc_opa(f, BC_GETU, u.src_idx); push f end
-            bc_opa(f, BC_SETU, int i); pop(f, 2)
-          end
-          return
-        end
-        case(N_NEG) do gen(f, np.a, 1); bc_op(f, BC_NEG_S) end
-        case(N_NOT):
-          if L.hk_not == 0 then
-            gen(f, np.a, 1); bc_op(f, BC_NOT_S)
-          else
-            let t = vtemp (); let lst = label (); let lend = label (); let sd0 = fp.sd
-            gen(f, np.a, 1); bc_vreg(f, BC_POP_R, t, 0); pop(f, 1)
-            gen_hook_test(f, t, "@not", lst)
-            bc_vreg(f, BC_PUSH_R, t, 0); bc_op(f, BC_NOT_S); bc_jmp(f, BC_JMP, lend)
-            put_label(f, lst)
-            emit_hook1(f, t, "@not", 1)
-            put_label(f, lend); fp.sd = sd0 + 1
-          end
-        end
-        case(N_BNOT) do gen(f, np.a, 1); bc_op(f, BC_BNOT_S) end
-        case(N_AND) do gen_and(f, nid) end
-        case(N_OR) do  gen_or(f, nid) end
-        case(N_GETF) do gen(f, np.a, 1); bc_getf_s(f, np.name) end
-        case(N_BIN):
-          var int done = 0
-          if np.op == B_CONCAT and fp.sd == 0 then
-            let cstk = sa_alloc_stack(f, nid)
-            if cstk >= 0 then
-              if obs_active () != 0 and np.span != u64 0 then obs_add_sa(np.span, u8 (select(np.sa_k != u8 0, np.sa_k, 3))) end
-              var (arr i32 2) ops = [ np.a, np.b ]
-              var (arr int 2) regs = [ 0, 1 ]
-              eval_into_phys(f, ops, 2, regs)
-              bc_opa(f, BC_GETG, 0); bc_getf_s(f, select(cstk == 0, "_s0_concat", "_s1_concat")); push f
-              bc_opa(f, BC_CALL_S, 2); pop(f, 1)
-              bc_opr(f, BC_PUSH_R, 0, 0); push f
-              done = 1
-            end
-          end
-          if done == 0 then
-            if np.op <= B_MUL and np.op != B_DIV and small (np.b) != 0 then
-              gen(f, np.a, 1)
-              let si_op = select(np.op == B_ADD, BC_ADD_SI, select(np.op == B_SUB, BC_SUB_SI, BC_MUL_SI))
-              bc_opa(f, si_op, i32 (nd(np.b).i))
-            else
-              gen_pair(f, np.a, np.b); bc_op(f, BOP_BC[np.op]); pop(f, 1)
-            end
-          end
-        end
-        case(N_CALL) do gen_call_node(f, nid, want); return end
-        case(N_SETF):
-          gen_pair(f, np.a, np.b); bc_setf_s(f, np.name); pop(f, 2)
-          if want != 0 then bc_op(f, BC_PUSH_NIL); push f end
-          return
-        end
-        case(N_GETI) do gen_pair(f, np.a, np.b); bc_op(f, BC_GETI); pop(f, 1) end
-        case(N_SETI):
-          if is_atom_push (np.b) != 0 and is_atom_push (np.c_) != 0 then
-            gen(f, np.a, 1); gen(f, np.b, 1); gen(f, np.c_, 1)
-          else
-            let t1 = vtemp (); let t2 = vtemp ()
-            store_v_expr(f, t1, np.a)
-            store_v_expr(f, t2, np.b)
-            if is_atom_push (np.c_) == 0 then
-              let t3 = vtemp ()
-              store_v_expr(f, t3, np.c_)
-              bc_vreg(f, BC_PUSH_R, t1, 0); push f; bc_vreg(f, BC_PUSH_R, t2, 0); push f; bc_vreg(f, BC_PUSH_R, t3, 0); push f
-            else
-              bc_vreg(f, BC_PUSH_R, t1, 0); push f; bc_vreg(f, BC_PUSH_R, t2, 0); push f; gen(f, np.c_, 1)
-            end
-          end
-          bc_op(f, BC_SETI); pop(f, 3)
-          if want != 0 then bc_op(f, BC_PUSH_NIL); push f end
-          return
-        end
-        case(N_PUSH):
-          gen_pair(f, np.a, np.b); bc_op(f, BC_PUSH); pop(f, 2)
-          if want != 0 then bc_op(f, BC_PUSH_NIL); push f end
-          return
-        end
-        case(N_CHECK) do gen_pair(f, np.a, np.b); bc_op(f, BC_CHECK); pop(f, 1) end
-        case(N_IS) do    gen_pair(f, np.a, np.b); bc_op(f, BC_IS); pop(f, 1) end
-        case(N_ARR) do
-          if want == 0 then
-            for i in range(0, np.n) do gen(f, L.kids[np.koff + i], 0) end
-            return
-          end
-          if obs_active () != 0 and np.span != u64 0 then obs_add_sa(np.span, u8 (select(np.sa_k != u8 0, np.sa_k, 3))) end
-          gen_arr(f, nid)
-        end
-        case(N_OBJ) do
-          if want == 0 and np.op == 0 then
-            for i in range(0, np.n) do gen(f, L.kids[np.koff + i], 0) end
-            return
-          end
-          if obs_active () != 0 and np.span != u64 0 then obs_add_sa(np.span, u8 (select(np.sa_k != u8 0, np.sa_k, 3))) end
-          gen_obj(f, nid)
-        end
-        case(N_IF) do    gen_if(f, nid, want); return end
-        case(N_LOOP):
-          gen_loop_exec(f, nid)
-          if want != 0 then
-            if np.nvars > 0 then load_var(f, L.vids[np.voff]) else bc_op(f, BC_PUSH_NIL); push f end
-          end
-          return
-        end
-        case(N_TUPLE):
-          if want != 0 then
-            if np.n > 1 then
-              let t = vtemp ()
-              store_v_expr(f, t, L.kids[np.koff])
-              for i in range(1, np.n) do gen(f, L.kids[np.koff + i], 0) end
-              bc_vreg(f, BC_PUSH_R, t, 0); push f
-            else
-              gen(f, L.kids[np.koff], 1)
-            end
-          else for i in range(0, np.n) do gen(f, L.kids[np.koff + i], 0) end end
-          return
-        end
-        case(N_MLET) do gen_mlet(f, nid); if want != 0 then bc_op(f, BC_PUSH_NIL); push f end; return end
-        case(N_MLETIN) do gen_mlet(f, nid); gen(f, np.b, want); return end
-        case(N_MASSIGN) do gen_massign(f, nid); if want != 0 then bc_op(f, BC_PUSH_NIL); push f end; return end
-        case(N_DISCARD) do lerr(np.line, "`_` is only valid as an assignment target") end
         case(N_SEQ):
-          if np.n == 0 then if want != 0 then bc_op(f, BC_PUSH_NIL); push f end; return end
-          gen_seq_items(f, nid, np.n - 1); gen(f, L.kids[np.koff + np.n - 1], want); return
-        end
-        case(N_LET) do store_let(f, np.vr, np.a); if want != 0 then bc_op(f, BC_PUSH_NIL); push f end; return end
-        case(N_LETIN) do store_let(f, np.vr, np.a); gen(f, np.b, want); return end
-        case(N_TEMP) do if want != 0 then bc_vreg(f, BC_PUSH_R, i32 (np.i), 0); push f end; return end
-        case(N_HASSIGN):
-          let te = vtemp (); let tx = vtemp (); let lst = label (); let lend = label ()
-          gen(f, np.b, 1); bc_vreg(f, BC_POP_R, te, 0); pop(f, 1)
-          gen(f, np.a, 1); bc_vreg(f, BC_POP_R, tx, 0); pop(f, 1)
-          gen_hook_test(f, tx, "@assign", lst)
-          if np.c_ != NO_ID then
-            nd(nd(np.c_).a).i = i64 te; gen(f, np.c_, 0)
-          else
-            var (arr char 128) msg = zero
-            snprintf(msg, 128, "'%s' is immutable (a `let` name: declare it with `var`)", vr(np.vr).name)
-            bc_const_k(f, BC_PUSH_K, mk_ptr (grow_from_str(msg, u32 (strlen msg), null)))
-            bc_opr(f, BC_POP_R, 0, 0); bc_opa(f, BC_GETG, 0); bc_getf(f, FSYM_ERROR); bc_opa(f, BC_CALL_S, 1)
-          end
-          bc_jmp(f, BC_JMP, lend)
-          put_label(f, lst)
-          emit_hook_temp(f, tx, "@assign", te, 0)
-          put_label(f, lend)
-          if want != 0 then bc_op(f, BC_PUSH_NIL); push f end
+          if np.n == 0 then finish_void(f, dst); return end
+          gen_seq_items(f, nid, np.n - 1)
+          gen_expr(f, L.kids[np.koff + np.n - 1], dst)
           return
         end
-        case(N_RETURN) do gen_return_node(f, nid, want); return end
-        case(N_ASSIGN):
-          if np.op != 0 or vr(np.vr).boxed != 0 then
-            if is_atom_push (np.a) == 0 then
-              let t = vtemp ()
-              store_v_expr(f, t, np.a)
-              if np.op != 0 then bc_opa(f, BC_GETU, int (np.i)); push f else load_cell(f, np.vr) end
-              bc_vreg(f, BC_PUSH_R, t, 0); push f; bc_setf(f, FSYM_BOX_V); pop(f, 2)
-            else
-              if np.op != 0 then bc_opa(f, BC_GETU, int (np.i)); push f else load_cell(f, np.vr) end
-              gen(f, np.a, 1); bc_setf(f, FSYM_BOX_V); pop(f, 2)
-            end
-          else
-            store_var(f, np.vr, np.a)
-          end
-          if want != 0 then bc_op(f, BC_PUSH_NIL); push f end
-          return
+        case(N_IF)     do gen_if(f, nid, dst); return end
+        case(N_LETIN)  do store_let(f, np.vr, np.a); gen_expr(f, np.b, dst); return end
+        case(N_MLETIN) do gen_mlet(f, nid); gen_expr(f, np.b, dst); return end
+        case(N_TUPLE)  do gen_tuple(f, nid, dst); return end
+        case(N_LOOP)   do gen_loop_expr(f, nid, dst); return end
+        case(N_CALL)   do gen_call_expr(f, nid, dst); return end
+        case(N_RETURN) do gen_return(f, nid, dst); return end
+
+        case(N_UNIT)    do lerr(np.line, "() stands only for \"no arguments\"") end
+        case(N_DISCARD) do lerr(np.line, "`_` is only valid as an assignment target") end
+
+        case(N_INT, N_NUM):
+          if drop then return end
+          if small nid != 0 then emit_opa(BC_PUSH_I, i32 (np.i)) else emit_const_k(f, BC_PUSH_K, lit_val nid) end
+          sd_push f; deliver_top(f, dst); return
         end
-        case(N_PRINT):
-          gen(f, np.a, 1); bc_op(f, BC_PRINT); pop(f, 1)
-          if want != 0 then bc_op(f, BC_PUSH_NIL); push f end
-          return
+        case(N_NIL)       do if drop then return end; emit_push_nil f; deliver_top(f, dst); return end
+        case(N_TRUE)      do if drop then return end; emit_op BC_PUSH_TRUE; sd_push f; deliver_top(f, dst); return end
+        case(N_FALSE)     do if drop then return end; emit_op BC_PUSH_FALSE; sd_push f; deliver_top(f, dst); return end
+        case(N_STR):
+          if drop then return end
+          emit_push_k(f, mk_ptr (grow_from_str(np.str, np.slen, null)))
+          deliver_top(f, dst); return
+        end
+        case(N_CONST)     do if drop then return end; emit_push_k(f, np.val); deliver_top(f, dst); return end
+        case(N_META_ROOT) do if drop then return end; emit_opa(BC_GETG, i32 0); sd_push f; deliver_top(f, dst); return end
+        case(N_VAR)       do if drop then return end; load_var(f, np.vr); deliver_top(f, dst); return end
+        case(N_UPV):
+          if drop then return end
+          emit_opa(BC_GETU, i32 (np.i)); sd_push f
+          if np.vr != NO_ID and vr(np.vr).boxed != 0 then emit_getf FSYM_BOX_V end
+          deliver_top(f, dst); return
+        end
+        case(N_FN)   do if drop then return end; gen_fn_lit(f, nid); deliver_top(f, dst); return end
+        case(N_TEMP) do if drop then return end; emit_push_v(f, i32 (np.i)); deliver_top(f, dst); return end
+
+        case(N_SETF)    do gen_pair(f, np.a, np.b); emit_setf_s(f, np.name); finish_nil(f, dst); return end
+        case(N_SETI)    do gen_seti(f, nid); finish_nil(f, dst); return end
+        case(N_PUSH)    do gen_pair(f, np.a, np.b); emit_op BC_PUSH; sd_pop(f, 2); finish_nil(f, dst); return end
+        case(N_LET)     do store_let(f, np.vr, np.a); finish_nil(f, dst); return end
+        case(N_MLET)    do gen_mlet(f, nid); finish_nil(f, dst); return end
+        case(N_ASSIGN)  do gen_assign(f, nid); finish_nil(f, dst); return end
+        case(N_MASSIGN) do gen_massign(f, nid); finish_nil(f, dst); return end
+        case(N_HASSIGN) do gen_hassign(f, nid); finish_nil(f, dst); return end
+        case(N_PRINT)   do gen_expr(f, np.a, d_stack ()); emit_op BC_PRINT; sd_pop(f, 1); finish_nil(f, dst); return end
+
+        case(N_NEG)  do gen_expr(f, np.a, d_stack ()); emit_op BC_NEG_S; deliver_top(f, dst); return end
+        case(N_BNOT) do gen_expr(f, np.a, d_stack ()); emit_op BC_BNOT_S; deliver_top(f, dst); return end
+        case(N_NOT)  do if L.hk_not != 0 then gen_not_staged(f, nid) else gen_expr(f, np.a, d_stack ()); emit_op BC_NOT_S end; deliver_top(f, dst); return end
+        case(N_AND)  do gen_and(f, nid); deliver_top(f, dst); return end
+        case(N_OR)   do gen_or(f, nid); deliver_top(f, dst); return end
+        case(N_GETF) do gen_expr(f, np.a, d_stack ()); emit_getf_s(np.name); deliver_top(f, dst); return end
+        case(N_BIN)  do gen_bin(f, nid); deliver_top(f, dst); return end
+        case(N_GETI) do gen_pair(f, np.a, np.b); emit_op BC_GETI; sd_pop(f, 1); deliver_top(f, dst); return end
+        case(N_CHECK) do gen_pair(f, np.a, np.b); emit_op BC_CHECK; sd_pop(f, 1); deliver_top(f, dst); return end
+        case(N_IS)    do gen_pair(f, np.a, np.b); emit_op BC_IS; sd_pop(f, 1); deliver_top(f, dst); return end
+        case(N_ARR):
+          if drop then for i in range(0, np.n) do gen_expr(f, L.kids[np.koff + i], d_drop ()) end; return end
+          gen_arr(f, nid); deliver_top(f, dst); return
+        end
+        case(N_OBJ):
+          if drop and np.op == 0 then for i in range(0, np.n) do gen_expr(f, L.kids[np.koff + i], d_drop ()) end; return end
+          gen_obj(f, nid); deliver_top(f, dst); return
         end
         case(N_HOLE):
-          if np.a != NO_ID then gen(f, np.a, 1) else bc_op(f, BC_PUSH_NIL); push f end
-          bc_opa(f, BC_HOLE, np.op)
+          if np.a != NO_ID then gen_expr(f, np.a, d_stack ()) else emit_push_nil f end
+          emit_opa(BC_HOLE, i32 (np.op)); deliver_top(f, dst); return
         end
-        default do nil end
-      end
-      if want == 0 then bc_op(f, BC_DROP); pop(f, 1) end
-    end
-  end
-
-  static fun ret_top(f: i32): void =
-    gen_check_top(f, fn_of(f).ret_type)
-    bc_opr(f, BC_POP_R, 0, 0); pop(f, 1); bc_ret f
-  end
-
-  static fun gen_tail(f: i32, nid: i32): void =
-    frame:
-      let prev = asm_get_span ()
-      if nid != NO_ID and nd(nid).span != u64 0 then asm_set_span (nd(nid).span) end
-      on_exit do asm_set_span prev end
-      let fp = fn_of f
-      let np = nd nid
-      switch (np.k):
-        case(N_SEQ):
-          if np.n == 0 then
-            if fp.ret_type != NO_ID then bc_op(f, BC_PUSH_NIL); push f; ret_top f else bc_ret_n(f, 0) end
-            return
-          end
-          gen_seq_items(f, nid, np.n - 1); gen_tail(f, L.kids[np.koff + np.n - 1]); return
-        end
-        case(N_IF):
-          if L.hk_if == 0 then
-            let le = label ()
-            gen_jf(f, np.a, le)
-            gen_tail(f, np.b)
-            put_label(f, le)
-            if np.c_ != NO_ID then gen_tail(f, np.c_)
-            else if fp.ret_type != NO_ID then bc_op(f, BC_PUSH_NIL); push f; ret_top f
-            else bc_ret_n(f, 0) end
-            return
-          end
-          let cv = vtemp (); let hv = vtemp (); let vt = vtemp ()
-          let le = label (); let lst = label (); let lx1 = label (); let lx2 = label ()
-          gen(f, np.a, 1); bc_vreg(f, BC_POP_R, cv, 0); pop(f, 1)
-          bc_vreg(f, BC_PUSH_R, cv, 0); bc_jmp(f, BC_JF, le)
-          gen_hook_test(f, cv, "@if", lst)
-          gen_tail(f, np.b)
-          put_label(f, le)
-          if np.c_ != NO_ID then gen_tail(f, np.c_)
-          else if fp.ret_type != NO_ID then bc_op(f, BC_PUSH_NIL); push f; ret_top f
-          else bc_ret_n(f, 0) end
-          put_label(f, lst); fp.sd = 0
-          bc_v2v(f, hv, cv)
-          emit_hook_phase(f, hv, "@if", 0, -1, 0)
-          if np.c_ != NO_ID then
-            hk_enter(f, hv, "@if", lx1, 1); gen(f, np.b, 1); fp.nhk = fp.nhk - 1
-            put_label(f, lx1); bc_vreg(f, BC_POP_R, vt, 0); pop(f, 1)
-            emit_hook_phase(f, hv, "@if", 1, vt, 0)
-            hk_enter(f, hv, "@if", lx2, 1); gen(f, np.c_, 1); fp.nhk = fp.nhk - 1
-            put_label(f, lx2); bc_vreg(f, BC_POP_R, vt, 0); pop(f, 1)
-            emit_hook_phase(f, hv, "@if", 2, vt, 1)
-          else
-            hk_enter(f, hv, "@if", lx1, 0); gen(f, np.b, 0); fp.nhk = fp.nhk - 1
-            put_label(f, lx1)
-            emit_hook_phase(f, hv, "@if", 2, -1, 1)
-          end
-          ret_top f
-          return
-        end
-        case(N_RETURN) do gen(f, nid, 0); return end
-        case(N_LETIN) do store_let(f, np.vr, np.a); gen_tail(f, np.b); return end
-        case(N_MLETIN) do gen_mlet(f, nid); gen_tail(f, np.b); return end
-        case(N_TUPLE):
-          var (arr int 8) d = zero
-          for i in range(0, np.n) do d[i] = i end
-          eval_into_phys(f, ref (L.kids[np.koff]), np.n, d)
-          if fp.ret_type != NO_ID then bc_opr(f, BC_PUSH_R, 0, 0); push f; gen_check_top(f, fp.ret_type); bc_opr(f, BC_POP_R, 0, 0); pop(f, 1) end
-          bc_ret_n(f, np.n)
-          return
-        end
-        case(N_LOOP):
-          gen_loop_exec(f, nid)
-          if np.nvars > 0 then
-            var (arr int 8) d = zero
-            var (arr i32 8) vp = zero
-            for i in range(0, np.nvars) do
-              d[i] = i
-              let vn = mk(N_VAR, np.line)
-              nd(vn).vr = L.vids[np.voff + i]
-              vp[i] = vn
-            end
-            eval_into_phys(f, vp, np.nvars, d)
-            if fp.ret_type != NO_ID then bc_opr(f, BC_PUSH_R, 0, 0); push f; gen_check_top(f, fp.ret_type); bc_opr(f, BC_POP_R, 0, 0); pop(f, 1) end
-            bc_ret_n(f, np.nvars)
-          else
-            bc_op(f, BC_PUSH_NIL); push f; ret_top f
-          end
-          return
-        end
-        case(N_CALL):
-          if np.tail != 0 and fp.over_lbl != 0 and np.n == 8 then
-            let arg7 = L.kids[np.koff + 7]
-            if nd(arg7).k == N_OBJ and nd(arg7).packed != u8 0 then
-              gen_over_tail(f, nid); return
-            end
-          end
-          if np.tail != 0 then
-            var (arr i32 8) d = zero
-            for i in range(0, fp.nparams) do
-              d[i] = var_vreg (fp.params[i])
-            end
-            if np.n != 0 then eval_into(f, ref (L.kids[np.koff]), np.n, d) end
-            bc_jmp_top f; return
-          end
-          if fp.ret_type == NO_ID and (fp.sa_on == 0 or np.sa_tc != u8 0) then gen_call(f, nid, 1); return end
-          gen_call(f, nid, 0); bc_opr(f, BC_PUSH_R, 0, 0); push f; ret_top f; return
-        end
-        default do gen(f, nid, 1); ret_top f end
+        default do deliver_top(f, dst); return end
       end
     end
-  end
-
-  static fun finish_fn(f: i32): void =
-    let fp = fn_of f
-    if fp.coded != 0 then return end
-    fp.coded = 1
-    fp.fid = asm_fn_open(fp.name, fp.nparams, int (fp.upvs.len), fp.vararg, int (fp.overs.len))
-    mark_tail(f, fp.body)
-    mark_returns(f, fp.body)
-    if fp.over_last != NO_ID then fp.over_lbl = label () + 1 end
-    vbuf_begin f
-    fp.scope_cur = 0; fp.scope_max = 0
-    for i in range(0, fp.nparams) do
-      let pv = var_vreg (fp.params[i])
-      VB.vregs[pv].is_param = u8 1
-      VB.entry_v[i] = pv
-    end
-    VB.nentry = fp.nparams
-    if fp.nparams > 0 then vbuf_entry () end
-    for i in range(0, fp.nparams) do
-      let pv = fp.params[i]
-      let pty = vr(pv).type
-      if pty == NO_ID then continue () end
-      let prev_sp = asm_get_span ()
-      if nd(pty).span != u64 0 then asm_set_span (nd(pty).span) end
-      load_var(f, pv)
-      gen_check_top(f, pty)
-      bc_op(f, BC_DROP); pop(f, 1)
-      asm_set_span prev_sp
-    end
-    bc_bind_top f
-    fp.sa_nopen = 0
-    if fp.sa_on != 0 and fp.sa_need[1] != u8 0 then sa_enter(f, scope_push f) end
-    if fp.is_main != 0 then
-      let b = fp.body
-      let bp = nd b
-      if bp.n != 0 then
-        gen_seq_items(f, b, bp.n - 1)
-        let last = L.kids[bp.koff + bp.n - 1]
-        let lp = nd last
-        let is_stmt_last = lp.k == N_PRINT or lp.k == N_LET or lp.k == N_MLET or lp.k == N_SETF or
-          lp.k == N_SETI or lp.k == N_PUSH or lp.k == N_ASSIGN or lp.k == N_HASSIGN or lp.k == N_MASSIGN or
-          (lp.k == N_LOOP and lp.nvars == 0)
-        -- the program's value is its last expression (a statement leaves nil): the runner decides what
-        -- to do with it (the CLI prints it unless nil; a C host takes it as the program's API)
-        if is_stmt_last then
-          gen(f, last, 0)
-          bc_op(f, BC_PUSH_NIL); push f
-        else
-          gen(f, last, 1)
-        end
-      else
-        bc_op(f, BC_PUSH_NIL); push f
-      end
-      ret_top f
-    else
-      gen_tail(f, fp.body)
-    end
-    let nlocals = regalloc_finish f
-    activity S0:
-      var ldbg = tmp LocalDbgs 8
-      for vid in range(i32 0, L.vars.len) do
-        let vp = vr vid
-        if vp.fn == f and vp.kind == V_LOCAL and u8 (vp.name[0]) >= u8 32 then
-          var LocalDbg ld = zero
-          ld.sym = sym_intern (vp.name)
-          if vp.decl_span != u64 0 and span_file (vp.decl_span) == span_file (fp.decl_span) and span_off (vp.decl_span) >= span_off (fp.decl_span) then
-            let roff = span_off (vp.decl_span) - span_off (fp.decl_span)
-            let rlen = select(span_len (vp.decl_span) < u16 4095, u32 (span_len (vp.decl_span)), u32 4095)
-            if roff < u32 1048576 then ld.decl_rel = (roff << 12) | rlen end
-          end
-          ld.home_reg = vp.p_reg
-          ld.slot_idx = select(vp.p_reg < i8 0 and vp.s_slot >= i16 0, u8 (vp.s_slot), u8 0)
-          ldbg:push ld
-        end
-      end
-      asm_fn_set_dbg(fp.fid, fp.decl_span, fp.body_len, ldbg.data, int (ldbg.len))
-    end
-    fp.proto = asm_fn_finish(fp.fid, nlocals)
-  end
-
-  static fun reach_node(nid: i32): void =
-    if nid == NO_ID then return end
-    let np = nd nid
-    if np.k == N_VAR and np.vr != NO_ID and vr(np.vr).kind == V_NONE and vr(np.vr).sfn != NO_ID then
-      reach_fn (vr(np.vr).sfn)
-    end
-    if np.k == N_FN then reach_fn (np.proto); return end
-    if np.k == N_CALL and np.proto != NO_ID then reach_fn (np.proto) end
-    if np.k == N_LOOP or np.k == N_MLET or np.k == N_MLETIN then
-      for i in range(0, np.nvars) do
-        let vid = L.vids[np.voff + i]
-        if vid != NO_ID then reach_node (vr(vid).type) end
-      end
-      for i in range(0, np.nivars) do
-        let vid = L.vids[np.ivoff + i]
-        if vid != NO_ID then reach_node (vr(vid).type) end
-      end
-    end
-    each_child_id(nid, do(ch) reach_node ch)
-  end
-
-  static fun reach_fn(f: i32): void =
-    let fp = fn_of f
-    if fp.proto != null then return end
-    for i in range(i32 0, L.reach.len) do if L.reach[i] == f then return end end
-    L.reach:push f
-    reach_node (fp.body); reach_node (fp.ret_type)
-    for i in range(0, fp.nparams) do reach_node (vr(fp.params[i]).type) end
-  end
-
-  static fun assemble_reach(): void =
-    for i in range(i32 0, L.reach.len) do
-      let rf = L.reach[i]
-      let fp = fn_of rf
-      let prev_sp = asm_get_span ()
-      if fp.decl_span != u64 0 then asm_set_span (fp.decl_span) else asm_set_loc(fp.file, fp.line) end
-      fp.proto = asm_shell(fp.name, fp.nparams, int (fp.upvs.len))
-      asm_set_span prev_sp
-    end
-    for i in range(i32 0, L.reach.len) do
-      let rf = L.reach[i]
-      finish_fn rf
-      if L.runtime != 0 then
-        fn_of(rf).proto.shape_pure = u8 0
-        jit_attach_proto (fn_of(rf).proto)
-      end
-    end
-    L.reach:trunc (i32 0)
   end
 end

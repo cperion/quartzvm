@@ -344,7 +344,7 @@ fun emit_sym_ctx () = c.within do
         case TY_BOOL  do uf.tag = u8 TG_BOOL;    uf.sample = V_TRUE;             uf.has_sample = u8 1 end
         case TY_FN    do uf.tag = u8 TG_CLOSURE end
         case TY_TABLE do uf.tag = u8 TG_TABLE end
-        case TY_GROW  do uf.tag = u8 TG_GROW end
+        case(TY_GROW, TY_GROW_U8, TY_GROW_I32, TY_GROW_F64, TY_GROW_VAL) do uf.tag = u8 TG_GROW end
         case TY_STR   do uf.tag = u8 TG_GROW;    uf.is_str_ty = u8 1; uf.meta = g_string_meta; uf.sample = ensure_empty_str (); uf.has_sample = u8 1 end
         case TY_ACTOR do uf.tag = u8 TG_ACTOR end
         case TY_CPTR  do uf.tag = u8 TG_CPTR end

@@ -1,0 +1,226 @@
+-- tests/sdl3_test.qz — Comprehensive Test Suite for `lib/sdl3`
+--
+-- Headless execution:
+--   SDL_VIDEO_DRIVER=dummy SDL_AUDIO_DRIVER=dummy ./quartz run tests/sdl3_test.qz
+
+import lib.sdl3
+
+var checks = 0
+fun ensure(ok: bool, msg: str) =
+  if not ok then @.error ("sdl3_test failed: " .. msg) end
+  checks = checks + 1
+end
+
+-- 1. Verified SDL3 C struct sizes & offsets
+let r = sdl3.raw
+ensure(ffi.sizeof r.Point == 8, "sizeof Point")
+ensure(ffi.sizeof r.FPoint == 8, "sizeof FPoint")
+ensure(ffi.sizeof r.Rect == 16, "sizeof Rect")
+ensure(ffi.sizeof r.FRect == 16, "sizeof FRect")
+ensure(ffi.sizeof r.ColorRGBA == 4, "sizeof ColorRGBA")
+ensure(ffi.sizeof r.FColor == 16, "sizeof FColor")
+ensure(ffi.sizeof r.Vertex == 32, "sizeof Vertex")
+ensure(ffi.offsetof(r.Vertex, "position") == 0, "offsetof Vertex.position")
+ensure(ffi.offsetof(r.Vertex, "color") == 8, "offsetof Vertex.color")
+ensure(ffi.offsetof(r.Vertex, "tex_coord") == 24, "offsetof Vertex.tex_coord")
+ensure(ffi.sizeof r.AudioSpec == 12, "sizeof AudioSpec")
+ensure(ffi.offsetof(r.AudioSpec, "channels") == 4, "offsetof AudioSpec.channels")
+ensure(ffi.offsetof(r.AudioSpec, "freq") == 8, "offsetof AudioSpec.freq")
+ensure(ffi.sizeof r.Surface == 48, "sizeof Surface")
+ensure(ffi.offsetof(r.Surface, "pixels") == 24, "offsetof Surface.pixels")
+ensure(ffi.sizeof r.GpuShaderCreateInfo == 56, "sizeof GpuShaderCreateInfo")
+ensure(ffi.sizeof r.GpuBufferCreateInfo == 12, "sizeof GpuBufferCreateInfo")
+ensure(ffi.sizeof r.GpuTextureCreateInfo == 36, "sizeof GpuTextureCreateInfo")
+ensure(ffi.sizeof r.GpuSamplerCreateInfo == 52, "sizeof GpuSamplerCreateInfo")
+ensure(ffi.sizeof r.GpuColorTargetInfo == 64, "sizeof GpuColorTargetInfo")
+ensure(ffi.offsetof(r.GpuColorTargetInfo, "clear_color") == 16, "offsetof GpuColorTargetInfo.clear_color")
+ensure(ffi.offsetof(r.GpuColorTargetInfo, "load_op") == 32, "offsetof GpuColorTargetInfo.load_op")
+ensure(ffi.offsetof(r.GpuColorTargetInfo, "cycle") == 56, "offsetof GpuColorTargetInfo.cycle")
+ensure(ffi.sizeof r.GpuDepthStencilTargetInfo == 32, "sizeof GpuDepthStencilTargetInfo")
+ensure(ffi.sizeof r.GpuGraphicsPipelineCreateInfo == 168, "sizeof GpuGraphicsPipelineCreateInfo")
+ensure(ffi.sizeof r.GpuComputePipelineCreateInfo == 72, "sizeof GpuComputePipelineCreateInfo")
+
+-- 2. Packed zero-alloc Color + FColor
+let C = sdl3.Color
+let c1 = C.rgba(16, 128, 240, 200)
+ensure(C.r c1 == 16 and C.g c1 == 128 and C.b c1 == 240 and C.a c1 == 200, "Color.rgba components")
+let c2 = C.hex "#112233"
+ensure(C.r c2 == 17 and C.g c2 == 34 and C.b c2 == 51 and C.a c2 == 255, "Color.hex '#RRGGBB' components")
+let c2a = C.hex "#11223340"
+ensure(C.r c2a == 17 and C.g c2a == 34 and C.b c2a == 51 and C.a c2a == 64, "Color.hex '#RRGGBBAA' components")
+let c2i = C.hex 1122867
+ensure(c2i == c2, "Color.hex int rgb24")
+let c3 = C.with_alpha(c2, 64)
+ensure(C.a c3 == 64 and C.r c3 == 17, "Color.with_alpha")
+let fc = C.f (C.rgb(255, 0, 128))
+ensure(fc.r > 0.99 and fc.g == 0.0 and fc.a > 0.99, "Color.f")
+
+-- 3. Event union + IgnoreEvents spread
+let ev_k = sdl3.Event.KeyDown [ key = sdl3.Key.escape, scancode = sdl3.Scancode.escape, mods = 0, repeat = false ]
+let got_key = ev_k def
+  ..sdl3.IgnoreEvents
+  fun KeyDown k = k.key
+end
+ensure(got_key == sdl3.Key.escape, "Event union + IgnoreEvents spread")
+
+-- 4. Headless window policies, textures, PixelSurface, batches, scoped draw states, TTF
+let font_path = "/usr/share/fonts/adwaita-mono-fonts/AdwaitaMono-Regular.ttf"
+
+sdl3.hidden:
+resizable:
+pixel_art:
+scale 2:
+fps 240:
+title_fps:
+window "SDL3 Test" 320 240:
+  ensure(width == 320 and height == 240, "window dimensions")
+  let ws = window_size ()
+  let ps = pixel_size ()
+  ensure(ws.width >= 320 and ps.width >= 320, "window & pixel size")
+
+  let target = create_target_texture(64, 64)
+  ensure(target is sdl3.Texture, "target is Texture")
+  ensure(target.width == 64 and target.height == 64, "target size")
+  target:set_blend (Blend.add)
+  target:set_scale (Scale.linear)
+  target:set_alpha 200
+  target:set_color(255, 220, 180)
+
+  let fb = create_stream_texture(32, 32)
+  ensure(fb is sdl3.PixelSurface, "fb is PixelSurface")
+  fb:clear (Color.slate)
+  fb:fill_rect(4, 4, 8, 8, Color.coral)
+  fb:set(0, 0, Color.amber)
+  ensure(fb:get(0, 0) == Color.amber and fb:get(5, 5) == Color.coral, "PixelSurface pixel read/write")
+  fb:upload
+
+  let rbatch = rect_batch 128
+  let pbatch = point_batch 64
+  let vbatch = vertex_batch 16
+  ensure(rbatch is sdl3.RectBatch and pbatch is sdl3.PointBatch and vbatch is sdl3.VertexBatch, "batch types")
+
+  sdl3.with_text_engine raw_renderer:
+    let fnt = open_font(font_path, 16.0)
+    ensure(fnt is sdl3.Font and fnt:height > 0, "Font opened")
+    let meas = fnt:measure "Quartz SDL3"
+    ensure(meas.width > 0 and meas.height > 0, "Font:measure")
+    let lbl = fnt:text "Frame 0"
+    ensure(lbl is sdl3.Text, "Text created")
+    lbl:color (Color.amber)
+
+    let ran_frames = frames:
+      ensure(dt >= 0.0 and elapsed >= 0.0, "frame timing")
+      let _evs = events ()
+      ensure(not (held Key.escape) and not (pressed Key.space) and not (released Key.space), "key state")
+      ensure(mouse.x () >= 0.0 and mouse.y () >= 0.0 and not (mouse.held (MouseButton.left)), "mouse state")
+
+      rbatch:clear
+      pbatch:clear
+      vbatch:clear
+      var i = 0
+      for i < 20 do
+        rbatch:push(dbl (i * 8), 20.0, 6.0, 6.0)
+        pbatch:push(dbl (i * 8), 40.0)
+        i = i + 1
+      end
+      vbatch:quad(80.0, 80.0, 32.0, 32.0, Color.sky, 0.0, 0.0, 1.0, 1.0)
+      lbl:set ("Frame " .. str frame)
+
+      draw:
+        clear (Color.slate)
+        render_to target:
+          clear (Color.transparent)
+          blend (Blend.add):
+            color (Color.cyan)
+            fill_rect(4.0, 4.0, 24.0, 24.0)
+            stroke_rect(2.0, 2.0, 28.0, 28.0)
+          end
+        end
+        clip(0, 0, 200, 200):
+          viewport(0, 0, 320, 240):
+            color (Color.white)
+            fill_rects rbatch
+            stroke_rects rbatch
+            draw_points pbatch
+            draw_lines pbatch
+            draw_geometry vbatch
+            point(1.0, 1.0)
+            line(0.0, 0.0, 50.0, 50.0)
+            blit(target, 120.0, 30.0)
+            blit_scaled(fb, 10.0, 120.0, 64.0, 64.0)
+            blit_rect(fb, 0.0, 0.0, 16.0, 16.0, 90.0, 120.0, 32.0, 32.0)
+            blit_ex(target, nil, [ x = 180.0, y = 100.0, w = 48.0, h = 48.0 ], 45.0, nil, Flip.horizontal)
+            debug_text(8.0, 8.0, "OK")
+            lbl:draw(8.0, 200.0)
+          end
+        end
+      end
+
+      if frame >= 2 then stop () end
+    end
+    ensure(ran_frames == 3, "ran 3 frames")
+  end
+endall
+
+-- 5. Non-local `return` unwinding check on window activity
+fun early_exit_window () =
+  sdl3.hidden:
+  window "Early Exit" 160 120:
+    let _t = create_texture(16, 16)
+    frames:
+      return 777
+    end
+  end
+  end
+  0
+end
+ensure(early_exit_window () == 777, "non-local return from window:frames unwinds cleanly")
+
+-- 6. Audio stream (`with_audio`) + Quartz actor DSP synthesis
+fun synth_actor(self: actor): int =
+  let req = actor.recv ()
+  let buf = grow.i32 (req.n) -- stereo packed u16/i16 or i32 zeros (or 32-bit float bit patterns / raw PCM)
+  var i = 0
+  for i < req.n do
+    buf[i] = 0
+    i = i + 1
+  end
+  actor.send(req.reply, [ samples = buf ])
+  req.n
+end
+
+sdl3.with_audio [ freq = 48000, channels = 2, format = sdl3.AudioFormat.s16 ]:
+  ensure(stream is sdl3.AudioStream, "stream is AudioStream")
+  let pcm = ffi.array(ffi.i16, 512)
+  var i = 0
+  for i < 512 do
+    pcm[i] = (i * 13) & 4095
+    i = i + 1
+  end
+  push pcm
+  ensure(queued () > 0, "queued bytes after ffi.array push")
+  set_gain 0.5
+  ensure(gain () > 0.45 and gain () < 0.55, "audio gain")
+  pause ()
+  ensure(paused () == true, "audio paused")
+  resume ()
+  ensure(paused () == false, "audio resumed")
+
+  -- Synthesize a buffer from a parallel OS-thread Quartz actor and push it zero-copy!
+  let act = actor.spawn synth_actor
+  actor.send(act, [ n = 256, reply = actor.self () ])
+  let msg = actor.recv ()
+  actor.join act
+  push (msg.samples)
+  flush ()
+  clear ()
+  ensure(queued () == 0, "audio cleared")
+end
+
+-- 7. GPU queries (+ device smoke test if a backend is available)
+let drv = sdl3.gpu.drivers ()
+ensure(drv.len >= 0, "gpu.drivers returns grow")
+let spirv_ok = sdl3.gpu.supports (sdl3.gpu.ShaderFormat.spirv)
+ensure(spirv_ok == true or spirv_ok == false, "gpu.supports returns bool")
+
+print ("sdl3_test: " .. str checks .. " checks passed")

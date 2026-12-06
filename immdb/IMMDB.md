@@ -31,8 +31,9 @@ flowchart TD
 | `immdb/value.qz` | Layer 1: 8-byte NaN-boxed slots, inline `0..6 B` strings, seamless LOS values (`> 32 KiB`), interned `Shape`s, explicit shared `Ref`s (DAGs), total composite key ordering, `@named` `Record` schemas with 0-alloc field access & `S0`/`S1`-friendly unpack. |
 | `immdb/tree.qz` | Layer 2a: Persistent CoW + `S_tx`-mutable B+Tree with composite keys, full delete rebalancing (borrow/merge), forward & reverse pull cursors (`@iter`, `:rev`, `:filter`, `:map`, `:take`, `:drop`, `:fold`, `:refs`), and O(changed) structural-sharing `diff`. |
 | `immdb/vec.qz` | Layer 2b: Persistent CoW + `S_tx`-mutable 32-way radix vector (`Val`, `f64`, `i32`, `u8`) with O(1) length, amortized O(1) push/pop, and zero-copy chunk pointers. |
-| `immdb/store.qz` | Layer 3: Root catalog, Git-like branches, tags, commit history, `at` / `on_branch` / `tx` / `try_tx` / `read` / `with_store` activities, and zero-global stacked policy spines (`endall`). |
-| `immdb/immdb.qz` | Public facade vocabulary (`immdb`, `Store`, `Found`, `Tx`, `DiffOp`, `Ptr`, `Record`, `new`). |
+| `immdb/store.qz` | Layer 3: Root catalog, Git-like branches, tags, commit history, `at` / `on_branch` / `tx` / `try_tx` / `read` / `with_store` / `with_mem` / `open_mem` activities, and zero-global stacked policy spines (`endall`). |
+| `immdb/immdb.qz` | Public facade vocabulary (`Immdb`, `immdb`, `Store`, `Found`, `Tx`, `DiffOp`, `Ptr`; with `immdb.Record` and `immdb.new`). |
+| `immdb/test_immdb.qz` | Standalone test suite covering Immix persistence, CoW B+Tree, vectors, DAG refs, diffs, GC, and compaction. |
 
 ---
 
@@ -163,7 +164,7 @@ The catalog at `catalog_ref` is a normal persistent `SUB_CATALOG` slots object:
 
 ## 6. Idiomatic Quartz Surface ([DESIGN.md](../DESIGN.md))
 
-- **Zero module globals:** Policy spines (`immdb.durable:`, `nosync:`, `reserve n:`, `in_memory:`) thread an immutable config record through opened vocabularies and close cleanly with `endall`.
+- **Zero module globals:** Policy spines (`immdb.durable:`, `nosync:`, `reserve n:`, `with_mem:` / `open_mem`) thread an immutable config record through opened vocabularies and close cleanly with `endall`.
 - **Activities own boundaries with `defer`:** `with_store`, `tx`, `try_tx`, `read`, `at`, `on_branch` all release locks, pins, and `S_tx` via `defer` (surviving non-local `return`).
 - **`union` outcomes:** `Found` (`Hit` / `Miss`), `Tx` (`Commit` / `Abort`), `DiffOp` (`Added` / `Removed` / `Changed`).
 - **Actor-safe:** `immdb.new ()` constructs a fresh actor-local module instance with zero top-level `var`s.

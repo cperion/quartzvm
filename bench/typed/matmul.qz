@@ -1,0 +1,60 @@
+-- Typed dense 96x96 f64 matrix multiply on flat grow.f64
+fun init_mats(a: grow.f64, b: grow.f64, c: grow.f64, n: int) =
+  var i = 0
+  for i < n:
+    var j = 0
+    for j < n:
+      a:push ((i * 7 + j * 13) * 0.001)
+      b:push ((i * 11 - j * 5) * 0.001)
+      c:push 0.0
+      j = j + 1
+    end
+    i = i + 1
+  end
+end
+
+fun matmul(a: grow.f64, b: grow.f64, c: grow.f64, n: int) =
+  var r = 0
+  for r < n:
+    let rN = r * n
+    var col = 0
+    for col < n:
+      var sum = 0.0
+      var k = 0
+      for k < n:
+        sum = sum + a[rN + k] * b[k * n + col]
+        k = k + 1
+      end
+      c[rN + col] = sum
+      col = col + 1
+    end
+    r = r + 1
+  end
+end
+
+fun checksum(c: grow.f64, total: int): dbl =
+  var chk = 0.0
+  var idx = 0
+  for idx < total:
+    chk = chk + c[idx]
+    idx = idx + 1
+  end
+  chk
+end
+
+fun run_matmul(reps: int): dbl =
+  let N = 96
+  let A = grow.f64 0
+  let B = grow.f64 0
+  let C = grow.f64 0
+  init_mats(A, B, C, N)
+  var rep = 0
+  for rep < reps:
+    matmul(A, B, C, N)
+    rep = rep + 1
+  end
+  checksum(C, N * N)
+end
+
+let SCALE = if @sys.args.len > 0 then (@sys.args[0]):to_int () else 1 end
+print (run_matmul SCALE)

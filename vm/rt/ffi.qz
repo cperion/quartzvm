@@ -556,7 +556,7 @@ c.unit ffi = do
         case TY_DBL   do ct = CT_F64 end
         case TY_CPTR  do ct = CT_CPTR end
         case TY_STR   do ct = CT_CSTR end
-        case TY_GROW  do ct = CT_GROW end
+        case(TY_GROW, TY_GROW_U8, TY_GROW_I32, TY_GROW_F64, TY_GROW_VAL) do ct = CT_GROW end
         case TY_ACTOR do ct = CT_ACTOR end
         default       do ct = -1 end
       end

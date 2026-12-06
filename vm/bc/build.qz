@@ -786,6 +786,9 @@ c.unit bc_build = do
       diag_init root
       obs_init root
       vm_set_field(root, "micro", mk_ptr (micro_init ()))
+      vm_set_field(root, "loadbin", mk_ptr (vm_mk_builtin("@loadbin", 255, BuiltinFn qbin_loadbin_fn, 0)))
+      vm_set_field(root, "savebin", mk_ptr (vm_mk_builtin("@savebin", 255, BuiltinFn qbin_savebin_fn, 0)))
+      types_seal ()
     end
     g_globals[gm] = mk_ptr root
     snapshot_meta_root root
@@ -799,8 +802,10 @@ c.unit bc_build = do
     -- base layer; its assembler names are dropped so they cannot collide with the program's own
     -- (QUARTZ_NO_PRELUDE: run without it, e.g. to emit the prelude itself from a prelude-free runtime)
     if getenv "QUARTZ_NO_PRELUDE" == null then
-      asm_prelude (lit(cstr, "qz_prelude_qasm"))
-      compute_shape_pure ()
+      if qbin_try_load_prelude () == 0 then
+        asm_prelude (lit(cstr, "qz_prelude_qasm"))
+        compute_shape_pure ()
+      end
       drop_unit_names ()
       g_base_vararg = P.has_vararg
       if P.upv_immutable == u8 0 then die "prelude: a prelude function mutates upvalues" end
@@ -1150,6 +1155,63 @@ c.unit bc_build = do
     sync_prog ()
     g_prog = ref P
     ref P
+  end
+
+  export fun asm_base_nprotos(): int = int g_base_nprotos
+
+  var u64 g_prelude_raw_hash = u64 0
+
+  export fun asm_prelude_raw_hash(): u64 =
+    if g_prelude_raw_hash != u64 0 then return g_prelude_raw_hash end
+    var u64 h = lit(u64, "14695981039346656037ull")
+    let s = lit(cstr, "qz_prelude_qasm")
+    if s != null then
+      let n = strlen s
+      for i in range(usize 0, n) do
+        h = (h ^ u64 (u8 (s[i]))) * lit(u64, "1099511628211ull")
+      end
+    end
+    g_prelude_raw_hash = select(h == u64 0, u64 1, h)
+    g_prelude_raw_hash
+  end
+
+  export fun asm_prelude_hash(): u64 =
+    var u64 h = lit(u64, "14695981039346656037ull")
+    if getenv "QUARTZ_NO_PRELUDE" == null then
+      h = (h ^ asm_prelude_raw_hash ()) * lit(u64, "1099511628211ull")
+    end
+    h = (h ^ u64 g_base_nprotos) * lit(u64, "1099511628211ull")
+    h
+  end
+
+  export fun asm_run_prelude_qasm(): void =
+    asm_prelude (lit(cstr, "qz_prelude_qasm"))
+    compute_shape_pure ()
+    drop_unit_names ()
+    sync_prog ()
+  end
+
+  export fun asm_alloc_proto(): ptr Proto =
+    var (ptr Proto) q = null
+    with_lock (ref g_proto_mu):
+      q = g_proto_pool:alloc ()
+      memset(q, 0, sizeof Proto)
+      add_proto_locked q
+    end
+    q
+  end
+
+  export fun asm_alloc_global(name: cstr, is_const: int, is_once: int): u32 =
+    asm_lock ()
+    if u32 (g_gnames.len) >= MAX_GLOBALS then asm_unlock null; die "too many globals" end
+    let id = u32 (g_gnames.len)
+    g_gnames:push (strdup (select(name != null, name, "")))
+    g_gconst:push (u8 (select(is_const != 0, 1, 0)))
+    g_gonce:push (u8 (select(is_once != 0, 1, 0)))
+    g_globals[id] = V_NIL
+    sync_prog ()
+    asm_unlock null
+    id
   end
 
   export fun asm_register_proto(p: ptr Proto): ptr Proto =

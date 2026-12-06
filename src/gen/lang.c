@@ -122,6 +122,7 @@ typedef enum {
   SAK_GROW = 2,
   SAK_STR_NS = 3,
   SAK_MIXED = 4,
+  SAK_SCALAR = 5,
   SAK_TYPE_BASE = 16,
 } SaKind;
 
@@ -740,12 +741,21 @@ typedef struct RaWork {
   int32_t nlbl;
 } RaWork;
 
-typedef struct LocalDbgs {
-  LocalDbg *data;
-  int32_t len;
-  int32_t cap;
-  int stk;
-} LocalDbgs;
+typedef enum {
+  D_DROP = 0,
+  D_STACK = 1,
+  D_VREG = 2,
+  D_MULTI = 3,
+  D_TAIL = 4,
+} DestKind;
+
+typedef struct Dest {
+  int kind;
+  int32_t reg;
+  const int32_t *dsts;
+  int n;
+  int l_stop;
+} Dest;
 
 typedef enum {
   HA_NONE = 0,
@@ -767,6 +777,13 @@ typedef struct StageVars {
   int32_t cap;
   int stk;
 } StageVars;
+
+typedef struct LocalDbgs {
+  LocalDbg *data;
+  int32_t len;
+  int32_t cap;
+  int stk;
+} LocalDbgs;
 
 extern void *malloc(size_t);
 extern void *realloc(void *, size_t);
@@ -1016,22 +1033,73 @@ static void ra_emit(int32_t n);
 static int pick_avail_reg(int32_t v, uint8_t avail, int hint_r, int32_t copy_v, int copy_r);
 static int ra_assign(int32_t f, int32_t n, int32_t nv, RaWork *w);
 static int regalloc_finish(int32_t f);
+static inline Dest d_drop(void);
+static inline Dest d_stack(void);
+static inline Dest d_vreg(int32_t r);
+static inline Dest d_multi(const int32_t *dsts, int n, int l_stop);
+static inline Dest d_tail(void);
+static inline Dest d_want(int want);
+static inline int fid_of(int32_t f);
+static int sa_alloc_stack(int32_t f, int32_t nid);
+static void sa_enter(int32_t f, int slot);
+static inline void sa_exit(int32_t f, int slot);
+static void sa_exit_all(int32_t f);
 static int scope_push(int32_t f);
-static void scope_pop(int32_t f);
+static inline void scope_pop(int32_t f);
+static int sa_loop_slot(int32_t f, int32_t nid);
+static inline void obs_record_sa(const Node *np);
 static int label(void);
-static void put_label(int32_t f, int l);
-static void push(int32_t f);
-static void pop(int32_t f, int k);
+static inline void put_label(int l);
+static void sd_push(int32_t f);
+static inline void sd_pop(int32_t f, int k);
+static inline void emit_op(int op);
+static inline void emit_opa(int op, int32_t a);
+static inline void emit_preg(int op, int pr, int32_t a);
+static inline void emit_vreg(int op, int32_t v, int32_t a);
+static inline void emit_mov_vv(int32_t dst, int32_t src);
+static inline void emit_v2p(int pr, int32_t src);
+static inline void emit_p2v(int32_t dst, int pr);
+static inline void emit_jmp(int op, int lbl);
+static inline void emit_bind_top(void);
+static inline void emit_jmp_top(int32_t f);
+static inline void emit_tailcall_s(int32_t f, int n);
+static inline void emit_tailcall_static(int32_t f, const char *nm);
+static inline void emit_ret(int32_t f);
+static inline void emit_ret_n(int32_t f, int n);
+static inline void emit_const_k(int32_t f, int op, Val v);
+static inline void emit_const_fn(int32_t f, int op, const char *nm);
+static inline void emit_movk_nil(int32_t f, int pr);
+static inline void emit_push_v(int32_t f, int32_t v);
+static inline void emit_pop_v(int32_t f, int32_t v);
+static inline void emit_push_p(int32_t f, int pr);
+static inline void emit_pop_p(int32_t f, int pr);
+static inline void emit_push_nil(int32_t f);
+static inline void emit_push_k(int32_t f, Val v);
+static inline void emit_push_fn(int32_t f, const char *nm);
+static inline void emit_dup(int32_t f);
+static inline void emit_drop(int32_t f);
+static inline void emit_getf(uint32_t sym);
+static inline void emit_getf_s(const char *nm);
+static inline void emit_setf(int32_t f, uint32_t sym);
+static inline void emit_setf_s(int32_t f, const char *nm);
+static inline void emit_in_place_op(int32_t d, int k);
+static void emit_box_wrap(int32_t f, int32_t val_vreg);
+static inline int32_t var_dst(int32_t v);
+static inline int small(int32_t nid);
 static Val lit_val(int32_t nid);
+static int is_atom_push(int32_t nid);
+static int in_place(int32_t aid, int32_t d, int *k);
 static void load_cell(int32_t f, int32_t v);
 static void load_var(int32_t f, int32_t v);
 static void store_dst(int32_t f, int32_t d);
 static void store_nil_dst(int32_t f, int32_t d);
-static int is_atom_push(int32_t nid);
-static int in_place(int32_t aid, int32_t d, int *k);
-static void store_v_expr(int32_t f, int32_t d, int32_t init);
-static void store_var(int32_t f, int32_t v, int32_t init);
+static void preeval_kids(int32_t f, int32_t koff, int n, int force_upto, int *heavy);
+static void push_kid_or_tmp(int32_t f, int32_t kid, int tmp);
 static void gen_hook(int32_t f, int32_t hv, const char *hook, int flags, long v1, const char *s1, int32_t t2);
+static inline void emit_hook1(int32_t f, int32_t hv, const char *hook, int want);
+static inline void emit_hook_phase(int32_t f, int32_t hv, const char *hook, int phase, int32_t t2, int want);
+static inline void emit_hook_str(int32_t f, int32_t hv, const char *hook, const char *s1, int32_t t2, int want);
+static inline void emit_hook_temp(int32_t f, int32_t hv, const char *hook, int32_t t1, int want);
 static void gen_hook_test(int32_t f, int32_t t, const char *hook, int lstaged);
 static void stage_put(StageVars *s, int32_t vid, int upv);
 static void stage_assigned(StageVars *s, int32_t vid, int upv);
@@ -1045,33 +1113,54 @@ static void hk_enter(int32_t f, int32_t hv, const char *hook, int exit_label, in
 static int32_t mk_temp_node(int32_t t);
 static int let_hookable(int32_t v, int32_t init);
 static void store_let(int32_t f, int32_t v, int32_t init);
+static void emit_discard_hook(int32_t f);
+static void gen_not_staged(int32_t f, int32_t nid);
+static void gen_and_staged(int32_t f, int32_t nid);
+static void gen_or_staged(int32_t f, int32_t nid);
+static void gen_if_staged(int32_t f, int32_t nid, Dest dst);
+static void gen_while_staged(int32_t f, int32_t nid);
+static void gen_hassign(int32_t f, int32_t nid);
+static void ret_top(int32_t f);
+static void deliver_top(int32_t f, Dest dst);
+static void finish_nil(int32_t f, Dest dst);
+static void finish_void(int32_t f, Dest dst);
+static void gen_check_top(int32_t f, int32_t ty);
+static void store_checked_var_vreg(int32_t f, int32_t v, int32_t src_t, int is_init);
+static void store_var(int32_t f, int32_t v, int32_t init);
 static void gen_pair(int32_t f, int32_t l, int32_t r);
 static void eval_into_all(int32_t f, int32_t *a, int n, const int32_t *dst);
 static void eval_into(int32_t f, int32_t *a, int n, const int32_t *dst);
 static void eval_into_phys(int32_t f, int32_t *a, int n, const int *pr);
 static void eval_args(int32_t f, int32_t koff, int n);
 static int simple_callee(int32_t c_in);
+static int try_gen_sa_builtin_call(int32_t f, int32_t nid, int is_tail);
 static void gen_call(int32_t f, int32_t nid, int is_tail);
-static void gen_check_top(int32_t f, int32_t ty);
+static void gen_over_tail(int32_t f, int32_t nid);
+static void gen_call_expr(int32_t f, int32_t nid, Dest dst);
+static void gen_seq_items(int32_t f, int32_t s, int upto);
 static void gen_mlet(int32_t f, int32_t nid);
 static void gen_massign(int32_t f, int32_t nid);
+static void gen_assign(int32_t f, int32_t nid);
 static void gen_loop_state_step(int32_t f, int32_t nid, int32_t *sdsts, int le);
+static void gen_while_loop(int32_t f, int32_t nid);
+static void gen_state_loop(int32_t f, int32_t nid, int32_t *sdsts, int ls, int lt, int le);
+static void gen_iter_loop(int32_t f, int32_t nid, int32_t *sdsts, int ls, int lt, int le);
 static void gen_loop_exec(int32_t f, int32_t nid);
-static void gen_seq_items(int32_t f, int32_t s, int upto);
-static void gen_over_tail(int32_t f, int32_t nid);
-static void gen_multi(int32_t f, int32_t nid, const int32_t *dsts, int want, int l_stop);
+static void gen_loop_expr(int32_t f, int32_t nid, Dest dst);
 static void gen_jf(int32_t f, int32_t nid, int lfalse);
 static void gen_jt(int32_t f, int32_t nid, int ltrue);
 static void gen_and(int32_t f, int32_t nid);
 static void gen_or(int32_t f, int32_t nid);
-static void gen_if(int32_t f, int32_t nid, int want);
+static void gen_if(int32_t f, int32_t nid, Dest dst);
+static void gen_tuple(int32_t f, int32_t nid, Dest dst);
 static void gen_arr(int32_t f, int32_t nid);
 static void gen_obj(int32_t f, int32_t nid);
-static void gen_call_node(int32_t f, int32_t nid, int want);
-static void gen_return_node(int32_t f, int32_t nid, int want);
-static void gen(int32_t f, int32_t nid, int want);
-static void ret_top(int32_t f);
-static void gen_tail(int32_t f, int32_t nid);
+static void gen_fn_lit(int32_t f, int32_t nid);
+static void gen_bin(int32_t f, int32_t nid);
+static void gen_seti(int32_t f, int32_t nid);
+static void gen_return(int32_t f, int32_t nid, Dest dst);
+static void gen_expr(int32_t f, int32_t nid, Dest dst);
+static int is_stmt_expr(const Node *np);
 static void finish_fn(int32_t f);
 static void reach_node(int32_t nid);
 static void reach_fn(int32_t f);
@@ -23232,7 +23321,7 @@ static void sa_bind_var(int32_t v, int32_t e, int32_t ge, int is_assign) {
     } else {
       int et = sa_expr_ty(e);
       if ((et == SAK_NONE) && (sa_is_scalar_expr(e) != 0)) {
-        et = 5;
+        et = SAK_SCALAR;
       }
       int fixed_ty = (int)(sa_type_from_ann(vp->type) != (int16_t)SAK_NONE);
       if ((et != SAK_NONE) && (vp->sa_ty == (int16_t)SAK_NONE)) {
@@ -25891,6 +25980,70 @@ static int regalloc_finish(int32_t f) {
   return nlocals;
 }
 
+static inline Dest d_drop(void) {
+  return (Dest){ .kind = D_DROP, .reg = (int32_t)-1, .dsts = NULL, .n = 0, .l_stop = -1 };
+}
+
+static inline Dest d_stack(void) {
+  return (Dest){ .kind = D_STACK, .reg = (int32_t)-1, .dsts = NULL, .n = 0, .l_stop = -1 };
+}
+
+static inline Dest d_vreg(int32_t r) {
+  return (Dest){ .kind = D_VREG, .reg = r, .dsts = NULL, .n = 0, .l_stop = -1 };
+}
+
+static inline Dest d_multi(const int32_t *dsts, int n, int l_stop) {
+  return (Dest){ .kind = D_MULTI, .reg = (int32_t)-1, .dsts = dsts, .n = n, .l_stop = l_stop };
+}
+
+static inline Dest d_tail(void) {
+  return (Dest){ .kind = D_TAIL, .reg = (int32_t)-1, .dsts = NULL, .n = 0, .l_stop = -1 };
+}
+
+static inline Dest d_want(int want) {
+  return (want != 0) ? d_stack() : d_drop();
+}
+
+static inline int fid_of(int32_t f) {
+  return (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->fid;
+}
+
+static int sa_alloc_stack(int32_t f, int32_t nid) {
+  int r = -1;
+  Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
+  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
+  if ((fp->sa_on != 0) && (np->sa_gen == fp->sa_gen) && (np->sa_site != (uint8_t)0)) {
+    if (np->sa_k == (uint8_t)1) {
+      r = ((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_D == 1) ? 1 : 0;
+    } else {
+      if ((np->sa_k == (uint8_t)2) && (fp->sa_D != 0)) {
+        r = fp->sa_D - 1;
+      }
+    }
+  }
+  return r;
+}
+
+static void sa_enter(int32_t f, int slot) {
+  Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
+  vbuf_pinl(BC_SCOPE_ENTER, (int32_t)(slot * 2 + (((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_D == 1) ? 1 : 0)));
+  fp->sa_open[fp->sa_nopen] = slot;
+  fp->sa_nopen = fp->sa_nopen + 1;
+}
+
+static inline void sa_exit(int32_t f, int slot) {
+  vbuf_pinl(BC_SCOPE_EXIT, (int32_t)(slot * 2 + (((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_D == 1) ? 1 : 0)));
+}
+
+static void sa_exit_all(int32_t f) {
+  Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
+  int i = fp->sa_nopen - 1;
+  while (i >= 0) {
+    sa_exit(f, fp->sa_open[i]);
+    i = i - 1;
+  }
+}
+
 static int scope_push(int32_t f) {
   Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
   int s = fp->scope_cur;
@@ -25904,8 +26057,24 @@ static int scope_push(int32_t f) {
   return s;
 }
 
-static void scope_pop(int32_t f) {
+static inline void scope_pop(int32_t f) {
   (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->scope_cur = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->scope_cur - 1;
+}
+
+static int sa_loop_slot(int32_t f, int32_t nid) {
+  int r = -1;
+  Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
+  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
+  if ((fp->sa_on != 0) && (np->sa_gen == fp->sa_gen) && (np->sa_sc > 0) && (np->sa_sc <= 255) && (fp->sa_need[np->sa_sc] != (uint8_t)0)) {
+    r = scope_push(f);
+  }
+  return r;
+}
+
+static inline void obs_record_sa(const Node *np) {
+  if ((obs_active() != 0) && (np->span != (uint64_t)0)) {
+    obs_add_sa(np->span, (uint8_t)((np->sa_k != (uint8_t)0) ? np->sa_k : 3));
+  }
 }
 
 static int label(void) {
@@ -25914,12 +26083,11 @@ static int label(void) {
   return l;
 }
 
-static void put_label(int32_t f, int l) {
-  (void)f;
+static inline void put_label(int l) {
   vbuf_lbl(l + 1);
 }
 
-static void push(int32_t f) {
+static void sd_push(int32_t f) {
   Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
   fp->sd = fp->sd + 1;
   if (fp->sd > 3) {
@@ -25928,8 +26096,172 @@ static void push(int32_t f) {
   }
 }
 
-static void pop(int32_t f, int k) {
+static inline void sd_pop(int32_t f, int k) {
   (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sd = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sd - k;
+}
+
+static inline void emit_op(int op) {
+  vbuf_op(op, (int32_t)0);
+}
+
+static inline void emit_opa(int op, int32_t a) {
+  vbuf_op(op, a);
+}
+
+static inline void emit_preg(int op, int pr, int32_t a) {
+  vbuf_preg(op, pr, a);
+}
+
+static inline void emit_vreg(int op, int32_t v, int32_t a) {
+  vbuf_vreg(op, v, a);
+}
+
+static inline void emit_mov_vv(int32_t dst, int32_t src) {
+  vbuf_v2v(dst, src);
+}
+
+static inline void emit_v2p(int pr, int32_t src) {
+  vbuf_v2p(pr, src);
+}
+
+static inline void emit_p2v(int32_t dst, int pr) {
+  vbuf_p2v(dst, pr);
+}
+
+static inline void emit_jmp(int op, int lbl) {
+  vbuf_jmp(op, lbl + 1);
+}
+
+static inline void emit_bind_top(void) {
+  vbuf_lbl(0);
+}
+
+static inline void emit_jmp_top(int32_t f) {
+  sa_exit_all(f);
+  vbuf_jmp(BC_JMP, 0);
+}
+
+static inline void emit_tailcall_s(int32_t f, int n) {
+  sa_exit_all(f);
+  vbuf_op(BC_TAILCALL_S, (int32_t)n);
+}
+
+static inline void emit_tailcall_static(int32_t f, const char *nm) {
+  sa_exit_all(f);
+  vbuf_op(BC_TAILCALL_STATIC, (int32_t)asm_fn_const_fn(fid_of(f), nm));
+}
+
+static inline void emit_ret(int32_t f) {
+  sa_exit_all(f);
+  vbuf_op(BC_RET, (int32_t)0);
+}
+
+static inline void emit_ret_n(int32_t f, int n) {
+  sa_exit_all(f);
+  vbuf_op(BC_RET_N, (int32_t)n);
+}
+
+static inline void emit_const_k(int32_t f, int op, Val v) {
+  vbuf_op(op, (int32_t)asm_fn_const_val(fid_of(f), v));
+}
+
+static inline void emit_const_fn(int32_t f, int op, const char *nm) {
+  vbuf_op(op, (int32_t)asm_fn_const_fn(fid_of(f), nm));
+}
+
+static inline void emit_movk_nil(int32_t f, int pr) {
+  vbuf_preg(BC_MOVK_R, pr, (int32_t)asm_fn_const_val(fid_of(f), V_NIL));
+}
+
+static inline void emit_push_v(int32_t f, int32_t v) {
+  vbuf_vreg(BC_PUSH_R, v, (int32_t)0);
+  sd_push(f);
+}
+
+static inline void emit_pop_v(int32_t f, int32_t v) {
+  vbuf_vreg(BC_POP_R, v, (int32_t)0);
+  sd_pop(f, 1);
+}
+
+static inline void emit_push_p(int32_t f, int pr) {
+  vbuf_preg(BC_PUSH_R, pr, (int32_t)0);
+  sd_push(f);
+}
+
+static inline void emit_pop_p(int32_t f, int pr) {
+  vbuf_preg(BC_POP_R, pr, (int32_t)0);
+  sd_pop(f, 1);
+}
+
+static inline void emit_push_nil(int32_t f) {
+  vbuf_op(BC_PUSH_NIL, (int32_t)0);
+  sd_push(f);
+}
+
+static inline void emit_push_k(int32_t f, Val v) {
+  emit_const_k(f, BC_PUSH_K, v);
+  sd_push(f);
+}
+
+static inline void emit_push_fn(int32_t f, const char *nm) {
+  emit_const_fn(f, BC_PUSH_K, nm);
+  sd_push(f);
+}
+
+static inline void emit_dup(int32_t f) {
+  vbuf_op(BC_DUP, (int32_t)0);
+  sd_push(f);
+}
+
+static inline void emit_drop(int32_t f) {
+  vbuf_op(BC_DROP, (int32_t)0);
+  sd_pop(f, 1);
+}
+
+static inline void emit_getf(uint32_t sym) {
+  vbuf_op(BC_GETF, (int32_t)sym);
+}
+
+static inline void emit_getf_s(const char *nm) {
+  vbuf_op(BC_GETF, (int32_t)sym_intern(nm));
+}
+
+static inline void emit_setf(int32_t f, uint32_t sym) {
+  vbuf_op(BC_SETF, (int32_t)sym);
+  sd_pop(f, 2);
+}
+
+static inline void emit_setf_s(int32_t f, const char *nm) {
+  vbuf_op(BC_SETF, (int32_t)sym_intern(nm));
+  sd_pop(f, 2);
+}
+
+static inline void emit_in_place_op(int32_t d, int k) {
+  if (k == 1) {
+    emit_vreg(BC_INC_R, d, (int32_t)0);
+  } else {
+    if (k == -1) {
+      emit_vreg(BC_DEC_R, d, (int32_t)0);
+    } else {
+      emit_vreg(BC_ADD_RI, d, (int32_t)k);
+    }
+  }
+}
+
+static void emit_box_wrap(int32_t f, int32_t val_vreg) {
+  emit_op(BC_NEWOBJ);
+  sd_push(f);
+  emit_dup(f);
+  emit_push_v(f, val_vreg);
+  emit_setf(f, FSYM_BOX_V);
+}
+
+static inline int32_t var_dst(int32_t v) {
+  return var_vreg(v);
+}
+
+static inline int small(int32_t nid) {
+  return (int)(((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->k == N_INT) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->i >= (int64_t)-128) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->i <= (int64_t)127));
 }
 
 static Val lit_val(int32_t nid) {
@@ -25960,60 +26292,6 @@ static Val lit_val(int32_t nid) {
   return V_NIL;
 }
 
-static void load_cell(int32_t f, int32_t v) {
-  Var *vp = (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]));
-  switch (vp->kind) {
-    case V_LOCAL: {
-      (void)(f);
-      vbuf_vreg((int)BC_PUSH_R, (int32_t)var_vreg(v), (int32_t)0);
-      break;
-    }
-    case V_GLOBAL: {
-      (void)(f);
-      vbuf_op((int)BC_GETG, (int32_t)asm_global(vp->gname));
-      break;
-    }
-    case V_NONE: {
-      if (vp->sfn != NO_ID) {
-        vbuf_op((int)BC_PUSH_K, (int32_t)asm_fn_const_fn((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->fid, (const char *)(&(L.fns.pages.data[((uint32_t)(int32_t)vp->sfn) >> 6].data[((uint32_t)(int32_t)vp->sfn) & 63]))->name));
-      } else {
-        vbuf_op((int)BC_PUSH_K, (int32_t)asm_fn_const_val((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->fid, vp->cval));
-      }
-      break;
-    }
-    default: {
-    }
-  }
-  push(f);
-}
-
-static void load_var(int32_t f, int32_t v) {
-  load_cell(f, v);
-  if ((&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->boxed != 0) {
-    (void)(f);
-    vbuf_op(BC_GETF, (int32_t)FSYM_BOX_V);
-  }
-}
-
-static void store_dst(int32_t f, int32_t d) {
-  if (d < (int32_t)0) {
-    (void)(f);
-    vbuf_op((int)BC_DROP, (int32_t)0);
-  } else {
-    (void)(f);
-    vbuf_vreg((int)BC_POP_R, (int32_t)d, (int32_t)0);
-  }
-  pop(f, 1);
-}
-
-static void store_nil_dst(int32_t f, int32_t d) {
-  if (d < (int32_t)0) {
-    return;
-  }
-  (void)(f);
-  vbuf_vreg((int)BC_MOVK_R, (int32_t)d, (int32_t)asm_fn_const_val((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->fid, V_NIL));
-}
-
 static int is_atom_push(int32_t nid) {
   int32_t cur_n = nid;
   while (cur_n != NO_ID) {
@@ -26039,7 +26317,7 @@ static int is_atom_push(int32_t nid) {
         break;
       }
       case N_BIN: {
-        if ((np->op <= B_MUL) && (np->op != B_DIV) && ((int)(((&(L.nodes.pages.data[((uint32_t)(int32_t)np->b) >> 6].data[((uint32_t)(int32_t)np->b) & 63]))->k == N_INT) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)np->b) >> 6].data[((uint32_t)(int32_t)np->b) & 63]))->i >= (int64_t)-128) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)np->b) >> 6].data[((uint32_t)(int32_t)np->b) & 63]))->i <= (int64_t)127)) != 0)) {
+        if ((np->op <= B_MUL) && (np->op != B_DIV) && (small(np->b) != 0)) {
           cur_n = np->a;
         } else {
           return 0;
@@ -26063,124 +26341,78 @@ static int in_place(int32_t aid, int32_t d, int *k) {
     k[0] = 0;
     return 1;
   }
-  if ((ap->k == N_BIN) && ((ap->op == B_ADD) || (ap->op == B_SUB)) && (ap->b != NO_ID) && ((int)(((&(L.nodes.pages.data[((uint32_t)(int32_t)ap->b) >> 6].data[((uint32_t)(int32_t)ap->b) & 63]))->k == N_INT) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)ap->b) >> 6].data[((uint32_t)(int32_t)ap->b) & 63]))->i >= (int64_t)-128) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)ap->b) >> 6].data[((uint32_t)(int32_t)ap->b) & 63]))->i <= (int64_t)127)) != 0) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)ap->b) >> 6].data[((uint32_t)(int32_t)ap->b) & 63]))->i != (int64_t)-128) && (ap->a != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)ap->a) >> 6].data[((uint32_t)(int32_t)ap->a) & 63]))->k == N_VAR) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)ap->a) >> 6].data[((uint32_t)(int32_t)ap->a) & 63]))->vr != NO_ID) && ((&(L.vars.pages.data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)ap->a) >> 6].data[((uint32_t)(int32_t)ap->a) & 63]))->vr) >> 6].data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)ap->a) >> 6].data[((uint32_t)(int32_t)ap->a) & 63]))->vr) & 63]))->kind == V_LOCAL) && ((&(L.vars.pages.data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)ap->a) >> 6].data[((uint32_t)(int32_t)ap->a) & 63]))->vr) >> 6].data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)ap->a) >> 6].data[((uint32_t)(int32_t)ap->a) & 63]))->vr) & 63]))->boxed == 0) && (var_vreg((&(L.nodes.pages.data[((uint32_t)(int32_t)ap->a) >> 6].data[((uint32_t)(int32_t)ap->a) & 63]))->vr) == d)) {
+  if ((ap->k == N_BIN) && ((ap->op == B_ADD) || (ap->op == B_SUB)) && (ap->b != NO_ID) && (small(ap->b) != 0) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)ap->b) >> 6].data[((uint32_t)(int32_t)ap->b) & 63]))->i != (int64_t)-128) && (ap->a != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)ap->a) >> 6].data[((uint32_t)(int32_t)ap->a) & 63]))->k == N_VAR) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)ap->a) >> 6].data[((uint32_t)(int32_t)ap->a) & 63]))->vr != NO_ID) && ((&(L.vars.pages.data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)ap->a) >> 6].data[((uint32_t)(int32_t)ap->a) & 63]))->vr) >> 6].data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)ap->a) >> 6].data[((uint32_t)(int32_t)ap->a) & 63]))->vr) & 63]))->kind == V_LOCAL) && ((&(L.vars.pages.data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)ap->a) >> 6].data[((uint32_t)(int32_t)ap->a) & 63]))->vr) >> 6].data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)ap->a) >> 6].data[((uint32_t)(int32_t)ap->a) & 63]))->vr) & 63]))->boxed == 0) && (var_vreg((&(L.nodes.pages.data[((uint32_t)(int32_t)ap->a) >> 6].data[((uint32_t)(int32_t)ap->a) & 63]))->vr) == d)) {
     k[0] = (int)((ap->op == B_ADD) ? (&(L.nodes.pages.data[((uint32_t)(int32_t)ap->b) >> 6].data[((uint32_t)(int32_t)ap->b) & 63]))->i : -(&(L.nodes.pages.data[((uint32_t)(int32_t)ap->b) >> 6].data[((uint32_t)(int32_t)ap->b) & 63]))->i);
     return 1;
   }
   return 0;
 }
 
-static void store_v_expr(int32_t f, int32_t d, int32_t init) {
-  int ipk = 0;
-  if (in_place(init, d, &ipk) != 0) {
-    if (ipk == 0) {
+static void load_cell(int32_t f, int32_t v) {
+  Var *vp = (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]));
+  switch (vp->kind) {
+    case V_LOCAL: {
+      emit_push_v(f, var_vreg(v));
       return;
     }
-    if (ipk == 1) {
-      (void)(f);
-      vbuf_vreg((int)BC_INC_R, (int32_t)d, (int32_t)0);
+    case V_GLOBAL: {
+      emit_opa(BC_GETG, (int32_t)asm_global(vp->gname));
+      sd_push(f);
       return;
     }
-    if (ipk == -1) {
-      (void)(f);
-      vbuf_vreg((int)BC_DEC_R, (int32_t)d, (int32_t)0);
+    case V_NONE: {
+      if (vp->sfn != NO_ID) {
+        emit_push_fn(f, (&(L.fns.pages.data[((uint32_t)(int32_t)vp->sfn) >> 6].data[((uint32_t)(int32_t)vp->sfn) & 63]))->name);
+      } else {
+        emit_push_k(f, vp->cval);
+      }
       return;
     }
-    (void)(f);
-    vbuf_vreg((int)BC_ADD_RI, (int32_t)d, (int32_t)ipk);
-    return;
-  }
-  if ((int)((&(L.nodes.pages.data[((uint32_t)(int32_t)init) >> 6].data[((uint32_t)(int32_t)init) & 63]))->k <= N_STR) != 0) {
-    if ((int)(((&(L.nodes.pages.data[((uint32_t)(int32_t)init) >> 6].data[((uint32_t)(int32_t)init) & 63]))->k == N_INT) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)init) >> 6].data[((uint32_t)(int32_t)init) & 63]))->i >= (int64_t)-128) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)init) >> 6].data[((uint32_t)(int32_t)init) & 63]))->i <= (int64_t)127)) != 0) {
-      (void)(f);
-      vbuf_vreg((int)BC_MOVI_R, (int32_t)d, (int32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)init) >> 6].data[((uint32_t)(int32_t)init) & 63]))->i);
-      return;
+    default: {
+      sd_push(f);
     }
-    (void)(f);
-    vbuf_vreg((int)BC_MOVK_R, (int32_t)d, (int32_t)asm_fn_const_val((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->fid, lit_val(init)));
-    return;
   }
-  if ((&(L.nodes.pages.data[((uint32_t)(int32_t)init) >> 6].data[((uint32_t)(int32_t)init) & 63]))->k == N_CONST) {
-    (void)(f);
-    vbuf_vreg((int)BC_MOVK_R, (int32_t)d, (int32_t)asm_fn_const_val((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->fid, (&(L.nodes.pages.data[((uint32_t)(int32_t)init) >> 6].data[((uint32_t)(int32_t)init) & 63]))->val));
-    return;
-  }
-  if (((&(L.nodes.pages.data[((uint32_t)(int32_t)init) >> 6].data[((uint32_t)(int32_t)init) & 63]))->k == N_VAR) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)init) >> 6].data[((uint32_t)(int32_t)init) & 63]))->vr != NO_ID) && ((&(L.vars.pages.data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)init) >> 6].data[((uint32_t)(int32_t)init) & 63]))->vr) >> 6].data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)init) >> 6].data[((uint32_t)(int32_t)init) & 63]))->vr) & 63]))->kind == V_LOCAL) && ((&(L.vars.pages.data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)init) >> 6].data[((uint32_t)(int32_t)init) & 63]))->vr) >> 6].data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)init) >> 6].data[((uint32_t)(int32_t)init) & 63]))->vr) & 63]))->boxed == 0)) {
-    int32_t sv = var_vreg((&(L.nodes.pages.data[((uint32_t)(int32_t)init) >> 6].data[((uint32_t)(int32_t)init) & 63]))->vr);
-    if (sv != d) {
-      (void)(f);
-      vbuf_v2v((int32_t)d, (int32_t)sv);
-    }
-    return;
-  }
-  gen(f, init, 1);
-  (void)(f);
-  vbuf_vreg((int)BC_POP_R, (int32_t)d, (int32_t)0);
-  pop(f, 1);
 }
 
-static void store_var(int32_t f, int32_t v, int32_t init) {
-  Var *vp = (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]));
-  if (vp->kind == V_NONE) {
+static void load_var(int32_t f, int32_t v) {
+  load_cell(f, v);
+  if ((&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->boxed != 0) {
+    emit_getf(FSYM_BOX_V);
+  }
+}
+
+static void store_dst(int32_t f, int32_t d) {
+  if (d < (int32_t)0) {
+    emit_drop(f);
+  } else {
+    emit_pop_v(f, d);
+  }
+}
+
+static void store_nil_dst(int32_t f, int32_t d) {
+  if (d < (int32_t)0) {
     return;
   }
-  if ((vp->boxed != 0) && (vp->selfref != 0)) {
-    (void)(f);
-    vbuf_op((int)BC_NEWOBJ, (int32_t)0);
-    push(f);
-    (void)(f);
-    vbuf_vreg((int)BC_POP_R, (int32_t)var_vreg(v), (int32_t)0);
-    pop(f, 1);
-    gen(f, init, 1);
-    load_cell(f, v);
-    (void)(f);
-    vbuf_op((int)BC_SWAP, (int32_t)0);
-    (void)(f);
-    vbuf_op(BC_SETF, (int32_t)FSYM_BOX_V);
-    pop(f, 2);
-    return;
-  }
-  if (vp->boxed != 0) {
-    if (is_atom_push(init) == 0) {
+  emit_vreg(BC_MOVK_R, d, (int32_t)asm_fn_const_val(fid_of(f), V_NIL));
+}
+
+static void preeval_kids(int32_t f, int32_t koff, int n, int force_upto, int *heavy) {
+  for (int i = 0; i < n; i++) {
+    int32_t ch = L.kids.data[koff + i];
+    if ((i <= force_upto) || (is_atom_push(ch) == 0)) {
       int32_t t = vtemp();
-      store_v_expr(f, t, init);
-      (void)(f);
-      vbuf_op((int)BC_NEWOBJ, (int32_t)0);
-      push(f);
-      (void)(f);
-      vbuf_op((int)BC_DUP, (int32_t)0);
-      push(f);
-      (void)(f);
-      vbuf_vreg((int)BC_PUSH_R, (int32_t)t, (int32_t)0);
-      push(f);
-      (void)(f);
-      vbuf_op(BC_SETF, (int32_t)FSYM_BOX_V);
-      pop(f, 2);
-    } else {
-      (void)(f);
-      vbuf_op((int)BC_NEWOBJ, (int32_t)0);
-      push(f);
-      (void)(f);
-      vbuf_op((int)BC_DUP, (int32_t)0);
-      push(f);
-      gen(f, init, 1);
-      (void)(f);
-      vbuf_op(BC_SETF, (int32_t)FSYM_BOX_V);
-      pop(f, 2);
+      gen_expr(f, ch, d_vreg(t));
+      heavy[i] = (int)t + 1;
     }
-    (void)(f);
-    vbuf_vreg((int)BC_POP_R, (int32_t)var_vreg(v), (int32_t)0);
-    pop(f, 1);
-    return;
   }
-  if (vp->kind == V_LOCAL) {
-    store_v_expr(f, var_vreg(v), init);
-    return;
+}
+
+static void push_kid_or_tmp(int32_t f, int32_t kid, int tmp) {
+  if (tmp != 0) {
+    emit_push_v(f, (int32_t)(tmp - 1));
+  } else {
+    gen_expr(f, kid, d_stack());
   }
-  gen(f, init, 1);
-  (void)(f);
-  vbuf_op((int)BC_SETG, (int32_t)asm_global(vp->gname));
-  pop(f, 1);
 }
 
 static void gen_hook(int32_t f, int32_t hv, const char *hook, int flags, long v1, const char *s1, int32_t t2) {
@@ -26194,63 +26426,64 @@ static void gen_hook(int32_t f, int32_t hv, const char *hook, int flags, long v1
   int i = sd - 1;
   while (i >= 0) {
     st[i] = vtemp();
-    (void)(f);
-    vbuf_vreg((int)BC_POP_R, (int32_t)st[i], (int32_t)0);
+    emit_pop_v(f, st[i]);
     i = i - 1;
   }
-  fp->sd = 0;
   if (want != 0) {
     rt = vtemp();
   }
-  (void)(f);
-  vbuf_v2p((int)0, (int32_t)hv);
+  emit_v2p(0, hv);
   if ((nargs >= 2) && (k1 == HA_TEMP)) {
-    (void)(f);
-    vbuf_v2p((int)1, (int32_t)(int32_t)v1);
+    emit_v2p(1, (int32_t)v1);
   }
   if ((nargs >= 3) && (t2 >= (int32_t)0)) {
-    (void)(f);
-    vbuf_v2p((int)2, (int32_t)t2);
+    emit_v2p(2, t2);
   }
   if ((nargs >= 2) && (k1 != HA_TEMP)) {
     if (k1 == HA_INT) {
-      (void)(f);
-      vbuf_preg((int)BC_MOVI_R, (int)1, (int32_t)v1);
+      emit_preg(BC_MOVI_R, 1, (int32_t)v1);
     } else {
       if (k1 == HA_STR) {
-        (void)(f);
-        vbuf_preg((int)BC_MOVK_R, (int)1, (int32_t)asm_fn_const_val((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->fid, MKPTR(grow_from_str(s1, (uint32_t)strlen(s1), NULL))));
+        emit_preg(BC_MOVK_R, 1, (int32_t)asm_fn_const_val(fid_of(f), MKPTR(grow_from_str(s1, (uint32_t)strlen(s1), NULL))));
       } else {
-        vbuf_preg(BC_MOVK_R, (int)1, (int32_t)asm_fn_const_val((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->fid, V_NIL));
+        emit_movk_nil(f, 1);
       }
     }
   }
   if ((nargs >= 3) && (t2 < (int32_t)0)) {
-    (void)(f);
-    vbuf_preg((int)BC_MOVK_R, (int)2, (int32_t)asm_fn_const_val((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->fid, (t2 == (int32_t)-1) ? V_NIL : (t2 == (int32_t)-3) ? V_TRUE : V_FALSE));
+    Val kv = (t2 == (int32_t)-1) ? V_NIL : (t2 == (int32_t)-3) ? V_TRUE : V_FALSE;
+    emit_preg(BC_MOVK_R, 2, (int32_t)asm_fn_const_val(fid_of(f), kv));
   }
-  (void)(f);
-  vbuf_vreg((int)BC_PUSH_R, (int32_t)hv, (int32_t)0);
-  (void)(f);
-  vbuf_op(BC_GETF, (int32_t)SYM_META);
-  (void)(f);
-  vbuf_op(BC_GETF, (int32_t)sym_intern((const char *)hook));
-  (void)(f);
-  vbuf_op((int)BC_CALL_S, (int32_t)nargs);
+  emit_push_v(f, hv);
+  emit_getf(SYM_META);
+  emit_getf_s(hook);
+  emit_opa(BC_CALL_S, (int32_t)nargs);
+  sd_pop(f, 1);
   if (want != 0) {
-    (void)(f);
-    vbuf_p2v((int32_t)rt, (int)0);
+    emit_p2v(rt, 0);
   }
   for (int i_1 = 0; i_1 < sd; i_1++) {
-    (void)(f);
-    vbuf_vreg((int)BC_PUSH_R, (int32_t)st[i_1], (int32_t)0);
+    emit_push_v(f, st[i_1]);
   }
-  fp->sd = sd;
   if (want != 0) {
-    (void)(f);
-    vbuf_vreg((int)BC_PUSH_R, (int32_t)rt, (int32_t)0);
-    push(f);
+    emit_push_v(f, rt);
   }
+}
+
+static inline void emit_hook1(int32_t f, int32_t hv, const char *hook, int want) {
+  gen_hook(f, hv, hook, 16 | want, (long)0, NULL, (int32_t)-1);
+}
+
+static inline void emit_hook_phase(int32_t f, int32_t hv, const char *hook, int phase, int32_t t2, int want) {
+  gen_hook(f, hv, hook, 48 | (HA_INT << 1) | want, (long)phase, NULL, t2);
+}
+
+static inline void emit_hook_str(int32_t f, int32_t hv, const char *hook, const char *s1, int32_t t2, int want) {
+  gen_hook(f, hv, hook, 48 | (HA_STR << 1) | want, (long)0, s1, t2);
+}
+
+static inline void emit_hook_temp(int32_t f, int32_t hv, const char *hook, int32_t t1, int want) {
+  gen_hook(f, hv, hook, 32 | (HA_TEMP << 1) | want, (long)t1, NULL, (int32_t)-1);
 }
 
 static void gen_hook_test(int32_t f, int32_t t, const char *hook, int lstaged) {
@@ -26261,24 +26494,16 @@ static void gen_hook_test(int32_t f, int32_t t, const char *hook, int lstaged) {
   }
   int lp1 = label();
   int lp2 = label();
-  (void)(f);
-  vbuf_vreg((int)BC_PUSH_R, (int32_t)t, (int32_t)0);
-  (void)(f);
-  vbuf_op(BC_GETF, (int32_t)SYM_META);
-  (void)(f);
-  vbuf_op((int)BC_DUP, (int32_t)0);
-  (void)(f);
-  vbuf_jmp((int)BC_JF, (int)lp1 + 1);
-  (void)(f);
-  vbuf_op(BC_GETF, (int32_t)sym_intern((const char *)hook));
-  (void)(f);
-  vbuf_jmp((int)BC_JT, (int)lstaged + 1);
-  (void)(f);
-  vbuf_jmp((int)BC_JMP, (int)lp2 + 1);
-  put_label(f, lp1);
-  (void)(f);
-  vbuf_op((int)BC_DROP, (int32_t)0);
-  put_label(f, lp2);
+  emit_vreg(BC_PUSH_R, t, (int32_t)0);
+  emit_getf(SYM_META);
+  emit_op(BC_DUP);
+  emit_jmp(BC_JF, lp1);
+  emit_getf_s(hook);
+  emit_jmp(BC_JT, lstaged);
+  emit_jmp(BC_JMP, lp2);
+  put_label(lp1);
+  emit_op(BC_DROP);
+  put_label(lp2);
 }
 
 static void stage_put(StageVars *s, int32_t vid, int upv) {
@@ -26311,8 +26536,7 @@ static void stage_scan(int32_t nid, StageVars *s, StageVars *d) {
     }
     case N_MASSIGN: {
       for (int i = 0; i < np->n; i++) {
-        int32_t tid = L.kids.data[np->koff + i];
-        Node *tp = (&(L.nodes.pages.data[((uint32_t)(int32_t)tid) >> 6].data[((uint32_t)(int32_t)tid) & 63]));
+        Node *tp = (&(L.nodes.pages.data[((uint32_t)(int32_t)L.kids.data[np->koff + i]) >> 6].data[((uint32_t)(int32_t)L.kids.data[np->koff + i]) & 63]));
         if (tp->k == N_VAR) {
           stage_assigned(s, tp->vr, -1);
         } else {
@@ -26371,14 +26595,12 @@ static void stage_vars(int32_t f, int32_t a, int32_t b, StageVars *out_s, StageV
     }
   }
   out_s->len = k;
+  int32_t nil_k = (int32_t)asm_fn_const_val(fid_of(f), V_NIL);
   for (int32_t i = (int32_t)0; i < out_s->len; i++) {
     int32_t t0 = vtemp();
     int32_t t1 = vtemp();
-    uint32_t nil_k = asm_fn_const_val((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->fid, V_NIL);
-    (void)(f);
-    vbuf_vreg((int)BC_MOVK_R, (int32_t)t0, (int32_t)nil_k);
-    (void)(f);
-    vbuf_vreg((int)BC_MOVK_R, (int32_t)t1, (int32_t)nil_k);
+    emit_vreg(BC_MOVK_R, t0, nil_k);
+    emit_vreg(BC_MOVK_R, t1, nil_k);
     out_s->data[i].t0 = t0;
     out_s->data[i].t1 = t1;
   }
@@ -26386,12 +26608,10 @@ static void stage_vars(int32_t f, int32_t a, int32_t b, StageVars *out_s, StageV
 
 static void stage_load(int32_t f, StageVar *sv) {
   if (sv->upv >= 0) {
-    (void)(f);
-    vbuf_op((int)BC_GETU, (int32_t)sv->upv);
-    push(f);
+    emit_opa(BC_GETU, (int32_t)sv->upv);
+    sd_push(f);
     if ((&(L.vars.pages.data[((uint32_t)(int32_t)sv->vr) >> 6].data[((uint32_t)(int32_t)sv->vr) & 63]))->boxed != 0) {
-      (void)(f);
-      vbuf_op(BC_GETF, (int32_t)FSYM_BOX_V);
+      emit_getf(FSYM_BOX_V);
     }
   } else {
     load_var(f, sv->vr);
@@ -26402,9 +26622,7 @@ static void stage_save(int32_t f, StageVars *s, int second) {
   for (int32_t i = (int32_t)0; i < s->len; i++) {
     StageVar *sv = &s->data[i];
     stage_load(f, sv);
-    (void)(f);
-    vbuf_vreg((int)BC_POP_R, (int32_t)((second != 0) ? sv->t1 : sv->t0), (int32_t)0);
-    pop(f, 1);
+    emit_pop_v(f, (second != 0) ? sv->t1 : sv->t0);
   }
 }
 
@@ -26520,7 +26738,7 @@ static void stage_restore(int32_t f, StageVars *s, int line) {
     (&(L.nodes.pages.data[((uint32_t)(int32_t)asg) >> 6].data[((uint32_t)(int32_t)asg) & 63]))->op = (int)(sv->upv >= 0);
     (&(L.nodes.pages.data[((uint32_t)(int32_t)asg) >> 6].data[((uint32_t)(int32_t)asg) & 63]))->i = (int64_t)sv->upv;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)asg) >> 6].data[((uint32_t)(int32_t)asg) & 63]))->a = t;
-    gen(f, asg, 0);
+    gen_expr(f, asg, d_drop());
   }
 }
 
@@ -26530,9 +26748,7 @@ static void stage_check(int32_t f, StageVars *s, int second, int line, int loop)
     int lok = label();
     int32_t cur_t = vtemp();
     stage_load(f, sv);
-    (void)(f);
-    vbuf_vreg((int)BC_POP_R, (int32_t)cur_t, (int32_t)0);
-    pop(f, 1);
+    emit_pop_v(f, cur_t);
     const int32_t id = L.nodes.len;
     Node *p = Nodes_alloc(&L.nodes);
     p->k = (int)N_TEMP;
@@ -26810,10 +27026,9 @@ static void stage_check(int32_t f, StageVars *s, int second, int line, int loop)
     (&(L.nodes.pages.data[((uint32_t)(int32_t)same) >> 6].data[((uint32_t)(int32_t)same) & 63]))->koff = skoff;
     L.kids.data[skoff] = a;
     L.kids.data[skoff + 1] = b;
-    gen(f, same, 1);
-    (void)(f);
-    vbuf_jmp((int)BC_JT, (int)lok + 1);
-    pop(f, 1);
+    gen_expr(f, same, d_stack());
+    emit_jmp(BC_JT, lok);
+    sd_pop(f, 1);
     char msg[256] = {0};
     char *vname = (&(L.vars.pages.data[((uint32_t)(int32_t)sv->vr) >> 6].data[((uint32_t)(int32_t)sv->vr) & 63]))->name;
     if (loop != 0) {
@@ -27046,8 +27261,8 @@ static void stage_check(int32_t f, StageVars *s, int second, int line, int loop)
     const int32_t ekoff = off_1;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)err) >> 6].data[((uint32_t)(int32_t)err) & 63]))->koff = ekoff;
     L.kids.data[ekoff] = ms;
-    gen(f, err, 0);
-    put_label(f, lok);
+    gen_expr(f, err, d_drop());
+    put_label(lok);
   }
 }
 
@@ -27149,81 +27364,578 @@ static void store_let(int32_t f, int32_t v, int32_t init) {
   Var *vp = (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]));
   bool early = (vp->boxed != 0) && (vp->selfref != 0) && (vp->kind == V_LOCAL);
   if (early) {
-    (void)(f);
-    vbuf_op((int)BC_NEWOBJ, (int32_t)0);
-    push(f);
-    (void)(f);
-    vbuf_vreg((int)BC_POP_R, (int32_t)var_vreg(v), (int32_t)0);
-    pop(f, 1);
+    emit_op(BC_NEWOBJ);
+    sd_push(f);
+    emit_pop_v(f, var_vreg(v));
   }
-  gen(f, init, 1);
-  (void)(f);
-  vbuf_vreg((int)BC_POP_R, (int32_t)t, (int32_t)0);
-  pop(f, 1);
-  gen_hook_test(f, t, "@let", lst);
-  (void)(f);
-  vbuf_jmp((int)BC_JMP, (int)lend + 1);
-  put_label(f, lst);
+  gen_expr(f, init, d_vreg(t));
+  gen_hook_test(f, t, (const char *)"@let", lst);
+  emit_jmp(BC_JMP, lend);
+  put_label(lst);
   char nm[48] = {0};
   snprintf(nm, 48, "%s", vp->name);
-  gen_hook(f, (int32_t)t, "@let", 53, (long)0, nm, (int32_t)((vp->is_var != 0) ? -3 : -2));
-  (void)(f);
-  vbuf_vreg((int)BC_POP_R, (int32_t)t, (int32_t)0);
-  pop(f, 1);
-  put_label(f, lend);
+  emit_hook_str(f, t, (const char *)"@let", nm, (int32_t)((vp->is_var != 0) ? -3 : -2), 1);
+  emit_pop_v(f, t);
+  put_label(lend);
   if (early) {
     load_cell(f, v);
-    (void)(f);
-    vbuf_vreg((int)BC_PUSH_R, (int32_t)t, (int32_t)0);
-    push(f);
-    (void)(f);
-    vbuf_op(BC_SETF, (int32_t)FSYM_BOX_V);
-    pop(f, 2);
+    emit_push_v(f, t);
+    emit_setf(f, FSYM_BOX_V);
     return;
   }
-  int32_t tn = mk_temp_node(t);
-  store_var(f, v, tn);
+  store_var(f, v, mk_temp_node(t));
+}
+
+static void emit_discard_hook(int32_t f) {
+  int32_t t = vtemp();
+  int lst = label();
+  int lend = label();
+  emit_p2v(t, 0);
+  gen_hook_test(f, t, (const char *)"@discard", lst);
+  emit_jmp(BC_JMP, lend);
+  put_label(lst);
+  emit_hook1(f, t, (const char *)"@discard", 0);
+  put_label(lend);
+}
+
+static void gen_not_staged(int32_t f, int32_t nid) {
+  Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
+  int sd0 = fp->sd;
+  int32_t t = vtemp();
+  int lst = label();
+  int lend = label();
+  gen_expr(f, (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->a, d_vreg(t));
+  gen_hook_test(f, t, (const char *)"@not", lst);
+  emit_push_v(f, t);
+  emit_op(BC_NOT_S);
+  emit_jmp(BC_JMP, lend);
+  put_label(lst);
+  fp->sd = sd0;
+  emit_hook1(f, t, (const char *)"@not", 1);
+  put_label(lend);
+  fp->sd = sd0 + 1;
+}
+
+static void gen_and_staged(int32_t f, int32_t nid) {
+  Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
+  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
+  if (fp->sd != 0) {
+    fprintf(stderr, "internal: and at depth %d in %s\n", fp->sd, fp->name);
+    exit(3);
+  }
+  int32_t t = vtemp();
+  int32_t tb = vtemp();
+  int lretb = label();
+  int lend = label();
+  gen_expr(f, np->a, d_stack());
+  emit_dup(f);
+  emit_jmp(BC_JF, lend);
+  sd_pop(f, 1);
+  emit_pop_v(f, t);
+  gen_expr(f, np->b, d_vreg(tb));
+  emit_push_v(f, t);
+  emit_getf(SYM_META);
+  emit_dup(f);
+  emit_push_nil(f);
+  emit_op(BC_EQ_S);
+  emit_jmp(BC_JT, lretb);
+  sd_pop(f, 2);
+  emit_getf(SYM_AT_AND);
+  emit_dup(f);
+  emit_push_nil(f);
+  emit_op(BC_EQ_S);
+  emit_jmp(BC_JT, lretb);
+  sd_pop(f, 2);
+  emit_v2p(0, t);
+  emit_v2p(1, tb);
+  emit_opa(BC_CALL_S, (int32_t)2);
+  sd_pop(f, 1);
+  emit_push_p(f, 0);
+  emit_jmp(BC_JMP, lend);
+  put_label(lretb);
+  emit_drop(f);
+  emit_push_v(f, tb);
+  put_label(lend);
+  fp->sd = 1;
+}
+
+static void gen_or_staged(int32_t f, int32_t nid) {
+  Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
+  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
+  if (fp->sd != 0) {
+    fprintf(stderr, "internal: or at depth %d in %s\n", fp->sd, fp->name);
+    exit(3);
+  }
+  int32_t t = vtemp();
+  int32_t th = vtemp();
+  int32_t tb = vtemp();
+  int lno = label();
+  int levalb = label();
+  int lrett = label();
+  int lend = label();
+  gen_expr(f, np->a, d_vreg(t));
+  emit_push_v(f, t);
+  emit_jmp(BC_JF, lno);
+  sd_pop(f, 1);
+  emit_push_v(f, t);
+  emit_getf(SYM_META);
+  emit_dup(f);
+  emit_push_nil(f);
+  emit_op(BC_EQ_S);
+  emit_jmp(BC_JT, lrett);
+  sd_pop(f, 2);
+  emit_getf(SYM_AT_OR);
+  emit_dup(f);
+  emit_push_nil(f);
+  emit_op(BC_EQ_S);
+  emit_jmp(BC_JT, lrett);
+  sd_pop(f, 2);
+  emit_pop_v(f, th);
+  emit_jmp(BC_JMP, levalb);
+  put_label(lno);
+  emit_vreg(BC_MOVK_R, th, (int32_t)asm_fn_const_val(fid_of(f), V_NIL));
+  put_label(levalb);
+  fp->sd = 0;
+  gen_expr(f, np->b, d_stack());
+  emit_push_v(f, th);
+  emit_push_nil(f);
+  emit_op(BC_EQ_S);
+  emit_jmp(BC_JT, lend);
+  sd_pop(f, 2);
+  emit_pop_v(f, tb);
+  emit_v2p(0, t);
+  emit_v2p(1, tb);
+  emit_push_v(f, th);
+  emit_opa(BC_CALL_S, (int32_t)2);
+  sd_pop(f, 1);
+  emit_push_p(f, 0);
+  emit_jmp(BC_JMP, lend);
+  put_label(lrett);
+  emit_drop(f);
+  emit_push_v(f, t);
+  put_label(lend);
+  fp->sd = 1;
+}
+
+static void gen_if_staged(int32_t f, int32_t nid, Dest dst) {
+  Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
+  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
+  int32_t cv = vtemp();
+  int32_t hv = vtemp();
+  int32_t vt = vtemp();
+  if (dst.kind == D_TAIL) {
+    int le = label();
+    int lst = label();
+    int lx1 = label();
+    int lx2 = label();
+    gen_expr(f, np->a, d_vreg(cv));
+    emit_push_v(f, cv);
+    emit_jmp(BC_JF, le);
+    sd_pop(f, 1);
+    gen_hook_test(f, cv, (const char *)"@if", lst);
+    gen_expr(f, np->b, d_tail());
+    put_label(le);
+    fp->sd = 0;
+    if (np->c_ != NO_ID) {
+      gen_expr(f, np->c_, d_tail());
+    } else {
+      finish_void(f, d_tail());
+    }
+    put_label(lst);
+    fp->sd = 0;
+    emit_mov_vv(hv, cv);
+    emit_hook_phase(f, hv, (const char *)"@if", 0, (int32_t)-1, 0);
+    if (np->c_ != NO_ID) {
+      hk_enter(f, hv, (const char *)"@if", lx1, 1);
+      gen_expr(f, np->b, d_stack());
+      fp->nhk = fp->nhk - 1;
+      put_label(lx1);
+      emit_pop_v(f, vt);
+      emit_hook_phase(f, hv, (const char *)"@if", 1, vt, 0);
+      hk_enter(f, hv, (const char *)"@if", lx2, 1);
+      gen_expr(f, np->c_, d_stack());
+      fp->nhk = fp->nhk - 1;
+      put_label(lx2);
+      emit_pop_v(f, vt);
+      emit_hook_phase(f, hv, (const char *)"@if", 2, vt, 1);
+    } else {
+      hk_enter(f, hv, (const char *)"@if", lx1, 0);
+      gen_expr(f, np->b, d_drop());
+      fp->nhk = fp->nhk - 1;
+      put_label(lx1);
+      emit_hook_phase(f, hv, (const char *)"@if", 2, (int32_t)-1, 1);
+    }
+    ret_top(f);
+    return;
+  }
+  int want = (int)(dst.kind != D_DROP);
+  Dest arm_dst = d_want(want);
+  int sd0 = fp->sd;
+  CStackMark mark = cstk_mark(1);
+  StageVars sv = StageVars_new(1, 4);
+  StageVars dbuf = StageVars_new(1, 4);
+  stage_vars(f, np->b, np->c_, &sv, &dbuf);
+  int lst = label();
+  int lthen = label();
+  int lthen_x = label();
+  int lthen_n = label();
+  int lelse = label();
+  int lelse_x = label();
+  int lend = label();
+  gen_expr(f, np->a, d_vreg(cv));
+  emit_vreg(BC_MOVK_R, hv, (int32_t)asm_fn_const_val(fid_of(f), V_NIL));
+  emit_push_v(f, cv);
+  emit_jmp(BC_JF, lelse);
+  sd_pop(f, 1);
+  gen_hook_test(f, cv, (const char *)"@if", lst);
+  emit_jmp(BC_JMP, lthen);
+  put_label(lst);
+  emit_mov_vv(hv, cv);
+  emit_hook_phase(f, hv, (const char *)"@if", 0, (int32_t)-1, 0);
+  stage_save(f, &sv, 0);
+  put_label(lthen);
+  hk_enter(f, hv, (const char *)"@if", lthen_x, sd0 + want);
+  gen_expr(f, np->b, arm_dst);
+  fp->nhk = fp->nhk - 1;
+  put_label(lthen_x);
+  emit_push_v(f, hv);
+  emit_jmp(BC_JF, lthen_n);
+  sd_pop(f, 1);
+  if (want != 0) {
+    emit_pop_v(f, vt);
+  }
+  if (np->c_ != NO_ID) {
+    stage_save(f, &sv, 1);
+    stage_restore(f, &sv, np->line);
+    emit_hook_phase(f, hv, (const char *)"@if", 1, (want != 0) ? vt : (int32_t)-1, 0);
+    emit_jmp(BC_JMP, lelse);
+  } else {
+    stage_check(f, &sv, 0, np->line, 0);
+    emit_hook_phase(f, hv, (const char *)"@if", 2, (want != 0) ? vt : (int32_t)-1, want);
+    emit_jmp(BC_JMP, lend);
+  }
+  put_label(lthen_n);
+  fp->sd = sd0 + want;
+  emit_jmp(BC_JMP, lend);
+  put_label(lelse);
+  fp->sd = sd0;
+  if (np->c_ != NO_ID) {
+    hk_enter(f, hv, (const char *)"@if", lelse_x, sd0 + want);
+    gen_expr(f, np->c_, arm_dst);
+    fp->nhk = fp->nhk - 1;
+    put_label(lelse_x);
+    emit_push_v(f, hv);
+    emit_jmp(BC_JF, lend);
+    sd_pop(f, 1);
+    if (want != 0) {
+      emit_pop_v(f, vt);
+    }
+    stage_check(f, &sv, 1, np->line, 0);
+    emit_hook_phase(f, hv, (const char *)"@if", 2, (want != 0) ? vt : (int32_t)-1, want);
+  } else {
+    if (want != 0) {
+      emit_push_nil(f);
+    }
+  }
+  put_label(lend);
+  fp->sd = sd0 + want;
+  if ((want != 0) && (dst.kind == D_VREG)) {
+    emit_pop_v(f, dst.reg);
+  }
+  cstk_rewind(1, mark);
+}
+
+static void gen_while_staged(int32_t f, int32_t nid) {
+  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
+  int32_t cv = vtemp();
+  int32_t hv = vtemp();
+  CStackMark mark = cstk_mark(1);
+  StageVars sv = StageVars_new(1, 4);
+  StageVars dbuf = StageVars_new(1, 4);
+  stage_vars(f, np->b, NO_ID, &sv, &dbuf);
+  int lst = label();
+  int lbody = label();
+  int lbend = label();
+  int lsend = label();
+  int le = label();
+  emit_vreg(BC_MOVK_R, hv, (int32_t)asm_fn_const_val(fid_of(f), V_NIL));
+  gen_expr(f, np->a, d_vreg(cv));
+  emit_push_v(f, cv);
+  emit_jmp(BC_JF, le);
+  sd_pop(f, 1);
+  gen_hook_test(f, cv, (const char *)"@while", lst);
+  emit_jmp(BC_JMP, lbody);
+  put_label(lst);
+  emit_mov_vv(hv, cv);
+  emit_hook_phase(f, hv, (const char *)"@while", 0, (int32_t)-1, 0);
+  stage_save(f, &sv, 0);
+  put_label(lbody);
+  hk_enter(f, hv, (const char *)"@while", lbend, 0);
+  gen_expr(f, np->b, d_drop());
+  (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->nhk = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->nhk - 1;
+  put_label(lbend);
+  emit_push_v(f, hv);
+  emit_jmp(BC_JT, lsend);
+  sd_pop(f, 1);
+  gen_jf(f, np->a, le);
+  emit_jmp(BC_JMP, lbody);
+  put_label(lsend);
+  stage_check(f, &sv, 0, np->line, 1);
+  emit_hook_phase(f, hv, (const char *)"@while", 2, (int32_t)-1, 0);
+  put_label(le);
+  cstk_rewind(1, mark);
+}
+
+static void gen_hassign(int32_t f, int32_t nid) {
+  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
+  int32_t te = vtemp();
+  int32_t tx = vtemp();
+  int lst = label();
+  int lend = label();
+  gen_expr(f, np->b, d_vreg(te));
+  gen_expr(f, np->a, d_vreg(tx));
+  gen_hook_test(f, tx, (const char *)"@assign", lst);
+  if (np->c_ != NO_ID) {
+    (&(L.nodes.pages.data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)np->c_) >> 6].data[((uint32_t)(int32_t)np->c_) & 63]))->a) >> 6].data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)np->c_) >> 6].data[((uint32_t)(int32_t)np->c_) & 63]))->a) & 63]))->i = (int64_t)te;
+    gen_expr(f, np->c_, d_drop());
+  } else {
+    char msg[128] = {0};
+    snprintf(msg, 128, "'%s' is immutable (a `let` name: declare it with `var`)", (&(L.vars.pages.data[((uint32_t)(int32_t)np->vr) >> 6].data[((uint32_t)(int32_t)np->vr) & 63]))->name);
+    emit_push_k(f, MKPTR(grow_from_str(msg, (uint32_t)strlen(msg), NULL)));
+    emit_pop_p(f, 0);
+    emit_opa(BC_GETG, (int32_t)0);
+    emit_getf(FSYM_ERROR);
+    emit_opa(BC_CALL_S, (int32_t)1);
+  }
+  emit_jmp(BC_JMP, lend);
+  put_label(lst);
+  emit_hook_temp(f, tx, (const char *)"@assign", te, 0);
+  put_label(lend);
+}
+
+static void ret_top(int32_t f) {
+  gen_check_top(f, (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->ret_type);
+  emit_pop_p(f, 0);
+  emit_ret(f);
+}
+
+static void deliver_top(int32_t f, Dest dst) {
+  switch (dst.kind) {
+    case D_DROP: {
+      emit_drop(f);
+      break;
+    }
+    case D_STACK: {
+      break;
+    }
+    case D_VREG: {
+      emit_pop_v(f, dst.reg);
+      break;
+    }
+    case D_MULTI: {
+      if (dst.n > 0) {
+        store_dst(f, dst.dsts[0]);
+      } else {
+        emit_drop(f);
+      }
+      for (int i = 1; i < dst.n; i++) {
+        store_nil_dst(f, dst.dsts[i]);
+      }
+      break;
+    }
+    case D_TAIL: {
+      ret_top(f);
+      break;
+    }
+    default: {
+    }
+  }
+}
+
+static void finish_nil(int32_t f, Dest dst) {
+  switch (dst.kind) {
+    case D_DROP: {
+      break;
+    }
+    case D_STACK: {
+      emit_push_nil(f);
+      break;
+    }
+    case D_VREG: {
+      store_nil_dst(f, dst.reg);
+      break;
+    }
+    case D_MULTI: {
+      for (int i = 0; i < dst.n; i++) {
+        store_nil_dst(f, dst.dsts[i]);
+      }
+      break;
+    }
+    case D_TAIL: {
+      emit_push_nil(f);
+      ret_top(f);
+      break;
+    }
+    default: {
+    }
+  }
+}
+
+static void finish_void(int32_t f, Dest dst) {
+  switch (dst.kind) {
+    case D_DROP: {
+      break;
+    }
+    case D_STACK: {
+      emit_push_nil(f);
+      break;
+    }
+    case D_VREG: {
+      store_nil_dst(f, dst.reg);
+      break;
+    }
+    case D_MULTI: {
+      if (dst.l_stop >= 0) {
+        emit_jmp(BC_JMP, dst.l_stop);
+      } else {
+        for (int i = 0; i < dst.n; i++) {
+          store_nil_dst(f, dst.dsts[i]);
+        }
+      }
+      break;
+    }
+    case D_TAIL: {
+      if ((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->ret_type != NO_ID) {
+        emit_push_nil(f);
+        ret_top(f);
+      } else {
+        emit_ret_n(f, 0);
+      }
+      break;
+    }
+    default: {
+    }
+  }
+}
+
+static void gen_check_top(int32_t f, int32_t ty) {
+  if (ty == NO_ID) {
+    return;
+  }
+  if (is_atom_push(ty) == 0) {
+    int32_t t = vtemp();
+    emit_pop_v(f, t);
+    gen_expr(f, ty, d_stack());
+    emit_push_v(f, t);
+    emit_op(BC_SWAP);
+    emit_op(BC_CHECK);
+    sd_pop(f, 1);
+  } else {
+    gen_expr(f, ty, d_stack());
+    emit_op(BC_CHECK);
+    sd_pop(f, 1);
+  }
+}
+
+static void store_checked_var_vreg(int32_t f, int32_t v, int32_t src_t, int is_init) {
+  Var *vp = (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]));
+  emit_push_v(f, src_t);
+  gen_check_top(f, vp->type);
+  if (vp->boxed != 0) {
+    int32_t t2 = vtemp();
+    emit_pop_v(f, t2);
+    if (is_init != 0) {
+      emit_box_wrap(f, t2);
+      store_dst(f, var_dst(v));
+    } else {
+      load_cell(f, v);
+      emit_push_v(f, t2);
+      emit_setf(f, FSYM_BOX_V);
+    }
+  } else {
+    if (vp->kind == V_GLOBAL) {
+      emit_opa(BC_SETG, (int32_t)asm_global(vp->gname));
+      sd_pop(f, 1);
+    } else {
+      store_dst(f, var_dst(v));
+    }
+  }
+}
+
+static void store_var(int32_t f, int32_t v, int32_t init) {
+  Var *vp = (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]));
+  if (vp->kind == V_NONE) {
+    return;
+  }
+  if ((vp->boxed != 0) && (vp->selfref != 0)) {
+    emit_op(BC_NEWOBJ);
+    sd_push(f);
+    emit_pop_v(f, var_vreg(v));
+    gen_expr(f, init, d_stack());
+    load_cell(f, v);
+    emit_op(BC_SWAP);
+    emit_setf(f, FSYM_BOX_V);
+    return;
+  }
+  if (vp->boxed != 0) {
+    if (is_atom_push(init) == 0) {
+      int32_t t = vtemp();
+      gen_expr(f, init, d_vreg(t));
+      emit_box_wrap(f, t);
+    } else {
+      emit_op(BC_NEWOBJ);
+      sd_push(f);
+      emit_dup(f);
+      gen_expr(f, init, d_stack());
+      emit_setf(f, FSYM_BOX_V);
+    }
+    emit_pop_v(f, var_vreg(v));
+    return;
+  }
+  if (vp->kind == V_LOCAL) {
+    gen_expr(f, init, d_vreg(var_vreg(v)));
+    return;
+  }
+  gen_expr(f, init, d_stack());
+  emit_opa(BC_SETG, (int32_t)asm_global(vp->gname));
+  sd_pop(f, 1);
 }
 
 static void gen_pair(int32_t f, int32_t l, int32_t r) {
   if (is_atom_push(r) != 0) {
-    gen(f, l, 1);
-    gen(f, r, 1);
+    gen_expr(f, l, d_stack());
+    gen_expr(f, r, d_stack());
     return;
   }
   int32_t t = vtemp();
-  store_v_expr(f, t, l);
-  gen(f, r, 1);
-  (void)(f);
-  vbuf_vreg((int)BC_PUSH_R, (int32_t)t, (int32_t)0);
-  push(f);
-  (void)(f);
-  vbuf_op((int)BC_SWAP, (int32_t)0);
+  gen_expr(f, l, d_vreg(t));
+  gen_expr(f, r, d_stack());
+  emit_push_v(f, t);
+  emit_op(BC_SWAP);
 }
 
 static void eval_into_all(int32_t f, int32_t *a, int n, const int32_t *dst) {
   if (n == 1) {
     if (dst[0] >= (int32_t)0) {
-      store_v_expr(f, dst[0], a[0]);
+      gen_expr(f, a[0], d_vreg(dst[0]));
     } else {
-      gen(f, a[0], 0);
+      gen_expr(f, a[0], d_drop());
     }
     return;
   }
   int32_t tv[8] = {0};
   for (int i = 0; i < (n - 1); i++) {
     tv[i] = vtemp();
-    store_v_expr(f, tv[i], a[i]);
+    gen_expr(f, a[i], d_vreg(tv[i]));
   }
   if (dst[n - 1] >= (int32_t)0) {
-    store_v_expr(f, dst[n - 1], a[n - 1]);
+    gen_expr(f, a[n - 1], d_vreg(dst[n - 1]));
   } else {
-    gen(f, a[n - 1], 0);
+    gen_expr(f, a[n - 1], d_drop());
   }
   for (int i = 0; i < (n - 1); i++) {
     if (dst[i] >= (int32_t)0) {
-      (void)(f);
-      vbuf_v2v((int32_t)dst[i], (int32_t)tv[i]);
+      emit_mov_vv(dst[i], tv[i]);
     }
   }
 }
@@ -27253,18 +27965,7 @@ static void eval_into(int32_t f, int32_t *a, int n, const int32_t *dst) {
     eval_into_all(f, rest, m, rd);
   }
   for (int i = 0; i < nip; i++) {
-    if (ipk[i] == 1) {
-      (void)(f);
-      vbuf_vreg((int)BC_INC_R, (int32_t)ip[i], (int32_t)0);
-    } else {
-      if (ipk[i] == -1) {
-        (void)(f);
-        vbuf_vreg((int)BC_DEC_R, (int32_t)ip[i], (int32_t)0);
-      } else {
-        (void)(f);
-        vbuf_vreg((int)BC_ADD_RI, (int32_t)ip[i], (int32_t)ipk[i]);
-      }
-    }
+    emit_in_place_op(ip[i], ipk[i]);
   }
 }
 
@@ -27275,11 +27976,10 @@ static void eval_into_phys(int32_t f, int32_t *a, int n, const int *pr) {
   int32_t tv[8] = {0};
   for (int i = 0; i < n; i++) {
     tv[i] = vtemp();
-    store_v_expr(f, tv[i], a[i]);
+    gen_expr(f, a[i], d_vreg(tv[i]));
   }
   for (int i = 0; i < n; i++) {
-    (void)(f);
-    vbuf_v2p((int)pr[i], (int32_t)tv[i]);
+    emit_v2p(pr[i], tv[i]);
   }
 }
 
@@ -27302,87 +28002,68 @@ static int simple_callee(int32_t c_in) {
   return (int)(((&(L.nodes.pages.data[((uint32_t)(int32_t)cur_n) >> 6].data[((uint32_t)(int32_t)cur_n) & 63]))->k == N_VAR) || ((&(L.nodes.pages.data[((uint32_t)(int32_t)cur_n) >> 6].data[((uint32_t)(int32_t)cur_n) & 63]))->k == N_META_ROOT));
 }
 
-static void gen_call(int32_t f, int32_t nid, int is_tail) {
-  Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
-  if (fp->sd != 0) {
-    fprintf(stderr, "internal: call at depth %d in %s\n", fp->sd, fp->name);
-    exit(3);
-  }
+static int try_gen_sa_builtin_call(int32_t f, int32_t nid, int is_tail) {
   Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
-  if (np->sa_bi != (uint8_t)0) {
-    int r = -1;
-    Fn *fp_1 = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
-    Node *np_1 = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
-    if ((fp_1->sa_on != 0) && (np_1->sa_gen == fp_1->sa_gen) && (np_1->sa_site != (uint8_t)0)) {
-      if (np_1->sa_k == (uint8_t)1) {
-        r = ((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_D == 1) ? 1 : 0;
-      } else {
-        if ((np_1->sa_k == (uint8_t)2) && (fp_1->sa_D != 0)) {
-          r = fp_1->sa_D - 1;
-        }
+  if (np->sa_bi == (uint8_t)0) {
+    return 0;
+  }
+  int stk = sa_alloc_stack(f, nid);
+  if (stk < 0) {
+    return 0;
+  }
+  obs_record_sa(np);
+  int direct_gk = -1;
+  if (np->sa_bi == (uint8_t)SABI_GROW_EMPTY) {
+    direct_gk = (int)GK_EMPTY;
+  } else {
+    if ((np->n == 1) && ((np->sa_bi == (uint8_t)SABI_GROW_I32) || (np->sa_bi == (uint8_t)SABI_GROW_F64) || (np->sa_bi == (uint8_t)SABI_GROW_VAL))) {
+      int32_t k0 = L.kids.data[np->koff];
+      if (((&(L.nodes.pages.data[((uint32_t)(int32_t)k0) >> 6].data[((uint32_t)(int32_t)k0) & 63]))->k == N_INT) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)k0) >> 6].data[((uint32_t)(int32_t)k0) & 63]))->i == (int64_t)0)) {
+        direct_gk = (np->sa_bi == (uint8_t)SABI_GROW_I32) ? (int)GK_I32 : (np->sa_bi == (uint8_t)SABI_GROW_F64) ? (int)GK_F64 : (int)GK_VAL;
       }
     }
-    int stk = r;
-    if (stk >= 0) {
-      if ((obs_active() != 0) && (np->span != (uint64_t)0)) {
-        obs_add_sa(np->span, (uint8_t)((np->sa_k != (uint8_t)0) ? np->sa_k : 3));
-      }
-      int direct_gk = -1;
-      if (np->sa_bi == (uint8_t)SABI_GROW_EMPTY) {
-        direct_gk = (int)GK_EMPTY;
+  }
+  if (direct_gk >= 0) {
+    emit_opa(BC_NEWGROW_S, (int32_t)(direct_gk * 2 + stk));
+    if (is_tail != 0) {
+      sd_push(f);
+      ret_top(f);
+    } else {
+      emit_preg(BC_POP_R, 0, (int32_t)0);
+    }
+    return 1;
+  }
+  const char *sfx = NULL;
+  int bi = (int)np->sa_bi;
+  if (bi == SABI_GROW_U8) {
+    sfx = "gu8";
+  } else {
+    if (bi == SABI_GROW_I32) {
+      sfx = "gi32";
+    } else {
+      if (bi == SABI_GROW_F64) {
+        sfx = "gf64";
       } else {
-        if ((np->n == 1) && ((np->sa_bi == (uint8_t)SABI_GROW_I32) || (np->sa_bi == (uint8_t)SABI_GROW_F64) || (np->sa_bi == (uint8_t)SABI_GROW_VAL))) {
-          int32_t k0 = L.kids.data[np->koff];
-          if (((&(L.nodes.pages.data[((uint32_t)(int32_t)k0) >> 6].data[((uint32_t)(int32_t)k0) & 63]))->k == N_INT) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)k0) >> 6].data[((uint32_t)(int32_t)k0) & 63]))->i == (int64_t)0)) {
-            direct_gk = (np->sa_bi == (uint8_t)SABI_GROW_I32) ? (int)GK_I32 : (np->sa_bi == (uint8_t)SABI_GROW_F64) ? (int)GK_F64 : (int)GK_VAL;
-          }
-        }
-      }
-      if (direct_gk >= 0) {
-        (void)(f);
-        vbuf_op((int)BC_NEWGROW_S, (int32_t)(direct_gk * 2 + stk));
-        if (is_tail != 0) {
-          push(f);
-          ret_top(f);
+        if (bi == SABI_GROW_VAL) {
+          sfx = "gval";
         } else {
-          (void)(f);
-          vbuf_preg((int)BC_POP_R, (int)0, (int32_t)0);
-        }
-        return;
-      }
-      const char *sfx = NULL;
-      int bi = (int)np->sa_bi;
-      if (bi == SABI_GROW_U8) {
-        sfx = "gu8";
-      } else {
-        if (bi == SABI_GROW_I32) {
-          sfx = "gi32";
-        } else {
-          if (bi == SABI_GROW_F64) {
-            sfx = "gf64";
+          if (bi == SABI_STR_NEW) {
+            sfx = "snew";
           } else {
-            if (bi == SABI_GROW_VAL) {
-              sfx = "gval";
+            if (bi == SABI_STR) {
+              sfx = "str";
             } else {
-              if (bi == SABI_STR_NEW) {
-                sfx = "snew";
+              if (bi == SABI_SUB) {
+                sfx = "sub";
               } else {
-                if (bi == SABI_STR) {
-                  sfx = "str";
+                if (bi == SABI_TAIL) {
+                  sfx = "tail";
                 } else {
-                  if (bi == SABI_SUB) {
-                    sfx = "sub";
+                  if (bi == SABI_LOWER) {
+                    sfx = "lower";
                   } else {
-                    if (bi == SABI_TAIL) {
-                      sfx = "tail";
-                    } else {
-                      if (bi == SABI_LOWER) {
-                        sfx = "lower";
-                      } else {
-                        if (bi == SABI_UPPER) {
-                          sfx = "upper";
-                        }
-                      }
+                    if (bi == SABI_UPPER) {
+                      sfx = "upper";
                     }
                   }
                 }
@@ -27391,74 +28072,64 @@ static void gen_call(int32_t f, int32_t nid, int is_tail) {
           }
         }
       }
-      if (sfx != NULL) {
-        char bname[32] = {0};
-        snprintf(bname, 32, "_s%d_%s", stk, sfx);
-        eval_args(f, np->koff, np->n);
-        (void)(f);
-        vbuf_op((int)BC_GETG, (int32_t)0);
-        (void)(f);
-        vbuf_op(BC_GETF, (int32_t)sym_intern((const char *)bname));
-        push(f);
-        if (is_tail != 0) {
-          Fn *fp_2 = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
-          int i = fp_2->sa_nopen - 1;
-          while (i >= 0) {
-            vbuf_pinl(BC_SCOPE_EXIT, (int32_t)((int)fp_2->sa_open[i] * 2 + (((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_D == 1) ? 1 : 0)));
-            i = i - 1;
-          }
-          vbuf_op(BC_TAILCALL_S, (int32_t)np->n);
-        } else {
-          (void)(f);
-          vbuf_op((int)BC_CALL_S, (int32_t)np->n);
-        }
-        pop(f, 1);
-        return;
-      }
     }
   }
+  if (sfx == NULL) {
+    return 0;
+  }
+  char bname[32] = {0};
+  snprintf(bname, 32, "_s%d_%s", stk, sfx);
+  eval_args(f, np->koff, np->n);
+  emit_opa(BC_GETG, (int32_t)0);
+  emit_getf_s(bname);
+  sd_push(f);
+  if (is_tail != 0) {
+    emit_tailcall_s(f, np->n);
+  } else {
+    emit_opa(BC_CALL_S, (int32_t)np->n);
+  }
+  sd_pop(f, 1);
+  return 1;
+}
+
+static void gen_call(int32_t f, int32_t nid, int is_tail) {
+  Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
+  if (fp->sd != 0) {
+    fprintf(stderr, "internal: call at depth %d in %s\n", fp->sd, fp->name);
+    exit(3);
+  }
+  if (try_gen_sa_builtin_call(f, nid, is_tail) != 0) {
+    return;
+  }
+  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
   if (np->proto != NO_ID) {
     int32_t callee = np->proto;
     int m = (&(L.fns.pages.data[((uint32_t)(int32_t)callee) >> 6].data[((uint32_t)(int32_t)callee) & 63]))->nparams;
     eval_args(f, np->koff, m);
     if (np->n <= m) {
       if (is_tail != 0) {
-        Fn *fp_1 = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
-        int i = fp_1->sa_nopen - 1;
-        while (i >= 0) {
-          vbuf_pinl(BC_SCOPE_EXIT, (int32_t)((int)fp_1->sa_open[i] * 2 + (((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_D == 1) ? 1 : 0)));
-          i = i - 1;
-        }
-        vbuf_op(BC_TAILCALL_STATIC, (int32_t)asm_fn_const_fn((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->fid, (const char *)(&(L.fns.pages.data[((uint32_t)(int32_t)callee) >> 6].data[((uint32_t)(int32_t)callee) & 63]))->name));
+        emit_tailcall_static(f, (&(L.fns.pages.data[((uint32_t)(int32_t)callee) >> 6].data[((uint32_t)(int32_t)callee) & 63]))->name);
       } else {
-        vbuf_op((int)BC_CALL_STATIC, (int32_t)asm_fn_const_fn((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->fid, (const char *)(&(L.fns.pages.data[((uint32_t)(int32_t)callee) >> 6].data[((uint32_t)(int32_t)callee) & 63]))->name));
+        emit_const_fn(f, BC_CALL_STATIC, (&(L.fns.pages.data[((uint32_t)(int32_t)callee) >> 6].data[((uint32_t)(int32_t)callee) & 63]))->name);
       }
       return;
     }
-    vbuf_op((int)BC_CALL_STATIC, (int32_t)asm_fn_const_fn((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->fid, (const char *)(&(L.fns.pages.data[((uint32_t)(int32_t)callee) >> 6].data[((uint32_t)(int32_t)callee) & 63]))->name));
+    emit_const_fn(f, BC_CALL_STATIC, (&(L.fns.pages.data[((uint32_t)(int32_t)callee) >> 6].data[((uint32_t)(int32_t)callee) & 63]))->name);
     int off = m;
     int32_t cp = (&(L.fns.pages.data[((uint32_t)(int32_t)callee) >> 6].data[((uint32_t)(int32_t)callee) & 63]))->curry;
     while (off < np->n) {
       int take = (cp != NO_ID) ? (&(L.fns.pages.data[((uint32_t)(int32_t)cp) >> 6].data[((uint32_t)(int32_t)cp) & 63]))->nparams : 1;
       bool last = (off + take) >= np->n;
       int32_t t = vtemp();
-      (void)(f);
-      vbuf_p2v((int32_t)t, (int)0);
+      emit_p2v(t, 0);
       eval_args(f, np->koff + (int32_t)off, take);
-      (void)(f);
-      vbuf_vreg((int)BC_PUSH_R, (int32_t)t, (int32_t)0);
+      emit_push_v(f, t);
       if ((is_tail != 0) && last) {
-        Fn *fp_1 = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
-        int i = fp_1->sa_nopen - 1;
-        while (i >= 0) {
-          vbuf_pinl(BC_SCOPE_EXIT, (int32_t)((int)fp_1->sa_open[i] * 2 + (((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_D == 1) ? 1 : 0)));
-          i = i - 1;
-        }
-        vbuf_op(BC_TAILCALL_S, (int32_t)take);
+        emit_tailcall_s(f, take);
       } else {
-        (void)(f);
-        vbuf_op((int)BC_CALL_S, (int32_t)take);
+        emit_opa(BC_CALL_S, (int32_t)take);
       }
+      sd_pop(f, 1);
       off = off + take;
       cp = (cp != NO_ID) ? (&(L.fns.pages.data[((uint32_t)(int32_t)cp) >> 6].data[((uint32_t)(int32_t)cp) & 63]))->curry : NO_ID;
     }
@@ -27524,86 +28195,145 @@ static void gen_call(int32_t f, int32_t nid, int is_tail) {
     for (int i = 1; i < np->n; i++) {
       bool last = (i + 1) == np->n;
       int32_t t = vtemp();
-      (void)(f);
-      vbuf_p2v((int32_t)t, (int)0);
+      emit_p2v(t, 0);
       eval_args(f, np->koff + (int32_t)i, 1);
-      (void)(f);
-      vbuf_vreg((int)BC_PUSH_R, (int32_t)t, (int32_t)0);
+      emit_push_v(f, t);
       if ((is_tail != 0) && last) {
-        Fn *fp_1 = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
-        int i_1 = fp_1->sa_nopen - 1;
-        while (i_1 >= 0) {
-          vbuf_pinl(BC_SCOPE_EXIT, (int32_t)((int)fp_1->sa_open[i_1] * 2 + (((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_D == 1) ? 1 : 0)));
-          i_1 = i_1 - 1;
-        }
-        vbuf_op(BC_TAILCALL_S, (int32_t)1);
+        emit_tailcall_s(f, 1);
       } else {
-        (void)(f);
-        vbuf_op((int)BC_CALL_S, (int32_t)1);
+        emit_opa(BC_CALL_S, (int32_t)1);
       }
+      sd_pop(f, 1);
     }
     return;
   }
   if (simple_callee(np->a) != 0) {
     eval_args(f, np->koff, np->n);
-    gen(f, np->a, 1);
+    gen_expr(f, np->a, d_stack());
     if (is_tail != 0) {
-      Fn *fp_1 = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
-      int i = fp_1->sa_nopen - 1;
-      while (i >= 0) {
-        vbuf_pinl(BC_SCOPE_EXIT, (int32_t)((int)fp_1->sa_open[i] * 2 + (((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_D == 1) ? 1 : 0)));
-        i = i - 1;
-      }
-      vbuf_op(BC_TAILCALL_S, (int32_t)np->n);
+      emit_tailcall_s(f, np->n);
     } else {
-      (void)(f);
-      vbuf_op((int)BC_CALL_S, (int32_t)np->n);
+      emit_opa(BC_CALL_S, (int32_t)np->n);
     }
-    pop(f, 1);
+    sd_pop(f, 1);
   } else {
     int32_t t = vtemp();
-    store_v_expr(f, t, np->a);
+    gen_expr(f, np->a, d_vreg(t));
     eval_args(f, np->koff, np->n);
-    (void)(f);
-    vbuf_vreg((int)BC_PUSH_R, (int32_t)t, (int32_t)0);
+    emit_push_v(f, t);
     if (is_tail != 0) {
-      Fn *fp_1 = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
-      int i = fp_1->sa_nopen - 1;
-      while (i >= 0) {
-        vbuf_pinl(BC_SCOPE_EXIT, (int32_t)((int)fp_1->sa_open[i] * 2 + (((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_D == 1) ? 1 : 0)));
-        i = i - 1;
-      }
-      vbuf_op(BC_TAILCALL_S, (int32_t)np->n);
+      emit_tailcall_s(f, np->n);
     } else {
-      (void)(f);
-      vbuf_op((int)BC_CALL_S, (int32_t)np->n);
+      emit_opa(BC_CALL_S, (int32_t)np->n);
+    }
+    sd_pop(f, 1);
+  }
+}
+
+static void gen_over_tail(int32_t f, int32_t nid) {
+  Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
+  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
+  int32_t tv[8] = {0};
+  for (int i = 0; i < 8; i++) {
+    tv[i] = vtemp();
+    gen_expr(f, L.kids.data[np->koff + i], d_vreg(tv[i]));
+  }
+  for (int i = 0; i < 8; i++) {
+    emit_mov_vv(var_dst(fp->params[i]), tv[i]);
+  }
+  if (fp->sa_nopen > 0) {
+    sa_exit(f, fp->sa_open[0]);
+    vbuf_pinl(BC_SCOPE_ENTER, (int32_t)(fp->sa_open[0] * 2 + (((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_D == 1) ? 1 : 0)));
+  }
+  emit_jmp(BC_JMP, fp->over_lbl - 1);
+}
+
+static void gen_call_expr(int32_t f, int32_t nid, Dest dst) {
+  Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
+  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
+  if (dst.kind == D_TAIL) {
+    if ((np->tail != 0) && (fp->over_lbl != 0) && (np->n == 8)) {
+      int32_t arg7 = L.kids.data[np->koff + 7];
+      if (((&(L.nodes.pages.data[((uint32_t)(int32_t)arg7) >> 6].data[((uint32_t)(int32_t)arg7) & 63]))->k == N_OBJ) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)arg7) >> 6].data[((uint32_t)(int32_t)arg7) & 63]))->packed != (uint8_t)0)) {
+        gen_over_tail(f, nid);
+        return;
+      }
+    }
+    if (np->tail != 0) {
+      int32_t d[8] = {0};
+      for (int i = 0; i < fp->nparams; i++) {
+        d[i] = var_vreg(fp->params[i]);
+      }
+      if (np->n != 0) {
+        eval_into(f, &L.kids.data[np->koff], np->n, d);
+      }
+      emit_jmp_top(f);
+      return;
+    }
+    if ((fp->ret_type == NO_ID) && ((fp->sa_on == 0) || (np->sa_tc != (uint8_t)0))) {
+      gen_call(f, nid, 1);
+      return;
+    }
+    gen_call(f, nid, 0);
+    emit_push_p(f, 0);
+    ret_top(f);
+    return;
+  }
+  int32_t sp = np->proto;
+  if ((np->tail != 0) && (fp->upvs.len != (int32_t)0)) {
+    np->proto = NO_ID;
+  }
+  gen_call(f, nid, 0);
+  np->proto = sp;
+  switch (dst.kind) {
+    case D_STACK: {
+      emit_push_p(f, 0);
+      break;
+    }
+    case D_VREG: {
+      emit_p2v(dst.reg, 0);
+      break;
+    }
+    case D_MULTI: {
+      if (dst.l_stop >= 0) {
+        emit_op(BC_PUSH_NRETS);
+        emit_opa(BC_PUSH_I, (int32_t)0);
+        emit_op(BC_EQ_S);
+        emit_jmp(BC_JT, dst.l_stop);
+      }
+      if ((dst.n > 0) && (dst.dsts[0] >= (int32_t)0)) {
+        emit_p2v(dst.dsts[0], 0);
+      }
+      for (int i = 1; i < dst.n; i++) {
+        if (dst.dsts[i] < (int32_t)0) {
+          continue;
+        }
+        emit_opa(BC_GET_RET, (int32_t)i);
+        sd_push(f);
+        store_dst(f, dst.dsts[i]);
+      }
+      break;
+    }
+    case D_DROP: {
+      if (L.hk_discard != 0) {
+        emit_discard_hook(f);
+      }
+      break;
+    }
+    default: {
     }
   }
 }
 
-static void gen_check_top(int32_t f, int32_t ty) {
-  if (ty == NO_ID) {
-    return;
-  }
-  if (is_atom_push(ty) == 0) {
-    int32_t t = vtemp();
-    (void)(f);
-    vbuf_vreg((int)BC_POP_R, (int32_t)t, (int32_t)0);
-    pop(f, 1);
-    gen(f, ty, 1);
-    (void)(f);
-    vbuf_vreg((int)BC_PUSH_R, (int32_t)t, (int32_t)0);
-    push(f);
-    (void)(f);
-    vbuf_op((int)BC_SWAP, (int32_t)0);
-    (void)(f);
-    vbuf_op((int)BC_CHECK, (int32_t)0);
-    pop(f, 1);
-  } else {
-    gen(f, ty, 1);
-    (void)(f);
-    vbuf_op((int)BC_CHECK, (int32_t)0);
-    pop(f, 1);
+static void gen_seq_items(int32_t f, int32_t s, int upto) {
+  Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
+  Node *sp = (&(L.nodes.pages.data[((uint32_t)(int32_t)s) >> 6].data[((uint32_t)(int32_t)s) & 63]));
+  for (int i = 0; i < upto; i++) {
+    int32_t ch = L.kids.data[sp->koff + i];
+    gen_expr(f, ch, d_drop());
+    if ((fp->over_lbl != 0) && (ch == fp->over_last)) {
+      put_label(fp->over_lbl - 1);
+    }
   }
 }
 
@@ -27618,7 +28348,7 @@ static void gen_mlet(int32_t f, int32_t nid) {
       tmps[i] = (int32_t)-1;
     } else {
       if (((&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->kind == V_LOCAL) && ((&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->boxed == 0) && ((&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->type == NO_ID)) {
-        dsts[i] = var_vreg((int32_t)v);
+        dsts[i] = var_dst(v);
         tmps[i] = (int32_t)-1;
       } else {
         int32_t t = vtemp();
@@ -27627,43 +28357,10 @@ static void gen_mlet(int32_t f, int32_t nid) {
       }
     }
   }
-  gen_multi(f, np->a, dsts, np->nvars, -1);
+  gen_expr(f, np->a, d_multi(dsts, np->nvars, -1));
   for (int i = 0; i < np->nvars; i++) {
-    if (tmps[i] < (int32_t)0) {
-      continue;
-    }
-    int32_t v = L.vids.data[np->voff + i];
-    Var *vp = (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]));
-    (void)(f);
-    vbuf_vreg((int)BC_PUSH_R, (int32_t)tmps[i], (int32_t)0);
-    push(f);
-    gen_check_top(f, vp->type);
-    if (vp->boxed != 0) {
-      int32_t t2 = vtemp();
-      (void)(f);
-      vbuf_vreg((int)BC_POP_R, (int32_t)t2, (int32_t)0);
-      pop(f, 1);
-      (void)(f);
-      vbuf_op((int)BC_NEWOBJ, (int32_t)0);
-      push(f);
-      (void)(f);
-      vbuf_op((int)BC_DUP, (int32_t)0);
-      push(f);
-      (void)(f);
-      vbuf_vreg((int)BC_PUSH_R, (int32_t)t2, (int32_t)0);
-      push(f);
-      (void)(f);
-      vbuf_op(BC_SETF, (int32_t)FSYM_BOX_V);
-      pop(f, 2);
-      store_dst(f, var_vreg((int32_t)v));
-    } else {
-      if (vp->kind == V_GLOBAL) {
-        (void)(f);
-        vbuf_op((int)BC_SETG, (int32_t)asm_global(vp->gname));
-        pop(f, 1);
-      } else {
-        store_dst(f, var_vreg((int32_t)v));
-      }
+    if (tmps[i] >= (int32_t)0) {
+      store_checked_var_vreg(f, L.vids.data[np->voff + i], tmps[i], 1);
     }
   }
 }
@@ -27682,75 +28379,69 @@ static void gen_massign(int32_t f, int32_t nid) {
       tmps[i] = t;
     }
   }
-  gen_multi(f, np->a, dsts, np->n, -1);
+  gen_expr(f, np->a, d_multi(dsts, np->n, -1));
   for (int i = 0; i < np->n; i++) {
     if (tmps[i] < (int32_t)0) {
       continue;
     }
-    int32_t lhs = L.kids.data[np->koff + i];
-    Node *lp = (&(L.nodes.pages.data[((uint32_t)(int32_t)lhs) >> 6].data[((uint32_t)(int32_t)lhs) & 63]));
-    if (lp->k == N_VAR) {
-      int32_t v = lp->vr;
-      Var *vp = (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]));
-      (void)(f);
-      vbuf_vreg((int)BC_PUSH_R, (int32_t)tmps[i], (int32_t)0);
-      push(f);
-      gen_check_top(f, vp->type);
-      if (vp->boxed != 0) {
-        int32_t t2 = vtemp();
-        (void)(f);
-        vbuf_vreg((int)BC_POP_R, (int32_t)t2, (int32_t)0);
-        pop(f, 1);
-        load_cell(f, v);
-        (void)(f);
-        vbuf_vreg((int)BC_PUSH_R, (int32_t)t2, (int32_t)0);
-        push(f);
-        (void)(f);
-        vbuf_op(BC_SETF, (int32_t)FSYM_BOX_V);
-        pop(f, 2);
-      } else {
-        if (vp->kind == V_GLOBAL) {
-          (void)(f);
-          vbuf_op((int)BC_SETG, (int32_t)asm_global(vp->gname));
-          pop(f, 1);
-        } else {
-          store_dst(f, var_vreg((int32_t)v));
-        }
+    Node *lp = (&(L.nodes.pages.data[((uint32_t)(int32_t)L.kids.data[np->koff + i]) >> 6].data[((uint32_t)(int32_t)L.kids.data[np->koff + i]) & 63]));
+    switch (lp->k) {
+      case N_VAR: {
+        store_checked_var_vreg(f, lp->vr, tmps[i], 0);
+        break;
       }
-      continue;
-    }
-    if (lp->k == N_UPV) {
-      (void)(f);
-      vbuf_op((int)BC_GETU, (int32_t)(int)lp->i);
-      push(f);
-      (void)(f);
-      vbuf_vreg((int)BC_PUSH_R, (int32_t)tmps[i], (int32_t)0);
-      push(f);
-      (void)(f);
-      vbuf_op(BC_SETF, (int32_t)FSYM_BOX_V);
-      pop(f, 2);
-      continue;
-    }
-    if (lp->k == N_GETF) {
-      gen(f, lp->a, 1);
-      (void)(f);
-      vbuf_vreg((int)BC_PUSH_R, (int32_t)tmps[i], (int32_t)0);
-      push(f);
-      (void)(f);
-      vbuf_op(BC_SETF, (int32_t)sym_intern((const char *)lp->name));
-      pop(f, 2);
-      continue;
-    }
-    if (lp->k == N_GETI) {
-      gen_pair(f, lp->a, lp->b);
-      (void)(f);
-      vbuf_vreg((int)BC_PUSH_R, (int32_t)tmps[i], (int32_t)0);
-      push(f);
-      (void)(f);
-      vbuf_op((int)BC_SETI, (int32_t)0);
-      pop(f, 3);
+      case N_UPV: {
+        emit_opa(BC_GETU, (int32_t)lp->i);
+        sd_push(f);
+        emit_push_v(f, tmps[i]);
+        emit_setf(f, FSYM_BOX_V);
+        break;
+      }
+      case N_GETF: {
+        gen_expr(f, lp->a, d_stack());
+        emit_push_v(f, tmps[i]);
+        emit_setf_s(f, lp->name);
+        break;
+      }
+      case N_GETI: {
+        gen_pair(f, lp->a, lp->b);
+        emit_push_v(f, tmps[i]);
+        emit_op(BC_SETI);
+        sd_pop(f, 3);
+        break;
+      }
+      default: {
+      }
     }
   }
+}
+
+static void gen_assign(int32_t f, int32_t nid) {
+  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
+  if ((np->op == 0) && ((&(L.vars.pages.data[((uint32_t)(int32_t)np->vr) >> 6].data[((uint32_t)(int32_t)np->vr) & 63]))->boxed == 0)) {
+    store_var(f, np->vr, np->a);
+    return;
+  }
+  if (is_atom_push(np->a) == 0) {
+    int32_t t = vtemp();
+    gen_expr(f, np->a, d_vreg(t));
+    if (np->op != 0) {
+      emit_opa(BC_GETU, (int32_t)np->i);
+      sd_push(f);
+    } else {
+      load_cell(f, np->vr);
+    }
+    emit_push_v(f, t);
+  } else {
+    if (np->op != 0) {
+      emit_opa(BC_GETU, (int32_t)np->i);
+      sd_push(f);
+    } else {
+      load_cell(f, np->vr);
+    }
+    gen_expr(f, np->a, d_stack());
+  }
+  emit_setf(f, FSYM_BOX_V);
 }
 
 static void gen_loop_state_step(int32_t f, int32_t nid, int32_t *sdsts, int le) {
@@ -27762,147 +28453,69 @@ static void gen_loop_state_step(int32_t f, int32_t nid, int32_t *sdsts, int le) 
     }
   }
   if (any_ty == 0) {
-    gen_multi(f, np->b, sdsts, np->nvars, le);
+    gen_expr(f, np->b, d_multi(sdsts, np->nvars, le));
     return;
   }
   int32_t tdst[8] = {0};
   for (int i = 0; i < np->nvars; i++) {
     tdst[i] = vtemp();
   }
-  gen_multi(f, np->b, tdst, np->nvars, le);
+  gen_expr(f, np->b, d_multi(tdst, np->nvars, le));
   for (int i = 0; i < np->nvars; i++) {
-    (void)(f);
-    vbuf_vreg((int)BC_PUSH_R, (int32_t)tdst[i], (int32_t)0);
-    push(f);
+    emit_push_v(f, tdst[i]);
     gen_check_top(f, (&(L.vars.pages.data[((uint32_t)(int32_t)L.vids.data[np->voff + i]) >> 6].data[((uint32_t)(int32_t)L.vids.data[np->voff + i]) & 63]))->type);
     store_dst(f, sdsts[i]);
   }
 }
 
-static void gen_loop_exec(int32_t f, int32_t nid) {
+static void gen_while_loop(int32_t f, int32_t nid) {
+  if (L.hk_while != 0) {
+    gen_while_staged(f, nid);
+    return;
+  }
   Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
-  if ((np->op == 0) && (L.hk_while == 0)) {
-    int r = -1;
-    Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
-    Node *np_1 = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
-    if ((fp->sa_on != 0) && (np_1->sa_gen == fp->sa_gen) && (np_1->sa_sc > 0) && (np_1->sa_sc <= 255) && (fp->sa_need[np_1->sa_sc] != (uint8_t)0)) {
-      r = scope_push(f);
-    }
-    int ls = r;
-    int lt = label();
-    int le = label();
-    put_label(f, lt);
-    gen_jf(f, np->a, le);
-    if (ls >= 0) {
-      Fn *fp_1 = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
-      int sl = (int)ls;
-      vbuf_pinl(BC_SCOPE_ENTER, (int32_t)(sl * 2 + (((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_D == 1) ? 1 : 0)));
-      fp_1->sa_open[fp_1->sa_nopen] = sl;
-      fp_1->sa_nopen = fp_1->sa_nopen + 1;
-    }
-    gen(f, np->b, 0);
-    if (ls >= 0) {
-      vbuf_pinl(BC_SCOPE_EXIT, (int32_t)((int)ls * 2 + (((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_D == 1) ? 1 : 0)));
-      (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_nopen = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_nopen - 1;
-    }
-    (void)(f);
-    vbuf_jmp((int)BC_JMP, (int)lt + 1);
-    put_label(f, le);
-    if (ls >= 0) {
-      scope_pop(f);
-    }
-    return;
-  }
-  if (np->op == 0) {
-    int32_t cv = vtemp();
-    int32_t hv = vtemp();
-    CStackMark mark = cstk_mark(1);
-    StageVars sv = StageVars_new(1, 4);
-    StageVars dbuf = StageVars_new(1, 4);
-    stage_vars(f, np->b, NO_ID, &sv, &dbuf);
-    int lst = label();
-    int lbody = label();
-    int lbend = label();
-    int lsend = label();
-    int le = label();
-    (void)(f);
-    vbuf_vreg((int)BC_MOVK_R, (int32_t)hv, (int32_t)asm_fn_const_val((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->fid, V_NIL));
-    gen(f, np->a, 1);
-    (void)(f);
-    vbuf_vreg((int)BC_POP_R, (int32_t)cv, (int32_t)0);
-    pop(f, 1);
-    (void)(f);
-    vbuf_vreg((int)BC_PUSH_R, (int32_t)cv, (int32_t)0);
-    (void)(f);
-    vbuf_jmp((int)BC_JF, (int)le + 1);
-    gen_hook_test(f, cv, "@while", lst);
-    (void)(f);
-    vbuf_jmp((int)BC_JMP, (int)lbody + 1);
-    put_label(f, lst);
-    (void)(f);
-    vbuf_v2v((int32_t)hv, (int32_t)cv);
-    gen_hook(f, (int32_t)hv, "@while", 50, (long)0, NULL, (int32_t)-1);
-    stage_save(f, &sv, 0);
-    put_label(f, lbody);
-    hk_enter(f, hv, "@while", lbend, 0);
-    gen(f, np->b, 0);
-    (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->nhk = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->nhk - 1;
-    put_label(f, lbend);
-    (void)(f);
-    vbuf_vreg((int)BC_PUSH_R, (int32_t)hv, (int32_t)0);
-    (void)(f);
-    vbuf_jmp((int)BC_JT, (int)lsend + 1);
-    gen_jf(f, np->a, le);
-    (void)(f);
-    vbuf_jmp((int)BC_JMP, (int)lbody + 1);
-    put_label(f, lsend);
-    stage_check(f, &sv, 0, np->line, 1);
-    gen_hook(f, (int32_t)hv, "@while", 50, (long)2, NULL, (int32_t)-1);
-    put_label(f, le);
-    cstk_rewind(1, mark);
-    return;
-  }
-  int32_t sdsts[8] = {0};
-  for (int i = 0; i < np->nvars; i++) {
-    sdsts[i] = var_vreg((int32_t)L.vids.data[np->voff + i]);
-  }
-  if (np->nvars > 0) {
-    eval_into(f, &L.kids.data[np->koff], np->nvars, sdsts);
-  }
+  int ls = sa_loop_slot(f, nid);
   int lt = label();
   int le = label();
-  int r = -1;
-  Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
-  Node *np_1 = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
-  if ((fp->sa_on != 0) && (np_1->sa_gen == fp->sa_gen) && (np_1->sa_sc > 0) && (np_1->sa_sc <= 255) && (fp->sa_need[np_1->sa_sc] != (uint8_t)0)) {
-    r = scope_push(f);
+  put_label(lt);
+  gen_jf(f, np->a, le);
+  if (ls >= 0) {
+    sa_enter(f, ls);
   }
-  int ls = r;
-  if (np->op == 1) {
-    put_label(f, lt);
-    if (ls >= 0) {
-      Fn *fp_1 = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
-      int sl = (int)ls;
-      vbuf_pinl(BC_SCOPE_ENTER, (int32_t)(sl * 2 + (((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_D == 1) ? 1 : 0)));
-      fp_1->sa_open[fp_1->sa_nopen] = sl;
-      fp_1->sa_nopen = fp_1->sa_nopen + 1;
-    }
-    gen_loop_state_step(f, nid, sdsts, le);
-    if (ls >= 0) {
-      vbuf_pinl(BC_SCOPE_EXIT, (int32_t)((int)ls * 2 + (((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_D == 1) ? 1 : 0)));
-    }
-    (void)(f);
-    vbuf_jmp((int)BC_JMP, (int)lt + 1);
-    put_label(f, le);
-    if (ls >= 0) {
-      vbuf_pinl(BC_SCOPE_EXIT, (int32_t)((int)ls * 2 + (((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_D == 1) ? 1 : 0)));
-      (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_nopen = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_nopen - 1;
-      scope_pop(f);
-    }
-    return;
+  gen_expr(f, np->b, d_drop());
+  if (ls >= 0) {
+    sa_exit(f, ls);
+    (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_nopen = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_nopen - 1;
   }
-  int32_t step_d = var_vreg((int32_t)np->step_var);
-  int32_t st_d = var_vreg((int32_t)np->st_var);
+  emit_jmp(BC_JMP, lt);
+  put_label(le);
+  if (ls >= 0) {
+    scope_pop(f);
+  }
+}
+
+static void gen_state_loop(int32_t f, int32_t nid, int32_t *sdsts, int ls, int lt, int le) {
+  put_label(lt);
+  if (ls >= 0) {
+    sa_enter(f, ls);
+  }
+  gen_loop_state_step(f, nid, sdsts, le);
+  if (ls >= 0) {
+    sa_exit(f, ls);
+  }
+  emit_jmp(BC_JMP, lt);
+  put_label(le);
+  if (ls >= 0) {
+    sa_exit(f, ls);
+    (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_nopen = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_nopen - 1;
+    scope_pop(f);
+  }
+}
+
+static void gen_iter_loop(int32_t f, int32_t nid, int32_t *sdsts, int ls, int lt, int le) {
+  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
+  int32_t step_d = var_dst(np->step_var);
+  int32_t st_d = var_dst(np->st_var);
   bool stg = (L.hk_for != 0) && (np->nvars == 0) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->k != N_TUPLE);
   int32_t cv = (int32_t)-1;
   int32_t hv = (int32_t)-1;
@@ -27912,8 +28525,7 @@ static void gen_loop_exec(int32_t f, int32_t nid) {
   if (stg) {
     cv = vtemp();
     hv = vtemp();
-    (void)(f);
-    vbuf_vreg((int)BC_MOVK_R, (int32_t)hv, (int32_t)asm_fn_const_val((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->fid, V_NIL));
+    emit_vreg(BC_MOVK_R, hv, (int32_t)asm_fn_const_val(fid_of(f), V_NIL));
   }
   CStackMark mark = cstk_mark(1);
   StageVars sv = StageVars_new(1, 4);
@@ -27930,315 +28542,228 @@ static void gen_loop_exec(int32_t f, int32_t nid) {
       store_nil_dst(f, st_d);
     }
     for (int i = 2; i < ap->n; i++) {
-      gen(f, L.kids.data[ap->koff + i], 0);
+      gen_expr(f, L.kids.data[ap->koff + i], d_drop());
     }
   } else {
     if ((&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->k == N_CALL) {
       gen_call(f, np->a, 0);
       if (stg) {
-        (void)(f);
-        vbuf_p2v((int32_t)cv, (int)0);
+        emit_p2v(cv, 0);
         gen_hook_test(f, cv, "@for", lst);
       }
       int lhave2 = label();
-      (void)(f);
-      vbuf_op((int)BC_PUSH_NRETS, (int32_t)0);
-      (void)(f);
-      vbuf_op((int)BC_PUSH_I, (int32_t)2);
-      (void)(f);
-      vbuf_op((int)BC_LT_S, (int32_t)0);
-      (void)(f);
-      vbuf_jmp((int)BC_JF, (int)lhave2 + 1);
-      (void)(f);
-      vbuf_preg((int)BC_PUSH_R, (int)0, (int32_t)0);
-      (void)(f);
-      vbuf_op((int)BC_ITER, (int32_t)0);
-      (void)(f);
-      vbuf_preg((int)BC_POP_R, (int)0, (int32_t)0);
-      put_label(f, lhave2);
-      (void)(f);
-      vbuf_p2v((int32_t)step_d, (int)0);
-      (void)(f);
-      vbuf_op((int)BC_GET_RET, (int32_t)1);
-      push(f);
+      emit_op(BC_PUSH_NRETS);
+      emit_opa(BC_PUSH_I, (int32_t)2);
+      emit_op(BC_LT_S);
+      emit_jmp(BC_JF, lhave2);
+      emit_preg(BC_PUSH_R, 0, (int32_t)0);
+      emit_op(BC_ITER);
+      emit_preg(BC_POP_R, 0, (int32_t)0);
+      put_label(lhave2);
+      emit_p2v(step_d, 0);
+      emit_opa(BC_GET_RET, (int32_t)1);
+      sd_push(f);
       store_dst(f, st_d);
     } else {
-      gen(f, np->a, 1);
+      gen_expr(f, np->a, d_stack());
       if (stg) {
-        (void)(f);
-        vbuf_vreg((int)BC_POP_R, (int32_t)cv, (int32_t)0);
-        pop(f, 1);
+        emit_pop_v(f, cv);
         gen_hook_test(f, cv, "@for", lst);
-        (void)(f);
-        vbuf_vreg((int)BC_PUSH_R, (int32_t)cv, (int32_t)0);
-        push(f);
+        emit_push_v(f, cv);
       }
-      (void)(f);
-      vbuf_op((int)BC_ITER, (int32_t)0);
+      emit_op(BC_ITER);
       store_dst(f, step_d);
-      (void)(f);
-      vbuf_op((int)BC_GET_RET, (int32_t)1);
-      push(f);
+      emit_opa(BC_GET_RET, (int32_t)1);
+      sd_push(f);
       store_dst(f, st_d);
     }
   }
-  put_label(f, lt);
+  put_label(lt);
   if (ls >= 0) {
-    Fn *fp_1 = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
-    int sl = (int)ls;
-    vbuf_pinl(BC_SCOPE_ENTER, (int32_t)(sl * 2 + (((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_D == 1) ? 1 : 0)));
-    fp_1->sa_open[fp_1->sa_nopen] = sl;
-    fp_1->sa_nopen = fp_1->sa_nopen + 1;
+    sa_enter(f, ls);
   }
   if (((&(L.vars.pages.data[((uint32_t)(int32_t)np->st_var) >> 6].data[((uint32_t)(int32_t)np->st_var) & 63]))->kind == V_LOCAL) && ((&(L.vars.pages.data[((uint32_t)(int32_t)np->st_var) >> 6].data[((uint32_t)(int32_t)np->st_var) & 63]))->boxed == 0)) {
-    (void)(f);
-    vbuf_v2p((int)0, (int32_t)var_vreg(np->st_var));
+    emit_v2p(0, var_vreg(np->st_var));
   } else {
     load_var(f, np->st_var);
-    (void)(f);
-    vbuf_preg((int)BC_POP_R, (int)0, (int32_t)0);
-    pop(f, 1);
+    emit_pop_p(f, 0);
   }
   load_var(f, np->step_var);
-  (void)(f);
-  vbuf_op((int)BC_CALL_S, (int32_t)1);
-  pop(f, 1);
-  (void)(f);
-  vbuf_op((int)BC_PUSH_NRETS, (int32_t)0);
-  (void)(f);
-  vbuf_op((int)BC_PUSH_I, (int32_t)0);
-  (void)(f);
-  vbuf_op((int)BC_EQ_S, (int32_t)0);
-  (void)(f);
-  vbuf_jmp((int)BC_JT, (int)le + 1);
-  (void)(f);
-  vbuf_p2v((int32_t)st_d, (int)0);
+  emit_opa(BC_CALL_S, (int32_t)1);
+  sd_pop(f, 1);
+  emit_op(BC_PUSH_NRETS);
+  emit_opa(BC_PUSH_I, (int32_t)0);
+  emit_op(BC_EQ_S);
+  emit_jmp(BC_JT, le);
+  emit_p2v(st_d, 0);
   for (int i = 0; i < np->nivars; i++) {
     int32_t iv = L.vids.data[np->ivoff + i];
     if (iv == NO_ID) {
       continue;
     }
-    (void)(f);
-    vbuf_op((int)BC_GET_RET, (int32_t)(i + 1));
-    push(f);
+    emit_opa(BC_GET_RET, (int32_t)(i + 1));
+    sd_push(f);
     gen_check_top(f, (&(L.vars.pages.data[((uint32_t)(int32_t)iv) >> 6].data[((uint32_t)(int32_t)iv) & 63]))->type);
-    store_dst(f, var_vreg((int32_t)iv));
+    store_dst(f, var_dst(iv));
   }
   if (np->nvars == 0) {
     int lbend = label();
     if (stg) {
-      put_label(f, lbody);
+      put_label(lbody);
       hk_enter(f, hv, "@for", lbend, 0);
     }
-    gen(f, np->b, 0);
+    gen_expr(f, np->b, d_drop());
     if (stg) {
       (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->nhk = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->nhk - 1;
-      put_label(f, lbend);
-      (void)(f);
-      vbuf_vreg((int)BC_PUSH_R, (int32_t)hv, (int32_t)0);
-      (void)(f);
-      vbuf_jmp((int)BC_JT, (int)lsend + 1);
-      (void)(f);
-      vbuf_jmp((int)BC_JMP, (int)lt + 1);
-      put_label(f, lst);
-      (void)(f);
-      vbuf_v2v((int32_t)hv, (int32_t)cv);
+      put_label(lbend);
+      emit_push_v(f, hv);
+      emit_jmp(BC_JT, lsend);
+      sd_pop(f, 1);
+      emit_jmp(BC_JMP, lt);
+      put_label(lst);
+      emit_mov_vv(hv, cv);
       store_nil_dst(f, step_d);
       store_nil_dst(f, st_d);
-      gen_hook(f, (int32_t)hv, "@for", 51, (long)0, NULL, (int32_t)-1);
+      emit_hook_phase(f, hv, "@for", 0, (int32_t)-1, 1);
       int32_t iv0 = (np->nivars > 0) ? L.vids.data[np->ivoff] : NO_ID;
       if (iv0 != NO_ID) {
-        store_dst(f, var_vreg((int32_t)iv0));
+        store_dst(f, var_dst(iv0));
       } else {
-        (void)(f);
-        vbuf_op((int)BC_DROP, (int32_t)0);
-        pop(f, 1);
+        emit_drop(f);
       }
       for (int i = 1; i < np->nivars; i++) {
         int32_t ivj = L.vids.data[np->ivoff + i];
         if (ivj != NO_ID) {
-          (void)(f);
-          vbuf_op((int)BC_GET_RET, (int32_t)i);
-          push(f);
-          store_dst(f, var_vreg((int32_t)ivj));
+          emit_opa(BC_GET_RET, (int32_t)i);
+          sd_push(f);
+          store_dst(f, var_dst(ivj));
         }
       }
       stage_save(f, &sv, 0);
-      (void)(f);
-      vbuf_jmp((int)BC_JMP, (int)lbody + 1);
-      put_label(f, lsend);
+      emit_jmp(BC_JMP, lbody);
+      put_label(lsend);
       stage_check(f, &sv, 0, np->line, 1);
-      gen_hook(f, (int32_t)hv, "@for", 50, (long)2, NULL, (int32_t)-1);
-      (void)(f);
-      vbuf_jmp((int)BC_JMP, (int)le + 1);
+      emit_hook_phase(f, hv, "@for", 2, (int32_t)-1, 0);
+      emit_jmp(BC_JMP, le);
     }
   } else {
     gen_loop_state_step(f, nid, sdsts, le);
   }
   if (ls >= 0) {
-    vbuf_pinl(BC_SCOPE_EXIT, (int32_t)((int)ls * 2 + (((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_D == 1) ? 1 : 0)));
+    sa_exit(f, ls);
   }
-  (void)(f);
-  vbuf_jmp((int)BC_JMP, (int)lt + 1);
-  put_label(f, le);
+  emit_jmp(BC_JMP, lt);
+  put_label(le);
   if (ls >= 0) {
-    vbuf_pinl(BC_SCOPE_EXIT, (int32_t)((int)ls * 2 + (((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_D == 1) ? 1 : 0)));
+    sa_exit(f, ls);
     (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_nopen = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_nopen - 1;
     scope_pop(f);
   }
   cstk_rewind(1, mark);
 }
 
-static void gen_seq_items(int32_t f, int32_t s, int upto) {
-  Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
-  Node *sp = (&(L.nodes.pages.data[((uint32_t)(int32_t)s) >> 6].data[((uint32_t)(int32_t)s) & 63]));
-  for (int i = 0; i < upto; i++) {
-    int32_t ch = L.kids.data[sp->koff + i];
-    gen(f, ch, 0);
-    if ((fp->over_lbl != 0) && (ch == fp->over_last)) {
-      put_label(f, fp->over_lbl - 1);
-    }
+static void gen_loop_exec(int32_t f, int32_t nid) {
+  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
+  if (np->op == 0) {
+    gen_while_loop(f, nid);
+    return;
+  }
+  int32_t sdsts[8] = {0};
+  for (int i = 0; i < np->nvars; i++) {
+    sdsts[i] = var_dst(L.vids.data[np->voff + i]);
+  }
+  if (np->nvars > 0) {
+    eval_into(f, &L.kids.data[np->koff], np->nvars, sdsts);
+  }
+  int lt = label();
+  int le = label();
+  int ls = sa_loop_slot(f, nid);
+  if (np->op == 1) {
+    gen_state_loop(f, nid, sdsts, ls, lt, le);
+  } else {
+    gen_iter_loop(f, nid, sdsts, ls, lt, le);
   }
 }
 
-static void gen_over_tail(int32_t f, int32_t nid) {
-  Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
+static void gen_loop_expr(int32_t f, int32_t nid, Dest dst) {
   Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
-  int32_t tv[8] = {0};
-  for (int i = 0; i < 8; i++) {
-    tv[i] = vtemp();
-    store_v_expr(f, tv[i], L.kids.data[np->koff + i]);
-  }
-  for (int i = 0; i < 8; i++) {
-    (void)(f);
-    vbuf_v2v((int32_t)var_vreg((int32_t)fp->params[i]), (int32_t)tv[i]);
-  }
-  if (fp->sa_nopen > 0) {
-    vbuf_pinl(BC_SCOPE_EXIT, (int32_t)((int)fp->sa_open[0] * 2 + (((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_D == 1) ? 1 : 0)));
-    vbuf_pinl(BC_SCOPE_ENTER, (int32_t)(fp->sa_open[0] * 2 + (((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_D == 1) ? 1 : 0)));
-  }
-  (void)(f);
-  vbuf_jmp((int)BC_JMP, (int)(fp->over_lbl - 1) + 1);
-}
-
-static void gen_multi(int32_t f, int32_t nid, const int32_t *dsts, int want, int l_stop) {
-  uint64_t prev = asm_get_span();
-  if ((nid != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->span != (uint64_t)0)) {
-    asm_set_span((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->span);
-  }
   Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
-  if (fp->sd != 0) {
-    fprintf(stderr, "internal: gen_multi at depth %d in %s\n", fp->sd, fp->name);
-    exit(3);
-  }
-  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
-  switch (np->k) {
-    case N_SEQ: {
-      if (np->n == 0) {
-        if (l_stop >= 0) {
-          (void)(f);
-          vbuf_jmp((int)BC_JMP, (int)l_stop + 1);
-          asm_set_span(prev);
-          return;
-        }
-        for (int i = 0; i < want; i++) {
-          store_nil_dst(f, dsts[i]);
-        }
-        asm_set_span(prev);
-        return;
-      }
-      gen_seq_items(f, nid, np->n - 1);
-      gen_multi(f, L.kids.data[np->koff + np->n - 1], dsts, want, l_stop);
-      asm_set_span(prev);
-      return;
+  gen_loop_exec(f, nid);
+  switch (dst.kind) {
+    case D_DROP: {
+      break;
     }
-    case N_IF: {
-      if ((np->c_ == NO_ID) && (l_stop >= 0)) {
-        gen_jf(f, np->a, l_stop);
-        gen_multi(f, np->b, dsts, want, l_stop);
-        asm_set_span(prev);
-        return;
-      }
-      int le = label();
-      int lend = label();
-      gen_jf(f, np->a, le);
-      gen_multi(f, np->b, dsts, want, l_stop);
-      (void)(f);
-      vbuf_jmp((int)BC_JMP, (int)lend + 1);
-      put_label(f, le);
-      if (np->c_ != NO_ID) {
-        gen_multi(f, np->c_, dsts, want, l_stop);
+    case D_STACK: {
+      if (np->nvars > 0) {
+        load_var(f, L.vids.data[np->voff]);
       } else {
-        if (l_stop >= 0) {
-          (void)(f);
-          vbuf_jmp((int)BC_JMP, (int)l_stop + 1);
+        emit_push_nil(f);
+      }
+      break;
+    }
+    case D_VREG: {
+      if (np->nvars > 0) {
+        const int32_t id = L.nodes.len;
+        Node *p = Nodes_alloc(&L.nodes);
+        p->k = (int)N_VAR;
+        p->line = (int)np->line;
+        int lv = (int)np->line;
+        uint64_t res = (uint64_t)0;
+        if (L.lexing != 0) {
+          uint32_t off = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
+          res = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off, (uint16_t)(uint16_t)1) : (uint64_t)0;
         } else {
-          for (int i = 0; i < want; i++) {
-            store_nil_dst(f, dsts[i]);
+          if (L.cur_span != (uint64_t)0) {
+            res = L.cur_span;
+          } else {
+            int ntk = (int)L.toks.len;
+            if (ntk > 0) {
+              int p_1 = L.pos;
+              if ((p_1 >= 0) && (p_1 < ntk) && (L.toks.data[p_1].line == lv) && (L.toks.data[p_1].span != (uint64_t)0)) {
+                res = L.toks.data[p_1].span;
+              } else {
+                if ((p_1 > 0) && ((p_1 - 1) < ntk) && (L.toks.data[p_1 - 1].line == lv) && (L.toks.data[p_1 - 1].span != (uint64_t)0)) {
+                  res = L.toks.data[p_1 - 1].span;
+                } else {
+                  for (int i = 1; i < 17; i++) {
+                    if (((p_1 - i) >= 0) && ((p_1 - i) < ntk) && (L.toks.data[p_1 - i].line == lv) && (L.toks.data[p_1 - i].span != (uint64_t)0)) {
+                      res = L.toks.data[p_1 - i].span;
+                      break;
+                    }
+                    if (((p_1 + i) < ntk) && (L.toks.data[p_1 + i].line == lv) && (L.toks.data[p_1 + i].span != (uint64_t)0)) {
+                      res = L.toks.data[p_1 + i].span;
+                      break;
+                    }
+                  }
+                  if ((res == (uint64_t)0) && (p_1 >= 0) && (p_1 < ntk) && (L.toks.data[p_1].span != (uint64_t)0)) {
+                    res = L.toks.data[p_1].span;
+                  }
+                }
+              }
+            }
+            if ((res == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
+              res = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
+            }
           }
         }
+        p->span = res;
+        p->vr = NO_ID;
+        p->proto = NO_ID;
+        p->a = NO_ID;
+        p->b = NO_ID;
+        p->c_ = NO_ID;
+        p->step_var = NO_ID;
+        p->st_var = NO_ID;
+        const int32_t vn = id;
+        (&(L.nodes.pages.data[((uint32_t)(int32_t)vn) >> 6].data[((uint32_t)(int32_t)vn) & 63]))->vr = L.vids.data[np->voff];
+        gen_expr(f, vn, dst);
+      } else {
+        store_nil_dst(f, dst.reg);
       }
-      put_label(f, lend);
-      asm_set_span(prev);
-      return;
+      break;
     }
-    case N_LETIN: {
-      store_let(f, np->vr, np->a);
-      gen_multi(f, np->b, dsts, want, l_stop);
-      asm_set_span(prev);
-      return;
-    }
-    case N_MLETIN: {
-      gen_mlet(f, nid);
-      gen_multi(f, np->b, dsts, want, l_stop);
-      asm_set_span(prev);
-      return;
-    }
-    case N_TUPLE: {
-      int m = (np->n < want) ? np->n : want;
-      if (m > 0) {
-        eval_into(f, &L.kids.data[np->koff], m, dsts);
-      }
-      for (int i = m; i < np->n; i++) {
-        gen(f, L.kids.data[np->koff + i], 0);
-      }
-      for (int i = m; i < want; i++) {
-        store_nil_dst(f, dsts[i]);
-      }
-      asm_set_span(prev);
-      return;
-    }
-    case N_CALL: {
-      gen_call(f, nid, 0);
-      if (l_stop >= 0) {
-        (void)(f);
-        vbuf_op((int)BC_PUSH_NRETS, (int32_t)0);
-        (void)(f);
-        vbuf_op((int)BC_PUSH_I, (int32_t)0);
-        (void)(f);
-        vbuf_op((int)BC_EQ_S, (int32_t)0);
-        (void)(f);
-        vbuf_jmp((int)BC_JT, (int)l_stop + 1);
-      }
-      if ((want > 0) && (dsts[0] >= (int32_t)0)) {
-        (void)(f);
-        vbuf_p2v((int32_t)dsts[0], (int)0);
-      }
-      for (int i = 1; i < want; i++) {
-        if (dsts[i] < (int32_t)0) {
-          continue;
-        }
-        (void)(f);
-        vbuf_op((int)BC_GET_RET, (int32_t)i);
-        push(f);
-        store_dst(f, dsts[i]);
-      }
-      asm_set_span(prev);
-      return;
-    }
-    case N_LOOP: {
-      gen_loop_exec(f, nid);
-      int m = (np->nvars < want) ? np->nvars : want;
+    case D_MULTI: {
+      int m = (np->nvars < dst.n) ? np->nvars : dst.n;
       if (m > 0) {
         int32_t vp[8] = {0};
         for (int i = 0; i < m; i++) {
@@ -28297,1551 +28822,14 @@ static void gen_multi(int32_t f, int32_t nid, const int32_t *dsts, int want, int
           (&(L.nodes.pages.data[((uint32_t)(int32_t)vn) >> 6].data[((uint32_t)(int32_t)vn) & 63]))->vr = L.vids.data[np->voff + i];
           vp[i] = vn;
         }
-        eval_into(f, vp, m, dsts);
+        eval_into(f, vp, m, dst.dsts);
       }
-      for (int i = m; i < want; i++) {
-        store_nil_dst(f, dsts[i]);
-      }
-      asm_set_span(prev);
-      return;
-    }
-    default: {
-      if ((want > 0) && (dsts[0] >= (int32_t)0)) {
-        store_v_expr(f, dsts[0], nid);
-      } else {
-        gen(f, nid, 0);
-      }
-      for (int i = 1; i < want; i++) {
-        store_nil_dst(f, dsts[i]);
-      }
-    }
-  }
-  asm_set_span(prev);
-}
-
-static void gen_jf(int32_t f, int32_t nid, int lfalse) {
-  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
-  if ((np->k == N_AND) && (L.hk_and == 0)) {
-    gen_jf(f, np->a, lfalse);
-    gen_jf(f, np->b, lfalse);
-    return;
-  }
-  if ((np->k == N_OR) && (L.hk_or == 0)) {
-    int lt = label();
-    gen_jt(f, np->a, lt);
-    gen_jf(f, np->b, lfalse);
-    put_label(f, lt);
-    return;
-  }
-  if ((np->k == N_NOT) && (L.hk_not == 0)) {
-    gen_jt(f, np->a, lfalse);
-    return;
-  }
-  gen(f, nid, 1);
-  (void)(f);
-  vbuf_jmp((int)BC_JF, (int)lfalse + 1);
-  pop(f, 1);
-}
-
-static void gen_jt(int32_t f, int32_t nid, int ltrue) {
-  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
-  if ((np->k == N_OR) && (L.hk_or == 0)) {
-    gen_jt(f, np->a, ltrue);
-    gen_jt(f, np->b, ltrue);
-    return;
-  }
-  if ((np->k == N_AND) && (L.hk_and == 0)) {
-    int lf = label();
-    gen_jf(f, np->a, lf);
-    gen_jt(f, np->b, ltrue);
-    put_label(f, lf);
-    return;
-  }
-  if ((np->k == N_NOT) && (L.hk_not == 0)) {
-    gen_jf(f, np->a, ltrue);
-    return;
-  }
-  gen(f, nid, 1);
-  (void)(f);
-  vbuf_jmp((int)BC_JT, (int)ltrue + 1);
-  pop(f, 1);
-}
-
-static void gen_and(int32_t f, int32_t nid) {
-  Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
-  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
-  if (L.hk_and == 0) {
-    int lend = label();
-    gen(f, np->a, 1);
-    (void)(f);
-    vbuf_op((int)BC_DUP, (int32_t)0);
-    push(f);
-    (void)(f);
-    vbuf_jmp((int)BC_JF, (int)lend + 1);
-    pop(f, 1);
-    (void)(f);
-    vbuf_op((int)BC_DROP, (int32_t)0);
-    pop(f, 1);
-    gen(f, np->b, 1);
-    put_label(f, lend);
-    return;
-  }
-  if (fp->sd != 0) {
-    fprintf(stderr, "internal: and at depth %d in %s\n", fp->sd, fp->name);
-    exit(3);
-  }
-  int32_t t = vtemp();
-  int32_t tb = vtemp();
-  int lretb = label();
-  int lend = label();
-  gen(f, np->a, 1);
-  (void)(f);
-  vbuf_op((int)BC_DUP, (int32_t)0);
-  push(f);
-  (void)(f);
-  vbuf_jmp((int)BC_JF, (int)lend + 1);
-  pop(f, 1);
-  (void)(f);
-  vbuf_vreg((int)BC_POP_R, (int32_t)t, (int32_t)0);
-  pop(f, 1);
-  gen(f, np->b, 1);
-  (void)(f);
-  vbuf_vreg((int)BC_POP_R, (int32_t)tb, (int32_t)0);
-  pop(f, 1);
-  (void)(f);
-  vbuf_vreg((int)BC_PUSH_R, (int32_t)t, (int32_t)0);
-  (void)(f);
-  vbuf_op(BC_GETF, (int32_t)SYM_META);
-  (void)(f);
-  vbuf_op((int)BC_DUP, (int32_t)0);
-  (void)(f);
-  vbuf_op((int)BC_PUSH_NIL, (int32_t)0);
-  (void)(f);
-  vbuf_op((int)BC_EQ_S, (int32_t)0);
-  (void)(f);
-  vbuf_jmp((int)BC_JT, (int)lretb + 1);
-  (void)(f);
-  vbuf_op(BC_GETF, (int32_t)SYM_AT_AND);
-  (void)(f);
-  vbuf_op((int)BC_DUP, (int32_t)0);
-  (void)(f);
-  vbuf_op((int)BC_PUSH_NIL, (int32_t)0);
-  (void)(f);
-  vbuf_op((int)BC_EQ_S, (int32_t)0);
-  (void)(f);
-  vbuf_jmp((int)BC_JT, (int)lretb + 1);
-  (void)(f);
-  vbuf_v2p((int)0, (int32_t)t);
-  (void)(f);
-  vbuf_v2p((int)1, (int32_t)tb);
-  (void)(f);
-  vbuf_op((int)BC_CALL_S, (int32_t)2);
-  (void)(f);
-  vbuf_preg((int)BC_PUSH_R, (int)0, (int32_t)0);
-  (void)(f);
-  vbuf_jmp((int)BC_JMP, (int)lend + 1);
-  put_label(f, lretb);
-  (void)(f);
-  vbuf_op((int)BC_DROP, (int32_t)0);
-  (void)(f);
-  vbuf_vreg((int)BC_PUSH_R, (int32_t)tb, (int32_t)0);
-  put_label(f, lend);
-  fp->sd = 1;
-}
-
-static void gen_or(int32_t f, int32_t nid) {
-  Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
-  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
-  if (L.hk_or == 0) {
-    int lend = label();
-    gen(f, np->a, 1);
-    (void)(f);
-    vbuf_op((int)BC_DUP, (int32_t)0);
-    push(f);
-    (void)(f);
-    vbuf_jmp((int)BC_JT, (int)lend + 1);
-    pop(f, 1);
-    (void)(f);
-    vbuf_op((int)BC_DROP, (int32_t)0);
-    pop(f, 1);
-    gen(f, np->b, 1);
-    put_label(f, lend);
-    return;
-  }
-  if (fp->sd != 0) {
-    fprintf(stderr, "internal: or at depth %d in %s\n", fp->sd, fp->name);
-    exit(3);
-  }
-  int32_t t = vtemp();
-  int32_t th = vtemp();
-  int32_t tb = vtemp();
-  int lno = label();
-  int levalb = label();
-  int lrett = label();
-  int lend = label();
-  gen(f, np->a, 1);
-  (void)(f);
-  vbuf_vreg((int)BC_POP_R, (int32_t)t, (int32_t)0);
-  pop(f, 1);
-  (void)(f);
-  vbuf_vreg((int)BC_PUSH_R, (int32_t)t, (int32_t)0);
-  (void)(f);
-  vbuf_jmp((int)BC_JF, (int)lno + 1);
-  (void)(f);
-  vbuf_vreg((int)BC_PUSH_R, (int32_t)t, (int32_t)0);
-  (void)(f);
-  vbuf_op(BC_GETF, (int32_t)SYM_META);
-  (void)(f);
-  vbuf_op((int)BC_DUP, (int32_t)0);
-  (void)(f);
-  vbuf_op((int)BC_PUSH_NIL, (int32_t)0);
-  (void)(f);
-  vbuf_op((int)BC_EQ_S, (int32_t)0);
-  (void)(f);
-  vbuf_jmp((int)BC_JT, (int)lrett + 1);
-  (void)(f);
-  vbuf_op(BC_GETF, (int32_t)SYM_AT_OR);
-  (void)(f);
-  vbuf_op((int)BC_DUP, (int32_t)0);
-  (void)(f);
-  vbuf_op((int)BC_PUSH_NIL, (int32_t)0);
-  (void)(f);
-  vbuf_op((int)BC_EQ_S, (int32_t)0);
-  (void)(f);
-  vbuf_jmp((int)BC_JT, (int)lrett + 1);
-  (void)(f);
-  vbuf_vreg((int)BC_POP_R, (int32_t)th, (int32_t)0);
-  (void)(f);
-  vbuf_jmp((int)BC_JMP, (int)levalb + 1);
-  put_label(f, lno);
-  (void)(f);
-  vbuf_vreg((int)BC_MOVK_R, (int32_t)th, (int32_t)asm_fn_const_val((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->fid, V_NIL));
-  put_label(f, levalb);
-  fp->sd = 0;
-  gen(f, np->b, 1);
-  (void)(f);
-  vbuf_vreg((int)BC_PUSH_R, (int32_t)th, (int32_t)0);
-  (void)(f);
-  vbuf_op((int)BC_PUSH_NIL, (int32_t)0);
-  (void)(f);
-  vbuf_op((int)BC_EQ_S, (int32_t)0);
-  (void)(f);
-  vbuf_jmp((int)BC_JT, (int)lend + 1);
-  (void)(f);
-  vbuf_vreg((int)BC_POP_R, (int32_t)tb, (int32_t)0);
-  (void)(f);
-  vbuf_v2p((int)0, (int32_t)t);
-  (void)(f);
-  vbuf_v2p((int)1, (int32_t)tb);
-  (void)(f);
-  vbuf_vreg((int)BC_PUSH_R, (int32_t)th, (int32_t)0);
-  (void)(f);
-  vbuf_op((int)BC_CALL_S, (int32_t)2);
-  (void)(f);
-  vbuf_preg((int)BC_PUSH_R, (int)0, (int32_t)0);
-  (void)(f);
-  vbuf_jmp((int)BC_JMP, (int)lend + 1);
-  put_label(f, lrett);
-  (void)(f);
-  vbuf_op((int)BC_DROP, (int32_t)0);
-  (void)(f);
-  vbuf_vreg((int)BC_PUSH_R, (int32_t)t, (int32_t)0);
-  put_label(f, lend);
-  fp->sd = 1;
-}
-
-static void gen_if(int32_t f, int32_t nid, int want) {
-  Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
-  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
-  if (L.hk_if == 0) {
-    int le = label();
-    int lend = label();
-    gen_jf(f, np->a, le);
-    int sd0 = fp->sd;
-    gen(f, np->b, want);
-    if ((np->c_ != NO_ID) || (want != 0)) {
-      (void)(f);
-      vbuf_jmp((int)BC_JMP, (int)lend + 1);
-    }
-    put_label(f, le);
-    fp->sd = sd0;
-    if (np->c_ != NO_ID) {
-      gen(f, np->c_, want);
-    } else {
-      if (want != 0) {
-        (void)(f);
-        vbuf_op((int)BC_PUSH_NIL, (int32_t)0);
-        push(f);
-      }
-    }
-    if ((np->c_ != NO_ID) || (want != 0)) {
-      put_label(f, lend);
-    }
-    return;
-  }
-  int32_t cv = vtemp();
-  int32_t hv = vtemp();
-  int32_t vt = vtemp();
-  int sd0 = fp->sd;
-  CStackMark mark = cstk_mark(1);
-  StageVars sv = StageVars_new(1, 4);
-  StageVars dbuf = StageVars_new(1, 4);
-  stage_vars(f, np->b, np->c_, &sv, &dbuf);
-  int lst = label();
-  int lthen = label();
-  int lthen_x = label();
-  int lthen_n = label();
-  int lelse = label();
-  int lelse_x = label();
-  int lend = label();
-  gen(f, np->a, 1);
-  (void)(f);
-  vbuf_vreg((int)BC_POP_R, (int32_t)cv, (int32_t)0);
-  pop(f, 1);
-  (void)(f);
-  vbuf_vreg((int)BC_MOVK_R, (int32_t)hv, (int32_t)asm_fn_const_val((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->fid, V_NIL));
-  (void)(f);
-  vbuf_vreg((int)BC_PUSH_R, (int32_t)cv, (int32_t)0);
-  (void)(f);
-  vbuf_jmp((int)BC_JF, (int)lelse + 1);
-  gen_hook_test(f, cv, "@if", lst);
-  (void)(f);
-  vbuf_jmp((int)BC_JMP, (int)lthen + 1);
-  put_label(f, lst);
-  (void)(f);
-  vbuf_v2v((int32_t)hv, (int32_t)cv);
-  gen_hook(f, (int32_t)hv, "@if", 50, (long)0, NULL, (int32_t)-1);
-  stage_save(f, &sv, 0);
-  put_label(f, lthen);
-  hk_enter(f, hv, "@if", lthen_x, sd0 + want);
-  gen(f, np->b, want);
-  fp->nhk = fp->nhk - 1;
-  put_label(f, lthen_x);
-  (void)(f);
-  vbuf_vreg((int)BC_PUSH_R, (int32_t)hv, (int32_t)0);
-  (void)(f);
-  vbuf_jmp((int)BC_JF, (int)lthen_n + 1);
-  if (want != 0) {
-    (void)(f);
-    vbuf_vreg((int)BC_POP_R, (int32_t)vt, (int32_t)0);
-    pop(f, 1);
-  }
-  if (np->c_ != NO_ID) {
-    stage_save(f, &sv, 1);
-    stage_restore(f, &sv, np->line);
-    gen_hook(f, (int32_t)hv, "@if", 50, (long)1, NULL, (int32_t)((want != 0) ? (int)vt : -1));
-    (void)(f);
-    vbuf_jmp((int)BC_JMP, (int)lelse + 1);
-  } else {
-    stage_check(f, &sv, 0, np->line, 0);
-    gen_hook(f, (int32_t)hv, "@if", 50 | want, (long)2, NULL, (int32_t)((want != 0) ? (int)vt : -1));
-    (void)(f);
-    vbuf_jmp((int)BC_JMP, (int)lend + 1);
-  }
-  put_label(f, lthen_n);
-  fp->sd = sd0 + want;
-  (void)(f);
-  vbuf_jmp((int)BC_JMP, (int)lend + 1);
-  put_label(f, lelse);
-  fp->sd = sd0;
-  if (np->c_ != NO_ID) {
-    hk_enter(f, hv, "@if", lelse_x, sd0 + want);
-    gen(f, np->c_, want);
-    fp->nhk = fp->nhk - 1;
-    put_label(f, lelse_x);
-    (void)(f);
-    vbuf_vreg((int)BC_PUSH_R, (int32_t)hv, (int32_t)0);
-    (void)(f);
-    vbuf_jmp((int)BC_JF, (int)lend + 1);
-    if (want != 0) {
-      (void)(f);
-      vbuf_vreg((int)BC_POP_R, (int32_t)vt, (int32_t)0);
-      pop(f, 1);
-    }
-    stage_check(f, &sv, 1, np->line, 0);
-    gen_hook(f, (int32_t)hv, "@if", 50 | want, (long)2, NULL, (int32_t)((want != 0) ? (int)vt : -1));
-  } else {
-    if (want != 0) {
-      (void)(f);
-      vbuf_op((int)BC_PUSH_NIL, (int32_t)0);
-      push(f);
-    }
-  }
-  put_label(f, lend);
-  fp->sd = sd0 + want;
-  cstk_rewind(1, mark);
-}
-
-static void gen_arr(int32_t f, int32_t nid) {
-  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
-  int heavy[256] = {0};
-  if (np->n > 256) {
-    lerr(np->line, "more than 256 elements in one grow literal");
-  }
-  for (int i = 0; i < np->n; i++) {
-    int32_t ch = L.kids.data[np->koff + i];
-    if (is_atom_push(ch) == 0) {
-      int32_t t = vtemp();
-      store_v_expr(f, t, ch);
-      heavy[i] = (int)t + 1;
-    }
-  }
-  int gk = 0;
-  if ((np->n > 0) && (np->packed == (uint8_t)0)) {
-    int all_i = 1;
-    int all_f = 1;
-    for (int i = 0; i < np->n; i++) {
-      int32_t ch = L.kids.data[np->koff + i];
-      if ((&(L.nodes.pages.data[((uint32_t)(int32_t)ch) >> 6].data[((uint32_t)(int32_t)ch) & 63]))->k != N_INT) {
-        all_i = 0;
-      }
-      if ((&(L.nodes.pages.data[((uint32_t)(int32_t)ch) >> 6].data[((uint32_t)(int32_t)ch) & 63]))->k != N_NUM) {
-        all_f = 0;
-      }
-    }
-    if (all_i != 0) {
-      gk = (int)GK_I32;
-    } else {
-      if (all_f != 0) {
-        gk = (int)GK_F64;
-      }
-    }
-  }
-  int gks = (np->packed != (uint8_t)0) ? (int)GK_VAL : gk;
-  int r = -1;
-  Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
-  Node *np_1 = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
-  if ((fp->sa_on != 0) && (np_1->sa_gen == fp->sa_gen) && (np_1->sa_site != (uint8_t)0)) {
-    if (np_1->sa_k == (uint8_t)1) {
-      r = ((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_D == 1) ? 1 : 0;
-    } else {
-      if ((np_1->sa_k == (uint8_t)2) && (fp->sa_D != 0)) {
-        r = fp->sa_D - 1;
-      }
-    }
-  }
-  int stk = r;
-  if (stk >= 0) {
-    (void)(f);
-    vbuf_op((int)BC_NEWGROW_S, (int32_t)(gks * 2 + stk));
-  } else {
-    if (np->packed != (uint8_t)0) {
-      (void)(f);
-      vbuf_op((int)BC_NEWGROW, (int32_t)(int)GK_VAL);
-    } else {
-      (void)(f);
-      vbuf_op((int)BC_NEWGROW, (int32_t)gk);
-    }
-  }
-  push(f);
-  for (int i = 0; i < np->n; i++) {
-    (void)(f);
-    vbuf_op((int)BC_DUP, (int32_t)0);
-    push(f);
-    if (heavy[i] != 0) {
-      (void)(f);
-      vbuf_vreg((int)BC_PUSH_R, (int32_t)(int32_t)(heavy[i] - 1), (int32_t)0);
-      push(f);
-    } else {
-      gen(f, L.kids.data[np->koff + i], 1);
-    }
-    (void)(f);
-    vbuf_op((int)BC_PUSH, (int32_t)0);
-    pop(f, 2);
-  }
-}
-
-static void gen_obj(int32_t f, int32_t nid) {
-  Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
-  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
-  int heavy[256] = {0};
-  if (np->n > 256) {
-    lerr(np->line, "more than 256 fields in one constructor");
-  }
-  if (np->op != 0) {
-    if (fp->sd != 0) {
-      fprintf(stderr, "internal: spread obj at depth %d in %s\n", fp->sd, fp->name);
-      exit(3);
-    }
-    int last_sp = -1;
-    for (int i = 0; i < np->n; i++) {
-      if (L.names.data[np->noff + i][0] == (char)0) {
-        last_sp = i;
-      }
-    }
-    for (int i = 0; i < np->n; i++) {
-      int32_t ch = L.kids.data[np->koff + i];
-      if ((i <= last_sp) || (is_atom_push(ch) == 0)) {
-        int32_t t = vtemp();
-        store_v_expr(f, t, ch);
-        heavy[i] = (int)t + 1;
-      }
-    }
-    int32_t tobj = vtemp();
-    int r = -1;
-    Fn *fp_1 = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
-    Node *np_1 = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
-    if ((fp_1->sa_on != 0) && (np_1->sa_gen == fp_1->sa_gen) && (np_1->sa_site != (uint8_t)0)) {
-      if (np_1->sa_k == (uint8_t)1) {
-        r = ((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_D == 1) ? 1 : 0;
-      } else {
-        if ((np_1->sa_k == (uint8_t)2) && (fp_1->sa_D != 0)) {
-          r = fp_1->sa_D - 1;
-        }
-      }
-    }
-    int stk = r;
-    if (stk >= 0) {
-      (void)(f);
-      vbuf_op((int)BC_NEWOBJ_S, (int32_t)stk);
-    } else {
-      (void)(f);
-      vbuf_op((int)BC_NEWOBJ, (int32_t)0);
-    }
-    push(f);
-    (void)(f);
-    vbuf_vreg((int)BC_POP_R, (int32_t)tobj, (int32_t)0);
-    pop(f, 1);
-    for (int i = 0; i < (last_sp + 1); i++) {
-      if (L.names.data[np->noff + i][0] == (char)0) {
-        (void)(f);
-        vbuf_v2p((int)0, (int32_t)tobj);
-        (void)(f);
-        vbuf_v2p((int)1, (int32_t)(int32_t)(heavy[i] - 1));
-        (void)(f);
-        vbuf_op((int)BC_GETG, (int32_t)0);
-        (void)(f);
-        vbuf_op(BC_GETF, (int32_t)FSYM_SPREAD);
-        (void)(f);
-        vbuf_op((int)BC_CALL_S, (int32_t)2);
-      }
-    }
-    (void)(f);
-    vbuf_vreg((int)BC_PUSH_R, (int32_t)tobj, (int32_t)0);
-    push(f);
-    for (int i = 0; i < np->n; i++) {
-      const char *nm = L.names.data[np->noff + i];
-      if (nm[0] != (char)0) {
-        (void)(f);
-        vbuf_op((int)BC_DUP, (int32_t)0);
-        push(f);
-        if (heavy[i] != 0) {
-          (void)(f);
-          vbuf_vreg((int)BC_PUSH_R, (int32_t)(int32_t)(heavy[i] - 1), (int32_t)0);
-          push(f);
-        } else {
-          gen(f, L.kids.data[np->koff + i], 1);
-        }
-        (void)(f);
-        vbuf_op(BC_SETF, (int32_t)sym_intern((const char *)nm));
-        pop(f, 2);
-      }
-    }
-    return;
-  }
-  for (int i = 0; i < np->n; i++) {
-    int32_t ch = L.kids.data[np->koff + i];
-    if (is_atom_push(ch) == 0) {
-      int32_t t = vtemp();
-      store_v_expr(f, t, ch);
-      heavy[i] = (int)t + 1;
-    }
-  }
-  int r = -1;
-  Fn *fp_1 = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
-  Node *np_1 = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
-  if ((fp_1->sa_on != 0) && (np_1->sa_gen == fp_1->sa_gen) && (np_1->sa_site != (uint8_t)0)) {
-    if (np_1->sa_k == (uint8_t)1) {
-      r = ((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_D == 1) ? 1 : 0;
-    } else {
-      if ((np_1->sa_k == (uint8_t)2) && (fp_1->sa_D != 0)) {
-        r = fp_1->sa_D - 1;
-      }
-    }
-  }
-  int stk = r;
-  if (stk >= 0) {
-    (void)(f);
-    vbuf_op((int)BC_NEWOBJ_S, (int32_t)stk);
-  } else {
-    (void)(f);
-    vbuf_op((int)BC_NEWOBJ, (int32_t)0);
-  }
-  push(f);
-  for (int i = 0; i < np->n; i++) {
-    (void)(f);
-    vbuf_op((int)BC_DUP, (int32_t)0);
-    push(f);
-    if (heavy[i] != 0) {
-      (void)(f);
-      vbuf_vreg((int)BC_PUSH_R, (int32_t)(int32_t)(heavy[i] - 1), (int32_t)0);
-      push(f);
-    } else {
-      gen(f, L.kids.data[np->koff + i], 1);
-    }
-    (void)(f);
-    vbuf_op(BC_SETF, (int32_t)sym_intern((const char *)L.names.data[np->noff + i]));
-    pop(f, 2);
-  }
-}
-
-static void gen_call_node(int32_t f, int32_t nid, int want) {
-  Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
-  Node *np_node = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
-  int32_t sp = np_node->proto;
-  if ((np_node->tail != 0) && (fp->upvs.len != (int32_t)0)) {
-    np_node->proto = NO_ID;
-  }
-  gen_call(f, nid, 0);
-  np_node->proto = sp;
-  if (want != 0) {
-    (void)(f);
-    vbuf_preg((int)BC_PUSH_R, (int)0, (int32_t)0);
-    push(f);
-    return;
-  }
-  if (L.hk_discard == 0) {
-    return;
-  }
-  int32_t t = vtemp();
-  int lst = label();
-  int lend = label();
-  (void)(f);
-  vbuf_p2v((int32_t)t, (int)0);
-  gen_hook_test(f, t, "@discard", lst);
-  (void)(f);
-  vbuf_jmp((int)BC_JMP, (int)lend + 1);
-  put_label(f, lst);
-  gen_hook(f, (int32_t)t, "@discard", 16, (long)0, NULL, (int32_t)-1);
-  put_label(f, lend);
-}
-
-static void gen_return_node(int32_t f, int32_t nid, int want) {
-  Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
-  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
-  if (fp->sd != 0) {
-    lerr(np->line, "`return` is a statement");
-  }
-  const int32_t id = L.nodes.len;
-  Node *p = Nodes_alloc(&L.nodes);
-  p->k = (int)N_SEQ;
-  p->line = (int)np->line;
-  int lv = (int)np->line;
-  uint64_t res = (uint64_t)0;
-  if (L.lexing != 0) {
-    uint32_t off = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
-    res = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off, (uint16_t)(uint16_t)1) : (uint64_t)0;
-  } else {
-    if (L.cur_span != (uint64_t)0) {
-      res = L.cur_span;
-    } else {
-      int ntk = (int)L.toks.len;
-      if (ntk > 0) {
-        int p_1 = L.pos;
-        if ((p_1 >= 0) && (p_1 < ntk) && (L.toks.data[p_1].line == lv) && (L.toks.data[p_1].span != (uint64_t)0)) {
-          res = L.toks.data[p_1].span;
-        } else {
-          if ((p_1 > 0) && ((p_1 - 1) < ntk) && (L.toks.data[p_1 - 1].line == lv) && (L.toks.data[p_1 - 1].span != (uint64_t)0)) {
-            res = L.toks.data[p_1 - 1].span;
-          } else {
-            for (int i = 1; i < 17; i++) {
-              if (((p_1 - i) >= 0) && ((p_1 - i) < ntk) && (L.toks.data[p_1 - i].line == lv) && (L.toks.data[p_1 - i].span != (uint64_t)0)) {
-                res = L.toks.data[p_1 - i].span;
-                break;
-              }
-              if (((p_1 + i) < ntk) && (L.toks.data[p_1 + i].line == lv) && (L.toks.data[p_1 + i].span != (uint64_t)0)) {
-                res = L.toks.data[p_1 + i].span;
-                break;
-              }
-            }
-            if ((res == (uint64_t)0) && (p_1 >= 0) && (p_1 < ntk) && (L.toks.data[p_1].span != (uint64_t)0)) {
-              res = L.toks.data[p_1].span;
-            }
-          }
-        }
-      }
-      if ((res == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
-        res = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
-      }
-    }
-  }
-  p->span = res;
-  p->vr = NO_ID;
-  p->proto = NO_ID;
-  p->a = NO_ID;
-  p->b = NO_ID;
-  p->c_ = NO_ID;
-  p->step_var = NO_ID;
-  p->st_var = NO_ID;
-  const int32_t empty = id;
-  int labels[32] = {0};
-  int k = fp->nhk - 1;
-  while (k >= 0) {
-    labels[k] = label();
-    (void)(f);
-    vbuf_vreg((int)BC_PUSH_R, (int32_t)(int32_t)fp->hk_hv[k], (int32_t)0);
-    (void)(f);
-    vbuf_jmp((int)BC_JT, (int)labels[k] + 1);
-    k = k - 1;
-  }
-  if (np->op == 1) {
-    gen(f, np->c_, 0);
-    Fn *fp_1 = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
-    int i = fp_1->sa_nopen - 1;
-    while (i >= 0) {
-      vbuf_pinl(BC_SCOPE_EXIT, (int32_t)((int)fp_1->sa_open[i] * 2 + (((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_D == 1) ? 1 : 0)));
-      i = i - 1;
-    }
-    vbuf_op(BC_RET_N, (int32_t)0);
-  } else {
-    gen_tail(f, (np->a != NO_ID) ? np->a : empty);
-  }
-  k = fp->nhk - 1;
-  while (k >= 0) {
-    put_label(f, labels[k]);
-    fp->sd = 0;
-    int32_t te = vtemp();
-    if (np->a != NO_ID) {
-      gen(f, np->a, 1);
-      (void)(f);
-      vbuf_vreg((int)BC_POP_R, (int32_t)te, (int32_t)0);
-      pop(f, 1);
-    } else {
-      (void)(f);
-      vbuf_vreg((int)BC_MOVK_R, (int32_t)te, (int32_t)asm_fn_const_val((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->fid, V_NIL));
-    }
-    gen_hook(f, (int32_t)fp->hk_hv[k], fp->hk_name[k], 50, (long)3, NULL, (int32_t)te);
-    for (int i = 0; i < fp->hk_sd[k]; i++) {
-      (void)(f);
-      vbuf_op((int)BC_PUSH_NIL, (int32_t)0);
-    }
-    (void)(f);
-    vbuf_jmp((int)BC_JMP, (int)fp->hk_exit[k] + 1);
-    k = k - 1;
-  }
-  fp->sd = 0;
-  if (want != 0) {
-    (void)(f);
-    vbuf_op((int)BC_PUSH_NIL, (int32_t)0);
-    push(f);
-  }
-}
-
-static void gen(int32_t f, int32_t nid, int want) {
-  uint64_t prev = asm_get_span();
-  if ((nid != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->span != (uint64_t)0)) {
-    asm_set_span((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->span);
-  }
-  Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
-  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
-  switch (np->k) {
-    case N_INT: case N_NUM: {
-      if (want == 0) {
-        asm_set_span(prev);
-        return;
-      }
-      if ((int)(((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->k == N_INT) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->i >= (int64_t)-128) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->i <= (int64_t)127)) != 0) {
-        (void)(f);
-        vbuf_op((int)BC_PUSH_I, (int32_t)(int32_t)np->i);
-      } else {
-        vbuf_op((int)BC_PUSH_K, (int32_t)asm_fn_const_val((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->fid, lit_val(nid)));
-      }
-      push(f);
-      asm_set_span(prev);
-      return;
-    }
-    case N_NIL: {
-      if (want != 0) {
-        (void)(f);
-        vbuf_op((int)BC_PUSH_NIL, (int32_t)0);
-        push(f);
-      }
-      asm_set_span(prev);
-      return;
-    }
-    case N_TRUE: {
-      if (want != 0) {
-        (void)(f);
-        vbuf_op((int)BC_PUSH_TRUE, (int32_t)0);
-        push(f);
-      }
-      asm_set_span(prev);
-      return;
-    }
-    case N_FALSE: {
-      if (want != 0) {
-        (void)(f);
-        vbuf_op((int)BC_PUSH_FALSE, (int32_t)0);
-        push(f);
-      }
-      asm_set_span(prev);
-      return;
-    }
-    case N_STR: {
-      if (want == 0) {
-        asm_set_span(prev);
-        return;
-      }
-      vbuf_op((int)BC_PUSH_K, (int32_t)asm_fn_const_val((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->fid, MKPTR(grow_from_str(np->str, np->slen, NULL))));
-      push(f);
-      asm_set_span(prev);
-      return;
-    }
-    case N_CONST: {
-      if (want != 0) {
-        vbuf_op((int)BC_PUSH_K, (int32_t)asm_fn_const_val((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->fid, np->val));
-        push(f);
-      }
-      asm_set_span(prev);
-      return;
-    }
-    case N_META_ROOT: {
-      if (want != 0) {
-        (void)(f);
-        vbuf_op((int)BC_GETG, (int32_t)0);
-        push(f);
-      }
-      asm_set_span(prev);
-      return;
-    }
-    case N_UNIT: {
-      lerr(np->line, "() stands only for \"no arguments\"");
-      break;
-    }
-    case N_VAR: {
-      if (want != 0) {
-        load_var(f, np->vr);
-      }
-      asm_set_span(prev);
-      return;
-    }
-    case N_UPV: {
-      if (want == 0) {
-        asm_set_span(prev);
-        return;
-      }
-      (void)(f);
-      vbuf_op((int)BC_GETU, (int32_t)(int)np->i);
-      push(f);
-      if ((np->vr != NO_ID) && ((&(L.vars.pages.data[((uint32_t)(int32_t)np->vr) >> 6].data[((uint32_t)(int32_t)np->vr) & 63]))->boxed != 0)) {
-        (void)(f);
-        vbuf_op(BC_GETF, (int32_t)FSYM_BOX_V);
-      }
-      asm_set_span(prev);
-      return;
-    }
-    case N_FN: {
-      if (want == 0) {
-        asm_set_span(prev);
-        return;
-      }
-      int32_t p = np->proto;
-      Fn *pp = (&(L.fns.pages.data[((uint32_t)(int32_t)p) >> 6].data[((uint32_t)(int32_t)p) & 63]));
-      if (pp->upvs.len == (int32_t)0) {
-        vbuf_op((int)BC_PUSH_K, (int32_t)asm_fn_const_fn((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->fid, (const char *)pp->name));
-        push(f);
-        asm_set_span(prev);
-        return;
-      }
-      int r = -1;
-      Fn *fp_1 = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
-      Node *np_1 = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
-      if ((fp_1->sa_on != 0) && (np_1->sa_gen == fp_1->sa_gen) && (np_1->sa_site != (uint8_t)0)) {
-        if (np_1->sa_k == (uint8_t)1) {
-          r = ((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_D == 1) ? 1 : 0;
-        } else {
-          if ((np_1->sa_k == (uint8_t)2) && (fp_1->sa_D != 0)) {
-            r = fp_1->sa_D - 1;
-          }
-        }
-      }
-      int stk = r;
-      if (stk >= 0) {
-        if ((obs_active() != 0) && (np->span != (uint64_t)0)) {
-          obs_add_sa(np->span, (uint8_t)((np->sa_k != (uint8_t)0) ? np->sa_k : 3));
-        }
-        vbuf_op((int)((stk == 0) ? BC_NEWCLO_S0 : BC_NEWCLO_S1), (int32_t)asm_fn_const_fn((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->fid, (const char *)pp->name));
-      } else {
-        vbuf_op((int)BC_NEWCLO, (int32_t)asm_fn_const_fn((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->fid, (const char *)pp->name));
-      }
-      push(f);
-      for (int32_t i = (int32_t)0; i < pp->upvs.len; i++) {
-        Upv *u = &pp->upvs.data[i];
-        (void)(f);
-        vbuf_op((int)BC_DUP, (int32_t)0);
-        push(f);
-        if (u->is_self != 0) {
-          (void)(f);
-          vbuf_op((int)BC_DUP, (int32_t)0);
-          push(f);
-        } else {
-          if (u->in_local != 0) {
-            load_cell(f, u->src_var);
-          } else {
-            (void)(f);
-            vbuf_op((int)BC_GETU, (int32_t)u->src_idx);
-            push(f);
-          }
-        }
-        (void)(f);
-        vbuf_op((int)BC_SETU, (int32_t)(int)i);
-        pop(f, 2);
-      }
-      asm_set_span(prev);
-      return;
-    }
-    case N_NEG: {
-      gen(f, np->a, 1);
-      (void)(f);
-      vbuf_op((int)BC_NEG_S, (int32_t)0);
-      break;
-    }
-    case N_NOT: {
-      if (L.hk_not == 0) {
-        gen(f, np->a, 1);
-        (void)(f);
-        vbuf_op((int)BC_NOT_S, (int32_t)0);
-      } else {
-        int32_t t = vtemp();
-        int lst = label();
-        int lend = label();
-        int sd0 = fp->sd;
-        gen(f, np->a, 1);
-        (void)(f);
-        vbuf_vreg((int)BC_POP_R, (int32_t)t, (int32_t)0);
-        pop(f, 1);
-        gen_hook_test(f, t, "@not", lst);
-        (void)(f);
-        vbuf_vreg((int)BC_PUSH_R, (int32_t)t, (int32_t)0);
-        (void)(f);
-        vbuf_op((int)BC_NOT_S, (int32_t)0);
-        (void)(f);
-        vbuf_jmp((int)BC_JMP, (int)lend + 1);
-        put_label(f, lst);
-        gen_hook(f, (int32_t)t, "@not", 17, (long)0, NULL, (int32_t)-1);
-        put_label(f, lend);
-        fp->sd = sd0 + 1;
+      for (int i = m; i < dst.n; i++) {
+        store_nil_dst(f, dst.dsts[i]);
       }
       break;
     }
-    case N_BNOT: {
-      gen(f, np->a, 1);
-      (void)(f);
-      vbuf_op((int)BC_BNOT_S, (int32_t)0);
-      break;
-    }
-    case N_AND: {
-      gen_and(f, nid);
-      break;
-    }
-    case N_OR: {
-      gen_or(f, nid);
-      break;
-    }
-    case N_GETF: {
-      gen(f, np->a, 1);
-      (void)(f);
-      vbuf_op(BC_GETF, (int32_t)sym_intern((const char *)np->name));
-      break;
-    }
-    case N_BIN: {
-      int done = 0;
-      if ((np->op == B_CONCAT) && (fp->sd == 0)) {
-        int r = -1;
-        Fn *fp_1 = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
-        Node *np_1 = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
-        if ((fp_1->sa_on != 0) && (np_1->sa_gen == fp_1->sa_gen) && (np_1->sa_site != (uint8_t)0)) {
-          if (np_1->sa_k == (uint8_t)1) {
-            r = ((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_D == 1) ? 1 : 0;
-          } else {
-            if ((np_1->sa_k == (uint8_t)2) && (fp_1->sa_D != 0)) {
-              r = fp_1->sa_D - 1;
-            }
-          }
-        }
-        int cstk = r;
-        if (cstk >= 0) {
-          if ((obs_active() != 0) && (np->span != (uint64_t)0)) {
-            obs_add_sa(np->span, (uint8_t)((np->sa_k != (uint8_t)0) ? np->sa_k : 3));
-          }
-          int32_t ops[2] = { np->a, np->b };
-          int regs[2] = { 0, 1 };
-          eval_into_phys(f, ops, 2, regs);
-          (void)(f);
-          vbuf_op((int)BC_GETG, (int32_t)0);
-          (void)(f);
-          vbuf_op(BC_GETF, (int32_t)sym_intern((const char *)((cstk == 0) ? "_s0_concat" : "_s1_concat")));
-          push(f);
-          (void)(f);
-          vbuf_op((int)BC_CALL_S, (int32_t)2);
-          pop(f, 1);
-          (void)(f);
-          vbuf_preg((int)BC_PUSH_R, (int)0, (int32_t)0);
-          push(f);
-          done = 1;
-        }
-      }
-      if (done == 0) {
-        if ((np->op <= B_MUL) && (np->op != B_DIV) && ((int)(((&(L.nodes.pages.data[((uint32_t)(int32_t)np->b) >> 6].data[((uint32_t)(int32_t)np->b) & 63]))->k == N_INT) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)np->b) >> 6].data[((uint32_t)(int32_t)np->b) & 63]))->i >= (int64_t)-128) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)np->b) >> 6].data[((uint32_t)(int32_t)np->b) & 63]))->i <= (int64_t)127)) != 0)) {
-          gen(f, np->a, 1);
-          int si_op = (np->op == B_ADD) ? BC_ADD_SI : (np->op == B_SUB) ? BC_SUB_SI : BC_MUL_SI;
-          (void)(f);
-          vbuf_op((int)si_op, (int32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)np->b) >> 6].data[((uint32_t)(int32_t)np->b) & 63]))->i);
-        } else {
-          gen_pair(f, np->a, np->b);
-          (void)(f);
-          vbuf_op((int)BOP_BC[np->op], (int32_t)0);
-          pop(f, 1);
-        }
-      }
-      break;
-    }
-    case N_CALL: {
-      gen_call_node(f, nid, want);
-      asm_set_span(prev);
-      return;
-    }
-    case N_SETF: {
-      gen_pair(f, np->a, np->b);
-      (void)(f);
-      vbuf_op(BC_SETF, (int32_t)sym_intern((const char *)np->name));
-      pop(f, 2);
-      if (want != 0) {
-        (void)(f);
-        vbuf_op((int)BC_PUSH_NIL, (int32_t)0);
-        push(f);
-      }
-      asm_set_span(prev);
-      return;
-    }
-    case N_GETI: {
-      gen_pair(f, np->a, np->b);
-      (void)(f);
-      vbuf_op((int)BC_GETI, (int32_t)0);
-      pop(f, 1);
-      break;
-    }
-    case N_SETI: {
-      if ((is_atom_push(np->b) != 0) && (is_atom_push(np->c_) != 0)) {
-        gen(f, np->a, 1);
-        gen(f, np->b, 1);
-        gen(f, np->c_, 1);
-      } else {
-        int32_t t1 = vtemp();
-        int32_t t2 = vtemp();
-        store_v_expr(f, t1, np->a);
-        store_v_expr(f, t2, np->b);
-        if (is_atom_push(np->c_) == 0) {
-          int32_t t3 = vtemp();
-          store_v_expr(f, t3, np->c_);
-          (void)(f);
-          vbuf_vreg((int)BC_PUSH_R, (int32_t)t1, (int32_t)0);
-          push(f);
-          (void)(f);
-          vbuf_vreg((int)BC_PUSH_R, (int32_t)t2, (int32_t)0);
-          push(f);
-          (void)(f);
-          vbuf_vreg((int)BC_PUSH_R, (int32_t)t3, (int32_t)0);
-          push(f);
-        } else {
-          (void)(f);
-          vbuf_vreg((int)BC_PUSH_R, (int32_t)t1, (int32_t)0);
-          push(f);
-          (void)(f);
-          vbuf_vreg((int)BC_PUSH_R, (int32_t)t2, (int32_t)0);
-          push(f);
-          gen(f, np->c_, 1);
-        }
-      }
-      (void)(f);
-      vbuf_op((int)BC_SETI, (int32_t)0);
-      pop(f, 3);
-      if (want != 0) {
-        (void)(f);
-        vbuf_op((int)BC_PUSH_NIL, (int32_t)0);
-        push(f);
-      }
-      asm_set_span(prev);
-      return;
-    }
-    case N_PUSH: {
-      gen_pair(f, np->a, np->b);
-      (void)(f);
-      vbuf_op((int)BC_PUSH, (int32_t)0);
-      pop(f, 2);
-      if (want != 0) {
-        (void)(f);
-        vbuf_op((int)BC_PUSH_NIL, (int32_t)0);
-        push(f);
-      }
-      asm_set_span(prev);
-      return;
-    }
-    case N_CHECK: {
-      gen_pair(f, np->a, np->b);
-      (void)(f);
-      vbuf_op((int)BC_CHECK, (int32_t)0);
-      pop(f, 1);
-      break;
-    }
-    case N_IS: {
-      gen_pair(f, np->a, np->b);
-      (void)(f);
-      vbuf_op((int)BC_IS, (int32_t)0);
-      pop(f, 1);
-      break;
-    }
-    case N_ARR: {
-      if (want == 0) {
-        for (int i = 0; i < np->n; i++) {
-          gen(f, L.kids.data[np->koff + i], 0);
-        }
-        asm_set_span(prev);
-        return;
-      }
-      if ((obs_active() != 0) && (np->span != (uint64_t)0)) {
-        obs_add_sa(np->span, (uint8_t)((np->sa_k != (uint8_t)0) ? np->sa_k : 3));
-      }
-      gen_arr(f, nid);
-      break;
-    }
-    case N_OBJ: {
-      if ((want == 0) && (np->op == 0)) {
-        for (int i = 0; i < np->n; i++) {
-          gen(f, L.kids.data[np->koff + i], 0);
-        }
-        asm_set_span(prev);
-        return;
-      }
-      if ((obs_active() != 0) && (np->span != (uint64_t)0)) {
-        obs_add_sa(np->span, (uint8_t)((np->sa_k != (uint8_t)0) ? np->sa_k : 3));
-      }
-      gen_obj(f, nid);
-      break;
-    }
-    case N_IF: {
-      gen_if(f, nid, want);
-      asm_set_span(prev);
-      return;
-    }
-    case N_LOOP: {
-      gen_loop_exec(f, nid);
-      if (want != 0) {
-        if (np->nvars > 0) {
-          load_var(f, L.vids.data[np->voff]);
-        } else {
-          (void)(f);
-          vbuf_op((int)BC_PUSH_NIL, (int32_t)0);
-          push(f);
-        }
-      }
-      asm_set_span(prev);
-      return;
-    }
-    case N_TUPLE: {
-      if (want != 0) {
-        if (np->n > 1) {
-          int32_t t = vtemp();
-          store_v_expr(f, t, L.kids.data[np->koff]);
-          for (int i = 1; i < np->n; i++) {
-            gen(f, L.kids.data[np->koff + i], 0);
-          }
-          (void)(f);
-          vbuf_vreg((int)BC_PUSH_R, (int32_t)t, (int32_t)0);
-          push(f);
-        } else {
-          gen(f, L.kids.data[np->koff], 1);
-        }
-      } else {
-        for (int i = 0; i < np->n; i++) {
-          gen(f, L.kids.data[np->koff + i], 0);
-        }
-      }
-      asm_set_span(prev);
-      return;
-    }
-    case N_MLET: {
-      gen_mlet(f, nid);
-      if (want != 0) {
-        (void)(f);
-        vbuf_op((int)BC_PUSH_NIL, (int32_t)0);
-        push(f);
-      }
-      asm_set_span(prev);
-      return;
-    }
-    case N_MLETIN: {
-      gen_mlet(f, nid);
-      gen(f, np->b, want);
-      asm_set_span(prev);
-      return;
-    }
-    case N_MASSIGN: {
-      gen_massign(f, nid);
-      if (want != 0) {
-        (void)(f);
-        vbuf_op((int)BC_PUSH_NIL, (int32_t)0);
-        push(f);
-      }
-      asm_set_span(prev);
-      return;
-    }
-    case N_DISCARD: {
-      lerr(np->line, "`_` is only valid as an assignment target");
-      break;
-    }
-    case N_SEQ: {
-      if (np->n == 0) {
-        if (want != 0) {
-          (void)(f);
-          vbuf_op((int)BC_PUSH_NIL, (int32_t)0);
-          push(f);
-        }
-        asm_set_span(prev);
-        return;
-      }
-      gen_seq_items(f, nid, np->n - 1);
-      gen(f, L.kids.data[np->koff + np->n - 1], want);
-      asm_set_span(prev);
-      return;
-    }
-    case N_LET: {
-      store_let(f, np->vr, np->a);
-      if (want != 0) {
-        (void)(f);
-        vbuf_op((int)BC_PUSH_NIL, (int32_t)0);
-        push(f);
-      }
-      asm_set_span(prev);
-      return;
-    }
-    case N_LETIN: {
-      store_let(f, np->vr, np->a);
-      gen(f, np->b, want);
-      asm_set_span(prev);
-      return;
-    }
-    case N_TEMP: {
-      if (want != 0) {
-        (void)(f);
-        vbuf_vreg((int)BC_PUSH_R, (int32_t)(int32_t)np->i, (int32_t)0);
-        push(f);
-      }
-      asm_set_span(prev);
-      return;
-    }
-    case N_HASSIGN: {
-      int32_t te = vtemp();
-      int32_t tx = vtemp();
-      int lst = label();
-      int lend = label();
-      gen(f, np->b, 1);
-      (void)(f);
-      vbuf_vreg((int)BC_POP_R, (int32_t)te, (int32_t)0);
-      pop(f, 1);
-      gen(f, np->a, 1);
-      (void)(f);
-      vbuf_vreg((int)BC_POP_R, (int32_t)tx, (int32_t)0);
-      pop(f, 1);
-      gen_hook_test(f, tx, "@assign", lst);
-      if (np->c_ != NO_ID) {
-        (&(L.nodes.pages.data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)np->c_) >> 6].data[((uint32_t)(int32_t)np->c_) & 63]))->a) >> 6].data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)np->c_) >> 6].data[((uint32_t)(int32_t)np->c_) & 63]))->a) & 63]))->i = (int64_t)te;
-        gen(f, np->c_, 0);
-      } else {
-        char msg[128] = {0};
-        snprintf(msg, 128, "'%s' is immutable (a `let` name: declare it with `var`)", (&(L.vars.pages.data[((uint32_t)(int32_t)np->vr) >> 6].data[((uint32_t)(int32_t)np->vr) & 63]))->name);
-        vbuf_op((int)BC_PUSH_K, (int32_t)asm_fn_const_val((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->fid, MKPTR(grow_from_str(msg, (uint32_t)strlen(msg), NULL))));
-        (void)(f);
-        vbuf_preg((int)BC_POP_R, (int)0, (int32_t)0);
-        (void)(f);
-        vbuf_op((int)BC_GETG, (int32_t)0);
-        (void)(f);
-        vbuf_op(BC_GETF, (int32_t)FSYM_ERROR);
-        (void)(f);
-        vbuf_op((int)BC_CALL_S, (int32_t)1);
-      }
-      (void)(f);
-      vbuf_jmp((int)BC_JMP, (int)lend + 1);
-      put_label(f, lst);
-      gen_hook(f, (int32_t)tx, "@assign", 38, (long)te, NULL, (int32_t)-1);
-      put_label(f, lend);
-      if (want != 0) {
-        (void)(f);
-        vbuf_op((int)BC_PUSH_NIL, (int32_t)0);
-        push(f);
-      }
-      asm_set_span(prev);
-      return;
-    }
-    case N_RETURN: {
-      gen_return_node(f, nid, want);
-      asm_set_span(prev);
-      return;
-    }
-    case N_ASSIGN: {
-      if ((np->op != 0) || ((&(L.vars.pages.data[((uint32_t)(int32_t)np->vr) >> 6].data[((uint32_t)(int32_t)np->vr) & 63]))->boxed != 0)) {
-        if (is_atom_push(np->a) == 0) {
-          int32_t t = vtemp();
-          store_v_expr(f, t, np->a);
-          if (np->op != 0) {
-            (void)(f);
-            vbuf_op((int)BC_GETU, (int32_t)(int)np->i);
-            push(f);
-          } else {
-            load_cell(f, np->vr);
-          }
-          (void)(f);
-          vbuf_vreg((int)BC_PUSH_R, (int32_t)t, (int32_t)0);
-          push(f);
-          (void)(f);
-          vbuf_op(BC_SETF, (int32_t)FSYM_BOX_V);
-          pop(f, 2);
-        } else {
-          if (np->op != 0) {
-            (void)(f);
-            vbuf_op((int)BC_GETU, (int32_t)(int)np->i);
-            push(f);
-          } else {
-            load_cell(f, np->vr);
-          }
-          gen(f, np->a, 1);
-          (void)(f);
-          vbuf_op(BC_SETF, (int32_t)FSYM_BOX_V);
-          pop(f, 2);
-        }
-      } else {
-        store_var(f, np->vr, np->a);
-      }
-      if (want != 0) {
-        (void)(f);
-        vbuf_op((int)BC_PUSH_NIL, (int32_t)0);
-        push(f);
-      }
-      asm_set_span(prev);
-      return;
-    }
-    case N_PRINT: {
-      gen(f, np->a, 1);
-      (void)(f);
-      vbuf_op((int)BC_PRINT, (int32_t)0);
-      pop(f, 1);
-      if (want != 0) {
-        (void)(f);
-        vbuf_op((int)BC_PUSH_NIL, (int32_t)0);
-        push(f);
-      }
-      asm_set_span(prev);
-      return;
-    }
-    case N_HOLE: {
-      if (np->a != NO_ID) {
-        gen(f, np->a, 1);
-      } else {
-        (void)(f);
-        vbuf_op((int)BC_PUSH_NIL, (int32_t)0);
-        push(f);
-      }
-      (void)(f);
-      vbuf_op((int)BC_HOLE, (int32_t)np->op);
-      break;
-    }
-    default: {
-    }
-  }
-  if (want == 0) {
-    (void)(f);
-    vbuf_op((int)BC_DROP, (int32_t)0);
-    pop(f, 1);
-  }
-  asm_set_span(prev);
-}
-
-static void ret_top(int32_t f) {
-  gen_check_top(f, (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->ret_type);
-  (void)(f);
-  vbuf_preg((int)BC_POP_R, (int)0, (int32_t)0);
-  pop(f, 1);
-  Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
-  int i = fp->sa_nopen - 1;
-  while (i >= 0) {
-    vbuf_pinl(BC_SCOPE_EXIT, (int32_t)((int)fp->sa_open[i] * 2 + (((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_D == 1) ? 1 : 0)));
-    i = i - 1;
-  }
-  vbuf_op(BC_RET, (int32_t)0);
-}
-
-static void gen_tail(int32_t f, int32_t nid) {
-  uint64_t prev = asm_get_span();
-  if ((nid != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->span != (uint64_t)0)) {
-    asm_set_span((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->span);
-  }
-  Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
-  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
-  switch (np->k) {
-    case N_SEQ: {
-      if (np->n == 0) {
-        if (fp->ret_type != NO_ID) {
-          (void)(f);
-          vbuf_op((int)BC_PUSH_NIL, (int32_t)0);
-          push(f);
-          ret_top(f);
-        } else {
-          Fn *fp_1 = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
-          int i = fp_1->sa_nopen - 1;
-          while (i >= 0) {
-            vbuf_pinl(BC_SCOPE_EXIT, (int32_t)((int)fp_1->sa_open[i] * 2 + (((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_D == 1) ? 1 : 0)));
-            i = i - 1;
-          }
-          vbuf_op(BC_RET_N, (int32_t)0);
-        }
-        asm_set_span(prev);
-        return;
-      }
-      gen_seq_items(f, nid, np->n - 1);
-      gen_tail(f, L.kids.data[np->koff + np->n - 1]);
-      asm_set_span(prev);
-      return;
-    }
-    case N_IF: {
-      if (L.hk_if == 0) {
-        int le = label();
-        gen_jf(f, np->a, le);
-        gen_tail(f, np->b);
-        put_label(f, le);
-        if (np->c_ != NO_ID) {
-          gen_tail(f, np->c_);
-        } else {
-          if (fp->ret_type != NO_ID) {
-            (void)(f);
-            vbuf_op((int)BC_PUSH_NIL, (int32_t)0);
-            push(f);
-            ret_top(f);
-          } else {
-            Fn *fp_1 = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
-            int i = fp_1->sa_nopen - 1;
-            while (i >= 0) {
-              vbuf_pinl(BC_SCOPE_EXIT, (int32_t)((int)fp_1->sa_open[i] * 2 + (((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_D == 1) ? 1 : 0)));
-              i = i - 1;
-            }
-            vbuf_op(BC_RET_N, (int32_t)0);
-          }
-        }
-        asm_set_span(prev);
-        return;
-      }
-      int32_t cv = vtemp();
-      int32_t hv = vtemp();
-      int32_t vt = vtemp();
-      int le = label();
-      int lst = label();
-      int lx1 = label();
-      int lx2 = label();
-      gen(f, np->a, 1);
-      (void)(f);
-      vbuf_vreg((int)BC_POP_R, (int32_t)cv, (int32_t)0);
-      pop(f, 1);
-      (void)(f);
-      vbuf_vreg((int)BC_PUSH_R, (int32_t)cv, (int32_t)0);
-      (void)(f);
-      vbuf_jmp((int)BC_JF, (int)le + 1);
-      gen_hook_test(f, cv, "@if", lst);
-      gen_tail(f, np->b);
-      put_label(f, le);
-      if (np->c_ != NO_ID) {
-        gen_tail(f, np->c_);
-      } else {
-        if (fp->ret_type != NO_ID) {
-          (void)(f);
-          vbuf_op((int)BC_PUSH_NIL, (int32_t)0);
-          push(f);
-          ret_top(f);
-        } else {
-          Fn *fp_1 = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
-          int i = fp_1->sa_nopen - 1;
-          while (i >= 0) {
-            vbuf_pinl(BC_SCOPE_EXIT, (int32_t)((int)fp_1->sa_open[i] * 2 + (((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_D == 1) ? 1 : 0)));
-            i = i - 1;
-          }
-          vbuf_op(BC_RET_N, (int32_t)0);
-        }
-      }
-      put_label(f, lst);
-      fp->sd = 0;
-      (void)(f);
-      vbuf_v2v((int32_t)hv, (int32_t)cv);
-      gen_hook(f, (int32_t)hv, "@if", 50, (long)0, NULL, (int32_t)-1);
-      if (np->c_ != NO_ID) {
-        hk_enter(f, hv, "@if", lx1, 1);
-        gen(f, np->b, 1);
-        fp->nhk = fp->nhk - 1;
-        put_label(f, lx1);
-        (void)(f);
-        vbuf_vreg((int)BC_POP_R, (int32_t)vt, (int32_t)0);
-        pop(f, 1);
-        gen_hook(f, (int32_t)hv, "@if", 50, (long)1, NULL, (int32_t)vt);
-        hk_enter(f, hv, "@if", lx2, 1);
-        gen(f, np->c_, 1);
-        fp->nhk = fp->nhk - 1;
-        put_label(f, lx2);
-        (void)(f);
-        vbuf_vreg((int)BC_POP_R, (int32_t)vt, (int32_t)0);
-        pop(f, 1);
-        gen_hook(f, (int32_t)hv, "@if", 51, (long)2, NULL, (int32_t)vt);
-      } else {
-        hk_enter(f, hv, "@if", lx1, 0);
-        gen(f, np->b, 0);
-        fp->nhk = fp->nhk - 1;
-        put_label(f, lx1);
-        gen_hook(f, (int32_t)hv, "@if", 51, (long)2, NULL, (int32_t)-1);
-      }
-      ret_top(f);
-      asm_set_span(prev);
-      return;
-    }
-    case N_RETURN: {
-      gen(f, nid, 0);
-      asm_set_span(prev);
-      return;
-    }
-    case N_LETIN: {
-      store_let(f, np->vr, np->a);
-      gen_tail(f, np->b);
-      asm_set_span(prev);
-      return;
-    }
-    case N_MLETIN: {
-      gen_mlet(f, nid);
-      gen_tail(f, np->b);
-      asm_set_span(prev);
-      return;
-    }
-    case N_TUPLE: {
-      int d[8] = {0};
-      for (int i = 0; i < np->n; i++) {
-        d[i] = i;
-      }
-      eval_into_phys(f, &L.kids.data[np->koff], np->n, d);
-      if (fp->ret_type != NO_ID) {
-        (void)(f);
-        vbuf_preg((int)BC_PUSH_R, (int)0, (int32_t)0);
-        push(f);
-        gen_check_top(f, fp->ret_type);
-        (void)(f);
-        vbuf_preg((int)BC_POP_R, (int)0, (int32_t)0);
-        pop(f, 1);
-      }
-      Fn *fp_1 = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
-      int i = fp_1->sa_nopen - 1;
-      while (i >= 0) {
-        vbuf_pinl(BC_SCOPE_EXIT, (int32_t)((int)fp_1->sa_open[i] * 2 + (((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_D == 1) ? 1 : 0)));
-        i = i - 1;
-      }
-      vbuf_op(BC_RET_N, (int32_t)np->n);
-      asm_set_span(prev);
-      return;
-    }
-    case N_LOOP: {
-      gen_loop_exec(f, nid);
+    case D_TAIL: {
       if (np->nvars > 0) {
         int d[8] = {0};
         int32_t vp[8] = {0};
@@ -29904,76 +28892,897 @@ static void gen_tail(int32_t f, int32_t nid) {
         }
         eval_into_phys(f, vp, np->nvars, d);
         if (fp->ret_type != NO_ID) {
-          (void)(f);
-          vbuf_preg((int)BC_PUSH_R, (int)0, (int32_t)0);
-          push(f);
+          emit_push_p(f, 0);
           gen_check_top(f, fp->ret_type);
-          (void)(f);
-          vbuf_preg((int)BC_POP_R, (int)0, (int32_t)0);
-          pop(f, 1);
+          emit_pop_p(f, 0);
         }
-        Fn *fp_1 = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
-        int i = fp_1->sa_nopen - 1;
-        while (i >= 0) {
-          vbuf_pinl(BC_SCOPE_EXIT, (int32_t)((int)fp_1->sa_open[i] * 2 + (((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_D == 1) ? 1 : 0)));
-          i = i - 1;
-        }
-        vbuf_op(BC_RET_N, (int32_t)np->nvars);
+        emit_ret_n(f, np->nvars);
       } else {
-        (void)(f);
-        vbuf_op((int)BC_PUSH_NIL, (int32_t)0);
-        push(f);
-        ret_top(f);
+        finish_nil(f, dst);
       }
+      break;
+    }
+    default: {
+    }
+  }
+}
+
+static void gen_jf(int32_t f, int32_t nid, int lfalse) {
+  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
+  if ((np->k == N_AND) && (L.hk_and == 0)) {
+    gen_jf(f, np->a, lfalse);
+    gen_jf(f, np->b, lfalse);
+    return;
+  }
+  if ((np->k == N_OR) && (L.hk_or == 0)) {
+    int lt = label();
+    gen_jt(f, np->a, lt);
+    gen_jf(f, np->b, lfalse);
+    put_label(lt);
+    return;
+  }
+  if ((np->k == N_NOT) && (L.hk_not == 0)) {
+    gen_jt(f, np->a, lfalse);
+    return;
+  }
+  gen_expr(f, nid, d_stack());
+  emit_jmp(BC_JF, lfalse);
+  sd_pop(f, 1);
+}
+
+static void gen_jt(int32_t f, int32_t nid, int ltrue) {
+  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
+  if ((np->k == N_OR) && (L.hk_or == 0)) {
+    gen_jt(f, np->a, ltrue);
+    gen_jt(f, np->b, ltrue);
+    return;
+  }
+  if ((np->k == N_AND) && (L.hk_and == 0)) {
+    int lf = label();
+    gen_jf(f, np->a, lf);
+    gen_jt(f, np->b, ltrue);
+    put_label(lf);
+    return;
+  }
+  if ((np->k == N_NOT) && (L.hk_not == 0)) {
+    gen_jf(f, np->a, ltrue);
+    return;
+  }
+  gen_expr(f, nid, d_stack());
+  emit_jmp(BC_JT, ltrue);
+  sd_pop(f, 1);
+}
+
+static void gen_and(int32_t f, int32_t nid) {
+  if (L.hk_and != 0) {
+    gen_and_staged(f, nid);
+    return;
+  }
+  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
+  int lend = label();
+  gen_expr(f, np->a, d_stack());
+  emit_dup(f);
+  emit_jmp(BC_JF, lend);
+  sd_pop(f, 1);
+  emit_drop(f);
+  gen_expr(f, np->b, d_stack());
+  put_label(lend);
+}
+
+static void gen_or(int32_t f, int32_t nid) {
+  if (L.hk_or != 0) {
+    gen_or_staged(f, nid);
+    return;
+  }
+  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
+  int lend = label();
+  gen_expr(f, np->a, d_stack());
+  emit_dup(f);
+  emit_jmp(BC_JT, lend);
+  sd_pop(f, 1);
+  emit_drop(f);
+  gen_expr(f, np->b, d_stack());
+  put_label(lend);
+}
+
+static void gen_if(int32_t f, int32_t nid, Dest dst) {
+  if ((L.hk_if != 0) && (dst.kind != D_MULTI)) {
+    gen_if_staged(f, nid, dst);
+    return;
+  }
+  Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
+  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
+  int sd0 = fp->sd;
+  if ((dst.kind == D_MULTI) && (np->c_ == NO_ID) && (dst.l_stop >= 0)) {
+    gen_jf(f, np->a, dst.l_stop);
+    gen_expr(f, np->b, dst);
+    return;
+  }
+  int le = label();
+  gen_jf(f, np->a, le);
+  gen_expr(f, np->b, dst);
+  if (dst.kind == D_TAIL) {
+    put_label(le);
+    fp->sd = sd0;
+    if (np->c_ != NO_ID) {
+      gen_expr(f, np->c_, dst);
+    } else {
+      finish_void(f, dst);
+    }
+    return;
+  }
+  bool need_merge = (np->c_ != NO_ID) || (dst.kind != D_DROP);
+  int lend = need_merge ? label() : -1;
+  if (need_merge) {
+    emit_jmp(BC_JMP, lend);
+  }
+  put_label(le);
+  fp->sd = sd0;
+  if (np->c_ != NO_ID) {
+    gen_expr(f, np->c_, dst);
+  } else {
+    finish_void(f, dst);
+  }
+  if (need_merge) {
+    put_label(lend);
+    fp->sd = (dst.kind == D_STACK) ? (sd0 + 1) : sd0;
+  }
+}
+
+static void gen_tuple(int32_t f, int32_t nid, Dest dst) {
+  Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
+  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
+  switch (dst.kind) {
+    case D_DROP: {
+      for (int i = 0; i < np->n; i++) {
+        gen_expr(f, L.kids.data[np->koff + i], d_drop());
+      }
+      break;
+    }
+    case D_STACK: {
+      if (np->n > 1) {
+        int32_t t = vtemp();
+        gen_expr(f, L.kids.data[np->koff], d_vreg(t));
+        for (int i = 1; i < np->n; i++) {
+          gen_expr(f, L.kids.data[np->koff + i], d_drop());
+        }
+        emit_push_v(f, t);
+      } else {
+        gen_expr(f, L.kids.data[np->koff], d_stack());
+      }
+      break;
+    }
+    case D_VREG: {
+      if (np->n > 0) {
+        gen_expr(f, L.kids.data[np->koff], dst);
+        for (int i = 1; i < np->n; i++) {
+          gen_expr(f, L.kids.data[np->koff + i], d_drop());
+        }
+      } else {
+        store_nil_dst(f, dst.reg);
+      }
+      break;
+    }
+    case D_MULTI: {
+      int m = (np->n < dst.n) ? np->n : dst.n;
+      if (m > 0) {
+        eval_into(f, &L.kids.data[np->koff], m, dst.dsts);
+      }
+      for (int i = m; i < np->n; i++) {
+        gen_expr(f, L.kids.data[np->koff + i], d_drop());
+      }
+      for (int i = m; i < dst.n; i++) {
+        store_nil_dst(f, dst.dsts[i]);
+      }
+      break;
+    }
+    case D_TAIL: {
+      int d[8] = {0};
+      for (int i = 0; i < np->n; i++) {
+        d[i] = i;
+      }
+      eval_into_phys(f, &L.kids.data[np->koff], np->n, d);
+      if (fp->ret_type != NO_ID) {
+        emit_push_p(f, 0);
+        gen_check_top(f, fp->ret_type);
+        emit_pop_p(f, 0);
+      }
+      emit_ret_n(f, np->n);
+      break;
+    }
+    default: {
+    }
+  }
+}
+
+static void gen_arr(int32_t f, int32_t nid) {
+  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
+  if (np->n > 256) {
+    lerr(np->line, "more than 256 elements in one grow literal");
+  }
+  obs_record_sa(np);
+  int heavy[256] = {0};
+  preeval_kids(f, np->koff, np->n, -1, heavy);
+  int gk = 0;
+  if ((np->n > 0) && (np->packed == (uint8_t)0)) {
+    int all_i = 1;
+    int all_f = 1;
+    for (int i = 0; i < np->n; i++) {
+      int32_t ch = L.kids.data[np->koff + i];
+      if ((&(L.nodes.pages.data[((uint32_t)(int32_t)ch) >> 6].data[((uint32_t)(int32_t)ch) & 63]))->k != N_INT) {
+        all_i = 0;
+      }
+      if ((&(L.nodes.pages.data[((uint32_t)(int32_t)ch) >> 6].data[((uint32_t)(int32_t)ch) & 63]))->k != N_NUM) {
+        all_f = 0;
+      }
+    }
+    if (all_i != 0) {
+      gk = (int)GK_I32;
+    } else {
+      if (all_f != 0) {
+        gk = (int)GK_F64;
+      }
+    }
+  }
+  int gks = (np->packed != (uint8_t)0) ? (int)GK_VAL : gk;
+  int stk = sa_alloc_stack(f, nid);
+  if (stk >= 0) {
+    emit_opa(BC_NEWGROW_S, (int32_t)(gks * 2 + stk));
+  } else {
+    emit_opa(BC_NEWGROW, (int32_t)gks);
+  }
+  sd_push(f);
+  for (int i = 0; i < np->n; i++) {
+    emit_dup(f);
+    push_kid_or_tmp(f, L.kids.data[np->koff + i], heavy[i]);
+    emit_op(BC_PUSH);
+    sd_pop(f, 2);
+  }
+}
+
+static void gen_obj(int32_t f, int32_t nid) {
+  Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
+  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
+  if (np->n > 256) {
+    lerr(np->line, "more than 256 fields in one constructor");
+  }
+  obs_record_sa(np);
+  int heavy[256] = {0};
+  int last_sp = -1;
+  if (np->op != 0) {
+    if (fp->sd != 0) {
+      fprintf(stderr, "internal: spread obj at depth %d in %s\n", fp->sd, fp->name);
+      exit(3);
+    }
+    for (int i = 0; i < np->n; i++) {
+      if (L.names.data[np->noff + i][0] == (char)0) {
+        last_sp = i;
+      }
+    }
+  }
+  preeval_kids(f, np->koff, np->n, last_sp, heavy);
+  int stk = sa_alloc_stack(f, nid);
+  if (stk >= 0) {
+    emit_opa(BC_NEWOBJ_S, (int32_t)stk);
+  } else {
+    emit_op(BC_NEWOBJ);
+  }
+  sd_push(f);
+  if (last_sp >= 0) {
+    int32_t tobj = vtemp();
+    emit_pop_v(f, tobj);
+    for (int i = 0; i < (last_sp + 1); i++) {
+      if (L.names.data[np->noff + i][0] == (char)0) {
+        emit_v2p(0, tobj);
+        emit_v2p(1, (int32_t)(heavy[i] - 1));
+        emit_opa(BC_GETG, (int32_t)0);
+        emit_getf(FSYM_SPREAD);
+        emit_opa(BC_CALL_S, (int32_t)2);
+      }
+    }
+    emit_push_v(f, tobj);
+  }
+  for (int i = 0; i < np->n; i++) {
+    const char *nm = L.names.data[np->noff + i];
+    if (nm[0] != (char)0) {
+      emit_dup(f);
+      push_kid_or_tmp(f, L.kids.data[np->koff + i], heavy[i]);
+      emit_setf_s(f, nm);
+    }
+  }
+}
+
+static void gen_fn_lit(int32_t f, int32_t nid) {
+  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
+  Fn *pp = (&(L.fns.pages.data[((uint32_t)(int32_t)np->proto) >> 6].data[((uint32_t)(int32_t)np->proto) & 63]));
+  if (pp->upvs.len == (int32_t)0) {
+    emit_push_fn(f, pp->name);
+    return;
+  }
+  int stk = sa_alloc_stack(f, nid);
+  if (stk >= 0) {
+    obs_record_sa(np);
+    emit_const_fn(f, (stk == 0) ? BC_NEWCLO_S0 : BC_NEWCLO_S1, pp->name);
+  } else {
+    emit_const_fn(f, BC_NEWCLO, pp->name);
+  }
+  sd_push(f);
+  for (int32_t i = (int32_t)0; i < pp->upvs.len; i++) {
+    Upv *u = &pp->upvs.data[i];
+    emit_dup(f);
+    if (u->is_self != 0) {
+      emit_dup(f);
+    } else {
+      if (u->in_local != 0) {
+        load_cell(f, u->src_var);
+      } else {
+        emit_opa(BC_GETU, (int32_t)u->src_idx);
+        sd_push(f);
+      }
+    }
+    emit_opa(BC_SETU, i);
+    sd_pop(f, 2);
+  }
+}
+
+static void gen_bin(int32_t f, int32_t nid) {
+  Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
+  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
+  if ((np->op == B_CONCAT) && (fp->sd == 0)) {
+    int cstk = sa_alloc_stack(f, nid);
+    if (cstk >= 0) {
+      obs_record_sa(np);
+      int32_t ops[2] = { np->a, np->b };
+      int regs[2] = { 0, 1 };
+      eval_into_phys(f, ops, 2, regs);
+      emit_opa(BC_GETG, (int32_t)0);
+      emit_getf_s((cstk == 0) ? "_s0_concat" : "_s1_concat");
+      sd_push(f);
+      emit_opa(BC_CALL_S, (int32_t)2);
+      sd_pop(f, 1);
+      emit_push_p(f, 0);
+      return;
+    }
+  }
+  if ((np->op <= B_MUL) && (np->op != B_DIV) && (small(np->b) != 0)) {
+    gen_expr(f, np->a, d_stack());
+    int si_op = (np->op == B_ADD) ? BC_ADD_SI : (np->op == B_SUB) ? BC_SUB_SI : BC_MUL_SI;
+    emit_opa(si_op, (int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)np->b) >> 6].data[((uint32_t)(int32_t)np->b) & 63]))->i);
+    return;
+  }
+  gen_pair(f, np->a, np->b);
+  emit_op(BOP_BC[np->op]);
+  sd_pop(f, 1);
+}
+
+static void gen_seti(int32_t f, int32_t nid) {
+  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
+  if ((is_atom_push(np->b) != 0) && (is_atom_push(np->c_) != 0)) {
+    gen_expr(f, np->a, d_stack());
+    gen_expr(f, np->b, d_stack());
+    gen_expr(f, np->c_, d_stack());
+  } else {
+    int32_t t1 = vtemp();
+    int32_t t2 = vtemp();
+    gen_expr(f, np->a, d_vreg(t1));
+    gen_expr(f, np->b, d_vreg(t2));
+    int t3 = 0;
+    if (is_atom_push(np->c_) == 0) {
+      int32_t tv = vtemp();
+      gen_expr(f, np->c_, d_vreg(tv));
+      t3 = (int)tv + 1;
+    }
+    emit_push_v(f, t1);
+    emit_push_v(f, t2);
+    push_kid_or_tmp(f, np->c_, t3);
+  }
+  emit_op(BC_SETI);
+  sd_pop(f, 3);
+}
+
+static void gen_return(int32_t f, int32_t nid, Dest dst) {
+  Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
+  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
+  if (fp->sd != 0) {
+    lerr(np->line, "`return` is a statement");
+  }
+  const int32_t id = L.nodes.len;
+  Node *p = Nodes_alloc(&L.nodes);
+  p->k = (int)N_SEQ;
+  p->line = (int)np->line;
+  int lv = (int)np->line;
+  uint64_t res = (uint64_t)0;
+  if (L.lexing != 0) {
+    uint32_t off = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
+    res = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off, (uint16_t)(uint16_t)1) : (uint64_t)0;
+  } else {
+    if (L.cur_span != (uint64_t)0) {
+      res = L.cur_span;
+    } else {
+      int ntk = (int)L.toks.len;
+      if (ntk > 0) {
+        int p_1 = L.pos;
+        if ((p_1 >= 0) && (p_1 < ntk) && (L.toks.data[p_1].line == lv) && (L.toks.data[p_1].span != (uint64_t)0)) {
+          res = L.toks.data[p_1].span;
+        } else {
+          if ((p_1 > 0) && ((p_1 - 1) < ntk) && (L.toks.data[p_1 - 1].line == lv) && (L.toks.data[p_1 - 1].span != (uint64_t)0)) {
+            res = L.toks.data[p_1 - 1].span;
+          } else {
+            for (int i = 1; i < 17; i++) {
+              if (((p_1 - i) >= 0) && ((p_1 - i) < ntk) && (L.toks.data[p_1 - i].line == lv) && (L.toks.data[p_1 - i].span != (uint64_t)0)) {
+                res = L.toks.data[p_1 - i].span;
+                break;
+              }
+              if (((p_1 + i) < ntk) && (L.toks.data[p_1 + i].line == lv) && (L.toks.data[p_1 + i].span != (uint64_t)0)) {
+                res = L.toks.data[p_1 + i].span;
+                break;
+              }
+            }
+            if ((res == (uint64_t)0) && (p_1 >= 0) && (p_1 < ntk) && (L.toks.data[p_1].span != (uint64_t)0)) {
+              res = L.toks.data[p_1].span;
+            }
+          }
+        }
+      }
+      if ((res == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
+        res = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
+      }
+    }
+  }
+  p->span = res;
+  p->vr = NO_ID;
+  p->proto = NO_ID;
+  p->a = NO_ID;
+  p->b = NO_ID;
+  p->c_ = NO_ID;
+  p->step_var = NO_ID;
+  p->st_var = NO_ID;
+  const int32_t empty = id;
+  int labels[32] = {0};
+  int k = fp->nhk - 1;
+  while (k >= 0) {
+    labels[k] = label();
+    emit_push_v(f, (int32_t)fp->hk_hv[k]);
+    emit_jmp(BC_JT, labels[k]);
+    sd_pop(f, 1);
+    k = k - 1;
+  }
+  if (np->op == 1) {
+    gen_expr(f, np->c_, d_drop());
+    emit_ret_n(f, 0);
+  } else {
+    gen_expr(f, (np->a != NO_ID) ? np->a : empty, d_tail());
+  }
+  k = fp->nhk - 1;
+  while (k >= 0) {
+    put_label(labels[k]);
+    fp->sd = 0;
+    int32_t te = vtemp();
+    if (np->a != NO_ID) {
+      gen_expr(f, np->a, d_vreg(te));
+    } else {
+      store_nil_dst(f, te);
+    }
+    emit_hook_phase(f, (int32_t)fp->hk_hv[k], fp->hk_name[k], 3, te, 0);
+    for (int i = 0; i < fp->hk_sd[k]; i++) {
+      emit_op(BC_PUSH_NIL);
+    }
+    emit_jmp(BC_JMP, fp->hk_exit[k]);
+    k = k - 1;
+  }
+  fp->sd = 0;
+  if (dst.kind != D_TAIL) {
+    finish_nil(f, dst);
+  }
+}
+
+static void gen_expr(int32_t f, int32_t nid, Dest dst) {
+  uint64_t prev = asm_get_span();
+  if ((nid != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->span != (uint64_t)0)) {
+    asm_set_span((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->span);
+  }
+  Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
+  if ((dst.kind == D_MULTI) && (fp->sd != 0)) {
+    fprintf(stderr, "internal: gen_multi at depth %d in %s\n", fp->sd, fp->name);
+    exit(3);
+  }
+  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
+  if (dst.kind == D_VREG) {
+    int ipk = 0;
+    if (in_place(nid, dst.reg, &ipk) != 0) {
+      if (ipk != 0) {
+        emit_in_place_op(dst.reg, ipk);
+      }
+      asm_set_span(prev);
+      return;
+    }
+    if ((int)((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->k <= N_STR) != 0) {
+      if (small(nid) != 0) {
+        emit_vreg(BC_MOVI_R, dst.reg, (int32_t)np->i);
+      } else {
+        emit_vreg(BC_MOVK_R, dst.reg, (int32_t)asm_fn_const_val(fid_of(f), lit_val(nid)));
+      }
+      asm_set_span(prev);
+      return;
+    }
+    if (np->k == N_CONST) {
+      emit_vreg(BC_MOVK_R, dst.reg, (int32_t)asm_fn_const_val(fid_of(f), np->val));
+      asm_set_span(prev);
+      return;
+    }
+    if ((np->k == N_VAR) && (np->vr != NO_ID) && ((&(L.vars.pages.data[((uint32_t)(int32_t)np->vr) >> 6].data[((uint32_t)(int32_t)np->vr) & 63]))->kind == V_LOCAL) && ((&(L.vars.pages.data[((uint32_t)(int32_t)np->vr) >> 6].data[((uint32_t)(int32_t)np->vr) & 63]))->boxed == 0)) {
+      int32_t sv = var_vreg(np->vr);
+      if (sv != dst.reg) {
+        emit_mov_vv(dst.reg, sv);
+      }
+      asm_set_span(prev);
+      return;
+    }
+  }
+  bool drop = dst.kind == D_DROP;
+  switch (np->k) {
+    case N_SEQ: {
+      if (np->n == 0) {
+        finish_void(f, dst);
+        asm_set_span(prev);
+        return;
+      }
+      gen_seq_items(f, nid, np->n - 1);
+      gen_expr(f, L.kids.data[np->koff + np->n - 1], dst);
+      asm_set_span(prev);
+      return;
+    }
+    case N_IF: {
+      gen_if(f, nid, dst);
+      asm_set_span(prev);
+      return;
+    }
+    case N_LETIN: {
+      store_let(f, np->vr, np->a);
+      gen_expr(f, np->b, dst);
+      asm_set_span(prev);
+      return;
+    }
+    case N_MLETIN: {
+      gen_mlet(f, nid);
+      gen_expr(f, np->b, dst);
+      asm_set_span(prev);
+      return;
+    }
+    case N_TUPLE: {
+      gen_tuple(f, nid, dst);
+      asm_set_span(prev);
+      return;
+    }
+    case N_LOOP: {
+      gen_loop_expr(f, nid, dst);
       asm_set_span(prev);
       return;
     }
     case N_CALL: {
-      if ((np->tail != 0) && (fp->over_lbl != 0) && (np->n == 8)) {
-        int32_t arg7 = L.kids.data[np->koff + 7];
-        if (((&(L.nodes.pages.data[((uint32_t)(int32_t)arg7) >> 6].data[((uint32_t)(int32_t)arg7) & 63]))->k == N_OBJ) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)arg7) >> 6].data[((uint32_t)(int32_t)arg7) & 63]))->packed != (uint8_t)0)) {
-          gen_over_tail(f, nid);
-          asm_set_span(prev);
-          return;
-        }
-      }
-      if (np->tail != 0) {
-        int32_t d[8] = {0};
-        for (int i = 0; i < fp->nparams; i++) {
-          d[i] = var_vreg(fp->params[i]);
-        }
-        if (np->n != 0) {
-          eval_into(f, &L.kids.data[np->koff], np->n, d);
-        }
-        Fn *fp_1 = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
-        int i = fp_1->sa_nopen - 1;
-        while (i >= 0) {
-          vbuf_pinl(BC_SCOPE_EXIT, (int32_t)((int)fp_1->sa_open[i] * 2 + (((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_D == 1) ? 1 : 0)));
-          i = i - 1;
-        }
-        vbuf_jmp(BC_JMP, 0);
+      gen_call_expr(f, nid, dst);
+      asm_set_span(prev);
+      return;
+    }
+    case N_RETURN: {
+      gen_return(f, nid, dst);
+      asm_set_span(prev);
+      return;
+    }
+    case N_UNIT: {
+      lerr(np->line, "() stands only for \"no arguments\"");
+      break;
+    }
+    case N_DISCARD: {
+      lerr(np->line, "`_` is only valid as an assignment target");
+      break;
+    }
+    case N_INT: case N_NUM: {
+      if (drop) {
         asm_set_span(prev);
         return;
       }
-      if ((fp->ret_type == NO_ID) && ((fp->sa_on == 0) || (np->sa_tc != (uint8_t)0))) {
-        gen_call(f, nid, 1);
+      if (small(nid) != 0) {
+        emit_opa(BC_PUSH_I, (int32_t)np->i);
+      } else {
+        emit_const_k(f, BC_PUSH_K, lit_val(nid));
+      }
+      sd_push(f);
+      deliver_top(f, dst);
+      asm_set_span(prev);
+      return;
+    }
+    case N_NIL: {
+      if (drop) {
         asm_set_span(prev);
         return;
       }
-      gen_call(f, nid, 0);
-      (void)(f);
-      vbuf_preg((int)BC_PUSH_R, (int)0, (int32_t)0);
-      push(f);
-      ret_top(f);
+      emit_push_nil(f);
+      deliver_top(f, dst);
+      asm_set_span(prev);
+      return;
+    }
+    case N_TRUE: {
+      if (drop) {
+        asm_set_span(prev);
+        return;
+      }
+      emit_op(BC_PUSH_TRUE);
+      sd_push(f);
+      deliver_top(f, dst);
+      asm_set_span(prev);
+      return;
+    }
+    case N_FALSE: {
+      if (drop) {
+        asm_set_span(prev);
+        return;
+      }
+      emit_op(BC_PUSH_FALSE);
+      sd_push(f);
+      deliver_top(f, dst);
+      asm_set_span(prev);
+      return;
+    }
+    case N_STR: {
+      if (drop) {
+        asm_set_span(prev);
+        return;
+      }
+      emit_push_k(f, MKPTR(grow_from_str(np->str, np->slen, NULL)));
+      deliver_top(f, dst);
+      asm_set_span(prev);
+      return;
+    }
+    case N_CONST: {
+      if (drop) {
+        asm_set_span(prev);
+        return;
+      }
+      emit_push_k(f, np->val);
+      deliver_top(f, dst);
+      asm_set_span(prev);
+      return;
+    }
+    case N_META_ROOT: {
+      if (drop) {
+        asm_set_span(prev);
+        return;
+      }
+      emit_opa(BC_GETG, (int32_t)0);
+      sd_push(f);
+      deliver_top(f, dst);
+      asm_set_span(prev);
+      return;
+    }
+    case N_VAR: {
+      if (drop) {
+        asm_set_span(prev);
+        return;
+      }
+      load_var(f, np->vr);
+      deliver_top(f, dst);
+      asm_set_span(prev);
+      return;
+    }
+    case N_UPV: {
+      if (drop) {
+        asm_set_span(prev);
+        return;
+      }
+      emit_opa(BC_GETU, (int32_t)np->i);
+      sd_push(f);
+      if ((np->vr != NO_ID) && ((&(L.vars.pages.data[((uint32_t)(int32_t)np->vr) >> 6].data[((uint32_t)(int32_t)np->vr) & 63]))->boxed != 0)) {
+        emit_getf(FSYM_BOX_V);
+      }
+      deliver_top(f, dst);
+      asm_set_span(prev);
+      return;
+    }
+    case N_FN: {
+      if (drop) {
+        asm_set_span(prev);
+        return;
+      }
+      gen_fn_lit(f, nid);
+      deliver_top(f, dst);
+      asm_set_span(prev);
+      return;
+    }
+    case N_TEMP: {
+      if (drop) {
+        asm_set_span(prev);
+        return;
+      }
+      emit_push_v(f, (int32_t)np->i);
+      deliver_top(f, dst);
+      asm_set_span(prev);
+      return;
+    }
+    case N_SETF: {
+      gen_pair(f, np->a, np->b);
+      emit_setf_s(f, np->name);
+      finish_nil(f, dst);
+      asm_set_span(prev);
+      return;
+    }
+    case N_SETI: {
+      gen_seti(f, nid);
+      finish_nil(f, dst);
+      asm_set_span(prev);
+      return;
+    }
+    case N_PUSH: {
+      gen_pair(f, np->a, np->b);
+      emit_op(BC_PUSH);
+      sd_pop(f, 2);
+      finish_nil(f, dst);
+      asm_set_span(prev);
+      return;
+    }
+    case N_LET: {
+      store_let(f, np->vr, np->a);
+      finish_nil(f, dst);
+      asm_set_span(prev);
+      return;
+    }
+    case N_MLET: {
+      gen_mlet(f, nid);
+      finish_nil(f, dst);
+      asm_set_span(prev);
+      return;
+    }
+    case N_ASSIGN: {
+      gen_assign(f, nid);
+      finish_nil(f, dst);
+      asm_set_span(prev);
+      return;
+    }
+    case N_MASSIGN: {
+      gen_massign(f, nid);
+      finish_nil(f, dst);
+      asm_set_span(prev);
+      return;
+    }
+    case N_HASSIGN: {
+      gen_hassign(f, nid);
+      finish_nil(f, dst);
+      asm_set_span(prev);
+      return;
+    }
+    case N_PRINT: {
+      gen_expr(f, np->a, d_stack());
+      emit_op(BC_PRINT);
+      sd_pop(f, 1);
+      finish_nil(f, dst);
+      asm_set_span(prev);
+      return;
+    }
+    case N_NEG: {
+      gen_expr(f, np->a, d_stack());
+      emit_op(BC_NEG_S);
+      deliver_top(f, dst);
+      asm_set_span(prev);
+      return;
+    }
+    case N_BNOT: {
+      gen_expr(f, np->a, d_stack());
+      emit_op(BC_BNOT_S);
+      deliver_top(f, dst);
+      asm_set_span(prev);
+      return;
+    }
+    case N_NOT: {
+      if (L.hk_not != 0) {
+        gen_not_staged(f, nid);
+      } else {
+        gen_expr(f, np->a, d_stack());
+        emit_op(BC_NOT_S);
+      }
+      deliver_top(f, dst);
+      asm_set_span(prev);
+      return;
+    }
+    case N_AND: {
+      gen_and(f, nid);
+      deliver_top(f, dst);
+      asm_set_span(prev);
+      return;
+    }
+    case N_OR: {
+      gen_or(f, nid);
+      deliver_top(f, dst);
+      asm_set_span(prev);
+      return;
+    }
+    case N_GETF: {
+      gen_expr(f, np->a, d_stack());
+      emit_getf_s(np->name);
+      deliver_top(f, dst);
+      asm_set_span(prev);
+      return;
+    }
+    case N_BIN: {
+      gen_bin(f, nid);
+      deliver_top(f, dst);
+      asm_set_span(prev);
+      return;
+    }
+    case N_GETI: {
+      gen_pair(f, np->a, np->b);
+      emit_op(BC_GETI);
+      sd_pop(f, 1);
+      deliver_top(f, dst);
+      asm_set_span(prev);
+      return;
+    }
+    case N_CHECK: {
+      gen_pair(f, np->a, np->b);
+      emit_op(BC_CHECK);
+      sd_pop(f, 1);
+      deliver_top(f, dst);
+      asm_set_span(prev);
+      return;
+    }
+    case N_IS: {
+      gen_pair(f, np->a, np->b);
+      emit_op(BC_IS);
+      sd_pop(f, 1);
+      deliver_top(f, dst);
+      asm_set_span(prev);
+      return;
+    }
+    case N_ARR: {
+      if (drop) {
+        for (int i = 0; i < np->n; i++) {
+          gen_expr(f, L.kids.data[np->koff + i], d_drop());
+        }
+        asm_set_span(prev);
+        return;
+      }
+      gen_arr(f, nid);
+      deliver_top(f, dst);
+      asm_set_span(prev);
+      return;
+    }
+    case N_OBJ: {
+      if (drop && (np->op == 0)) {
+        for (int i = 0; i < np->n; i++) {
+          gen_expr(f, L.kids.data[np->koff + i], d_drop());
+        }
+        asm_set_span(prev);
+        return;
+      }
+      gen_obj(f, nid);
+      deliver_top(f, dst);
+      asm_set_span(prev);
+      return;
+    }
+    case N_HOLE: {
+      if (np->a != NO_ID) {
+        gen_expr(f, np->a, d_stack());
+      } else {
+        emit_push_nil(f);
+      }
+      emit_opa(BC_HOLE, (int32_t)np->op);
+      deliver_top(f, dst);
       asm_set_span(prev);
       return;
     }
     default: {
-      gen(f, nid, 1);
-      ret_top(f);
+      deliver_top(f, dst);
+      asm_set_span(prev);
+      return;
     }
   }
   asm_set_span(prev);
+}
+
+static int is_stmt_expr(const Node *np) {
+  if ((np->k == N_PRINT) || (np->k == N_LET) || (np->k == N_MLET) || (np->k == N_SETF) || (np->k == N_SETI) || (np->k == N_PUSH) || (np->k == N_ASSIGN) || (np->k == N_HASSIGN) || (np->k == N_MASSIGN)) {
+    return 1;
+  }
+  return (int)((np->k == N_LOOP) && (np->nvars == 0));
 }
 
 static void finish_fn(int32_t f) {
@@ -30012,20 +29821,13 @@ static void finish_fn(int32_t f) {
     }
     load_var(f, pv);
     gen_check_top(f, pty);
-    (void)(f);
-    vbuf_op((int)BC_DROP, (int32_t)0);
-    pop(f, 1);
+    emit_drop(f);
     asm_set_span(prev_sp);
   }
-  (void)(f);
-  vbuf_lbl(0);
+  emit_bind_top();
   fp->sa_nopen = 0;
   if ((fp->sa_on != 0) && (fp->sa_need[1] != (uint8_t)0)) {
-    Fn *fp_1 = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]));
-    int sl = (int)scope_push(f);
-    vbuf_pinl(BC_SCOPE_ENTER, (int32_t)(sl * 2 + (((&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->sa_D == 1) ? 1 : 0)));
-    fp_1->sa_open[fp_1->sa_nopen] = sl;
-    fp_1->sa_nopen = fp_1->sa_nopen + 1;
+    sa_enter(f, scope_push(f));
   }
   if (fp->is_main != 0) {
     int32_t b = fp->body;
@@ -30033,24 +29835,18 @@ static void finish_fn(int32_t f) {
     if (bp->n != 0) {
       gen_seq_items(f, b, bp->n - 1);
       int32_t last = L.kids.data[bp->koff + bp->n - 1];
-      Node *lp = (&(L.nodes.pages.data[((uint32_t)(int32_t)last) >> 6].data[((uint32_t)(int32_t)last) & 63]));
-      bool is_stmt_last = (lp->k == N_PRINT) || (lp->k == N_LET) || (lp->k == N_MLET) || (lp->k == N_SETF) || (lp->k == N_SETI) || (lp->k == N_PUSH) || (lp->k == N_ASSIGN) || (lp->k == N_HASSIGN) || (lp->k == N_MASSIGN) || ((lp->k == N_LOOP) && (lp->nvars == 0));
-      if (is_stmt_last) {
-        gen(f, last, 0);
-        (void)(f);
-        vbuf_op((int)BC_PUSH_NIL, (int32_t)0);
-        push(f);
+      if (is_stmt_expr((&(L.nodes.pages.data[((uint32_t)(int32_t)last) >> 6].data[((uint32_t)(int32_t)last) & 63]))) != 0) {
+        gen_expr(f, last, d_drop());
+        emit_push_nil(f);
       } else {
-        gen(f, last, 1);
+        gen_expr(f, last, d_stack());
       }
     } else {
-      (void)(f);
-      vbuf_op((int)BC_PUSH_NIL, (int32_t)0);
-      push(f);
+      emit_push_nil(f);
     }
     ret_top(f);
   } else {
-    gen_tail(f, fp->body);
+    gen_expr(f, fp->body, d_tail());
   }
   int nlocals = regalloc_finish(f);
   CStackMark mark = cstk_mark(1);

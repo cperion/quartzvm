@@ -1,0 +1,1303 @@
+-- examples/powder_toy.qz — Interactive Powder Toy Cellular Automata + Air Pressure/Velocity Sim
+--
+-- Features:
+--   * 480x270 flat SOA grid (129,600 cells) with 0 heap allocations per tick
+--   * 16x16 active-chunk wake/sleep tracking (toggleable with `B` or `--brute`)
+--   * 120x68 coarse air pressure & velocity field (explosions blast sand/fire/liquids; `V` overlay)
+--   * 17 interactive elements: EMPTY, SAND, WATER, STONE, WOOD, FIRE, SMOKE, STEAM, OIL,
+--     GUNPOWDER, LAVA, ACID, PLANT, ICE, METAL, SPARK, CLONE
+--   * 3 preset scenes (`R` cycles), Bresenham stroke painting, eyedropper (`E`), SDL3_ttf HUD
+--
+-- Usage:
+--   ./quartz run examples/powder_toy.qz
+--   SDL_VIDEO_DRIVER=dummy ./quartz run --stats examples/powder_toy.qz --headless 200
+--   SDL_VIDEO_DRIVER=dummy ./quartz run --stats examples/powder_toy.qz --headless 200 --brute
+
+import lib.sdl3
+
+let args = @.args
+fun parse_cli () =
+  var n = 0
+  var br = false
+  var sim_only = false
+  var i = 0
+  for i < args.len do
+    if args[i] == "--headless" and i + 1 < args.len then
+      n = (args[i + 1]):to_int ()
+      i = i + 2
+    else if args[i] == "--brute" then
+      br = true
+      i = i + 1
+    else if args[i] == "--sim-only" then
+      sim_only = true
+      i = i + 1
+    else
+      i = i + 1
+    end
+  end
+  [ headless = n, brute = br, sim_only = sim_only ]
+end
+let CLI = parse_cli ()
+
+-- Grid, chunk, and coarse air constants
+let W = 480
+let H = 270
+let NCELLS = W * H
+let CW = 30
+let CH = 17
+let NCHUNKS = CW * CH
+let AW = 120
+let AH = 68
+let NAIR = AW * AH
+
+-- Element IDs
+let EL_EMPTY     = 0
+let EL_SAND      = 1
+let EL_WATER     = 2
+let EL_STONE     = 3
+let EL_WOOD      = 4
+let EL_FIRE      = 5
+let EL_SMOKE     = 6
+let EL_STEAM     = 7
+let EL_OIL       = 8
+let EL_GUNPOWDER = 9
+let EL_LAVA      = 10
+let EL_ACID      = 11
+let EL_PLANT     = 12
+let EL_ICE       = 13
+let EL_METAL     = 14
+let EL_SPARK     = 15
+let EL_CLONE     = 16
+let NMATS        = 17
+
+let C = sdl3.Color
+
+fun make_materials () =
+  let bg = C.rgb(12, 15, 22)
+  [
+    [ id = EL_EMPTY,     name = "ERASE",  key_label = "0", key = 48,  col = bg,                     var_amt = 0  ],
+    [ id = EL_SAND,      name = "SAND",   key_label = "1", key = 49,  col = C.rgb(228, 196, 110),   var_amt = 20 ],
+    [ id = EL_WATER,     name = "WATER",  key_label = "2", key = 50,  col = C.rgb(55, 138, 240),    var_amt = 14 ],
+    [ id = EL_STONE,     name = "STONE",  key_label = "3", key = 51,  col = C.rgb(122, 128, 138),   var_amt = 16 ],
+    [ id = EL_WOOD,      name = "WOOD",   key_label = "4", key = 52,  col = C.rgb(138, 90, 48),     var_amt = 14 ],
+    [ id = EL_FIRE,      name = "FIRE",   key_label = "5", key = 53,  col = C.rgb(255, 145, 35),    var_amt = 24 ],
+    [ id = EL_SMOKE,     name = "SMOKE",  key_label = "6", key = 54,  col = C.rgb(92, 96, 106),     var_amt = 14 ],
+    [ id = EL_STEAM,     name = "STEAM",  key_label = "7", key = 55,  col = C.rgb(198, 218, 242),   var_amt = 14 ],
+    [ id = EL_OIL,       name = "OIL",    key_label = "8", key = 56,  col = C.rgb(95, 72, 48),      var_amt = 10 ],
+    [ id = EL_GUNPOWDER, name = "POWDER", key_label = "9", key = 57,  col = C.rgb(74, 72, 82),      var_amt = 14 ],
+    [ id = EL_LAVA,      name = "LAVA",   key_label = "Q", key = 113, col = C.rgb(255, 78, 18),     var_amt = 22 ],
+    [ id = EL_ACID,      name = "ACID",   key_label = "W", key = 119, col = C.rgb(115, 245, 70),    var_amt = 18 ],
+    [ id = EL_PLANT,     name = "PLANT",  key_label = "A", key = 97,  col = C.rgb(52, 182, 74),     var_amt = 18 ],
+    [ id = EL_ICE,       name = "ICE",    key_label = "S", key = 115, col = C.rgb(155, 228, 255),   var_amt = 14 ],
+    [ id = EL_METAL,     name = "METAL",  key_label = "D", key = 100, col = C.rgb(165, 178, 196),   var_amt = 10 ],
+    [ id = EL_SPARK,     name = "SPARK",  key_label = "F", key = 102, col = C.rgb(255, 245, 120),   var_amt = 10 ],
+    [ id = EL_CLONE,     name = "CLONE",  key_label = "G", key = 103, col = C.rgb(235, 200, 45),    var_amt = 12 ]
+  ]
+end
+
+let MATS = make_materials ()
+let BG_COL = MATS[0].col
+
+-- Precomputed color/variance tables (`grow.i32` for zero-lookup inner-loop speed)
+fun make_mat_tables () =
+  let base_c = grow.i32 NMATS
+  let var_c  = grow.i32 NMATS
+  var i = 0
+  for i < NMATS do
+    base_c[i] = MATS[i].col
+    var_c[i]  = MATS[i].var_amt
+    i = i + 1
+  end
+  def .base_c; .var_c end
+end
+let MAT_TBL = make_mat_tables ()
+
+-- ── Low-Level Grid, RNG & Chunk Helpers ──────────────────────────────────────
+fun rng_u32 rng =
+  var s = rng[0]
+  s = s ^ (s << 13)
+  s = s ^ ((s >> 17) & 32767)
+  s = s ^ (s << 5)
+  rng[0] = s
+  s & 2147483647
+end
+
+fun clamp_byte(v) =
+  if v < 0 then 0 else if v > 255 then 255 else v end
+end
+
+fun jitter_color(rng, mat) =
+  let base = MAT_TBL.base_c[mat]
+  let amp  = MAT_TBL.var_c[mat]
+  if amp == 0 then return base end
+  let r = rng_u32 rng
+  let d = (r % (amp * 2 + 1)) - amp
+  let cr = clamp_byte (((base >> 16) & 255) + d)
+  let cg = clamp_byte (((base >> 8) & 255) + d)
+  let cb = clamp_byte ((base & 255) + d)
+  C.rgb(cr, cg, cb)
+end
+
+fun fire_color(life_val, r) =
+  if life_val > 26 then
+    C.rgb(255, 240 + (r & 15), 140 + ((r >> 4) & 63))
+  else if life_val > 14 then
+    C.rgb(255, 130 + (r & 63), 18 + ((r >> 6) & 31))
+  else
+    C.rgb(190 + (r & 47), 38 + ((r >> 5) & 31), 8)
+  end
+end
+
+fun wake_xy(chunks, x, y) =
+  let cx = x >> 4
+  let cy = y >> 4
+  chunks[cy * CW + cx] = 1
+  let lx = x & 15
+  let ly = y & 15
+  if lx == 0 and cx > 0 then chunks[cy * CW + cx - 1] = 1 end
+  if lx == 15 and cx + 1 < CW then chunks[cy * CW + cx + 1] = 1 end
+  if ly == 0 and cy > 0 then chunks[(cy - 1) * CW + cx] = 1 end
+  if ly == 15 and cy + 1 < CH then chunks[(cy + 1) * CW + cx] = 1 end
+end
+
+fun put_cell(sim, x, y, mat) =
+  if x < 0 or x >= W or y < 0 or y >= H then return end
+  let i = y * W + x
+  sim.kind[i] = mat
+  var lf = 0
+  if mat == EL_FIRE then
+    lf = 22 + (rng_u32 (sim.rng) % 22)
+  else if mat == EL_SMOKE then
+    lf = 40 + (rng_u32 (sim.rng) % 55)
+  else if mat == EL_STEAM then
+    lf = 70 + (rng_u32 (sim.rng) % 80)
+  else if mat == EL_SPARK then
+    lf = 2
+  end
+  sim.life[i] = lf
+  sim.col[i]  = jitter_color(sim.rng, mat)
+  wake_xy(sim.chunks_nxt, x, y)
+end
+
+fun swap_idx(kind, life, clk, col, chunks_nxt, i, j, nx, ny, x, y, stamp) =
+  let k0, l0, c0 = kind[i], life[i], col[i]
+  kind[i], life[i], col[i] = kind[j], life[j], col[j]
+  kind[j], life[j], col[j] = k0, l0, c0
+  clk[i] = stamp
+  clk[j] = stamp
+  wake_xy(chunks_nxt, x, y)
+  wake_xy(chunks_nxt, nx, ny)
+end
+
+fun set_idx(kind, life, clk, col, chunks_nxt, idx, x, y, mat, lf, color_v, stamp) =
+  kind[idx] = mat
+  life[idx] = lf
+  clk[idx]  = stamp
+  col[idx]  = color_v
+  wake_xy(chunks_nxt, x, y)
+end
+
+fun is_solid(mat) =
+  mat == EL_STONE or mat == EL_WOOD or mat == EL_ICE or mat == EL_METAL or mat == EL_CLONE
+end
+
+fun is_flammable(mat) =
+  mat == EL_WOOD or mat == EL_OIL or mat == EL_GUNPOWDER or mat == EL_PLANT
+end
+
+-- ── Coarse Air Pressure & Velocity Solver (120 x 68) ─────────────────────────
+fun inject_blast(sim, cx, cy, pressure, speed) =
+  let ax = cx >> 2
+  let ay = cy >> 2
+  let ap = sim.air_p
+  let avx = sim.air_vx
+  let avy = sim.air_vy
+  var dy = -3
+  for dy <= 3 do
+    let y = ay + dy
+    if y >= 1 and y < AH - 1 then
+      var dx = -3
+      for dx <= 3 do
+        let x = ax + dx
+        if x >= 1 and x < AW - 1 then
+          let d2 = dx * dx + dy * dy
+          if d2 <= 9 then
+            let w = 1.0 - dbl d2 / 10.0
+            let idx = y * AW + x
+            ap[idx] = ap[idx] + pressure * w
+            if d2 > 0 then
+              let inv = speed * w / dbl d2
+              avx[idx] = avx[idx] + dbl dx * inv
+              avy[idx] = avy[idx] + dbl dy * inv
+            end
+          end
+        end
+        dx = dx + 1
+      end
+    end
+    dy = dy + 1
+  end
+end
+
+fun step_air sim =
+  let kind = sim.kind
+  let wall = sim.air_wall
+  let p1 = sim.air_p
+  let p2 = sim.air_p2
+  let vx1 = sim.air_vx
+  let vy1 = sim.air_vy
+  let vx2 = sim.air_vx2
+  let vy2 = sim.air_vy2
+
+  -- Sample solid walls once per 4x4 block and update pressure + velocity
+  var ay = 0
+  for ay < AH do
+    let sy = if ay * 4 + 1 < H then ay * 4 + 1 else H - 1 end
+    let row_off = sy * W
+    let arow = ay * AW
+    var ax = 0
+    for ax < AW do
+      let sx = if ax * 4 + 1 < W then ax * 4 + 1 else W - 1 end
+      let k = kind[row_off + sx]
+      wall[arow + ax] = if is_solid k then 1 else 0 end
+      ax = ax + 1
+    end
+    ay = ay + 1
+  end
+
+  var max_act = 0.0
+  ay = 1
+  for ay < AH - 1 do
+    let r = ay * AW
+    var ax = 1
+    for ax < AW - 1 do
+      let idx = r + ax
+      if wall[idx] != 0 then
+        p2[idx] = 0.0; vx2[idx] = 0.0; vy2[idx] = 0.0
+      else
+        let p_c = p1[idx]
+        let div_v = (vx1[idx + 1] - vx1[idx - 1] + vy1[idx + AW] - vy1[idx - AW]) * 0.22
+        let avg_p = (p1[idx - 1] + p1[idx + 1] + p1[idx - AW] + p1[idx + AW] + p_c * 2.0) / 6.0
+        let np = (avg_p - div_v) * 0.96
+        let gpx = p1[idx + 1] - p1[idx - 1]
+        let gpy = p1[idx + AW] - p1[idx - AW]
+        let nvx = (vx1[idx] * 0.88 - gpx * 0.16)
+        let nvy = (vy1[idx] * 0.88 - gpy * 0.16)
+        p2[idx] = if np > 30.0 then 30.0 else if np < -30.0 then -30.0 else np end
+        vx2[idx] = if nvx > 12.0 then 12.0 else if nvx < -12.0 then -12.0 else nvx end
+        vy2[idx] = if nvy > 12.0 then 12.0 else if nvy < -12.0 then -12.0 else nvy end
+        let apv = if np < 0.0 then -np else np end
+        if apv > max_act then max_act = apv end
+      end
+      ax = ax + 1
+    end
+    ay = ay + 1
+  end
+  sim.air_p, sim.air_p2 = p2, p1
+  sim.air_vx, sim.air_vx2 = vx2, vx1
+  sim.air_vy, sim.air_vy2 = vy2, vy1
+  sim.air_peak = max_act
+end
+
+fun explode_at(sim, cx, cy, radius) =
+  let kind = sim.kind
+  let life = sim.life
+  let clk  = sim.clk
+  let col  = sim.col
+  let ch_nxt = sim.chunks_nxt
+  let rng = sim.rng
+  let stamp = sim.stamp
+  let r2 = radius * radius
+
+  inject_blast(sim, cx, cy, 18.0, 14.0)
+
+  var dy = -radius
+  for dy <= radius do
+    let y = cy + dy
+    if y >= 1 and y < H - 1 then
+      var dx = -radius
+      for dx <= radius do
+        let x = cx + dx
+        if x >= 1 and x < W - 1 then
+          let d2 = dx * dx + dy * dy
+          if d2 <= r2 then
+            let idx = y * W + x
+            let tgt = kind[idx]
+            if tgt != EL_STONE and tgt != EL_METAL and tgt != EL_CLONE then
+              let rv = rng_u32 rng
+              if tgt == EL_GUNPOWDER or d2 <= (r2 >> 1) or (rv & 3) != 0 then
+                let lf = 18 + (rv & 15)
+                set_idx(kind, life, clk, col, ch_nxt, idx, x, y, EL_FIRE, lf, fire_color(lf, rv), stamp)
+              else if (rv & 1) == 0 then
+                set_idx(kind, life, clk, col, ch_nxt, idx, x, y, EL_SMOKE, 45, jitter_color(rng, EL_SMOKE), stamp)
+              end
+            end
+          end
+        end
+        dx = dx + 1
+      end
+    end
+    dy = dy + 1
+  end
+end
+
+-- ── Element Rules (small, single-purpose, shallow nesting) ────────────────────
+fun step_sand(sim, x, y, i, dir) =
+  let kind, life, clk, col, ch = sim.kind, sim.life, sim.clk, sim.col, sim.chunks_nxt
+  let stamp = sim.stamp
+
+  -- Strong air blast pushes sand horizontally/upward
+  let aidx = (y >> 2) * AW + (x >> 2)
+  let avx = sim.air_vx[aidx]
+  if avx > 1.8 or avx < -1.8 then
+    let ax = x + (if avx > 0.0 then 1 else -1 end)
+    let ay = y + (if sim.air_vy[aidx] < -1.2 and y > 1 then -1 else 0 end)
+    if ax >= 0 and ax < W and ay >= 0 and ay < H then
+      let ai = ay * W + ax
+      if kind[ai] == EL_EMPTY then
+        swap_idx(kind, life, clk, col, ch, i, ai, ax, ay, x, y, stamp)
+        return
+      end
+    end
+  end
+
+  if y + 1 >= H then return end
+  let b = i + W
+  let bk = kind[b]
+  if bk == EL_EMPTY or bk == EL_WATER or bk == EL_OIL or bk == EL_ACID or bk == EL_FIRE then
+    swap_idx(kind, life, clk, col, ch, i, b, x, y + 1, x, y, stamp)
+    return
+  end
+
+  let x1 = x + dir
+  if x1 >= 0 and x1 < W then
+    let d1 = b + dir
+    let k1 = kind[d1]
+    if k1 == EL_EMPTY or k1 == EL_WATER or k1 == EL_OIL or k1 == EL_ACID then
+      swap_idx(kind, life, clk, col, ch, i, d1, x1, y + 1, x, y, stamp)
+      return
+    end
+  end
+  let x2 = x - dir
+  if x2 >= 0 and x2 < W then
+    let d2 = b - dir
+    let k2 = kind[d2]
+    if k2 == EL_EMPTY or k2 == EL_WATER or k2 == EL_OIL or k2 == EL_ACID then
+      swap_idx(kind, life, clk, col, ch, i, d2, x2, y + 1, x, y, stamp)
+      return
+    end
+  end
+end
+
+fun step_water(sim, x, y, i, dir) =
+  let kind, life, clk, col, ch = sim.kind, sim.life, sim.clk, sim.col, sim.chunks_nxt
+  let rng = sim.rng
+  let stamp = sim.stamp
+
+  -- React with adjacent FIRE or LAVA
+  if y > 0 then
+    let uk = kind[i - W]
+    if uk == EL_FIRE then
+      set_idx(kind, life, clk, col, ch, i - W, x, y - 1, EL_STEAM, 90, jitter_color(rng, EL_STEAM), stamp)
+      return
+    else if uk == EL_LAVA then
+      set_idx(kind, life, clk, col, ch, i - W, x, y - 1, EL_STONE, 0, jitter_color(rng, EL_STONE), stamp)
+      set_idx(kind, life, clk, col, ch, i, x, y, EL_STEAM, 110, jitter_color(rng, EL_STEAM), stamp)
+      inject_blast(sim, x, y, 2.5, 1.5)
+      return
+    end
+  end
+  if x > 0 and kind[i - 1] == EL_LAVA then
+    set_idx(kind, life, clk, col, ch, i - 1, x - 1, y, EL_STONE, 0, jitter_color(rng, EL_STONE), stamp)
+    set_idx(kind, life, clk, col, ch, i, x, y, EL_STEAM, 110, jitter_color(rng, EL_STEAM), stamp)
+    return
+  end
+  if x + 1 < W and kind[i + 1] == EL_LAVA then
+    set_idx(kind, life, clk, col, ch, i + 1, x + 1, y, EL_STONE, 0, jitter_color(rng, EL_STONE), stamp)
+    set_idx(kind, life, clk, col, ch, i, x, y, EL_STEAM, 110, jitter_color(rng, EL_STEAM), stamp)
+    return
+  end
+
+  if y + 1 < H then
+    let b = i + W
+    let bk = kind[b]
+    if bk == EL_EMPTY or bk == EL_OIL or bk == EL_FIRE then
+      if bk == EL_FIRE then
+        set_idx(kind, life, clk, col, ch, b, x, y + 1, EL_STEAM, 80, jitter_color(rng, EL_STEAM), stamp)
+      else
+        swap_idx(kind, life, clk, col, ch, i, b, x, y + 1, x, y, stamp)
+      end
+      return
+    end
+    let x1 = x + dir
+    if x1 >= 0 and x1 < W and kind[b + dir] == EL_EMPTY then
+      swap_idx(kind, life, clk, col, ch, i, b + dir, x1, y + 1, x, y, stamp)
+      return
+    end
+    let x2 = x - dir
+    if x2 >= 0 and x2 < W and kind[b - dir] == EL_EMPTY then
+      swap_idx(kind, life, clk, col, ch, i, b - dir, x2, y + 1, x, y, stamp)
+      return
+    end
+  end
+
+  -- Fast horizontal spread (scan up to 5 cells)
+  var step_s = 1
+  var tx = x + dir
+  var keep = true
+  for keep and step_s <= 5 and tx >= 0 and tx < W do
+    let ti = y * W + tx
+    let tk = kind[ti]
+    if tk == EL_EMPTY then
+      swap_idx(kind, life, clk, col, ch, i, ti, tx, y, x, y, stamp)
+      return
+    end
+    if tk != EL_WATER then
+      keep = false
+    else
+      step_s = step_s + 1
+      tx = tx + dir
+    end
+  end
+end
+
+fun step_oil(sim, x, y, i, dir) =
+  let kind, life, clk, col, ch = sim.kind, sim.life, sim.clk, sim.col, sim.chunks_nxt
+  let stamp = sim.stamp
+  if y + 1 < H then
+    let b = i + W
+    if kind[b] == EL_EMPTY then
+      swap_idx(kind, life, clk, col, ch, i, b, x, y + 1, x, y, stamp)
+      return
+    end
+    let x1 = x + dir
+    if x1 >= 0 and x1 < W and kind[b + dir] == EL_EMPTY then
+      swap_idx(kind, life, clk, col, ch, i, b + dir, x1, y + 1, x, y, stamp)
+      return
+    end
+  end
+  let x1 = x + dir
+  if x1 >= 0 and x1 < W and kind[i + dir] == EL_EMPTY then
+    swap_idx(kind, life, clk, col, ch, i, i + dir, x1, y, x, y, stamp)
+    return
+  end
+  let x2 = x - dir
+  if x2 >= 0 and x2 < W and kind[i - dir] == EL_EMPTY then
+    swap_idx(kind, life, clk, col, ch, i, i - dir, x2, y, x, y, stamp)
+  end
+end
+
+fun step_acid(sim, x, y, i, dir) =
+  let kind, life, clk, col, ch = sim.kind, sim.life, sim.clk, sim.col, sim.chunks_nxt
+  let rng = sim.rng
+  let stamp = sim.stamp
+  let rv = rng_u32 rng
+
+  -- Check downward dissolution first
+  if y + 1 < H then
+    let b = i + W
+    let bk = kind[b]
+    if bk == EL_EMPTY then
+      swap_idx(kind, life, clk, col, ch, i, b, x, y + 1, x, y, stamp)
+      return
+    end
+    if bk != EL_ACID and bk != EL_CLONE and bk != EL_SMOKE and bk != EL_STEAM and (rv & 3) == 0 then
+      set_idx(kind, life, clk, col, ch, b, x, y + 1, EL_EMPTY, 0, BG_COL, stamp)
+      if (rv & 7) == 0 then
+        set_idx(kind, life, clk, col, ch, i, x, y, EL_SMOKE, 35, jitter_color(rng, EL_SMOKE), stamp)
+      else
+        set_idx(kind, life, clk, col, ch, i, x, y, EL_EMPTY, 0, BG_COL, stamp)
+      end
+      return
+    end
+  end
+
+  -- Sideways dissolution or flow
+  let x1 = x + dir
+  if x1 >= 0 and x1 < W then
+    let s1 = i + dir
+    let k1 = kind[s1]
+    if k1 == EL_EMPTY then
+      swap_idx(kind, life, clk, col, ch, i, s1, x1, y, x, y, stamp)
+      return
+    end
+    if k1 != EL_ACID and k1 != EL_CLONE and (rv & 7) == 0 then
+      set_idx(kind, life, clk, col, ch, s1, x1, y, EL_EMPTY, 0, BG_COL, stamp)
+      set_idx(kind, life, clk, col, ch, i, x, y, EL_EMPTY, 0, BG_COL, stamp)
+      return
+    end
+  end
+end
+
+fun ignite_if_flammable(sim, nx, ny, rv) =
+  if nx < 0 or nx >= W or ny < 0 or ny >= H then return end
+  let kind, life, clk, col, ch = sim.kind, sim.life, sim.clk, sim.col, sim.chunks_nxt
+  let ni = ny * W + nx
+  let nk = kind[ni]
+  if nk == EL_GUNPOWDER then
+    explode_at(sim, nx, ny, 7)
+  else if nk == EL_OIL then
+    let lf = 28 + (rv & 15)
+    set_idx(kind, life, clk, col, ch, ni, nx, ny, EL_FIRE, lf, fire_color(lf, rv), sim.stamp)
+  else if nk == EL_PLANT and (rv & 1) == 0 then
+    let lf = 24 + (rv & 15)
+    set_idx(kind, life, clk, col, ch, ni, nx, ny, EL_FIRE, lf, fire_color(lf, rv), sim.stamp)
+  else if nk == EL_WOOD and (rv & 15) == 0 then
+    let lf = 42 + (rv & 15)
+    set_idx(kind, life, clk, col, ch, ni, nx, ny, EL_FIRE, lf, fire_color(lf, rv), sim.stamp)
+  else if nk == EL_ICE and (rv & 3) == 0 then
+    set_idx(kind, life, clk, col, ch, ni, nx, ny, EL_WATER, 0, jitter_color(sim.rng, EL_WATER), sim.stamp)
+  end
+end
+
+fun step_fire(sim, x, y, i) =
+  let kind, life, clk, col, ch = sim.kind, sim.life, sim.clk, sim.col, sim.chunks_nxt
+  let rng = sim.rng
+  let stamp = sim.stamp
+  let rv = rng_u32 rng
+  let lf = life[i] - 1
+
+  if lf <= 0 then
+    if (rv & 3) == 0 then
+      set_idx(kind, life, clk, col, ch, i, x, y, EL_SMOKE, 45 + (rv & 31), jitter_color(rng, EL_SMOKE), stamp)
+    else
+      set_idx(kind, life, clk, col, ch, i, x, y, EL_EMPTY, 0, BG_COL, stamp)
+    end
+    return
+  end
+
+  life[i] = lf
+  col[i]  = fire_color(lf, rv)
+  wake_xy(ch, x, y)
+
+  ignite_if_flammable(sim, x, y - 1, rv)
+  ignite_if_flammable(sim, x - 1, y, rv >> 2)
+  ignite_if_flammable(sim, x + 1, y, rv >> 4)
+  ignite_if_flammable(sim, x, y + 1, rv >> 6)
+
+  -- Extinguish if surrounded by water above
+  if y > 0 and kind[i - W] == EL_WATER then
+    set_idx(kind, life, clk, col, ch, i, x, y, EL_STEAM, 85, jitter_color(rng, EL_STEAM), stamp)
+    return
+  end
+
+  let aidx = (y >> 2) * AW + (x >> 2)
+  let dx = if sim.air_vx[aidx] > 0.6 then 1
+    else if sim.air_vx[aidx] < -0.6 then -1
+    else ((rv >> 8) % 3) - 1 end
+  let dy = if sim.air_vy[aidx] > 1.0 then 1 else -1 end
+  let nx = x + dx
+  let ny = y + dy
+  if nx >= 0 and nx < W and ny >= 0 and ny < H then
+    let ni = ny * W + nx
+    if kind[ni] == EL_EMPTY then
+      swap_idx(kind, life, clk, col, ch, i, ni, nx, ny, x, y, stamp)
+    end
+  end
+end
+
+fun step_gas(sim, x, y, i, mat) =
+  let kind, life, clk, col, ch = sim.kind, sim.life, sim.clk, sim.col, sim.chunks_nxt
+  let rng = sim.rng
+  let stamp = sim.stamp
+  let rv = rng_u32 rng
+  let lf = life[i] - 1
+
+  if lf <= 0 then
+    if mat == EL_STEAM and (rv & 7) == 0 then
+      set_idx(kind, life, clk, col, ch, i, x, y, EL_WATER, 0, jitter_color(rng, EL_WATER), stamp)
+    else
+      set_idx(kind, life, clk, col, ch, i, x, y, EL_EMPTY, 0, BG_COL, stamp)
+    end
+    return
+  end
+
+  life[i] = lf
+  wake_xy(ch, x, y)
+
+  let aidx = (y >> 2) * AW + (x >> 2)
+  let drift = if sim.air_vx[aidx] > 0.5 then 1
+    else if sim.air_vx[aidx] < -0.5 then -1
+    else ((rv >> 3) % 3) - 1 end
+  let ny = if y > 0 then y - 1 else 0 end
+  let nx = x + drift
+  if nx >= 0 and nx < W and ny < y then
+    let ni = ny * W + nx
+    if kind[ni] == EL_EMPTY then
+      swap_idx(kind, life, clk, col, ch, i, ni, nx, ny, x, y, stamp)
+      return
+    end
+  end
+  if mat == EL_STEAM and y <= 2 and (rv & 7) == 0 then
+    set_idx(kind, life, clk, col, ch, i, x, y, EL_WATER, 0, jitter_color(rng, EL_WATER), stamp)
+  end
+end
+
+fun step_lava(sim, x, y, i, dir) =
+  let kind, life, clk, col, ch = sim.kind, sim.life, sim.clk, sim.col, sim.chunks_nxt
+  let rng = sim.rng
+  let stamp = sim.stamp
+  let rv = rng_u32 rng
+
+  -- Shimmering magma color + ignite neighbors
+  if (rv & 7) == 0 then
+    col[i] = C.rgb(230 + (rv & 25), 45 + ((rv >> 4) & 79), 12)
+  end
+  ignite_if_flammable(sim, x, y - 1, rv)
+  ignite_if_flammable(sim, x - 1, y, rv >> 2)
+  ignite_if_flammable(sim, x + 1, y, rv >> 4)
+  ignite_if_flammable(sim, x, y + 1, rv >> 6)
+
+  -- Viscous flow (moves on 1/3 ticks)
+  if (rv & 3) != 0 then
+    wake_xy(ch, x, y)
+    return
+  end
+  if y + 1 < H then
+    let b = i + W
+    if kind[b] == EL_EMPTY then
+      swap_idx(kind, life, clk, col, ch, i, b, x, y + 1, x, y, stamp)
+      return
+    else if kind[b] == EL_WATER then
+      set_idx(kind, life, clk, col, ch, i, x, y, EL_STONE, 0, jitter_color(rng, EL_STONE), stamp)
+      set_idx(kind, life, clk, col, ch, b, x, y + 1, EL_STEAM, 100, jitter_color(rng, EL_STEAM), stamp)
+      return
+    end
+  end
+  let x1 = x + dir
+  if x1 >= 0 and x1 < W and kind[i + dir] == EL_EMPTY then
+    swap_idx(kind, life, clk, col, ch, i, i + dir, x1, y, x, y, stamp)
+  end
+end
+
+fun step_plant(sim, x, y, i) =
+  let kind, life, clk, col, ch = sim.kind, sim.life, sim.clk, sim.col, sim.chunks_nxt
+  let rng = sim.rng
+  let stamp = sim.stamp
+  let rv = rng_u32 rng
+  if (rv & 3) != 0 then return end
+
+  -- Absorb adjacent water and sprout into plant
+  if y > 0 and kind[i - W] == EL_WATER then
+    set_idx(kind, life, clk, col, ch, i - W, x, y - 1, EL_PLANT, 0, jitter_color(rng, EL_PLANT), stamp)
+  else if y + 1 < H and kind[i + W] == EL_WATER then
+    set_idx(kind, life, clk, col, ch, i + W, x, y + 1, EL_PLANT, 0, jitter_color(rng, EL_PLANT), stamp)
+  else if x > 0 and kind[i - 1] == EL_WATER then
+    set_idx(kind, life, clk, col, ch, i - 1, x - 1, y, EL_PLANT, 0, jitter_color(rng, EL_PLANT), stamp)
+  else if x + 1 < W and kind[i + 1] == EL_WATER then
+    set_idx(kind, life, clk, col, ch, i + 1, x + 1, y, EL_PLANT, 0, jitter_color(rng, EL_PLANT), stamp)
+  end
+end
+
+fun try_spark_neighbor(kind, life, clk, col, ch, rng, sim, nx, ny, stamp) =
+  if nx < 0 or nx >= W or ny < 0 or ny >= H then return end
+  let ni = ny * W + nx
+  let nk = kind[ni]
+  if nk == EL_METAL and life[ni] == 0 then
+    set_idx(kind, life, clk, col, ch, ni, nx, ny, EL_SPARK, 2, MAT_TBL.base_c[EL_SPARK], stamp)
+  else if nk == EL_GUNPOWDER then
+    explode_at(sim, nx, ny, 7)
+  else if nk == EL_OIL or nk == EL_WOOD then
+    let lf = 30
+    set_idx(kind, life, clk, col, ch, ni, nx, ny, EL_FIRE, lf, fire_color(lf, rng_u32 rng), stamp)
+  end
+end
+
+fun step_spark(sim, x, y, i) =
+  let kind, life, clk, col, ch = sim.kind, sim.life, sim.clk, sim.col, sim.chunks_nxt
+  let rng = sim.rng
+  let stamp = sim.stamp
+  let lf = life[i]
+
+  if lf > 1 then
+    life[i] = lf - 1
+    clk[i]  = stamp
+    wake_xy(ch, x, y)
+    try_spark_neighbor(kind, life, clk, col, ch, rng, sim, x - 1, y, stamp)
+    try_spark_neighbor(kind, life, clk, col, ch, rng, sim, x + 1, y, stamp)
+    try_spark_neighbor(kind, life, clk, col, ch, rng, sim, x, y - 1, stamp)
+    try_spark_neighbor(kind, life, clk, col, ch, rng, sim, x, y + 1, stamp)
+    try_spark_neighbor(kind, life, clk, col, ch, rng, sim, x - 1, y - 1, stamp)
+    try_spark_neighbor(kind, life, clk, col, ch, rng, sim, x + 1, y - 1, stamp)
+    try_spark_neighbor(kind, life, clk, col, ch, rng, sim, x - 1, y + 1, stamp)
+    try_spark_neighbor(kind, life, clk, col, ch, rng, sim, x + 1, y + 1, stamp)
+    return
+  end
+
+  -- Revert back to cooled metal (`life = 6` cooldown prevents immediate re-sparking)
+  set_idx(kind, life, clk, col, ch, i, x, y, EL_METAL, 6, jitter_color(rng, EL_METAL), stamp)
+end
+
+fun step_clone(sim, x, y, i) =
+  let kind, life, clk, col, ch = sim.kind, sim.life, sim.clk, sim.col, sim.chunks_nxt
+  let rng = sim.rng
+  let stamp = sim.stamp
+  var cloned = life[i]
+  if cloned == 0 then
+    if y > 0 and kind[i - W] != EL_EMPTY and kind[i - W] != EL_CLONE then cloned = kind[i - W]
+    else if y + 1 < H and kind[i + W] != EL_EMPTY and kind[i + W] != EL_CLONE then cloned = kind[i + W]
+    else if x > 0 and kind[i - 1] != EL_EMPTY and kind[i - 1] != EL_CLONE then cloned = kind[i - 1]
+    else if x + 1 < W and kind[i + 1] != EL_EMPTY and kind[i + 1] != EL_CLONE then cloned = kind[i + 1] end
+    if cloned != 0 then
+      life[i] = cloned
+      wake_xy(ch, x, y)
+    end
+    return
+  end
+
+  if (rng_u32 rng & 3) != 0 then
+    wake_xy(ch, x, y)
+    return
+  end
+  -- Spawn copy into an empty neighbor (`y+1` prioritized for crisp fountains)
+  if y + 1 < H and kind[i + W] == EL_EMPTY then
+    put_cell(sim, x, y + 1, cloned)
+    clk[i + W] = stamp
+  else if x > 0 and kind[i - 1] == EL_EMPTY then
+    put_cell(sim, x - 1, y, cloned)
+    clk[i - 1] = stamp
+  else if x + 1 < W and kind[i + 1] == EL_EMPTY then
+    put_cell(sim, x + 1, y, cloned)
+    clk[i + 1] = stamp
+  else if y > 0 and kind[i - W] == EL_EMPTY then
+    put_cell(sim, x, y - 1, cloned)
+    clk[i - W] = stamp
+  end
+  wake_xy(ch, x, y)
+end
+
+fun step_cell(sim, x, y, i, dir) =
+  let kind = sim.kind
+  let life = sim.life
+  let clk  = sim.clk
+  let stamp = sim.stamp
+  if clk[i] == stamp then return end
+  let k = kind[i]
+  if k == EL_EMPTY or k == EL_STONE or k == EL_WOOD or k == EL_ICE then return end
+  clk[i] = stamp
+
+  if k == EL_SAND then step_sand(sim, x, y, i, dir)
+  else if k == EL_GUNPOWDER then step_sand(sim, x, y, i, dir)
+  else if k == EL_WATER then step_water(sim, x, y, i, dir)
+  else if k == EL_OIL then step_oil(sim, x, y, i, dir)
+  else if k == EL_ACID then step_acid(sim, x, y, i, dir)
+  else if k == EL_FIRE then step_fire(sim, x, y, i)
+  else if k == EL_SMOKE or k == EL_STEAM then step_gas(sim, x, y, i, k)
+  else if k == EL_LAVA then step_lava(sim, x, y, i, dir)
+  else if k == EL_PLANT then step_plant(sim, x, y, i)
+  else if k == EL_METAL then
+    if life[i] > 0 then
+      life[i] = life[i] - 1
+      wake_xy(sim.chunks_nxt, x, y)
+    end
+  else if k == EL_SPARK then step_spark(sim, x, y, i)
+  else if k == EL_CLONE then step_clone(sim, x, y, i) end
+end
+
+fun step_sim(sim, brute) =
+  let tick = sim.tick + 1
+  let stamp = tick & 1
+  sim.tick = tick
+  sim.stamp = stamp
+
+  let kind   = sim.kind
+  let life   = sim.life
+  let clk    = sim.clk
+  let ch_cur = sim.chunks_cur
+  let ch_nxt = sim.chunks_nxt
+
+  var cidx = 0
+  for cidx < NCHUNKS do ch_nxt[cidx] = 0; cidx = cidx + 1 end
+
+  var active_chunks = 0
+  let left_to_right = (tick & 1) == 0
+
+  -- Scan bottom-to-top, alternating L->R and R->L across ticks
+  var cy = CH - 1
+  for cy >= 0 do
+    let y0 = cy * 16
+    let y1_raw = y0 + 16
+    let y1 = if y1_raw < H then y1_raw else H end
+
+    var cx_step = 0
+    for cx_step < CW do
+      let cx = if left_to_right then cx_step else (CW - 1 - cx_step) end
+      let chunk_on = brute or ch_cur[cy * CW + cx] != 0
+      if chunk_on then
+        active_chunks = active_chunks + 1
+        let x0 = cx * 16
+        let x1_raw = x0 + 16
+        let x1 = if x1_raw < W then x1_raw else W end
+        var y = y1 - 1
+        for y >= y0 do
+          let row = y * W
+          let dir = if ((y + tick) & 1) == 0 then 1 else -1 end
+          if left_to_right then
+            var x = x0
+            for x < x1 do
+              let i = row + x
+              let k = kind[i]
+              if k > EL_EMPTY and clk[i] != stamp and k != EL_STONE and k != EL_WOOD and k != EL_ICE then
+                step_cell(sim, x, y, i, dir)
+              end
+              x = x + 1
+            end
+          else
+            var x = x1 - 1
+            for x >= x0 do
+              let i = row + x
+              let k = kind[i]
+              if k > EL_EMPTY and clk[i] != stamp and k != EL_STONE and k != EL_WOOD and k != EL_ICE then
+                step_cell(sim, x, y, i, dir)
+              end
+              x = x - 1
+            end
+          end
+          y = y - 1
+        end
+      end
+      cx_step = cx_step + 1
+    end
+    cy = cy - 1
+  end
+
+  sim.chunks_cur, sim.chunks_nxt = ch_nxt, ch_cur
+  sim.active_chunks = active_chunks
+  step_air sim
+end
+
+-- ── Brush Drawing & Preset Scenes ────────────────────────────────────────────
+fun paint_disk(sim, cx, cy, rad, mat) =
+  let r2 = rad * rad
+  let kind = sim.kind
+  var dy = -rad
+  for dy <= rad do
+    let y = cy + dy
+    if y >= 0 and y < H then
+      var dx = -rad
+      for dx <= rad do
+        let x = cx + dx
+        if x >= 0 and x < W and dx * dx + dy * dy <= r2 then
+          let idx = y * W + x
+          let cur = kind[idx]
+          if mat == EL_EMPTY then
+            set_idx(kind, sim.life, sim.clk, sim.col, sim.chunks_nxt, idx, x, y, EL_EMPTY, 0, BG_COL, sim.stamp)
+          else if mat == EL_SPARK then
+            if cur == EL_METAL then
+              set_idx(kind, sim.life, sim.clk, sim.col, sim.chunks_nxt, idx, x, y, EL_SPARK, 2, MAT_TBL.base_c[EL_SPARK], sim.stamp)
+            else if cur == EL_GUNPOWDER then
+              explode_at(sim, x, y, 7)
+            end
+          else if cur == EL_EMPTY then
+            put_cell(sim, x, y, mat)
+          end
+        end
+        dx = dx + 1
+      end
+    end
+    dy = dy + 1
+  end
+  wake_xy(sim.chunks_cur, if cx < 0 then 0 else if cx >= W then W - 1 else cx end,
+                          if cy < 0 then 0 else if cy >= H then H - 1 else cy end)
+end
+
+fun paint_line(sim, x0, y0, x1, y1, rad, mat) =
+  var x, y = x0, y0
+  let dx = if x1 > x0 then x1 - x0 else x0 - x1 end
+  let dy = if y1 > y0 then y1 - y0 else y0 - y1 end
+  let sx = if x0 < x1 then 1 else -1 end
+  let sy = if y0 < y1 then 1 else -1 end
+  var err = dx - dy
+  for true do
+    paint_disk(sim, x, y, rad, mat)
+    if x == x1 and y == y1 then return end
+    let e2 = err * 2
+    if e2 > -dy then err = err - dy; x = x + sx end
+    if e2 < dx then err = err + dx; y = y + sy end
+  end
+end
+
+fun fill_box(sim, x0, y0, x1, y1, mat) =
+  var y = y0
+  for y <= y1 do
+    var x = x0
+    for x <= x1 do
+      put_cell(sim, x, y, mat)
+      x = x + 1
+    end
+    y = y + 1
+  end
+end
+
+fun clear_sim sim =
+  let kind, life, clk, col = sim.kind, sim.life, sim.clk, sim.col
+  var i = 0
+  for i < NCELLS do
+    kind[i] = EL_EMPTY
+    life[i] = 0
+    clk[i]  = 0
+    col[i]  = BG_COL
+    i = i + 1
+  end
+  i = 0
+  for i < NCHUNKS do
+    sim.chunks_cur[i] = 1
+    sim.chunks_nxt[i] = 1
+    i = i + 1
+  end
+  i = 0
+  for i < NAIR do
+    sim.air_p[i] = 0.0; sim.air_p2[i] = 0.0
+    sim.air_vx[i] = 0.0; sim.air_vx2[i] = 0.0
+    sim.air_vy[i] = 0.0; sim.air_vy2[i] = 0.0
+    i = i + 1
+  end
+end
+
+fun load_scene(sim, id) =
+  clear_sim sim
+  -- Border walls
+  fill_box(sim, 0, H - 4, W - 1, H - 1, EL_STONE)
+
+  if id == 0 then
+    -- Scene 0: Volcano + Waterfall + Metal Fuse -> Gunpowder Vault + Oil Pit
+    -- Left volcano cone with CLONE lava source
+    fill_box(sim, 60, 110, 82, H - 5, EL_STONE)
+    fill_box(sim, 112, 110, 134, H - 5, EL_STONE)
+    fill_box(sim, 88, 72, 106, 76, EL_LAVA)
+    fill_box(sim, 92, 66, 102, 70, EL_CLONE)
+
+    -- Right waterfall into stone basin
+    fill_box(sim, 200, 195, 290, 200, EL_STONE)
+    fill_box(sim, 200, 175, 204, 195, EL_STONE)
+    fill_box(sim, 286, 175, 290, 195, EL_STONE)
+    fill_box(sim, 232, 36, 256, 40, EL_WATER)
+    fill_box(sim, 236, 30, 252, 34, EL_CLONE)
+
+    -- Wooden bridge over oil + gunpowder vault on the right
+    fill_box(sim, 305, 190, 425, 194, EL_WOOD)
+    fill_box(sim, 320, 245, 395, H - 5, EL_OIL)
+    fill_box(sim, 360, 148, 420, 189, EL_GUNPOWDER)
+    fill_box(sim, 355, 143, 425, 147, EL_STONE)
+    fill_box(sim, 421, 148, 425, 189, EL_STONE)
+
+    -- Metal fuse leading into gunpowder vault + live spark starter
+    fill_box(sim, 315, 170, 359, 172, EL_METAL)
+    put_cell(sim, 316, 171, EL_SPARK)
+    put_cell(sim, 317, 171, EL_SPARK)
+
+    -- Sand dunes falling above basin
+    fill_box(sim, 150, 24, 195, 64, EL_SAND)
+  else if id == 1 then
+    -- Scene 1: Alchemy Lab (Sand Hourglass + Plant Terrarium + Ice/Acid)
+    fill_box(sim, 70, 90, 130, 94, EL_STONE)
+    fill_box(sim, 146, 90, 206, 94, EL_STONE)
+    fill_box(sim, 85, 24, 190, 74, EL_SAND)
+
+    -- Ice tank holding acid above stone divider
+    fill_box(sim, 250, 100, 340, 106, EL_ICE)
+    fill_box(sim, 250, 50, 255, 100, EL_STONE)
+    fill_box(sim, 335, 50, 340, 100, EL_STONE)
+    fill_box(sim, 258, 60, 332, 95, EL_ACID)
+    fill_box(sim, 260, 185, 340, 190, EL_WOOD)
+
+    -- Plant bed + spring
+    fill_box(sim, 365, 210, 445, 218, EL_PLANT)
+    fill_box(sim, 395, 44, 412, 48, EL_WATER)
+    fill_box(sim, 398, 38, 409, 42, EL_CLONE)
+  else
+    -- Scene 2: Mortar Cannon
+    fill_box(sim, 90, 210, 210, 222, EL_STONE)
+    fill_box(sim, 90, 250, 210, 262, EL_STONE)
+    fill_box(sim, 84, 210, 96, 262, EL_STONE)
+    fill_box(sim, 98, 224, 152, 248, EL_GUNPOWDER)
+    fill_box(sim, 154, 224, 206, 248, EL_SAND)
+    fill_box(sim, 40, 234, 97, 236, EL_METAL)
+    put_cell(sim, 42, 235, EL_SPARK)
+    -- Target tower across the field
+    fill_box(sim, 340, 160, 352, H - 5, EL_WOOD)
+    fill_box(sim, 353, 180, 410, H - 5, EL_GUNPOWDER)
+    fill_box(sim, 411, 160, 423, H - 5, EL_WOOD)
+    fill_box(sim, 336, 152, 427, 159, EL_SAND)
+  end
+  sim.scene = id
+end
+
+fun render_air_overlay sim =
+  let col = sim.col
+  let ov  = sim.overlay
+  let ap  = sim.air_p
+  let avx = sim.air_vx
+  let avy = sim.air_vy
+  var y = 0
+  for y < H do
+    let row = y * W
+    let arow = (y >> 2) * AW
+    var x = 0
+    for x < W do
+      let base = col[row + x]
+      let ai = arow + (x >> 2)
+      let p = ap[ai]
+      let spd = if avx[ai] < 0.0 then -avx[ai] else avx[ai] end
+      let pr = clamp_byte (int (p * 32.0))
+      let pb = clamp_byte (int (-p * 32.0))
+      let pg = clamp_byte (int (spd * 28.0))
+      let r = clamp_byte (((base >> 16) & 255) + pr)
+      let g = clamp_byte (((base >> 8) & 255) + pg)
+      let b = clamp_byte ((base & 255) + pb)
+      ov[row + x] = C.rgb(r, g, b)
+      x = x + 1
+    end
+    y = y + 1
+  end
+end
+
+fun make_sim () =
+  let rng = grow.i32 1
+  rng[0] = 123456789
+  let sim = def
+    kind       = grow.u8 NCELLS
+    life       = grow.u8 NCELLS
+    clk        = grow.u8 NCELLS
+    col        = grow.i32 NCELLS
+    overlay    = grow.i32 NCELLS
+    chunks_cur = grow.u8 NCHUNKS
+    chunks_nxt = grow.u8 NCHUNKS
+    air_wall   = grow.u8 NAIR
+    air_p      = grow.f64 NAIR
+    air_p2     = grow.f64 NAIR
+    air_vx     = grow.f64 NAIR
+    air_vx2    = grow.f64 NAIR
+    air_vy     = grow.f64 NAIR
+    air_vy2    = grow.f64 NAIR
+    .rng
+    tick          = 0
+    stamp         = 0
+    active_chunks = NCHUNKS
+    air_peak      = 0.0
+    scene         = 0
+  end
+  load_scene(sim, 0)
+  sim
+end
+
+-- ── Interactive Input & UI Helpers ───────────────────────────────────────────
+fun handle_key_down(kc, is_rep, sim, st, mouse, ws, stop_fn) =
+  if kc == sdl3.Key.escape then stop_fn ()
+  else if kc == sdl3.Key.space and not is_rep then st.paused = not st.paused
+  else if kc == 110 then step_sim(sim, st.brute)
+  else if kc == 99 and not is_rep then clear_sim sim
+  else if kc == 114 and not is_rep then load_scene(sim, (sim.scene + 1) % 3)
+  else if kc == 118 and not is_rep then st.air_view = not st.air_view
+  else if kc == 98 and not is_rep then st.brute = not st.brute
+  else if kc == 91 then st.brush = if st.brush > 1 then st.brush - 1 else 1 end
+  else if kc == 93 then st.brush = if st.brush < 24 then st.brush + 1 else 24 end
+  else if kc == 101 then
+    let gx = int (mouse.x () / dbl (ws.width) * dbl W)
+    let gy = int (mouse.y () / dbl (ws.height) * dbl 600 * dbl H / dbl 540)
+    if gx >= 0 and gx < W and gy >= 0 and gy < H then st.sel = sim.kind[gy * W + gx] end
+  else
+    var ei = 0
+    for ei < NMATS do
+      if MATS[ei].key == kc then st.sel = ei end
+      ei = ei + 1
+    end
+  end
+end
+
+fun handle_frame_input(sim, st, evs, mouse, ws, stop_fn) =
+  for ev in evs do
+    ev def
+      ..sdl3.IgnoreEvents
+      fun Quit () = stop_fn ()
+      fun KeyDown k = handle_key_down(k.key, k.repeat, sim, st, mouse, ws, stop_fn)
+    end
+  end
+
+  let wy = mouse.wheel_y ()
+  if wy != 0.0 then
+    let nb = st.brush + (if wy > 0.0 then 1 else -1 end)
+    st.brush = if nb < 1 then 1 else if nb > 24 then 24 else nb end
+  end
+
+  let lx = mouse.x () / dbl (ws.width) * dbl 960
+  let ly = mouse.y () / dbl (ws.height) * dbl 600
+  let gx = int (lx * dbl W / dbl 960)
+  let gy = int (ly * dbl H / dbl 540)
+
+  let ldown = mouse.held (sdl3.MouseButton.left)
+  let rdown = mouse.held (sdl3.MouseButton.right)
+  if ldown and ly >= 540.0 then
+    let idx = int ((lx - 6.0) / 56.0)
+    if idx >= 0 and idx < NMATS then st.sel = idx end
+    st.last_gx = -1
+  else if (ldown or rdown) and gy >= 0 and gy < H then
+    let mat = if rdown then EL_EMPTY else st.sel end
+    if st.last_gx >= 0 then
+      paint_line(sim, st.last_gx, st.last_gy, gx, gy, st.brush, mat)
+    else
+      paint_disk(sim, gx, gy, st.brush, mat)
+    end
+    st.last_gx = gx
+    st.last_gy = gy
+  else
+    st.last_gx = -1
+  end
+  lx, ly, gy
+end
+
+fun update_hud_text(sim, st, hud, sim_dt, dt, frame) =
+  st.fps_acc = st.fps_acc + dt
+  st.fps_frames = st.fps_frames + 1
+  if st.fps_acc >= 0.4 then
+    st.fps_show = int (dbl (st.fps_frames) / st.fps_acc)
+    let eval_cells = if st.brute then NCELLS else sim.active_chunks * 256 end
+    if sim_dt > 0.00001 then st.mcells_s = dbl eval_cells / (sim_dt * 1000000.0) end
+    st.fps_acc = 0.0
+    st.fps_frames = 0
+  end
+  if frame % 8 == 0 then
+    let mode_s = if st.brute then "BRUTE" else "CHUNKS " .. str (sim.active_chunks) .. "/" .. str NCHUNKS end
+    let view_s = if st.air_view then "AIR" else "SIM" end
+    hud:set (
+      MATS[st.sel].name .. " | r=" .. str st.brush .. " | " .. mode_s .. " | " .. view_s ..
+      " | Scene " .. str (sim.scene + 1) .. "/3 [R] | LMB:Draw RMB:Erase Wheel:Size V:Air B:Brute C:Clear"
+    )
+  end
+end
+
+fun render_frame(dctx, field_tex, sim, st, labels, hud, lx, ly, gy) =
+  let ..dctx
+  clear (C.rgb(16, 19, 28))
+  blit_scaled(field_tex, 0.0, 0.0, 960.0, 540.0)
+
+  if gy >= 0 and gy < H then
+    color (C.rgba(255, 255, 255, 160))
+    let bpx = dbl (st.brush * 2)
+    stroke_rect(lx - bpx, ly - bpx, bpx * 2.0, bpx * 2.0)
+  end
+
+  var pi = 0
+  for pi < NMATS do
+    let sx = 6.0 + dbl pi * 56.0
+    let sy = 544.0
+    color (MATS[pi].col)
+    fill_rect(sx, sy, 52.0, 26.0)
+    color (if pi == st.sel then C.white else C.rgb(52, 60, 78) end)
+    stroke_rect(sx - 1.0, sy - 1.0, 54.0, 28.0)
+    labels[pi]:draw(sx + 4.0, sy + 6.0)
+    pi = pi + 1
+  end
+  hud:draw(8.0, 577.0)
+end
+
+-- ── Main Application / Headless Benchmark ────────────────────────────────────
+fun run_powder_toy () =
+  let WIN_W = 960
+  let WIN_H = 600
+  let font_path = "/usr/share/fonts/adwaita-mono-fonts/AdwaitaMono-Regular.ttf"
+  let is_headless = CLI.headless > 0
+  let sim = make_sim ()
+
+  fun in_window wctx =
+    let ..wctx
+    let field_tex = create_texture(W, H, [ access = TextureAccess.streaming, scale = Scale.nearest, blend = Blend.none ])
+    let st = [
+      sel = EL_SAND, brush = 4, paused = false, air_view = false, brute = CLI.brute,
+      last_gx = -1, last_gy = -1, fps_acc = 0.0, fps_frames = 0, fps_show = 0, mcells_s = 0.0
+    ]
+
+    sdl3.with_text_engine raw_renderer:
+      let font = open_font(font_path, 13.0)
+      let labels = grow ()
+      var mi = 0
+      for mi < NMATS do
+        let m = MATS[mi]
+        let t = font:text (m.name)
+        let br = C.r (m.col) + C.g (m.col) + C.b (m.col)
+        t:color (if br > 440 then C.black else C.white end)
+        labels:push t
+        mi = mi + 1
+      end
+      let hud = font:text "Powder Toy"
+      hud:color (C.hex "#e2e8f0")
+
+      let t_bench0 = @sys.clock ()
+      let total = frames:
+        let ws = window_size ()
+        let lx, ly, gy = handle_frame_input(sim, st, events (), mouse, ws, stop)
+
+        let t_sim0 = @sys.clock ()
+        if not st.paused then step_sim(sim, st.brute) end
+        let sim_dt = @sys.clock () - t_sim0
+
+        if st.air_view then
+          render_air_overlay sim
+          field_tex:upload (sim.overlay)
+        else
+          field_tex:upload (sim.col)
+        end
+        update_hud_text(sim, st, hud, sim_dt, dt, frame)
+
+        draw:
+          render_frame(def .clear; .color; .fill_rect; .stroke_rect; .blit_scaled end,
+                       field_tex, sim, st, labels, hud, lx, ly, gy)
+        end
+        if is_headless and frame + 1 >= CLI.headless then stop () end
+      end
+
+      if is_headless then
+        let elapsed_s = @sys.clock () - t_bench0
+        let mcells = (dbl total * dbl NCELLS) / (elapsed_s * 1000000.0)
+        print (
+          "powder_toy headless (" ..
+          (if st.brute then "brute" else "chunked" end) .. "): " ..
+          str total .. " ticks of " .. str W .. "x" .. str H ..
+          " in " .. str (int (elapsed_s * 1000.0)) .. " ms (" ..
+          str (int (dbl total / elapsed_s)) .. " fps, " ..
+          str (int (mcells * 10.0) / 10.0) .. " Mcells/s equiv, last active chunks=" ..
+          str (sim.active_chunks) .. "/" .. str NCHUNKS .. ")"
+        )
+      end
+      total
+    end
+  end
+
+  if CLI.sim_only and is_headless then
+    let t0 = @sys.clock ()
+    var f = 0
+    for f < CLI.headless do
+      step_sim(sim, CLI.brute)
+      f = f + 1
+    end
+    let dt = @sys.clock () - t0
+    let mcells = (dbl f * dbl NCELLS) / (dt * 1000000.0)
+    print (
+      "powder_toy sim-only (" ..
+      (if CLI.brute then "brute" else "chunked" end) .. "): " ..
+      str f .. " ticks of " .. str W .. "x" .. str H ..
+      " in " .. str (int (dt * 1000.0)) .. " ms (" ..
+      str (int (dbl f / dt)) .. " tps, " ..
+      str (int (mcells * 10.0) / 10.0) .. " Mcells/s equiv, last active chunks=" ..
+      str (sim.active_chunks) .. "/" .. str NCHUNKS .. ")"
+    )
+    return nil
+  end
+
+  if is_headless then
+    sdl3.hidden:
+    logical (sdl3.Logical.stretch):
+    window "Quartz Powder Toy" WIN_W WIN_H in_window
+    end end
+  else
+    sdl3.vsync:
+    resizable:
+    title_fps:
+    logical (sdl3.Logical.stretch):
+    window "Quartz Powder Toy" WIN_W WIN_H in_window
+    end end end end
+  end
+  nil
+end
+
+run_powder_toy ()

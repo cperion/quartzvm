@@ -1,0 +1,541 @@
+-- lib/sdl3/raw.qz — Direct System V SDL3 FFI Bindings, Verified C Struct Layouts & Constants
+--
+-- Keeps all raw `extern` declarations, `ffi.struct` descriptors, and numeric SDL3 constants in one
+-- boundary module. Exposed as `sdl3_raw` (and `sdl3.raw` via `lib/sdl3.qz`).
+
+import lib.ffi
+
+fun sdl3_raw_module () =
+  let ACT = @actor
+
+  extern lib "libSDL3.so.0" = def
+    -- Core / Init / Error / Time / Memory / Clipboard
+    SDL_InitSubSystem                = fun (ffi.u32): ffi.bool
+    SDL_QuitSubSystem                = fun (ffi.u32): ffi.void
+    SDL_GetError                     = fun (): cptr
+    SDL_GetTicksNS                   = fun (): ffi.u64
+    SDL_DelayNS                      = fun (ffi.u64): ffi.void
+    SDL_free                         = fun (cptr): ffi.void
+    SDL_GetClipboardText             = fun (): cptr
+    SDL_SetClipboardText             = fun (ffi.cstr): ffi.bool
+    SDL_HasClipboardText             = fun (): ffi.bool
+
+    -- Window & Cursor & Text Input
+    SDL_CreateWindow                 = fun (ffi.cstr, ffi.int, ffi.int, ffi.u64): cptr
+    SDL_DestroyWindow                = fun (cptr): ffi.void
+    SDL_SetWindowTitle               = fun (cptr, ffi.cstr): ffi.bool
+    SDL_GetWindowSize                = fun (cptr, cptr, cptr): ffi.bool
+    SDL_GetWindowSizeInPixels        = fun (cptr, cptr, cptr): ffi.bool
+    SDL_SetWindowFullscreen          = fun (cptr, ffi.bool): ffi.bool
+    SDL_SetWindowResizable           = fun (cptr, ffi.bool): ffi.bool
+    SDL_SetWindowRelativeMouseMode   = fun (cptr, ffi.bool): ffi.bool
+    SDL_ShowCursor                   = fun (): ffi.bool
+    SDL_HideCursor                   = fun (): ffi.bool
+    SDL_StartTextInput               = fun (cptr): ffi.bool
+    SDL_StopTextInput                = fun (cptr): ffi.bool
+
+    -- 2D Renderer, Drawing, Targets, Textures & Surfaces
+    SDL_CreateRenderer               = fun (cptr, cptr): cptr
+    SDL_DestroyRenderer              = fun (cptr): ffi.void
+    SDL_SetRenderVSync               = fun (cptr, ffi.int): ffi.bool
+    SDL_SetRenderLogicalPresentation = fun (cptr, ffi.int, ffi.int, ffi.int): ffi.bool
+    SDL_SetRenderDrawColor           = fun (cptr, ffi.u8, ffi.u8, ffi.u8, ffi.u8): ffi.bool
+    SDL_SetRenderDrawColorFloat      = fun (cptr, ffi.f32, ffi.f32, ffi.f32, ffi.f32): ffi.bool
+    SDL_SetRenderDrawBlendMode       = fun (cptr, ffi.u32): ffi.bool
+    SDL_GetRenderDrawBlendMode       = fun (cptr, cptr): ffi.bool
+    SDL_RenderClear                  = fun (cptr): ffi.bool
+    SDL_RenderPresent                = fun (cptr): ffi.bool
+    SDL_RenderPoint                  = fun (cptr, ffi.f32, ffi.f32): ffi.bool
+    SDL_RenderPoints                 = fun (cptr, cptr, ffi.int): ffi.bool
+    SDL_RenderLine                   = fun (cptr, ffi.f32, ffi.f32, ffi.f32, ffi.f32): ffi.bool
+    SDL_RenderLines                  = fun (cptr, cptr, ffi.int): ffi.bool
+    SDL_RenderRect                   = fun (cptr, cptr): ffi.bool
+    SDL_RenderRects                  = fun (cptr, cptr, ffi.int): ffi.bool
+    SDL_RenderFillRect               = fun (cptr, cptr): ffi.bool
+    SDL_RenderFillRects              = fun (cptr, cptr, ffi.int): ffi.bool
+    SDL_RenderTexture                = fun (cptr, cptr, cptr, cptr): ffi.bool
+    SDL_RenderTextureRotated         = fun (cptr, cptr, cptr, cptr, ffi.f64, cptr, ffi.int): ffi.bool
+    SDL_RenderGeometry               = fun (cptr, cptr, cptr, ffi.int, cptr, ffi.int): ffi.bool
+    SDL_RenderDebugText              = fun (cptr, ffi.f32, ffi.f32, ffi.cstr): ffi.bool
+    SDL_SetRenderClipRect            = fun (cptr, cptr): ffi.bool
+    SDL_GetRenderClipRect            = fun (cptr, cptr): ffi.bool
+    SDL_RenderClipEnabled            = fun (cptr): ffi.bool
+    SDL_SetRenderViewport            = fun (cptr, cptr): ffi.bool
+    SDL_GetRenderViewport            = fun (cptr, cptr): ffi.bool
+    SDL_SetRenderTarget              = fun (cptr, cptr): ffi.bool
+    SDL_GetRenderTarget              = fun (cptr): cptr
+    SDL_CreateTexture                = fun (cptr, ffi.u32, ffi.int, ffi.int, ffi.int): cptr
+    SDL_CreateTextureFromSurface     = fun (cptr, cptr): cptr
+    SDL_DestroyTexture               = fun (cptr): ffi.void
+    SDL_GetTextureSize               = fun (cptr, cptr, cptr): ffi.bool
+    SDL_SetTextureScaleMode          = fun (cptr, ffi.int): ffi.bool
+    SDL_SetTextureBlendMode          = fun (cptr, ffi.u32): ffi.bool
+    SDL_SetTextureColorMod           = fun (cptr, ffi.u8, ffi.u8, ffi.u8): ffi.bool
+    SDL_SetTextureAlphaMod           = fun (cptr, ffi.u8): ffi.bool
+    SDL_UpdateTexture                = fun (cptr, cptr, cptr, ffi.int): ffi.bool
+    SDL_LoadBMP                      = fun (ffi.cstr): cptr
+    SDL_DestroySurface               = fun (cptr): ffi.void
+
+    -- Events & Input (Keyboard, Mouse, Gamepad)
+    SDL_PollEvent                    = fun (cptr): ffi.bool
+    SDL_GetKeyboardState             = fun (cptr): cptr
+    SDL_GetScancodeFromKey           = fun (ffi.u32, cptr): ffi.int
+    SDL_GetModState                  = fun (): ffi.u16
+    SDL_GetMouseState                = fun (cptr, cptr): ffi.u32
+    SDL_GetRelativeMouseState        = fun (cptr, cptr): ffi.u32
+    SDL_OpenGamepad                  = fun (ffi.u32): cptr
+    SDL_CloseGamepad                 = fun (cptr): ffi.void
+    SDL_GetGamepadName               = fun (cptr): cptr
+    SDL_GetGamepadButton             = fun (cptr, ffi.int): ffi.bool
+    SDL_GetGamepadAxis               = fun (cptr, ffi.int): ffi.i16
+
+    -- Audio Streams
+    SDL_OpenAudioDeviceStream        = fun (ffi.u32, cptr, cptr, cptr): cptr
+    SDL_DestroyAudioStream           = fun (cptr): ffi.void
+    SDL_PutAudioStreamData           = fun (cptr, cptr, ffi.int): ffi.bool
+    SDL_GetAudioStreamQueued         = fun (cptr): ffi.int
+    SDL_GetAudioStreamAvailable      = fun (cptr): ffi.int
+    SDL_FlushAudioStream             = fun (cptr): ffi.bool
+    SDL_ClearAudioStream             = fun (cptr): ffi.bool
+    SDL_PauseAudioStreamDevice       = fun (cptr): ffi.bool
+    SDL_ResumeAudioStreamDevice      = fun (cptr): ffi.bool
+    SDL_AudioStreamDevicePaused      = fun (cptr): ffi.bool
+    SDL_SetAudioStreamGain           = fun (cptr, ffi.f32): ffi.bool
+    SDL_GetAudioStreamGain           = fun (cptr): ffi.f32
+
+    -- Low-Level GPU API (all <= 6 GPRs and < 40-char symbol names)
+    SDL_GetNumGPUDrivers             = fun (): ffi.int
+    SDL_GetGPUDriver                 = fun (ffi.int): cptr
+    SDL_GPUSupportsShaderFormats     = fun (ffi.u32, ffi.cstr): ffi.bool
+    SDL_CreateGPUDevice              = fun (ffi.u32, ffi.bool, ffi.cstr): cptr
+    SDL_DestroyGPUDevice             = fun (cptr): ffi.void
+    SDL_GetGPUDeviceDriver           = fun (cptr): cptr
+    SDL_GetGPUShaderFormats          = fun (cptr): ffi.u32
+    SDL_ClaimWindowForGPUDevice      = fun (cptr, cptr): ffi.bool
+    SDL_ReleaseWindowFromGPUDevice   = fun (cptr, cptr): ffi.void
+    SDL_GetGPUSwapchainTextureFormat = fun (cptr, cptr): ffi.int
+    SDL_CreateGPUShader              = fun (cptr, cptr): cptr
+    SDL_ReleaseGPUShader             = fun (cptr, cptr): ffi.void
+    SDL_CreateGPUBuffer              = fun (cptr, cptr): cptr
+    SDL_ReleaseGPUBuffer             = fun (cptr, cptr): ffi.void
+    SDL_CreateGPUTexture             = fun (cptr, cptr): cptr
+    SDL_ReleaseGPUTexture            = fun (cptr, cptr): ffi.void
+    SDL_CreateGPUSampler             = fun (cptr, cptr): cptr
+    SDL_ReleaseGPUSampler            = fun (cptr, cptr): ffi.void
+    SDL_CreateGPUTransferBuffer      = fun (cptr, cptr): cptr
+    SDL_ReleaseGPUTransferBuffer     = fun (cptr, cptr): ffi.void
+    SDL_MapGPUTransferBuffer         = fun (cptr, cptr, ffi.bool): cptr
+    SDL_UnmapGPUTransferBuffer       = fun (cptr, cptr): ffi.void
+    SDL_CreateGPUGraphicsPipeline    = fun (cptr, cptr): cptr
+    SDL_ReleaseGPUGraphicsPipeline   = fun (cptr, cptr): ffi.void
+    SDL_CreateGPUComputePipeline     = fun (cptr, cptr): cptr
+    SDL_ReleaseGPUComputePipeline    = fun (cptr, cptr): ffi.void
+    SDL_AcquireGPUCommandBuffer      = fun (cptr): cptr
+    SDL_SubmitGPUCommandBuffer       = fun (cptr): ffi.bool
+    SDL_CancelGPUCommandBuffer       = fun (cptr): ffi.bool
+    SDL_WaitForGPUIdle               = fun (cptr): ffi.bool
+    SDL_WaitAndAcquireGPUSwapchainTexture = fun (cptr, cptr, cptr, cptr, cptr): ffi.bool
+    SDL_BeginGPURenderPass           = fun (cptr, cptr, ffi.u32, cptr): cptr
+    SDL_EndGPURenderPass             = fun (cptr): ffi.void
+    SDL_BindGPUGraphicsPipeline      = fun (cptr, cptr): ffi.void
+    SDL_SetGPUViewport               = fun (cptr, cptr): ffi.void
+    SDL_SetGPUScissor                = fun (cptr, cptr): ffi.void
+    SDL_BindGPUVertexBuffers         = fun (cptr, ffi.u32, cptr, ffi.u32): ffi.void
+    SDL_BindGPUIndexBuffer           = fun (cptr, cptr, ffi.int): ffi.void
+    SDL_BindGPUFragmentSamplers      = fun (cptr, ffi.u32, cptr, ffi.u32): ffi.void
+    SDL_DrawGPUPrimitives            = fun (cptr, ffi.u32, ffi.u32, ffi.u32, ffi.u32): ffi.void
+    SDL_DrawGPUIndexedPrimitives     = fun (cptr, ffi.u32, ffi.u32, ffi.u32, ffi.i32, ffi.u32): ffi.void
+    SDL_PushGPUVertexUniformData     = fun (cptr, ffi.u32, cptr, ffi.u32): ffi.void
+    SDL_PushGPUFragmentUniformData   = fun (cptr, ffi.u32, cptr, ffi.u32): ffi.void
+    SDL_PushGPUComputeUniformData    = fun (cptr, ffi.u32, cptr, ffi.u32): ffi.void
+    SDL_BeginGPUCopyPass             = fun (cptr): cptr
+    SDL_EndGPUCopyPass               = fun (cptr): ffi.void
+    SDL_UploadToGPUBuffer            = fun (cptr, cptr, cptr, ffi.bool): ffi.void
+    SDL_DownloadFromGPUBuffer        = fun (cptr, cptr, cptr): ffi.void
+    SDL_UploadToGPUTexture           = fun (cptr, cptr, cptr, ffi.bool): ffi.void
+    SDL_CopyGPUBufferToBuffer        = fun (cptr, cptr, cptr, ffi.u32, ffi.bool): ffi.void
+    SDL_BeginGPUComputePass          = fun (cptr, cptr, ffi.u32, cptr, ffi.u32): cptr
+    SDL_EndGPUComputePass            = fun (cptr): ffi.void
+    SDL_BindGPUComputePipeline       = fun (cptr, cptr): ffi.void
+    SDL_BindGPUComputeStorageBuffers = fun (cptr, ffi.u32, cptr, ffi.u32): ffi.void
+    SDL_BindGPUComputeStorageTextures = fun (cptr, ffi.u32, cptr, ffi.u32): ffi.void
+    SDL_DispatchGPUCompute           = fun (cptr, ffi.u32, ffi.u32, ffi.u32): ffi.void
+  end
+
+  extern libc nil = def
+    memcpy = fun (cptr, cptr, ffi.usize): cptr
+  end
+
+  -- ── Verified SDL3 C Struct Layouts ───────────────────────────────────────────
+  fun make_core_structs () =
+    ffi.struct Point = [ x = ffi.i32, y = ffi.i32 ]
+    ffi.struct FPoint = [ x = ffi.f32, y = ffi.f32 ]
+    ffi.struct Rect = [ x = ffi.i32, y = ffi.i32, w = ffi.i32, h = ffi.i32 ]
+    ffi.struct FRect = [ x = ffi.f32, y = ffi.f32, w = ffi.f32, h = ffi.f32 ]
+    ffi.struct ColorRGBA = [ r = ffi.u8, g = ffi.u8, b = ffi.u8, a = ffi.u8 ]
+    ffi.struct FColor = [ r = ffi.f32, g = ffi.f32, b = ffi.f32, a = ffi.f32 ]
+    ffi.struct Vertex = [ position = FPoint, color = FColor, tex_coord = FPoint ]
+    ffi.struct AudioSpec = [ format = ffi.u32, channels = ffi.i32, freq = ffi.i32 ]
+    ffi.struct Surface = [
+      flags    = ffi.u32,
+      format   = ffi.u32,
+      w        = ffi.i32,
+      h        = ffi.i32,
+      pitch    = ffi.i32,
+      pixels   = ffi.ptr ffi.void,
+      refcount = ffi.i32,
+      reserved = ffi.ptr ffi.void
+    ]
+    def
+      .Point; .FPoint; .Rect; .FRect; .ColorRGBA; .FColor
+      .Vertex; .AudioSpec; .Surface
+    end
+  end
+
+  fun make_gpu_pipeline_structs () =
+    ffi.struct GpuColorTargetBlendState = [
+      src_color_blendfactor  = ffi.u32,
+      dst_color_blendfactor  = ffi.u32,
+      color_blend_op         = ffi.u32,
+      src_alpha_blendfactor  = ffi.u32,
+      dst_alpha_blendfactor  = ffi.u32,
+      alpha_blend_op         = ffi.u32,
+      color_write_mask       = ffi.u8,
+      enable_blend           = ffi.u8,
+      enable_color_write_mask = ffi.u8,
+      padding1               = ffi.u8,
+      padding2               = ffi.u8
+    ]
+    ffi.struct GpuColorTargetDescription = [
+      format      = ffi.u32,
+      blend_state = GpuColorTargetBlendState
+    ]
+    ffi.struct GpuVertexBufferDescription = [
+      slot               = ffi.u32,
+      pitch              = ffi.u32,
+      input_rate         = ffi.u32,
+      instance_step_rate = ffi.u32
+    ]
+    ffi.struct GpuVertexAttribute = [
+      location    = ffi.u32,
+      buffer_slot = ffi.u32,
+      format      = ffi.u32,
+      offset      = ffi.u32
+    ]
+    ffi.struct GpuVertexInputState = [
+      vertex_buffer_descriptions = ffi.ptr ffi.void,
+      num_vertex_buffers         = ffi.u32,
+      vertex_attributes          = ffi.ptr ffi.void,
+      num_vertex_attributes      = ffi.u32
+    ]
+    ffi.struct GpuRasterizerState = [
+      fill_mode                  = ffi.u32,
+      cull_mode                  = ffi.u32,
+      front_face                 = ffi.u32,
+      depth_bias_constant_factor = ffi.f32,
+      depth_bias_clamp           = ffi.f32,
+      depth_bias_slope_factor    = ffi.f32,
+      enable_depth_bias          = ffi.u8,
+      enable_depth_clip          = ffi.u8,
+      padding1                   = ffi.u8,
+      padding2                   = ffi.u8
+    ]
+    ffi.struct GpuMultisampleState = [
+      sample_count            = ffi.u32,
+      sample_mask             = ffi.u32,
+      enable_mask             = ffi.u8,
+      enable_alpha_to_coverage = ffi.u8,
+      padding2                = ffi.u8,
+      padding3                = ffi.u8
+    ]
+    ffi.struct GpuStencilOpState = [
+      fail_op       = ffi.u32,
+      pass_op       = ffi.u32,
+      depth_fail_op = ffi.u32,
+      compare_op    = ffi.u32
+    ]
+    ffi.struct GpuDepthStencilState = [
+      compare_op          = ffi.u32,
+      back_stencil_state  = GpuStencilOpState,
+      front_stencil_state = GpuStencilOpState,
+      compare_mask        = ffi.u8,
+      write_mask          = ffi.u8,
+      enable_depth_test   = ffi.u8,
+      enable_depth_write  = ffi.u8,
+      enable_stencil_test = ffi.u8,
+      padding1            = ffi.u8,
+      padding2            = ffi.u8,
+      padding3            = ffi.u8
+    ]
+    ffi.struct GpuGraphicsPipelineTargetInfo = [
+      color_target_descriptions = ffi.ptr ffi.void,
+      num_color_targets         = ffi.u32,
+      depth_stencil_format      = ffi.u32,
+      has_depth_stencil_target  = ffi.u8,
+      padding1                  = ffi.u8,
+      padding2                  = ffi.u8,
+      padding3                  = ffi.u8
+    ]
+    ffi.struct GpuGraphicsPipelineCreateInfo = [
+      vertex_shader       = ffi.ptr ffi.void,
+      fragment_shader     = ffi.ptr ffi.void,
+      vertex_input_state  = GpuVertexInputState,
+      primitive_type      = ffi.u32,
+      rasterizer_state    = GpuRasterizerState,
+      multisample_state   = GpuMultisampleState,
+      depth_stencil_state = GpuDepthStencilState,
+      target_info         = GpuGraphicsPipelineTargetInfo,
+      props               = ffi.u32
+    ]
+    ffi.struct GpuComputePipelineCreateInfo = [
+      code_size                      = ffi.usize,
+      code                           = ffi.ptr ffi.void,
+      entrypoint                     = ffi.cstr,
+      format                         = ffi.u32,
+      num_samplers                   = ffi.u32,
+      num_readonly_storage_textures  = ffi.u32,
+      num_readonly_storage_buffers   = ffi.u32,
+      num_readwrite_storage_textures = ffi.u32,
+      num_readwrite_storage_buffers  = ffi.u32,
+      num_uniform_buffers            = ffi.u32,
+      threadcount_x                  = ffi.u32,
+      threadcount_y                  = ffi.u32,
+      threadcount_z                  = ffi.u32,
+      props                          = ffi.u32
+    ]
+    def
+      .GpuColorTargetBlendState; .GpuColorTargetDescription
+      .GpuVertexBufferDescription; .GpuVertexAttribute; .GpuVertexInputState
+      .GpuRasterizerState; .GpuMultisampleState; .GpuStencilOpState; .GpuDepthStencilState
+      .GpuGraphicsPipelineTargetInfo; .GpuGraphicsPipelineCreateInfo
+      .GpuComputePipelineCreateInfo
+    end
+  end
+
+  fun make_gpu_resource_structs FColor =
+    ffi.struct GpuViewport = [
+      x = ffi.f32, y = ffi.f32, w = ffi.f32, h = ffi.f32,
+      min_depth = ffi.f32, max_depth = ffi.f32
+    ]
+    ffi.struct GpuBufferCreateInfo = [
+      usage = ffi.u32, size = ffi.u32, props = ffi.u32
+    ]
+    ffi.struct GpuTransferBufferCreateInfo = [
+      usage = ffi.u32, size = ffi.u32, props = ffi.u32
+    ]
+    ffi.struct GpuTextureCreateInfo = [
+      tex_type             = ffi.u32,
+      format               = ffi.u32,
+      usage                = ffi.u32,
+      width                = ffi.u32,
+      height               = ffi.u32,
+      layer_count_or_depth = ffi.u32,
+      num_levels           = ffi.u32,
+      sample_count         = ffi.u32,
+      props                = ffi.u32
+    ]
+    ffi.struct GpuShaderCreateInfo = [
+      code_size            = ffi.usize,
+      code                 = ffi.ptr ffi.void,
+      entrypoint           = ffi.cstr,
+      format               = ffi.u32,
+      stage                = ffi.u32,
+      num_samplers         = ffi.u32,
+      num_storage_textures = ffi.u32,
+      num_storage_buffers  = ffi.u32,
+      num_uniform_buffers  = ffi.u32,
+      props                = ffi.u32
+    ]
+    ffi.struct GpuSamplerCreateInfo = [
+      min_filter        = ffi.u32,
+      mag_filter        = ffi.u32,
+      mipmap_mode       = ffi.u32,
+      address_mode_u    = ffi.u32,
+      address_mode_v    = ffi.u32,
+      address_mode_w    = ffi.u32,
+      mip_lod_bias      = ffi.f32,
+      max_anisotropy    = ffi.f32,
+      compare_op        = ffi.u32,
+      min_lod           = ffi.f32,
+      max_lod           = ffi.f32,
+      enable_anisotropy = ffi.u8,
+      enable_compare    = ffi.u8,
+      padding1          = ffi.u8,
+      padding2          = ffi.u8,
+      props             = ffi.u32
+    ]
+    ffi.struct GpuColorTargetInfo = [
+      texture               = ffi.ptr ffi.void,
+      mip_level             = ffi.u32,
+      layer_or_depth_plane  = ffi.u32,
+      clear_color           = FColor,
+      load_op               = ffi.u32,
+      store_op              = ffi.u32,
+      resolve_texture       = ffi.ptr ffi.void,
+      resolve_mip_level     = ffi.u32,
+      resolve_layer         = ffi.u32,
+      cycle                 = ffi.u8,
+      cycle_resolve_texture = ffi.u8,
+      padding1              = ffi.u8,
+      padding2              = ffi.u8
+    ]
+    ffi.struct GpuDepthStencilTargetInfo = [
+      texture         = ffi.ptr ffi.void,
+      clear_depth     = ffi.f32,
+      load_op         = ffi.u32,
+      store_op        = ffi.u32,
+      stencil_load_op = ffi.u32,
+      stencil_store_op = ffi.u32,
+      cycle           = ffi.u8,
+      clear_stencil   = ffi.u8,
+      mip_level       = ffi.u8,
+      layer           = ffi.u8
+    ]
+    ffi.struct GpuBufferBinding = [ buffer = ffi.ptr ffi.void, offset = ffi.u32 ]
+    ffi.struct GpuBufferLocation = [ buffer = ffi.ptr ffi.void, offset = ffi.u32 ]
+    ffi.struct GpuTransferBufferLocation = [ transfer_buffer = ffi.ptr ffi.void, offset = ffi.u32 ]
+    ffi.struct GpuBufferRegion = [ buffer = ffi.ptr ffi.void, offset = ffi.u32, size = ffi.u32 ]
+    ffi.struct GpuTextureTransferInfo = [
+      transfer_buffer = ffi.ptr ffi.void,
+      offset          = ffi.u32,
+      pixels_per_row  = ffi.u32,
+      rows_per_layer  = ffi.u32
+    ]
+    ffi.struct GpuTextureRegion = [
+      texture   = ffi.ptr ffi.void,
+      mip_level = ffi.u32,
+      layer     = ffi.u32,
+      x         = ffi.u32,
+      y         = ffi.u32,
+      z         = ffi.u32,
+      w         = ffi.u32,
+      h         = ffi.u32,
+      d         = ffi.u32
+    ]
+    ffi.struct GpuTextureSamplerBinding = [ texture = ffi.ptr ffi.void, sampler = ffi.ptr ffi.void ]
+    ffi.struct GpuStorageBufferBinding = [
+      buffer = ffi.ptr ffi.void, cycle = ffi.u8, padding1 = ffi.u8, padding2 = ffi.u8, padding3 = ffi.u8
+    ]
+    ffi.struct GpuStorageTextureBinding = [
+      texture = ffi.ptr ffi.void, mip_level = ffi.u32, layer = ffi.u32,
+      cycle = ffi.u8, padding1 = ffi.u8, padding2 = ffi.u8, padding3 = ffi.u8
+    ]
+    def
+      .GpuViewport; .GpuBufferCreateInfo; .GpuTransferBufferCreateInfo; .GpuTextureCreateInfo
+      .GpuShaderCreateInfo; .GpuSamplerCreateInfo; .GpuColorTargetInfo; .GpuDepthStencilTargetInfo
+      .GpuBufferBinding; .GpuBufferLocation; .GpuTransferBufferLocation; .GpuBufferRegion
+      .GpuTextureTransferInfo; .GpuTextureRegion; .GpuTextureSamplerBinding
+      .GpuStorageBufferBinding; .GpuStorageTextureBinding
+    end
+  end
+
+  fun make_consts () =
+    let Init = [ audio = 16, video = 32, joystick = 512, gamepad = 8192, events = 16384 ]
+    let WindowFlags = [
+      fullscreen = 1, hidden = 8, borderless = 16,
+      resizable = 32, high_pixel_density = 8192, always_on_top = 65536
+    ]
+    let PixelFormat = [ rgba8888 = 373694468, argb8888 = 372645892, abgr8888 = 376840196, rgb24 = 386930691 ]
+    let TextureAccess = [ static_tex = 0, streaming = 1, target = 2 ]
+    let Scale = [ nearest = 0, linear = 1 ]
+    let Blend = [ none = 0, blend = 1, add = 2, mod = 4, mul = 8, premultiplied = 16 ]
+    let Flip = [ none = 0, horizontal = 1, vertical = 2 ]
+    let Logical = [ disabled = 0, stretch = 1, letterbox = 2, overscan = 3, integer_scale = 4 ]
+    let EventType = [
+      quit = 256, window_resized = 518, window_pixel_size_changed = 519,
+      window_focus_gained = 526, window_focus_lost = 527, window_close_requested = 528,
+      key_down = 768, key_up = 769, text_input = 771,
+      mouse_motion = 1024, mouse_button_down = 1025, mouse_button_up = 1026, mouse_wheel = 1027,
+      gamepad_axis_motion = 1616, gamepad_button_down = 1617, gamepad_button_up = 1618,
+      gamepad_added = 1619, gamepad_removed = 1620
+    ]
+    -- Audio constants use ~0 (~1) so bit patterns stay signed `TG_INT` for `ffi.u32`
+    let AudioFormat = [ u8 = 8, s8 = 32776, s16 = 32784, s32 = 32800, f32 = 33056 ]
+    let AudioDevice = [ default_playback = ~0, default_recording = ~1 ]
+    let Gpu = [
+      ShaderFormat = [ spirv = 2, dxbc = 4, dxil = 8, msl = 16, metallib = 32 ],
+      ShaderStage  = [ vertex = 0, fragment = 1 ],
+      LoadOp       = [ load = 0, clear = 1, dont_care = 2 ],
+      StoreOp      = [ store = 0, dont_care = 1, resolve = 2, resolve_and_store = 3 ],
+      BufferUsage  = [
+        vertex = 1, index = 2, indirect = 4,
+        graphics_storage_read = 8, compute_storage_read = 16, compute_storage_write = 32
+      ],
+      TransferUsage = [ upload = 0, download = 1 ],
+      PrimitiveType = [ triangle_list = 0, triangle_strip = 1, line_list = 2, line_strip = 3, point_list = 4 ],
+      VertexFormat  = [ float = 9, float2 = 10, float3 = 11, float4 = 12, ubyte4_norm = 20 ],
+      IndexSize     = [ bits16 = 0, bits32 = 1 ],
+      InputRate     = [ vertex = 0, instance = 1 ],
+      TextureType   = [ tex2d = 0 ],
+      TextureUsage  = [
+        sampler = 1, color_target = 2, depth_stencil_target = 4,
+        compute_storage_read = 16, compute_storage_write = 32
+      ],
+      TextureFormat = [ r8g8b8a8_unorm = 4, b8g8r8a8_unorm = 12, d24_unorm = 59, d32_float = 60 ],
+      FillMode      = [ fill = 0, line = 1 ],
+      CullMode      = [ none = 0, front = 1, back = 2 ],
+      FrontFace     = [ ccw = 0, cw = 1 ],
+      Filter        = [ nearest = 0, linear = 1 ],
+      MipmapMode    = [ nearest = 0, linear = 1 ],
+      AddressMode   = [ repeat = 0, mirrored_repeat = 1, clamp_to_edge = 2 ],
+      CompareOp     = [
+        never = 1, less = 2, equal = 3, less_or_equal = 4,
+        greater = 5, not_equal = 6, greater_or_equal = 7, always = 8
+      ],
+      BlendOp       = [ add = 1 ],
+      BlendFactor   = [ zero = 1, one = 2, src_alpha = 7, one_minus_src_alpha = 8 ],
+      ColorMask     = [ r = 1, g = 2, b = 4, a = 8, rgba = 15 ],
+      SampleCount   = [ x1 = 0, x2 = 1, x4 = 2, x8 = 3 ]
+    ]
+    def
+      .Init; .WindowFlags; .PixelFormat; .TextureAccess; .Scale; .Blend
+      .Flip; .Logical; .EventType; .AudioFormat; .AudioDevice; .Gpu
+    end
+  end
+
+  -- Cached C type IDs for fast raw reads/writes (`ACT.c_read` / `ACT.c_write`)
+  let CType = [
+    u8   = ACT.c_ctype ffi.u8,
+    i16  = ACT.c_ctype ffi.i16,
+    u16  = ACT.c_ctype ffi.u16,
+    i32  = ACT.c_ctype ffi.i32,
+    u32  = ACT.c_ctype ffi.u32,
+    f32  = ACT.c_ctype ffi.f32,
+    cptr = ACT.c_ctype cptr
+  ]
+
+  fun fail(prefix: str, what: str) =
+    let msg = ffi.string (lib.SDL_GetError ())
+    @.error (prefix .. ": " .. what .. " failed: " .. msg)
+  end
+
+  fun check(ok, prefix: str, what: str) =
+    if not ok then fail(prefix, what) end
+  end
+
+  fun c_read(buf, off: int, ct: int) = ACT.c_read(buf, off, ct)
+  fun c_write(buf, off: int, ct: int, val) = ACT.c_write(buf, off, ct, val)
+  fun read_ptr(buf, off: int) = ACT.c_read(buf, off, CType.cptr)
+
+  let cs = make_core_structs ()
+  let gs = make_gpu_resource_structs (cs.FColor)
+  let gp = make_gpu_pipeline_structs ()
+  let ks = make_consts ()
+
+  def
+    ..cs
+    ..gs
+    ..gp
+    ..ks
+    .lib
+    .libc
+    .CType
+    .fail
+    .check
+    .c_read
+    .c_write
+    .read_ptr
+  end
+end
+
+let sdl3_raw = sdl3_raw_module ()

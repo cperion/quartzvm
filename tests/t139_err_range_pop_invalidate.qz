@@ -1,0 +1,11 @@
+fun shrink(g) = g:pop ()
+
+let a = grow.i32 4
+a[0] = 10; a[1] = 20; a[2] = 30; a[3] = 40
+let n = a.len
+var i = 0
+for i < n:
+  if i == 2 then shrink a end
+  if i == 3 then print a[i] end
+  i = i + 1
+end

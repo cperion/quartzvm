@@ -95,6 +95,8 @@ static Val mb_closure(Val *a, int n, GcRoots *roots);
 int32_t micro_arena_get_patch(int32_t arena_id, uint32_t stub_id);
 uint32_t micro_arena_patch_pc(int32_t arena_id, uint32_t stub_id);
 uint32_t micro_arena_resolve_patch(Proto *p, uint32_t patch_pc, uint32_t stub_id, const Val *peek_vals, int npeek, GcRoots *roots);
+static Val mb_is_patched(Val *a, int n, GcRoots *roots);
+static Val mb_resolve(Val *a, int n, GcRoots *roots);
 static Val mb_proto(Val *a, int n, GcRoots *roots);
 static Val mb_nlocals(Val *a, int n, GcRoots *roots);
 static Val mb_const(Val *a, int n, GcRoots *roots);
@@ -661,6 +663,82 @@ uint32_t micro_arena_resolve_patch(Proto *p, uint32_t patch_pc, uint32_t stub_id
   p->code[patch_pc + (uint32_t)1] = (uint16_t)((BC_JMP << 8) | (int)(v & (uint32_t)255));
   jit_unlock();
   return (uint32_t)npc;
+}
+
+static Val mb_is_patched(Val *a, int n, GcRoots *roots) {
+  (void)n; (void)roots;
+  Val vv = a[0];
+  if (!IS_INT(vv)) {
+    vm_error("micro: expected int for %s", "builder");
+  }
+  int id = (int)AS_INT(vv);
+  if ((id < 0) || (id >= (int)g_builders.len) || (g_builders.data[id].finished != 0)) {
+    vm_error("micro: invalid or finished builder %d", id);
+  }
+  MBuilder *b = &g_builders.data[id];
+  if (b->is_arena == 0) {
+    vm_error("micro: is_patched requires an arena");
+  }
+  Val vv_1 = a[1];
+  if (!IS_INT(vv_1)) {
+    vm_error("micro: expected int for %s", "stub_id");
+  }
+  int sid = (int)AS_INT(vv_1);
+  if ((sid >= 0) && ((int32_t)sid < b->patch_target.len) && (b->patch_target.data[sid] >= (int32_t)0)) {
+    return V_TRUE;
+  }
+  return V_FALSE;
+}
+
+static Val mb_resolve(Val *a, int n, GcRoots *roots) {
+  (void)n; (void)roots;
+  Val vv = a[0];
+  if (!IS_INT(vv)) {
+    vm_error("micro: expected int for %s", "builder");
+  }
+  int id = (int)AS_INT(vv);
+  if ((id < 0) || (id >= (int)g_builders.len) || (g_builders.data[id].finished != 0)) {
+    vm_error("micro: invalid or finished builder %d", id);
+  }
+  MBuilder *b = &g_builders.data[id];
+  if (b->is_arena == 0) {
+    vm_error("micro: resolve requires an arena");
+  }
+  Val vv_1 = a[1];
+  if (!IS_INT(vv_1)) {
+    vm_error("micro: expected int for %s", "stub_id");
+  }
+  int sid = (int)AS_INT(vv_1);
+  Val vv_2 = a[2];
+  if (!IS_INT(vv_2)) {
+    vm_error("micro: expected int for %s", "target_pc");
+  }
+  int npc = (int)AS_INT(vv_2);
+  if ((sid >= 0) && ((int32_t)sid < b->patch_target.len) && (b->patch_target.data[sid] >= (int32_t)0)) {
+    return V_FALSE;
+  }
+  if ((sid < 0) || ((int32_t)sid >= b->patch_pc.len) || (b->patch_pc.data[sid] < (int32_t)0)) {
+    vm_error("micro: invalid patch stub %d", (int)sid);
+  }
+  Proto *p = b->p;
+  if ((npc < 0) || ((uint32_t)npc >= p->ncode) || (p->leader[npc] == (uint8_t)0) || (p->depth[npc] != (uint8_t)0)) {
+    vm_error("micro: resolve target %d is not a valid depth-0 leader", (int)npc);
+  }
+  uint32_t patch_pc = (uint32_t)b->patch_pc.data[sid];
+  int off = npc - (int32_t)(patch_pc + (uint32_t)2);
+  if ((off < -32768) || (off > 32767)) {
+    vm_error("micro: patch jump offset out of range");
+  }
+  jit_lock();
+  while (b->patch_target.len <= (int32_t)sid) {
+    Ints_push(&b->patch_target, -1);
+  }
+  b->patch_target.data[sid] = npc;
+  uint32_t v = (uint32_t)off;
+  p->code[patch_pc] = (uint16_t)((BC_EXT << 8) | (int)((v >> 8) & (uint32_t)255));
+  p->code[patch_pc + (uint32_t)1] = (uint16_t)((BC_JMP << 8) | (int)(v & (uint32_t)255));
+  jit_unlock();
+  return V_TRUE;
 }
 
 static Val mb_proto(Val *a, int n, GcRoots *roots) {
@@ -2076,6 +2154,8 @@ ObjTable *micro_init(void) {
   vm_set_field(t, "finish", MKPTR(vm_mk_builtin("@micro.finish", 1, (BuiltinFn)mb_finish, 0)));
   vm_set_field(t, "arena", MKPTR(vm_mk_builtin("@micro.arena", 4, (BuiltinFn)mb_arena, 0)));
   vm_set_field(t, "patch", MKPTR(vm_mk_builtin("@micro.patch", 2, (BuiltinFn)mb_patch, 0)));
+  vm_set_field(t, "is_patched", MKPTR(vm_mk_builtin("@micro.is_patched", 2, (BuiltinFn)mb_is_patched, 0)));
+  vm_set_field(t, "resolve", MKPTR(vm_mk_builtin("@micro.resolve", 3, (BuiltinFn)mb_resolve, 0)));
   vm_set_field(t, "jmp_pc", MKPTR(vm_mk_builtin("@micro.jmp_pc", 3, (BuiltinFn)mb_jmp_pc, 0)));
   vm_set_field(t, "commit", MKPTR(vm_mk_builtin("@micro.commit", 255, (BuiltinFn)mb_commit, 0)));
   vm_set_field(t, "closure", MKPTR(vm_mk_builtin("@micro.closure", 1, (BuiltinFn)mb_closure, 0)));

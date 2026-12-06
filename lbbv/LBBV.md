@@ -2,7 +2,7 @@
 
 **An architectural handbook to the LBBV programming paradigm—and to building self-specializing VMs, DSLs, reactive object graphs, and typed SoA arenas with the [`lbbv/`](lbbv.qz) package, beside [DESIGN.md](../DESIGN.md) and [SPEC.md](../SPEC.md).**
 
-> **Looking for the step-by-step course & full API atlas?** Read [`lbbv/GUIDE.md`](GUIDE.md) (8-lesson course, complete feature & API reference across all 6 modules, use-guide cookbook, and staging golden rules) and run the interactive companion [`examples/lbbv.qz`](../examples/lbbv.qz) (`./quartz examples/lbbv.qz`).
+> **Looking for the step-by-step course & full API atlas?** Read [`lbbv/GUIDE.md`](GUIDE.md) (8-lesson course, complete feature & API reference across all 8 submodules, use-guide cookbook, and staging golden rules) and run the interactive companion [`examples/lbbv.qz`](../examples/lbbv.qz) (`./quartz examples/lbbv.qz`).
 
 ### Package Layout
 
@@ -122,7 +122,7 @@ Handlers are written as **ordinary Quartz functions** compiled AOT once to bytec
 
 ## 3. Designing `pc`
 
-`lib/lbbv.qz` keys versions by `str pc` plus register facts. Choosing the right `pc` space eliminates entire classes of runtime branches and prevents wasting `cap`.
+[`lbbv/core.qz`](core.qz) keys versions by `str pc` plus register facts. Choosing the right `pc` space eliminates entire classes of runtime branches and prevents wasting `cap`.
 
 | `pc` Pattern | When to Use | Why It Works |
 |---|---|---|

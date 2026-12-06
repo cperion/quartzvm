@@ -334,6 +334,7 @@ xs[0] = xs[1] + xs.len        -- 0-based index read/write & .len
 
 let s = "hello" .. " " .. "quartz"   -- strings are grow(u8) stamped with `string` (`string (grow.u8 0)`)
 s:push 33                            -- mutable: appends '!'
+s:clear ()                           -- resets len to 0 in place (JIT-inlined `UOP_GROW_CLEAR_U8`)
 
 let buf = string:new                 -- mutable string/byte builder (`string:new`, `string:new cap`)
 buf:put "hi "; buf:byte 65           -- appends string / byte (JIT-devirtualized inline fast path)
@@ -366,8 +367,8 @@ print (n is int)              -- true
 let Vec2 = [x = dbl, y = dbl] -- structural record type
 fun dot(a: Vec2, b: Vec2): dbl do a.x * b.x + a.y * b.y end
 
--- `type`: same `@named` word as `meta` for declaring nominal & checked types
--- (defaults to fast nominal `meta.of v == T`; if `@check` is defined, runs it on `T [...]` construction too!)
+-- `type`: same `@named` word as `meta` for declaring runtime-sealed (`OF_SEALED`, immutable/unshadowable) nominal & checked types
+-- (`meta` stays open and mutable; `type` defaults to fast nominal `meta.of v == T`; if `@check` is defined, runs it on `T [...]` construction too!)
 type Positive = def
   fun @check(self, v) = v is int and v > 0
 end
@@ -400,9 +401,9 @@ end
 
 ## 10. `meta`, `@` Hooks, `@micro`, `actor` & `extern`
 
-- **`meta`, `type` & `@` hooks:** `meta Name = def … end` (or anonymous `meta spec`) and `type Name = def … end` (or `type spec`) create named/anonymous metatables; calling `Name target` attaches it to a `table` or `grow` (enforcing `Name@check(Name, target)` first if `@check` is defined) and returns `target`. `x is type` checks whether `x` is a type (primitive, `union`, `meta`, `type`, or any table with `@check`), enabling checked generic constructors like `fun Option(T: type): type = …`. `meta.of x` returns `x`'s metatable (or `nil`, constant-folding in LBBV alongside `@.arity`); `meta.clear x` (or `meta nil x`) removes it. `x is Name` and `x: Name` check nominal `meta.of x == Name` (compiling to `GUARD_SHAPE` or folding statically in LBBV), or delegate to `Name@check(Name, x)` if `Name` defines `@check` (which LBBV inlines on hot `is` checks). Supported `@` hooks: `@add`, `@sub`, `@mul`, `@div`, `@mod`, `@band`, `@bor`, `@bxor`, `@shl`, `@shr`, `@bnot`, `@lt`, `@le`, `@gt`, `@ge`, `@eq`, `@ne`, `@neg`, `@not`, `@and`, `@or`, `@get`, `@set`, `@call`, `@concat`, `@str`, `@check`, `@iter`, `@named`, plus staging hooks (`§11`). Field/string-key reads follow 3-step lookup: (1) own field of `x`, (2) own non-`@` entry on `meta.of x`, (3) fallback `@get` (`fun @get(self, key)` or `@get = delegate_table`). Constant methods and hooks on constant metatables inline directly into the caller in QuartzVM.
+- **`meta`, `type` & `@` hooks:** `meta Name = def … end` (or anonymous `meta spec`) creates open/mutable metatables; `type Name = def … end` (or `type spec`) creates runtime-sealed (`OF_SEALED`), immutable, unshadowable metatables ([`GC.md §2.3`](GC.md#23-sealed-type-devirtualization-of_sealed-sa_scan_types)); calling `Name target` attaches it to a `table` or `grow` (enforcing `Name@check(Name, target)` first if `@check` is defined) and returns `target`. `x is type` checks whether `x` is a type (primitive, `union`, `meta`, `type`, or any table with `@check`), enabling checked generic constructors like `fun Option(T: type): type = …`. `meta.of x` returns `x`'s metatable (or `nil`, constant-folding in LBBV alongside `@.arity`); `meta.clear x` (or `meta nil x`) removes it. `x is Name` and `x: Name` check nominal `meta.of x == Name` (compiling to `GUARD_SHAPE` or folding statically in LBBV), or delegate to `Name@check(Name, x)` if `Name` defines `@check` (which LBBV inlines on hot `is` checks). Supported `@` hooks: `@add`, `@sub`, `@mul`, `@div`, `@mod`, `@band`, `@bor`, `@bxor`, `@shl`, `@shr`, `@bnot`, `@lt`, `@le`, `@gt`, `@ge`, `@eq`, `@ne`, `@neg`, `@not`, `@and`, `@or`, `@get`, `@set`, `@call`, `@concat`, `@str`, `@check`, `@iter`, `@named`, plus staging hooks (`§11`). Field/string-key reads follow 3-step lookup: (1) own field of `x`, (2) own non-`@` entry on `meta.of x`, (3) fallback `@get` (`fun @get(self, key)` or `@get = delegate_table`). Constant methods and hooks on constant metatables inline directly into the caller in QuartzVM.
 - **`@loadstring`, `@load`, `@loadfile`, `@env` & `lib/staged.qz`:** Lua-style runtime Quartz compilation (`@loadstring(src[, name[, env]])`, `@load(reader_or_str[, name[, env]])`, `@loadfile(path[, env])`) returning 0-arg closures compiled with `sa_pass` (plus Transition-1 PE via `sym_run_chunk` when PE is enabled via `--pe` / `lang_nope == 0`) and QuartzVM's unified LBBV JIT, plus `@env` (`@.env`) exposing the current lexical environment as a table (pass directly as `env` to `@loadstring`/`@load`/`@loadfile`). On top of `@loadstring`, [lib/staged.qz](lib/staged.qz) provides first-class staged Quartz (`staged fun`, `staged.text`, `staged.file`, `staged.jit`) from a single hygienic `.qz` emitter — Quartz's macro system in the same language (see [examples/micro_dsl.qz](examples/micro_dsl.qz)). Low-level binary `Proto` emission remains available via `@micro` (used by `lib/qasm.qz`).
-- **`actor` & `extern`:** concurrent OS-thread actors with isolated Immix heaps and deep-copied `WireVal` message passing, unified with declarative SysV C FFI (`extern libm "libm.so.6" = def hypot = fun (dbl, dbl): dbl end`) whose calls erase to direct unboxed `CALL_SYSV_*` / `CALL_CSTRUCT` machine calls, plus zero-copy `CStructMeta` views via [lib/ffi.qz](lib/ffi.qz) (see [examples/actors.qz](examples/actors.qz)).
+- **`actor` & `extern`:** concurrent OS-thread actors with isolated Immix heaps and deep-copied `WireVal` message passing, unified with declarative SysV C FFI (`extern libm "libm.so.6" = def hypot = fun (dbl, dbl): dbl end`) whose calls erase to direct unboxed `CALL_SYSV_*` / `CALL_CSTRUCT` machine calls, plus zero-copy `CStructMeta` views and dynamic `GK_CARRAY` struct arrays via [lib/ffi.qz](lib/ffi.qz) (including `:push` — `a:push [x = .., y = ..]` lowers inline via `UOP_CARRAY_PUSH_PTR` without allocating the table) (see [examples/actors.qz](examples/actors.qz)).
 
 ---
 
@@ -458,7 +459,7 @@ Transition 1 is the **symbolic stack VM** ([SPEC.md §7](SPEC.md#7-transition-1-
 
 - **Known values are ordinary `Val`s.** Pure operations whose inputs are all known execute at compile time and emit nothing; unknowns are `SYM_U`, and unescaped compile-time allocations are virtual `SYM_V` records.
 - **Reads, writes and calls on known objects run too** — field sets, `grow`s, and closures included. Only when unknown code touches a `SYM_V` object (global store, dynamic key, world effect, escaped return, cyclic self-capture) does PE materialize it (`NEWOBJ`/`SETF` at the escape point, or static `data`/`set.*` in `.qasm`).
-- **Branches & loops:** a known branch takes only its arm; an unknown branch emits `JT`/`JF`, explores both arms, and widens differing slots at the join. Known loops unroll; loops with unknown carried state generalize at the header (`Hdr`) and emit one clean loop. Known calls specialize per known-argument tuple (`RF_SPEC`).
+- **Branches & loops:** a known branch takes only its arm; an unknown branch emits `JT`/`JF`, explores both arms, and widens differing slots at the join. Known loops unroll; loops with unknown carried state generalize at the header (`Hdr`) and emit one clean loop. Known calls specialize per known-argument tuple (`RF_SPEC`). In Transition 2 (LBBV), `FK_RANGE` symbolic length intervals (`for i < a.len`, `for i < a.len - k`, reverse `for i >= 0`) also elide redundant grow bounds checks (`_NB`) and provably safe `i32` overflow checks (`WADD`/`WSUB`/`WMUL`).
 - **World effects** (`print`, I/O, actors/FFI, impure builtins) always stay residual, in order.
 
 ### Writing Fast Interpreters & Language Adapters with PE

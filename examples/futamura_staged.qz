@@ -1,0 +1,360 @@
+-- examples/futamura_staged.qz — Write Composed Interpreters Once; Stage to Quartz, Actors & Native C
+--
+-- Demonstrates Quartz's unifying Futamura pattern without changing a single line of the interpreters:
+--   1. One pure expression interpreter (`Expr` + `eval_expr`)
+--   2. One pure stream pipeline interpreter (`Stage` + `run_stages` + declarative `pipeline:` DSL)
+--   3. One `query` description executed 4 ways with identical numerical output:
+--        * Direct interpretation (`run_stages` over `N = 500,000` samples)
+--        * Futamura-projected Quartz via `lib/staged.qz` (1 thread & 4 OS-thread actors)
+--        * Futamura-projected standalone C via `lib/c.qz` (compiled `-O2` + zero-copy FFI)
+--        * Hand-written Quartz baseline (verifying zero abstraction overhead)
+--
+-- Run:
+--   ./quartz run examples/futamura_staged.qz
+--   ./quartz run --stats examples/futamura_staged.qz
+
+import lib.c
+import lib.ffi
+import lib.staged
+
+extern libm "libm.so.6" = def
+  sin  = fun (dbl): dbl
+  cos  = fun (dbl): dbl
+  sqrt = fun (dbl): dbl
+end
+
+-- Capture actor/grow builtins outside staged blocks
+let g_recv = actor.recv
+let g_send = actor.send
+
+-- ============================================================================
+-- 1. Pure Expression Language + Interpreter (zero staging knowledge)
+-- ============================================================================
+union Expr = def
+  Lit  = dbl
+  Var  = str
+  Add  = [ a = val, b = val ]
+  Sub  = [ a = val, b = val ]
+  Mul  = [ a = val, b = val ]
+  Div  = [ a = val, b = val ]
+  Lt   = [ a = val, b = val ]
+  Gt   = [ a = val, b = val ]
+  If   = [ c = val, t = val, e = val ]
+  Sin  = val
+  Cos  = val
+  Sqrt = val
+end
+
+fun eval_expr(node, env, ops) =
+  node def
+    fun Lit x  = x
+    fun Var nm = env[nm]
+    fun Add p  = eval_expr(p.a, env, ops) + eval_expr(p.b, env, ops)
+    fun Sub p  = eval_expr(p.a, env, ops) - eval_expr(p.b, env, ops)
+    fun Mul p  = eval_expr(p.a, env, ops) * eval_expr(p.b, env, ops)
+    fun Div p  = eval_expr(p.a, env, ops) / eval_expr(p.b, env, ops)
+    fun Lt  p  = eval_expr(p.a, env, ops) < eval_expr(p.b, env, ops)
+    fun Gt  p  = eval_expr(p.a, env, ops) > eval_expr(p.b, env, ops)
+    fun If  p  = if eval_expr(p.c, env, ops) then eval_expr(p.t, env, ops) else eval_expr(p.e, env, ops) end
+    fun Sin a  = (ops.sin)  (eval_expr(a, env, ops))
+    fun Cos a  = (ops.cos)  (eval_expr(a, env, ops))
+    fun Sqrt a = (ops.sqrt) (eval_expr(a, env, ops))
+  end
+end
+
+-- ============================================================================
+-- 2. Pure Composable Pipeline Interpreter + Builder DSL (`pipeline: ... end`)
+-- ============================================================================
+union Stage = def
+  Filter = val
+  Map    = val
+  Bind   = [ name = str, expr = val ]
+  Clamp  = [ lo = dbl, hi = dbl ]
+end
+
+fun run_stages(stages, idx, env, ops, sink) =
+  if idx >= stages.len then
+    sink (env.x)
+    return nil
+  end
+  (stages[idx]) def
+    fun Filter cond =
+      if eval_expr(cond, env, ops) then
+        run_stages(stages, idx + 1, env, ops, sink)
+      end
+      nil
+    end
+    fun Map expr =
+      let nx = eval_expr(expr, env, ops)
+      run_stages(stages, idx + 1, [ ..env, x = nx ], ops, sink)
+    end
+    fun Bind b =
+      let val = eval_expr(b.expr, env, ops)
+      let nxt = [ ..env ]
+      nxt[b.name] = val
+      run_stages(stages, idx + 1, nxt, ops, sink)
+    end
+    fun Clamp p =
+      let v = env.x
+      let c1 = if v < p.lo then p.lo else v end
+      let cx = if c1 > p.hi then p.hi else c1 end
+      run_stages(stages, idx + 1, [ ..env, x = cx ], ops, sink)
+    end
+  end
+  nil
+end
+
+fun pipeline body =
+  let out = grow ()
+  body def
+    fun filter expr        = out:push (Stage.Filter expr)
+    fun map expr           = out:push (Stage.Map expr)
+    fun bind(name, expr)   = out:push (Stage.Bind [ .name, .expr ])
+    fun clamp(lo, hi)      = out:push (Stage.Clamp [ .lo, .hi ])
+  end
+  out
+end
+
+-- Compact AST constructors
+let E = [
+  lit  = fun x      do Expr.Lit x end,
+  v    = fun nm     do Expr.Var nm end,
+  add  = fun (a, b) do Expr.Add [ .a, .b ] end,
+  sub  = fun (a, b) do Expr.Sub [ .a, .b ] end,
+  mul  = fun (a, b) do Expr.Mul [ .a, .b ] end,
+  div  = fun (a, b) do Expr.Div [ .a, .b ] end,
+  lt   = fun (a, b) do Expr.Lt  [ .a, .b ] end,
+  gt   = fun (a, b) do Expr.Gt  [ .a, .b ] end,
+  if_  = fun (c, t, e) do Expr.If [ .c, .t, .e ] end,
+  sin  = fun a      do Expr.Sin a end,
+  cos  = fun a      do Expr.Cos a end,
+  sqrt = fun a      do Expr.Sqrt a end
+]
+
+-- One declarative query composed across BOTH Stage and Expr languages
+let query = pipeline:
+  filter (E.gt(E.v "x", E.lit 0.1))
+  bind("r", E.sqrt (E.add(E.mul(E.v "x", E.v "x"), E.lit 0.25)))
+  map (E.add(E.sin (E.mul(E.v "r", E.lit 3.0)), E.div(E.v "x", E.v "r")))
+  filter (E.gt(E.v "x", E.lit 0.0))
+  clamp(0.0, 1.5)
+end
+
+-- ============================================================================
+-- 3. Execution Targets (same `run_stages` + `eval_expr` unchanged!)
+-- ============================================================================
+let HOST_OPS = [ sin = libm.sin, cos = libm.cos, sqrt = libm.sqrt ]
+
+-- Target A: Direct interpretation
+fun run_interpreted(xs, n) =
+  var acc = 0.0
+  var i = 0
+  for i < n do
+    run_stages(query, 0, [ x = xs[i] ], HOST_OPS, fun y do acc = acc + y end)
+    i = i + 1
+  end
+  acc
+end
+
+-- Target B & C: Staged Quartz (`lib/staged.qz`) for 1-core and 4-actor parallel execution
+fun make_staged_quartz_unit () =
+  do
+    let s_ops = [
+      sin  = lift(libm.sin,  "libm.sin"),
+      cos  = lift(libm.cos,  "libm.cos"),
+      sqrt = lift(libm.sqrt, "libm.sqrt")
+    ]
+    let recv = lift(g_recv, "actor.recv")
+    let send = lift(g_send, "actor.send")
+
+    staged fun run_query(xs: grow, lo: int, hi: int): dbl =
+      var dbl acc = 0.0
+      for i in staged.range(lo, hi) do
+        run_stages(query, 0, [ x = xs[i] ], s_ops, fun y do acc = acc + y end)
+      end
+      acc
+    end
+
+    staged fun worker(self: actor): int =
+      let job = recv ()
+      let xs  = job.xs
+      let int len = xs.len
+      var dbl acc = 0.0
+      for i in staged.range(0, len) do
+        run_stages(query, 0, [ x = xs[i] ], s_ops, fun y do acc = acc + y end)
+      end
+      let pkt = new_table ()
+      pkt.sum = acc
+      send(job.reply, pkt)
+      0
+    end
+  end
+end
+
+-- Target D: Staged Standalone Zero-GC C (`lib/c.qz`)
+fun make_staged_c_unit () =
+  c.unit futamura_c = do
+    include std.math
+    let c_ops = [
+      sin  = c.ext_fn("sin",  fun (f64): f64),
+      cos  = c.ext_fn("cos",  fun (f64): f64),
+      sqrt = c.ext_fn("sqrt", fun (f64): f64)
+    ]
+
+    export fun run_query(xs: ptr (const f64), n: i32): f64 =
+      var f64 acc = 0.0
+      var i32 i = 0
+      for i < n do
+        run_stages(query, 0, [ x = xs[i] ], c_ops, fun y do acc = acc + y end)
+        i = i + 1
+      end
+      acc
+    end
+  end
+  futamura_c
+end
+
+-- Hand-written baseline (ground truth)
+fun run_handwritten(xs, n) =
+  var acc = 0.0
+  var i = 0
+  for i < n do
+    let x = xs[i]
+    if x > 0.1 then
+      let r = libm.sqrt (x * x + 0.25)
+      let nx = libm.sin (r * 3.0) + x / r
+      if nx > 0.0 then
+        let cx = if nx > 1.5 then 1.5 else nx end
+        acc = acc + cx
+      end
+    end
+    i = i + 1
+  end
+  acc
+end
+
+-- ============================================================================
+-- 4. Verify & Benchmark All Targets
+-- ============================================================================
+fun ensure_close(got: dbl, expected: dbl, name: str) =
+  let d = got - expected
+  let err = if d < 0.0 then -d else d end
+  if err > 0.000001 then
+    @.error ("futamura_staged mismatch on " .. name .. ": got=" .. str got .. " expected=" .. str expected)
+  end
+end
+
+fun fmt_ms dt = str (int (dt * 10000.0) / 10.0) .. " ms"
+fun fmt_x(base, t) = str (int (base / t * 10.0) / 10.0) .. "x"
+
+let N = 500000
+let data = grow.f64 N
+var di = 0
+for di < N do
+  data[di] = libm.sin (dbl di * 0.0017) * 1.2
+  di = di + 1
+end
+
+-- Prepare Shards for 4 OS-thread actors
+let NW = 4
+let chunk = int (N / NW)
+let shards = grow ()
+var si = 0
+for si < NW do
+  let sh = grow.f64 chunk
+  var j = 0
+  let off = si * chunk
+  for j < chunk do sh[j] = data[off + j]; j = j + 1 end
+  shards:push sh
+  si = si + 1
+end
+
+-- Stage Quartz + Stage C
+let q_unit = make_staged_quartz_unit ()
+let ts0 = @sys.clock ()
+let Q = staged.jit q_unit
+let stage_qz_ms = (@sys.clock () - ts0) * 1000.0
+
+let c_u = make_staged_c_unit ()
+print "=== 1. Staged Quartz (`staged.text`) ==="
+print (staged.text q_unit)
+print "=== 2. Staged C (`lib/c.qz`) ==="
+print (c_u.text)
+
+-- Warmup all targets
+let _ = run_interpreted(data, 2000)
+let _ = run_handwritten(data, 2000)
+let _ = Q.run_query(data, 0, 2000)
+
+-- Time Target A: Interpreted
+let t1_0 = @sys.clock ()
+let res_interp = run_interpreted(data, N)
+let dt_interp = @sys.clock () - t1_0
+
+-- Time Target B: Hand-written Quartz
+let t2_0 = @sys.clock ()
+let res_hand = run_handwritten(data, N)
+let dt_hand = @sys.clock () - t2_0
+
+-- Time Target C: Staged Quartz (1 core)
+let t3_0 = @sys.clock ()
+let res_qz1 = Q.run_query(data, 0, N)
+let dt_qz1 = @sys.clock () - t3_0
+
+-- Time Target D: Staged Quartz (4 parallel actors; reuse worker pool once warmed)
+let ws = grow ()
+var wi = 0
+for wi < NW do ws:push (actor.spawn (Q.worker)); wi = wi + 1 end
+let me = actor.self ()
+let t4_0 = @sys.clock ()
+wi = 0
+for wi < NW do actor.send(ws[wi], [ xs = shards[wi], reply = me ]); wi = wi + 1 end
+var res_act4 = 0.0
+wi = 0
+for wi < NW do
+  let m = actor.recv ()
+  res_act4 = res_act4 + m.sum
+  wi = wi + 1
+end
+let dt_act4 = @sys.clock () - t4_0
+wi = 0
+for wi < NW do actor.join (ws[wi]); wi = wi + 1 end
+
+ensure_close(res_hand, res_interp, "handwritten vs interp")
+ensure_close(res_qz1,  res_interp, "staged_quartz vs interp")
+ensure_close(res_act4, res_interp, "staged_actors4 vs interp")
+
+-- Time Target E: Staged C (`clang -O2 -shared`)
+var dt_c = 0.0
+var res_c = 0.0
+var has_c = false
+(@io.write_file "/tmp/futamura_query.c" (c_u.text)) def
+  fun Ok _ =
+    (@io.exec "clang -O2 -march=native -shared -fPIC /tmp/futamura_query.c -lm -o /tmp/futamura_query.so") def
+      fun Ok r =
+        if r.code == 0 then
+          let clib = ffi.open("/tmp/futamura_query.so", def
+            run_query = fun (ffi.ptr (ffi.const ffi.f64), ffi.i32): ffi.f64
+          end)
+          let _wc = clib.run_query(data, 2000)
+          let tc0 = @sys.clock ()
+          res_c = clib.run_query(data, N)
+          dt_c = @sys.clock () - tc0
+          has_c = true
+          ensure_close(res_c, res_interp, "staged_c vs interp")
+        end
+      end
+      fun Err _ = nil
+    end
+  end
+  fun Err _ = nil
+end
+
+print ("=== 3. Futamura Staging Benchmark (" .. str N .. " f64 samples, sum=" .. str (int (res_interp * 100.0) / 100.0) .. ") ===")
+print ("  Direct Interpreter (`eval_expr` + `run_stages`): " .. fmt_ms dt_interp .. "  (1.0x)")
+print ("  Hand-written Quartz baseline:                    " .. fmt_ms dt_hand   .. "  (" .. fmt_x(dt_interp, dt_hand)   .. ")")
+print ("  Staged Quartz (1 core, `lib/staged.qz`):         " .. fmt_ms dt_qz1    .. "  (" .. fmt_x(dt_interp, dt_qz1)    .. ")  [stage=" .. str (int (stage_qz_ms * 10.0) / 10.0) .. " ms]")
+print ("  Staged Quartz (4 OS actors, `actor.spawn`):      " .. fmt_ms dt_act4   .. "  (" .. fmt_x(dt_interp, dt_act4)   .. ")")
+if has_c then
+  print ("  Staged C (`lib/c.qz`, clang -O2 -march=native):  " .. fmt_ms dt_c      .. "  (" .. fmt_x(dt_interp, dt_c)      .. ")")
+end

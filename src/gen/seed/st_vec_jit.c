@@ -39,6 +39,21 @@ typedef void     (*SysVVoidFn)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
 #define DBITS(x)  ({ double _x = (x); uint64_t _u; __builtin_memcpy(&_u, &_x, 8); _u; })
 #define FPSLOT(off) (*(Val*)((char*)fp + (intptr_t)(off)))
 #define CALLEE_FP ((Val*)((char*)fp + (intptr_t)HOLE_A))
+static inline int jit_val_tag(Val v) {
+  if (IS_INT(v)) return 1;
+  if (IS_DBL(v)) return 2;
+  if (v == V_NIL) return 3;
+  if (v == V_FALSE || v == V_TRUE) return 4;
+  if (IS_CPTR(v)) return 9;
+  if (IS_PTR(v)) {
+    uint8_t t = ((ObjHeader*)AS_PTR(v))->type;
+    if (t == OBJ_CLOSURE) return 5;
+    if (t == OBJ_TABLE) return 6;
+    if (t == OBJ_GROW) return 7;
+    if (t == OBJ_ACTOR) return 8;
+  }
+  return 0;
+}
 static inline Val ffi_box_u64(uint64_t x) {
   if (x <= (uint64_t)INT32_MAX) return MKINT((int32_t)x);
   if ((int64_t)x >= 0) return val_mkdbl((double)(int64_t)x);

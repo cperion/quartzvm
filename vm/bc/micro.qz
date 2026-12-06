@@ -395,6 +395,48 @@ c.unit micro = do
     u32 npc
   end
 
+  static fun mb_is_patched(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)roots;"
+    let b = get_b (a[0])
+    if b.is_arena == 0 then vm_error "micro: is_patched requires an arena" end
+    let sid = req_int(a[1], "stub_id")
+    if sid >= 0 and i32 sid < b.patch_target.len and b.patch_target.data[sid] >= i32 0 then
+      return V_TRUE
+    end
+    V_FALSE
+  end
+
+  static fun mb_resolve(a: ptr Val, n: int, roots: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)roots;"
+    let b = get_b (a[0])
+    if b.is_arena == 0 then vm_error "micro: resolve requires an arena" end
+    let sid = req_int(a[1], "stub_id")
+    let npc = req_int(a[2], "target_pc")
+    if sid >= 0 and i32 sid < b.patch_target.len and b.patch_target.data[sid] >= i32 0 then
+      return V_FALSE
+    end
+    if sid < 0 or i32 sid >= b.patch_pc.len or b.patch_pc.data[sid] < i32 0 then
+      vm_error("micro: invalid patch stub %d", int sid)
+    end
+    let p = b.p
+    if npc < 0 or u32 npc >= p.ncode or p.leader[npc] == u8 0 or p.depth[npc] != u8 0 then
+      vm_error("micro: resolve target %d is not a valid depth-0 leader", int npc)
+    end
+    let patch_pc = u32 (b.patch_pc.data[sid])
+    let off = npc - i32 (patch_pc + u32 2)
+    if off < -32768 or off > 32767 then vm_error "micro: patch jump offset out of range" end
+    jit_lock ()
+    for b.patch_target.len <= i32 sid do
+      b.patch_target:push (-1)
+    end
+    b.patch_target.data[sid] = npc
+    let v = u32 off
+    p.code[patch_pc]         = u16 ((BC_EXT << 8) | int ((v >> 8) & u32 255))
+    p.code[patch_pc + u32 1] = u16 ((BC_JMP << 8) | int (v & u32 255))
+    jit_unlock ()
+    V_TRUE
+  end
+
   static fun mb_proto(a: ptr Val, n: int, roots: ptr GcRoots): Val =
     raw.stmt "(void)n; (void)roots;"
     let b = get_b (a[0])
@@ -821,9 +863,11 @@ c.unit micro = do
       [ name = "opr",     nargs = 4, fn = mb_opr     ],
       [ name = "jmp",     nargs = 3, fn = mb_jmp     ],
       [ name = "finish",  nargs = 1, fn = mb_finish  ],
-      [ name = "arena",   nargs = 4, fn = mb_arena   ],
-      [ name = "patch",   nargs = 2, fn = mb_patch   ],
-      [ name = "jmp_pc",  nargs = 3, fn = mb_jmp_pc  ],
+      [ name = "arena",      nargs = 4, fn = mb_arena   ],
+      [ name = "patch",      nargs = 2, fn = mb_patch   ],
+      [ name = "is_patched", nargs = 2, fn = mb_is_patched ],
+      [ name = "resolve",    nargs = 3, fn = mb_resolve ],
+      [ name = "jmp_pc",     nargs = 3, fn = mb_jmp_pc  ],
       [ name = "commit",  nargs = 255, fn = mb_commit ],
       [ name = "closure", nargs = 1, fn = mb_closure ],
       [ name = "stamp",   nargs = 7, fn = mb_stamp   ]

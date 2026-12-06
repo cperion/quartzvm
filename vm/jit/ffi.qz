@@ -221,10 +221,10 @@ fun emit_ffi () = c.within do
       if d0 < 0 or arg_v[i].loc != u8 LOC_CONST then continue () end
       let at = int (sp.args[i]); let ti = tags[i]; let kv = arg_v[i].kval
       if at == CT_GROW then
-        emit_movimm(d0, u64 (uintptr (as_ptr ObjGrow kv)))
+        emit_movimm_h(d0, u64 (uintptr (as_ptr ObjGrow kv)), u8 QH_PTR)
         t0 (U2 UOP_GROW_LEN (d0 + 1) d0); t0 (U2 UOP_GROW_DATA d0 d0)
       else if (at == CT_CPTR or at == CT_CSTR) and ti == TG_GROW and not (is_str kv) then
-        emit_movimm(d0, u64 (uintptr (as_ptr ObjGrow kv))); t0 (U2 UOP_GROW_DATA d0 d0)
+        emit_movimm_h(d0, u64 (uintptr (as_ptr ObjGrow kv)), u8 QH_PTR); t0 (U2 UOP_GROW_DATA d0 d0)
       else
         var u64 imm = u64 0
         if at == CT_CPTR or at == CT_CSTR then

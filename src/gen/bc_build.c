@@ -220,6 +220,12 @@ uint32_t asm_fn_const_fn(int fid, const char *fn_nm);
 uint32_t asm_fn_const_name(int fid, const char *fn_nm);
 Proto *asm_fn_finish(int fid, int nlocals);
 Program *asm_finish(const char *entry);
+int asm_base_nprotos(void);
+uint64_t asm_prelude_raw_hash(void);
+uint64_t asm_prelude_hash(void);
+void asm_run_prelude_qasm(void);
+Proto *asm_alloc_proto(void);
+uint32_t asm_alloc_global(const char *name, int is_const, int is_once);
 Proto *asm_register_proto(Proto *p);
 static inline void CStrs_push(CStrs *g, char *v);
 static inline void U8Vec_push(U8Vec *g, uint8_t v);
@@ -286,6 +292,7 @@ static uint8_t g_base_vararg = (uint8_t)0;
 #include "prelude_gen.h"
 static SavedBcUnit g_saved_units[4] = {0};
 static int g_nsaved_units = 0;
+static uint64_t g_prelude_raw_hash = (uint64_t)0;
 static inline size_t cstk_used_id(int id) {
   CStack *s = &t_cstk[id];
   if (s->slab == NULL) {
@@ -1005,6 +1012,9 @@ void asm_begin(const char *path) {
   diag_init(root);
   obs_init(root);
   vm_set_field(root, "micro", MKPTR(micro_init()));
+  vm_set_field(root, "loadbin", MKPTR(vm_mk_builtin("@loadbin", 255, (BuiltinFn)qbin_loadbin_fn, 0)));
+  vm_set_field(root, "savebin", MKPTR(vm_mk_builtin("@savebin", 255, (BuiltinFn)qbin_savebin_fn, 0)));
+  types_seal();
   t_unwind = unw.prev;
   gc_immortal_end();
   g_globals[gm] = MKPTR(root);
@@ -1075,31 +1085,33 @@ void asm_begin(const char *path) {
   P.nglobals = (uint32_t)g_gnames.len;
   g_prog = &P;
   if (getenv("QUARTZ_NO_PRELUDE") == NULL) {
-    asm_prelude(qz_prelude_qasm);
-    for (int32_t i = (int32_t)0; i < g_fns.len; i++) {
-      if (g_fns.data[i].proto != NULL) {
-        g_fns.data[i].proto->shape_pure = (uint8_t)1;
-      }
-    }
-    int changed = 1;
-    while (changed != 0) {
-      changed = 0;
+    if (qbin_try_load_prelude() == 0) {
+      asm_prelude(qz_prelude_qasm);
       for (int32_t i = (int32_t)0; i < g_fns.len; i++) {
-        Proto *q = g_fns.data[i].proto;
-        if ((q == NULL) || (q->shape_pure == (uint8_t)0)) {
-          continue;
+        if (g_fns.data[i].proto != NULL) {
+          g_fns.data[i].proto->shape_pure = (uint8_t)1;
         }
-        uint32_t pc = 0;
-        while (pc < q->ncode) {
-          Ins ins = bc_decode(q->code, pc);
-          int cls = (int)bc_info[ins.op].cls;
-          bool bad = (cls == CLS_CALL_S) || (cls == CLS_TAILCALL_S) || (cls == CLS_ITER) || (cls == CLS_SETF) || (cls == CLS_SETI) || (cls == CLS_PUSH) || ((P.has_meta != (uint8_t)0) && ((cls == CLS_REG_PRIM) || (cls == CLS_BINOP_S) || (cls == CLS_BINOP_SI) || (cls == CLS_UNOP_S) || (cls == CLS_GETF) || (cls == CLS_PRINT))) || (((cls == CLS_CALL_STATIC) || (cls == CLS_TAILCALL_STATIC)) && (((ObjClosure *)AS_PTR(q->consts[ins.a]))->proto->shape_pure == (uint8_t)0));
-          if (bad) {
-            q->shape_pure = (uint8_t)0;
-            changed = 1;
-            break;
+      }
+      int changed = 1;
+      while (changed != 0) {
+        changed = 0;
+        for (int32_t i = (int32_t)0; i < g_fns.len; i++) {
+          Proto *q = g_fns.data[i].proto;
+          if ((q == NULL) || (q->shape_pure == (uint8_t)0)) {
+            continue;
           }
-          pc = pc + (uint32_t)ins.len;
+          uint32_t pc = 0;
+          while (pc < q->ncode) {
+            Ins ins = bc_decode(q->code, pc);
+            int cls = (int)bc_info[ins.op].cls;
+            bool bad = (cls == CLS_CALL_S) || (cls == CLS_TAILCALL_S) || (cls == CLS_ITER) || (cls == CLS_SETF) || (cls == CLS_SETI) || (cls == CLS_PUSH) || ((P.has_meta != (uint8_t)0) && ((cls == CLS_REG_PRIM) || (cls == CLS_BINOP_S) || (cls == CLS_BINOP_SI) || (cls == CLS_UNOP_S) || (cls == CLS_GETF) || (cls == CLS_PRINT))) || (((cls == CLS_CALL_STATIC) || (cls == CLS_TAILCALL_STATIC)) && (((ObjClosure *)AS_PTR(q->consts[ins.a]))->proto->shape_pure == (uint8_t)0));
+            if (bad) {
+              q->shape_pure = (uint8_t)0;
+              changed = 1;
+              break;
+            }
+            pc = pc + (uint32_t)ins.len;
+          }
         }
       }
     }
@@ -2022,6 +2034,135 @@ Program *asm_finish(const char *entry) {
   P.nglobals = (uint32_t)g_gnames.len;
   g_prog = &P;
   return &P;
+}
+
+int asm_base_nprotos(void) {
+  return (int)g_base_nprotos;
+}
+
+uint64_t asm_prelude_raw_hash(void) {
+  if (g_prelude_raw_hash != (uint64_t)0) {
+    return g_prelude_raw_hash;
+  }
+  uint64_t h = 14695981039346656037ull;
+  const char *s = qz_prelude_qasm;
+  if (s != NULL) {
+    size_t n = strlen(s);
+    for (size_t i = (size_t)0; i < n; i++) {
+      h = (h ^ (uint64_t)(uint8_t)s[i]) * 1099511628211ull;
+    }
+  }
+  g_prelude_raw_hash = (h == (uint64_t)0) ? (uint64_t)1 : h;
+  return g_prelude_raw_hash;
+}
+
+uint64_t asm_prelude_hash(void) {
+  uint64_t h = 14695981039346656037ull;
+  if (getenv("QUARTZ_NO_PRELUDE") == NULL) {
+    h = (h ^ asm_prelude_raw_hash()) * 1099511628211ull;
+  }
+  h = (h ^ (uint64_t)g_base_nprotos) * 1099511628211ull;
+  return h;
+}
+
+void asm_run_prelude_qasm(void) {
+  asm_prelude(qz_prelude_qasm);
+  for (int32_t i = (int32_t)0; i < g_fns.len; i++) {
+    if (g_fns.data[i].proto != NULL) {
+      g_fns.data[i].proto->shape_pure = (uint8_t)1;
+    }
+  }
+  int changed = 1;
+  while (changed != 0) {
+    changed = 0;
+    for (int32_t i = (int32_t)0; i < g_fns.len; i++) {
+      Proto *q = g_fns.data[i].proto;
+      if ((q == NULL) || (q->shape_pure == (uint8_t)0)) {
+        continue;
+      }
+      uint32_t pc = 0;
+      while (pc < q->ncode) {
+        Ins ins = bc_decode(q->code, pc);
+        int cls = (int)bc_info[ins.op].cls;
+        bool bad = (cls == CLS_CALL_S) || (cls == CLS_TAILCALL_S) || (cls == CLS_ITER) || (cls == CLS_SETF) || (cls == CLS_SETI) || (cls == CLS_PUSH) || ((P.has_meta != (uint8_t)0) && ((cls == CLS_REG_PRIM) || (cls == CLS_BINOP_S) || (cls == CLS_BINOP_SI) || (cls == CLS_UNOP_S) || (cls == CLS_GETF) || (cls == CLS_PRINT))) || (((cls == CLS_CALL_STATIC) || (cls == CLS_TAILCALL_STATIC)) && (((ObjClosure *)AS_PTR(q->consts[ins.a]))->proto->shape_pure == (uint8_t)0));
+        if (bad) {
+          q->shape_pure = (uint8_t)0;
+          changed = 1;
+          break;
+        }
+        pc = pc + (uint32_t)ins.len;
+      }
+    }
+  }
+  for (int32_t i = (int32_t)0; i < g_fns.len; i++) {
+    FnSrc *f = &g_fns.data[i];
+    PbItems_free(&f->items);
+    Labels_free(&f->labels);
+    Ints_free(&f->lbl_item);
+    Lits_free(&f->lits);
+    Ints_free(&f->nmap);
+    if (f->loc_dbg != NULL) {
+      free(f->loc_dbg);
+      f->loc_dbg = NULL;
+    }
+  }
+  g_fns.len = (int32_t)0;
+  for (int32_t i = (int32_t)1; i < g_gnames.len; i++) {
+    free(g_gnames.data[i]);
+    g_globals[i] = V_NIL;
+  }
+  CStrs_trunc(&g_gnames, (int32_t)(int32_t)1);
+  U8Vec_trunc(&g_gconst, (int32_t)(int32_t)1);
+  U8Vec_trunc(&g_gonce, (int32_t)(int32_t)1);
+  P.protos = g_protos.data;
+  P.nprotos = (int)g_protos.len;
+  P.gnames = g_gnames.data;
+  P.gconst = g_gconst.data;
+  P.gonce = g_gonce.data;
+  P.nglobals = (uint32_t)g_gnames.len;
+}
+
+Proto *asm_alloc_proto(void) {
+  Proto *q = NULL;
+  pthread_mutex_t *mp = &g_proto_mu;
+  pthread_mutex_lock(mp);
+  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+  t_unwind = &unw;
+  q = ProtoPool_alloc(&g_proto_pool);
+  memset(q, 0, sizeof(Proto));
+  Proto *pv = q;
+  pv->id = (uint16_t)g_protos.len;
+  ProtosP_push(&g_protos, pv);
+  P.protos = g_protos.data;
+  P.nprotos = (int)g_protos.len;
+  P.gnames = g_gnames.data;
+  P.gconst = g_gconst.data;
+  P.gonce = g_gonce.data;
+  P.nglobals = (uint32_t)g_gnames.len;
+  t_unwind = unw.prev;
+  pthread_mutex_unlock(mp);
+  return q;
+}
+
+uint32_t asm_alloc_global(const char *name, int is_const, int is_once) {
+  asm_lock();
+  if ((uint32_t)g_gnames.len >= MAX_GLOBALS) {
+    asm_unlock(NULL);
+    die("too many globals");
+  }
+  uint32_t id = (uint32_t)g_gnames.len;
+  CStrs_push(&g_gnames, strdup((name != NULL) ? name : ""));
+  U8Vec_push(&g_gconst, (uint8_t)((is_const != 0) ? 1 : 0));
+  U8Vec_push(&g_gonce, (uint8_t)((is_once != 0) ? 1 : 0));
+  g_globals[id] = V_NIL;
+  P.protos = g_protos.data;
+  P.nprotos = (int)g_protos.len;
+  P.gnames = g_gnames.data;
+  P.gconst = g_gconst.data;
+  P.gonce = g_gonce.data;
+  P.nglobals = (uint32_t)g_gnames.len;
+  asm_unlock(NULL);
+  return id;
 }
 
 Proto *asm_register_proto(Proto *p) {

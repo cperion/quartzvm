@@ -82,7 +82,17 @@ build/prelude_gen.h: vm/prelude/prelude.qz vm/spec/core_spec.qz
 		cp src/gen/seed/prelude_gen.h build/; \
 	fi
 
-build/vm_%.o: src/gen/%.c build/objs.h build/vm.h build/stencils_gen.h build/sem_gen.h build/prelude_gen.h src/tilevm_actor.h
+build/prelude.qbin: build/prelude_gen.h build/stencils_gen.h
+	@mkdir -p build
+	@if [ -n "$(QZGEN)" ] && QUARTZ_NO_PRELUDE=1 $(QZGEN) aot-prelude -o $@ 2>/dev/null; then \
+		true; \
+	elif [ -f src/gen/seed/prelude.qbin ]; then \
+		cp src/gen/seed/prelude.qbin $@; \
+	else \
+		: > $@; \
+	fi
+
+build/vm_%.o: src/gen/%.c build/objs.h build/vm.h build/stencils_gen.h build/sem_gen.h build/prelude_gen.h build/prelude.qbin src/tilevm_actor.h
 	$(CC) $(RTFLAGS) -c $< -o $@
 build/sem_gen.o: build/sem_gen.c build/objs.h build/vm.h build/sem_gen.h
 	$(CC) $(RTFLAGS) -c $< -o $@
@@ -136,10 +146,11 @@ bootstrap:
 bootstrap-vm: bootstrap
 
 # Refresh the cold-start seeds (src/gen/seed/) from the headers, stencils, and tables in build/:
-seed: build/objs.h build/vm.h build/stencils_gen.h build/sem_gen.c build/prelude_gen.h
+seed: build/objs.h build/vm.h build/stencils_gen.h build/sem_gen.c build/prelude_gen.h quartz
+	QUARTZ_NO_PRELUDE=1 ./quartz aot-prelude -o build/prelude.qbin
 	cp build/objs.h build/vm.h build/sem_gen.c build/sem_gen.h build/int_table.c build/svm_gen.c \
 	   build/st_jit_*.c build/st_int_*.c build/st_vec_*.c build/stencils_gen.h build/stencils.bin \
-	   build/prelude_gen.h src/gen/seed/
+	   build/prelude_gen.h build/prelude.qbin src/gen/seed/
 
 verify-fixpoint: quartz build/.gen build/stencils_gen.h
 	@rm -rf build/fixpoint && mkdir -p build/fixpoint

@@ -1,0 +1,430 @@
+-- examples/staged_actor_shader.qz — Multi-Actor Staged Pixel-Shader & Parallel Tile Scheduler
+--
+-- Shows live runtime scheduling via `lib/staged.qz` + OS-thread Quartz actors + `lib/sdl3`:
+--   1. Shaders are pure Stage-0 Quartz combinators (zero runtime AST dispatch or closures per pixel).
+--   2. When switching shaders or worker counts, the main thread calls `staged.jit` (~2 ms) to compile
+--      a fresh native `tile_worker(self: actor)` with the selected shader unrolled in registers,
+--      drains old workers, spawns `N` fresh OS-thread actors (~0.11 ms each), and streams strips.
+--   3. Replies assemble zero-copy into a streaming `PixelSurface` (`memcpy`) for SDL3 + SDL3_ttf HUD.
+--
+-- Usage:
+--   ./quartz run examples/staged_actor_shader.qz
+--   ./quartz run examples/staged_actor_shader.qz --dump --bench 60
+--   SDL_VIDEO_DRIVER=dummy ./quartz run --stats examples/staged_actor_shader.qz --headless 30
+
+import lib.staged
+import lib.sdl3
+
+let args = @.args
+fun parse_cli () =
+  var bench_n = 0
+  var head_n = 0
+  var do_dump = false
+  var i = 0
+  for i < args.len do
+    if args[i] == "--bench" and i + 1 < args.len then
+      bench_n = (args[i + 1]):to_int (); i = i + 2
+    else if args[i] == "--headless" and i + 1 < args.len then
+      head_n = (args[i + 1]):to_int (); i = i + 2
+    else if args[i] == "--dump" then
+      do_dump = true; i = i + 1
+    else
+      i = i + 1
+    end
+  end
+  def .bench_n; .head_n; .do_dump end
+end
+let CLI = parse_cli ()
+
+extern libm "libm.so.6" = def
+  sin   = fun (dbl): dbl
+  cos   = fun (dbl): dbl
+  sqrt  = fun (dbl): dbl
+  atan2 = fun (dbl, dbl): dbl
+end
+
+-- Capture host builtins so `staged` block `VOCAB` shadowing never hides them
+let g_recv = actor.recv
+let g_send = actor.send
+let g_i32  = grow.i32
+let libc_memcpy = (sdl3.raw.libc).memcpy
+
+-- ── 1. Stage-0 Shader Combinators & 5 Live-Hot-Swappable Shaders ─────────────
+fun palette(M, x, br, bg, bb, pr, pg, pb) =
+  let ph = 6.28318530718 * x
+  let r = br + 0.45 * (M.cos (ph + pr))
+  let g = bg + 0.45 * (M.cos (ph + pg))
+  let b = bb + 0.45 * (M.cos (ph + pb))
+  r, g, b
+end
+
+fun shader_plasma(M, u, v, t, mx, my) =
+  let dx = u - mx
+  let dy = v - my
+  let d  = M.sqrt (dx * dx + dy * dy + 0.02)
+  let s1 = M.sin (u * 3.8 + t * 1.4)
+  let s2 = M.cos (v * 4.2 - t * 1.1)
+  let s3 = M.sin ((u + v) * 3.1 + t * 0.9)
+  let s4 = M.sin (d * 10.5 - t * 3.2)
+  let x  = (s1 + s2 + s3 + s4) * 0.25 + t * 0.08
+  palette(M, x, 0.52, 0.50, 0.54, 0.0, 2.094, 4.188)
+end
+
+fun shader_tunnel(M, u, v, t, mx, my) =
+  let dx = u - mx * 0.35
+  let dy = v - my * 0.35
+  let r  = M.sqrt (dx * dx + dy * dy) + 0.06
+  let a  = M.atan2(dy, dx)
+  let inv_r = 0.85 / r + t * 1.4
+  let twist = a * 2.546479 + M.sin (inv_r * 0.6) * 1.2
+  let pat = M.sin (inv_r * 3.2) * M.cos (twist * 2.0)
+  let shade = if r > 1.0 then 1.0 else r end
+  let rr, gg, bb = palette(M, pat * 0.4 + inv_r * 0.09, 0.48, 0.52, 0.56, 0.4, 1.9, 3.6)
+  rr * shade, gg * shade, bb * shade
+end
+
+fun shader_metaballs(M, u, v, t, mx, my) =
+  let b1x, b1y = M.cos (t * 1.1) * 0.72, M.sin (t * 1.5) * 0.48
+  let b2x, b2y = M.sin (t * 0.8 + 1.8) * 0.85, M.cos (t * 1.2) * 0.52
+  let b3x, b3y = M.cos (t * 1.7 + 3.2) * 0.55, M.sin (t * 0.9 + 2.4) * 0.62
+  let f1 = 0.045 / ((u - b1x) * (u - b1x) + (v - b1y) * (v - b1y) + 0.015)
+  let f2 = 0.045 / ((u - b2x) * (u - b2x) + (v - b2y) * (v - b2y) + 0.015)
+  let f3 = 0.040 / ((u - b3x) * (u - b3x) + (v - b3y) * (v - b3y) + 0.015)
+  let f4 = 0.055 / ((u - mx) * (u - mx) + (v - my) * (v - my) + 0.018)
+  let energy = f1 + f2 + f3 + f4
+  let glow = M.sin (energy * 1.4 - t * 2.0) * 0.35 + energy * 0.16
+  let rr, gg, bb = palette(M, glow, 0.52, 0.46, 0.54, 0.2, 1.4, 3.8)
+  let rim = if energy > 1.8 then 0.25 else 0.0 end
+  rr + rim, gg + rim * 0.8, bb + rim * 0.4
+end
+
+fun shader_kaleido(M, u, v, t, mx, my) =
+  let dx = u - mx * 0.25
+  let dy = v - my * 0.25
+  let r  = M.sqrt (dx * dx + dy * dy)
+  let a  = M.atan2(dy, dx)
+  let fold = M.cos (a * 6.0 + t * 0.7) * r
+  let ring = M.sin (r * 9.0 - t * 2.8)
+  let weave = M.cos (fold * 5.2 + ring * 1.8)
+  let rr, gg, bb = palette(M, weave * 0.35 + r * 0.45 - t * 0.15, 0.50, 0.52, 0.56, 0.0, 1.8, 3.2)
+  let vig = 1.0 / (1.0 + r * r * 0.45)
+  rr * vig, gg * vig, bb * vig
+end
+
+fun shader_ripples(M, u, v, t, mx, my) =
+  let d1 = M.sqrt ((u + 0.55) * (u + 0.55) + v * v)
+  let d2 = M.sqrt ((u - 0.55) * (u - 0.55) + v * v)
+  let d3 = M.sqrt ((u - mx) * (u - mx) + (v - my) * (v - my))
+  let wv = (M.sin (d1 * 18.0 - t * 4.0) + M.sin (d2 * 18.0 - t * 3.6) + M.sin (d3 * 22.0 - t * 5.0)) * 0.333
+  palette(M, wv * 0.45 + 0.5 + t * 0.06, 0.46, 0.52, 0.58, 0.8, 2.3, 4.1)
+end
+
+let SHADERS = [
+  [ name = "Plasma Vortex",     fn = shader_plasma ],
+  [ name = "Hyperbolic Tunnel", fn = shader_tunnel ],
+  [ name = "Solar Metaballs",   fn = shader_metaballs ],
+  [ name = "Kaleidoscope",      fn = shader_kaleido ],
+  [ name = "Ripple Lattice",    fn = shader_ripples ]
+]
+
+-- ── 2. Staged Actor Tile Worker (`lib/staged.qz`) ────────────────────────────
+fun make_shader_unit shader_fn =
+  do
+    let recv   = lift(g_recv,     "actor.recv")
+    let send   = lift(g_send,     "actor.send")
+    let mk_i32 = lift(g_i32,      "grow.i32")
+    let csin   = lift(libm.sin,   "libm.sin")
+    let ccos   = lift(libm.cos,   "libm.cos")
+    let csqrt  = lift(libm.sqrt,  "libm.sqrt")
+    let catan2 = lift(libm.atan2, "libm.atan2")
+    let M      = [ sin = csin, cos = ccos, sqrt = csqrt, atan2 = catan2 ]
+
+    staged fun tile_worker(self: actor): int =
+      var grow buf = mk_i32 1
+      var bool running = true
+      for running do
+        let job = recv ()
+        if job.stop then
+          running = false
+        else
+          let int w  = job.w
+          let int h  = job.h
+          let int y0 = job.y0
+          let int y1 = job.y1
+          let int n  = (y1 - y0) * w
+          if buf.len != n then buf = mk_i32 n end
+
+          let dbl inv_h = 2.0 / dbl h
+          let dbl half_w = dbl w * 0.5
+          let dbl half_h = dbl h * 0.5
+          let dbl t  = job.t
+          let dbl mx = job.mx
+          let dbl my = job.my
+          var int off = 0
+
+          for y in staged.range(y0, y1) do
+            let dbl v = (dbl y - half_h) * inv_h
+            for x in staged.range(0, w) do
+              let dbl u = (dbl x - half_w) * inv_h
+              let rf, gf, bf = shader_fn(M, u, v, t, mx, my)
+              var int ri = int (rf * 255.0)
+              var int gi = int (gf * 255.0)
+              var int bi = int (bf * 255.0)
+              if ri < 0 then ri = 0 end
+              if ri > 255 then ri = 255 end
+              if gi < 0 then gi = 0 end
+              if gi > 255 then gi = 255 end
+              if bi < 0 then bi = 0 end
+              if bi > 255 then bi = 255 end
+              buf[off] = (255 << 24) | (ri << 16) | (gi << 8) | bi
+              off = off + 1
+            end
+          end
+
+          let pkt = new_table ()
+          pkt.y0   = y0
+          pkt.n    = n
+          pkt.rows = buf
+          send(job.reply, pkt)
+        end
+      end
+      0
+    end
+  end
+end
+
+-- ── 3. Dynamic Actor Pool Scheduler (Hot-Swap Kernels & Worker Count) ────────
+fun make_scheduler () =
+  let me = actor.self ()
+  let st = [
+    workers    = grow (),
+    unit       = nil,
+    shader_idx = 0,
+    n_workers  = 4,
+    stage_ms   = 0.0,
+    spawn_ms   = 0.0
+  ]
+
+  fun stop_all () =
+    var i = 0
+    for i < st.workers.len do actor.send(st.workers[i], [ stop = true ]); i = i + 1 end
+    i = 0
+    for i < st.workers.len do actor.join (st.workers[i]); i = i + 1 end
+    st.workers = grow ()
+  end
+
+  fun deploy(shader_idx, n_workers) =
+    stop_all ()
+    let unit = make_shader_unit (SHADERS[shader_idx].fn)
+    let ts0 = @sys.clock ()
+    let M = staged.jit unit
+    let ts1 = @sys.clock ()
+    let fn = M.tile_worker
+
+    let ws = grow ()
+    var i = 0
+    for i < n_workers do
+      ws:push (actor.spawn fn)
+      i = i + 1
+    end
+    let ts2 = @sys.clock ()
+
+    st.workers    = ws
+    st.unit       = unit
+    st.shader_idx = shader_idx
+    st.n_workers  = n_workers
+    st.stage_ms   = (ts1 - ts0) * 1000.0
+    st.spawn_ms   = (ts2 - ts1) * 1000.0
+  end
+
+  fun render_frame(pixels, w, h, t, mx, my) =
+    let nw = st.workers.len
+    let rows_per = int (h / nw)
+    var y0 = 0
+    var i = 0
+    for i < nw do
+      let y1 = if i + 1 == nw then h else y0 + rows_per end
+      actor.send(st.workers[i], [ stop = false, w = w, h = h, y0 = y0, y1 = y1, t = t, mx = mx, my = my, reply = me ])
+      y0 = y1
+      i = i + 1
+    end
+    let px_ptr = cptr pixels
+    i = 0
+    for i < nw do
+      let pkt = actor.recv ()
+      let _m = libc_memcpy(ffi.ptr_add(px_ptr, pkt.y0 * w * 4), pkt.rows, pkt.n * 4)
+      i = i + 1
+    end
+  end
+
+  fun dump () = staged.text (st.unit)
+
+  def .deploy; .render_frame; .stop_all; .dump; state = st end
+end
+
+-- ── 4. Scaling Benchmark Mode (`--bench N`) ──────────────────────────────────
+fun fmt1 v = str (int (v * 10.0 + 0.5) / 10.0)
+
+fun run_scaling_bench nframes =
+  let W, H = 480, 270
+  let pixels = grow.i32 (W * H)
+  let sched = make_scheduler ()
+  defer sched.stop_all ()
+
+  print ("=== Multi-Actor Staged Shader Scaling (" .. str W .. "x" .. str H .. " x " .. str nframes .. " frames) ===")
+  var base_ms = 0.0
+  for nw in [1, 2, 4, 8] do
+    sched.deploy(0, nw)
+    -- 2 warmup frames for worker JIT
+    sched.render_frame(pixels, W, H, 0.1, 0.0, 0.0)
+    sched.render_frame(pixels, W, H, 0.2, 0.0, 0.0)
+    let t0 = @sys.clock ()
+    var f = 0
+    for f < nframes do
+      sched.render_frame(pixels, W, H, dbl f * 0.03, 0.2, -0.1)
+      f = f + 1
+    end
+    let wall_ms = (@sys.clock () - t0) * 1000.0
+    if nw == 1 then base_ms = wall_ms end
+    let fps = dbl nframes / (wall_ms / 1000.0)
+    let mpix = dbl (nframes * W * H) / (wall_ms * 1000.0)
+    let sp = base_ms / wall_ms
+    print (
+      "  " .. str nw .. " actors: " .. fmt1 wall_ms .. " ms (" ..
+      str (int fps) .. " fps, " .. fmt1 mpix .. " Mpx/s, " ..
+      fmt1 sp .. "x) | stage=" .. fmt1 (sched.state.stage_ms) ..
+      " ms, spawn=" .. fmt1 (sched.state.spawn_ms) .. " ms"
+    )
+  end
+
+  print "\n=== Live Hot-Swap Test (4 actors across all 5 staged shaders) ==="
+  var si = 0
+  for si < SHADERS.len do
+    sched.deploy(si, 4)
+    sched.render_frame(pixels, W, H, 1.0, 0.0, 0.0)
+    let sample = pixels[(H >> 1) * W + (W >> 1)]
+    print (
+      "  [" .. str (si + 1) .. "] " .. SHADERS[si].name ..
+      ": stage=" .. fmt1 (sched.state.stage_ms) ..
+      " ms, spawn=" .. fmt1 (sched.state.spawn_ms) ..
+      " ms, center_argb=" .. str sample
+    )
+    si = si + 1
+  end
+
+  if CLI.do_dump then
+    sched.deploy(0, 4)
+    print "\n=== `staged.text` output for Shader 1 (Plasma Vortex) ==="
+    print (sched.dump ())
+  end
+end
+
+-- ── 5. Interactive SDL3 Showcase / Headless App ──────────────────────────────
+fun run_app () =
+  let W, H = 480, 270
+  let WIN_W, WIN_H = 960, 580
+  let font_path = "/usr/share/fonts/adwaita-mono-fonts/AdwaitaMono-Regular.ttf"
+  let is_headless = CLI.head_n > 0
+
+  let sched = make_scheduler ()
+  defer sched.stop_all ()
+  sched.deploy(0, 4)
+
+  if CLI.do_dump and CLI.bench_n == 0 then
+    print "=== `staged.text` output for Shader 1 (Plasma Vortex) ==="
+    print (sched.dump ())
+  end
+
+  fun in_window wctx =
+    let ..wctx
+    let tex = create_texture(W, H, [ access = TextureAccess.streaming, scale = Scale.linear, blend = Blend.none ])
+    let pixels = grow.i32 (W * H)
+
+    sdl3.with_text_engine raw_renderer:
+      let font = open_font(font_path, 14.0)
+      let hud = font:text "Staged Actor Shader"
+      hud:color (Color.white)
+
+      let t0 = @sys.clock ()
+      let total = frames:
+        for ev in events () do
+          ev def
+            ..IgnoreEvents
+            fun Quit () = stop ()
+            fun KeyDown k =
+              let kc = k.key
+              if kc == Key.escape then stop ()
+              else if kc == Key.space and not k.repeat then
+                sched.deploy((sched.state.shader_idx + 1) % SHADERS.len, sched.state.n_workers)
+              else if kc == 119 and not k.repeat then   -- W = cycle 1 -> 2 -> 4 -> 8 workers
+                let cur_n = sched.state.n_workers
+                let nxt_n = if cur_n == 1 then 2 else if cur_n == 2 then 4 else if cur_n == 4 then 8 else 1 end
+                sched.deploy(sched.state.shader_idx, nxt_n)
+              else if kc == 100 and not k.repeat then   -- D = dump generated .qz
+                print (sched.dump ())
+              else if kc >= 49 and kc <= 53 and not k.repeat then
+                sched.deploy(kc - 49, sched.state.n_workers)
+              end
+            end
+          end
+        end
+
+        let ws = window_size ()
+        let nx = (mouse.x () / dbl (ws.width) * 2.0 - 1.0) * (dbl W / dbl H)
+        let ny = mouse.y () / dbl (ws.height) * 2.0 - 1.0
+        sched.render_frame(pixels, W, H, elapsed, nx, ny)
+        tex:upload pixels
+
+        if frame % 6 == 0 then
+          let sname = SHADERS[sched.state.shader_idx].name
+          hud:set (
+            "[" .. str (sched.state.shader_idx + 1) .. "/5] " .. sname ..
+            " | actors=" .. str (sched.state.n_workers) ..
+            " | stage=" .. fmt1 (sched.state.stage_ms) .. "ms" ..
+            " | spawn=" .. fmt1 (sched.state.spawn_ms) .. "ms" ..
+            " | [1-5/Space] Shader  [W] Workers  [D] Dump"
+          )
+        end
+
+        draw:
+          clear (Color.rgb(12, 15, 22))
+          blit_scaled(tex, 0.0, 0.0, 960.0, 540.0)
+          hud:draw(12.0, 550.0)
+        end
+
+        if is_headless and frame + 1 >= CLI.head_n then stop () end
+      end
+
+      if is_headless then
+        let wall = @sys.clock () - t0
+        print (
+          "staged_actor_shader headless: " .. str total .. " frames (" ..
+          str W .. "x" .. str H .. ") on " .. str (sched.state.n_workers) ..
+          " actors in " .. fmt1 (wall * 1000.0) .. " ms (" ..
+          str (int (dbl total / wall)) .. " fps)"
+        )
+      end
+      total
+    end
+  end
+
+  if is_headless then
+    sdl3.hidden:
+    logical (sdl3.Logical.stretch):
+    window "Quartz Staged Actor Shader" WIN_W WIN_H in_window
+    end end
+  else
+    sdl3.vsync:
+    resizable:
+    title_fps:
+    logical (sdl3.Logical.stretch):
+    window "Quartz Staged Actor Shader" WIN_W WIN_H in_window
+    end end end end
+  end
+end
+
+if CLI.bench_n > 0 then
+  run_scaling_bench (CLI.bench_n)
+else
+  let _ = run_app ()
+end

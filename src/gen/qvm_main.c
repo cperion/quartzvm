@@ -19,7 +19,7 @@ static double now_s(void) {
 }
 
 static void show_usage(FILE *f) {
-  fprintf(f, "QuartzVM (qvm) — standalone Tile-Removal bytecode VM\n\nUsage:\n  qvm [options] <file.qasm>\n\nExecution tier:\n  --tier=jit|interp|stack    Select execution tier (default: jit)\n  --jit                      Tier 0: copy-and-patch x86-64 JIT (default)\n  --interp                   Tier 1: threaded micro-op interpreter\n  --stack                    Stack VM: wordcode handlers assembled from micro-ops (no LBBV)\n\nJIT / optimizer options:\n  --no-facts                 Disable LBBV tile removal (all DYN, generic tiles)\n  --no-super                 Disable peephole superinstruction fusion\n  --no-vec                   Disable LBBV vectorization\n  --cap=N                    Max versions per bytecode position before the generic one (1..255, default: 255)\n  --self-inline=N            Max recursive self-inline depth (default: 4)\n  --gc-stress[=N]            Force GC collection every N allocations (default: 13; 1 = every alloc)\n  --gc-audit                 Poison freed scope-stack memory (catches use after a scope exit)\n\nInspection & profiling:\n  --uops                     Print residual 3-address micro-ops as compiled\n  --profile-uops             Run Tier 1 and print top micro-ops & pairs\n  --stats                    Print JIT and GC statistics\n  --time                     Print execution time\n  --dump FILE                Dump compiled code arena to FILE\n  --pretty-errors            Render source snippets and carets on errors (auto on TTY)\n  --no-pretty-errors         Use compact single-line error output\n  -V, --version              Show version (0.2.0)\n  -h, --help                 Show this help\n");
+  fprintf(f, "QuartzVM (qvm) — standalone Tile-Removal bytecode VM\n\nUsage:\n  qvm [options] <file.qasm|.qbin>\n\nExecution tier:\n  --tier=jit|interp|stack    Select execution tier (default: jit)\n  --jit                      Tier 0: copy-and-patch x86-64 JIT (default)\n  --interp                   Tier 1: threaded micro-op interpreter\n  --stack                    Stack VM: wordcode handlers assembled from micro-ops (no LBBV)\n\nJIT / optimizer options:\n  --no-facts                 Disable LBBV tile removal (all DYN, generic tiles)\n  --no-super                 Disable peephole superinstruction fusion\n  --no-vec                   Disable LBBV vectorization\n  --sbbv                     Compile AOT with Static Basic Block Versioning (in-memory)\n  --sbbv-limit=N             Max SBBV versions per block before merge (implies --sbbv; default: 2)\n  --aot-strict               Disable hybrid runtime shape stubs under --sbbv\n  --cap=N                    Max versions per bytecode position before the generic one (1..255, default: 255)\n  --self-inline=N            Max recursive self-inline depth (default: 4)\n  --gc-stress[=N]            Force GC collection every N allocations (default: 13; 1 = every alloc)\n  --gc-audit                 Poison freed scope-stack memory (catches use after a scope exit)\n\nInspection & profiling:\n  --uops                     Print residual 3-address micro-ops as compiled\n  --profile-uops             Run Tier 1 and print top micro-ops & pairs\n  --stats                    Print JIT and GC statistics\n  --time                     Print execution time\n  --dump FILE                Dump compiled code arena to FILE\n  --pretty-errors            Render source snippets and carets on errors (auto on TTY)\n  --no-pretty-errors         Use compact single-line error output\n  -V, --version              Show version (0.2.0)\n  -h, --help                 Show this help\n");
 }
 
 int main(int argc, char **argv) {
@@ -73,6 +73,21 @@ int main(int argc, char **argv) {
       jit_novec = 1;
       continue;
     }
+    bool cond_6 = strcmp(a, "--sbbv") == 0;
+    if (cond_6) {
+      jit_sbbv = 1;
+      continue;
+    }
+    if (strncmp(a, "--sbbv-limit=", (size_t)13) == 0) {
+      jit_sbbv = 1;
+      jit_sbbv_limit = atoi(a + 13);
+      continue;
+    }
+    bool cond_7 = strcmp(a, "--aot-strict") == 0;
+    if (cond_7) {
+      jit_aot_strict = 1;
+      continue;
+    }
     if (strncmp(a, "--cap=", (size_t)6) == 0) {
       jit_cap = atoi(a + 6);
       continue;
@@ -81,8 +96,8 @@ int main(int argc, char **argv) {
       jit_self_inline = atoi(a + 14);
       continue;
     }
-    bool cond_6 = strcmp(a, "--gc-stress") == 0;
-    if (cond_6) {
+    bool cond_8 = strcmp(a, "--gc-stress") == 0;
+    if (cond_8) {
       gc_stress = 13;
       continue;
     }
@@ -90,46 +105,46 @@ int main(int argc, char **argv) {
       gc_stress = atoi(a + 12);
       continue;
     }
-    bool cond_7 = strcmp(a, "--gc-audit") == 0;
-    if (cond_7) {
+    bool cond_9 = strcmp(a, "--gc-audit") == 0;
+    if (cond_9) {
       gc_audit = 1;
       continue;
     }
-    bool cond_8 = strcmp(a, "--uops") == 0;
-    if (cond_8) {
+    bool cond_10 = strcmp(a, "--uops") == 0;
+    if (cond_10) {
       jit_trace = 1;
       continue;
     }
-    bool cond_9 = strcmp(a, "--profile-uops") == 0;
-    if (cond_9) {
+    bool cond_11 = strcmp(a, "--profile-uops") == 0;
+    if (cond_11) {
       jit_profile = 1;
       jit_tier = 1;
       use_stack = 0;
       continue;
     }
-    bool cond_10 = strcmp(a, "--stats") == 0;
-    if (cond_10) {
+    bool cond_12 = strcmp(a, "--stats") == 0;
+    if (cond_12) {
       show_stats = 1;
       continue;
     }
-    bool cond_11 = strcmp(a, "--time") == 0;
-    if (cond_11) {
+    bool cond_13 = strcmp(a, "--time") == 0;
+    if (cond_13) {
       show_time = 1;
       continue;
     }
-    bool cond_12 = strcmp(a, "--dump") == 0;
-    if (cond_12 && ((i + 1) < argc)) {
+    bool cond_14 = strcmp(a, "--dump") == 0;
+    if (cond_14 && ((i + 1) < argc)) {
       i = i + 1;
       dump_path = (const char *)argv[i];
       continue;
     }
-    bool cond_13 = strcmp(a, "--pretty-errors") == 0;
-    if (cond_13) {
+    bool cond_15 = strcmp(a, "--pretty-errors") == 0;
+    if (cond_15) {
       diag_pretty = 1;
       continue;
     }
-    bool cond_14 = strcmp(a, "--no-pretty-errors") == 0;
-    if (cond_14) {
+    bool cond_16 = strcmp(a, "--no-pretty-errors") == 0;
+    if (cond_16) {
       diag_pretty = 0;
       continue;
     }
@@ -152,14 +167,27 @@ int main(int argc, char **argv) {
   jit_init();
   gc_enabled = 0;
   gc_set_loading(1);
-  Program *prog = asm_load(path);
+  int is_qb = (int)((path != NULL) && (qbin_is_file(path) != 0));
+  Program *prog = NULL;
+  if (is_qb != 0) {
+    asm_begin(path);
+    char qerr[256] = {0};
+    if (qbin_load_file(path, &prog, qerr, sizeof(qerr)) == NULL) {
+      fprintf(stderr, "%s\n", qerr);
+      return 2;
+    }
+  } else {
+    prog = asm_load(path);
+  }
   gc_set_loading(0);
   gc_enabled = 1;
   double t0 = now_s();
   if (use_stack != 0) {
     svm_load(prog);
   } else {
-    jit_load(prog);
+    if (is_qb == 0) {
+      jit_load(prog);
+    }
   }
   Val result = jit_run(prog);
   if (result != V_NIL) {

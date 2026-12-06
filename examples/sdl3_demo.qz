@@ -1,0 +1,228 @@
+-- examples/sdl3_demo.qz — Quartz SDL3 Showcase
+--
+-- Combines:
+--   * Stacked window policies (`vsync`/`hidden`, `resizable`, `title_fps`)
+--   * 2,000 zero-copy batched particles (`RectBatch` + flat `grow.f64` physics)
+--   * Colored `VertexBatch` backdrop + offscreen `render_to` additive glow layer
+--   * Cached `SDL3_ttf` HUD (`with_text_engine`)
+--   * Parallel OS-thread Quartz audio synth actor feeding `with_audio`
+--
+-- Usage:
+--   ./quartz run examples/sdl3_demo.qz
+--   SDL_VIDEO_DRIVER=dummy SDL_AUDIO_DRIVER=dummy ./quartz run --stats examples/sdl3_demo.qz --headless 30
+
+import lib.sdl3
+
+extern libm "libm.so.6" = def
+  sin = fun (dbl): dbl
+  cos = fun (dbl): dbl
+end
+
+let args = @.args
+let headless_frames = if args.len >= 2 and args[0] == "--headless" then (args[1]):to_int () else 0 end
+let is_headless = headless_frames > 0
+
+-- ── Pure Particle Simulation Core ─────────────────────────────────────────────
+fun make_particles(count: int, width: int, height: int) =
+  let px = grow.f64 count
+  let py = grow.f64 count
+  let vx = grow.f64 count
+  let vy = grow.f64 count
+  let cx = dbl width * 0.5
+  let cy = dbl height * 0.5
+  var seed = 1337
+  var i = 0
+  for i < count do
+    seed = seed ^ (seed << 13)
+    seed = seed ^ ((seed >> 17) & 32767)
+    seed = seed ^ (seed << 5)
+    let r1 = seed & 2147483647
+    seed = seed ^ (seed << 13)
+    seed = seed ^ ((seed >> 17) & 32767)
+    seed = seed ^ (seed << 5)
+    let r2 = seed & 2147483647
+    let ang = dbl (r1 % 6283) / 1000.0
+    let rad = 24.0 + dbl (r2 % 220)
+    px[i] = cx + libm.cos ang * rad
+    py[i] = cy + libm.sin ang * rad
+    vx[i] = -1.0 * libm.sin ang * 1.6
+    vy[i] = libm.cos ang * 1.6
+    i = i + 1
+  end
+  def .count; .px; .py; .vx; .vy end
+end
+
+fun step_particles(ps, batch, attr_x: dbl, attr_y: dbl, pull: dbl, w: int, h: int) =
+  let fw = dbl w
+  let fh = dbl h
+  let px, py, vx, vy = ps.px, ps.py, ps.vx, ps.vy
+  batch:clear
+  var i = 0
+  let n = ps.count
+  for i < n do
+    var x = px[i]
+    var y = py[i]
+    let dx = attr_x - x
+    let dy = attr_y - y
+    let d2 = dx * dx + dy * dy + 64.0
+    let inv = pull / d2
+    let nvx = (vx[i] + dx * inv - dy * inv * 0.65) * 0.992
+    let nvy = (vy[i] + dy * inv + dx * inv * 0.65) * 0.992
+    x = x + nvx
+    y = y + nvy
+    if x < 0.0 then x = fw else if x >= fw then x = 0.0 end
+    if y < 0.0 then y = fh else if y >= fh then y = 0.0 end
+    px[i], py[i], vx[i], vy[i] = x, y, nvx, nvy
+    batch:push(x, y, 3.0, 3.0)
+    i = i + 1
+  end
+end
+
+-- ── Parallel Audio Synth Actor (Stereo 48kHz s16 packed in grow.i32) ──────────
+fun synth_actor(self: actor): int =
+  let two_pi = 6.283185307179586
+  let inv_sr = 1.0 / 48000.0
+  var phase_a = 0.0
+  var phase_b = 0.0
+  var chunks = 0
+  for true do
+    let msg = actor.recv ()
+    if msg.stop == true then return chunks end
+    let n = msg.frames
+    let freq = msg.freq
+    let buf = grow.i32 n
+    var i = 0
+    for i < n do
+      let s1 = libm.sin (phase_a * two_pi)
+      let s2 = libm.sin (phase_b * two_pi) * 0.5
+      let l = int ((s1 + s2) * 3200.0)
+      let r = int ((s1 - s2 * 0.6) * 3200.0)
+      buf[i] = ((r & 65535) << 16) | (l & 65535)
+      phase_a = phase_a + freq * inv_sr
+      phase_b = phase_b + (freq * 1.4983) * inv_sr
+      if phase_a >= 1.0 then phase_a = phase_a - 1.0 end
+      if phase_b >= 1.0 then phase_b = phase_b - 1.0 end
+      i = i + 1
+    end
+    actor.send(msg.reply, [ samples = buf ])
+    chunks = chunks + 1
+  end
+  chunks
+end
+
+fun run_demo () =
+  let W = 960
+  let H = 540
+  let N_PARTICLES = 2000
+  let font_path = "/usr/share/fonts/adwaita-mono-fonts/AdwaitaMono-Regular.ttf"
+
+  let synth = actor.spawn synth_actor
+  let me = actor.self ()
+  defer actor.join synth
+  defer actor.send(synth, [ stop = true ])
+
+  let body_fn = fun wctx do
+    let ..wctx
+    let particles = rect_batch N_PARTICLES
+    let bg_verts = vertex_batch 8
+    bg_verts:push(0.0, 0.0, Color.hex "#0b1021", 0.0, 0.0)
+    bg_verts:push(dbl width, 0.0, Color.hex "#14213d", 0.0, 0.0)
+    bg_verts:push(dbl width, dbl height, Color.hex "#1b1433", 0.0, 0.0)
+    bg_verts:push(0.0, dbl height, Color.hex "#09131c", 0.0, 0.0)
+    bg_verts:index 0; bg_verts:index 1; bg_verts:index 2
+    bg_verts:index 0; bg_verts:index 2; bg_verts:index 3
+
+    let glow = create_target_texture(128, 128)
+    glow:set_blend (Blend.add)
+    glow:set_alpha 110
+
+    let ps = make_particles(N_PARTICLES, width, height)
+
+    sdl3.with_audio [ freq = 48000, channels = 2, format = sdl3.AudioFormat.s16 ]:
+      set_gain 0.35
+      sdl3.with_text_engine raw_renderer:
+        let hud_font = open_font(font_path, 16.0)
+        let hud = hud_font:text "Quartz SDL3"
+        hud:color (Color.hex "#f8d477")
+
+        var in_flight = false
+        actor.send(synth, [ stop = false, frames = 1024, freq = 220.0, reply = me ])
+        in_flight = true
+
+        let total = frames:
+          for ev in events () do
+            ev def
+              ..IgnoreEvents
+              fun Quit () = stop ()
+              fun KeyDown k =
+                if k.key == Key.escape then stop ()
+                else if k.key == Key.space and not k.repeat then
+                  if paused () then resume () else pause () end
+                end
+              end
+            end
+          end
+
+          -- Non-blocking feed from synth actor when audio queue dips low
+          if queued_seconds () < 0.08 and in_flight then
+            let pkt = actor.recv ()
+            push_bytes(pkt.samples, pkt.samples.len * 4)
+            let pitch = 180.0 + (mouse.x () / dbl width) * 260.0
+            actor.send(synth, [ stop = false, frames = 1024, freq = pitch, reply = me ])
+          end
+
+          let active_pull = if mouse.held (MouseButton.left) then 140.0 else 45.0 end
+          let tx = if mouse.x () > 1.0 then mouse.x () else dbl width * 0.5 + libm.cos elapsed * 180.0 end
+          let ty = if mouse.y () > 1.0 then mouse.y () else dbl height * 0.5 + libm.sin (elapsed * 1.3) * 120.0 end
+          step_particles(ps, particles, tx, ty, active_pull, width, height)
+
+          if frame % 10 == 0 then
+            hud:set ("Quartz SDL3 | " .. str N_PARTICLES .. " particles | frame " .. str frame)
+          end
+
+          draw:
+            clear (Color.black)
+            draw_geometry bg_verts
+
+            render_to glow:
+              clear (Color.transparent)
+              blend (Blend.add):
+                color (Color.rgba(80, 190, 255, 160))
+                fill_rect(24.0, 24.0, 80.0, 80.0)
+                color (Color.rgba(255, 150, 90, 140))
+                fill_rect(40.0, 40.0, 48.0, 48.0)
+              end
+            end
+
+            color (Color.sky)
+            fill_rects particles
+            blit_scaled(glow, tx - 64.0, ty - 64.0, 128.0, 128.0)
+            hud:draw(16.0, 14.0)
+          end
+
+          if is_headless and frame + 1 >= headless_frames then stop () end
+        end
+        total
+      end
+    end
+  end
+
+  if is_headless then
+    let t0 = @sys.clock ()
+    let ran = sdl3.hidden:
+    resizable:
+    title_fps:
+    window "Quartz SDL3 Showcase" W H body_fn
+    end end end
+    let dt = @sys.clock () - t0
+    print ("sdl3_demo headless: " .. str ran .. " frames in " .. str (int (dt * 1000.0)) .. " ms (" .. str (int (dbl ran / dt)) .. " fps)")
+  else
+    sdl3.vsync:
+    resizable:
+    title_fps:
+    window "Quartz SDL3 Showcase" W H body_fn
+    end end end
+  end
+end
+
+run_demo ()
