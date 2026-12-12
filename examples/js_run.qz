@@ -1,0 +1,187 @@
+-- Quartz JavaScript Partial-Evaluating Frontend — CLI Runner, Showcase & Benchmarks
+--
+-- Usage:
+--   ./quartz examples/js_run.qz                       # run AST-PE showcase + benchmarks
+--   ./quartz examples/js_run.qz <file.js>             # run JS file directly (JIT via @.loadstring)
+--   ./quartz examples/js_run.qz --emit <file.js>      # print emitted residual Quartz + PE stats
+--   ./quartz examples/js_run.qz --standalone <file.js> [-o out.qz]
+--   ./quartz examples/js_run.qz --no-pe <file.js>     # run without AST partial evaluation
+
+import lib.js_rt
+import lib.js
+
+fun print_stats stats =
+  print (
+    "  stats: folded_exprs=" .. str (stats.folded_exprs) ..
+    ", folded_branches=" .. str (stats.folded_branches) ..
+    ", folded_calls=" .. str (stats.folded_calls) ..
+    ", folded_loops=" .. str (stats.folded_loops) ..
+    ", virtual_hits=" .. str (stats.virtual_hits)
+  )
+end
+
+fun run_showcase () =
+  print "=== 1. AST Partial Evaluation Showcase ==="
+  let snippet = [[
+    const DEBUG = false;
+    const SCALE = 4;
+
+    function square(n) {
+      return n * n;
+    }
+
+    let sum10 = 0;
+    for (let i = 0; i < 10; i++) {
+      sum10 += i;
+    }
+
+    function compute(x) {
+      const cfg = { a: x, b: 42 };
+      if (DEBUG) {
+        console.log("debug trace:", x);
+      }
+      return cfg.b + SCALE * 2 + square(3) + sum10 + x;
+    }
+
+    compute(7);
+  ]]
+
+  let r_nope = js.emit(snippet, [ pe = false ])
+  print "\n--- Without AST-PE (--no-pe) ---"
+  print (r_nope.code)
+
+  let r_pe = js.emit(snippet, [ pe = true ])
+  print "--- With AST-PE (residual Quartz) ---"
+  print (r_pe.code)
+  print_stats (r_pe.stats)
+
+  let val = js.eval(snippet, [ name = "showcase.js" ])
+  print ("  evaluated result = " .. str val)
+end
+
+fun run_bench(title, src) =
+  let c0 = @sys.clock ()
+  let r = js.emit(src, [ pe = true ])
+  let c1 = @sys.clock ()
+  let chunk = @.loadstring(r.code, title, js_make_env ())
+  let t0 = @sys.clock ()
+  let res = chunk ()
+  let t1 = @sys.clock ()
+  let pe_ms = (c1 - c0) * 1000.0
+  let run_ms = (t1 - t0) * 1000.0
+  print ("  [" .. title .. "] result=" .. str res .. " | pe=" .. str pe_ms .. "ms | exec=" .. str run_ms .. "ms")
+end
+
+fun run_benchmarks () =
+  print "\n=== 2. JS -> Quartz JIT Benchmarks ==="
+
+  run_bench("fib(32)", [[
+    function fib(n) {
+      if (n < 2) return n;
+      return fib(n - 1) + fib(n - 2);
+    }
+    fib(32);
+  ]])
+
+  run_bench("sieve(10000)", [[
+    function sieve(limit) {
+      const prime = Array(limit + 1).fill(1);
+      prime[0] = 0;
+      prime[1] = 0;
+      for (let p = 2; p * p <= limit; p++) {
+        if (prime[p]) {
+          for (let i = p * p; i <= limit; i += p) {
+            prime[i] = 0;
+          }
+        }
+      }
+      let count = 0;
+      for (let i = 2; i <= limit; i++) {
+        if (prime[i]) count++;
+      }
+      return count;
+    }
+    sieve(10000);
+  ]])
+
+  run_bench("Point class (50000 iters)", [[
+    class Point {
+      constructor(x, y) {
+        this.x = x;
+        this.y = y;
+      }
+      step(dx, dy) {
+        this.x += dx;
+        this.y += dy;
+      }
+      manhattan() {
+        return Math.abs(this.x) + Math.abs(this.y);
+      }
+    }
+    function runPoints(n) {
+      let acc = 0;
+      const p = new Point(1, 2);
+      for (let i = 0; i < n; i++) {
+        p.step(1, -1);
+        acc += p.manhattan();
+      }
+      return acc;
+    }
+    runPoints(50000);
+  ]])
+end
+
+fun run_cli args =
+  var mode = "run"
+  var pe = true
+  var file = nil
+  var out_file = nil
+  var i = 0
+  for i < args.len do
+    let a = args[i]
+    if a == "--emit" then mode = "emit"
+    else if a == "--standalone" then mode = "standalone"
+    else if a == "--no-pe" then pe = false
+    else if a == "-o" then
+      i = i + 1
+      if i >= args.len then @.error "js_run: missing path after -o" end
+      out_file = args[i]
+    else if a:starts_with "-" then
+      @.error ("js_run: unknown flag " .. a)
+    else
+      file = a
+    end
+    i = i + 1
+  end
+
+  if file == nil then
+    run_showcase ()
+    run_benchmarks ()
+    return nil
+  end
+
+  let src = (@io.read_file file):unwrap
+  let opts = [ pe = pe, name = file ]
+  if mode == "emit" then
+    let r = js.emit(src, opts)
+    print (r.code)
+    print_stats (r.stats)
+    return nil
+  end
+  if mode == "standalone" then
+    let r = js.emit_standalone(src, opts)
+    if out_file != nil then
+      (@io.write_file out_file (r.code)):unwrap
+      print ("wrote " .. out_file)
+      print_stats (r.stats)
+    else
+      print (r.code)
+    end
+    return nil
+  end
+  let res = js.eval(src, opts)
+  if res != nil then print res end
+  nil
+end
+
+run_cli (@sys.args)

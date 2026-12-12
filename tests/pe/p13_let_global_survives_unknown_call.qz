@@ -1,0 +1,22 @@
+-- A `let` global stays known across an unknown call (here `to_int` on a runtime string): unknown code may
+-- mutate the object it holds but cannot rebind it. So the continuation-threaded guest below still
+-- specializes into one `step__s1` loop (SYNTAX.md, "frontend/DSL adapter").
+fun while_op(cond_fn, body_fn, after_fn) =
+  fun step(st) =
+    if cond_fn(st) then body_fn(step)(st) else after_fn(st) end
+  end
+  step
+end
+fun op_add(dst, a, b, nxt)  = fun (st) do st[dst] = st[a] + st[b]; nxt(st) end
+fun op_addi(dst, a, k, nxt) = fun (st) do st[dst] = st[a] + k;     nxt(st) end
+fun op_ret(r)               = fun (st) do st[r] end
+let guest = while_op(
+  fun (st) do st[0] > 0 end,
+  fun (back) do op_add(1, 1, 0, op_addi(0, 0, -1, back)) end,
+  op_ret 1
+)
+let n = if @sys.args.len > 0 then (@sys.args[0]):to_int () else 10 end
+let st = grow.val 2
+st[0] = n
+st[1] = 0
+print(guest(st))

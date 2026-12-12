@@ -1,0 +1,120 @@
+-- t146: Typed table/struct fields (`type Name [fields] = def ... end`, `type.opt`, `type.self`)
+
+type Point [x = dbl, y = dbl] = def
+  fun new(cls, x: dbl, y: dbl): Point = cls [x = x, y = y]
+  fun norm2(self: Point): dbl = self.x * self.x + self.y * self.y
+  fun move(self: Point, dx: dbl, dy: dbl) =
+    self.x = self.x + dx
+    self.y = self.y + dy
+  end
+end
+
+-- Out-of-order fields normalize to canonical order
+let p1 = Point [y = 4.0, x = 3.0]
+let p2: Point = Point:new(1.0, 2.0)
+print (p1:norm2 ())
+p2:move(3.0, 1.0)
+print (p2.x)
+print (p2.y)
+print (p1 is Point)
+print (p1 is type)
+print (Point is type)
+print (meta.of p1 == Point)
+
+-- Data-only and anonymous schema types
+type Vec2 [x = dbl, y = dbl] = []
+let v2 = Vec2 [y = 9.0, x = 5.0]
+print (v2.x + v2.y)
+
+let Anon = type [a = int, b = str] []
+let an = Anon [b = "hi", a = 42]
+print (an.a)
+print (an.b)
+
+-- Nested typed structs + grow.* fields + dynamic value field
+type Line [a = Point, b = Point, tags = grow.i32, label = val] = def
+  fun len2(self: Line): dbl =
+    let dx = self.b.x - self.a.x
+    let dy = self.b.y - self.a.y
+    dx * dx + dy * dy
+  end
+end
+let ts = grow.i32 2
+ts[0] = 7; ts[1] = 11
+let ln = Line [label = "seg", tags = ts, b = p2, a = Point [x = 0.0, y = 1.0]]
+print (ln:len2 ())
+ln.b = Point [x = 3.0, y = 5.0]
+print (ln:len2 ())
+print (ln.tags[1])
+print (ln.label)
+ln.label = 123
+print (ln.label)
+
+-- > 8 fields (ext slots)
+type Big10 [
+  f0 = int, f1 = int, f2 = dbl, f3 = str, f4 = bool,
+  f5 = int, f6 = int, f7 = int, f8 = dbl, f9 = str
+] = []
+let b10 = Big10 [
+  f9 = "end", f8 = 8.5, f7 = 7, f6 = 6, f5 = 5,
+  f4 = true, f3 = "mid", f2 = 2.5, f1 = 1, f0 = 0
+]
+print (b10.f0 + b10.f7)
+print (b10.f2 + b10.f8)
+print (b10.f3 .. ":" .. b10.f9)
+b10.f8 = 1.5
+b10.f9 = "ok"
+print (b10.f8)
+print (b10.f9)
+
+-- Self-recursive & nullable fields (`type.self`, `type.opt`)
+type Disk [size = int, next = type.opt type.self] = def
+  fun new(cls, size: int, next: type.opt Disk): Disk = cls [size = size, next = next]
+end
+let d1 = Disk:new(10, nil)
+let d2 = Disk:new(20, d1)
+var cur = d2
+var sum = 0
+for cur is Disk:
+  sum = sum + cur.size
+  cur = cur.next
+end
+print sum
+print (nil is type.opt int)
+print (5 is type.opt int)
+print ("no" is type.opt int)
+
+-- Combined `@fields` + `@check`
+type PosPoint [x = dbl, y = dbl] = [
+  @check = fun (_, p) do p.x >= 0.0 and p.y >= 0.0 end
+]
+let pp = PosPoint [x = 1.5, y = 2.5]
+print (pp is PosPoint)
+
+-- Hot non-escaping LOC_VOBJ loop + typed updates
+fun hot_sum(n: int): dbl =
+  var acc = 0.0
+  var k = 0
+  for k < n:
+    let pt = Point [y = dbl k, x = 1.0]
+    pt:move(2.0, 0.5)
+    acc = acc + pt:norm2 ()
+    k = k + 1
+  end
+  acc
+end
+print (hot_sum 1000)
+
+-- Helper function taking typed parameter across non-inlined boundary (eternal shape)
+fun step_pt(p: Point, dx: dbl): dbl =
+  p.x = p.x + dx
+  p.x * p.y
+end
+var i = 0
+var tot = 0.0
+let mp = Point [x = 0.0, y = 2.0]
+for i < 100:
+  tot = tot + step_pt(mp, 0.5)
+  i = i + 1
+end
+print tot

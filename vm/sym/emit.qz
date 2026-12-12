@@ -52,7 +52,7 @@ fun emit_sym_emit () = c.within do
 
   fun mark_loc m l = c.within do
     let mp = m; let ll = l
-    if ll >= 0 and ll < 255 then mp[ll >> 6] = mp[ll >> 6] | (u64 1 << u64 (ll & 63)) end
+    if ll >= 0 and ll < int MAX_LOCALS then mp[ll >> 6] = mp[ll >> 6] | (u64 1 << u64 (ll & 63)) end
   end
 
   fun mark_w m w = c.within do
@@ -65,17 +65,14 @@ fun emit_sym_emit () = c.within do
   fun mark_st_skip m s skip_s = c.within do
     let mp = m; let sp = s; let sk = skip_s
     for k in range(0, NREGS_SYM) do mark_w mp (sp.regs[k]) end
-    for i in range(0, int (sp.slots.len)) do
-      if i != sk then mark_w mp (sp.slots[i]) end
-    end
-    for i in range(0, int (sp.recs.len)) do
-      let rc = ref (sp.recs[i])
-      if rc.kind != 0 then
-        mark_loc mp (rc.res)
-        for j in range(0, int (rc.f.len)) do mark_w mp (rc.f[j].w) end
+    if sp.slots != null then
+      for i in range(0, int (sp.nslot)) do
+        if i != sk then mark_w mp (sp.slots[i]) end
       end
     end
-    for i in range(0, int (sp.gw.len)) do mark_w mp (sp.gw[i].w) end
+    if sp.vrecs != null then for wi in range(0, 4) do mp[wi] = mp[wi] | sp.vrecs.loc_mask[wi] end end
+    if sp.rrecs != null then for wi in range(0, 4) do mp[wi] = mp[wi] | sp.rrecs.loc_mask[wi] end end
+    if sp.gw    != null then for wi in range(0, 4) do mp[wi] = mp[wi] | sp.gw.loc_mask[wi] end end
     for k in range(1, 8) do mark_w mp (sp.srets[k]) end
     mark_w mp (sp.snrets)
   end
@@ -84,7 +81,7 @@ fun emit_sym_emit () = c.within do
 
   fun loc_in_mask m l = c.within do
     let mp = m; let ll = l
-    select(ll >= 0 and ll < 255, int ((mp[ll >> 6] & (u64 1 << u64 (ll & 63))) != u64 0), 0)
+    select(ll >= 0 and ll < int MAX_LOCALS, int ((mp[ll >> 6] & (u64 1 << u64 (ll & 63))) != u64 0), 0)
   end
 
   fun loc_used_in_st s l skip_s = c.within do
@@ -134,18 +131,27 @@ fun emit_sym_emit () = c.within do
 
   fun use_local l = c.within do
     let ll = l
-    if ll >= 0 and ll < 255 then
+    if ll >= 0 and ll < int MAX_LOCALS then
       let r = rf ()
       r.loc_used[ll >> 6] = r.loc_used[ll >> 6] | (u64 1 << u64 (ll & 63))
       if ll + 1 > r.max_loc then r.max_loc = ll + 1 end
     end
   end
 
+  fun loc_count r = c.within do
+    let rp = r
+    var int n = 0
+    for i in range(0, 4) do
+      n = n + raw.expr(int, "__builtin_popcountll((unsigned long long)(" .. (rp.loc_used[i])._c .. "))")
+    end
+    n
+  end
+
   fun new_local () = c.within do
     let r = rf ()
     var int found = -1
     for pass in range(0, 2) do
-      for l in range(0, 255) do
+      for l in range(0, int MAX_LOCALS) do
         if (r.loc_used[l >> 6] & (u64 1 << u64 (l & 63))) == u64 0 then
           use_local l
           found = l
@@ -156,7 +162,11 @@ fun emit_sym_emit () = c.within do
       if pass == 0 then loc_gc () end
     end
     if found < 0 then
-      vm_error("the residue of %s needs more than 255 locals", r.proto.name)
+      if sym_pe_budget >= 0 then
+        vm_longjmp(ref (r.jb), r.entry_unw, 2)
+      else
+        vm_error("the residue of %s needs more than %d locals", r.proto.name, int MAX_LOCALS)
+      end
       found = 0
     end
     found
@@ -164,7 +174,7 @@ fun emit_sym_emit () = c.within do
 
   fun free_local l = c.within do
     let ll = l
-    if ll >= 0 and ll < 255 then
+    if ll >= 0 and ll < int MAX_LOCALS then
       let r = rf ()
       r.loc_used[ll >> 6] = r.loc_used[ll >> 6] & ~(u64 1 << u64 (ll & 63))
     end
@@ -242,20 +252,21 @@ fun emit_sym_emit () = c.within do
     end
   end
 
-  -- materialize a virtual object into the residue (PE.md §7.2): identity first (cycles end), then fields
+  -- materialize a virtual object into the residue (PE.md §7.2): identity first (cycles end), then fields, @meta last
   static fun mat_rec(id: u32): int =
-    if (rec_of id).escaped != 0 then return (rec_of id).res end
-    if (rec_of id).real != null then vm_error "internal: mat_rec on real object" end
+    let r0 = vrec_get id
+    if r0.escaped != u8 0 then return r0.res end
+    if r0.real != null then vm_error "internal: mat_rec on real object" end
     let sp = rs_spill ()
     let res = new_local ()
-    (rec_of id).escaped = 1
-    (rec_of id).res = res
-    let nf = int ((rec_of id).f.len)
-    for i in range(0, nf) do escape ((rec_of id).f[i].w) end
-    let r0 = rec_of id
-    let kind = r0.kind
-    let sop = select(r0.sop >= 0 and r0.scid == active_scope (r0.sop), r0.sop, -1)
-    let gk = r0.gkind; let qp = r0.proto
+    let kind = int (r0.kind)
+    let sop = select(r0.sop >= i8 0 and r0.scid == active_scope (int (r0.sop)), int (r0.sop), -1)
+    let gk = int (r0.gkind); let qp = r0.proto
+    let old_f = r0.fields
+    let old_ord = r0.ord
+    let old_has_meta = r0.has_meta
+    let old_meta = r0.meta
+    vrec_escape id res
     if kind == RK_TABLE then
       if sop >= 0 then e_op BC_NEWOBJ_S (i32 sop) else e_op BC_NEWOBJ 0 end
     else if kind == RK_GROW then
@@ -265,67 +276,102 @@ fun emit_sym_emit () = c.within do
       e_op cbc (e_const (mk_ptr (qp.closure)))
     end
     e_op BC_POP_L (i32 res)
-    for i in range(0, int ((rec_of id).f.len)) do
-      let key = (rec_of id).f[i].key
-      let w   = (rec_of id).f[i].w
-      e_op BC_PUSH_L (i32 res)
-      e_push_word w
-      if kind == RK_TABLE then e_op BC_SETF (i32 key)
-      else if kind == RK_GROW then e_op BC_PUSH 0
-      else e_op BC_SETU (i32 key) end
+    if kind == RK_TABLE then
+      ord_iter_fields old_ord old_f (fun (key, v) do
+        raw.stmt ("(void)" .. key._c .. ";")
+        escape (Val v)
+      end)
+      if old_has_meta != u8 0 then escape old_meta end
+      ord_iter_fields old_ord old_f (fun (key, v) do
+        e_op BC_PUSH_L (i32 res)
+        e_push_word (Val v)
+        e_op BC_SETF (i32 key)
+      end)
+      if old_has_meta != u8 0 then
+        e_op BC_PUSH_L (i32 res)
+        e_push_word old_meta
+        e_op BC_SETF (i32 SYM_META)
+      end
+    else
+      pm_iter old_f (fun (key, v) do
+        escape (Val v)
+      end)
+      pm_iter old_f (fun (key, v) do
+        e_op BC_PUSH_L (i32 res)
+        e_push_word (Val v)
+        if kind == RK_GROW then e_op BC_PUSH 0
+        else e_op BC_SETU (i32 key) end
+      end)
     end
     -- closure upvalues are immutable; other objects may be mutated by unknown code from here
-    if kind != RK_CLO then (rec_of id).f:clear () end
+    if kind != RK_CLO then vrec_clear_fields id end
     rs_unspill sp
     res
   end
 
   -- a real compile-time object escapes into the residue (PE.md §7.2): mark escaped, flush departed fields,
-  -- and transitively escape every reachable object (`scoped S0:` saved fields)
+  -- and transitively escape every reachable object (`old_f` immutable snapshot)
   static fun escape_real(h: ptr ObjHeader): void =
     if (rf ()).kind != RF_MAIN then return end
     let v = mk_ptr h
     if is_mutable_real v == 0 then return end
-    let ri = real_rec_ensure h
-    if g_sym.L.recs[ri].escaped != 0 then return end
+    let id = rrec_ensure h
+    let r = rrec_get id
+    if r.escaped != u8 0 then return end
     let sp = rs_spill ()
-    g_sym.L.recs[ri].escaped = 1
-    let nf = int (g_sym.L.recs[ri].f.len)
-    scoped S0:
-      var FldVec saved = grow_on S0 FldVec 0
-      if nf > 0 then
-        saved = g_sym.L.recs[ri].f:clone S0
-        g_sym.L.recs[ri].f:clear ()
-      end
-      for i in range(0, nf) do
-        escape (saved[i].w)
-        if not (is_u (saved[i].w) and payload (saved[i].w) == LOC_HEAP) then
+    let old_f = r.fields
+    let old_ord = r.ord
+    let old_has_meta = r.has_meta
+    let old_meta = r.meta
+    rrec_escape id
+    rrec_clear_fields id
+    if h.type == OBJ_TABLE and old_ord != null then
+      ord_iter_fields old_ord old_f (fun (key, fv) do
+        let w = Val fv
+        escape w
+        if not (is_u w and payload w == LOC_HEAP) then
           e_push_val v
-          e_push_word (saved[i].w)
-          e_op BC_SETF (i32 (saved[i].key))
+          e_push_word w
+          e_op BC_SETF (i32 key)
         end
+      end)
+    else
+      pm_iter old_f (fun (key, fv) do
+        let w = Val fv
+        escape w
+        if not (is_u w and payload w == LOC_HEAP) then
+          e_push_val v
+          e_push_word w
+          e_op BC_SETF (i32 key)
+        end
+      end)
+    end
+    if old_has_meta != u8 0 then
+      escape old_meta
+      if not (is_u old_meta and payload old_meta == LOC_HEAP) then
+        e_push_val v
+        e_push_word old_meta
+        e_op BC_SETF (i32 SYM_META)
       end
-      if h.type == OBJ_TABLE then
-        let t = obj_as ObjTable h
-        let n = shape_nfields (t.h.aux)
-        for i in range(u32 0, n) do
-          let sym = shape_field_sym(t.h.aux, int i)
-          var int dep = 0
-          for j in range(0, nf) do if saved[j].key == sym then dep = 1; break () end end
-          if dep == 0 then escape (slot_of t i) end
-        end
-        let mt = shape_meta (t.h.aux)
-        if mt != null then escape_real ((ptr ObjHeader) mt) end
-      else if h.type == OBJ_GROW then
-        let g = obj_as ObjGrow h
-        if g.meta != null then escape_real ((ptr ObjHeader) (g.meta)) end
-        if (g.h.aux & 255) == u32 GK_VAL then
-          for i in range(u32 0, g.len) do escape (((ptr Val) (g.data))[i]) end
-        end
-      else if h.type == OBJ_CLOSURE then
-        let cl = obj_as ObjClosure h
-        for i in range(u32 0, cl.h.aux) do escape (cl.upv[i]) end
+    end
+    if h.type == OBJ_TABLE then
+      let t = obj_as ObjTable h
+      let n = shape_nfields (t.h.aux)
+      for i in range(u32 0, n) do
+        let sym = shape_field_sym(t.h.aux, int i)
+        if pm_get(old_f, sym) == null then escape (slot_of t i) end
       end
+      let mt = shape_meta (t.h.aux)
+      if mt != null then escape_real ((ptr ObjHeader) mt) end
+    else if h.type == OBJ_GROW then
+      let g = obj_as ObjGrow h
+      if g.meta != null then escape_real ((ptr ObjHeader) (g.meta)) end
+      if (g.h.aux & 255) == u32 GK_VAL then
+        for i in range(u32 0, g.len) do escape (((ptr Val) (g.data))[i]) end
+      end
+    else if h.type == OBJ_CLOSURE then
+      let cl = obj_as ObjClosure h
+      for i in range(u32 0, cl.h.aux) do escape (cl.upv[i]) end
     end
     rs_unspill sp
   end
@@ -337,12 +383,15 @@ fun emit_sym_emit () = c.within do
       escape_real (as_hdr (g_globals[0]))
       for g in range(u32 1, g_prog.nglobals) do
         if g_prog.gconst[g] != 0 then continue () end
-        let gi = gw_find g
-        let w = select(gi >= 0, g_sym.L.gw[gi].w, g_globals[g])
+        let gp = gw_get g
+        let w = select(gp != null, gp[0], g_globals[g])
         if is_u w and payload w == LOC_HEAP then continue () end
         escape w
-        if gi >= 0 then e_push_word w; e_op BC_SETG (i32 g) end
-        gw_set g (mk_u LOC_HEAP)
+        if gp != null then e_push_word w; e_op BC_SETG (i32 g) end
+        -- A `let` global (`gonce`) is written only by its own definition in main, so unknown code can
+        -- mutate the object it holds (escaped above) but never rebind it: a concrete binding stays known.
+        if g_prog.gonce[g] != 0 and not (is_u w) and not (is_v w) then continue () end
+        gw_put g (mk_u LOC_HEAP)
       end
       rs_unspill sp
     end
@@ -438,6 +487,7 @@ fun emit_sym_emit () = c.within do
     loc_in_mask    = loc_in_mask,
     loc_used_in_st = loc_used_in_st,
     loc_gc         = loc_gc,
+    loc_count      = loc_count,
     use_local      = use_local,
     new_local      = new_local,
     free_local     = free_local,

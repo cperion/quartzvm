@@ -8,6 +8,30 @@
 #include "vm.h"
 #include <stdlib.h>
 #include <string.h>
+#include <pthread.h>
+
+#define MAX_SCHEMAS 4096u
+typedef struct FieldSchema {
+  ObjTable *meta;
+  uint32_t base_shape;
+  uint32_t nfields;
+  uint8_t is_actor;
+  FieldSpec *fields;
+} FieldSchema;
+
+typedef struct FSpecVec {
+  FieldSpec *data;
+  int32_t len;
+  int32_t cap;
+  int stk;
+} FSpecVec;
+
+typedef struct ValVec {
+  Val *data;
+  int32_t len;
+  int32_t cap;
+  int stk;
+} ValVec;
 
 extern void *malloc(size_t);
 extern void *realloc(void *, size_t);
@@ -37,12 +61,39 @@ static Val union_fallback_fn(Val *a, int n, GcRoots *roots);
 Val vm_union_fn(Val *a, int n, GcRoots *roots);
 static Val meta_clear_fn(Val *a, int n, GcRoots *r);
 Val meta_of_fn(Val *a, int n, GcRoots *r);
+static int is_valid_type_val(Val v, int allow_self, int depth);
+static Val opt_at_check(Val *a, int n, GcRoots *r);
+static Val opt_at_str(Val *a, int n, GcRoots *r);
+static Val self_at_check(Val *a, int n, GcRoots *r);
+static Val self_at_str(Val *a, int n, GcRoots *r);
+ObjTable *type_opt_make(Val inner, GcRoots *roots);
+static Val type_opt_fn(Val *a, int n, GcRoots *r);
+uint32_t schema_of_meta(ObjTable *mt);
+uint32_t schema_base_shape(uint32_t sid);
+uint32_t schema_nfields(uint32_t sid);
+const FieldSpec *schema_field(uint32_t sid, uint32_t idx);
+ObjTable *schema_meta(uint32_t sid);
+void types_schema_trace(void (*visit)(Val));
+static int classify_leaf_spec(uint32_t sym, Val fty, ObjTable *self_mt, FieldSpec *out, int allow_errors);
+static Val classify_field_spec(uint32_t sym, Val fty, ObjTable *self_mt, FieldSpec *out, GcRoots *roots);
+static int field_kind_matches(Val v, uint8_t kind, uint32_t param, Val ty, GcRoots *roots);
+int schema_field_matches(Val v, const FieldSpec *spec, GcRoots *roots);
+static uint32_t commit_schema_locked(ObjTable *mt, uint32_t nf, FieldSpec *specs, uint32_t base_sh);
+uint32_t schema_compile(ObjTable *mt, ObjTable *fields_tbl, GcRoots *roots);
+uint32_t schema_rebuild_pass1(ObjTable *mt);
+void schema_rebuild_pass2(ObjTable *mt);
+void schema_attach(ObjTable *t, uint32_t sid, GcRoots *roots);
+void table_set_schema(ObjTable *t, uint32_t sid, uint32_t sym, Val v, GcRoots *roots);
 static Val meta_type_at_call(Val *a, int n, GcRoots *r);
 static Val meta_type_at_check(Val *a, int n, GcRoots *r);
 static Val meta_type_at_str(Val *a, int n, GcRoots *r);
 static Val meta_named_at_call(Val *a, int n, GcRoots *r);
 static Val meta_ns_at_call(Val *a, int n, GcRoots *r);
 static Val meta_ns_at_named(Val *a, int n, GcRoots *r);
+static Val type_seal_spec(Val spec, Val fields, Val nm, GcRoots *r);
+int is_field_spec_table(Val v);
+static Val make_type_fields_box(Val nm, Val fields, GcRoots *r);
+static Val type_fields_at_call(Val *a, int n, GcRoots *r);
 static Val type_named_at_call(Val *a, int n, GcRoots *r);
 static Val type_ns_at_call(Val *a, int n, GcRoots *r);
 static Val type_ns_at_named(Val *a, int n, GcRoots *r);
@@ -52,6 +103,12 @@ static Val str_s0_fn(Val *a, int n, GcRoots *roots);
 static Val str_s1_fn(Val *a, int n, GcRoots *roots);
 ObjTable *types_init(ObjTable *dot);
 void types_seal(void);
+static inline FSpecVec FSpecVec_new(int stk, int32_t cap);
+static inline void FSpecVec_push(FSpecVec *g, FieldSpec v);
+static inline ValVec ValVec_new(int stk, int32_t cap);
+static inline void ValVec_push(ValVec *g, Val v);
+__attribute__((noinline)) static void FSpecVec_grow(FSpecVec *g, int32_t need);
+__attribute__((noinline)) static void ValVec_grow(ValVec *g, int32_t need);
 
 ObjTable *g_type_meta = NULL;
 ObjTable *g_arrow_meta = NULL;
@@ -59,7 +116,14 @@ ObjTable *g_union_meta = NULL;
 ObjTable *g_meta_type = NULL;
 ObjTable *g_meta_named_meta = NULL;
 ObjTable *g_type_named_meta = NULL;
+ObjTable *g_type_fields_meta = NULL;
+ObjTable *g_type_self = NULL;
+ObjTable *g_opt_meta = NULL;
 ObjClosure *g_meta_clear_clo = NULL;
+static FieldSchema g_schemas[MAX_SCHEMAS] = {0};
+static uint32_t g_nschemas = 1;
+static pthread_mutex_t g_schema_mu = PTHREAD_MUTEX_INITIALIZER;
+static ObjTable *g_self_meta = NULL;
 static ObjTable *g_prim_types[20] = {0};
 static ObjClosure *g_union_fallback_clo = NULL;
 static ObjClosure *g_union_check_clo = NULL;
@@ -266,6 +330,12 @@ static int type_matches(Val v, Val ty, GcRoots *roots) {
         }
       }
       return (int)(res == tt);
+    }
+    if ((g_opt_meta != NULL) && (shape_meta(tt->h.aux) == g_opt_meta)) {
+      if (v == V_NIL) {
+        return 1;
+      }
+      return type_matches(v, table_get(tt, FSYM_OPT_INNER), roots);
     }
     ObjClosure *chk = NULL;
     Val vv = ty;
@@ -710,7 +780,7 @@ Val vm_union_fn(Val *a, int n, GcRoots *roots) {
 static Val meta_clear_fn(Val *a, int n, GcRoots *r) {
   (void)n;
   Val tgv = a[0];
-  void *mtv = NULL;
+  ObjTable *mtv = NULL;
   GcRoots *rv = r;
   if ((g_prog != NULL) && (mtv != NULL)) {
     g_prog->has_meta = 1;
@@ -723,6 +793,9 @@ static Val meta_clear_fn(Val *a, int n, GcRoots *r) {
   } else {
     if (IS_PTR(tgv) && (((ObjHeader *)AS_PTR(tgv))->type == OBJ_GROW)) {
       ObjGrow *g = (ObjGrow *)AS_PTR(tgv);
+      if ((mtv != NULL) && ((mtv->h.flags & (uint8_t)OF_SCHEMA) != (uint8_t)0)) {
+        vm_error("cannot attach table schema metatable to grow");
+      }
       if (((g->h.aux & 255) == GK_CARRAY) || (((g->h.aux & 255) == GK_RAW) && (cstruct_by_aux(g->h.aux) != NULL))) {
         vm_error("cannot set metatable on C struct or C array");
       }
@@ -753,9 +826,879 @@ Val meta_of_fn(Val *a, int n, GcRoots *r) {
   return (m != NULL) ? MKPTR(m) : V_NIL;
 }
 
+static int is_valid_type_val(Val v, int allow_self, int depth) {
+  if (depth > 8) {
+    return 0;
+  }
+  if (type_prim_id(v) >= 0) {
+    return 1;
+  }
+  if (IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_TABLE)) {
+    ObjTable *t = (ObjTable *)AS_PTR(v);
+    if ((allow_self != 0) && (g_type_self != NULL) && (t == g_type_self)) {
+      return 1;
+    }
+    if ((g_self_meta != NULL) && (shape_meta(t->h.aux) == g_self_meta)) {
+      return 0;
+    }
+    ObjTable *m = shape_meta(t->h.aux);
+    if ((m == g_type_meta) || (m == g_meta_type) || (m == g_union_meta) || (m == g_opt_meta)) {
+      return 1;
+    }
+    if (IS_PTR(table_get(t, SYM_AT_CHECK)) && (((ObjHeader *)AS_PTR(table_get(t, SYM_AT_CHECK)))->type == OBJ_CLOSURE)) {
+      return 1;
+    }
+    if (m == NULL) {
+      uint32_t nf = shape_nfields(t->h.aux);
+      for (uint32_t i = (uint32_t)0; i < nf; i++) {
+        if (is_valid_type_val((i < TABLE_INLINE) ? t->slot[i] : t->ext->v[i - TABLE_INLINE], allow_self, depth + 1) == 0) {
+          return 0;
+        }
+      }
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static Val opt_at_check(Val *a, int n, GcRoots *r) {
+  (void)n;
+  if (a[1] == V_NIL) {
+    return V_TRUE;
+  }
+  Val inner = table_get((ObjTable *)AS_PTR(a[0]), FSYM_OPT_INNER);
+  return MKBOOL(type_matches(a[1], inner, r));
+}
+
+static Val opt_at_str(Val *a, int n, GcRoots *r) {
+  (void)a; (void)n;
+  return MKPTR(grow_from_str("<opt>", 5, r));
+}
+
+static Val self_at_check(Val *a, int n, GcRoots *r) {
+  (void)a; (void)n; (void)r;
+  vm_error("type.self cannot be used outside a type field specification");
+  return V_FALSE;
+}
+
+static Val self_at_str(Val *a, int n, GcRoots *r) {
+  (void)a; (void)n;
+  return MKPTR(grow_from_str("type.self", 9, r));
+}
+
+ObjTable *type_opt_make(Val inner, GcRoots *roots) {
+  ObjTable *res = NULL;
+  Val iv = inner;
+  GcRoots rg = { .regs = &iv, .mask = (uint32_t)1, .fp = NULL, .extent = (uint32_t)0, .rawmask = (uint32_t)0, .prev = NULL };
+  if (roots != NULL) {
+    GcRoots *rp = &rg;
+    gc_push_roots(rp);
+    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rp };
+    t_unwind = &unw;
+    ObjTable *t = table_new_unrooted();
+    Val tv = MKPTR(t);
+    table_set_raw(&tv, FSYM_OPT_INNER, iv, roots);
+    table_set_raw(&tv, SYM_META, MKPTR(g_opt_meta), roots);
+    ((ObjHeader *)AS_PTR(tv))->flags = ((ObjHeader *)AS_PTR(tv))->flags | (uint8_t)OF_SEALED;
+    res = (ObjTable *)AS_PTR(tv);
+    t_unwind = unw.prev;
+    gc_pop_roots();
+  } else {
+    ObjTable *t = table_new_unrooted();
+    Val tv = MKPTR(t);
+    table_set_raw(&tv, FSYM_OPT_INNER, iv, NULL);
+    table_set_raw(&tv, SYM_META, MKPTR(g_opt_meta), NULL);
+    ((ObjHeader *)AS_PTR(tv))->flags = ((ObjHeader *)AS_PTR(tv))->flags | (uint8_t)OF_SEALED;
+    res = (ObjTable *)AS_PTR(tv);
+  }
+  return res;
+}
+
+static Val type_opt_fn(Val *a, int n, GcRoots *r) {
+  (void)n;
+  Val inner = a[0];
+  if (is_valid_type_val(inner, 1, 0) == 0) {
+    vm_error("type.opt expects a type");
+  }
+  if (IS_PTR(inner) && (((ObjHeader *)AS_PTR(inner))->type == OBJ_TABLE) && (g_opt_meta != NULL) && (shape_meta(((ObjTable *)AS_PTR(inner))->h.aux) == g_opt_meta)) {
+    return inner;
+  }
+  return MKPTR(type_opt_make(inner, r));
+}
+
+uint32_t schema_of_meta(ObjTable *mt) {
+  if (mt == NULL) {
+    return (uint32_t)0;
+  }
+  uint32_t n = __atomic_load_n(&g_nschemas, __ATOMIC_ACQUIRE);
+  for (uint32_t i = (uint32_t)1; i < n; i++) {
+    if (g_schemas[i].meta == mt) {
+      return i;
+    }
+  }
+  return (uint32_t)0;
+}
+
+uint32_t schema_base_shape(uint32_t sid) {
+  uint32_t n = __atomic_load_n(&g_nschemas, __ATOMIC_ACQUIRE);
+  return ((sid > (uint32_t)0) && (sid < n)) ? g_schemas[sid].base_shape : (uint32_t)0;
+}
+
+uint32_t schema_nfields(uint32_t sid) {
+  uint32_t n = __atomic_load_n(&g_nschemas, __ATOMIC_ACQUIRE);
+  return ((sid > (uint32_t)0) && (sid < n)) ? g_schemas[sid].nfields : (uint32_t)0;
+}
+
+const FieldSpec *schema_field(uint32_t sid, uint32_t idx) {
+  uint32_t n = __atomic_load_n(&g_nschemas, __ATOMIC_ACQUIRE);
+  if ((sid > (uint32_t)0) && (sid < n) && (idx < g_schemas[sid].nfields)) {
+    return &g_schemas[sid].fields[idx];
+  }
+  return NULL;
+}
+
+ObjTable *schema_meta(uint32_t sid) {
+  uint32_t n = __atomic_load_n(&g_nschemas, __ATOMIC_ACQUIRE);
+  return ((sid > (uint32_t)0) && (sid < n)) ? g_schemas[sid].meta : (ObjTable *)NULL;
+}
+
+void types_schema_trace(void (*visit)(Val)) {
+  if (g_type_self != NULL) {
+    visit(MKPTR(g_type_self));
+  }
+  if (g_opt_meta != NULL) {
+    visit(MKPTR(g_opt_meta));
+  }
+  if (g_self_meta != NULL) {
+    visit(MKPTR(g_self_meta));
+  }
+  uint32_t n = __atomic_load_n(&g_nschemas, __ATOMIC_ACQUIRE);
+  for (uint32_t i = (uint32_t)1; i < n; i++) {
+    FieldSchema *sc = &g_schemas[i];
+    if ((sc->is_actor == (uint8_t)0) && (sc->meta != NULL)) {
+      visit(MKPTR(sc->meta));
+      for (uint32_t i_1 = (uint32_t)0; i_1 < sc->nfields; i_1++) {
+        FieldSpec *sp = &sc->fields[i_1];
+        if (IS_PTR(sp->ty)) {
+          visit(sp->ty);
+        }
+        if (IS_PTR(sp->inner_ty)) {
+          visit(sp->inner_ty);
+        }
+      }
+    }
+  }
+}
+
+static int classify_leaf_spec(uint32_t sym, Val fty, ObjTable *self_mt, FieldSpec *out, int allow_errors) {
+  int pid = type_prim_id(fty);
+  if (pid >= 0) {
+    switch (pid) {
+      case TY_VAL: {
+        out->kind = (uint8_t)FTK_ANY;
+        out->slot_tag = (uint8_t)FT_ANY;
+        out->param = (uint32_t)0;
+        return 1;
+      }
+      case TY_INT: {
+        out->kind = (uint8_t)FTK_PRIM_TAG;
+        out->slot_tag = (uint8_t)TG_INT;
+        out->param = (uint32_t)TG_INT;
+        return 1;
+      }
+      case TY_DBL: {
+        out->kind = (uint8_t)FTK_PRIM_TAG;
+        out->slot_tag = (uint8_t)TG_DBL;
+        out->param = (uint32_t)TG_DBL;
+        return 1;
+      }
+      case TY_BOOL: {
+        out->kind = (uint8_t)FTK_PRIM_TAG;
+        out->slot_tag = (uint8_t)TG_BOOL;
+        out->param = (uint32_t)TG_BOOL;
+        return 1;
+      }
+      case TY_NIL: {
+        out->kind = (uint8_t)FTK_PRIM_TAG;
+        out->slot_tag = (uint8_t)TG_NIL;
+        out->param = (uint32_t)TG_NIL;
+        return 1;
+      }
+      case TY_FN: {
+        out->kind = (uint8_t)FTK_PRIM_TAG;
+        out->slot_tag = (uint8_t)TG_CLOSURE;
+        out->param = (uint32_t)TG_CLOSURE;
+        return 1;
+      }
+      case TY_TABLE: {
+        out->kind = (uint8_t)FTK_PRIM_TAG;
+        out->slot_tag = (uint8_t)TG_TABLE;
+        out->param = (uint32_t)TG_TABLE;
+        return 1;
+      }
+      case TY_GROW: {
+        out->kind = (uint8_t)FTK_PRIM_TAG;
+        out->slot_tag = (uint8_t)TG_GROW;
+        out->param = (uint32_t)TG_GROW;
+        return 1;
+      }
+      case TY_ACTOR: {
+        out->kind = (uint8_t)FTK_PRIM_TAG;
+        out->slot_tag = (uint8_t)TG_ACTOR;
+        out->param = (uint32_t)TG_ACTOR;
+        return 1;
+      }
+      case TY_CPTR: {
+        out->kind = (uint8_t)FTK_PRIM_TAG;
+        out->slot_tag = (uint8_t)TG_CPTR;
+        out->param = (uint32_t)TG_CPTR;
+        return 1;
+      }
+      case TY_STR: {
+        out->kind = (uint8_t)FTK_STR;
+        out->slot_tag = (uint8_t)TG_GROW;
+        out->param = (uint32_t)GK_U8;
+        return 1;
+      }
+      case TY_GROW_U8: {
+        out->kind = (uint8_t)FTK_GKIND;
+        out->slot_tag = (uint8_t)TG_GROW;
+        out->param = (uint32_t)GK_U8;
+        return 1;
+      }
+      case TY_GROW_I32: {
+        out->kind = (uint8_t)FTK_GKIND;
+        out->slot_tag = (uint8_t)TG_GROW;
+        out->param = (uint32_t)GK_I32;
+        return 1;
+      }
+      case TY_GROW_F64: {
+        out->kind = (uint8_t)FTK_GKIND;
+        out->slot_tag = (uint8_t)TG_GROW;
+        out->param = (uint32_t)GK_F64;
+        return 1;
+      }
+      case TY_GROW_VAL: {
+        out->kind = (uint8_t)FTK_GKIND;
+        out->slot_tag = (uint8_t)TG_GROW;
+        out->param = (uint32_t)GK_VAL;
+        return 1;
+      }
+      default: {
+        if (allow_errors != 0) {
+          vm_error("type: field '%s' cannot have type void", sym_name(sym));
+        }
+        return 0;
+      }
+    }
+  }
+  if (IS_PTR(fty) && (((ObjHeader *)AS_PTR(fty))->type == OBJ_TABLE)) {
+    ObjTable *tt = (ObjTable *)AS_PTR(fty);
+    Val cidv = table_get(tt, FSYM_CID);
+    if (IS_INT(cidv) && (AS_INT(cidv) > 0)) {
+      out->kind = (uint8_t)FTK_CSTRUCT;
+      out->slot_tag = (uint8_t)TG_GROW;
+      out->param = (uint32_t)AS_INT(cidv);
+      return 1;
+    }
+    if ((g_meta_type != NULL) && (shape_meta(tt->h.aux) == g_meta_type)) {
+      int has_chk = (int)(shape_find(tt->h.aux, SYM_AT_CHECK) >= 0);
+      if ((has_chk == 0) && ((tt == self_mt) || ((tt->h.flags & (uint8_t)OF_SCHEMA) != (uint8_t)0))) {
+        out->kind = (uint8_t)FTK_NOMINAL_SCHEMA;
+        out->slot_tag = (uint8_t)TG_TABLE;
+        out->param = (tt == self_mt) ? (uint32_t)0 : schema_base_shape(schema_of_meta(tt));
+        return 1;
+      }
+      if (has_chk == 0) {
+        out->kind = (uint8_t)FTK_NOMINAL_META;
+        out->slot_tag = (uint8_t)FT_ANY;
+        out->param = class_of_meta(tt);
+        return 1;
+      }
+      out->kind = (uint8_t)FTK_ANY;
+      out->slot_tag = (uint8_t)FT_ANY;
+      out->param = (uint32_t)1;
+      return 1;
+    }
+    if (is_valid_type_val(fty, 0, 0) != 0) {
+      out->kind = (uint8_t)FTK_ANY;
+      out->slot_tag = (uint8_t)FT_ANY;
+      out->param = (uint32_t)1;
+      return 1;
+    }
+  }
+  if (allow_errors != 0) {
+    vm_error("type: invalid field type for '%s'", sym_name(sym));
+  }
+  return 0;
+}
+
+static Val classify_field_spec(uint32_t sym, Val fty, ObjTable *self_mt, FieldSpec *out, GcRoots *roots) {
+  memset(out, 0, sizeof(FieldSpec));
+  out->sym = sym;
+  Val rty = fty;
+  if ((g_type_self != NULL) && (rty == MKPTR(g_type_self))) {
+    if (self_mt == NULL) {
+      vm_error("type.self used without a target type");
+    }
+    rty = MKPTR(self_mt);
+  } else {
+    if (IS_PTR(rty) && (((ObjHeader *)AS_PTR(rty))->type == OBJ_TABLE) && (g_opt_meta != NULL) && (shape_meta(((ObjTable *)AS_PTR(rty))->h.aux) == g_opt_meta)) {
+      Val inner0 = table_get((ObjTable *)AS_PTR(rty), FSYM_OPT_INNER);
+      if ((g_type_self != NULL) && (inner0 == MKPTR(g_type_self))) {
+        if (self_mt == NULL) {
+          vm_error("type.self used without a target type");
+        }
+        rty = MKPTR(type_opt_make(MKPTR(self_mt), roots));
+      }
+    }
+  }
+  out->ty = rty;
+  if (IS_PTR(rty) && (((ObjHeader *)AS_PTR(rty))->type == OBJ_TABLE) && (g_opt_meta != NULL) && (shape_meta(((ObjTable *)AS_PTR(rty))->h.aux) == g_opt_meta)) {
+    Val inner = table_get((ObjTable *)AS_PTR(rty), FSYM_OPT_INNER);
+    FieldSpec isp = {0};
+    (void)classify_leaf_spec(sym, inner, self_mt, &isp, 1);
+    out->kind = (uint8_t)FTK_OPT;
+    out->slot_tag = (uint8_t)FT_ANY;
+    out->inner_kind = isp.kind;
+    out->inner_param = isp.param;
+    out->inner_ty = inner;
+    return rty;
+  }
+  (void)classify_leaf_spec(sym, rty, self_mt, out, 1);
+  return rty;
+}
+
+static int field_kind_matches(Val v, uint8_t kind, uint32_t param, Val ty, GcRoots *roots) {
+  switch ((int)kind) {
+    case FTK_ANY: {
+      if (param == (uint32_t)0) {
+        return 1;
+      }
+      return type_matches(v, ty, roots);
+    }
+    case FTK_PRIM_TAG: {
+      return (int)(val_tag(v) == (int)param);
+    }
+    case FTK_STR: {
+      return (int)(IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(v))->h.aux & 255u) == GK_U8));
+    }
+    case FTK_GKIND: {
+      return (int)(IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW) && ((((ObjHeader *)AS_PTR(v))->aux & (uint32_t)255) == param));
+    }
+    case FTK_NOMINAL_SCHEMA: {
+      return (int)(IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_TABLE) && (((ObjHeader *)AS_PTR(v))->aux == param));
+    }
+    case FTK_NOMINAL_META: {
+      Val vv = v;
+      ObjTable *res = NULL;
+      if (IS_PTR(vv)) {
+        ObjHeader *h = (ObjHeader *)AS_PTR(vv);
+        if (h->type == OBJ_TABLE) {
+          res = shape_meta(h->aux);
+        } else {
+          if (h->type == OBJ_GROW) {
+            res = ((ObjGrow *)h)->meta;
+          }
+        }
+      }
+      return (int)(res == (ObjTable *)AS_PTR(ty));
+    }
+    case FTK_CSTRUCT: {
+      return (int)(IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW) && (((ObjHeader *)AS_PTR(v))->aux == ((uint32_t)GK_RAW | (param << 8))));
+    }
+    default: {
+      return 0;
+    }
+  }
+  return 0;
+}
+
+int schema_field_matches(Val v, const FieldSpec *spec, GcRoots *roots) {
+  if (spec->kind == (uint8_t)FTK_OPT) {
+    if (v == V_NIL) {
+      return 1;
+    }
+    return field_kind_matches(v, spec->inner_kind, spec->inner_param, spec->inner_ty, roots);
+  }
+  return field_kind_matches(v, spec->kind, spec->param, spec->ty, roots);
+}
+
+static uint32_t commit_schema_locked(ObjTable *mt, uint32_t nf, FieldSpec *specs, uint32_t base_sh) {
+  uint32_t existing = schema_of_meta(mt);
+  if (existing != (uint32_t)0) {
+    shape_set_schema(base_sh, existing);
+    mt->h.flags = mt->h.flags | (uint8_t)OF_SCHEMA;
+    return existing;
+  }
+  uint32_t sid = (uint32_t)0;
+  pthread_mutex_t *mp = &g_schema_mu;
+  pthread_mutex_lock(mp);
+  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+  t_unwind = &unw;
+  uint32_t ex2 = schema_of_meta(mt);
+  if (ex2 != (uint32_t)0) {
+    sid = ex2;
+  } else {
+    if (g_nschemas >= MAX_SCHEMAS) {
+      vm_error("too many typed table schemas");
+    }
+    sid = g_nschemas;
+    FieldSchema *sc = &g_schemas[sid];
+    sc->meta = mt;
+    sc->base_shape = base_sh;
+    sc->nfields = nf;
+    sc->is_actor = (uint8_t)((gc_is_thread_local(&mt->h) != 0) ? 1 : 0);
+    if (nf > (uint32_t)0) {
+      sc->fields = (FieldSpec *)malloc(sizeof(FieldSpec) * (size_t)nf);
+      if (sc->fields == NULL) {
+        fprintf(stderr, "out of memory\n");
+        exit(3);
+      }
+      memcpy(sc->fields, specs, sizeof(FieldSpec) * (size_t)nf);
+    } else {
+      sc->fields = NULL;
+    }
+    __atomic_store_n(&g_nschemas, sid + (uint32_t)1, __ATOMIC_RELEASE);
+  }
+  t_unwind = unw.prev;
+  pthread_mutex_unlock(mp);
+  shape_set_schema(base_sh, sid);
+  mt->h.flags = mt->h.flags | (uint8_t)OF_SCHEMA;
+  return sid;
+}
+
+uint32_t schema_compile(ObjTable *mt, ObjTable *fields_tbl, GcRoots *roots) {
+  uint32_t tsh = fields_tbl->h.aux;
+  if (shape_meta(tsh) != NULL) {
+    vm_error("type: field specification must be a plain table");
+  }
+  uint32_t nf = shape_nfields(tsh);
+  uint32_t sid = (uint32_t)0;
+  Val rv[2] = { MKPTR(mt), MKPTR(fields_tbl) };
+  GcRoots rg = { .regs = rv, .mask = (uint32_t)3, .fp = NULL, .extent = (uint32_t)0, .rawmask = (uint32_t)0, .prev = NULL };
+  if (roots != NULL) {
+    GcRoots *rp = &rg;
+    gc_push_roots(rp);
+    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rp };
+    t_unwind = &unw;
+    ObjTable *rt = table_new_unrooted();
+    Val rtv = MKPTR(rt);
+    GcRoots rrg = { .regs = &rtv, .mask = (uint32_t)1, .fp = NULL, .extent = (uint32_t)0, .rawmask = (uint32_t)0, .prev = NULL };
+    if (roots != NULL) {
+      GcRoots *rp_1 = &rrg;
+      gc_push_roots(rp_1);
+      UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rp_1 };
+      t_unwind = &unw_1;
+      CStackMark mark = cstk_mark(0);
+      FSpecVec specs = FSpecVec_new(0, (int32_t)((nf > (uint32_t)0) ? nf : (uint32_t)1));
+      uint32_t bsh = shape_set_meta((uint32_t)0, (ObjTable *)AS_PTR(rv[0]));
+      for (uint32_t i = (uint32_t)0; i < nf; i++) {
+        ObjTable *cur_ft = (ObjTable *)AS_PTR(rv[1]);
+        ObjTable *cur_mt = (ObjTable *)AS_PTR(rv[0]);
+        uint32_t sym = shape_field_sym(cur_ft->h.aux, (int)i);
+        const char *snm = sym_name(sym);
+        if (snm[0] == '@') {
+          vm_error("type '%s': field name '%s' cannot start with '@'", (IS_PTR(table_get(cur_mt, FSYM_AT_NAME)) && (((ObjHeader *)AS_PTR(table_get(cur_mt, FSYM_AT_NAME)))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(table_get(cur_mt, FSYM_AT_NAME)))->h.aux & 255u) == GK_U8)) ? (const char *)((ObjGrow *)AS_PTR(table_get(cur_mt, FSYM_AT_NAME)))->data : (const char *)"<type>", snm);
+        }
+        if (shape_find(cur_mt->h.aux, sym) >= 0) {
+          vm_error("type '%s': field '%s' conflicts with method or entry", (IS_PTR(table_get(cur_mt, FSYM_AT_NAME)) && (((ObjHeader *)AS_PTR(table_get(cur_mt, FSYM_AT_NAME)))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(table_get(cur_mt, FSYM_AT_NAME)))->h.aux & 255u) == GK_U8)) ? (const char *)((ObjGrow *)AS_PTR(table_get(cur_mt, FSYM_AT_NAME)))->data : (const char *)"<type>", snm);
+        }
+        FieldSpec sp = {0};
+        Val rty = classify_field_spec(sym, (i < TABLE_INLINE) ? cur_ft->slot[i] : cur_ft->ext->v[i - TABLE_INLINE], cur_mt, &sp, roots);
+        table_set_raw(&rtv, sym, rty, roots);
+        bsh = shape_child(bsh, sym, (int)sp.slot_tag);
+        FSpecVec_push(&specs, sp);
+      }
+      ObjTable *final_mt = (ObjTable *)AS_PTR(rv[0]);
+      for (uint32_t i = (uint32_t)0; i < nf; i++) {
+        FieldSpec *sp = &specs.data[i];
+        if ((sp->kind == (uint8_t)FTK_NOMINAL_SCHEMA) && (sp->ty == MKPTR(final_mt))) {
+          sp->param = bsh;
+        }
+        if ((sp->kind == (uint8_t)FTK_OPT) && (sp->inner_kind == (uint8_t)FTK_NOMINAL_SCHEMA) && (sp->inner_ty == MKPTR(final_mt))) {
+          sp->inner_param = bsh;
+        }
+      }
+      ((ObjHeader *)AS_PTR(rtv))->flags = ((ObjHeader *)AS_PTR(rtv))->flags | (uint8_t)OF_SEALED;
+      Val mv = MKPTR(final_mt);
+      table_set_raw(&mv, FSYM_AT_FIELDS, rtv, roots);
+      sid = commit_schema_locked((ObjTable *)AS_PTR(mv), nf, specs.data, bsh);
+      cstk_rewind(0, mark);
+      t_unwind = unw_1.prev;
+      gc_pop_roots();
+    } else {
+      CStackMark mark = cstk_mark(0);
+      FSpecVec specs = FSpecVec_new(0, (int32_t)((nf > (uint32_t)0) ? nf : (uint32_t)1));
+      uint32_t bsh = shape_set_meta((uint32_t)0, (ObjTable *)AS_PTR(rv[0]));
+      for (uint32_t i = (uint32_t)0; i < nf; i++) {
+        ObjTable *cur_ft = (ObjTable *)AS_PTR(rv[1]);
+        ObjTable *cur_mt = (ObjTable *)AS_PTR(rv[0]);
+        uint32_t sym = shape_field_sym(cur_ft->h.aux, (int)i);
+        const char *snm = sym_name(sym);
+        if (snm[0] == '@') {
+          vm_error("type '%s': field name '%s' cannot start with '@'", (IS_PTR(table_get(cur_mt, FSYM_AT_NAME)) && (((ObjHeader *)AS_PTR(table_get(cur_mt, FSYM_AT_NAME)))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(table_get(cur_mt, FSYM_AT_NAME)))->h.aux & 255u) == GK_U8)) ? (const char *)((ObjGrow *)AS_PTR(table_get(cur_mt, FSYM_AT_NAME)))->data : (const char *)"<type>", snm);
+        }
+        if (shape_find(cur_mt->h.aux, sym) >= 0) {
+          vm_error("type '%s': field '%s' conflicts with method or entry", (IS_PTR(table_get(cur_mt, FSYM_AT_NAME)) && (((ObjHeader *)AS_PTR(table_get(cur_mt, FSYM_AT_NAME)))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(table_get(cur_mt, FSYM_AT_NAME)))->h.aux & 255u) == GK_U8)) ? (const char *)((ObjGrow *)AS_PTR(table_get(cur_mt, FSYM_AT_NAME)))->data : (const char *)"<type>", snm);
+        }
+        FieldSpec sp = {0};
+        Val rty = classify_field_spec(sym, (i < TABLE_INLINE) ? cur_ft->slot[i] : cur_ft->ext->v[i - TABLE_INLINE], cur_mt, &sp, roots);
+        table_set_raw(&rtv, sym, rty, roots);
+        bsh = shape_child(bsh, sym, (int)sp.slot_tag);
+        FSpecVec_push(&specs, sp);
+      }
+      ObjTable *final_mt = (ObjTable *)AS_PTR(rv[0]);
+      for (uint32_t i = (uint32_t)0; i < nf; i++) {
+        FieldSpec *sp = &specs.data[i];
+        if ((sp->kind == (uint8_t)FTK_NOMINAL_SCHEMA) && (sp->ty == MKPTR(final_mt))) {
+          sp->param = bsh;
+        }
+        if ((sp->kind == (uint8_t)FTK_OPT) && (sp->inner_kind == (uint8_t)FTK_NOMINAL_SCHEMA) && (sp->inner_ty == MKPTR(final_mt))) {
+          sp->inner_param = bsh;
+        }
+      }
+      ((ObjHeader *)AS_PTR(rtv))->flags = ((ObjHeader *)AS_PTR(rtv))->flags | (uint8_t)OF_SEALED;
+      Val mv = MKPTR(final_mt);
+      table_set_raw(&mv, FSYM_AT_FIELDS, rtv, roots);
+      sid = commit_schema_locked((ObjTable *)AS_PTR(mv), nf, specs.data, bsh);
+      cstk_rewind(0, mark);
+    }
+    t_unwind = unw.prev;
+    gc_pop_roots();
+  } else {
+    ObjTable *rt = table_new_unrooted();
+    Val rtv = MKPTR(rt);
+    GcRoots rrg = { .regs = &rtv, .mask = (uint32_t)1, .fp = NULL, .extent = (uint32_t)0, .rawmask = (uint32_t)0, .prev = NULL };
+    if (roots != NULL) {
+      GcRoots *rp = &rrg;
+      gc_push_roots(rp);
+      UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rp };
+      t_unwind = &unw;
+      CStackMark mark = cstk_mark(0);
+      FSpecVec specs = FSpecVec_new(0, (int32_t)((nf > (uint32_t)0) ? nf : (uint32_t)1));
+      uint32_t bsh = shape_set_meta((uint32_t)0, (ObjTable *)AS_PTR(rv[0]));
+      for (uint32_t i = (uint32_t)0; i < nf; i++) {
+        ObjTable *cur_ft = (ObjTable *)AS_PTR(rv[1]);
+        ObjTable *cur_mt = (ObjTable *)AS_PTR(rv[0]);
+        uint32_t sym = shape_field_sym(cur_ft->h.aux, (int)i);
+        const char *snm = sym_name(sym);
+        if (snm[0] == '@') {
+          vm_error("type '%s': field name '%s' cannot start with '@'", (IS_PTR(table_get(cur_mt, FSYM_AT_NAME)) && (((ObjHeader *)AS_PTR(table_get(cur_mt, FSYM_AT_NAME)))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(table_get(cur_mt, FSYM_AT_NAME)))->h.aux & 255u) == GK_U8)) ? (const char *)((ObjGrow *)AS_PTR(table_get(cur_mt, FSYM_AT_NAME)))->data : (const char *)"<type>", snm);
+        }
+        if (shape_find(cur_mt->h.aux, sym) >= 0) {
+          vm_error("type '%s': field '%s' conflicts with method or entry", (IS_PTR(table_get(cur_mt, FSYM_AT_NAME)) && (((ObjHeader *)AS_PTR(table_get(cur_mt, FSYM_AT_NAME)))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(table_get(cur_mt, FSYM_AT_NAME)))->h.aux & 255u) == GK_U8)) ? (const char *)((ObjGrow *)AS_PTR(table_get(cur_mt, FSYM_AT_NAME)))->data : (const char *)"<type>", snm);
+        }
+        FieldSpec sp = {0};
+        Val rty = classify_field_spec(sym, (i < TABLE_INLINE) ? cur_ft->slot[i] : cur_ft->ext->v[i - TABLE_INLINE], cur_mt, &sp, roots);
+        table_set_raw(&rtv, sym, rty, roots);
+        bsh = shape_child(bsh, sym, (int)sp.slot_tag);
+        FSpecVec_push(&specs, sp);
+      }
+      ObjTable *final_mt = (ObjTable *)AS_PTR(rv[0]);
+      for (uint32_t i = (uint32_t)0; i < nf; i++) {
+        FieldSpec *sp = &specs.data[i];
+        if ((sp->kind == (uint8_t)FTK_NOMINAL_SCHEMA) && (sp->ty == MKPTR(final_mt))) {
+          sp->param = bsh;
+        }
+        if ((sp->kind == (uint8_t)FTK_OPT) && (sp->inner_kind == (uint8_t)FTK_NOMINAL_SCHEMA) && (sp->inner_ty == MKPTR(final_mt))) {
+          sp->inner_param = bsh;
+        }
+      }
+      ((ObjHeader *)AS_PTR(rtv))->flags = ((ObjHeader *)AS_PTR(rtv))->flags | (uint8_t)OF_SEALED;
+      Val mv = MKPTR(final_mt);
+      table_set_raw(&mv, FSYM_AT_FIELDS, rtv, roots);
+      sid = commit_schema_locked((ObjTable *)AS_PTR(mv), nf, specs.data, bsh);
+      cstk_rewind(0, mark);
+      t_unwind = unw.prev;
+      gc_pop_roots();
+    } else {
+      CStackMark mark = cstk_mark(0);
+      FSpecVec specs = FSpecVec_new(0, (int32_t)((nf > (uint32_t)0) ? nf : (uint32_t)1));
+      uint32_t bsh = shape_set_meta((uint32_t)0, (ObjTable *)AS_PTR(rv[0]));
+      for (uint32_t i = (uint32_t)0; i < nf; i++) {
+        ObjTable *cur_ft = (ObjTable *)AS_PTR(rv[1]);
+        ObjTable *cur_mt = (ObjTable *)AS_PTR(rv[0]);
+        uint32_t sym = shape_field_sym(cur_ft->h.aux, (int)i);
+        const char *snm = sym_name(sym);
+        if (snm[0] == '@') {
+          vm_error("type '%s': field name '%s' cannot start with '@'", (IS_PTR(table_get(cur_mt, FSYM_AT_NAME)) && (((ObjHeader *)AS_PTR(table_get(cur_mt, FSYM_AT_NAME)))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(table_get(cur_mt, FSYM_AT_NAME)))->h.aux & 255u) == GK_U8)) ? (const char *)((ObjGrow *)AS_PTR(table_get(cur_mt, FSYM_AT_NAME)))->data : (const char *)"<type>", snm);
+        }
+        if (shape_find(cur_mt->h.aux, sym) >= 0) {
+          vm_error("type '%s': field '%s' conflicts with method or entry", (IS_PTR(table_get(cur_mt, FSYM_AT_NAME)) && (((ObjHeader *)AS_PTR(table_get(cur_mt, FSYM_AT_NAME)))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(table_get(cur_mt, FSYM_AT_NAME)))->h.aux & 255u) == GK_U8)) ? (const char *)((ObjGrow *)AS_PTR(table_get(cur_mt, FSYM_AT_NAME)))->data : (const char *)"<type>", snm);
+        }
+        FieldSpec sp = {0};
+        Val rty = classify_field_spec(sym, (i < TABLE_INLINE) ? cur_ft->slot[i] : cur_ft->ext->v[i - TABLE_INLINE], cur_mt, &sp, roots);
+        table_set_raw(&rtv, sym, rty, roots);
+        bsh = shape_child(bsh, sym, (int)sp.slot_tag);
+        FSpecVec_push(&specs, sp);
+      }
+      ObjTable *final_mt = (ObjTable *)AS_PTR(rv[0]);
+      for (uint32_t i = (uint32_t)0; i < nf; i++) {
+        FieldSpec *sp = &specs.data[i];
+        if ((sp->kind == (uint8_t)FTK_NOMINAL_SCHEMA) && (sp->ty == MKPTR(final_mt))) {
+          sp->param = bsh;
+        }
+        if ((sp->kind == (uint8_t)FTK_OPT) && (sp->inner_kind == (uint8_t)FTK_NOMINAL_SCHEMA) && (sp->inner_ty == MKPTR(final_mt))) {
+          sp->inner_param = bsh;
+        }
+      }
+      ((ObjHeader *)AS_PTR(rtv))->flags = ((ObjHeader *)AS_PTR(rtv))->flags | (uint8_t)OF_SEALED;
+      Val mv = MKPTR(final_mt);
+      table_set_raw(&mv, FSYM_AT_FIELDS, rtv, roots);
+      sid = commit_schema_locked((ObjTable *)AS_PTR(mv), nf, specs.data, bsh);
+      cstk_rewind(0, mark);
+    }
+  }
+  return sid;
+}
+
+uint32_t schema_rebuild_pass1(ObjTable *mt) {
+  Val fv = table_get(mt, FSYM_AT_FIELDS);
+  if (!(IS_PTR(fv) && (((ObjHeader *)AS_PTR(fv))->type == OBJ_TABLE))) {
+    return (uint32_t)0;
+  }
+  ObjTable *ft = (ObjTable *)AS_PTR(fv);
+  uint32_t nf = shape_nfields(ft->h.aux);
+  uint32_t sid = (uint32_t)0;
+  CStackMark mark = cstk_mark(0);
+  FSpecVec specs = FSpecVec_new(0, (int32_t)((nf > (uint32_t)0) ? nf : (uint32_t)1));
+  uint32_t bsh = shape_set_meta((uint32_t)0, mt);
+  for (uint32_t i = (uint32_t)0; i < nf; i++) {
+    uint32_t sym = shape_field_sym(ft->h.aux, (int)i);
+    FieldSpec sp = {0};
+    (void)classify_field_spec(sym, (i < TABLE_INLINE) ? ft->slot[i] : ft->ext->v[i - TABLE_INLINE], mt, &sp, NULL);
+    bsh = shape_child(bsh, sym, (int)sp.slot_tag);
+    FSpecVec_push(&specs, sp);
+  }
+  sid = commit_schema_locked(mt, nf, specs.data, bsh);
+  cstk_rewind(0, mark);
+  return sid;
+}
+
+void schema_rebuild_pass2(ObjTable *mt) {
+  uint32_t sid = schema_of_meta(mt);
+  if (sid == (uint32_t)0) {
+    return;
+  }
+  FieldSchema *sc = &g_schemas[sid];
+  for (uint32_t i = (uint32_t)0; i < sc->nfields; i++) {
+    FieldSpec *sp = &sc->fields[i];
+    if ((sp->kind == (uint8_t)FTK_NOMINAL_SCHEMA) && IS_PTR(sp->ty) && (((ObjHeader *)AS_PTR(sp->ty))->type == OBJ_TABLE)) {
+      sp->param = schema_base_shape(schema_of_meta((ObjTable *)AS_PTR(sp->ty)));
+    }
+    if ((sp->kind == (uint8_t)FTK_OPT) && (sp->inner_kind == (uint8_t)FTK_NOMINAL_SCHEMA) && IS_PTR(sp->inner_ty) && (((ObjHeader *)AS_PTR(sp->inner_ty))->type == OBJ_TABLE)) {
+      sp->inner_param = schema_base_shape(schema_of_meta((ObjTable *)AS_PTR(sp->inner_ty)));
+    }
+  }
+}
+
+void schema_attach(ObjTable *t, uint32_t sid, GcRoots *roots) {
+  if (sid == (uint32_t)0) {
+    return;
+  }
+  FieldSchema *sc = &g_schemas[sid];
+  if (t->h.aux == sc->base_shape) {
+    return;
+  }
+  if ((t->h.flags & (uint8_t)OF_SEALED) != (uint8_t)0) {
+    vm_error("cannot mutate sealed type");
+  }
+  if (shape_schema(t->h.aux) != (uint32_t)0) {
+    vm_error("cannot change @meta of typed instance");
+  }
+  uint32_t nf = sc->nfields;
+  uint32_t tsh = t->h.aux;
+  uint32_t tn = shape_nfields(tsh);
+  ObjTable *mt = sc->meta;
+  const char *tnm = (IS_PTR(table_get(mt, FSYM_AT_NAME)) && (((ObjHeader *)AS_PTR(table_get(mt, FSYM_AT_NAME)))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(table_get(mt, FSYM_AT_NAME)))->h.aux & 255u) == GK_U8)) ? (const char *)((ObjGrow *)AS_PTR(table_get(mt, FSYM_AT_NAME)))->data : (const char *)"<type>";
+  for (uint32_t i = (uint32_t)0; i < nf; i++) {
+    uint32_t fsym = sc->fields[i].sym;
+    if (shape_find(tsh, fsym) < 0) {
+      vm_error("type '%s': missing field '%s'", tnm, sym_name(fsym));
+    }
+  }
+  for (uint32_t i = (uint32_t)0; i < tn; i++) {
+    uint32_t fsym = shape_field_sym(tsh, (int)i);
+    if (shape_find(sc->base_shape, fsym) < 0) {
+      vm_error("type '%s': unexpected field '%s'", tnm, sym_name(fsym));
+    }
+  }
+  Val tv = MKPTR(t);
+  GcRoots rg = { .regs = &tv, .mask = (uint32_t)1, .fp = NULL, .extent = (uint32_t)0, .rawmask = (uint32_t)0, .prev = NULL };
+  if (roots != NULL) {
+    GcRoots *rp = &rg;
+    gc_push_roots(rp);
+    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rp };
+    t_unwind = &unw;
+    for (uint32_t i = (uint32_t)0; i < nf; i++) {
+      ObjTable *cur_t = (ObjTable *)AS_PTR(tv);
+      FieldSpec *sp = &sc->fields[i];
+      int sidx = shape_find(cur_t->h.aux, sp->sym);
+      Val fv = ((uint32_t)sidx < TABLE_INLINE) ? cur_t->slot[(uint32_t)sidx] : cur_t->ext->v[(uint32_t)sidx - TABLE_INLINE];
+      if (schema_field_matches(fv, sp, roots) == 0) {
+        vm_error("type '%s': field '%s' does not match expected type", tnm, sym_name(sp->sym));
+      }
+    }
+    ObjTable *cur_t = (ObjTable *)AS_PTR(tv);
+    CStackMark mark = cstk_mark(0);
+    ValVec vals = ValVec_new(0, (int32_t)((nf > (uint32_t)0) ? nf : (uint32_t)1));
+    for (uint32_t i = (uint32_t)0; i < nf; i++) {
+      int sidx = shape_find(cur_t->h.aux, sc->fields[i].sym);
+      ValVec_push(&vals, ((uint32_t)sidx < TABLE_INLINE) ? cur_t->slot[(uint32_t)sidx] : cur_t->ext->v[(uint32_t)sidx - TABLE_INLINE]);
+    }
+    if (nf > (uint32_t)TABLE_INLINE) {
+      uint32_t need = nf - (uint32_t)TABLE_INLINE;
+      uint32_t ocap = (cur_t->ext != NULL) ? cur_t->ext->h.aux : (uint32_t)0;
+      if (need > ocap) {
+        uint32_t ncap = (ocap != (uint32_t)0) ? ocap * (uint32_t)2 : (uint32_t)4;
+        while (ncap < need) {
+          ncap = ncap * (uint32_t)2;
+        }
+        if ((cur_t->ext != NULL) && (gc_sextend(&cur_t->h, &cur_t->ext->h, (uint32_t)(sizeof(ObjArray) + sizeof(Val) * (size_t)ocap), (uint32_t)(sizeof(ObjArray) + sizeof(Val) * (size_t)ncap)) != 0)) {
+          for (uint32_t i = ocap; i < ncap; i++) {
+            cur_t->ext->v[i] = V_NIL;
+          }
+          cur_t->ext->h.aux = ncap;
+        } else {
+          ObjArray *na = (ObjArray *)gc_alloc_for(&cur_t->h, (uint32_t)(sizeof(ObjArray) + sizeof(Val) * (size_t)ncap), roots);
+          na->h.type = (uint8_t)OBJ_ARRAY;
+          na->h.aux = ncap;
+          for (uint32_t i = (uint32_t)0; i < ncap; i++) {
+            na->v[i] = V_NIL;
+          }
+          ((ObjTable *)AS_PTR(tv))->ext = na;
+        }
+      }
+    }
+    ObjTable *dst = (ObjTable *)AS_PTR(tv);
+    for (uint32_t i = (uint32_t)0; i < nf; i++) {
+      Val v = vals.data[i];
+      if (i < (uint32_t)TABLE_INLINE) {
+        dst->slot[i] = v;
+      } else {
+        dst->ext->v[i - (uint32_t)TABLE_INLINE] = v;
+      }
+    }
+    dst->h.aux = sc->base_shape;
+    g_vm.shape_epoch = g_vm.shape_epoch + (uint32_t)1;
+    cstk_rewind(0, mark);
+    t_unwind = unw.prev;
+    gc_pop_roots();
+  } else {
+    for (uint32_t i = (uint32_t)0; i < nf; i++) {
+      ObjTable *cur_t = (ObjTable *)AS_PTR(tv);
+      FieldSpec *sp = &sc->fields[i];
+      int sidx = shape_find(cur_t->h.aux, sp->sym);
+      Val fv = ((uint32_t)sidx < TABLE_INLINE) ? cur_t->slot[(uint32_t)sidx] : cur_t->ext->v[(uint32_t)sidx - TABLE_INLINE];
+      if (schema_field_matches(fv, sp, roots) == 0) {
+        vm_error("type '%s': field '%s' does not match expected type", tnm, sym_name(sp->sym));
+      }
+    }
+    ObjTable *cur_t = (ObjTable *)AS_PTR(tv);
+    CStackMark mark = cstk_mark(0);
+    ValVec vals = ValVec_new(0, (int32_t)((nf > (uint32_t)0) ? nf : (uint32_t)1));
+    for (uint32_t i = (uint32_t)0; i < nf; i++) {
+      int sidx = shape_find(cur_t->h.aux, sc->fields[i].sym);
+      ValVec_push(&vals, ((uint32_t)sidx < TABLE_INLINE) ? cur_t->slot[(uint32_t)sidx] : cur_t->ext->v[(uint32_t)sidx - TABLE_INLINE]);
+    }
+    if (nf > (uint32_t)TABLE_INLINE) {
+      uint32_t need = nf - (uint32_t)TABLE_INLINE;
+      uint32_t ocap = (cur_t->ext != NULL) ? cur_t->ext->h.aux : (uint32_t)0;
+      if (need > ocap) {
+        uint32_t ncap = (ocap != (uint32_t)0) ? ocap * (uint32_t)2 : (uint32_t)4;
+        while (ncap < need) {
+          ncap = ncap * (uint32_t)2;
+        }
+        if ((cur_t->ext != NULL) && (gc_sextend(&cur_t->h, &cur_t->ext->h, (uint32_t)(sizeof(ObjArray) + sizeof(Val) * (size_t)ocap), (uint32_t)(sizeof(ObjArray) + sizeof(Val) * (size_t)ncap)) != 0)) {
+          for (uint32_t i = ocap; i < ncap; i++) {
+            cur_t->ext->v[i] = V_NIL;
+          }
+          cur_t->ext->h.aux = ncap;
+        } else {
+          ObjArray *na = (ObjArray *)gc_alloc_for(&cur_t->h, (uint32_t)(sizeof(ObjArray) + sizeof(Val) * (size_t)ncap), roots);
+          na->h.type = (uint8_t)OBJ_ARRAY;
+          na->h.aux = ncap;
+          for (uint32_t i = (uint32_t)0; i < ncap; i++) {
+            na->v[i] = V_NIL;
+          }
+          ((ObjTable *)AS_PTR(tv))->ext = na;
+        }
+      }
+    }
+    ObjTable *dst = (ObjTable *)AS_PTR(tv);
+    for (uint32_t i = (uint32_t)0; i < nf; i++) {
+      Val v = vals.data[i];
+      if (i < (uint32_t)TABLE_INLINE) {
+        dst->slot[i] = v;
+      } else {
+        dst->ext->v[i - (uint32_t)TABLE_INLINE] = v;
+      }
+    }
+    dst->h.aux = sc->base_shape;
+    g_vm.shape_epoch = g_vm.shape_epoch + (uint32_t)1;
+    cstk_rewind(0, mark);
+  }
+}
+
+void table_set_schema(ObjTable *t, uint32_t sid, uint32_t sym, Val v, GcRoots *roots) {
+  FieldSchema *sc = &g_schemas[sid];
+  int idx = shape_find(sc->base_shape, sym);
+  if (idx < 0) {
+    vm_error("type '%s' has no field '%s'", (IS_PTR(table_get(sc->meta, FSYM_AT_NAME)) && (((ObjHeader *)AS_PTR(table_get(sc->meta, FSYM_AT_NAME)))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(table_get(sc->meta, FSYM_AT_NAME)))->h.aux & 255u) == GK_U8)) ? (const char *)((ObjGrow *)AS_PTR(table_get(sc->meta, FSYM_AT_NAME)))->data : (const char *)"<type>", sym_name(sym));
+  }
+  FieldSpec *sp = &sc->fields[idx];
+  Val rv[2] = { MKPTR(t), v };
+  GcRoots rg = { .regs = rv, .mask = (uint32_t)3, .fp = NULL, .extent = (uint32_t)0, .rawmask = (uint32_t)0, .prev = NULL };
+  if (roots != NULL) {
+    GcRoots *rp = &rg;
+    gc_push_roots(rp);
+    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rp };
+    t_unwind = &unw;
+    if (schema_field_matches(rv[1], sp, roots) == 0) {
+      vm_error("type '%s': invalid value for field '%s'", (IS_PTR(table_get(sc->meta, FSYM_AT_NAME)) && (((ObjHeader *)AS_PTR(table_get(sc->meta, FSYM_AT_NAME)))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(table_get(sc->meta, FSYM_AT_NAME)))->h.aux & 255u) == GK_U8)) ? (const char *)((ObjGrow *)AS_PTR(table_get(sc->meta, FSYM_AT_NAME)))->data : (const char *)"<type>", sym_name(sym));
+    }
+    t_unwind = unw.prev;
+    gc_pop_roots();
+  } else {
+    if (schema_field_matches(rv[1], sp, NULL) == 0) {
+      vm_error("type '%s': invalid value for field '%s'", (IS_PTR(table_get(sc->meta, FSYM_AT_NAME)) && (((ObjHeader *)AS_PTR(table_get(sc->meta, FSYM_AT_NAME)))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(table_get(sc->meta, FSYM_AT_NAME)))->h.aux & 255u) == GK_U8)) ? (const char *)((ObjGrow *)AS_PTR(table_get(sc->meta, FSYM_AT_NAME)))->data : (const char *)"<type>", sym_name(sym));
+    }
+  }
+  ObjTable *dst = (ObjTable *)AS_PTR(rv[0]);
+  if (idx < (int)TABLE_INLINE) {
+    dst->slot[idx] = rv[1];
+  } else {
+    dst->ext->v[idx - (int)TABLE_INLINE] = rv[1];
+  }
+}
+
 static Val meta_type_at_call(Val *a, int n, GcRoots *r) {
   (void)n;
   ObjTable *mt = (ObjTable *)AS_PTR(a[0]);
+  if ((mt->h.flags & (uint8_t)OF_SCHEMA) != (uint8_t)0) {
+    if (!(IS_PTR(a[1]) && (((ObjHeader *)AS_PTR(a[1]))->type == OBJ_TABLE))) {
+      vm_error("type '%s' expects a table, got %s", (IS_PTR(table_get(mt, FSYM_AT_NAME)) && (((ObjHeader *)AS_PTR(table_get(mt, FSYM_AT_NAME)))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(table_get(mt, FSYM_AT_NAME)))->h.aux & 255u) == GK_U8)) ? (const char *)((ObjGrow *)AS_PTR(table_get(mt, FSYM_AT_NAME)))->data : (const char *)"<type>", val_type_name(a[1]));
+    }
+    uint32_t sid = schema_of_meta(mt);
+    schema_attach((ObjTable *)AS_PTR(a[1]), sid, r);
+    if (table_get(mt, FSYM_AT_CHECKED) == V_TRUE) {
+      Val cv = table_get(mt, SYM_AT_CHECK);
+      if (IS_PTR(cv) && (((ObjHeader *)AS_PTR(cv))->type == OBJ_CLOSURE)) {
+        Val av[2] = { a[0], a[1] };
+        if (IS_FALSY(vm_call_closure((ObjClosure *)AS_PTR(cv), av, 2, r))) {
+          Val nm = table_get(mt, FSYM_AT_NAME);
+          if (IS_PTR(nm) && (((ObjHeader *)AS_PTR(nm))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(nm))->h.aux & 255u) == GK_U8)) {
+            ObjGrow *g = (ObjGrow *)AS_PTR(nm);
+            vm_error("type '%.*s': @check failed", (int)g->len, (const char *)g->data);
+          } else {
+            vm_error("type: @check failed");
+          }
+        }
+      }
+    }
+    return a[1];
+  }
   if (table_get(mt, FSYM_AT_CHECKED) == V_TRUE) {
     Val cv = table_get(mt, SYM_AT_CHECK);
     if (IS_PTR(cv) && (((ObjHeader *)AS_PTR(cv))->type == OBJ_CLOSURE)) {
@@ -772,22 +1715,26 @@ static Val meta_type_at_call(Val *a, int n, GcRoots *r) {
     }
   }
   Val tgv = a[1];
+  ObjTable *mtv = mt;
   GcRoots *rv = r;
-  if ((g_prog != NULL) && (mt != NULL)) {
+  if ((g_prog != NULL) && (mtv != NULL)) {
     g_prog->has_meta = 1;
   }
   Val res = V_NIL;
   if (IS_PTR(tgv) && (((ObjHeader *)AS_PTR(tgv))->type == OBJ_TABLE)) {
     Val tv = tgv;
-    table_set_raw(&tv, SYM_META, (mt != NULL) ? MKPTR(mt) : V_NIL, rv);
+    table_set_raw(&tv, SYM_META, (mtv != NULL) ? MKPTR(mtv) : V_NIL, rv);
     res = tv;
   } else {
     if (IS_PTR(tgv) && (((ObjHeader *)AS_PTR(tgv))->type == OBJ_GROW)) {
       ObjGrow *g = (ObjGrow *)AS_PTR(tgv);
+      if ((mtv != NULL) && ((mtv->h.flags & (uint8_t)OF_SCHEMA) != (uint8_t)0)) {
+        vm_error("cannot attach table schema metatable to grow");
+      }
       if (((g->h.aux & 255) == GK_CARRAY) || (((g->h.aux & 255) == GK_RAW) && (cstruct_by_aux(g->h.aux) != NULL))) {
         vm_error("cannot set metatable on C struct or C array");
       }
-      grow_set_meta(g, mt);
+      grow_set_meta(g, mtv);
       res = tgv;
     } else {
       vm_error("meta target must be a table or grow, got %s", val_type_name(tgv));
@@ -873,14 +1820,16 @@ static Val meta_ns_at_named(Val *a, int n, GcRoots *r) {
   return bv;
 }
 
-static Val type_named_at_call(Val *a, int n, GcRoots *r) {
-  (void)n;
-  ObjTable *box = (ObjTable *)AS_PTR(a[0]);
-  Val spec = a[1];
+static Val type_seal_spec(Val spec, Val fields, Val nm, GcRoots *r) {
   if (!(IS_PTR(spec) && (((ObjHeader *)AS_PTR(spec))->type == OBJ_TABLE))) {
     vm_error("type expects a table, got %s", val_type_name(spec));
   }
-  Val nm = table_get(box, FSYM_NAME);
+  if ((fields != V_NIL) && !(IS_PTR(fields) && (((ObjHeader *)AS_PTR(fields))->type == OBJ_TABLE))) {
+    vm_error("type field spec expects a table, got %s", val_type_name(fields));
+  }
+  if ((((ObjHeader *)AS_PTR(spec))->flags & (uint8_t)OF_SEALED) != (uint8_t)0) {
+    vm_error("cannot reuse sealed type table");
+  }
   if (g_prog != NULL) {
     g_prog->has_meta = 1;
   }
@@ -890,24 +1839,134 @@ static Val type_named_at_call(Val *a, int n, GcRoots *r) {
   }
   table_set_raw(&sv, FSYM_AT_CHECKED, V_TRUE, r);
   table_set_raw(&sv, SYM_META, MKPTR(g_meta_type), r);
+  if (fields != V_NIL) {
+    (void)schema_compile((ObjTable *)AS_PTR(sv), (ObjTable *)AS_PTR(fields), r);
+  }
   ((ObjHeader *)AS_PTR(sv))->flags = ((ObjHeader *)AS_PTR(sv))->flags | (uint8_t)OF_SEALED;
   return sv;
 }
 
-static Val type_ns_at_call(Val *a, int n, GcRoots *r) {
+int is_field_spec_table(Val v) {
+  if (!(IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_TABLE))) {
+    return 0;
+  }
+  ObjTable *t = (ObjTable *)AS_PTR(v);
+  uint32_t sh = t->h.aux;
+  if (shape_meta(sh) != NULL) {
+    return 0;
+  }
+  uint32_t nf = shape_nfields(sh);
+  if (nf == (uint32_t)0) {
+    return 0;
+  }
+  for (uint32_t i = (uint32_t)0; i < nf; i++) {
+    uint32_t sym = shape_field_sym(sh, (int)i);
+    if (sym_name(sym)[0] == '@') {
+      return 0;
+    }
+    if (is_valid_type_val((i < TABLE_INLINE) ? t->slot[i] : t->ext->v[i - TABLE_INLINE], 1, 0) == 0) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+static Val make_type_fields_box(Val nm, Val fields, GcRoots *r) {
+  Val rv[2] = { nm, fields };
+  Val bv = V_NIL;
+  GcRoots rg = { .regs = rv, .mask = (uint32_t)3, .fp = NULL, .extent = (uint32_t)0, .rawmask = (uint32_t)0, .prev = NULL };
+  if (r != NULL) {
+    GcRoots *rp = &rg;
+    gc_push_roots(rp);
+    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rp };
+    t_unwind = &unw;
+    ObjTable *b = table_new_unrooted();
+    bv = MKPTR(b);
+    GcRoots rb = { .regs = &bv, .mask = (uint32_t)1, .fp = NULL, .extent = (uint32_t)0, .rawmask = (uint32_t)0, .prev = NULL };
+    if (r != NULL) {
+      GcRoots *rp_1 = &rb;
+      gc_push_roots(rp_1);
+      UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rp_1 };
+      t_unwind = &unw_1;
+      if (rv[0] != V_NIL) {
+        table_set_raw(&bv, FSYM_NAME, rv[0], r);
+      }
+      table_set_raw(&bv, FSYM_AT_FIELDS, rv[1], r);
+      table_set_raw(&bv, SYM_META, MKPTR(g_type_fields_meta), r);
+      t_unwind = unw_1.prev;
+      gc_pop_roots();
+    } else {
+      if (rv[0] != V_NIL) {
+        table_set_raw(&bv, FSYM_NAME, rv[0], r);
+      }
+      table_set_raw(&bv, FSYM_AT_FIELDS, rv[1], r);
+      table_set_raw(&bv, SYM_META, MKPTR(g_type_fields_meta), r);
+    }
+    t_unwind = unw.prev;
+    gc_pop_roots();
+  } else {
+    ObjTable *b = table_new_unrooted();
+    bv = MKPTR(b);
+    GcRoots rb = { .regs = &bv, .mask = (uint32_t)1, .fp = NULL, .extent = (uint32_t)0, .rawmask = (uint32_t)0, .prev = NULL };
+    if (r != NULL) {
+      GcRoots *rp = &rb;
+      gc_push_roots(rp);
+      UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rp };
+      t_unwind = &unw;
+      if (rv[0] != V_NIL) {
+        table_set_raw(&bv, FSYM_NAME, rv[0], r);
+      }
+      table_set_raw(&bv, FSYM_AT_FIELDS, rv[1], r);
+      table_set_raw(&bv, SYM_META, MKPTR(g_type_fields_meta), r);
+      t_unwind = unw.prev;
+      gc_pop_roots();
+    } else {
+      if (rv[0] != V_NIL) {
+        table_set_raw(&bv, FSYM_NAME, rv[0], r);
+      }
+      table_set_raw(&bv, FSYM_AT_FIELDS, rv[1], r);
+      table_set_raw(&bv, SYM_META, MKPTR(g_type_fields_meta), r);
+    }
+  }
+  return bv;
+}
+
+static Val type_fields_at_call(Val *a, int n, GcRoots *r) {
   (void)n;
-  Val spec = a[1];
-  if (!(IS_PTR(spec) && (((ObjHeader *)AS_PTR(spec))->type == OBJ_TABLE))) {
-    vm_error("type expects a table, got %s", val_type_name(spec));
+  ObjTable *box = (ObjTable *)AS_PTR(a[0]);
+  Val nm = table_get(box, FSYM_NAME);
+  Val flds = table_get(box, FSYM_AT_FIELDS);
+  return type_seal_spec(a[1], flds, nm, r);
+}
+
+static Val type_named_at_call(Val *a, int n, GcRoots *r) {
+  ObjTable *box = (ObjTable *)AS_PTR(a[0]);
+  Val nm = table_get(box, FSYM_NAME);
+  if (n == 2) {
+    if (is_field_spec_table(a[1]) != 0) {
+      return make_type_fields_box(nm, a[1], r);
+    }
+    return type_seal_spec(a[1], V_NIL, nm, r);
   }
-  if (g_prog != NULL) {
-    g_prog->has_meta = 1;
+  if (n == 3) {
+    return type_seal_spec(a[2], a[1], nm, r);
   }
-  Val sv = spec;
-  table_set_raw(&sv, FSYM_AT_CHECKED, V_TRUE, r);
-  table_set_raw(&sv, SYM_META, MKPTR(g_meta_type), r);
-  ((ObjHeader *)AS_PTR(sv))->flags = ((ObjHeader *)AS_PTR(sv))->flags | (uint8_t)OF_SEALED;
-  return sv;
+  vm_error("type expects 1 or 2 arguments");
+  return V_NIL;
+}
+
+static Val type_ns_at_call(Val *a, int n, GcRoots *r) {
+  if (n == 2) {
+    if (is_field_spec_table(a[1]) != 0) {
+      return make_type_fields_box(V_NIL, a[1], r);
+    }
+    return type_seal_spec(a[1], V_NIL, V_NIL, r);
+  }
+  if (n == 3) {
+    return type_seal_spec(a[2], a[1], V_NIL, r);
+  }
+  vm_error("type expects 1 or 2 arguments");
+  return V_NIL;
 }
 
 static Val type_ns_at_named(Val *a, int n, GcRoots *r) {
@@ -925,7 +1984,7 @@ static Val type_ns_at_check(Val *a, int n, GcRoots *r) {
   if (IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_TABLE)) {
     ObjTable *t = (ObjTable *)AS_PTR(v);
     ObjTable *m = shape_meta(t->h.aux);
-    if ((m == g_type_meta) || (m == g_meta_type) || (m == g_union_meta)) {
+    if ((m == g_type_meta) || (m == g_meta_type) || (m == g_union_meta) || (m == g_opt_meta)) {
       return V_TRUE;
     }
     if (IS_PTR(table_get(t, SYM_AT_CHECK)) && (((ObjHeader *)AS_PTR(table_get(t, SYM_AT_CHECK)))->type == OBJ_CLOSURE)) {
@@ -1028,14 +2087,27 @@ ObjTable *types_init(ObjTable *dot) {
   vm_set_field(root, "grow", MKPTR(gr));
   vm_set_field(root, "actor", MKPTR(act));
   vm_set_field(root, "string", MKPTR(g_string_meta));
+  g_opt_meta = table_new_unrooted();
+  vm_set_field(g_opt_meta, "@check", MKPTR(vm_mk_builtin("@opt.@check", 2, (BuiltinFn)opt_at_check, 0)));
+  vm_set_field(g_opt_meta, "@str", MKPTR(vm_mk_builtin("@opt.@str", 1, (BuiltinFn)opt_at_str, 1)));
+  g_self_meta = table_new_unrooted();
+  vm_set_field(g_self_meta, "@check", MKPTR(vm_mk_builtin("@self_t.@check", 2, (BuiltinFn)self_at_check, 1)));
+  vm_set_field(g_self_meta, "@str", MKPTR(vm_mk_builtin("@self_t.@str", 1, (BuiltinFn)self_at_str, 1)));
+  g_type_self = table_new_unrooted();
+  Val tsv = MKPTR(g_type_self);
+  table_set_raw(&tsv, SYM_META, MKPTR(g_self_meta), NULL);
   g_type_named_meta = table_new_unrooted();
-  vm_set_field(g_type_named_meta, "@call", MKPTR(vm_mk_builtin("@type_named.@call", 2, (BuiltinFn)type_named_at_call, 0)));
+  vm_set_field(g_type_named_meta, "@call", MKPTR(vm_mk_builtin("@type_named.@call", 255, (BuiltinFn)type_named_at_call, 0)));
+  g_type_fields_meta = table_new_unrooted();
+  vm_set_field(g_type_fields_meta, "@call", MKPTR(vm_mk_builtin("@type_fields.@call", 2, (BuiltinFn)type_fields_at_call, 0)));
   ObjTable *type_ns = table_new_unrooted();
   ObjTable *type_ns_m = table_new_unrooted();
-  vm_set_field(type_ns_m, "@call", MKPTR(vm_mk_builtin("@type_ns.@call", 2, (BuiltinFn)type_ns_at_call, 0)));
+  vm_set_field(type_ns_m, "@call", MKPTR(vm_mk_builtin("@type_ns.@call", 255, (BuiltinFn)type_ns_at_call, 0)));
   vm_set_field(type_ns_m, "@named", MKPTR(vm_mk_builtin("@type_ns.@named", 2, (BuiltinFn)type_ns_at_named, 1)));
   vm_set_field(type_ns_m, "@check", MKPTR(vm_mk_builtin("@type_ns.@check", 2, (BuiltinFn)type_ns_at_check, 1)));
   vm_set_field(type_ns_m, "@str", MKPTR(vm_mk_builtin("@type_ns.@str", 1, (BuiltinFn)type_ns_at_str, 1)));
+  vm_set_field(type_ns, "opt", MKPTR(vm_mk_builtin("type.opt", 1, (BuiltinFn)type_opt_fn, 1)));
+  vm_set_field(type_ns, "self", MKPTR(g_type_self));
   Val type_ns_v = MKPTR(type_ns);
   table_set_raw(&type_ns_v, SYM_META, MKPTR(type_ns_m), NULL);
   vm_set_field(root, "meta", MKPTR(meta_ns));
@@ -1167,10 +2239,174 @@ void types_seal(void) {
   if (g_type_meta != NULL) {
     g_type_meta->h.flags = g_type_meta->h.flags | (uint8_t)OF_SEALED;
   }
+  if (g_opt_meta != NULL) {
+    g_opt_meta->h.flags = g_opt_meta->h.flags | (uint8_t)OF_SEALED;
+  }
+  if (g_self_meta != NULL) {
+    g_self_meta->h.flags = g_self_meta->h.flags | (uint8_t)OF_SEALED;
+  }
+  if (g_type_self != NULL) {
+    g_type_self->h.flags = g_type_self->h.flags | (uint8_t)OF_SEALED;
+  }
+  if (g_type_fields_meta != NULL) {
+    g_type_fields_meta->h.flags = g_type_fields_meta->h.flags | (uint8_t)OF_SEALED;
+  }
   for (int i = 0; i < (TY_GROW_VAL + 1); i++) {
     if (g_prim_types[i] != NULL) {
       g_prim_types[i]->h.flags = g_prim_types[i]->h.flags | (uint8_t)OF_SEALED;
     }
   }
+}
+
+static inline FSpecVec FSpecVec_new(int stk, int32_t cap) {
+  if (cap <= (int32_t)0) {
+    return (FSpecVec){ .data = NULL, .len = (int32_t)0, .cap = (int32_t)0, .stk = stk };
+  }
+  const size_t nbytes = (size_t)cap * sizeof(FieldSpec);
+  FieldSpec *data = NULL;
+  if (stk < 0) {
+    data = (FieldSpec *)malloc(nbytes);
+    if ((data == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+  } else {
+    data = (FieldSpec *)cstk_alloc(stk, nbytes);
+  }
+  return (FSpecVec){ .data = data, .len = (int32_t)0, .cap = cap, .stk = stk };
+}
+
+static inline void FSpecVec_push(FSpecVec *g, FieldSpec v) {
+  if (__builtin_expect(!!(g->len == g->cap), 0)) {
+    FSpecVec_grow(g, g->len + (int32_t)1);
+  }
+  g->data[g->len] = v;
+  g->len = g->len + (int32_t)1;
+}
+
+static inline ValVec ValVec_new(int stk, int32_t cap) {
+  if (cap <= (int32_t)0) {
+    return (ValVec){ .data = NULL, .len = (int32_t)0, .cap = (int32_t)0, .stk = stk };
+  }
+  const size_t nbytes = (size_t)cap * sizeof(Val);
+  Val *data = NULL;
+  if (stk < 0) {
+    data = (Val *)malloc(nbytes);
+    if ((data == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+  } else {
+    data = (Val *)cstk_alloc(stk, nbytes);
+  }
+  return (ValVec){ .data = data, .len = (int32_t)0, .cap = cap, .stk = stk };
+}
+
+static inline void ValVec_push(ValVec *g, Val v) {
+  if (__builtin_expect(!!(g->len == g->cap), 0)) {
+    ValVec_grow(g, g->len + (int32_t)1);
+  }
+  g->data[g->len] = v;
+  g->len = g->len + (int32_t)1;
+}
+
+__attribute__((noinline)) static void FSpecVec_grow(FSpecVec *g, int32_t need) {
+  if (need < (int32_t)0) {
+    abort();
+  }
+  if (need <= g->cap) {
+    return;
+  }
+  int32_t ncap = (g->cap > (int32_t)0) ? g->cap : (int32_t)4;
+  while (ncap < need) {
+    if (ncap > (int32_t)1073741823) {
+      ncap = need;
+      break;
+    }
+    ncap = ncap * (int32_t)2;
+  }
+  const size_t nbytes = (size_t)ncap * sizeof(FieldSpec);
+  if (g->stk < 0) {
+    FieldSpec *nd = (FieldSpec *)realloc(g->data, nbytes);
+    if ((nd == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+    g->data = nd;
+    g->cap = ncap;
+    return;
+  }
+  CStack *s = &t_cstk[g->stk];
+  size_t new_aligned = (nbytes + (size_t)15) & ~(size_t)15;
+  if (new_aligned == (size_t)0) {
+    new_aligned = (size_t)16;
+  }
+  if ((g->data != NULL) && (g->cap > (int32_t)0) && (s->slab != NULL)) {
+    size_t old_aligned = ((size_t)g->cap * sizeof(FieldSpec) + (size_t)15) & ~(size_t)15;
+    if (old_aligned == (size_t)0) {
+      old_aligned = (size_t)16;
+    }
+    const uintptr_t d_addr = (uintptr_t)g->data;
+    const uintptr_t slab_base = (uintptr_t)((uint8_t *)s->slab + sizeof(CSlab));
+    if ((d_addr >= slab_base) && ((d_addr + (uintptr_t)old_aligned) == (uintptr_t)s->cur) && (((uintptr_t)s->endp - d_addr) >= (uintptr_t)new_aligned)) {
+      s->cur = (uint8_t *)g->data + new_aligned;
+      g->cap = ncap;
+      return;
+    }
+  }
+  FieldSpec *nd = (FieldSpec *)cstk_alloc(g->stk, nbytes);
+  if (g->len > (int32_t)0) {
+    memcpy(nd, g->data, (size_t)g->len * sizeof(FieldSpec));
+  }
+  g->data = nd;
+  g->cap = ncap;
+}
+
+__attribute__((noinline)) static void ValVec_grow(ValVec *g, int32_t need) {
+  if (need < (int32_t)0) {
+    abort();
+  }
+  if (need <= g->cap) {
+    return;
+  }
+  int32_t ncap = (g->cap > (int32_t)0) ? g->cap : (int32_t)4;
+  while (ncap < need) {
+    if (ncap > (int32_t)1073741823) {
+      ncap = need;
+      break;
+    }
+    ncap = ncap * (int32_t)2;
+  }
+  const size_t nbytes = (size_t)ncap * sizeof(Val);
+  if (g->stk < 0) {
+    Val *nd = (Val *)realloc(g->data, nbytes);
+    if ((nd == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+    g->data = nd;
+    g->cap = ncap;
+    return;
+  }
+  CStack *s = &t_cstk[g->stk];
+  size_t new_aligned = (nbytes + (size_t)15) & ~(size_t)15;
+  if (new_aligned == (size_t)0) {
+    new_aligned = (size_t)16;
+  }
+  if ((g->data != NULL) && (g->cap > (int32_t)0) && (s->slab != NULL)) {
+    size_t old_aligned = ((size_t)g->cap * sizeof(Val) + (size_t)15) & ~(size_t)15;
+    if (old_aligned == (size_t)0) {
+      old_aligned = (size_t)16;
+    }
+    const uintptr_t d_addr = (uintptr_t)g->data;
+    const uintptr_t slab_base = (uintptr_t)((uint8_t *)s->slab + sizeof(CSlab));
+    if ((d_addr >= slab_base) && ((d_addr + (uintptr_t)old_aligned) == (uintptr_t)s->cur) && (((uintptr_t)s->endp - d_addr) >= (uintptr_t)new_aligned)) {
+      s->cur = (uint8_t *)g->data + new_aligned;
+      g->cap = ncap;
+      return;
+    }
+  }
+  Val *nd = (Val *)cstk_alloc(g->stk, nbytes);
+  if (g->len > (int32_t)0) {
+    memcpy(nd, g->data, (size_t)g->len * sizeof(Val));
+  }
+  g->data = nd;
+  g->cap = ncap;
 }
 

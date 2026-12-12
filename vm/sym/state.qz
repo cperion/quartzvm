@@ -1,8 +1,7 @@
--- vm/sym/state.qz — Symbolic State Snapshots, Record Table, Globals & GC Root Tracing
+-- vm/sym/state.qz — Persistent Symbolic State, Snapshots, Record Interface & GC Root Tracing
 --
--- Fat-Quartz state management: keeps only 3 `static fun`s (`st_free`, `st_copy_heap`,
--- and C fn-ptr `sym_gc_roots`). All record queries, snapshot helpers, `rec_gc`, and
--- `proto_lookup`-based `meta_chain_clean` are plain curried Quartz `fun`s.
+-- Manages immutable `RecNode`s, `St` snapshots on `SymArena`, `vrecs`/`rrecs`/`gw` accessors,
+-- `vrec_drop_scope`, `rec_gc`, and `gc_epoch`-deduplicated `sym_gc_roots`.
 
 import lib.c
 import lib.c_arena
@@ -11,151 +10,311 @@ import vm.spec.abi
 import vm.rt.proto_lookup
 
 fun emit_sym_state () = c.within do
-  -- ---- records & path states (only 3 `static fun`s in this module) ----
-  static fun st_free(s: ptr St): void =
-    for i in range(0, int (s.recs.len)) do s.recs[i].f:free () end
-    s.recs:free ()
-    s.gw:free ()
-    s.slots:free ()
-    memset(s, 0, sizeof St)
-    s.slots.stk = -1
-    s.recs.stk  = -1
-    s.gw.stk    = -1
+  -- ---- `RecNode` construction with bottom-up `loc_mask` ----
+  fun mk_ord_node prev key = c.within do
+    let n = (ptr OrdNode) (arena_alloc (ref (g_sym.arena)) (sizeof OrdNode))
+    n.prev = (ptr (const OrdNode)) prev
+    n.key  = u32 key
+    (ptr (const OrdNode)) n
   end
 
-  static fun st_copy_heap(dst: ptr St, src: ptr St): void =
-    dst.once  = src.once
-    dst.oid   = src.oid
-    dst.epoch = src.epoch
-    let nr = int (src.recs.len)
-    dst.recs = grow_on HEAP RecVec (select(nr > 0, nr, 0))
-    for i in range(0, nr) do
-      if src.recs[i].kind != 0 then
-        var Rec rc = src.recs[i]
-        rc.f = src.recs[i].f:clone HEAP
-        dst.recs:push rc
+  fun mk_rec_node id kind real escaped res sop scid gkind proto has_meta meta fields nfields ord = c.within do
+    let fp = (ptr PmHdr) fields
+    let r = (ptr RecNode) (arena_alloc (ref (g_sym.arena)) (sizeof RecNode))
+    r.gc_epoch = u32 0
+    r.id       = u32 id
+    r.kind     = u8 kind
+    r.escaped  = u8 escaped
+    r.has_meta = u8 has_meta
+    r.gkind    = u8 gkind
+    r.sop      = i8 sop
+    r.res      = i32 res
+    r.scid     = i32 scid
+    r.nfields  = u32 nfields
+    r.real     = (ptr ObjHeader) real
+    r.proto    = (ptr Proto) proto
+    r.meta     = meta
+    r.fields   = fp
+    r.ord      = (ptr (const OrdNode)) ord
+    if not (c.is_nil fields) and fp != null then
+      for wi in range(0, 4) do r.loc_mask[wi] = fp.loc_mask[wi] end
+    else
+      for wi in range(0, 4) do r.loc_mask[wi] = u64 0 end
+    end
+    if r.res >= 0 and r.res < int MAX_LOCALS then
+      let ll = r.res
+      r.loc_mask[ll >> 6] = r.loc_mask[ll >> 6] | (u64 1 << u64 (ll & 63))
+    end
+    if r.has_meta != u8 0 and is_u (r.meta) and payload (r.meta) != U_HERE and payload (r.meta) < SYM_RETS then
+      let ll = int (payload (r.meta)) - 1
+      if ll >= 0 and ll < int MAX_LOCALS then
+        r.loc_mask[ll >> 6] = r.loc_mask[ll >> 6] | (u64 1 << u64 (ll & 63))
       end
     end
-    dst.gw  = src.gw:clone HEAP
-    dst.nsc = src.nsc
-    for i in range(0, src.nsc) do
-      dst.sc_id[i] = src.sc_id[i]
-      dst.sc_sk[i] = src.sc_sk[i]
-    end
-    for i in range(0, 8) do dst.srets[i] = src.srets[i] end
-    dst.snrets = src.snrets
+    (ptr (const RecNode)) r
   end
 
+  -- ---- state init / capture / apply / dup (zero `malloc`, zero `st_free`) ----
   fun st_init dst nslot = c.within do
     let d = dst; let ns = nslot
     memset(d, 0, sizeof St)
-    d.slots = grow_on HEAP ValVec ns
-    if ns > 0 then d.slots:resize_zero (i32 ns) end
-    d.recs = grow_on HEAP RecVec 0
-    d.gw   = grow_on HEAP GwVec 0
-  end
-
-  fun rec_copy dst src = c.within do
-    let d = dst; let s = src
-    d[0] = s[0]
-    d.f = s.f:clone HEAP
+    if ns > 0 then
+      d.slots = (ptr Val) (arena_alloc (ref (g_sym.arena)) (usize ns * sizeof Val))
+      d.nslot = i32 ns
+      for i in range(0, ns) do d.slots[i] = V_NIL end
+    end
   end
 
   fun st_capture dst regs = c.within do
     let d = dst; let rp = regs
-    for i in range(0, NREGS_SYM) do d.regs[i] = rp[i] end
     let fr = g_sym.fr
-    d.slots = grow_on HEAP ValVec (fr.nslot)
-    if fr.nslot > 0 then d.slots:push_slice(fr.fp, i32 (fr.nslot)) end
-    st_copy_heap(d, ref (g_sym.L))
+    d[0] = g_sym.L
+    for i in range(0, NREGS_SYM) do d.regs[i] = rp[i] end
+    if fr.nslot > 0 then
+      let sz = usize (fr.nslot) * sizeof Val
+      d.slots = (ptr Val) (arena_alloc (ref (g_sym.arena)) sz)
+      d.nslot = i32 (fr.nslot)
+      memcpy(d.slots, fr.fp, sz)
+    else
+      d.slots = null
+      d.nslot = i32 0
+    end
+    nil
   end
 
   fun st_apply src regs = c.within do
     let s = src; let rp = regs
     for i in range(0, NREGS_SYM) do rp[i] = s.regs[i] end
     let fr = g_sym.fr
-    if s.slots.data != null and int (s.slots.len) == fr.nslot then
-      memcpy(fr.fp, s.slots.data, sizeof Val * usize (fr.nslot))
+    if s.slots != null and int (s.nslot) == fr.nslot then
+      memcpy(fr.fp, s.slots, sizeof Val * usize (fr.nslot))
     end
-    st_free (ref (g_sym.L))
-    st_copy_heap(ref (g_sym.L), s)
+    g_sym.L = s[0]
+    g_sym.L.slots = null
+    g_sym.L.nslot = i32 0
   end
 
   fun st_dup dst src = c.within do
-    let d = dst; let s = src
-    for i in range(0, NREGS_SYM) do d.regs[i] = s.regs[i] end
-    d.slots = s.slots:clone HEAP
-    st_copy_heap(d, s)
+    dst[0] = src[0]
   end
 
-  fun rec_index st id = c.within do
-    let sp = st; let tid = id
-    var int res = -1
-    for i in down(int (sp.recs.len), 0) do
-      if sp.recs[i].kind != 0 and sp.recs[i].id == tid then res = i; break () end
+  -- ---- immutable record & field readers ----
+  fun vrec_get_in st id = c.within do
+    let p = pm_get(st.vrecs, u32 id)
+    select(p != null, (ptr (const RecNode)) (uintptr (p[0])), (ptr (const RecNode)) null)
+  end
+
+  fun rrec_get_in st id = c.within do
+    let p = pm_get(st.rrecs, u32 id)
+    select(p != null, (ptr (const RecNode)) (uintptr (p[0])), (ptr (const RecNode)) null)
+  end
+
+  fun vrec_get id = c.within do
+    let r = vrec_get_in (ref (g_sym.L)) id
+    if r == null then vm_error "internal: symbolic object without a record" end
+    r
+  end
+
+  fun rrec_get id = c.within do
+    let r = rrec_get_in (ref (g_sym.L)) id
+    if r == null then vm_error "internal: symbolic real object without a record" end
+    r
+  end
+
+  fun rrec_of_real_in st h = c.within do
+    var u32 rid = u32 0
+    var (ptr (const RecNode)) res = null
+    if real_id_find ((ptr ObjHeader) h) (ref rid) != 0 then
+      res = rrec_get_in st rid
     end
     res
   end
 
-  fun real_rec_in st h = c.within do
-    let sp = st; let hh = h
-    var int res = -1
-    for i in range(0, int (sp.recs.len)) do
-      if sp.recs[i].kind != 0 and sp.recs[i].real == hh then res = i; break () end
-    end
-    res
+  fun rrec_of_real h = rrec_of_real_in (ref (g_sym.L)) h
+
+  fun rec_is_clean r = c.within do
+    let rp = r
+    int (rp == null or (rp.escaped == u8 0 and rp.fields == null and rp.has_meta == u8 0))
   end
 
-  fun rec_of id = c.within do
-    let i = rec_index (ref (g_sym.L)) (int id)
-    if i < 0 then vm_error "internal: symbolic object without a record" end
-    ref (g_sym.L.recs[i])
-  end
-
-  fun fld_find r key = c.within do
-    let rp = r; let k = key
-    var int res = -1
-    for i in range(0, int (rp.f.len)) do
-      if rp.f[i].key == k then res = i; break () end
-    end
-    res
-  end
-
-  fun fld_set r key w = c.within do
-    let rp = r; let k = key; let wv = w
-    let i = fld_find rp k
-    if i >= 0 then
-      rp.f[i].w = wv
+  fun fld_get r key = c.within do
+    let rp = r; let kk = u32 key
+    var (ptr (const Val)) res = null
+    if kk == u32 SYM_META and rp.kind == u8 RK_TABLE then
+      if rp.has_meta != u8 0 then res = (ptr (const Val)) (ref (rp.meta)) end
     else
-      rp.f:push (Fld [ key = k, w = wv ])
+      res = (ptr (const Val)) (pm_get(rp.fields, kk))
     end
+    res
+  end
+
+  -- ---- record constructors & immutable writers ----
+  fun rec_put_fld is_real id key w = c.within do
+    let r = if is_real then rrec_get id else vrec_get id end
+    let kk = u32 key; let wv = w
+    if kk == u32 SYM_META and r.kind == u8 RK_TABLE then
+      if r.has_meta == u8 0 or r.meta != wv then
+        let nr = mk_rec_node (r.id) (r.kind) (r.real) (r.escaped) (r.res) (r.sop) (r.scid) (r.gkind) (r.proto) 1 wv (r.fields) (r.nfields) (r.ord)
+        if is_real then
+          g_sym.L.rrecs = pm_put_rec(ref (g_sym.arena), g_sym.L.rrecs, r.id, u64 (uintptr nr), null)
+        else
+          g_sym.L.vrecs = pm_put_rec(ref (g_sym.arena), g_sym.L.vrecs, r.id, u64 (uintptr nr), null)
+        end
+      end
+    else
+      var int added = 0
+      let nf = pm_put_val(ref (g_sym.arena), r.fields, kk, u64 wv, ref added)
+      if nf != r.fields then
+        var (ptr (const OrdNode)) nord = r.ord
+        if added != 0 and r.kind == u8 RK_TABLE then nord = mk_ord_node (r.ord) kk end
+        let nr = mk_rec_node (r.id) (r.kind) (r.real) (r.escaped) (r.res) (r.sop) (r.scid) (r.gkind) (r.proto) (r.has_meta) (r.meta) nf (r.nfields + u32 added) nord
+        if is_real then
+          g_sym.L.rrecs = pm_put_rec(ref (g_sym.arena), g_sym.L.rrecs, r.id, u64 (uintptr nr), null)
+        else
+          g_sym.L.vrecs = pm_put_rec(ref (g_sym.arena), g_sym.L.vrecs, r.id, u64 (uintptr nr), null)
+        end
+      end
+    end
+    nil
+  end
+
+  fun vfld_put id key w = rec_put_fld false id key w
+  fun rfld_put id key w = rec_put_fld true  id key w
+
+  fun vrec_escape id res = c.within do
+    let r = vrec_get id
+    if r.escaped == u8 0 or r.res != i32 res then
+      let nr = mk_rec_node (r.id) (r.kind) (r.real) 1 res (r.sop) (r.scid) (r.gkind) (r.proto) (r.has_meta) (r.meta) (r.fields) (r.nfields) (r.ord)
+      g_sym.L.vrecs = pm_put_rec(ref (g_sym.arena), g_sym.L.vrecs, r.id, u64 (uintptr nr), null)
+    end
+    nil
+  end
+
+  fun rrec_escape id = c.within do
+    let r = rrec_get id
+    if r.escaped == u8 0 then
+      let nr = mk_rec_node (r.id) (r.kind) (r.real) 1 (r.res) (r.sop) (r.scid) (r.gkind) (r.proto) (r.has_meta) (r.meta) (r.fields) (r.nfields) (r.ord)
+      g_sym.L.rrecs = pm_put_rec(ref (g_sym.arena), g_sym.L.rrecs, r.id, u64 (uintptr nr), null)
+    end
+    nil
+  end
+
+  fun vrec_clear_fields id = c.within do
+    let r = vrec_get id
+    if r.fields != null or r.nfields != u32 0 or r.has_meta != u8 0 or r.ord != null then
+      let nr = mk_rec_node (r.id) (r.kind) (r.real) (r.escaped) (r.res) (r.sop) (r.scid) (r.gkind) (r.proto) 0 V_NIL null (u32 0) null
+      g_sym.L.vrecs = pm_put_rec(ref (g_sym.arena), g_sym.L.vrecs, r.id, u64 (uintptr nr), null)
+    end
+    nil
+  end
+
+  fun rrec_clear_fields id = c.within do
+    let r = rrec_get id
+    if r.fields != null or r.nfields != u32 0 or r.has_meta != u8 0 or r.ord != null then
+      let nr = mk_rec_node (r.id) (r.kind) (r.real) (r.escaped) (r.res) (r.sop) (r.scid) (r.gkind) (r.proto) 0 V_NIL null (u32 0) null
+      g_sym.L.rrecs = pm_put_rec(ref (g_sym.arena), g_sym.L.rrecs, r.id, u64 (uintptr nr), null)
+    end
+    nil
+  end
+
+  fun ord_iter_fields ord fields cb = c.within do
+    let op0 = (ptr (const OrdNode)) ord
+    let fp0 = (ptr (const PmHdr)) fields
+    if op0 != null and fp0 != null then
+      scoped S0:
+        let stk = grow_on S0 U32Vec 16
+        var (ptr (const OrdNode)) p = op0
+        for p != null do
+          stk:push (p.key)
+          p = p.prev
+        end
+        for i in down(int (stk.len), 0) do
+          let k = stk[i]
+          let vp = pm_get(fp0, k)
+          if vp != null then cb(k, vp[0]) end
+        end
+      end
+    end
+    nil
+  end
+
+  -- ---- scope drop (`PM_HAS_SCOPED` O(1) skip) & virtual record GC ----
+  struct DropScopeCtx = [ closed = i32, dropped = U32Vec, count = int ]
+
+  static fun drop_scope_node(n: ptr (const PmHdr), ctx: ptr void): int =
+    raw.stmt ("(void)" .. ctx._c .. ";")
+    int ((n.flags & u8 PM_HAS_SCOPED) != u8 0)
+  end
+
+  static fun drop_scope_leaf(key: u32, val: u64, ctx: ptr void): int =
+    let c = (ptr DropScopeCtx) ctx
+    let r = (ptr (const RecNode)) (uintptr val)
+    if r.scid == c.closed then
+      c.dropped:push key
+      c.count = c.count + 1
+      return 0
+    end
+    1
+  end
+
+  fun vrec_drop_scope closed regs fr = c.within do
+    if g_sym.L.vrecs != null and (g_sym.L.vrecs.flags & u8 PM_HAS_SCOPED) != u8 0 then
+      scoped S0:
+        var DropScopeCtx dctx = [ closed = i32 closed, dropped = grow_on S0 U32Vec 16, count = 0 ]
+        g_sym.L.vrecs = pm_filter_rec(ref (g_sym.arena), g_sym.L.vrecs, drop_scope_node, drop_scope_leaf, ref dctx)
+        g_sym.vrec_count = g_sym.vrec_count - dctx.count
+        for i in range(0, int (dctx.dropped.len)) do
+          let dead_v = mk_v (dctx.dropped[i])
+          for k in range(0, NREGS_SYM) do if regs[k] == dead_v then regs[k] = V_NIL end end
+          if fr != null then
+            for s in range(0, fr.nslot) do if fr.fp[s] == dead_v then fr.fp[s] = V_NIL end end
+          end
+        end
+      end
+    end
+    nil
+  end
+
+  struct RecGcCtx = [ mark = U8Vec, kept = int ]
+
+  static fun rec_gc_keep_leaf(key: u32, val: u64, ctx: ptr void): int =
+    raw.stmt ("(void)" .. val._c .. ";")
+    let c = (ptr RecGcCtx) ctx
+    if key < u32 (c.mark.len) and c.mark[key] != u8 0 then
+      c.kept = c.kept + 1
+      return 1
+    end
+    0
   end
 
   fun rec_gc () = c.within do
-    let n = int (g_sym.L.recs.len)
-    if n > 0 then
+    if g_sym.L.vrecs != null and g_sym.nvrecid > u32 0 then
       scoped S0:
-        var mark = grow_on S0 U8Vec n
-        mark:resize_zero (i32 n)
-        var stk = grow_on S0 IntVec 32
+        var RecGcCtx gctx = [ mark = grow_on S0 U8Vec (i32 (g_sym.nvrecid)), kept = 0 ]
+        gctx.mark:resize_zero (i32 (g_sym.nvrecid))
+        var stk = grow_on S0 U32Vec 32
         let push_w = fun w do
           if is_v w then
-            let ri = rec_index (ref (g_sym.L)) (int (payload w))
-            if ri >= 0 and mark[ri] == u8 0 then
-              mark[ri] = u8 1
-              stk:push ri
+            let vid = payload w
+            if vid < g_sym.nvrecid and gctx.mark[vid] == u8 0 then
+              gctx.mark[vid] = u8 1
+              stk:push vid
             end
           end
-        end
-        for i in range(0, n) do
-          if g_sym.L.recs[i].real != null then
-            mark[i] = u8 1
-            stk:push i
-          end
+          nil
         end
         if g_sym.regs != null then for k in range(0, NREGS_SYM) do push_w (g_sym.regs[k]) end end
         for k in range(1, 8) do push_w (g_sym.L.srets[k]) end
-        for k in range(0, int (g_sym.L.gw.len)) do push_w (g_sym.L.gw[k].w) end
+        pm_iter (g_sym.L.gw) (fun (k, v) do
+          push_w (Val v)
+        end)
+        pm_iter (g_sym.L.rrecs) (fun (k, v) do
+          let rr = (ptr (const RecNode)) (uintptr v)
+          if rr.has_meta != u8 0 then push_w (rr.meta) end
+          pm_iter (rr.fields) (fun (fk, fv) do
+            push_w (Val fv)
+          end)
+        end)
         var (ptr Frame) f = g_sym.fr
         for f != null do
           for k in range(0, f.nslot) do push_w (f.fp[k]) end
@@ -165,77 +324,60 @@ fun emit_sym_state () = c.within do
           f = f.parent
         end
         for stk.len > i32 0 do
-          let ri = stk:pop ()
-          let rc = ref (g_sym.L.recs[ri])
-          for j in range(0, int (rc.f.len)) do push_w (rc.f[j].w) end
-        end
-        var int kept = 0
-        for i in range(0, n) do
-          if mark[i] != u8 0 then
-            if kept != i then g_sym.L.recs[kept] = g_sym.L.recs[i] end
-            kept = kept + 1
-          else
-            g_sym.L.recs[i].f:free ()
+          let vid = stk:pop ()
+          let rc = vrec_get_in (ref (g_sym.L)) vid
+          if rc != null then
+            if rc.has_meta != u8 0 then push_w (rc.meta) end
+            pm_iter (rc.fields) (fun (fk, fv) do
+              push_w (Val fv)
+            end)
           end
         end
-        g_sym.L.recs.len = i32 kept
+        g_sym.L.vrecs = pm_filter_rec(ref (g_sym.arena), g_sym.L.vrecs, null, rec_gc_keep_leaf, ref gctx)
+        g_sym.vrec_count = gctx.kept
       end
     end
+    nil
   end
 
-  fun new_rec kind real = c.within do
-    let rk = kind; let rl = (ptr ObjHeader) real
-    if rl == null and int (g_sym.L.recs.len) >= g_sym.gc_at then
+  fun new_vrec_full kind sop scid gkind proto = c.within do
+    if g_sym.vrec_count >= g_sym.gc_at then
       rec_gc ()
-      if int (g_sym.L.recs.len) * 2 >= g_sym.gc_at then g_sym.gc_at = g_sym.gc_at * 2 end
+      if g_sym.vrec_count * 2 >= g_sym.gc_at then g_sym.gc_at = g_sym.gc_at * 2 end
     end
-    var int id = 0
-    if rl != null then
-      id = real_id rl
-    else
-      id = g_sym.nrecid
-      g_sym.nrecid = g_sym.nrecid + 1
-    end
-    var Rec r = zero
-    r.id   = id
-    r.kind = rk
-    r.real = rl
-    r.res  = -1
-    r.sop  = -1
-    r.f    = grow_on HEAP FldVec 8
-    g_sym.L.recs:push r
+    let id = g_sym.nvrecid
+    g_sym.nvrecid = g_sym.nvrecid + u32 1
+    let r = mk_rec_node id kind null 0 (-1) sop scid gkind proto 0 V_NIL null (u32 0) null
+    g_sym.L.vrecs = pm_put_rec(ref (g_sym.arena), g_sym.L.vrecs, id, u64 (uintptr r), null)
+    g_sym.vrec_count = g_sym.vrec_count + 1
     id
   end
 
-  fun real_rec_ensure h = c.within do
-    let hh = h
-    var int ri = real_rec_in (ref (g_sym.L)) hh
-    if ri < 0 then
+  fun new_vtable sop scid  = new_vrec_full RK_TABLE sop scid 0 null
+  fun new_vgrow gkind sop scid = new_vrec_full RK_GROW sop scid gkind null
+  fun new_vclo proto sop scid  = new_vrec_full RK_CLO sop scid 0 proto
+
+  fun rrec_ensure h = c.within do
+    let hh = (ptr ObjHeader) h
+    let id = real_id hh
+    if rrec_get_in (ref (g_sym.L)) id == null then
       let k = select(hh.type == OBJ_TABLE, RK_TABLE, select(hh.type == OBJ_GROW, RK_GROW, RK_CLO))
-      let nid = new_rec k hh
-      raw.stmt ("(void)" .. nid._c .. ";")
-      ri = int (g_sym.L.recs.len) - 1
+      let r = mk_rec_node id k hh 0 (-1) (-1) 0 0 null 0 V_NIL null (u32 0) null
+      g_sym.L.rrecs = pm_put_rec(ref (g_sym.arena), g_sym.L.rrecs, id, u64 (uintptr r), null)
     end
-    ri
+    id
   end
 
-  fun gw_find a = c.within do
-    let ka = a
-    var int res = -1
-    for i in range(0, int (g_sym.L.gw.len)) do
-      if g_sym.L.gw[i].key == ka then res = i; break () end
-    end
-    res
+  -- ---- globals (`PMap`) ----
+  fun gw_get_in st a = c.within do
+    (ptr (const Val)) (pm_get(st.gw, u32 a))
   end
 
-  fun gw_set a w = c.within do
-    let ka = a; let wv = w
-    let i = gw_find ka
-    if i >= 0 then
-      g_sym.L.gw[i].w = wv
-    else
-      g_sym.L.gw:push (GwEntry [ key = ka, w = wv ])
-    end
+  fun gw_get a = gw_get_in (ref (g_sym.L)) a
+
+  fun gw_put a w = c.within do
+    g_sym.L.gw = pm_put_val(ref (g_sym.arena), g_sym.L.gw, u32 a, u64 w, null)
+    nil
   end
 
   -- ---- object identity & escapes (PE.md §7.2) ----
@@ -245,7 +387,7 @@ fun emit_sym_state () = c.within do
     if is_ptr vv then
       let h = as_hdr vv
       if is_str vv then res = 0
-      else if h.type == OBJ_TABLE and type_prim_id vv >= 0 then res = 0
+      else if h.type == OBJ_TABLE and (type_prim_id vv >= 0 or (h.flags & u8 OF_SEALED) != u8 0 or (g_meta_type != null and as_ptr ObjTable vv == g_meta_type)) then res = 0
       else if h.type == OBJ_CLOSURE then res = int (h.aux != 0)
       else if h.type == OBJ_ACTOR and (h.aux & u32 255) != u32 ACT_VM then res = 0
       else res = 1 end
@@ -260,8 +402,8 @@ fun emit_sym_state () = c.within do
       if g_sym.fr.rf.kind != RF_MAIN then
         res = 0
       else
-        let ri = real_rec_in (ref (g_sym.L)) (as_hdr vv)
-        res = int (ri < 0 or g_sym.L.recs[ri].escaped == 0)
+        let rr = rrec_of_real (as_hdr vv)
+        res = int (rr == null or rr.escaped == u8 0)
       end
     end
     res
@@ -274,8 +416,8 @@ fun emit_sym_state () = c.within do
       if g_sym.fr.rf.kind != RF_MAIN then
         res = 0
       else
-        let ri = real_rec_in (ref (g_sym.L)) (as_hdr vv)
-        res = int (ri < 0 or (g_sym.L.recs[ri].escaped == 0 and g_sym.L.recs[ri].f.len == i32 0))
+        let rr = rrec_of_real (as_hdr vv)
+        res = rec_is_clean rr
       end
     end
     res
@@ -319,29 +461,68 @@ fun emit_sym_state () = c.within do
     ok
   end
 
-  -- ---- GC root tracing for all live `SymCtx` Val & ObjHeader pointers ----
+  -- ---- GC root tracing with `PM_HAS_PTR` & `gc_epoch` deduplication ----
   fun gc_visit_w w visit = c.within do
     let wv = w
     if is_k wv and is_ptr wv then visit wv end
   end
 
+  static fun gc_visit_pm_val(n: ptr PmHdr, visit: ptr (fun (Val): void)): void =
+    if n == null or (n.flags & u8 PM_HAS_PTR) == u8 0 or n.gc_epoch == g_sym.gc_epoch then return end
+    n.gc_epoch = g_sym.gc_epoch
+    if pm_is_leaf n != 0 then
+      gc_visit_w (Val ((pm_leaf_cval_ptr n)[0])) visit
+      return
+    end
+    let cnt = pm_popcnt (n.mask)
+    let cch = pm_cch n
+    if n.shift == u8 0 then
+      for i in range(u32 0, cnt) do gc_visit_w (Val (cch[i])) visit end
+    else
+      for i in range(u32 0, cnt) do gc_visit_pm_val((ptr PmHdr) (uintptr (cch[i])), visit) end
+    end
+  end
+
+  static fun gc_visit_rec(r: ptr (const RecNode), visit: ptr (fun (Val): void)): void =
+    if r == null or r.gc_epoch == g_sym.gc_epoch then return end
+    ((ptr RecNode) r).gc_epoch = g_sym.gc_epoch
+    if r.real != null then visit (mk_ptr (r.real)) end
+    if r.has_meta != u8 0 then gc_visit_w (r.meta) visit end
+    gc_visit_pm_val(r.fields, visit)
+  end
+
+  static fun gc_visit_pm_rec(n: ptr PmHdr, visit: ptr (fun (Val): void)): void =
+    if n == null or (n.flags & u8 PM_HAS_PTR) == u8 0 or n.gc_epoch == g_sym.gc_epoch then return end
+    n.gc_epoch = g_sym.gc_epoch
+    if pm_is_leaf n != 0 then
+      gc_visit_rec((ptr (const RecNode)) (uintptr ((pm_leaf_cval_ptr n)[0])), visit)
+      return
+    end
+    let cnt = pm_popcnt (n.mask)
+    let cch = pm_cch n
+    if n.shift == u8 0 then
+      for i in range(u32 0, cnt) do gc_visit_rec((ptr (const RecNode)) (uintptr (cch[i])), visit) end
+    else
+      for i in range(u32 0, cnt) do gc_visit_pm_rec((ptr PmHdr) (uintptr (cch[i])), visit) end
+    end
+  end
+
   fun gc_visit_st s visit = c.within do
     let sp = s
     for k in range(0, NREGS_SYM) do gc_visit_w (sp.regs[k]) visit end
-    for i in range(0, int (sp.slots.len)) do gc_visit_w (sp.slots[i]) visit end
-    for i in range(0, int (sp.recs.len)) do
-      let rc = ref (sp.recs[i])
-      if rc.kind != 0 then
-        if rc.real != null then visit (mk_ptr (rc.real)) end
-        for j in range(0, int (rc.f.len)) do gc_visit_w (rc.f[j].w) visit end
-      end
+    if sp.slots != null then
+      for i in range(0, int (sp.nslot)) do gc_visit_w (sp.slots[i]) visit end
     end
-    for i in range(0, int (sp.gw.len)) do gc_visit_w (sp.gw[i].w) visit end
+    gc_visit_pm_rec(sp.vrecs, visit)
+    gc_visit_pm_rec(sp.rrecs, visit)
+    gc_visit_pm_val(sp.gw, visit)
     for k in range(1, 8) do gc_visit_w (sp.srets[k]) visit end
     gc_visit_w (sp.snrets) visit
   end
 
   static fun sym_gc_roots(visit: ptr (fun (Val): void)): void =
+    g_sym.gc_epoch = g_sym.gc_epoch + u32 1
+    if g_sym.gc_epoch == u32 0 then g_sym.gc_epoch = u32 1 end
     gc_visit_st (ref (g_sym.L)) visit
     gc_visit_w (g_sym.empty_str) visit
     for i in range(2, int (g_sym.ufacts.len)) do
@@ -382,27 +563,42 @@ fun emit_sym_state () = c.within do
   end
 
   use [
-    st_init         = st_init,
-    rec_copy        = rec_copy,
-    st_capture      = st_capture,
-    st_apply        = st_apply,
-    st_dup          = st_dup,
-    rec_index       = rec_index,
-    real_rec_in     = real_rec_in,
-    rec_of          = rec_of,
-    fld_find        = fld_find,
-    fld_set         = fld_set,
-    rec_gc          = rec_gc,
-    new_rec         = new_rec,
-    real_rec_ensure = real_rec_ensure,
-    gw_find         = gw_find,
-    gw_set          = gw_set,
-    is_mutable_real = is_mutable_real,
-    real_readable   = real_readable,
-    real_clean      = real_clean,
-    val_meta_of     = val_meta_of,
-    meta_chain_clean = meta_chain_clean,
-    gc_visit_w      = gc_visit_w,
-    gc_visit_st     = gc_visit_st
+    mk_ord_node       = mk_ord_node,
+    mk_rec_node       = mk_rec_node,
+    ord_iter_fields   = ord_iter_fields,
+    st_init           = st_init,
+    st_capture        = st_capture,
+    st_apply          = st_apply,
+    st_dup            = st_dup,
+    vrec_get_in       = vrec_get_in,
+    rrec_get_in       = rrec_get_in,
+    vrec_get          = vrec_get,
+    rrec_get          = rrec_get,
+    rrec_of_real_in   = rrec_of_real_in,
+    rrec_of_real      = rrec_of_real,
+    rec_is_clean      = rec_is_clean,
+    fld_get           = fld_get,
+    vfld_put          = vfld_put,
+    rfld_put          = rfld_put,
+    vrec_escape       = vrec_escape,
+    rrec_escape       = rrec_escape,
+    vrec_clear_fields = vrec_clear_fields,
+    rrec_clear_fields = rrec_clear_fields,
+    vrec_drop_scope   = vrec_drop_scope,
+    rec_gc            = rec_gc,
+    new_vtable        = new_vtable,
+    new_vgrow         = new_vgrow,
+    new_vclo          = new_vclo,
+    rrec_ensure       = rrec_ensure,
+    gw_get_in         = gw_get_in,
+    gw_get            = gw_get,
+    gw_put            = gw_put,
+    is_mutable_real   = is_mutable_real,
+    real_readable     = real_readable,
+    real_clean        = real_clean,
+    val_meta_of       = val_meta_of,
+    meta_chain_clean  = meta_chain_clean,
+    gc_visit_w        = gc_visit_w,
+    gc_visit_st       = gc_visit_st
   ]
 end

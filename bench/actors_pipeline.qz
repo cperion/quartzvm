@@ -1,0 +1,149 @@
+-- bench/actors_pipeline.qz — a log-processing pipeline across actors (vs bench/actors_pipeline.js, Node workers):
+--   main splits the log into batches of lines -> parser actor turns lines into records -> aggregator actor counts
+--   statuses, sums bytes and latency, and tracks distinct paths -> summary back to main.
+-- Input from bench/gen_log.lua. Usage: ./quartz bench/actors_pipeline.qz /tmp/access.log
+
+let BATCH = 1000
+
+fun next_space(s, i) =
+  var j = i
+  for j < s.len and s[j] != 32 do j = j + 1 end
+  j
+end
+
+-- "<ip> <method> <path> <status> <bytes> <ms>", the latency kept as integer microseconds
+fun parse_line(s) =
+  let a = next_space(s, 0)
+  let b = next_space(s, a + 1)
+  let c = next_space(s, b + 1)
+  let d = next_space(s, c + 1)
+  let e = next_space(s, d + 1)
+  var us = 0
+  var j = e + 1
+  for j < s.len do
+    let ch = s[j]
+    if ch != 46 then us = us * 10 + (ch - 48) end
+    j = j + 1
+  end
+  [ path = s:sub(b + 1, c - b - 1), status = (s:sub(c + 1, d - c - 1)):to_int (),
+    bytes = (s:sub(d + 1, e - d - 1)):to_int (), us = us ]
+end
+
+-- Quartz has no built-in hash map (tables are shapes, for fixed names), so the distinct-path set is a plain
+-- open-addressing table over two grows, keyed by `string:hash`, doubling at half full.
+fun StrSet() = [ keys = grow.val 1024, n = 0 ]
+
+fun set_slot(keys, s) =
+  let mask = keys.len - 1
+  var i = s:hash () & mask
+  for keys[i] != nil and keys[i] != s do i = (i + 1) & mask end
+  i
+end
+
+-- adds s; true if it was not there yet
+fun set_add(set, s) =
+  let i = set_slot(set.keys, s)
+  if set.keys[i] != nil then return false end
+  set.keys[i] = s
+  set.n = set.n + 1
+  if set.n * 2 > set.keys.len then
+    let old = set.keys
+    let keys = grow.val (old.len * 2)
+    for k in old do if k != nil then keys[set_slot(keys, k)] = k end end
+    set.keys = keys
+  end
+  true
+end
+
+fun parser(self: actor) =
+  let setup = actor.recv ()
+  let agg = setup.next
+  var going = true
+  for going do
+    let m = actor.recv ()
+    if m.kind == "end" then
+      actor.send(agg, m)
+      going = false
+    else
+      let recs = grow ()
+      for line in m.lines do recs:push (parse_line line) end
+      actor.send(agg, [ kind = "batch", recs = recs ])
+    end
+  end
+end
+
+fun aggregator(self: actor) =
+  let setup = actor.recv ()
+  let reply = setup.next
+  let by_status = grow.i32 600
+  let paths = StrSet ()
+  var lines = 0
+  var bytes = 0
+  var us = 0
+  var going = true
+  for going do
+    let m = actor.recv ()
+    if m.kind == "end" then
+      going = false
+    else
+      for r in m.recs do
+        by_status[r.status] = by_status[r.status] + 1
+        set_add(paths, r.path)
+        bytes = bytes + r.bytes
+        us = us + r.us
+        lines = lines + 1
+      end
+    end
+  end
+  actor.send(reply, [ lines = lines, s200 = by_status[200], s201 = by_status[201], s304 = by_status[304],
+                      s404 = by_status[404], s500 = by_status[500], bytes = bytes, us = us, paths = paths.n ])
+end
+
+fun run_pipeline(src: str) =
+  let me = actor.self ()
+  let p = actor.spawn parser
+  let a = actor.spawn aggregator
+  actor.send(a, [ next = me ])
+  actor.send(p, [ next = a ])
+  var batch = grow ()
+  var start = 0
+  var i = 0
+  let n = src.len
+  for i < n do
+    if src[i] == 10 then
+      batch:push (src:sub(start, i - start))
+      if batch.len == BATCH then
+        actor.send(p, [ kind = "batch", lines = batch ])
+        batch = grow ()
+      end
+      start = i + 1
+    end
+    i = i + 1
+  end
+  if batch.len > 0 then actor.send(p, [ kind = "batch", lines = batch ]) end
+  actor.send(p, [ kind = "end" ])
+  let summary = actor.recv ()
+  actor.join p
+  actor.join a
+  summary
+end
+
+let path = @sys.args[0]
+let src = (@io.read_file path) def
+  fun Ok s = s
+  fun Err e = @error ("actors_pipeline: cannot read " .. path .. ": " .. str e)
+end
+var best = 1.0e9
+var s = nil
+var rep = 0
+for rep < 3 do
+  let t0 = @sys.clock ()
+  s = run_pipeline src
+  let dt = @sys.clock () - t0
+  if dt < best then best = dt end
+  rep = rep + 1
+end
+print ("lines=" .. str s.lines .. " 200=" .. str s.s200 .. " 201=" .. str s.s201 .. " 304=" .. str s.s304 ..
+       " 404=" .. str s.s404 .. " 500=" .. str s.s500 .. " bytes=" .. str s.bytes .. " us=" .. str s.us ..
+       " paths=" .. str s.paths)
+print ("quartz pipeline: " .. str (best * 1000.0) .. " ms")

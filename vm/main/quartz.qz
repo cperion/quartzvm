@@ -15,22 +15,17 @@ let QUARTZ_FE = [
   [ usage = "-o FILE", desc = "Write emitted .qasm or .qbin output to FILE",
     kind = "next", flags = ["-o", "--output"],
     action = fun st v do c.set_ref(st.out_path, v) end ],
-  [ usage = "--pe", desc = "Run Transition 1 symbolic PE (default for `emit`; implied by --pe-budget/--pe-rec)",
+  [ usage = "--pe", desc = "Run Transition 1 symbolic PE (default for run/aot/emit; implied by --pe-budget)",
     kind = "exact", flags = ["--pe"],
     action = fun st v do c.set_ref(st.pe_override, 1) end ],
-  [ usage = "--no-pe", desc = "Emit/run the plain lowering without Transition 1 PE (default for `run`/`check`)",
+  [ usage = "--no-pe", desc = "Emit/run the plain lowering without Transition 1 PE (default for check)",
     kind = "exact", flags = ["--no-pe"],
     action = fun st v do c.set_ref(st.pe_override, 0) end ],
-  [ usage = "--pe-budget=N", desc = "Max PE loop/rec unroll steps per function (implies --pe; default: -1, unlimited)",
+  [ usage = "--pe-budget=N", desc = "Max PE loop/rec unroll steps per function (implies --pe; default: 8 for run/aot/emit, -1 = unlimited)",
     kind = "prefix", prefix = "--pe-budget=",
     action = fun st v do
       c.set_ref(st.sym_pe_budget, st.atoi v)
-      if st.pe_override < 0 then c.set_ref(st.pe_override, 1) end
-    end ],
-  [ usage = "--pe-rec=N", desc = "Max PE recursive inline depth (implies --pe; -1 = unlimited, default: 8)",
-    kind = "prefix", prefix = "--pe-rec=",
-    action = fun st v do
-      c.set_ref(st.sym_pe_rec, st.atoi v)
+      c.set_ref(st.pe_budget_set, 1)
       if st.pe_override < 0 then c.set_ref(st.pe_override, 1) end
     end ]
 ]

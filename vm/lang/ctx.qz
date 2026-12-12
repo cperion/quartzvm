@@ -79,6 +79,7 @@ fun emit_lang_ctx () = c.within do
     ret_cesc = u8,
     ret_meta = u8,
     builds   = u8,
+    builds_c = u8,
     uesc     = u16,
     ucesc    = u16
   ]
@@ -98,7 +99,7 @@ fun emit_lang_ctx () = c.within do
     vreg = i32, p_reg = i8, s_slot = i16,
     is_var = int, boxed = int, worded = int, selfref = int, is_open = u8,
     sfn = i32, cval = Val, decl_span = u64,
-    top = int,
+    top = int, shared = int,                 -- shared: a top-level binding referenced from another function
     type = i32, gname = arr char 48, next = i32,
     seq = int, pv = i32,
     sa_gen = int, sa_sc = int, sa_grp = i32, sa_ty = i16, sa_fn = i32,
@@ -139,6 +140,7 @@ fun emit_lang_ctx () = c.within do
     upvs = Upvs,
     fid = int, scope_cur = int, scope_max = int, sd = int, done = int,
     is_main = int, is_lambda = int, vararg = int, is_defer = int,
+    obs_named = u8,
     overs = Ids,
     over_last = i32, over_lbl = int,
     tokvar = i32, defsvar = i32,
@@ -540,7 +542,7 @@ fun emit_lang_ctx () = c.within do
     v.fn = L.cur; v.kind = int kind; v.next = L.scope; L.scope = vid
     v.vreg = NO_ID; v.p_reg = i8 (-1); v.s_slot = i16 0
     v.sfn = NO_ID; v.type = NO_ID; v.pv = NO_ID; v.sa_grp = NO_ID; v.sa_fn = NO_ID
-    v.ovar = NO_ID; v.oidx = 0
+    v.ovar = NO_ID; v.oidx = 0; v.shared = 0
     let bline = select(L.pos >= 0 and L.pos < int (L.toks.len), L.toks[L.pos].line, 0)
     v.decl_span = tok_span_for bline
     L.nbound = L.nbound + 1; v.seq = L.nbound

@@ -8,9 +8,10 @@ import vm.spec.lang_spec
 fun emit_lang_lower () = c.within do
   fun declare_global v = c.within do
     let vp = vr v
-    if vp.kind == V_GLOBAL and vp.top != 2 then
+    -- a top-level `var` is declared by `localize_top_vars`, once it is known whether it stays global
+    if vp.kind == V_GLOBAL and vp.top != 2 and vp.is_var == 0 then
       vp.top = 2
-      if vp.is_var == 0 then asm_global_once (vp.gname) else asm_global (vp.gname) end
+      asm_global_once (vp.gname)
     end
   end
 
@@ -233,16 +234,24 @@ fun emit_lang_lower () = c.within do
     switch (np.k):
       case(N_VAR):
         let v = np.vr
-        if v != NO_ID and vr(v).kind == V_LOCAL and vr(v).fn != F then
-          if vr(v).is_var != 0 or vr(v).selfref != 0 then vr(v).boxed = 1 end
-          np.k = N_UPV; np.i = i64 (capture_idx(F, v, np.line))
+        if v != NO_ID and vr(v).fn != F then
+          if vr(v).kind == V_LOCAL then
+            if vr(v).is_var != 0 or vr(v).selfref != 0 then vr(v).boxed = 1 end
+            np.k = N_UPV; np.i = i64 (capture_idx(F, v, np.line))
+          else if vr(v).kind == V_GLOBAL then
+            vr(v).shared = 1
+          end
         end
         return
       end
       case(N_ASSIGN):
         let v = np.vr
-        if vr(v).kind == V_LOCAL and vr(v).fn != F then
-          vr(v).boxed = 1; np.op = 1; np.i = i64 (capture_idx(F, v, np.line))
+        if vr(v).fn != F then
+          if vr(v).kind == V_LOCAL then
+            vr(v).boxed = 1; np.op = 1; np.i = i64 (capture_idx(F, v, np.line))
+          else if vr(v).kind == V_GLOBAL then
+            vr(v).shared = 1
+          end
         end
       end
       case(N_LOOP, N_MLET, N_MLETIN):
@@ -309,5 +318,24 @@ fun emit_lang_lower () = c.within do
     fp.state = 2
   end
 
-  use [ declare_global = declare_global ]
+  -- A top-level `var` is mutable state. When no other function references it, only its own root function can
+  -- observe it, so it is that function's local (a register, not a global slot). Otherwise it stays a global, as
+  -- does every top-level `let`: a module constant that PE folds and codegen may pre-build (`preinit_top_types`).
+  -- Runs after every reachable function is lowered (so `conv` has marked every cross-function reference) and
+  -- before codegen.
+  fun localize_top_vars () = c.within do
+    for v in range(i32 0, L.vars.len) do
+      let vp = vr v
+      if vp.kind == V_GLOBAL and vp.top == 1 and vp.is_var != 0 then
+        if vp.shared == 0 then
+          vp.kind = V_LOCAL
+        else
+          vp.top = 2
+          asm_global (vp.gname)
+        end
+      end
+    end
+  end
+
+  use [ declare_global = declare_global, localize_top_vars = localize_top_vars ]
 end

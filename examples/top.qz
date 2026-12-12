@@ -1,0 +1,123 @@
+-- examples/top.qz — Full-screen system monitor built on lib/tui.qz (TUI.md §5)
+
+import lib.tui
+import lib.str
+
+let ..tui
+
+fun sample_cpu prev =
+  let res = @io.read_file "/proc/stat"
+  let raw = res def
+    fun Ok s = s
+    fun Err _ = ""
+  end
+  if raw.len == 0 then return 0.0 end
+  let nl = raw:find "\n"
+  let line = if nl >= 0 then raw:sub(0, nl) else raw end
+  let parts = strings.split line " "
+  let nums = grow ()
+  for p in parts do
+    if p.len > 0 and p != "cpu" then
+      let v = p:to_int ()
+      if v != nil then nums:push v end
+    end
+  end
+  if nums.len < 4 then return 0.0 end
+  var total = 0
+  for n in nums do total = total + n end
+  let idle = nums[3] + (if nums.len > 4 then nums[4] else 0 end)
+  let dt = total - prev.total
+  let di = idle - prev.idle
+  prev.total = total
+  prev.idle = idle
+  if dt <= 0 then return 0.0 end
+  let r = dbl (dt - di) / dbl dt
+  if r < 0.0 then 0.0 else if r > 1.0 then 1.0 else r end
+end
+
+fun is_digits s =
+  if s.len == 0 then return false end
+  var i = 0
+  for i < s.len do
+    let c = s[i]
+    if c < 48 or c > 57 then return false end
+    i = i + 1
+  end
+  true
+end
+
+fun read_procs () =
+  let pids = grow ()
+  let res = @fs.listdir "/proc"
+  let entries = res def
+    fun Ok xs = xs
+    fun Err _ = grow ()
+  end
+  for e in entries do
+    if is_digits e then
+      let v = e:to_int ()
+      if v != nil then pids:push v end
+    end
+  end
+  -- Insertion sort ascending (capped for clean display)
+  var i = 1
+  for i < pids.len do
+    let key = pids[i]
+    var j = i - 1
+    for j >= 0 and pids[j] > key do
+      pids[j + 1] = pids[j]
+      j = j - 1
+    end
+    pids[j + 1] = key
+    i = i + 1
+  end
+  let out = grow ()
+  var k = 0
+  let max_n = if pids.len < 200 then pids.len else 200 end
+  for k < max_n do
+    let pid = str (pids[k])
+    let cr = @io.read_file ("/proc/" .. pid .. "/comm")
+    let comm = cr def
+      fun Ok s = strings.trim s
+      fun Err _ = "?"
+    end
+    var pad = pid
+    for pad.len < 7 do pad = " " .. pad end
+    out:push (pad .. "  " .. comm)
+    k = k + 1
+  end
+  out
+end
+
+fun Top app =
+  let cpu_prev = [ total = 0, idle = 0 ]
+  let cpu = [ ratio = sample_cpu cpu_prev ]
+  let items = read_procs ()
+  let procs = List items def
+    fun Picked i = nil
+    fun Other k = k def
+      ..Keys.ignore
+      fun Char c = if c == "q"[0] then app:quit end
+    end
+  end
+  def
+    focus    = procs
+    every_ms = 1000
+    fun tick () =
+      cpu.ratio = sample_cpu cpu_prev
+      let next = read_procs ()
+      procs:set next
+    end
+    draw = do
+      rows [3, 0, 1]:
+        box "cpu":
+          green do bar cpu.ratio end
+        end
+        show procs
+        dim "j/k move  q quit"
+      end
+    end
+  end
+end
+
+run Top

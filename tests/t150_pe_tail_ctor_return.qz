@@ -1,0 +1,28 @@
+-- Regression test: emitted function ending in a tail call to a type constructor returns 1 value.
+fun pair x = return x, x + 1
+
+type V = def
+  fun new(cls, x, y) = cls [x = x, y = y]
+end
+
+type C = def
+  fun new cls = cls [k = 0]
+  fun vh1(self, pos) =
+    var x = 2.0 * pos.x
+    if pos.x < 0.0 then x = x - 2.0 end
+    V:new(x, x)
+  end
+  fun vh2(self, pos) =
+    let a, b = pair (pos.x)
+    V:new(a, b)
+  end
+end
+
+let c = C:new()
+@.args:push c
+let p = V:new(3.0, 4.0)
+let r1 = c:vh1(p)
+print r1.x
+let r2 = c:vh2(p)
+print r2.x
+print r2.y

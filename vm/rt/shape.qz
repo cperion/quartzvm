@@ -34,6 +34,7 @@ c.unit shape = do
     nfields    = u32,
     meta       = ptr ObjTable,
     meta_actor = u8,
+    schema_id  = u16,
     cnext      = u32             -- next constant sibling for the same (parent, field, tag); 0 = none
   ]
   struct MetaKey = [
@@ -100,6 +101,7 @@ c.unit shape = do
       shapes[0].meta       = null
       g_shape_metas[0]     = null
       shapes[0].meta_actor = 0
+      shapes[0].schema_id  = u16 0
       ttab = map_on HEAP TransMap 256
       ctab = map_on HEAP TransMap 64
       mtab = map_on HEAP MetaMap 64
@@ -138,6 +140,7 @@ c.unit shape = do
     s.meta       = par.meta
     g_shape_metas[id] = par.meta
     s.meta_actor = par.meta_actor
+    s.schema_id  = u16 0
     s.cnext      = u32 0
     atomic.store_rel(nshapes, id + u32 1)
     id
@@ -222,6 +225,18 @@ c.unit shape = do
     shapes[sh].meta
   end
 
+  export fun shape_schema(sh: u32): u32 =
+    ensure_root ()
+    u32 (shapes[sh].schema_id)
+  end
+
+  export fun shape_set_schema(sh: u32, sid: u32): void =
+    with_lock (ref shape_mu):
+      ensure_root_locked ()
+      shapes[sh].schema_id = u16 sid
+    end
+  end
+
   -- A metatable's closure fields become constant in its shape even when another metatable with the
   -- same field names holds different closures (union variants' `@call`, types sharing an interface):
   -- each distinct closure gets its own constant child, up to 64 per (parent, field), chained behind
@@ -292,6 +307,7 @@ c.unit shape = do
         s.meta       = mv
         g_shape_metas[id] = mv
         s.meta_actor = u8 (select(mv != null and gc_is_thread_local (ref (mv.h)) != 0, 1, 0))
+        s.schema_id  = u16 0
         atomic.store_rel(nshapes, id + u32 1)
         mtab:put(mk, id)
         res = id
@@ -388,6 +404,7 @@ c.unit shape = do
         if f.isc != 0 then visit (f.cv) end
       end
     end
+    types_schema_trace visit
   end
 
   fun rebuild_locked sh idx tag = c.within do
@@ -429,7 +446,16 @@ c.unit shape = do
 
   export fun shape_store(sh: u32, idx: int, vtag: int): u32 =
     let ft = shape_field_tag(sh, idx)
-    if ft == FT_ANY or ft == vtag then sh else shape_widen(sh, idx) end
+    if ft == FT_ANY or ft == vtag then return sh end
+    if ft == TG_NIL and vtag > FT_ANY then
+      var u32 res = sh
+      with_lock (ref shape_mu):
+        ensure_root_locked ()
+        res = rebuild_locked sh idx vtag
+      end
+      return res
+    end
+    shape_widen(sh, idx)
   end
 
   export fun shape_store_v(sh: u32, idx: int, v: Val): u32 =
@@ -440,16 +466,18 @@ c.unit shape = do
     let vt = val_tag v
     if f.isc != 0 then
       if f.cv == v then return sh end
+      let nt = select(ft == vt, ft, select(ft == TG_NIL and vt > FT_ANY, vt, FT_ANY))
       var u32 res = sh
       with_lock (ref shape_mu):
-        res = rebuild_locked sh idx (select(ft == vt, ft, FT_ANY))
+        res = rebuild_locked sh idx nt
       end
       return res
     end
     if ft == FT_ANY or ft == vt then return sh end
+    let nt = select(ft == TG_NIL and vt > FT_ANY, vt, FT_ANY)
     var u32 res = sh
     with_lock (ref shape_mu):
-      res = rebuild_locked sh idx FT_ANY
+      res = rebuild_locked sh idx nt
     end
     res
   end

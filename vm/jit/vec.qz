@@ -381,7 +381,7 @@ fun emit_vec () = c.within do
   -- ── Typed `TraceOp` Observation (Zero Stencil-ID Division!) ─────────────────
 
   static fun observe_common(vp: ptr VPlan, st: ptr VState, op: ptr (const TraceOp), pass1: int, in_hdr: int): int =
-    let d = int (op.dst); let a = int (op.a); let b = int (op.b)
+    let d = int (op.dst); let a = int (op.a)
     switch (int (op.kind)):
       case(TK_MOV_RR) do st.gpr[d] = st.gpr[a]; return 1 end
       case(TK_FMOV)   do st.fpr[d] = st.fpr[a]; return 1 end
@@ -449,7 +449,6 @@ fun emit_vec () = c.within do
         return 1
       end
       case(TK_LOAD_FP)  do vs_load_fp_gpr(vp, st, d, op.imm); return 1 end
-      case(TK_LOAD_FP2) do vs_load_fp_gpr(vp, st, d, op.imm); vs_load_fp_gpr(vp, st, a, op.imm2); return 1 end
       case(TK_LOAD_FP_F) do
         let off = op.imm; let fk = vs_find_fp(st, off)
         if fk >= 0 then
@@ -462,7 +461,6 @@ fun emit_vec () = c.within do
         return 1
       end
       case(TK_G2F)        do return vs_g2f(st, d, a, pass1) end
-      case(TK_MOV_RR_G2F) do st.gpr[a] = st.gpr[b]; return vs_g2f(st, d, a, pass1) end
       case(TK_F2G)        do st.gpr[d] = st.fpr[a]; st.gpr[d].is_f = u8 1; return 1 end
       default do nil end
     end

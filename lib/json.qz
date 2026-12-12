@@ -84,11 +84,13 @@ let json = (fun () do
       b:byte C_LCR
       var first = true
       for f in @.fields v do
-        if not first then b:byte C_COM end
-        first = false
-        encode_str(b, f.name)
-        b:byte C_COL
-        encode_into(b, f.val)
+        if f.val != nil then
+          if not first then b:byte C_COM end
+          first = false
+          encode_str(b, f.name)
+          b:byte C_COL
+          encode_into(b, f.val)
+        end
       end
       b:byte C_RCR
     else

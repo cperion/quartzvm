@@ -627,6 +627,144 @@ fun emit_state () = c.within do
 
   -- ── Exact O(1) Physical Register Refcounting & Invariant Verifier ───────────
 
+  static fun kfield_lt(a: ptr (const KField), b: ptr (const KField)): int =
+    let ap = select(a.tag == u8 0, 1, 0)
+    let bp = select(b.tag == u8 0, 1, 0)
+    if ap != bp then return int (ap < bp) end
+    if a.reg != b.reg then return int (a.reg < b.reg) end
+    if a.idx != b.idx then return int (a.idx < b.idx) end
+    int (a.dst < b.dst)
+  end
+
+  static fun kfield_sort(js: ptr JitState): void =
+    let n = int (js.nkf)
+    for i in range(1, n) do
+      let key = js.kf[i]
+      var int j = i - 1
+      for j >= 0 and kfield_lt(ref key, ref (js.kf[j])) != 0 do
+        js.kf[j + 1] = js.kf[j]
+        j = j - 1
+      end
+      js.kf[j + 1] = key
+    end
+  end
+
+  static fun kfield_drop_reg(js: ptr JitState, r: int): void =
+    if js.nkf == u8 0 then return end
+    var int w = 0
+    for i in range(0, int (js.nkf)) do
+      let k = ref (js.kf[i])
+      if not (int (k.reg) == r or (k.tag == u8 0 and int (k.dst) == r)) then
+        if w != i then js.kf[w] = k[0] end
+        w = w + 1
+      end
+    end
+    js.nkf = u8 w
+  end
+
+  static fun kfield_on_store(js: ptr JitState, shape: u32, idx: int): void =
+    if js.nkf == u8 0 then return end
+    var int w = 0
+    for i in range(0, int (js.nkf)) do
+      let k = ref (js.kf[i])
+      if not (k.shape == shape and int (k.idx) == idx) then
+        if w != i then js.kf[w] = k[0] end
+        w = w + 1
+      end
+    end
+    js.nkf = u8 w
+  end
+
+  static fun kfield_sweep(js: ptr JitState, drop_pending: int): void =
+    if js.nkf == u8 0 then return end
+    var int w = 0
+    for i in range(0, int (js.nkf)) do
+      let k = ref (js.kf[i])
+      let reg_ok = int (int (k.reg) < int NREGS and js.phys[int (k.reg)].refs > u8 0)
+      let pend_ok = int (k.tag != u8 0 or (drop_pending == 0 and int (k.dst) < int NREGS and js.phys[int (k.dst)].refs > u8 0))
+      if reg_ok != 0 and pend_ok != 0 then
+        if w != i then js.kf[w] = k[0] end
+        w = w + 1
+      end
+    end
+    js.nkf = u8 w
+    kfield_sort js
+  end
+
+  static fun kfield_find(js: ptr (const JitState), reg: int, idx: int, shape: u32, out_f: ptr Fact): int =
+    for i in range(0, int (js.nkf)) do
+      let k = (ptr (const KField)) (ref (js.kf[i]))
+      if k.tag != u8 0 and int (k.reg) == reg and int (k.idx) == idx and k.shape == shape then
+        out_f[0] = fk_shape(int (k.tag), k.aux)
+        return 1
+      end
+    end
+    0
+  end
+
+  static fun kfield_add_pending(js: ptr JitState, reg: int, idx: int, dst: int, shape: u32): void =
+    if reg < 0 or reg >= int NREGS or dst < 0 or dst >= int NREGS or idx < 0 or idx >= int TABLE_INLINE then return end
+    if js.phys[reg].refs == u8 0 or js.phys[dst].refs == u8 0 then return end
+    for i in range(0, int (js.nkf)) do
+      let k = ref (js.kf[i])
+      if k.tag == u8 0 and int (k.reg) == reg and int (k.idx) == idx and int (k.dst) == dst and k.shape == shape then
+        return
+      end
+    end
+    let nk = KField [ reg = u8 reg, idx = u8 idx, tag = u8 0, dst = u8 dst, shape = shape, aux = u32 0 ]
+    if int (js.nkf) < int MAX_KFIELDS then
+      js.kf[int (js.nkf)] = nk
+      js.nkf = js.nkf + u8 1
+    else
+      kfield_sort js
+      if js.kf[int MAX_KFIELDS - 1].tag == u8 0 then
+        js.kf[int MAX_KFIELDS - 1] = nk
+      else
+        return
+      end
+    end
+    kfield_sort js
+  end
+
+  static fun kfield_promote(js: ptr JitState, r: int, nf: Fact): void =
+    if js.nkf == u8 0 then return end
+    if nf.kind != u8 FK_SHAPE or (nf.tag != u8 TG_GROW and nf.tag != u8 TG_TABLE) or nf.aux == u32 0 then return end
+    var int changed = 0
+    for i in range(0, int (js.nkf)) do
+      let k = ref (js.kf[i])
+      if k.tag == u8 0 and int (k.dst) == r and int (k.reg) < int NREGS and js.phys[int (k.reg)].refs > u8 0 then
+        k.tag = nf.tag; k.aux = nf.aux; k.dst = u8 255
+        changed = 1
+      end
+    end
+    if changed != 0 then
+      var int w = 0
+      for i in range(0, int (js.nkf)) do
+        let ki = ref (js.kf[i])
+        var int dup = 0
+        if ki.tag != u8 0 then
+          for j in range(0, w) do
+            let kj = ref (js.kf[j])
+            if kj.tag != u8 0 and kj.reg == ki.reg and kj.idx == ki.idx and kj.shape == ki.shape then
+              kj[0] = ki[0]; dup = 1; break ()
+            end
+          end
+        end
+        if dup == 0 then
+          if w != i then js.kf[w] = ki[0] end
+          w = w + 1
+        end
+      end
+      js.nkf = u8 w
+      kfield_sort js
+    end
+  end
+
+  inline static fun clear_phys_reg(js: ptr JitState, p: int): void =
+    js.phys[p] = PhysReg [ rep = u8 REP_BOX, refs = u8 0, sloc = u8 0, _pad = u8 0 ]
+    kfield_drop_reg(js, p)
+  end
+
   inline static fun vval_set(js: ptr JitState, dst: ptr VVal, nv: VVal): void =
     let old = deref dst
     dst[0] = nv
@@ -639,7 +777,7 @@ fun emit_state () = c.within do
       if js.phys[or_].refs > u8 0 then
         js.phys[or_].refs = js.phys[or_].refs - u8 1
         if js.phys[or_].refs == u8 0 then
-          js.phys[or_] = PhysReg [ rep = u8 REP_BOX, refs = u8 0, sloc = u8 0, _pad = u8 0 ]
+          clear_phys_reg(js, or_)
         end
       end
     end
@@ -655,7 +793,7 @@ fun emit_state () = c.within do
     end)
     for r in range(0, int NREGS) do
       if js.phys[r].refs == u8 0 then
-        js.phys[r] = PhysReg [ rep = u8 REP_BOX, refs = u8 0, sloc = u8 0, _pad = u8 0 ]
+        clear_phys_reg(js, r)
       end
     end
   end
@@ -728,6 +866,24 @@ fun emit_state () = c.within do
       end
       if js.phys[r].refs > u8 0 and js.phys[r].rep == u8 REP_F and FHOME[r] < i8 0 then
         fprintf(stderr, "verify_js(%s): phys[%d] REP_F without FHOME\n", where, r); exit 3
+      end
+    end
+    if js.nkf > u8 MAX_KFIELDS then
+      fprintf(stderr, "verify_js(%s): nkf=%u > MAX_KFIELDS\n", where, u32 (js.nkf)); exit 3
+    end
+    for i in range(0, int (js.nkf)) do
+      let kf = ref (js.kf[i])
+      if int (kf.reg) >= int NREGS or js.phys[int (kf.reg)].refs == u8 0 then
+        fprintf(stderr, "verify_js(%s): dead kfield reg=%u\n", where, u32 (kf.reg)); exit 3
+      end
+      if kf.tag == u8 0 then
+        if int (kf.dst) >= int NREGS or js.phys[int (kf.dst)].refs == u8 0 then
+          fprintf(stderr, "verify_js(%s): dead kfield pending dst=%u\n", where, u32 (kf.dst)); exit 3
+        end
+      else
+        if (kf.tag != u8 TG_GROW and kf.tag != u8 TG_TABLE) or kf.aux == u32 0 then
+          fprintf(stderr, "verify_js(%s): bad kfield resolved tag=%u aux=%u\n", where, u32 (kf.tag), kf.aux); exit 3
+        end
       end
     end
   end
@@ -1126,6 +1282,7 @@ fun emit_state () = c.within do
     vobj_compact js
     clear_sloc js
     recount_phys js
+    kfield_sweep(js, 1)
   end
 
   -- ── Low-Level Register Moves & Non-Reentrant Allocation / Spilling ──────────
@@ -1148,6 +1305,7 @@ fun emit_state () = c.within do
     let js = cx.js
     if d == s then return end
     touch_state cx
+    kfield_drop_reg(js, d)
     let srep = js.phys[s].rep
     if srep == u8 REP_F then
       if FHOME[d] >= i8 0 then
@@ -1217,6 +1375,7 @@ fun emit_state () = c.within do
       end
     end)
     js.phys[p] = PhysReg [ rep = u8 REP_BOX, refs = u8 0, sloc = u8 0, _pad = u8 0 ]
+    kfield_drop_reg(js, p)
   end
 
   static fun pick_free_bank_gpr(js: ptr (const JitState), pref: int, want_f: int, pin_mask: u32): int =
@@ -1384,6 +1543,7 @@ fun emit_state () = c.within do
   static fun materialize_const_into_reg(cx: ptr Ctx, d: int, v: Val, box: int, dst_v: ptr VVal): void =
     let js = cx.js; let t = val_tag v
     touch_state cx
+    kfield_drop_reg(js, d)
     if jit_nofacts != 0 then
       emit_movimm(d, v); js.phys[d].rep = u8 REP_BOX; js.phys[d].sloc = u8 0
       vval_set(js, dst_v, v_reg(d, fk_any ()))
@@ -1403,6 +1563,7 @@ fun emit_state () = c.within do
     let js = cx.js; let sl = src.fp_slot; let f = src.fact
     let off = lit(u64, "8ull") * u64 (u32 sl)
     touch_state cx
+    kfield_drop_reg(js, d)
     var VVal nv = zero
     if want_f != 0 and jit_nofacts == 0 and f.kind == u8 FK_TYPED and f.tag == u8 TG_DBL and FHOME[d] >= i8 0 then
       tA (U1 UOP_LOAD_FP_F (int (FHOME[d]))) off
@@ -1606,7 +1767,7 @@ fun emit_state () = c.within do
     end
 
     -- Release temporary reservation and free `vobjs[id]` slot before attaching real `VVal` references.
-    js.phys[p].refs = u8 0
+    js.phys[p].refs = u8 0; kfield_drop_reg(js, p)
     for k in range(0, nupv) do vval_set(js, ref (js.vobjs[id].el[k]), v_dead ()) end
     memset(ref (js.vobjs[id]), 0, sizeof VObj)
     if js.nvobjs > u8 0 then js.nvobjs = js.nvobjs - u8 1 end
@@ -1683,7 +1844,7 @@ fun emit_state () = c.within do
       end
     end
     if js.phys[p].refs == u8 0 then
-      js.phys[p] = PhysReg [ rep = u8 REP_BOX, refs = u8 0, sloc = u8 0, _pad = u8 0 ]
+      clear_phys_reg(js, p)
     end
   end
 
@@ -1730,7 +1891,7 @@ fun emit_state () = c.within do
           tA (U1 UOP_LOAD_FP_P p) (lit(u64, "8ull") * u64 (u32 sl))
           js.phys[p] = PhysReg [ rep = u8 REP_PTR, refs = u8 1, sloc = u8 0, _pad = u8 0 ]
           fill_vclo_upvs(cx, p, u32 leaf)
-          js.phys[p] = PhysReg [ rep = u8 REP_BOX, refs = u8 0, sloc = u8 0, _pad = u8 0 ]
+          clear_phys_reg(js, p)
           for k in range(0, int (js.vobjs[leaf].n)) do vval_set(js, ref (js.vobjs[leaf].el[k]), v_dead ()) end
           memset(ref (js.vobjs[leaf]), 0, sizeof VObj)
           if js.nvobjs > u8 0 then js.nvobjs = js.nvobjs - u8 1 end
@@ -1794,7 +1955,7 @@ fun emit_state () = c.within do
           sl = int (alloc_spill_slot js)
           store_fp_slot cx p (u32 sl)
         end
-        js.phys[p] = PhysReg [ rep = u8 REP_BOX, refs = u8 0, sloc = u8 0, _pad = u8 0 ]
+        clear_phys_reg(js, p)
         each_vval js (fun (vp) do
           if vp.loc == u8 LOC_VOBJ and int (vp.reg) == pick then
             vval_set(js, vp, v_fp(u8 sl, mf))
@@ -2034,6 +2195,7 @@ fun emit_state () = c.within do
       if l.loc == u8 LOC_VVIEW then
         let d = alloc_for_slot(cx, dst_idx, 0, u32 0)
         touch_state cx
+        kfield_drop_reg(js, d)
         tA (U1 UOP_LOAD_FP d) (fpoff(js, loc_idx))
         js.phys[d].rep = u8 REP_PTR; js.phys[d].sloc = u8 (loc_idx + u32 1)
         vval_set(js, ref (js.v[dst_idx]), v_vview(d, l.fp_slot, l.fact.aux))
@@ -2052,6 +2214,7 @@ fun emit_state () = c.within do
       let want_f = int (f.kind == u8 FK_TYPED and f.tag == u8 TG_DBL)
       let d = alloc_for_slot(cx, dst_idx, want_f, u32 0)
       touch_state cx
+      kfield_drop_reg(js, d)
       if want_f != 0 and FHOME[d] >= i8 0 then
         tA (U1 UOP_LOAD_FP_F (int (FHOME[d]))) (fpoff(js, loc_idx))
         js.phys[d].rep = u8 REP_F; js.phys[d].sloc = u8 0
@@ -2066,6 +2229,7 @@ fun emit_state () = c.within do
     end
     let d = alloc_for_slot(cx, dst_idx, 0, u32 0)
     touch_state cx
+    kfield_drop_reg(js, d)
     tA (U1 UOP_LOAD_FP d) (fpoff(js, loc_idx))
     js.phys[d].rep = u8 REP_BOX; js.phys[d].sloc = u8 0
     vval_set(js, ref (js.v[dst_idx]), v_reg(d, fk_any ()))
@@ -2132,6 +2296,7 @@ fun emit_state () = c.within do
 
   static fun widen_saved(js: ptr JitState): void =
     js.nksh = u8 0
+    js.nkf = u8 0
     for i in range(0, js_nloc js) do widen_fact (ref (js.loc[i].fact)) end
     if js.last_nrets >= i8 2 then
       for j in range(1, int (js.last_nrets)) do widen_fact (ref (js.ret[j].fact)) end
@@ -2263,6 +2428,7 @@ fun emit_state () = c.within do
       let li = int sl - 1
       if li >= 0 and li < js_nloc js and js.loc[li].loc == u8 LOC_FP then js.loc[li].fact = nf end
     end
+    kfield_promote(js, r, nf)
   end
 
   static fun want_tag(cx: ptr Ctx, idx: int, pin_mask: u32): int =
@@ -2413,9 +2579,20 @@ fun emit_state () = c.within do
   -- Places `n` items with distinct destination registers `items[i].dst` (`0..10`) directly
   -- from their current hardware registers / `LOC_FP` / `LOC_CONST` in 5 conflict-free phases.
   static fun emit_abi_moves(cx: ptr Ctx, items: ptr (const MoveItem), n: int, scratch_fp_off: u64, out_reps: ptr u8): void =
+    let js = cx.js
     touch_state cx
     var (arr int 11) gd = zero; var (arr int 11) gs = zero; var int ng = 0
     var (arr int 8)  fd = zero; var (arr int 8)  fs = zero; var int nf = 0
+    var u32 keep_g = u32 0; var u32 keep_f = u32 0
+    for p in range(0, int NREGS) do
+      if js.phys[p].refs > u8 0 then
+        if js.phys[p].rep == u8 REP_F and FHOME[p] >= i8 0 then
+          keep_f = keep_f | (u32 1 << u32 (int (FHOME[p])))
+        else
+          keep_g = keep_g | (u32 1 << u32 p)
+        end
+      end
+    end
 
     -- Phase 1: Parallel GPR-to-GPR moves (all XMMs remain untouched).
     for i in range(0, n) do
@@ -2423,7 +2600,7 @@ fun emit_state () = c.within do
         gd[ng] = int (items[i].dst); gs[ng] = int (items[i].val.reg); ng = ng + 1
       end
     end
-    if ng > 0 then emit_parallel_gpr(ng, gd, gs) end
+    if ng > 0 then emit_parallel_gpr(ng, gd, gs, keep_g) end
 
     -- Phase 2: Box any `REP_F` items destined for a GPR (`want_box != 0` or `FHOME[dst] < 0`).
     for i in range(0, n) do
@@ -2440,7 +2617,7 @@ fun emit_state () = c.within do
     end
 
     -- Phase 3: Parallel XMM-to-XMM moves.
-    if nf > 0 then emit_parallel_xmm(nf, fd, fs, scratch_fp_off) end
+    if nf > 0 then emit_parallel_xmm(nf, fd, fs, scratch_fp_off, keep_f) end
 
     -- Phase 4: In-place boxing for Phase-1 GPR items when `want_box != 0`.
     for i in range(0, n) do
@@ -2491,6 +2668,9 @@ fun emit_state () = c.within do
     materialize_vobj_slot = materialize_vobj_slot, flush_vrets_for_hook = flush_vrets_for_hook,
     generic_here = generic_here, bail_stub = bail_stub, ovf_stub = ovf_stub, defer_compile = defer_compile,
     emit_shape_guard = emit_shape_guard,
-    want_shape = want_shape, want_gkind = want_gkind, pick_scratch = pick_scratch
+    want_shape = want_shape, want_gkind = want_gkind, pick_scratch = pick_scratch,
+    kfield_find = kfield_find, kfield_add_pending = kfield_add_pending,
+    kfield_on_store = kfield_on_store, kfield_drop_reg = kfield_drop_reg,
+    clear_phys_reg = clear_phys_reg
   ]
 end

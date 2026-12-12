@@ -1,0 +1,79 @@
+-- bench/actors_race.qz — Quartz actors (1:1 OS threads, per-actor heaps) vs bench/actors_race.js (Node workers)
+--   1. ping-pong: R round trips of a small record between two actors (message latency)
+--   2. parallel pi: 400M integration steps split over 4 actors (spawn, send, parallel compute)
+-- Usage: ./quartz bench/actors_race.qz
+
+let R = 100000
+let STEPS = 400000000
+let W = 4
+
+fun ponger(self: actor) =
+  var going = true
+  for going do
+    let m = actor.recv ()
+    if m.n < 0 then going = false else actor.send(m.reply, [ n = m.n + 1, reply = self ]) end
+  end
+end
+
+fun pi_worker(self: actor) =
+  let job = actor.recv ()
+  var i = job.lo
+  var acc = 0.0
+  let dx = job.dx
+  for i < job.hi do
+    let x = (dbl i + 0.5) * dx
+    acc = acc + 4.0 / (1.0 + x * x)
+    i = i + 1
+  end
+  actor.send(job.reply, [ part = acc * dx ])
+end
+
+let me = actor.self ()
+
+-- 1. ping-pong
+let p = actor.spawn ponger
+var best_pp = 1.0e9
+var rep = 0
+for rep < 3 do
+  let t0 = @sys.clock ()
+  var i = 0
+  for i < R do
+    actor.send(p, [ n = i, reply = me ])
+    let m = actor.recv ()
+    i = m.n
+  end
+  let dt = @sys.clock () - t0
+  if dt < best_pp then best_pp = dt end
+  rep = rep + 1
+end
+actor.send(p, [ n = -1, reply = me ])
+actor.join p
+
+-- 2. parallel pi
+var best_pi = 1.0e9
+var pi = 0.0
+rep = 0
+for rep < 3 do
+  let t0 = @sys.clock ()
+  let dx = 1.0 / dbl STEPS
+  let chunk = STEPS / W
+  let ws = grow ()
+  var k = 0
+  for k < W do
+    let w = actor.spawn pi_worker
+    actor.send(w, [ lo = k * chunk, hi = (k + 1) * chunk, dx = dx, reply = me ])
+    ws:push w
+    k = k + 1
+  end
+  var sum = 0.0
+  k = 0
+  for k < W do sum = sum + (actor.recv ()).part; k = k + 1 end
+  for w in ws do actor.join w end
+  let dt = @sys.clock () - t0
+  if dt < best_pi then best_pi = dt end
+  pi = sum
+  rep = rep + 1
+end
+
+print ("ping-pong: " .. str (best_pp * 1.0e6 / dbl R) .. " us per round trip (" .. str (dbl R / best_pp / 1000.0) .. " k round trips/s)")
+print ("parallel pi: " .. str (best_pi * 1000.0) .. " ms, pi = " .. str pi)

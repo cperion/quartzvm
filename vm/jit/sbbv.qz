@@ -679,6 +679,28 @@ fun emit_sbbv () = c.within do
       end
     end
 
+    -- Intersect resolved KField
+    for ia in range(0, int (a.nkf)) do
+      let ka = (ptr (const KField)) (ref (a.kf[ia]))
+      if ka.tag == u8 0 then continue () end
+      var int has_reg = 0
+      each_vval out (fun (vp) do
+        if vp.loc == u8 LOC_REG and vp.reg == ka.reg and vp.fact.kind == u8 FK_SHAPE and vp.fact.tag == u8 TG_TABLE and vp.fact.aux == ka.shape then
+          has_reg = 1
+        end
+      end)
+      if has_reg == 0 then continue () end
+      for ib in range(0, int (b.nkf)) do
+        let kb = (ptr (const KField)) (ref (b.kf[ib]))
+        if kb.tag == ka.tag and kb.reg == ka.reg and kb.idx == ka.idx and kb.shape == ka.shape and kb.aux == ka.aux then
+          if out.nkf < u8 MAX_KFIELDS then
+            out.kf[int (out.nkf)] = ka[0]; out.nkf = out.nkf + u8 1
+          end
+          break ()
+        end
+      end
+    end
+
     -- Ensure `vspill` covers all joined spill slots and `fp_hwm >= extent out` before normalize/verify_js
     if out.proto != null then
       let base = u32 (out.bias) + u32 (out.proto.nlocals)
@@ -791,9 +813,14 @@ fun emit_sbbv () = c.within do
       return TG_INT
     end
     if cls == CLS_UNOP_S then return TG_INT end
-    if cls == CLS_GETI or cls == CLS_SETI then
-      let is_idx = int ((cls == CLS_GETI and idx == (TOS js 0)) or (cls == CLS_SETI and idx == (TOS js 1)))
-      return select(is_idx != 0, TG_INT, TG_GROW)
+    if cls == CLS_GETI then
+      return select(idx == (TOS js 0), TG_INT, TG_GROW)
+    end
+    if cls == CLS_SETI then
+      if idx == (TOS js 2) then return TG_GROW end
+      if idx == (TOS js 1) then return TG_INT end
+      let fgk = fact_gkind (vfact(js, (TOS js 2)))
+      return select(fgk == int GK_F64, TG_DBL, TG_INT)
     end
     if cls == CLS_PUSH and idx == (TOS js 1) then return TG_GROW end
     if cls == CLS_GETF and ins.a == u32 FSYM_LEN and jit_aot_strict != 0 then return TG_GROW end
@@ -1074,7 +1101,6 @@ fun emit_sbbv () = c.within do
     var (arr u32 256) univ_roots_buf = zero
     var (ptr u32) univ_roots = univ_roots_buf
     if p.nprotos > 256 then univ_roots = (ptr u32) (jit_alloc (usize (p.nprotos) * sizeof u32)) end
-
     for i in range(0, p.nprotos) do univ_roots[i] = UINT32_MAX end
     for i in range(start_proto, p.nprotos) do
       if active_mask != null and active_mask[i] == u8 0 then continue () end

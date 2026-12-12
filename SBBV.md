@@ -9,7 +9,7 @@ QuartzVM already compiles wordcode to native x86-64 in one pass via Lazy Basic-B
 ## 1. Why SBBV Over QuartzVM UOPs
 
 ### Elimination of Cold-Start Compilation Cost
-- QuartzVM's steady-state Tier-0 JIT code is already competitive with or faster than LuaJIT (`1.61×` geomean on AWFY; `1.89×` steady-state), yet startup-heavy workloads pay LBBV compilation time on every run (`deltablue`: `26 ms` compile overhead on `17,620` bytecode words; runtime PEG grammar compilation in [DESIGN.md §11.2](DESIGN.md#112-the-plain-way-is-the-fast-way): `235 ms` cold).
+- QuartzVM's steady-state Tier-0 JIT code is already competitive with or faster than LuaJIT (`1.23×` geomean on AWFY at standard sizes, `2.42×` in steady state; with `quartz aot` the standard-size geomean rises to `1.48×`, see [README](README.md#benchmarks-are-we-fast-yet--all-14-benchmarks-vs-luajit-and-node)), yet startup-heavy workloads pay LBBV compilation time on every run (`deltablue`: `26 ms` compile overhead on `17,620` bytecode words; runtime PEG grammar compilation in [DESIGN.md §11.2](DESIGN.md#112-the-plain-way-is-the-fast-way): `235 ms` cold).
 - Running SBBV ahead of time pre-compiles hot libraries, user-defined [`lbbv.peg`](lbbv/peg.qz) parsers, standalone `.qasm` prototypes, and Quartz's own resident [`vm/prelude/prelude.qz`](vm/prelude/prelude.qz) directly into native x86-64 machine code serialized as `.qbin`.
 
 ### Zero ABI / Runtime Impedance Mismatch

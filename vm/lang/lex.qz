@@ -92,6 +92,7 @@ fun emit_lang_lex () = c.within do
     if q[0] == char 45 and q[1] == char 45 then
       for q[0] != char 0 and q[0] != char 10 do q = q + 1 end
     end
+    let imp_line = line_p[0]
     if q[0] == char 10 then line_p[0] = line_p[0] + 1; q = q + 1
     else if q[0] == char 59 then q = q + 1 end
     mod[ml] = char 0
@@ -116,10 +117,11 @@ fun emit_lang_lex () = c.within do
     end
     if has_ov == 0 and probe == null then
       if L.recover_mode != 0 then
-        rec_err(u64 0, line_p[0], DK_RESOLVE, "import: cannot open '%s'", fpath)
+        let imp_sp = select(L.cur_fid != u16 0 and L.cur_src != null and ml > 0, mk_span(L.cur_fid, u32 (mod_start - L.cur_src), u16 ml), u64 0)
+        rec_err(imp_sp, imp_line, DK_RESOLVE, "import: cannot open '%s'", fpath)
         return q
       end
-      lerr(line_p[0], "import: cannot open '%s'", fpath)
+      lerr(imp_line, "import: cannot open '%s'", fpath)
     end
     if probe != null then fclose probe end
     if obs_active () != 0 and L.cur_fid != u16 0 and L.cur_src != null and ml > 0 then
@@ -142,14 +144,29 @@ fun emit_lang_lex () = c.within do
 
   static fun lex_string(s: cstr, line: int, out_t: ptr Tok): cstr =
     var cstr p = s + 1
+    var int err_emitted = 0
     activity S0:
       var buf = tmp Chars 32
       for p[0] != char 0 and p[0] != char 34 do
         var char ch = char 0
-        if p[0] == char 10 then lerr(line, "unterminated string literal") end
+        if p[0] == char 10 then
+          if L.recover_mode != 0 then
+            let sp = select(L.cur_fid != u16 0 and L.cur_src != null, mk_span(L.cur_fid, u32 (s - L.cur_src), u16 1), u64 0)
+            rec_err(sp, line, DK_SYNTAX, "unterminated string literal")
+            err_emitted = 1; break ()
+          end
+          lerr(line, "unterminated string literal")
+        end
         if p[0] == char 92 then
           p = p + 1
-          if p[0] == char 0 then lerr(line, "unterminated string literal") end
+          if p[0] == char 0 then
+            if L.recover_mode != 0 then
+              let sp = select(L.cur_fid != u16 0 and L.cur_src != null, mk_span(L.cur_fid, u32 (s - L.cur_src), u16 1), u64 0)
+              rec_err(sp, line, DK_SYNTAX, "unterminated string literal")
+              err_emitted = 1; break ()
+            end
+            lerr(line, "unterminated string literal")
+          end
           switch (p[0]):
             case(char 110) do ch = char 10 end
             case(char 116) do ch = char 9 end
@@ -157,7 +174,15 @@ fun emit_lang_lex () = c.within do
             case(char 48) do  ch = char 0 end
             case(char 92) do  ch = char 92 end
             case(char 34) do  ch = char 34 end
-            default do lerr(line, "unknown escape '\\%c'", p[0]) end
+            default do
+              if L.recover_mode != 0 then
+                let sp = select(L.cur_fid != u16 0 and L.cur_src != null, mk_span(L.cur_fid, u32 (p - L.cur_src), u16 1), u64 0)
+                rec_err(sp, line, DK_SYNTAX, "unknown escape '\\%c'", p[0])
+                ch = p[0]
+              else
+                lerr(line, "unknown escape '\\%c'", p[0])
+              end
+            end
           end
           p = p + 1
         else
@@ -165,8 +190,16 @@ fun emit_lang_lex () = c.within do
         end
         buf:push ch
       end
-      if p[0] != char 34 then lerr(line, "unterminated string literal") end
-      p = p + 1
+      if p[0] == char 34 then
+        p = p + 1
+      else if L.recover_mode != 0 then
+        if err_emitted == 0 then
+          let sp = select(L.cur_fid != u16 0 and L.cur_src != null, mk_span(L.cur_fid, u32 (s - L.cur_src), u16 1), u64 0)
+          rec_err(sp, line, DK_SYNTAX, "unterminated string literal")
+        end
+      else
+        lerr(line, "unterminated string literal")
+      end
       let slen = u32 (buf.len)
       out_t.k = TK_STR
       out_t.str = str_intern_n (buf.data) (buf.len)
@@ -195,7 +228,14 @@ fun emit_lang_lex () = c.within do
       var buf = tmp Chars 32
       var int closed = 0
       for closed == 0 do
-        if p[0] == char 0 then lerr(line0, "unterminated long string literal") end
+        if p[0] == char 0 then
+          if L.recover_mode != 0 then
+            let sp = select(L.cur_fid != u16 0 and L.cur_src != null, mk_span(L.cur_fid, u32 (s - L.cur_src), u16 2), u64 0)
+            rec_err(sp, line0, DK_SYNTAX, "unterminated long string literal")
+            closed = 1; continue ()
+          end
+          lerr(line0, "unterminated long string literal")
+        end
         if p[0] == char 93 then
           var int n = 1
           for n <= level and p[n] == char 61 do n = n + 1 end
@@ -229,7 +269,15 @@ fun emit_lang_lex () = c.within do
       out_t.i = i64 (strtoll(s, ref e, 10))
       if dv > 2147483647.0 then out_t.k = TK_NUM; out_t.d = dv end
     end
-    if isalpha(int (u8 (e[0]))) != 0 or e[0] == char 95 then lerr(line, "bad number") end
+    if isalpha(int (u8 (e[0]))) != 0 or e[0] == char 95 then
+      if L.recover_mode != 0 then
+        let sp = select(L.cur_fid != u16 0 and L.cur_src != null, mk_span(L.cur_fid, u32 (s - L.cur_src), u16 1), u64 0)
+        rec_err(sp, line, DK_SYNTAX, "bad number")
+        for isalnum(int (u8 (e[0]))) != 0 or e[0] == char 95 do e = e + 1 end
+      else
+        lerr(line, "bad number")
+      end
+    end
     e
   end
 
@@ -281,10 +329,18 @@ fun emit_lang_lex () = c.within do
       if s[0] == char 64 and (isalpha(int (u8 (s[1]))) != 0 or s[1] == char 95) then
         var int n = 1
         for isalnum(int (u8 (s[n]))) != 0 or s[n] == char 95 do n = n + 1 end
-        if n > 40 then lerr(line, "meta name too long") end
-        memcpy(t.s, s, usize n); t.s[n] = char 0
+        if n > 40 then
+          if L.recover_mode != 0 then
+            let msp = select(fid != u16 0, mk_span(fid, u32 (tstart - src), u16 40), u64 0)
+            rec_err(msp, line, DK_SYNTAX, "meta name too long")
+          else
+            lerr(line, "meta name too long")
+          end
+        end
+        let cpn = select(n > 40, 40, n)
+        memcpy(t.s, s, usize cpn); t.s[cpn] = char 0
         if strcmp(t.s, "@meta") == 0 then
-          stamp_tok_span(ref t, fid, src, tstart, tstart + n)
+          stamp_tok_span(ref t, fid, src, tstart, tstart + cpn)
           if L.recover_mode != 0 then
             rec_err(t.span, line, DK_SYNTAX, "`@meta` is not valid syntax; use `meta` to declare or attach a metatable, `meta.of` to inspect it, and `meta.clear` (or `meta nil`) to clear it")
           else
@@ -298,8 +354,16 @@ fun emit_lang_lex () = c.within do
       if isalpha(int (u8 (s[0]))) != 0 or s[0] == char 95 then
         var int n = 0
         for isalnum(int (u8 (s[n]))) != 0 or s[n] == char 95 do n = n + 1 end
-        if n > 40 then lerr(line, "name too long") end
-        memcpy(t.s, s, usize n); t.s[n] = char 0
+        if n > 40 then
+          if L.recover_mode != 0 then
+            let isp = select(fid != u16 0, mk_span(fid, u32 (tstart - src), u16 40), u64 0)
+            rec_err(isp, line, DK_SYNTAX, "name too long")
+          else
+            lerr(line, "name too long")
+          end
+        end
+        let cpn = select(n > 40, 40, n)
+        memcpy(t.s, s, usize cpn); t.s[cpn] = char 0
         s = s + n
         t.k = select(is_keyword(t.s) != 0, TK_KW, TK_ID)
         stamp_tok_span(ref t, fid, src, tstart, s)

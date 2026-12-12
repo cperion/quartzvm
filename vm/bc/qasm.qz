@@ -1261,8 +1261,44 @@ c.unit bc_qasm = do
         let ds = ref (cp.dsets.data[i])
         if ds.kind != SK_META then continue () end
         asm_set_loc(null, ds.line)
-        var Val ov = resolve_qlit (ref (ds.obj))
-        table_set_slot(ref ov, SYM_META, resolve_qlit (ref (ds.val)), null, null, u32 0, u32 0)
+        let mv = resolve_qlit (ref (ds.val))
+        if (g_meta_type != null and mv == mk_ptr g_meta_type) or (g_opt_meta != null and mv == mk_ptr g_opt_meta) then
+          var Val ov = resolve_qlit (ref (ds.obj))
+          table_set_slot(ref ov, SYM_META, mv, null, null, u32 0, u32 0)
+          if is_obj ov OBJ_TABLE then
+            let is_opt = int (g_opt_meta != null and mv == mk_ptr g_opt_meta)
+            let is_checked = int (table_get(as_ptr ObjTable ov, u32 FSYM_AT_CHECKED) == V_TRUE)
+            if is_opt != 0 or is_checked != 0 then (as_hdr ov).flags = (as_hdr ov).flags | u8 OF_SEALED end
+          end
+        end
+      end
+      for i in range(i32 0, cp.ddecls.len) do
+        let dd = ref (cp.ddecls.data[i])
+        if dd.kind == DK_TABLE and is_obj (g_globals[dd.g]) OBJ_TABLE then
+          let t = as_ptr ObjTable (g_globals[dd.g])
+          if g_meta_type != null and shape_meta (t.h.aux) == g_meta_type and table_get(t, u32 FSYM_AT_FIELDS) != V_NIL then
+            void (schema_rebuild_pass1 t)
+          end
+        end
+      end
+      for i in range(i32 0, cp.ddecls.len) do
+        let dd = ref (cp.ddecls.data[i])
+        if dd.kind == DK_TABLE and is_obj (g_globals[dd.g]) OBJ_TABLE then
+          let t = as_ptr ObjTable (g_globals[dd.g])
+          if g_meta_type != null and shape_meta (t.h.aux) == g_meta_type and table_get(t, u32 FSYM_AT_FIELDS) != V_NIL then
+            schema_rebuild_pass2 t
+          end
+        end
+      end
+      for i in range(i32 0, cp.dsets.len) do
+        let ds = ref (cp.dsets.data[i])
+        if ds.kind != SK_META then continue () end
+        asm_set_loc(null, ds.line)
+        let mv = resolve_qlit (ref (ds.val))
+        if not ((g_meta_type != null and mv == mk_ptr g_meta_type) or (g_opt_meta != null and mv == mk_ptr g_opt_meta)) then
+          var Val ov = resolve_qlit (ref (ds.obj))
+          table_set_slot(ref ov, SYM_META, mv, null, null, u32 0, u32 0)
+        end
       end
     end
     nil

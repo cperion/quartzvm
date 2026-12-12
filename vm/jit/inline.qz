@@ -102,7 +102,7 @@ fun emit_inline () = c.within do
     for s in range(int REG_T0, int NREGS) do vval_set(k, ref (k.v[s]), v_dead ()) end
     k.phys[0].rep = u8 REP_BOX
     vval_set(k, ref (k.v[0]), v_reg(0, fk_any ()))
-    clear_vrets k; normalize k
+    clear_vrets k; k.nkf = u8 0; normalize k
   end
 
   fun return_edge(cx, next) = c.within do
@@ -311,6 +311,7 @@ fun emit_inline () = c.within do
   end
 
   static fun try_inline_meta(c: ptr Ctx, hook: ptr ObjClosure, args: ptr (const int), nargs: int, ret_dst: int, ret_depth: u8, next: u32): int =
+    if c.force_generic != 0 then return 0 end
     let js = c.js; let q = (ptr Proto) (hook.proto)
     if next == u32 0 or int (q.nargs) != nargs or q.vararg != u8 0 or can_inline(js, q) == 0 then return 0 end
     if not (ret_depth == u8 0 or ((ret_depth == u8 1 or ret_depth == u8 255) and ret_dst == int REG_T0)) then return 0 end
@@ -331,6 +332,7 @@ fun emit_inline () = c.within do
 
   -- `mode`: >= 0 = callee closure in slot `mode`; -1 = `const_clo`; -2 = @call hook `const_clo` with self at `TOS 0`.
   static fun try_inline_call(c: ptr Ctx, const_clo: ptr ObjClosure, q: ptr Proto, mode: int, nargs: int, next: u32, is_tail: int): int =
+    if c.force_generic != 0 then return 0 end
     let js = c.js
     let self_first = int (mode == -2)
     let self_slot = select(self_first != 0, (TOS js 0), -1)
@@ -470,6 +472,7 @@ fun emit_inline () = c.within do
             let ra = to_box(cx, int REG_T0, u32 0); let dst = int REG_T0
             t0 (U2 UOP_NOT_R dst ra); t0 (U2 UOP_NOT_R dst dst)
             touch_state cx
+            kfield_drop_reg(js, dst)
             vval_set(js, ref (js.v[REG_T0]), v_dead ())
             js.phys[dst].rep = u8 REP_BOX; js.phys[dst].sloc = u8 0
             vval_set(js, ref (js.v[REG_T0]), v_reg(dst, select(jit_nofacts != 0, fk_any (), fk_typed TG_BOOL)))
@@ -544,7 +547,7 @@ fun emit_inline () = c.within do
             vp[0] = nv
           end
         end)
-        js.phys[p] = PhysReg [ rep = u8 REP_BOX, refs = u8 0, sloc = u8 0, _pad = u8 0 ]
+        clear_phys_reg(js, p)
       end
     end
 
@@ -629,7 +632,7 @@ fun emit_inline () = c.within do
             vp[0] = nv
           end
         end)
-        js.phys[p] = PhysReg [ rep = u8 REP_BOX, refs = u8 0, sloc = u8 0, _pad = u8 0 ]
+        clear_phys_reg(js, p)
       end
     end
     if self_first != 0 then

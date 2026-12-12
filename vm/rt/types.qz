@@ -14,6 +14,18 @@ c.unit types_mod = do
   include local.vm
   include std.stdlib
   include std.string
+  include std.pthread
+
+  define MAX_SCHEMAS = lit(u32, "4096u")
+  struct FieldSchema = [
+    meta       = ptr ObjTable,
+    base_shape = u32,
+    nfields    = u32,
+    is_actor   = u8,
+    fields     = ptr FieldSpec
+  ]
+  grow_vec FSpecVec = FieldSpec
+  grow_vec ValVec   = Val
 
   export var (ptr ObjTable) g_type_meta       = null
   export var (ptr ObjTable) g_arrow_meta      = null
@@ -21,7 +33,15 @@ c.unit types_mod = do
   export var (ptr ObjTable) g_meta_type       = null
   export var (ptr ObjTable) g_meta_named_meta = null
   export var (ptr ObjTable) g_type_named_meta = null
+  export var (ptr ObjTable) g_type_fields_meta = null
+  export var (ptr ObjTable) g_type_self       = null
+  export var (ptr ObjTable) g_opt_meta        = null
   export var (ptr ObjClosure) g_meta_clear_clo = null
+
+  var (arr FieldSchema MAX_SCHEMAS) g_schemas = zero
+  var u32 g_nschemas                          = 1
+  var pthread_mutex_t g_schema_mu             = PTHREAD_MUTEX_INITIALIZER
+  var (ptr ObjTable) g_self_meta              = null
 
   var (arr (ptr ObjTable) 20) g_prim_types = zero
   var (ptr ObjClosure) g_union_fallback_clo = null
@@ -44,6 +64,20 @@ c.unit types_mod = do
       vm_set_field(tbl, s.name, mk_ptr (vm_mk_builtin(prefix .. s.name, s.nargs, BuiltinFn (s.fn), if s.world == true then 0 else 1 end)))
     end
   end
+
+  fun with_roots2 a_var b_var roots body = c.within do
+    var (arr Val 2) _rv = [ a_var, b_var ]
+    var GcRoots _rg = [ regs = _rv, mask = u32 3, fp = null, extent = u32 0, rawmask = u32 0, prev = null ]
+    if roots != null then
+      with_root (ref _rg):
+        body _rv
+      end
+    else
+      body _rv
+    end
+  end
+
+  fun type_name_of mt = select(is_str (table_get(mt, FSYM_AT_NAME)), cstr ((as_ptr ObjGrow (table_get(mt, FSYM_AT_NAME))).data), cstr "<type>")
 
   fun val_meta v = c.within do
     let vv = v
@@ -112,6 +146,10 @@ c.unit types_mod = do
           return int (not (is_falsy (vm_call_closure(as_ptr ObjClosure cv, av, 2, roots))))
         end
         return int (val_meta v == tt)
+      end
+      if g_opt_meta != null and shape_meta (tt.h.aux) == g_opt_meta then
+        if v == V_NIL then return 1 end
+        return type_matches(v, table_get(tt, FSYM_OPT_INNER), roots)
       end
       var (ptr ObjClosure) chk = null
       let m = val_meta ty
@@ -479,7 +517,7 @@ c.unit types_mod = do
   -- `meta` and `type` namespace hooks
   -- ==========================================================================
   fun meta_set_target(target, mt, r) = c.within do
-    let tgv = target; let mtv = mt; let rv = r
+    let tgv = target; var (ptr ObjTable) mtv = mt; let rv = r
     if g_prog != null and mtv != null then g_prog.has_meta = 1 end
     var Val res = V_NIL
     if is_obj tgv OBJ_TABLE then
@@ -488,6 +526,9 @@ c.unit types_mod = do
       res = tv
     else if is_obj tgv OBJ_GROW then
       let g = as_ptr ObjGrow tgv
+      if mtv != null and (mtv.h.flags & u8 OF_SCHEMA) != u8 0 then
+        vm_error "cannot attach table schema metatable to grow"
+      end
       if (g.h.aux & 255) == GK_CARRAY or ((g.h.aux & 255) == GK_RAW and cstruct_by_aux (g.h.aux) != null) then
         vm_error "cannot set metatable on C struct or C array"
       end
@@ -510,9 +551,513 @@ c.unit types_mod = do
     select(m != null, mk_ptr m, V_NIL)
   end
 
+  static fun is_valid_type_val(v: Val, allow_self: int, depth: int): int =
+    if depth > 8 then return 0 end
+    if type_prim_id v >= 0 then return 1 end
+    if is_obj v OBJ_TABLE then
+      let t = as_ptr ObjTable v
+      if allow_self != 0 and g_type_self != null and t == g_type_self then return 1 end
+      if g_self_meta != null and shape_meta (t.h.aux) == g_self_meta then return 0 end
+      let m = shape_meta (t.h.aux)
+      if m == g_type_meta or m == g_meta_type or m == g_union_meta or m == g_opt_meta then return 1 end
+      if is_obj (table_get(t, SYM_AT_CHECK)) OBJ_CLOSURE then return 1 end
+      if m == null then
+        let nf = shape_nfields (t.h.aux)
+        for i in range(u32 0, nf) do
+          if is_valid_type_val(slot_of t i, allow_self, depth + 1) == 0 then return 0 end
+        end
+        return 1
+      end
+    end
+    0
+  end
+
+  static fun opt_at_check(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)n;"
+    if a[1] == V_NIL then return V_TRUE end
+    let inner = table_get(as_ptr ObjTable (a[0]), FSYM_OPT_INNER)
+    mk_bool (type_matches(a[1], inner, r))
+  end
+
+  static fun opt_at_str(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)a; (void)n;"
+    mk_ptr (grow_from_str("<opt>", 5, r))
+  end
+
+  static fun self_at_check(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)a; (void)n; (void)r;"
+    vm_error "type.self cannot be used outside a type field specification"
+    V_FALSE
+  end
+
+  static fun self_at_str(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)a; (void)n;"
+    mk_ptr (grow_from_str("type.self", 9, r))
+  end
+
+  export fun type_opt_make(inner: Val, roots: ptr GcRoots): ptr ObjTable =
+    var (ptr ObjTable) res = null
+    var Val iv = inner
+    var GcRoots rg = [ regs = ref iv, mask = u32 1, fp = null, extent = u32 0, rawmask = u32 0, prev = null ]
+    if roots != null then
+      with_root (ref rg):
+        let t = table_new_unrooted ()
+        var Val tv = mk_ptr t
+        table_set_raw(ref tv, FSYM_OPT_INNER, iv, roots)
+        table_set_raw(ref tv, SYM_META, mk_ptr g_opt_meta, roots)
+        (as_hdr tv).flags = (as_hdr tv).flags | u8 OF_SEALED
+        res = as_ptr ObjTable tv
+      end
+    else
+      let t = table_new_unrooted ()
+      var Val tv = mk_ptr t
+      table_set_raw(ref tv, FSYM_OPT_INNER, iv, null)
+      table_set_raw(ref tv, SYM_META, mk_ptr g_opt_meta, null)
+      (as_hdr tv).flags = (as_hdr tv).flags | u8 OF_SEALED
+      res = as_ptr ObjTable tv
+    end
+    res
+  end
+
+  static fun type_opt_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)n;"
+    let inner = a[0]
+    if is_valid_type_val(inner, 1, 0) == 0 then
+      vm_error "type.opt expects a type"
+    end
+    if is_obj inner OBJ_TABLE and g_opt_meta != null and shape_meta ((as_ptr ObjTable inner).h.aux) == g_opt_meta then
+      return inner
+    end
+    mk_ptr (type_opt_make(inner, r))
+  end
+
+  export fun schema_of_meta(mt: ptr ObjTable): u32 =
+    if mt == null then return u32 0 end
+    let n = atomic.load_acq g_nschemas
+    for i in range(u32 1, n) do
+      if g_schemas[i].meta == mt then return i end
+    end
+    u32 0
+  end
+
+  export fun schema_base_shape(sid: u32): u32 =
+    let n = atomic.load_acq g_nschemas
+    select(sid > u32 0 and sid < n, g_schemas[sid].base_shape, u32 0)
+  end
+
+  export fun schema_nfields(sid: u32): u32 =
+    let n = atomic.load_acq g_nschemas
+    select(sid > u32 0 and sid < n, g_schemas[sid].nfields, u32 0)
+  end
+
+  export fun schema_field(sid: u32, idx: u32): ptr (const FieldSpec) =
+    let n = atomic.load_acq g_nschemas
+    if sid > u32 0 and sid < n and idx < g_schemas[sid].nfields then
+      return ref (g_schemas[sid].fields[idx])
+    end
+    null
+  end
+
+  export fun schema_meta(sid: u32): ptr ObjTable =
+    let n = atomic.load_acq g_nschemas
+    select(sid > u32 0 and sid < n, g_schemas[sid].meta, (ptr ObjTable) null)
+  end
+
+  export fun types_schema_trace(visit: ptr (fun (Val): void)): void =
+    if g_type_self != null then visit (mk_ptr g_type_self) end
+    if g_opt_meta  != null then visit (mk_ptr g_opt_meta)  end
+    if g_self_meta != null then visit (mk_ptr g_self_meta) end
+    let n = atomic.load_acq g_nschemas
+    for i in range(u32 1, n) do
+      let sc = ref (g_schemas[i])
+      if sc.is_actor == u8 0 and sc.meta != null then
+        visit (mk_ptr (sc.meta))
+        for j in range(u32 0, sc.nfields) do
+          let sp = ref (sc.fields[j])
+          if is_ptr (sp.ty) then visit (sp.ty) end
+          if is_ptr (sp.inner_ty) then visit (sp.inner_ty) end
+        end
+      end
+    end
+  end
+
+  static fun classify_leaf_spec(sym: u32, fty: Val, self_mt: ptr ObjTable, out: ptr FieldSpec, allow_errors: int): int =
+    let pid = type_prim_id fty
+    if pid >= 0 then
+      switch pid:
+        case TY_VAL      do out.kind = u8 FTK_ANY;      out.slot_tag = u8 FT_ANY;     out.param = u32 0;       return 1 end
+        case TY_INT      do out.kind = u8 FTK_PRIM_TAG; out.slot_tag = u8 TG_INT;     out.param = u32 TG_INT;  return 1 end
+        case TY_DBL      do out.kind = u8 FTK_PRIM_TAG; out.slot_tag = u8 TG_DBL;     out.param = u32 TG_DBL;  return 1 end
+        case TY_BOOL     do out.kind = u8 FTK_PRIM_TAG; out.slot_tag = u8 TG_BOOL;    out.param = u32 TG_BOOL; return 1 end
+        case TY_NIL      do out.kind = u8 FTK_PRIM_TAG; out.slot_tag = u8 TG_NIL;     out.param = u32 TG_NIL;  return 1 end
+        case TY_FN       do out.kind = u8 FTK_PRIM_TAG; out.slot_tag = u8 TG_CLOSURE; out.param = u32 TG_CLOSURE; return 1 end
+        case TY_TABLE    do out.kind = u8 FTK_PRIM_TAG; out.slot_tag = u8 TG_TABLE;   out.param = u32 TG_TABLE;   return 1 end
+        case TY_GROW     do out.kind = u8 FTK_PRIM_TAG; out.slot_tag = u8 TG_GROW;    out.param = u32 TG_GROW;    return 1 end
+        case TY_ACTOR    do out.kind = u8 FTK_PRIM_TAG; out.slot_tag = u8 TG_ACTOR;   out.param = u32 TG_ACTOR;   return 1 end
+        case TY_CPTR     do out.kind = u8 FTK_PRIM_TAG; out.slot_tag = u8 TG_CPTR;    out.param = u32 TG_CPTR;    return 1 end
+        case TY_STR      do out.kind = u8 FTK_STR;      out.slot_tag = u8 TG_GROW;    out.param = u32 GK_U8;   return 1 end
+        case TY_GROW_U8  do out.kind = u8 FTK_GKIND;    out.slot_tag = u8 TG_GROW;    out.param = u32 GK_U8;   return 1 end
+        case TY_GROW_I32 do out.kind = u8 FTK_GKIND;    out.slot_tag = u8 TG_GROW;    out.param = u32 GK_I32;  return 1 end
+        case TY_GROW_F64 do out.kind = u8 FTK_GKIND;    out.slot_tag = u8 TG_GROW;    out.param = u32 GK_F64;  return 1 end
+        case TY_GROW_VAL do out.kind = u8 FTK_GKIND;    out.slot_tag = u8 TG_GROW;    out.param = u32 GK_VAL;  return 1 end
+        default:
+          if allow_errors != 0 then vm_error("type: field '%s' cannot have type void", sym_name sym) end
+          return 0
+        end
+      end
+    end
+    if is_obj fty OBJ_TABLE then
+      let tt = as_ptr ObjTable fty
+      let cidv = table_get(tt, FSYM_CID)
+      if is_int cidv and as_int cidv > 0 then
+        out.kind = u8 FTK_CSTRUCT; out.slot_tag = u8 TG_GROW; out.param = u32 (as_int cidv)
+        return 1
+      end
+      if g_meta_type != null and shape_meta (tt.h.aux) == g_meta_type then
+        let has_chk = int (shape_find(tt.h.aux, SYM_AT_CHECK) >= 0)
+        if has_chk == 0 and (tt == self_mt or (tt.h.flags & u8 OF_SCHEMA) != u8 0) then
+          out.kind = u8 FTK_NOMINAL_SCHEMA; out.slot_tag = u8 TG_TABLE
+          out.param = select(tt == self_mt, u32 0, schema_base_shape(schema_of_meta tt))
+          return 1
+        end
+        if has_chk == 0 then
+          out.kind = u8 FTK_NOMINAL_META; out.slot_tag = u8 FT_ANY; out.param = class_of_meta tt
+          return 1
+        end
+        out.kind = u8 FTK_ANY; out.slot_tag = u8 FT_ANY; out.param = u32 1
+        return 1
+      end
+      if is_valid_type_val(fty, 0, 0) != 0 then
+        out.kind = u8 FTK_ANY; out.slot_tag = u8 FT_ANY; out.param = u32 1
+        return 1
+      end
+    end
+    if allow_errors != 0 then vm_error("type: invalid field type for '%s'", sym_name sym) end
+    0
+  end
+
+  static fun classify_field_spec(sym: u32, fty: Val, self_mt: ptr ObjTable, out: ptr FieldSpec, roots: ptr GcRoots): Val =
+    memset(out, 0, sizeof FieldSpec)
+    out.sym = sym
+    var Val rty = fty
+    if g_type_self != null and rty == mk_ptr g_type_self then
+      if self_mt == null then vm_error "type.self used without a target type" end
+      rty = mk_ptr self_mt
+    else if is_obj rty OBJ_TABLE and g_opt_meta != null and shape_meta ((as_ptr ObjTable rty).h.aux) == g_opt_meta then
+      let inner0 = table_get(as_ptr ObjTable rty, FSYM_OPT_INNER)
+      if g_type_self != null and inner0 == mk_ptr g_type_self then
+        if self_mt == null then vm_error "type.self used without a target type" end
+        rty = mk_ptr (type_opt_make(mk_ptr self_mt, roots))
+      end
+    end
+    out.ty = rty
+    if is_obj rty OBJ_TABLE and g_opt_meta != null and shape_meta ((as_ptr ObjTable rty).h.aux) == g_opt_meta then
+      let inner = table_get(as_ptr ObjTable rty, FSYM_OPT_INNER)
+      var FieldSpec isp = zero
+      void (classify_leaf_spec(sym, inner, self_mt, ref isp, 1))
+      out.kind = u8 FTK_OPT
+      out.slot_tag = u8 FT_ANY
+      out.inner_kind = isp.kind
+      out.inner_param = isp.param
+      out.inner_ty = inner
+      return rty
+    end
+    void (classify_leaf_spec(sym, rty, self_mt, out, 1))
+    rty
+  end
+
+  static fun field_kind_matches(v: Val, kind: u8, param: u32, ty: Val, roots: ptr GcRoots): int =
+    switch (int kind):
+      case FTK_ANY do
+        if param == u32 0 then return 1 end
+        return type_matches(v, ty, roots)
+      end
+      case FTK_PRIM_TAG do return int (val_tag v == int param) end
+      case FTK_STR      do return int (is_str v) end
+      case FTK_GKIND    do return int (is_obj v OBJ_GROW and ((as_hdr v).aux & u32 255) == param) end
+      case FTK_NOMINAL_SCHEMA do return int (is_obj v OBJ_TABLE and (as_hdr v).aux == param) end
+      case FTK_NOMINAL_META   do return int (val_meta v == as_ptr ObjTable ty) end
+      case FTK_CSTRUCT  do return int (is_obj v OBJ_GROW and (as_hdr v).aux == (u32 GK_RAW | (param << 8))) end
+      default do return 0 end
+    end
+    0
+  end
+
+  export fun schema_field_matches(v: Val, spec: ptr (const FieldSpec), roots: ptr GcRoots): int =
+    if spec.kind == u8 FTK_OPT then
+      if v == V_NIL then return 1 end
+      return field_kind_matches(v, spec.inner_kind, spec.inner_param, spec.inner_ty, roots)
+    end
+    field_kind_matches(v, spec.kind, spec.param, spec.ty, roots)
+  end
+
+  static fun commit_schema_locked(mt: ptr ObjTable, nf: u32, specs: ptr FieldSpec, base_sh: u32): u32 =
+    let existing = schema_of_meta mt
+    if existing != u32 0 then
+      shape_set_schema(base_sh, existing)
+      mt.h.flags = mt.h.flags | u8 OF_SCHEMA
+      return existing
+    end
+    var u32 sid = u32 0
+    with_lock (ref g_schema_mu):
+      let ex2 = schema_of_meta mt
+      if ex2 != u32 0 then
+        sid = ex2
+      else
+        if g_nschemas >= MAX_SCHEMAS then vm_error "too many typed table schemas" end
+        sid = g_nschemas
+        let sc = ref (g_schemas[sid])
+        sc.meta = mt
+        sc.base_shape = base_sh
+        sc.nfields = nf
+        sc.is_actor = u8 (select(gc_is_thread_local (ref (mt.h)) != 0, 1, 0))
+        if nf > u32 0 then
+          sc.fields = (ptr FieldSpec) (malloc (sizeof FieldSpec * usize nf))
+          oom_check (sc.fields)
+          memcpy(sc.fields, specs, sizeof FieldSpec * usize nf)
+        else
+          sc.fields = null
+        end
+        atomic.store_rel(g_nschemas, sid + u32 1)
+      end
+    end
+    shape_set_schema(base_sh, sid)
+    mt.h.flags = mt.h.flags | u8 OF_SCHEMA
+    sid
+  end
+
+  export fun schema_compile(mt: ptr ObjTable, fields_tbl: ptr ObjTable, roots: ptr GcRoots): u32 =
+    let tsh = fields_tbl.h.aux
+    if shape_meta tsh != null then
+      vm_error "type: field specification must be a plain table"
+    end
+    let nf = shape_nfields tsh
+    var u32 sid = u32 0
+    var (arr Val 2) rv = [ mk_ptr mt, mk_ptr fields_tbl ]
+    var GcRoots rg = [ regs = rv, mask = u32 3, fp = null, extent = u32 0, rawmask = u32 0, prev = null ]
+    fun body () = c.within do
+      let rt = table_new_unrooted ()
+      var Val rtv = mk_ptr rt
+      var GcRoots rrg = [ regs = ref rtv, mask = u32 1, fp = null, extent = u32 0, rawmask = u32 0, prev = null ]
+      fun run_rest () = c.within do
+        scoped S0:
+          var specs = grow_on S0 FSpecVec (i32 (select(nf > u32 0, nf, u32 1)))
+          var u32 bsh = shape_set_meta(u32 0, as_ptr ObjTable (rv[0]))
+          for i in range(u32 0, nf) do
+            let cur_ft = as_ptr ObjTable (rv[1])
+            let cur_mt = as_ptr ObjTable (rv[0])
+            let sym = shape_field_sym(cur_ft.h.aux, int i)
+            let snm = sym_name sym
+            if snm[0] == char "@" then
+              vm_error("type '%s': field name '%s' cannot start with '@'", type_name_of cur_mt, snm)
+            end
+            if shape_find(cur_mt.h.aux, sym) >= 0 then
+              vm_error("type '%s': field '%s' conflicts with method or entry", type_name_of cur_mt, snm)
+            end
+            var FieldSpec sp = zero
+            let rty = classify_field_spec(sym, slot_of cur_ft i, cur_mt, ref sp, roots)
+            table_set_raw(ref rtv, sym, rty, roots)
+            bsh = shape_child(bsh, sym, int (sp.slot_tag))
+            specs:push sp
+          end
+          let final_mt = as_ptr ObjTable (rv[0])
+          for i in range(u32 0, nf) do
+            let sp = ref (specs.data[i])
+            if sp.kind == u8 FTK_NOMINAL_SCHEMA and sp.ty == mk_ptr final_mt then sp.param = bsh end
+            if sp.kind == u8 FTK_OPT and sp.inner_kind == u8 FTK_NOMINAL_SCHEMA and sp.inner_ty == mk_ptr final_mt then sp.inner_param = bsh end
+          end
+          (as_hdr rtv).flags = (as_hdr rtv).flags | u8 OF_SEALED
+          var Val mv = mk_ptr final_mt
+          table_set_raw(ref mv, FSYM_AT_FIELDS, rtv, roots)
+          sid = commit_schema_locked(as_ptr ObjTable mv, nf, specs.data, bsh)
+        end
+        nil
+      end
+      if roots != null then
+        with_root (ref rrg):
+          run_rest ()
+        end
+      else
+        run_rest ()
+      end
+      nil
+    end
+    if roots != null then
+      with_root (ref rg):
+        body ()
+      end
+    else
+      body ()
+    end
+    sid
+  end
+
+  export fun schema_rebuild_pass1(mt: ptr ObjTable): u32 =
+    let fv = table_get(mt, FSYM_AT_FIELDS)
+    if not (is_obj fv OBJ_TABLE) then return u32 0 end
+    let ft = as_ptr ObjTable fv
+    let nf = shape_nfields (ft.h.aux)
+    var u32 sid = u32 0
+    scoped S0:
+      var specs = grow_on S0 FSpecVec (i32 (select(nf > u32 0, nf, u32 1)))
+      var u32 bsh = shape_set_meta(u32 0, mt)
+      for i in range(u32 0, nf) do
+        let sym = shape_field_sym(ft.h.aux, int i)
+        var FieldSpec sp = zero
+        void (classify_field_spec(sym, slot_of ft i, mt, ref sp, null))
+        bsh = shape_child(bsh, sym, int (sp.slot_tag))
+        specs:push sp
+      end
+      sid = commit_schema_locked(mt, nf, specs.data, bsh)
+    end
+    sid
+  end
+
+  export fun schema_rebuild_pass2(mt: ptr ObjTable): void =
+    let sid = schema_of_meta mt
+    if sid == u32 0 then return end
+    let sc = ref (g_schemas[sid])
+    for i in range(u32 0, sc.nfields) do
+      let sp = ref (sc.fields[i])
+      if sp.kind == u8 FTK_NOMINAL_SCHEMA and is_obj (sp.ty) OBJ_TABLE then
+        sp.param = schema_base_shape(schema_of_meta(as_ptr ObjTable (sp.ty)))
+      end
+      if sp.kind == u8 FTK_OPT and sp.inner_kind == u8 FTK_NOMINAL_SCHEMA and is_obj (sp.inner_ty) OBJ_TABLE then
+        sp.inner_param = schema_base_shape(schema_of_meta(as_ptr ObjTable (sp.inner_ty)))
+      end
+    end
+  end
+
+  export fun schema_attach(t: ptr ObjTable, sid: u32, roots: ptr GcRoots): void =
+    if sid == u32 0 then return end
+    let sc = ref (g_schemas[sid])
+    if t.h.aux == sc.base_shape then return end
+    if (t.h.flags & u8 OF_SEALED) != u8 0 then vm_error "cannot mutate sealed type" end
+    if shape_schema (t.h.aux) != u32 0 then vm_error "cannot change @meta of typed instance" end
+    let nf = sc.nfields
+    let tsh = t.h.aux
+    let tn = shape_nfields tsh
+    let mt = sc.meta
+    let tnm = type_name_of mt
+    for i in range(u32 0, nf) do
+      let fsym = sc.fields[i].sym
+      if shape_find(tsh, fsym) < 0 then
+        vm_error("type '%s': missing field '%s'", tnm, sym_name fsym)
+      end
+    end
+    for i in range(u32 0, tn) do
+      let fsym = shape_field_sym(tsh, int i)
+      if shape_find(sc.base_shape, fsym) < 0 then
+        vm_error("type '%s': unexpected field '%s'", tnm, sym_name fsym)
+      end
+    end
+    var Val tv = mk_ptr t
+    var GcRoots rg = [ regs = ref tv, mask = u32 1, fp = null, extent = u32 0, rawmask = u32 0, prev = null ]
+    fun body () = c.within do
+      for i in range(u32 0, nf) do
+        let cur_t = as_ptr ObjTable tv
+        let sp = ref (sc.fields[i])
+        let sidx = shape_find(cur_t.h.aux, sp.sym)
+        let fv = slot_of cur_t (u32 sidx)
+        if schema_field_matches(fv, sp, roots) == 0 then
+          vm_error("type '%s': field '%s' does not match expected type", tnm, sym_name (sp.sym))
+        end
+      end
+      let cur_t = as_ptr ObjTable tv
+      scoped S0:
+        var vals = grow_on S0 ValVec (i32 (select(nf > u32 0, nf, u32 1)))
+        for i in range(u32 0, nf) do
+          let sidx = shape_find(cur_t.h.aux, sc.fields[i].sym)
+          vals:push (slot_of cur_t (u32 sidx))
+        end
+        if nf > u32 TABLE_INLINE then
+          let need = nf - u32 TABLE_INLINE
+          let ocap = select(cur_t.ext != null, cur_t.ext.h.aux, u32 0)
+          if need > ocap then
+            var u32 ncap = select(ocap != u32 0, ocap * u32 2, u32 4)
+            for ncap < need do ncap = ncap * u32 2 end
+            if cur_t.ext != null and gc_sextend(ref (cur_t.h), ref (cur_t.ext.h), u32 (sizeof ObjArray + sizeof Val * usize ocap), u32 (sizeof ObjArray + sizeof Val * usize ncap)) != 0 then
+              for j in range(ocap, ncap) do cur_t.ext.v[j] = V_NIL end
+              cur_t.ext.h.aux = ncap
+            else
+              let na = (ptr ObjArray) (gc_alloc_for(ref (cur_t.h), u32 (sizeof ObjArray + sizeof Val * usize ncap), roots))
+              na.h.type = u8 OBJ_ARRAY; na.h.aux = ncap
+              for j in range(u32 0, ncap) do na.v[j] = V_NIL end
+              (as_ptr ObjTable tv).ext = na
+            end
+          end
+        end
+        let dst = as_ptr ObjTable tv
+        for i in range(u32 0, nf) do
+          let v = vals.data[i]
+          if i < u32 TABLE_INLINE then dst.slot[i] = v else dst.ext.v[i - u32 TABLE_INLINE] = v end
+        end
+        dst.h.aux = sc.base_shape
+        g_vm.shape_epoch = g_vm.shape_epoch + u32 1
+      end
+      nil
+    end
+    if roots != null then
+      with_root (ref rg):
+        body ()
+      end
+    else
+      body ()
+    end
+    return
+  end
+
+  export fun table_set_schema(t: ptr ObjTable, sid: u32, sym: u32, v: Val, roots: ptr GcRoots): void =
+    let sc = ref (g_schemas[sid])
+    let idx = shape_find(sc.base_shape, sym)
+    if idx < 0 then
+      vm_error("type '%s' has no field '%s'", type_name_of (sc.meta), sym_name sym)
+    end
+    let sp = ref (sc.fields[idx])
+    var (arr Val 2) rv = [ mk_ptr t, v ]
+    var GcRoots rg = [ regs = rv, mask = u32 3, fp = null, extent = u32 0, rawmask = u32 0, prev = null ]
+    if roots != null then
+      with_root (ref rg):
+        if schema_field_matches(rv[1], sp, roots) == 0 then
+          vm_error("type '%s': invalid value for field '%s'", type_name_of (sc.meta), sym_name sym)
+        end
+      end
+    else
+      if schema_field_matches(rv[1], sp, null) == 0 then
+        vm_error("type '%s': invalid value for field '%s'", type_name_of (sc.meta), sym_name sym)
+      end
+    end
+    let dst = as_ptr ObjTable (rv[0])
+    if idx < int TABLE_INLINE then dst.slot[idx] = rv[1]
+    else dst.ext.v[idx - int TABLE_INLINE] = rv[1] end
+  end
+
   static fun meta_type_at_call(a: ptr Val, n: int, r: ptr GcRoots): Val =
     raw.stmt "(void)n;"
     let mt = as_ptr ObjTable (a[0])
+    if (mt.h.flags & u8 OF_SCHEMA) != u8 0 then
+      if not (is_obj (a[1]) OBJ_TABLE) then
+        vm_error("type '%s' expects a table, got %s", type_name_of mt, val_type_name (a[1]))
+      end
+      let sid = schema_of_meta mt
+      schema_attach(as_ptr ObjTable (a[1]), sid, r)
+      if table_get(mt, FSYM_AT_CHECKED) == V_TRUE then
+        let cv = table_get(mt, SYM_AT_CHECK)
+        if is_obj cv OBJ_CLOSURE then
+          var (arr Val 2) av = [ a[0], a[1] ]
+          if is_falsy (vm_call_closure(as_ptr ObjClosure cv, av, 2, r)) then
+            let nm = table_get(mt, FSYM_AT_NAME)
+            if is_str nm then
+              let g = as_ptr ObjGrow nm
+              vm_error("type '%.*s': @check failed", int (g.len), cstr (g.data))
+            else
+              vm_error "type: @check failed"
+            end
+          end
+        end
+      end
+      return a[1]
+    end
     if table_get(mt, FSYM_AT_CHECKED) == V_TRUE then
       let cv = table_get(mt, SYM_AT_CHECK)
       if is_obj cv OBJ_CLOSURE then
@@ -592,34 +1137,104 @@ c.unit types_mod = do
     bv
   end
 
-  static fun type_named_at_call(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    raw.stmt "(void)n;"
-    let box = as_ptr ObjTable (a[0]); let spec = a[1]
+  static fun type_seal_spec(spec: Val, fields: Val, nm: Val, r: ptr GcRoots): Val =
     if not (is_obj spec OBJ_TABLE) then
       vm_error("type expects a table, got %s", val_type_name spec)
     end
-    let nm = table_get(box, FSYM_NAME)
+    if fields != V_NIL and not (is_obj fields OBJ_TABLE) then
+      vm_error("type field spec expects a table, got %s", val_type_name fields)
+    end
+    if ((as_hdr spec).flags & u8 OF_SEALED) != u8 0 then
+      vm_error "cannot reuse sealed type table"
+    end
     if g_prog != null then g_prog.has_meta = 1 end
     var Val sv = spec
     if nm != V_NIL then table_set_raw(ref sv, FSYM_AT_NAME, nm, r) end
     table_set_raw(ref sv, FSYM_AT_CHECKED, V_TRUE, r)
     table_set_raw(ref sv, SYM_META, mk_ptr g_meta_type, r)
+    if fields != V_NIL then
+      void (schema_compile(as_ptr ObjTable sv, as_ptr ObjTable fields, r))
+    end
     (as_hdr sv).flags = (as_hdr sv).flags | u8 OF_SEALED
     sv
   end
 
-  static fun type_ns_at_call(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    raw.stmt "(void)n;"
-    let spec = a[1]
-    if not (is_obj spec OBJ_TABLE) then
-      vm_error("type expects a table, got %s", val_type_name spec)
+  export fun is_field_spec_table(v: Val): int =
+    if not (is_obj v OBJ_TABLE) then return 0 end
+    let t = as_ptr ObjTable v
+    let sh = t.h.aux
+    if shape_meta sh != null then return 0 end
+    let nf = shape_nfields sh
+    if nf == u32 0 then return 0 end
+    for i in range(u32 0, nf) do
+      let sym = shape_field_sym(sh, int i)
+      if (sym_name sym)[0] == char "@" then return 0 end
+      if is_valid_type_val(slot_of t i, 1, 0) == 0 then return 0 end
     end
-    if g_prog != null then g_prog.has_meta = 1 end
-    var Val sv = spec
-    table_set_raw(ref sv, FSYM_AT_CHECKED, V_TRUE, r)
-    table_set_raw(ref sv, SYM_META, mk_ptr g_meta_type, r)
-    (as_hdr sv).flags = (as_hdr sv).flags | u8 OF_SEALED
-    sv
+    1
+  end
+
+  static fun make_type_fields_box(nm: Val, fields: Val, r: ptr GcRoots): Val =
+    var (arr Val 2) rv = [ nm, fields ]
+    var Val bv = V_NIL
+    var GcRoots rg = [ regs = rv, mask = u32 3, fp = null, extent = u32 0, rawmask = u32 0, prev = null ]
+    fun build () = c.within do
+      let b = table_new_unrooted ()
+      bv = mk_ptr b
+      var GcRoots rb = [ regs = ref bv, mask = u32 1, fp = null, extent = u32 0, rawmask = u32 0, prev = null ]
+      fun fill () = c.within do
+        if rv[0] != V_NIL then table_set_raw(ref bv, FSYM_NAME, rv[0], r) end
+        table_set_raw(ref bv, FSYM_AT_FIELDS, rv[1], r)
+        table_set_raw(ref bv, SYM_META, mk_ptr g_type_fields_meta, r)
+        nil
+      end
+      if r != null then
+        with_root (ref rb):
+          fill ()
+        end
+      else
+        fill ()
+      end
+      nil
+    end
+    if r != null then
+      with_root (ref rg):
+        build ()
+      end
+    else
+      build ()
+    end
+    bv
+  end
+
+  static fun type_fields_at_call(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)n;"
+    let box = as_ptr ObjTable (a[0])
+    let nm = table_get(box, FSYM_NAME)
+    let flds = table_get(box, FSYM_AT_FIELDS)
+    type_seal_spec(a[1], flds, nm, r)
+  end
+
+  static fun type_named_at_call(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    let box = as_ptr ObjTable (a[0])
+    let nm = table_get(box, FSYM_NAME)
+    if n == 2 then
+      if is_field_spec_table (a[1]) != 0 then return make_type_fields_box(nm, a[1], r) end
+      return type_seal_spec(a[1], V_NIL, nm, r)
+    end
+    if n == 3 then return type_seal_spec(a[2], a[1], nm, r) end
+    vm_error "type expects 1 or 2 arguments"
+    V_NIL
+  end
+
+  static fun type_ns_at_call(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    if n == 2 then
+      if is_field_spec_table (a[1]) != 0 then return make_type_fields_box(V_NIL, a[1], r) end
+      return type_seal_spec(a[1], V_NIL, V_NIL, r)
+    end
+    if n == 3 then return type_seal_spec(a[2], a[1], V_NIL, r) end
+    vm_error "type expects 1 or 2 arguments"
+    V_NIL
   end
 
   static fun type_ns_at_named(a: ptr Val, n: int, r: ptr GcRoots): Val =
@@ -637,7 +1252,7 @@ c.unit types_mod = do
     if is_obj v OBJ_TABLE then
       let t = as_ptr ObjTable v
       let m = shape_meta (t.h.aux)
-      if m == g_type_meta or m == g_meta_type or m == g_union_meta then return V_TRUE end
+      if m == g_type_meta or m == g_meta_type or m == g_union_meta or m == g_opt_meta then return V_TRUE end
       if is_obj (table_get(t, SYM_AT_CHECK)) OBJ_CLOSURE then return V_TRUE end
     end
     V_FALSE
@@ -740,18 +1355,38 @@ c.unit types_mod = do
       vm_set_field(root, "actor",  mk_ptr act)
       vm_set_field(root, "string", mk_ptr g_string_meta)
 
+      g_opt_meta = table_new_unrooted ()
+      reg_builtins g_opt_meta "@opt." [
+        [ name = "@check", nargs = 2, fn = opt_at_check, world = true ],
+        [ name = "@str",   nargs = 1, fn = opt_at_str ]
+      ]
+      g_self_meta = table_new_unrooted ()
+      reg_builtins g_self_meta "@self_t." [
+        [ name = "@check", nargs = 2, fn = self_at_check ],
+        [ name = "@str",   nargs = 1, fn = self_at_str ]
+      ]
+      g_type_self = table_new_unrooted ()
+      var Val tsv = mk_ptr g_type_self
+      table_set_raw(ref tsv, SYM_META, mk_ptr g_self_meta, null)
+
       g_type_named_meta = table_new_unrooted ()
       reg_builtins g_type_named_meta "@type_named." [
-        [ name = "@call", nargs = 2, fn = type_named_at_call, world = true ]
+        [ name = "@call", nargs = 255, fn = type_named_at_call, world = true ]
+      ]
+      g_type_fields_meta = table_new_unrooted ()
+      reg_builtins g_type_fields_meta "@type_fields." [
+        [ name = "@call", nargs = 2, fn = type_fields_at_call, world = true ]
       ]
       let type_ns = table_new_unrooted ()
       let type_ns_m = table_new_unrooted ()
       reg_builtins type_ns_m "@type_ns." [
-        [ name = "@call",  nargs = 2, fn = type_ns_at_call, world = true ],
+        [ name = "@call",  nargs = 255, fn = type_ns_at_call, world = true ],
         [ name = "@named", nargs = 2, fn = type_ns_at_named ],
         [ name = "@check", nargs = 2, fn = type_ns_at_check ],
         [ name = "@str",   nargs = 1, fn = type_ns_at_str ]
       ]
+      vm_set_field(type_ns, "opt",  mk_ptr (vm_mk_builtin("type.opt", 1, BuiltinFn type_opt_fn, 1)))
+      vm_set_field(type_ns, "self", mk_ptr g_type_self)
       var Val type_ns_v = mk_ptr type_ns
       table_set_raw(ref type_ns_v, SYM_META, mk_ptr type_ns_m, null)
 
@@ -781,7 +1416,11 @@ c.unit types_mod = do
   end
 
   export fun types_seal(): void =
-    if g_type_meta != null then g_type_meta.h.flags = g_type_meta.h.flags | u8 OF_SEALED end
+    if g_type_meta        != null then g_type_meta.h.flags        = g_type_meta.h.flags        | u8 OF_SEALED end
+    if g_opt_meta         != null then g_opt_meta.h.flags         = g_opt_meta.h.flags         | u8 OF_SEALED end
+    if g_self_meta        != null then g_self_meta.h.flags        = g_self_meta.h.flags        | u8 OF_SEALED end
+    if g_type_self        != null then g_type_self.h.flags        = g_type_self.h.flags        | u8 OF_SEALED end
+    if g_type_fields_meta != null then g_type_fields_meta.h.flags = g_type_fields_meta.h.flags | u8 OF_SEALED end
     for i in range(0, TY_GROW_VAL + 1) do
       if g_prim_types[i] != null then g_prim_types[i].h.flags = g_prim_types[i].h.flags | u8 OF_SEALED end
     end

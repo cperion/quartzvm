@@ -1,0 +1,814 @@
+-- lib/js_rt.qz — Standalone & `@.loadstring` Runtime for the Quartz JS Frontend
+
+import lib.json
+import lib.str
+
+extern JS_LIBM "libm.so.6" = def
+  sqrt  = fun (dbl): dbl
+  sin   = fun (dbl): dbl
+  cos   = fun (dbl): dbl
+  tan   = fun (dbl): dbl
+  asin  = fun (dbl): dbl
+  acos  = fun (dbl): dbl
+  atan  = fun (dbl): dbl
+  atan2 = fun (dbl, dbl): dbl
+  exp   = fun (dbl): dbl
+  log   = fun (dbl): dbl
+  pow   = fun (dbl, dbl): dbl
+  floor = fun (dbl): dbl
+  ceil  = fun (dbl): dbl
+  trunc = fun (dbl): dbl
+  round = fun (dbl): dbl
+  fabs  = fun (dbl): dbl
+end
+
+meta JsNull = [
+  @str = fun _ do "null" end
+]
+let __js_null = JsNull []
+let __js_nan = 0.0 / 0.0
+let __js_inf = 1.0 / 0.0
+
+fun __js_truthy x =
+  if x == nil or x == false or x == 0 or x == 0.0 or x == "" or x == __js_null then return false end
+  if x is dbl and x != x then return false end
+  true
+end
+
+fun __js_typeof x =
+  if x == nil then return "undefined" end
+  if x is bool then return "boolean" end
+  if x is int or x is dbl then return "number" end
+  if x is string then return "string" end
+  if x is @fn then return "function" end
+  "object"
+end
+
+fun __js_str x =
+  if x == nil then return "undefined" end
+  if x == __js_null then return "null" end
+  if x is bool then return if x then "true" else "false" end end
+  if x is string then return x end
+  if x is int then return str x end
+  if x is dbl then
+    if x != x then return "NaN" end
+    if x == __js_inf then return "Infinity" end
+    if x == -__js_inf then return "-Infinity" end
+    return str x
+  end
+  if x is grow then
+    let b = string:new ()
+    var i = 0
+    for i < x.len do
+      if i > 0 then b:put "," end
+      if x[i] != nil and x[i] != __js_null then b:put (__js_str (x[i])) end
+      i = i + 1
+    end
+    return string b
+  end
+  if x is @fn then return "[Function]" end
+  if x is table and x.toString is @fn then return x:toString () end
+  "[object Object]"
+end
+
+fun __js_parse_float_str s =
+  let t = strings.trim s
+  if t.len == 0 then return __js_nan end
+  if t == "Infinity" or t == "+Infinity" then return __js_inf end
+  if t == "-Infinity" then return -__js_inf end
+  var i = 0
+  let n = t.len
+  var neg = false
+  if t[i] == "-"[0] then neg = true; i = i + 1
+  else if t[i] == "+"[0] then i = i + 1 end
+  if i >= n then return __js_nan end
+  var iv = 0.0
+  var digits = 0
+  for i < n and t[i] >= "0"[0] and t[i] <= "9"[0] do
+    iv = iv * 10.0 + dbl (t[i] - "0"[0])
+    digits = digits + 1
+    i = i + 1
+  end
+  var has_dot = false
+  if i < n and t[i] == "."[0] then
+    has_dot = true
+    i = i + 1
+    var place = 0.1
+    for i < n and t[i] >= "0"[0] and t[i] <= "9"[0] do
+      iv = iv + dbl (t[i] - "0"[0]) * place
+      place = place * 0.1
+      digits = digits + 1
+      i = i + 1
+    end
+  end
+  if digits == 0 then return __js_nan end
+  var has_exp = false
+  if i < n and (t[i] == "e"[0] or t[i] == "E"[0]) then
+    has_exp = true
+    i = i + 1
+    var eneg = false
+    if i < n and (t[i] == "-"[0] or t[i] == "+"[0]) then
+      eneg = t[i] == "-"[0]
+      i = i + 1
+    end
+    var edig = 0
+    var exp = 0
+    for i < n and t[i] >= "0"[0] and t[i] <= "9"[0] do
+      if exp < 320 then exp = exp * 10 + (t[i] - "0"[0]) end
+      edig = edig + 1
+      i = i + 1
+    end
+    if edig == 0 then return __js_nan end
+    let p10 = JS_LIBM.pow(10.0, dbl exp)
+    if eneg then iv = iv / p10 else iv = iv * p10 end
+  end
+  let val = if neg then -iv else iv end
+  if not has_dot and not has_exp and val >= -2147483648.0 and val <= 2147483647.0 then
+    return int val
+  end
+  val
+end
+
+fun __js_num x =
+  if x is int or x is dbl then return x end
+  if x == nil or x == __js_null or x == false then return 0 end
+  if x == true then return 1 end
+  if x is string then
+    let t = strings.trim x
+    if t.len == 0 then return 0 end
+    if t:starts_with "0x" or t:starts_with "0X" then
+      let v = t:to_int ()
+      return if v != nil then v else __js_nan end
+    end
+    return __js_parse_float_str t
+  end
+  __js_nan
+end
+
+fun __js_parse_int(x, rest...) =
+  let s = strings.trim (__js_str x)
+  if s.len == 0 then return __js_nan end
+  var radix = if rest.len > 0 and rest[0] != nil then int (__js_num (rest[0])) else 0 end
+  var i = 0
+  let n = s.len
+  var neg = false
+  if s[i] == "-"[0] then neg = true; i = i + 1
+  else if s[i] == "+"[0] then i = i + 1 end
+  if radix == 0 then
+    if i + 1 < n and s[i] == "0"[0] and (s[i + 1] == "x"[0] or s[i + 1] == "X"[0]) then
+      radix = 16; i = i + 2
+    else
+      radix = 10
+    end
+  else if radix == 16 and i + 1 < n and s[i] == "0"[0] and (s[i + 1] == "x"[0] or s[i + 1] == "X"[0]) then
+    i = i + 2
+  end
+  if radix < 2 or radix > 36 then return __js_nan end
+  var acc = 0.0
+  var digs = 0
+  var running = true
+  for i < n and running do
+    let c = s[i]
+    var d = -1
+    if c >= "0"[0] and c <= "9"[0] then d = c - "0"[0]
+    else if c >= "a"[0] and c <= "z"[0] then d = 10 + (c - "a"[0])
+    else if c >= "A"[0] and c <= "Z"[0] then d = 10 + (c - "A"[0]) end
+    if d < 0 or d >= radix then
+      running = false
+    else
+      acc = acc * dbl radix + dbl d
+      digs = digs + 1
+      i = i + 1
+    end
+  end
+  if digs == 0 then return __js_nan end
+  let v = if neg then -acc else acc end
+  if v >= -2147483648.0 and v <= 2147483647.0 then int v else v end
+end
+
+fun __js_parse_float x =
+  __js_parse_float_str (__js_str x)
+end
+
+fun __js_add(a, b) =
+  if (a is int or a is dbl) and (b is int or b is dbl) then return a + b end
+  if a is string or b is string then return __js_str a .. __js_str b end
+  __js_num a + __js_num b
+end
+
+fun __js_eq(a, b) =
+  if a == b then return true end
+  if (a == nil and b == __js_null) or (a == __js_null and b == nil) then return true end
+  if (a is int or a is dbl) and (b is int or b is dbl) then return dbl a == dbl b end
+  if a is bool then return __js_eq(if a then 1 else 0 end, b) end
+  if b is bool then return __js_eq(a, if b then 1 else 0 end) end
+  if (a is int or a is dbl) and b is string then return dbl a == dbl (__js_num b) end
+  if a is string and (b is int or b is dbl) then return dbl (__js_num a) == dbl b end
+  false
+end
+
+fun __js_bit32 x =
+  if x is int then return x end
+  let n = __js_num x
+  if n is int then return n end
+  if n != n or n == __js_inf or n == -__js_inf then return 0 end
+  let q = JS_LIBM.trunc(dbl n / 4294967296.0)
+  var r = JS_LIBM.trunc(dbl n - 4294967296.0 * q)
+  if r < 0.0 then r = r + 4294967296.0 end
+  if r >= 2147483648.0 then r = r - 4294967296.0 end
+  int r
+end
+
+fun __js_ushr(a, b) =
+  let ua = __js_bit32 a
+  let sh = __js_bit32 b & 31
+  if sh == 0 then
+    if ua < 0 then dbl ua + 4294967296.0 else ua end
+  else
+    let res = (ua >> sh) & ((1 << (32 - sh)) - 1)
+    if res < 0 then dbl res + 4294967296.0 else res end
+  end
+end
+
+fun __js_pow(a, b) =
+  let na = dbl (__js_num a)
+  let nb = dbl (__js_num b)
+  let r = JS_LIBM.pow(na, nb)
+  if (a is int) and (b is int) and b >= 0 and r >= -2147483648.0 and r <= 2147483647.0 and r == JS_LIBM.trunc r then
+    return int r
+  end
+  r
+end
+
+fun __js_len x =
+  if x is grow then return x.len end
+  if x is string then return x.len end
+  if x is table then return x.length end
+  nil
+end
+
+-- ── Exceptions (`try` / `catch` / `finally` / `throw`) ───────────────────────
+let __js_err_stack = grow ()
+var __js_err_depth = 0
+
+fun __js_throw v =
+  if __js_err_depth > 0 then
+    let tok = __js_err_stack[__js_err_depth - 1]
+    @.return_to(tok, [ _js_threw = true, val = v ])
+  end
+  @.error ("Uncaught " .. __js_str v)
+end
+
+fun __js_pop_err () =
+  if __js_err_depth > 0 then __js_err_depth = __js_err_depth - 1 end
+end
+
+fun __js_try(try_blk, catch_blk, fin_blk) =
+  var fin_done = false
+  defer (fun () do if not fin_done and fin_blk != nil then fin_done = true; fin_blk () end end) ()
+  let tok = []
+  if __js_err_depth < __js_err_stack.len then
+    __js_err_stack[__js_err_depth] = tok
+  else
+    __js_err_stack:push tok
+  end
+  __js_err_depth = __js_err_depth + 1
+  let res = @.scope(tok, nil, fun () do
+    defer __js_pop_err ()
+    let v = try_blk ()
+    [ _js_threw = false, val = v ]
+  end)
+  if res._js_threw then
+    if catch_blk != nil then
+      return catch_blk (res.val)
+    else
+      if not fin_done and fin_blk != nil then fin_done = true; fin_blk () end
+      __js_throw (res.val)
+    end
+  end
+  if not fin_done and fin_blk != nil then fin_done = true; fin_blk () end
+  res.val
+end
+
+-- ── Array & String Method Helpers ────────────────────────────────────────────
+fun __js_arr_new n =
+  let g = grow ()
+  var i = 0
+  for i < n do g:push nil; i = i + 1 end
+  g
+end
+
+fun __js_arr_slice(a, rest...) =
+  let n = a.len
+  var s = if rest.len > 0 and rest[0] != nil then int (rest[0]) else 0 end
+  var e = if rest.len > 1 and rest[1] != nil then int (rest[1]) else n end
+  if s < 0 then s = n + s end
+  if s < 0 then s = 0 end
+  if e < 0 then e = n + e end
+  if e > n then e = n end
+  let out = grow ()
+  var i = s
+  for i < e do out:push (a[i]); i = i + 1 end
+  out
+end
+
+fun __js_arr_map(a, fn) =
+  let out = grow ()
+  var i = 0
+  for i < a.len do
+    let na = @.arity fn
+    if na == 1 then out:push (fn (a[i]))
+    else if na == 2 then out:push (fn(a[i], i))
+    else out:push (fn(a[i], i, a)) end
+    i = i + 1
+  end
+  out
+end
+
+fun __js_arr_filter(a, fn) =
+  let out = grow ()
+  var i = 0
+  for i < a.len do
+    let na = @.arity fn
+    let keep = if na == 1 then fn (a[i]) else if na == 2 then fn(a[i], i) else fn(a[i], i, a) end
+    if __js_truthy keep then out:push (a[i]) end
+    i = i + 1
+  end
+  out
+end
+
+fun __js_arr_reduce(a, fn, rest...) =
+  var acc = nil
+  var i = 0
+  if rest.len > 0 then
+    acc = rest[0]
+  else
+    if a.len == 0 then __js_throw "TypeError: Reduce of empty array with no initial value" end
+    acc = a[0]; i = 1
+  end
+  let na = @.arity fn
+  for i < a.len do
+    if na <= 2 then acc = fn(acc, a[i])
+    else if na == 3 then acc = fn(acc, a[i], i)
+    else acc = fn(acc, a[i], i, a) end
+    i = i + 1
+  end
+  acc
+end
+
+fun __js_arr_forEach(a, fn) =
+  var i = 0
+  let na = @.arity fn
+  for i < a.len do
+    if na == 1 then fn (a[i])
+    else if na == 2 then fn(a[i], i)
+    else fn(a[i], i, a) end
+    i = i + 1
+  end
+  nil
+end
+
+fun __js_arr_join(a, rest...) =
+  let sep = if rest.len > 0 and rest[0] != nil then __js_str (rest[0]) else "," end
+  let b = string:new ()
+  var i = 0
+  for i < a.len do
+    if i > 0 then b:put sep end
+    if a[i] != nil and a[i] != __js_null then b:put (__js_str (a[i])) end
+    i = i + 1
+  end
+  string b
+end
+
+fun __js_arr_fill(a, val, rest...) =
+  let n = a.len
+  var s = if rest.len > 0 and rest[0] != nil then int (rest[0]) else 0 end
+  var e = if rest.len > 1 and rest[1] != nil then int (rest[1]) else n end
+  if s < 0 then s = n + s end
+  if s < 0 then s = 0 end
+  if e < 0 then e = n + e end
+  if e > n then e = n end
+  var i = s
+  for i < e do a[i] = val; i = i + 1 end
+  a
+end
+
+fun __js_arr_indexOf(a, x, rest...) =
+  let n = a.len
+  var i = if rest.len > 0 and rest[0] != nil then int (rest[0]) else 0 end
+  if i < 0 then i = n + i; if i < 0 then i = 0 end end
+  for i < n do
+    if a[i] == x then return i end
+    i = i + 1
+  end
+  -1
+end
+
+fun __js_arr_includes(a, x, rest...) =
+  __js_arr_indexOf(a, x, rest...) >= 0
+end
+
+fun __js_arr_concat(a, rest...) =
+  let out = grow ()
+  for el in a do out:push el end
+  for arg in rest do
+    if arg is grow and not (arg is string) then
+      for el in arg do out:push el end
+    else
+      out:push arg
+    end
+  end
+  out
+end
+
+fun __js_arr_reverse a =
+  var lo = 0
+  var hi = a.len - 1
+  for lo < hi do
+    let tmp = a[lo]; a[lo] = a[hi]; a[hi] = tmp
+    lo = lo + 1; hi = hi - 1
+  end
+  a
+end
+
+fun __js_str_slice(s, rest...) =
+  let n = s.len
+  var a = if rest.len > 0 and rest[0] != nil then int (rest[0]) else 0 end
+  var b = if rest.len > 1 and rest[1] != nil then int (rest[1]) else n end
+  if a < 0 then a = n + a; if a < 0 then a = 0 end end
+  if b < 0 then b = n + b; if b < 0 then b = 0 end end
+  if b > n then b = n end
+  if b <= a then return "" end
+  s:sub(a, b - a)
+end
+
+fun __js_str_substring(s, rest...) =
+  let n = s.len
+  var a = if rest.len > 0 and rest[0] != nil then int (rest[0]) else 0 end
+  var b = if rest.len > 1 and rest[1] != nil then int (rest[1]) else n end
+  if a < 0 then a = 0 end
+  if b < 0 then b = 0 end
+  if a > n then a = n end
+  if b > n then b = n end
+  if a > b then let t = a; a = b; b = t end
+  s:sub(a, b - a)
+end
+
+fun __js_str_charCodeAt(s, rest...) =
+  let i = if rest.len > 0 and rest[0] != nil then int (rest[0]) else 0 end
+  if i < 0 or i >= s.len then return __js_nan end
+  s[i]
+end
+
+fun __js_str_charAt(s, rest...) =
+  let i = if rest.len > 0 and rest[0] != nil then int (rest[0]) else 0 end
+  if i < 0 or i >= s.len then return "" end
+  s:sub(i, 1)
+end
+
+fun __js_str_indexOf(s, pat, rest...) =
+  let pos = if rest.len > 0 and rest[0] != nil then int (rest[0]) else 0 end
+  let p = if pos < 0 then 0 else pos end
+  if pat.len == 0 then return if p > s.len then s.len else p end end
+  s:find_from(p, pat)
+end
+
+fun __js_str_split(s, rest...) =
+  if rest.len == 0 or rest[0] == nil then return [ s ] end
+  strings.split s (__js_str (rest[0]))
+end
+
+fun __js_str_trim s = strings.trim s
+
+fun __js_str_repeat(s, count) =
+  let n = int (__js_num count)
+  if n <= 0 then return "" end
+  let b = string:new ()
+  var i = 0
+  for i < n do b:put s; i = i + 1 end
+  string b
+end
+
+fun __js_str_replace(s, pat, rep) =
+  let p = __js_str pat
+  let r = __js_str rep
+  let idx = s:find_from(0, p)
+  if idx < 0 then return s end
+  s:sub(0, idx) .. r .. s:tail (idx + p.len)
+end
+
+-- Dynamic method dispatch for `any`-typed receivers
+fun __js_mcall(obj, mname, args...) =
+  if obj is string then
+    if mname == "toUpperCase" then return obj:upper () end
+    if mname == "toLowerCase" then return obj:lower () end
+    if mname == "startsWith" then return obj:starts_with (args[0]) end
+    if mname == "endsWith" then return obj:ends_with (args[0]) end
+    if mname == "slice" then return __js_str_slice(obj, args...) end
+    if mname == "substring" then return __js_str_substring(obj, args...) end
+    if mname == "charCodeAt" then return __js_str_charCodeAt(obj, args...) end
+    if mname == "charAt" then return __js_str_charAt(obj, args...) end
+    if mname == "indexOf" then return __js_str_indexOf(obj, args...) end
+    if mname == "split" then return __js_str_split(obj, args...) end
+    if mname == "trim" then return __js_str_trim obj end
+    if mname == "repeat" then return __js_str_repeat(obj, args[0]) end
+    if mname == "replace" then return __js_str_replace(obj, args[0], args[1]) end
+  end
+  if obj is grow then
+    if mname == "push" then
+      for x in args do obj:push x end
+      return obj.len
+    end
+    if mname == "pop" then return obj:pop () end
+    if mname == "slice" then return __js_arr_slice(obj, args...) end
+    if mname == "map" then return __js_arr_map(obj, args[0]) end
+    if mname == "filter" then return __js_arr_filter(obj, args[0]) end
+    if mname == "reduce" then return __js_arr_reduce(obj, args...) end
+    if mname == "forEach" then return __js_arr_forEach(obj, args[0]) end
+    if mname == "join" then return __js_arr_join(obj, args...) end
+    if mname == "fill" then return __js_arr_fill(obj, args...) end
+    if mname == "indexOf" then return __js_arr_indexOf(obj, args...) end
+    if mname == "includes" then return __js_arr_includes(obj, args[0]) end
+    if mname == "concat" then return __js_arr_concat(obj, args...) end
+    if mname == "reverse" then return __js_arr_reverse obj end
+  end
+  if obj is table then
+    let m = obj[mname]
+    if m != nil then return m(obj, args...) end
+  end
+  @.error ("TypeError: property '" .. mname .. "' is not callable")
+end
+
+-- ── Standard JS Globals (`Math`, `console`, `Array`, `Object`, `Number`, `JSON`, `performance`) ──
+let Math = [
+  PI    = 3.141592653589793,
+  E     = 2.718281828459045,
+  SQRT2 = 1.4142135623730951,
+  LN2   = 0.6931471805599453,
+  LN10  = 2.302585092994046,
+  sqrt  = fun x do JS_LIBM.sqrt (dbl x) end,
+  floor = fun x do
+    let r = JS_LIBM.floor (dbl x)
+    if r >= -2147483648.0 and r <= 2147483647.0 then int r else r end
+  end,
+  ceil  = fun x do
+    let r = JS_LIBM.ceil (dbl x)
+    if r >= -2147483648.0 and r <= 2147483647.0 then int r else r end
+  end,
+  trunc = fun x do
+    let r = JS_LIBM.trunc (dbl x)
+    if r >= -2147483648.0 and r <= 2147483647.0 then int r else r end
+  end,
+  round = fun x do
+    let r = JS_LIBM.floor (dbl x + 0.5)
+    if r >= -2147483648.0 and r <= 2147483647.0 then int r else r end
+  end,
+  abs   = fun x do if x is int then if x < 0 then -x else x end else JS_LIBM.fabs (dbl x) end end,
+  sin   = fun x do JS_LIBM.sin (dbl x) end,
+  cos   = fun x do JS_LIBM.cos (dbl x) end,
+  tan   = fun x do JS_LIBM.tan (dbl x) end,
+  asin  = fun x do JS_LIBM.asin (dbl x) end,
+  acos  = fun x do JS_LIBM.acos (dbl x) end,
+  atan  = fun x do JS_LIBM.atan (dbl x) end,
+  atan2 = fun (y, x) do JS_LIBM.atan2(dbl y, dbl x) end,
+  exp   = fun x do JS_LIBM.exp (dbl x) end,
+  log   = fun x do JS_LIBM.log (dbl x) end,
+  pow   = fun (a, b) do __js_pow(a, b) end,
+  min   = fun (xs...) do
+    if xs.len == 0 then return __js_inf end
+    var m = xs[0]
+    var i = 1
+    for i < xs.len do
+      let v = xs[i]
+      if v != v then return __js_nan end
+      if v < m then m = v end
+      i = i + 1
+    end
+    m
+  end,
+  max   = fun (xs...) do
+    if xs.len == 0 then return -__js_inf end
+    var m = xs[0]
+    var i = 1
+    for i < xs.len do
+      let v = xs[i]
+      if v != v then return __js_nan end
+      if v > m then m = v end
+      i = i + 1
+    end
+    m
+  end
+]
+
+let console = [
+  log = fun (xs...) do
+    let b = string:new ()
+    var i = 0
+    for i < xs.len do
+      if i > 0 then b:put " " end
+      b:put (__js_str (xs[i]))
+      i = i + 1
+    end
+    print (string b)
+    nil
+  end
+]
+
+let Array = meta [
+  @call = fun (self, xs...) do
+    if xs.len == 1 and (xs[0] is int or xs[0] is dbl) then
+      return __js_arr_new (int (xs[0]))
+    end
+    let out = grow ()
+    for x in xs do out:push x end
+    out
+  end
+] [
+  isArray = fun x do x is grow and not (x is string) end,
+  of      = fun (xs...) do
+    let out = grow ()
+    for x in xs do out:push x end
+    out
+  end,
+  from    = fun src do
+    let out = grow ()
+    if src is string then
+      var i = 0
+      for i < src.len do out:push (src:sub(i, 1)); i = i + 1 end
+    else if src is grow then
+      for x in src do out:push x end
+    else if src is table and src.length != nil then
+      var i = 0
+      let n = int (src.length)
+      for i < n do out:push nil; i = i + 1 end
+    end
+    out
+  end
+]
+
+let Object = [
+  keys = fun o do
+    let out = grow ()
+    if o is table then
+      for f in @.fields o do out:push (f.name) end
+    end
+    out
+  end,
+  values = fun o do
+    let out = grow ()
+    if o is table then
+      for f in @.fields o do out:push (f.val) end
+    end
+    out
+  end,
+  entries = fun o do
+    let out = grow ()
+    if o is table then
+      for f in @.fields o do out:push [ f.name, f.val ] end
+    end
+    out
+  end,
+  assign = fun (dst, srcs...) do
+    for src in srcs do
+      if src is table then
+        for f in @.fields src do dst[f.name] = f.val end
+      end
+    end
+    dst
+  end
+]
+
+fun __js_is_nan x =
+  let n = __js_num x
+  n is dbl and n != n
+end
+
+fun __js_is_finite x =
+  if not (x is int or x is dbl) then
+    let n = __js_num x
+    return (n is int) or (n is dbl and n == n and n != __js_inf and n != -__js_inf)
+  end
+  (x is int) or (x == x and x != __js_inf and x != -__js_inf)
+end
+
+let Number = [
+  MAX_SAFE_INTEGER = 9007199254740991.0,
+  MIN_SAFE_INTEGER = -9007199254740991.0,
+  POSITIVE_INFINITY = __js_inf,
+  NEGATIVE_INFINITY = -__js_inf,
+  NaN = __js_nan,
+  isNaN = fun x do x is dbl and x != x end,
+  isFinite = fun x do (x is int) or (x is dbl and x == x and x != __js_inf and x != -__js_inf) end,
+  isInteger = fun x do (x is int) or (x is dbl and x == x and x != __js_inf and x != -__js_inf and x == JS_LIBM.trunc x) end,
+  parseInt = __js_parse_int,
+  parseFloat = __js_parse_float
+]
+
+fun __js_to_json v =
+  if v == __js_null or v == nil then return json.null end
+  if v is bool or v is int or v is dbl or v is string then return v end
+  if v is grow then
+    let out = grow ()
+    for el in v do out:push (__js_to_json el) end
+    return out
+  end
+  if v is table then
+    let out = []
+    for f in @.fields v do
+      if f.val != nil then out[f.name] = __js_to_json (f.val) end
+    end
+    return out
+  end
+  json.null
+end
+
+fun __js_from_json v =
+  if json.is_null v then return __js_null end
+  if v is string then return v end
+  if v is grow then
+    let out = grow ()
+    for el in v do out:push (__js_from_json el) end
+    return out
+  end
+  if v is table then
+    let out = []
+    for f in @.fields v do
+      out[f.name] = __js_from_json (f.val)
+    end
+    return out
+  end
+  v
+end
+
+let JSON = [
+  parse     = fun s do __js_from_json (json.decode (__js_str s)) end,
+  stringify = fun v do json.encode (__js_to_json v) end
+]
+
+let performance = [
+  now = fun () do @sys.clock () * 1000.0 end
+]
+
+let parseInt   = __js_parse_int
+let parseFloat = __js_parse_float
+let isNaN      = __js_is_nan
+let isFinite   = __js_is_finite
+let Infinity   = __js_inf
+let NaN        = __js_nan
+let undefined  = nil
+
+fun js_make_env () =
+  [
+    __js_null           = __js_null,
+    __js_nan            = __js_nan,
+    __js_inf            = __js_inf,
+    __js_truthy         = __js_truthy,
+    __js_typeof         = __js_typeof,
+    __js_str            = __js_str,
+    __js_num            = __js_num,
+    __js_add            = __js_add,
+    __js_eq             = __js_eq,
+    __js_bit32          = __js_bit32,
+    __js_ushr           = __js_ushr,
+    __js_pow            = __js_pow,
+    __js_len            = __js_len,
+    __js_throw          = __js_throw,
+    __js_try            = __js_try,
+    __js_mcall          = __js_mcall,
+    __js_arr_new        = __js_arr_new,
+    __js_arr_slice      = __js_arr_slice,
+    __js_arr_map        = __js_arr_map,
+    __js_arr_filter     = __js_arr_filter,
+    __js_arr_reduce     = __js_arr_reduce,
+    __js_arr_forEach    = __js_arr_forEach,
+    __js_arr_join       = __js_arr_join,
+    __js_arr_fill       = __js_arr_fill,
+    __js_arr_indexOf    = __js_arr_indexOf,
+    __js_arr_includes   = __js_arr_includes,
+    __js_arr_concat     = __js_arr_concat,
+    __js_arr_reverse    = __js_arr_reverse,
+    __js_str_slice      = __js_str_slice,
+    __js_str_substring  = __js_str_substring,
+    __js_str_charCodeAt = __js_str_charCodeAt,
+    __js_str_charAt     = __js_str_charAt,
+    __js_str_indexOf    = __js_str_indexOf,
+    __js_str_split      = __js_str_split,
+    __js_str_trim       = __js_str_trim,
+    __js_str_repeat     = __js_str_repeat,
+    __js_str_replace    = __js_str_replace,
+    Math                = Math,
+    console             = console,
+    Array               = Array,
+    Object              = Object,
+    Number              = Number,
+    JSON                = JSON,
+    performance         = performance,
+    parseInt            = parseInt,
+    parseFloat          = parseFloat,
+    isNaN               = isNaN,
+    isFinite            = isFinite,
+    Infinity            = Infinity,
+    NaN                 = NaN,
+    undefined           = nil
+  ]
+end

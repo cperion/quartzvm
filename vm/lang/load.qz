@@ -92,6 +92,7 @@ fun emit_lang_load () = c.within do
     end
     var (ptr Proto) m_proto = null
     with_asm_lock:
+      var int chunk_p0 = 0
       with_saved_int (ref L.compiling) 1:
         with_saved_int (ref L.runtime) 1:
           with_saved_int (ref gc_enabled) 0:
@@ -125,18 +126,20 @@ fun emit_lang_load () = c.within do
                   end
                 end
               end
+              localize_top_vars ()
               L.reach:trunc (i32 0)
               for i in range(i32 0, L.fns.len) do
                 if i != m and fn_of(i).state == 2 and fn_of(i).dead == 0 then reach_fn i end
               end
               reach_fn m
+              chunk_p0 = select(g_prog != null, g_prog.nprotos, 0)
               assemble_reach ()
               m_proto = fn_of(m).proto
             end
           end
         end
       end
-      if lang_nope == 0 then sym_run_chunk m_proto end
+      if lang_nope == 0 then sym_run_chunk(m_proto, chunk_p0) end
     end
     m_proto.closure
   end
@@ -322,6 +325,7 @@ fun emit_lang_load () = c.within do
             end
           end
         end
+        localize_top_vars ()
         L.reach:trunc (i32 0)
         for i in range(i32 0, L.fns.len) do
           if i != m and fn_of(i).state == 2 and fn_of(i).dead == 0 then reach_fn i end
@@ -344,16 +348,22 @@ fun emit_lang_load () = c.within do
         with_saved_int (ref L.runtime) 0:
           with_saved_int (ref lang_check_mode) (select(obsv != 0, 1, lang_check_mode)):
             asm_begin pv
-            if obsv == 0 then
-              let meta_root = as_ptr ObjTable (g_globals[0])
-              vm_set_field(meta_root, "loadstring", mk_ptr (vm_mk_builtin("@loadstring", 255, BuiltinFn lang_loadstring_fn, 0)))
-              vm_set_field(meta_root, "loadfile",   mk_ptr (vm_mk_builtin("@loadfile",   255, BuiltinFn lang_loadfile_fn, 0)))
-              vm_set_field(meta_root, "load",       mk_ptr (vm_mk_builtin("@load",       255, BuiltinFn lang_load_fn, 0)))
-            end
-            emit_compile_pipeline(pv, obsv, ref io_fail, ihp, nip)
-            if io_fail == 0 then
-              p = asm_finish "main"
-              if obsv == 0 and lang_nope == 0 then sym_run p; p = asm_finish "main" end
+            if obsv == 0 then lang_init_runtime () end
+            if obsv != 0 then
+              with_catch (fun () do
+                emit_compile_pipeline(pv, obsv, ref io_fail, ihp, nip)
+                if io_fail == 0 then
+                  p = asm_finish "main"
+                end
+              end) (fun () do
+                p = null
+              end)
+            else
+              emit_compile_pipeline(pv, obsv, ref io_fail, ihp, nip)
+              if io_fail == 0 then
+                p = asm_finish "main"
+                if lang_nope == 0 then sym_run p; p = asm_finish "main" end
+              end
             end
           end
         end
@@ -365,6 +375,14 @@ fun emit_lang_load () = c.within do
 
   export fun lang_load_for_obs(path: cstr, out_imp_hash: ptr u64, out_nimp: ptr u32): ptr Program =
     lang_compile_file(path, 1, out_imp_hash, out_nimp)
+  end
+
+  export fun lang_init_runtime(): void =
+    obs_set_compiler lang_load_for_obs
+    let meta_root = as_ptr ObjTable (g_globals[0])
+    vm_set_field(meta_root, "loadstring", mk_ptr (vm_mk_builtin("@loadstring", 255, BuiltinFn lang_loadstring_fn, 0)))
+    vm_set_field(meta_root, "loadfile",   mk_ptr (vm_mk_builtin("@loadfile",   255, BuiltinFn lang_loadfile_fn, 0)))
+    vm_set_field(meta_root, "load",       mk_ptr (vm_mk_builtin("@load",       255, BuiltinFn lang_load_fn, 0)))
   end
 
   export fun lang_load(path: cstr, qasm: ptr FILE): ptr Program =

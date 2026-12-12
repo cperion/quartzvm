@@ -1,0 +1,1907 @@
+-- lib/graphdb.qz — Persistent SoA + CSR Graph Database on `immdb` + Staged Query DSL
+--
+-- Follows Quartz's core design principles (DESIGN.md):
+--   - Word declarations (`@named`) for lexical schema terms (`Kind`, `Rel`, `Col`)
+--   - Backed by `immdb` typed 32-way radix vectors (`vec_u8`/`vec_i32`/`vec_f64`) for
+--     ACID commits, O(1) branches/tags, `g:at "v1"` time-travel, and structural column updates
+--   - Closed `union` plan algebra (`Step`, `AggOp`, `PlanCheck`)
+--   - Schema-reusable `staged fun query(snap: table, params: table)` via `staged.jit` / `staged.text`
+--   - Reference interpreter (`q:run_interp` / `q:exec_interp`) for differential verification
+
+import lib.immdb
+import lib.staged
+
+fun graphdb_module () =
+  -- ── 1. Schema Descriptors & `@named` Word Declarations ──────────────────────
+  meta Kind   = []
+  meta Rel    = []
+  meta Col    = []
+  meta Schema = []
+
+  fun fail msg = @error ("graphdb: " .. str msg)
+
+  fun named_word ctor =
+    meta [
+      @named = fun (self, name) do fun arg do (ctor name) arg end end,
+      @call  = fun (self, name) do ctor name end
+    ] []
+  end
+
+  fun norm_col_ty ty =
+    if ty == int or ty == "int" then "int"
+    else if ty == dbl or ty == "dbl" then "dbl"
+    else fail "Col expects `int` or `dbl`" end
+  end
+
+  let KindWord = named_word (fun name id do
+    if not (id is int) or id <= 0 or id > 255 then
+      fail ("Kind '" .. name .. "' expects positive u8 id (1..255)")
+    end
+    Kind [ name = name, id = id ]
+  end)
+
+  let RelWord = named_word (fun name id do
+    if not (id is int) or id <= 0 or id > 255 then
+      fail ("Rel '" .. name .. "' expects positive u8 id (1..255)")
+    end
+    Rel [ name = name, id = id ]
+  end)
+
+  let ColWord = named_word (fun name ty do
+    Col [ name = name, ty = norm_col_ty ty ]
+  end)
+
+  fun parse_schema(spec: table) =
+    if spec is Schema then return spec end
+    let kinds = grow ()
+    let rels  = grow ()
+    let col_names = grow ()
+    let col_types = []
+    for f in @.fields spec do
+      let v = f.val
+      if v is Kind then kinds:push v
+      else if v is Rel then rels:push v
+      else if v is Col then
+        if col_types[v.name] != nil then fail ("duplicate column '" .. v.name .. "' in schema") end
+        col_names:push (v.name)
+        col_types[v.name] = v.ty
+      else
+        fail ("schema entry '" .. f.name .. "' must be Kind, Rel, or Col")
+      end
+    end
+    Schema [ kinds = kinds, rels = rels, col_names = col_names, col_types = col_types ]
+  end
+
+  -- ── 2. Closed Plan Algebra (`union` types) ──────────────────────────────────
+  union Step = def
+    ScanAll        = int
+    Scan           = [ slot = int, kind = int ]
+    Where          = val
+    Out            = [ src = int, rel = int, dst = int ]
+    In             = [ dst = int, rel = int, src = int ]
+    IntersectAfter = [ u = int, v = int, rel = int, w = int ]
+  end
+
+  union AggOp = def
+    Count = void
+    Sum   = val
+    Min   = val
+    Max   = val
+    Avg   = val
+  end
+
+  union PlanCheck = def
+    Ok  = val
+    Bad = str
+  end
+
+  union EdgeDiff = def
+    Added   = [ src = int, rel = int, dst = int, weight = val ]
+    Removed = [ src = int, rel = int, dst = int ]
+    Changed = [ src = int, rel = int, dst = int, old_weight = val, new_weight = val ]
+  end
+
+  -- ── 3. CSR Construction & Helpers ───────────────────────────────────────────
+  fun sort_edge_slice(dst, rel, w, lo: int, hi: int) =
+    var i = lo + 1
+    for i < hi do
+      let d = dst[i]; let r = rel[i]; let wt = w[i]
+      var j = i - 1
+      for j >= lo and dst[j] > d do
+        dst[j + 1] = dst[j]; rel[j + 1] = rel[j]; w[j + 1] = w[j]
+        j = j - 1
+      end
+      dst[j + 1] = d; rel[j + 1] = r; w[j + 1] = wt
+      i = i + 1
+    end
+  end
+
+  fun build_csr(n: int, m: int, src_arr, dst_arr, erel, ew, sort_nb: bool) =
+    let off = grow.i32 (n + 1)
+    var i = 0
+    for i <= n do off[i] = 0; i = i + 1 end
+    var e = 0
+    for e < m do
+      let u = src_arr[e]
+      off[u + 1] = off[u + 1] + 1
+      e = e + 1
+    end
+    i = 0
+    for i < n do off[i + 1] = off[i + 1] + off[i]; i = i + 1 end
+    let cur = grow.i32 n
+    i = 0
+    for i < n do cur[i] = off[i]; i = i + 1 end
+    let nb  = grow.i32 m
+    let rel = grow.u8  m
+    let wt  = grow.f64 m
+    e = 0
+    for e < m do
+      let u = src_arr[e]
+      let pos = cur[u]
+      cur[u] = pos + 1
+      nb[pos]  = dst_arr[e]
+      rel[pos] = erel[e]
+      wt[pos]  = ew[e]
+      e = e + 1
+    end
+    if sort_nb == true then
+      var u = 0
+      for u < n do
+        let lo = off[u]; let hi = off[u + 1]
+        if hi - lo > 1 then sort_edge_slice(nb, rel, wt, lo, hi) end
+        u = u + 1
+      end
+    end
+    off, nb, rel, wt
+  end
+
+  fun merge_csr_with_delta(n: int, base_o_off, base_o_dst, base_o_rel, base_o_w, delta_tree) =
+    let d_us = grow.i32 0
+    let d_lists = grow ()
+    var cur_u = -1
+    var cur_lst = nil
+    if delta_tree:root != 0 then
+      for k, v in delta_tree:entries do
+        let u = k[0]; let rel = k[1]; let dst = k[2]
+        if u != cur_u then
+          cur_u = u
+          cur_lst = grow ()
+          d_us:push u
+          d_lists:push cur_lst
+        end
+        cur_lst:push [ rel = rel, dst = dst, is_del = (v == nil), w = (if v == nil then 0.0 else dbl v end) ]
+      end
+    end
+    let n_base = if base_o_off != nil and base_o_off.len > 0 then base_o_off.len - 1 else 0 end
+    let o_off = grow.i32 (n + 1)
+    var d_pos = 0
+    var out_pos = 0
+    var u = 0
+    for u < n do
+      o_off[u] = out_pos
+      if d_pos < d_us.len and d_us[d_pos] == u then
+        let dl = d_lists[d_pos]
+        d_pos = d_pos + 1
+        if u < n_base then
+          var e = base_o_off[u]; let hi = base_o_off[u + 1]
+          for e < hi do
+            let bdst = base_o_dst[e]; let brel = base_o_rel[e]
+            var shadowed = false
+            var di = 0
+            for di < dl.len do
+              let de = dl[di]
+              if de.dst == bdst and de.rel == brel then shadowed = true end
+              di = di + 1
+            end
+            if not shadowed then out_pos = out_pos + 1 end
+            e = e + 1
+          end
+        end
+        var di = 0
+        for di < dl.len do
+          if not (dl[di].is_del) then out_pos = out_pos + 1 end
+          di = di + 1
+        end
+      else if u < n_base then
+        out_pos = out_pos + (base_o_off[u + 1] - base_o_off[u])
+      end
+      u = u + 1
+    end
+    o_off[n] = out_pos
+    let total_m = out_pos
+    let o_dst = grow.i32 total_m
+    let o_rel = grow.u8  total_m
+    let o_w   = grow.f64 total_m
+    let cp = immdb.copy_grow_slice
+
+    d_pos = 0
+    var run_u0 = -1
+    fun flush_run(u1: int) =
+      if run_u0 >= 0 then
+        let src_lo = base_o_off[run_u0]
+        let cnt = base_o_off[u1] - src_lo
+        if cnt > 0 then
+          let dst_lo = o_off[run_u0]
+          cp(o_dst, dst_lo, base_o_dst, src_lo, cnt, 4)
+          cp(o_rel, dst_lo, base_o_rel, src_lo, cnt, 1)
+          cp(o_w,   dst_lo, base_o_w,   src_lo, cnt, 8)
+        end
+        run_u0 = -1
+      end
+    end
+
+    u = 0
+    for u < n do
+      if d_pos < d_us.len and d_us[d_pos] == u then
+        flush_run u
+        let dl = d_lists[d_pos]
+        d_pos = d_pos + 1
+        let out_lo = o_off[u]
+        var wp = out_lo
+        if u < n_base then
+          var e = base_o_off[u]; let hi = base_o_off[u + 1]
+          for e < hi do
+            let bdst = base_o_dst[e]; let brel = base_o_rel[e]
+            var shadowed = false
+            var di = 0
+            for di < dl.len do
+              let de = dl[di]
+              if de.dst == bdst and de.rel == brel then shadowed = true end
+              di = di + 1
+            end
+            if not shadowed then
+              o_dst[wp] = bdst; o_rel[wp] = brel; o_w[wp] = base_o_w[e]
+              wp = wp + 1
+            end
+            e = e + 1
+          end
+        end
+        var di = 0
+        for di < dl.len do
+          let de = dl[di]
+          if not (de.is_del) then
+            o_dst[wp] = de.dst; o_rel[wp] = de.rel; o_w[wp] = de.w
+            wp = wp + 1
+          end
+          di = di + 1
+        end
+        if wp - out_lo > 1 then
+          sort_edge_slice(o_dst, o_rel, o_w, out_lo, wp)
+        end
+      else if u < n_base then
+        if run_u0 < 0 then run_u0 = u end
+      else
+        flush_run n_base
+      end
+      u = u + 1
+    end
+    flush_run (if n < n_base then n else n_base end)
+    o_off, o_dst, o_rel, o_w
+  end
+
+  fun build_in_from_out(n: int, o_off, o_dst, o_rel, o_w) =
+    let m = o_dst.len
+    let i_off = grow.i32 (n + 1)
+    var e = 0
+    for e < m do
+      let v = o_dst[e]
+      i_off[v + 1] = i_off[v + 1] + 1
+      e = e + 1
+    end
+    var i = 0
+    for i < n do i_off[i + 1] = i_off[i + 1] + i_off[i]; i = i + 1 end
+    let cur = grow.i32 n
+    i = 0
+    for i < n do cur[i] = i_off[i]; i = i + 1 end
+    let i_src = grow.i32 m
+    let i_rel = grow.u8  m
+    let i_w   = grow.f64 m
+    var u = 0
+    for u < n do
+      var oe = o_off[u]; let ohi = o_off[u + 1]
+      for oe < ohi do
+        let v = o_dst[oe]
+        let pos = cur[v]
+        cur[v] = pos + 1
+        i_src[pos] = u
+        i_rel[pos] = o_rel[oe]
+        i_w[pos]   = o_w[oe]
+        oe = oe + 1
+      end
+      u = u + 1
+    end
+    i_off, i_src, i_rel, i_w
+  end
+
+  -- ── 4. Persistent `Graph` Container (`immdb` + MVCC Snapshot Cache) ─────────
+  meta Graph = []
+  meta NodeVar       = []
+  meta FieldRef      = []
+  meta ParamProxy    = []
+  meta CompiledQuery = []
+
+  let EMPTY_COLS = grow ()
+
+  fun groot(gname: str, part: str) = "g:" .. gname .. ":" .. part
+  fun gcol_root(gname: str, cname: str) = "g:" .. gname .. ":col:" .. cname
+
+  fun read_graph_snap(g, body) =
+    let st = g.store
+    if g.target != nil then st:at (g.target) body else st:read body end
+  end
+
+  fun ensure_snap_cache g =
+    let st = g.store
+    let tlo, thi = st:refresh
+    let br = if g.target != nil then g.target else st._branch end
+    if g._snap == nil or g._tx_lo != tlo or g._tx_hi != thi or g._branch != br then
+      g._snap = [ n = -1, m = -1 ]
+      g._tx_lo = tlo
+      g._tx_hi = thi
+      g._branch = br
+    end
+    g._snap
+  end
+
+  fun load_snap(g, need_kind: bool, need_out: bool, need_in: bool, need_cols, need_ow: bool, need_iw: bool, need_m_opt...) =
+    let need_m = (need_m_opt.len > 0 and need_m_opt[0] == true)
+    let sc = ensure_snap_cache g
+    var missing = (sc.n < 0)
+    if need_m == true and sc.m < 0 then missing = true end
+    if need_kind == true and sc.kind == nil then missing = true end
+    if need_out == true and sc.o_off == nil then missing = true end
+    if need_ow == true and sc.o_w == nil then missing = true end
+    if need_in == true and sc.i_off == nil then missing = true end
+    if need_iw == true and sc.i_w == nil then missing = true end
+    for c in need_cols do
+      if sc[c] == nil then missing = true end
+    end
+    if missing then
+      let gname = g.name
+      let mk_gr = groot
+      let mk_cr = gcol_root
+      read_graph_snap(g, fun snap do
+        let vk = snap.vec (mk_gr(gname, "kind"))
+        if vk:root == 0 then fail ("graph '" .. gname .. "' has not been built yet") end
+        if sc.n < 0 then sc.n = vk:len end
+        let has_delta = (snap.root (mk_gr(gname, "d_out")) != 0)
+        let has_base  = (snap.root (mk_gr(gname, "o_off")) != 0)
+        let base_ok   = has_base and ((snap.blob_len (mk_gr(gname, "o_off")) >> 2) == sc.n + 1)
+        let want_out  = (need_out == true or need_ow == true or need_in == true or need_iw == true or need_m == true)
+
+        if not has_delta and base_ok then
+          if sc.m < 0 then
+            sc.m = snap.blob_len (mk_gr(gname, "o_dst")) >> 2
+          end
+          if need_out == true and sc.o_off == nil then
+            sc.o_off = snap.get_grow_i32 (mk_gr(gname, "o_off"))
+            sc.o_dst = snap.get_grow_i32 (mk_gr(gname, "o_dst"))
+            sc.o_rel = snap.get_grow_u8  (mk_gr(gname, "o_rel"))
+          end
+          if need_ow == true and sc.o_w == nil then
+            sc.o_w = snap.get_grow_f64 (mk_gr(gname, "o_w"))
+          end
+          if need_in == true and sc.i_off == nil then
+            sc.i_off = snap.get_grow_i32 (mk_gr(gname, "i_off"))
+            sc.i_src = snap.get_grow_i32 (mk_gr(gname, "i_src"))
+            sc.i_rel = snap.get_grow_u8  (mk_gr(gname, "i_rel"))
+          end
+          if need_iw == true and sc.i_w == nil then
+            sc.i_w = snap.get_grow_f64 (mk_gr(gname, "i_w"))
+          end
+        else
+          if want_out and sc.o_off == nil then
+            let base_oo = if has_base then snap.get_grow_i32 (mk_gr(gname, "o_off")) else nil end
+            let base_od = if has_base then snap.get_grow_i32 (mk_gr(gname, "o_dst")) else nil end
+            let base_or = if has_base then snap.get_grow_u8  (mk_gr(gname, "o_rel")) else nil end
+            let base_ow = if has_base then snap.get_grow_f64 (mk_gr(gname, "o_w"))   else nil end
+            let mo_off, mo_dst, mo_rel, mo_w = merge_csr_with_delta(sc.n, base_oo, base_od, base_or, base_ow, snap.tree (mk_gr(gname, "d_out")))
+            sc.o_off = mo_off; sc.o_dst = mo_dst; sc.o_rel = mo_rel; sc.o_w = mo_w
+            sc.m = mo_dst.len
+          end
+          if (need_in == true or need_iw == true) and sc.i_off == nil then
+            let mi_off, mi_src, mi_rel, mi_w = build_in_from_out(sc.n, sc.o_off, sc.o_dst, sc.o_rel, sc.o_w)
+            sc.i_off = mi_off; sc.i_src = mi_src; sc.i_rel = mi_rel; sc.i_w = mi_w
+          end
+        end
+
+        if need_kind == true and sc.kind == nil then
+          sc.kind = vk:to_grow ()
+        end
+        for c in need_cols do
+          if sc[c] == nil then
+            sc[c] = (snap.vec (mk_cr(gname, c))):to_grow ()
+          end
+        end
+      end)
+    end
+    sc
+  end
+
+  fun open_graph(store: Store, name: str, schema_spec: table): Graph =
+    if (store:stats).closed then fail "immdb store is closed" end
+    if not (schema_spec is table) then fail "open expects a schema table" end
+    let schema = parse_schema schema_spec
+    Graph [
+      store = store, name = name, schema = schema, target = nil,
+      _tx_lo = -1, _tx_hi = -1, _branch = nil, _snap = nil
+    ]
+  end
+
+  Graph.at = fun (self, target) do
+    Graph [
+      store = self.store, name = self.name, schema = self.schema, target = target,
+      _tx_lo = -1, _tx_hi = -1, _branch = nil, _snap = nil
+    ]
+  end
+
+  Graph.nnodes = fun self do
+    (load_snap(self, false, false, false, EMPTY_COLS, false, false, false)).n
+  end
+
+  Graph.nedges = fun self do
+    (load_snap(self, false, false, false, EMPTY_COLS, false, false, true)).m
+  end
+
+  Graph.snap = fun self do
+    load_snap(self, true, true, true, (self.schema).col_names, true, true, true)
+  end
+
+  Graph.build = fun (self, body) do
+    if self.target != nil then fail "build cannot mutate a pinned snapshot" end
+    let schema = self.schema
+    let col_names = schema.col_names
+    let col_types = schema.col_types
+    let kind = grow.u8 0
+    let cols = []
+    for c in col_names do
+      cols[c] = if col_types[c] == "dbl" then grow.f64 0 else grow.i32 0 end
+    end
+    let esrc = grow.i32 0
+    let edst = grow.i32 0
+    let erel = grow.u8  0
+    let ew   = grow.f64 0
+
+    let vocab = def
+      fun add_node(k: Kind, props: table): int =
+        let id = kind.len
+        kind:push (k.id)
+        for c in col_names do
+          let v = props[c]
+          let col = cols[c]
+          if v == nil then
+            col:push (if col_types[c] == "dbl" then 0.0 else 0 end)
+          else
+            col:push v
+          end
+        end
+        id
+      end
+
+      fun add_edge(u: int, r: Rel, v: int, w: dbl) =
+        if u < 0 or u >= kind.len then fail ("add_edge: source node out of range: " .. str u) end
+        if v < 0 or v >= kind.len then fail ("add_edge: target node out of range: " .. str v) end
+        esrc:push u
+        edst:push v
+        erel:push (r.id)
+        ew:push w
+        nil
+      end
+    end
+
+    body vocab
+    let n = kind.len
+    let m = esrc.len
+    let o_off, o_dst, o_rel, o_w = build_csr(n, m, esrc, edst, erel, ew, true)
+    let i_off, i_src, i_rel, i_w = build_csr(n, m, edst, esrc, erel, ew, false)
+
+    let gname = self.name
+    let mk_gr = groot
+    let mk_cr = gcol_root
+    (self.store):tx:
+      set_msg ("graphdb:build " .. gname)
+      let kr = mk_gr(gname, "kind")
+      drop_root kr
+      (vec_u8 kr):extend_raw kind
+      for c in col_names do
+        let rn = mk_cr(gname, c)
+        drop_root rn
+        let v = if col_types[c] == "dbl" then vec_f64 rn else vec_i32 rn end
+        v:extend_raw (cols[c])
+      end
+      put_bytes_grow(mk_gr(gname, "o_off"), o_off, 4)
+      put_bytes_grow(mk_gr(gname, "o_dst"), o_dst, 4)
+      put_bytes_grow(mk_gr(gname, "o_rel"), o_rel, 1)
+      put_bytes_grow(mk_gr(gname, "o_w"),   o_w,   8)
+      put_bytes_grow(mk_gr(gname, "i_off"), i_off, 4)
+      put_bytes_grow(mk_gr(gname, "i_src"), i_src, 4)
+      put_bytes_grow(mk_gr(gname, "i_rel"), i_rel, 1)
+      put_bytes_grow(mk_gr(gname, "i_w"),   i_w,   8)
+      drop_root (mk_gr(gname, "d_out"))
+    end
+    self._snap = nil
+    self
+  end
+
+  fun run_mutate(self, is_try: bool, body) =
+    if self.target != nil then fail "mutate cannot modify a pinned snapshot" end
+    let schema = self.schema
+    let col_names = schema.col_names
+    let col_types = schema.col_types
+    let gname = self.name
+    let mk_gr = groot
+    let mk_cr = gcol_root
+
+    fun exec_tx imtx =
+      var vk = nil
+      let vcols = []
+      var dt = nil
+      fun ensure_vk () =
+        if vk == nil then vk = imtx.vec_u8 (mk_gr(gname, "kind")) end
+        vk
+      end
+      fun ensure_col cname =
+        if vcols[cname] == nil then
+          let rn = mk_cr(gname, cname)
+          vcols[cname] = if col_types[cname] == "dbl" then imtx.vec_f64 rn else imtx.vec_i32 rn end
+        end
+        vcols[cname]
+      end
+      fun ensure_dt () =
+        if dt == nil then dt = imtx.tree (mk_gr(gname, "d_out")) end
+        dt
+      end
+      let vocab = def
+        Tx = imtx.Tx
+        fun set_msg(m: str) = imtx.set_msg m
+        fun add_node(k: Kind, props: table): int =
+          let kv = ensure_vk ()
+          let id = kv:len
+          kv:push (k.id)
+          for c in col_names do
+            let cv = ensure_col c
+            let v = props[c]
+            cv:push (if v != nil then v else if col_types[c] == "dbl" then 0.0 else 0 end)
+          end
+          id
+        end
+        fun set_kind(u: int, k: Kind) =
+          let kv = ensure_vk ()
+          if u < 0 or u >= kv:len then fail ("set_kind: node out of range: " .. str u) end
+          kv:set(u, k.id)
+        end
+        fun set_prop(u: int, cname, v) =
+          let cn = if cname is Col then cname.name else str cname end
+          if col_types[cn] == nil then fail ("set_prop: unknown column '" .. cn .. "'") end
+          let kv = ensure_vk ()
+          if u < 0 or u >= kv:len then fail ("set_prop: node out of range: " .. str u) end
+          (ensure_col cn):set(u, v)
+        end
+        fun add_edge(u: int, r: Rel, v: int, w: dbl) =
+          let kv = ensure_vk ()
+          let n = kv:len
+          if u < 0 or u >= n then fail ("add_edge: source node out of range: " .. str u) end
+          if v < 0 or v >= n then fail ("add_edge: target node out of range: " .. str v) end
+          (ensure_dt ()):put([u, r.id, v], dbl w)
+        end
+        fun del_edge(u: int, r: Rel, v: int) =
+          let kv = ensure_vk ()
+          let n = kv:len
+          if u < 0 or u >= n then fail ("del_edge: source node out of range: " .. str u) end
+          if v < 0 or v >= n then fail ("del_edge: target node out of range: " .. str v) end
+          (ensure_dt ()):put([u, r.id, v], nil)
+        end
+      end
+      body vocab
+    end
+
+    let res = if is_try == true then
+      (self.store):try_tx exec_tx
+    else
+      (self.store):tx exec_tx
+    end
+    let committed = if is_try == true then
+      res def
+        fun Commit _ = true
+        fun Abort _  = false
+      end
+    else true end
+    if committed then self._snap = nil end
+    res
+  end
+
+  Graph.mutate = fun (self, body) do run_mutate(self, false, body) end
+  Graph.try_mutate = fun (self, body): Tx do run_mutate(self, true, body) end
+
+  Graph.node = fun (self, u: int) do
+    let gname = self.name
+    let schema = self.schema
+    let col_names = schema.col_names
+    let mk_gr = groot
+    let mk_cr = gcol_root
+    read_graph_snap(self, fun snap do
+      let vk = snap.vec (mk_gr(gname, "kind"))
+      if vk:root == 0 then fail ("graph '" .. gname .. "' has not been built yet") end
+      let n = vk:len
+      if u < 0 or u >= n then fail ("node out of range: " .. str u) end
+      let out = [ id = u, kind = vk:get u ]
+      for c in col_names do
+        out[c] = (snap.vec (mk_cr(gname, c))):get u
+      end
+      out
+    end)
+  end
+
+  Graph.edge_weight = fun (self, u: int, r: Rel, v: int) do
+    let gname = self.name
+    let rid = r.id
+    let mk_gr = groot
+    read_graph_snap(self, fun snap do
+      let dt = snap.tree (mk_gr(gname, "d_out"))
+      if dt:root != 0 then
+        let ok_d, vd = dt:lookup [u, rid, v]
+        if ok_d then return vd end
+      end
+      let oo_r = snap.root (mk_gr(gname, "o_off"))
+      if oo_r == 0 then return nil end
+      let n_base = (snap.obj_len oo_r >> 2) - 1
+      if u < 0 or u >= n_base then return nil end
+      let lo = snap.blob_r_i32(oo_r, u)
+      let hi = snap.blob_r_i32(oo_r, u + 1)
+      if lo >= hi then return nil end
+      let od_r = snap.root (mk_gr(gname, "o_dst"))
+      let or_r = snap.root (mk_gr(gname, "o_rel"))
+      let ow_r = snap.root (mk_gr(gname, "o_w"))
+      var l = lo; var h = hi
+      for l < h do
+        let mid = (l + h) >> 1
+        if snap.blob_r_i32(od_r, mid) < v then l = mid + 1 else h = mid end
+      end
+      for l < hi and snap.blob_r_i32(od_r, l) == v do
+        if snap.blob_r_u8(or_r, l) == rid then return snap.blob_r_f64(ow_r, l) end
+        l = l + 1
+      end
+      nil
+    end)
+  end
+
+  Graph.has_edge = fun (self, u: int, r: Rel, v: int): bool do
+    self:edge_weight(u, r, v) != nil
+  end
+
+  Graph.delta_count = fun self do
+    let gname = self.name
+    let mk_gr = groot
+    read_graph_snap(self, fun snap do
+      let dt = snap.tree (mk_gr(gname, "d_out"))
+      if dt:root == 0 then 0 else dt:count end
+    end)
+  end
+
+  Graph.compact = fun self do
+    if self.target != nil then fail "compact cannot mutate a pinned snapshot" end
+    let gname = self.name
+    let mk_gr = groot
+    let needed = read_graph_snap(self, fun snap do
+      let vk = snap.vec (mk_gr(gname, "kind"))
+      if vk:root == 0 then return false end
+      let has_delta = (snap.root (mk_gr(gname, "d_out")) != 0)
+      let oo_len = snap.blob_len (mk_gr(gname, "o_off")) >> 2
+      has_delta or oo_len != vk:len + 1
+    end)
+    if not needed then return 0 end
+    let sc = load_snap(self, false, true, true, EMPTY_COLS, true, true, true)
+    (self.store):tx:
+      set_msg ("graphdb:compact " .. gname)
+      put_bytes_grow(mk_gr(gname, "o_off"), sc.o_off, 4)
+      put_bytes_grow(mk_gr(gname, "o_dst"), sc.o_dst, 4)
+      put_bytes_grow(mk_gr(gname, "o_rel"), sc.o_rel, 1)
+      put_bytes_grow(mk_gr(gname, "o_w"),   sc.o_w,   8)
+      put_bytes_grow(mk_gr(gname, "i_off"), sc.i_off, 4)
+      put_bytes_grow(mk_gr(gname, "i_src"), sc.i_src, 4)
+      put_bytes_grow(mk_gr(gname, "i_rel"), sc.i_rel, 1)
+      put_bytes_grow(mk_gr(gname, "i_w"),   sc.i_w,   8)
+      drop_root (mk_gr(gname, "d_out"))
+    end
+    self._snap = nil
+    sc.m
+  end
+
+  Graph.diff_edges = fun (self, from_target, to_target) do
+    let droot = groot(self.name, "d_out")
+    let out = grow ()
+    for op in (self.store):diff_tree(droot, from_target, to_target):
+      op def
+        fun Added e =
+          let k = e.key
+          if e.val == nil then
+            out:push (EdgeDiff.Removed [ src = k[0], rel = k[1], dst = k[2] ])
+          else
+            out:push (EdgeDiff.Added [ src = k[0], rel = k[1], dst = k[2], weight = e.val ])
+          end
+        end
+        fun Removed e =
+          let k = e.key
+          if e.val == nil then
+            out:push (EdgeDiff.Added [ src = k[0], rel = k[1], dst = k[2], weight = nil ])
+          else
+            out:push (EdgeDiff.Removed [ src = k[0], rel = k[1], dst = k[2] ])
+          end
+        end
+        fun Changed e =
+          let k = e.key
+          if e.new == nil then
+            out:push (EdgeDiff.Removed [ src = k[0], rel = k[1], dst = k[2] ])
+          else if e.old == nil then
+            out:push (EdgeDiff.Added [ src = k[0], rel = k[1], dst = k[2], weight = e.new ])
+          else
+            out:push (EdgeDiff.Changed [ src = k[0], rel = k[1], dst = k[2], old_weight = e.old, new_weight = e.new ])
+          end
+        end
+      end
+    end
+    out
+  end
+
+  Graph.update_col = fun (self, cname: str, buf) do
+    if self.target != nil then fail "update_col cannot mutate a pinned snapshot" end
+    let ty = (self.schema).col_types[cname]
+    if ty == nil then fail ("unknown graph column '" .. cname .. "'") end
+    if not (buf is grow) then fail "update_col expects a grow buffer" end
+    let expected = self:nnodes
+    if buf.len != expected then
+      fail ("update_col length mismatch for '" .. cname .. "': expected " .. str expected .. ", got " .. str (buf.len))
+    end
+    let rn = gcol_root(self.name, cname)
+    let gname = self.name
+    (self.store):tx:
+      set_msg ("graphdb:update_col " .. gname .. "." .. cname)
+      drop_root rn
+      let v = if ty == "dbl" then vec_f64 rn else vec_i32 rn end
+      v:extend_raw buf
+    end
+    self._snap = nil
+    buf.len
+  end
+
+  Graph.drop = fun self do
+    if self.target != nil then fail "drop cannot mutate a pinned snapshot" end
+    let gname = self.name
+    let col_names = (self.schema).col_names
+    let mk_gr = groot
+    let mk_cr = gcol_root
+    let parts = ["kind", "o_off", "o_dst", "o_rel", "o_w", "i_off", "i_src", "i_rel", "i_w", "d_out"]
+    (self.store):tx:
+      set_msg ("graphdb:drop " .. gname)
+      for p in parts do drop_root (mk_gr(gname, p)) end
+      for c in col_names do drop_root (mk_cr(gname, c)) end
+    end
+    self._snap = nil
+    nil
+  end
+
+  fun build_graph schema_spec body =
+    let st = immdb.open_mem ()
+    let g = open_graph(st, "_mem", schema_spec)
+    g:build body
+  end
+
+  -- Native 2-return `(step, st0)` multi-value `for` iterators on `Graph`
+  Graph.@iter = fun self do
+    let sc = load_snap(self, false, false, false, EMPTY_COLS, false, false)
+    let n = sc.n
+    fun u do if u < n then u + 1, u end end, 0
+  end
+
+  Graph.nodes_of = fun (self, k: Kind) do
+    let sc = load_snap(self, true, false, false, EMPTY_COLS, false, false)
+    let n = sc.n; let kind = sc.kind; let kid = k.id
+    fun u do
+      var i = u
+      for i < n and kind[i] != kid do i = i + 1 end
+      if i < n then i + 1, i end
+    end, 0
+  end
+
+  Graph.out = fun (self, u: int) do
+    let sc = load_snap(self, false, true, false, EMPTY_COLS, true, false)
+    let off = sc.o_off; let hi = off[u + 1]
+    let dst = sc.o_dst; let rel = sc.o_rel; let wt = sc.o_w
+    fun e do if e < hi then e + 1, dst[e], rel[e], wt[e] end end, off[u]
+  end
+
+  Graph.out_rel = fun (self, u: int, r: Rel) do
+    let sc = load_snap(self, false, true, false, EMPTY_COLS, true, false)
+    let off = sc.o_off; let hi = off[u + 1]; let want = r.id
+    let dst = sc.o_dst; let rel = sc.o_rel; let wt = sc.o_w
+    fun e do
+      var i = e
+      for i < hi and rel[i] != want do i = i + 1 end
+      if i < hi then i + 1, dst[i], wt[i] end
+    end, off[u]
+  end
+
+  Graph.in_rel = fun (self, v: int, r: Rel) do
+    let sc = load_snap(self, false, false, true, EMPTY_COLS, false, true)
+    let off = sc.i_off; let hi = off[v + 1]; let want = r.id
+    let src = sc.i_src; let rel = sc.i_rel; let wt = sc.i_w
+    fun e do
+      var i = e
+      for i < hi and rel[i] != want do i = i + 1 end
+      if i < hi then i + 1, src[i], wt[i] end
+    end, off[v]
+  end
+
+  Graph.count_triangles = fun (self, r: Rel) do
+    let sc = load_snap(self, false, true, false, EMPTY_COLS, false, false)
+    let n = sc.n; let want = r.id
+    let off = sc.o_off; let dst = sc.o_dst; let rarr = sc.o_rel
+    var tris = 0
+    var u = 0
+    for u < n do
+      var e = off[u]; let u_hi = off[u + 1]
+      for e < u_hi do
+        if rarr[e] == want then
+          let v = dst[e]
+          if v > u then
+            var p = e + 1
+            var q = off[v]; let v_hi = off[v + 1]
+            for p < u_hi and q < v_hi do
+              let a = dst[p]; let b = dst[q]
+              if a == b then
+                if rarr[p] == want and rarr[q] == want then tris = tris + 1 end
+                p = p + 1; q = q + 1
+              else if a < b then p = p + 1
+              else q = q + 1 end
+            end
+          end
+        end
+        e = e + 1
+      end
+      u = u + 1
+    end
+    tris
+  end
+
+  -- ── 5. Symbolic Proxies (`NodeVar`, `FieldRef`, `ParamProxy`) ───────────────
+  fun note_plan_err(ctx, msg: str) =
+    if ctx.err == nil then ctx.err = msg end
+  end
+
+  fun record_unique(lst, seen, nm: str) =
+    if seen[nm] == nil then
+      seen[nm] = true
+      lst:push nm
+    end
+  end
+
+  fun set_tm(lhs, rhs) =
+    lhs = rhs
+    nil
+  end
+
+  fun set_elem_tm(arr_tm, idx_tm, val_tm) =
+    arr_tm[idx_tm] = val_tm
+    nil
+  end
+
+  fun mk_i32(n: int) = grow.i32 n
+  fun mk_f64(n: int) = grow.f64 n
+
+  NodeVar.is_kind = fun (self, k) do
+    let ctx = self._ctx
+    if not (k is Kind) then
+      let msg = "is_kind expects a Kind descriptor"
+      if ctx.mode == "plan" then note_plan_err(ctx, msg); return false end
+      if ctx.mode == "probe" or ctx.mode == "stage" then
+        note_plan_err(ctx, msg)
+        return (ctx.tms[self._slot]) == -1
+      end
+      fail msg
+    end
+    self.kind == k.id
+  end
+
+  fun node_tm_field(ctx, schema, field, idx_tm) =
+    if ctx.mode == "probe" then
+      if field == "id" then return idx_tm end
+      if field == "kind" then
+        ctx.need_kind = true
+        return (ctx.probe_kind) idx_tm
+      end
+      record_unique(ctx.used_cols, ctx.seen_cols, field)
+      if ctx.expr_cols != nil then record_unique(ctx.expr_cols, ctx.expr_seen, field) end
+      return (ctx.probe_col)(field, idx_tm)
+    end
+    -- mode == "stage"
+    if field == "id" then return idx_tm end
+    if field == "kind" then return (ctx.kind_tm)[idx_tm] end
+    (ctx.col_tms[field])[idx_tm]
+  end
+
+  NodeVar@get = fun (self, field) do
+    let ctx = self._ctx
+    let schema = ctx.schema
+    let valid = (field == "id" or field == "kind" or schema.col_types[field] != nil)
+    if not valid then
+      let msg = "unknown node field '" .. str field .. "'"
+      if ctx.mode == "plan" then
+        note_plan_err(ctx, msg)
+        return FieldRef [ _node = self, _field = field ]
+      end
+      if ctx.mode == "probe" or ctx.mode == "stage" then
+        note_plan_err(ctx, msg)
+        return ctx.tms[self._slot]
+      end
+      fail msg
+    end
+    if ctx.mode == "plan" then
+      return FieldRef [ _node = self, _field = field ]
+    end
+    if ctx.mode == "interp" then
+      let u = ctx.vals[self._slot]
+      if field == "id" then return u end
+      if field == "kind" then return (ctx.snap).kind[u] end
+      return ((ctx.snap)[field])[u]
+    end
+    node_tm_field(ctx, schema, field, ctx.tms[self._slot])
+  end
+
+  ParamProxy@get = fun (self, key) do
+    let ctx = self._ctx
+    let k = str key
+    if ctx.mode == "interp" then return (ctx.params)[k] end
+    if ctx.mode == "probe" then
+      record_unique(ctx.used_params, ctx.seen_params, k)
+      return (ctx.probe_param) k
+    end
+    ctx.param_tms[k]
+  end
+
+  fun call_expr(fn_or_ref, param_proxy) =
+    if fn_or_ref is FieldRef then
+      (fn_or_ref._node)[fn_or_ref._field]
+    else if @.arity fn_or_ref >= 1 then
+      fn_or_ref param_proxy
+    else
+      fn_or_ref ()
+    end
+  end
+
+  -- ── 6. Engine 1: Schema-Reusable `staged fun query(snap: table, params: table)` ─
+  fun probe_plan(schema, plan) =
+    let ctx = plan.ctx
+    let steps = plan.steps
+    let aggs = plan.aggs
+    let is_grouped = (plan.group_expr != nil)
+    var need_n = false
+    var need_kind = false
+    var need_out = false
+    var need_in = false
+    for st in steps do
+      st def
+        fun ScanAll slot =
+          need_n = true
+        end
+        fun Scan s =
+          need_n = true
+          need_kind = true
+        end
+        fun Where pred = nil
+        fun Out s =
+          need_out = true
+        end
+        fun In s =
+          need_in = true
+        end
+        fun IntersectAfter s =
+          need_out = true
+        end
+      end
+    end
+
+    let used_cols = grow ()
+    let seen_cols = []
+    let used_params = grow ()
+    let seen_params = []
+    let agg_tys = grow ()
+    var need_avg_cnt = false
+    let mk_grow = grow
+
+    let _probe_src = staged.text:
+      staged fun _probe(u: int, cols: table, params: table): void =
+        ctx.mode = "probe"
+        ctx.used_cols = used_cols
+        ctx.seen_cols = seen_cols
+        ctx.used_params = used_params
+        ctx.seen_params = seen_params
+        ctx.need_kind = need_kind
+        ctx.tms = mk_grow ()
+        ctx.probe_kind = fun idx do int (cols._kind[idx]) end
+        ctx.probe_col = fun (f, idx) do
+          if schema.col_types[f] == "dbl" then dbl (cols[f][idx]) else int (cols[f][idx]) end
+        end
+        ctx.probe_param = fun k do params[k] end
+        defer do
+          ctx.mode = "plan"
+          ctx.probe_kind = nil
+          ctx.probe_col = nil
+          ctx.probe_param = nil
+          ctx.expr_cols = nil
+          ctx.expr_seen = nil
+        end
+
+        var s = 0
+        for s < plan.nslots do (ctx.tms):push u; s = s + 1 end
+        let pp = ParamProxy [ _ctx = ctx ]
+
+        for st in steps do
+          st def
+            fun ScanAll slot = nil
+            fun Scan s = nil
+            fun Where pred =
+              let _c = call_expr(pred, pp)
+              nil
+            end
+            fun Out s = nil
+            fun In s = nil
+            fun IntersectAfter s = nil
+          end
+        end
+
+        if is_grouped then
+          let _gk = call_expr(plan.group_expr, pp)
+          nil
+        end
+
+        for ag in aggs do
+          let ecols = mk_grow ()
+          ctx.expr_cols = ecols
+          ctx.expr_seen = []
+          var aty = "int"
+          ag.op def
+            fun Count() =
+              aty = "int"
+            end
+            fun Sum ex =
+              let vt = call_expr(ex, pp)
+              if tag_of vt == "dbl" then aty = "dbl" end
+            end
+            fun Avg ex =
+              let _vt = call_expr(ex, pp)
+              aty = "dbl"
+              if not is_grouped then need_avg_cnt = true end
+            end
+            fun Min ex =
+              let vt = call_expr(ex, pp)
+              if tag_of vt == "dbl" then aty = "dbl" end
+            end
+            fun Max ex =
+              let vt = call_expr(ex, pp)
+              if tag_of vt == "dbl" then aty = "dbl" end
+            end
+          end
+          for c in ecols do
+            if schema.col_types[c] == "dbl" then aty = "dbl" end
+          end
+          agg_tys:push aty
+        end
+        nil
+      end
+    end
+
+    plan.cols = used_cols
+    plan.params = used_params
+    plan.agg_tys = agg_tys
+    plan.need_n = need_n
+    plan.need_kind = ctx.need_kind
+    plan.need_out = need_out
+    plan.need_in = need_in
+    plan.need_avg_cnt = need_avg_cnt
+    nil
+  end
+
+  fun make_stage_unit(plan) =
+    let ctx = plan.ctx
+    let steps = plan.steps
+    let aggs = plan.aggs
+    let agg_tys = plan.agg_tys
+    let is_grouped = (plan.group_expr != nil)
+    let nb_val = plan.nbuckets
+    let need_cols = plan.cols
+    let need_params = plan.params
+    let need_n = plan.need_n
+    let need_kind = plan.need_kind
+    let need_out = plan.need_out
+    let need_in = plan.need_in
+    let need_avg_cnt = plan.need_avg_cnt
+    let mk_grow = grow
+
+    do
+      let lift_mk_i32 = if is_grouped then lift(mk_i32, "grow.i32") else nil end
+      let lift_mk_f64 = if is_grouped then lift(mk_f64, "grow.f64") else nil end
+
+      staged fun query(snap: table, params: table) =
+        let stms = [
+          n = nil, kind = nil,
+          o_off = nil, o_dst = nil, o_rel = nil,
+          i_off = nil, i_src = nil, i_rel = nil
+        ]
+        ctx.mode = "stage"
+        ctx.kind_tm = nil
+        ctx.col_tms = []
+        ctx.param_tms = []
+        ctx.tms = mk_grow ()
+        defer do
+          ctx.mode = "plan"
+          ctx.kind_tm = nil
+          ctx.col_tms = nil
+          ctx.param_tms = nil
+          ctx.tms = nil
+        end
+
+        if need_n then
+          let n = snap.n
+          stms.n = n
+        end
+        if need_kind then
+          let kind = snap.kind
+          stms.kind = kind
+          ctx.kind_tm = kind
+        end
+        if need_out then
+          let o_off = snap.o_off
+          let o_dst = snap.o_dst
+          let o_rel = snap.o_rel
+          stms.o_off = o_off
+          stms.o_dst = o_dst
+          stms.o_rel = o_rel
+        end
+        if need_in then
+          let i_off = snap.i_off
+          let i_src = snap.i_src
+          let i_rel = snap.i_rel
+          stms.i_off = i_off
+          stms.i_src = i_src
+          stms.i_rel = i_rel
+        end
+
+        var s = 0
+        for s < plan.nslots do (ctx.tms):push nil; s = s + 1 end
+        for c in need_cols do
+          let col = snap[c]
+          (ctx.col_tms)[c] = col
+        end
+        for pn in need_params do
+          let pval = params[pn]
+          (ctx.param_tms)[pn] = pval
+        end
+        let pp = ParamProxy [ _ctx = ctx ]
+
+        let acc_vars = mk_grow ()
+        let ok_vars = mk_grow ()
+        var gcnt_tm = nil
+        let avg_cnt_box = [ v = nil ]
+
+        if is_grouped then
+          let gc = lift_mk_i32 nb_val
+          gcnt_tm = gc
+          var ai = 0
+          for ai < aggs.len do
+            let ga = if agg_tys[ai] == "dbl" then lift_mk_f64 nb_val else lift_mk_i32 nb_val end
+            acc_vars:push ga
+            ai = ai + 1
+          end
+        else
+          if need_avg_cnt then
+            var val avg_cnt = 0
+            avg_cnt_box.v = avg_cnt
+          end
+          var ai = 0
+          for ai < aggs.len do
+            let ty = agg_tys[ai]
+            if ty == "dbl" then
+              var val a = 0.0
+              acc_vars:push a
+            else
+              var val a = 0
+              acc_vars:push a
+            end
+            var has_ok = false
+            aggs[ai].op def
+              fun Count() = nil
+              fun Sum ex = nil
+              fun Avg ex = nil
+              fun Min ex =
+                has_ok = true
+              end
+              fun Max ex =
+                has_ok = true
+              end
+            end
+            if has_ok then
+              var val ok = false
+              ok_vars:push ok
+            else
+              ok_vars:push nil
+            end
+            ai = ai + 1
+          end
+        end
+
+        fun coerce_agg_val(ty: str, vt) =
+          if ty == "dbl" then dbl vt else vt end
+        end
+
+        fun emit_grp_agg(ag, ty: str, ga, gk, gc0) =
+          ag.op def
+            fun Count() =
+              set_elem_tm(ga, gk, gc0 + 1)
+            end
+            fun Sum ex =
+              set_elem_tm(ga, gk, ga[gk] + coerce_agg_val(ty, call_expr(ex, pp)))
+            end
+            fun Avg ex =
+              set_elem_tm(ga, gk, ga[gk] + dbl (call_expr(ex, pp)))
+            end
+            fun Min ex =
+              let v = coerce_agg_val(ty, call_expr(ex, pp))
+              if (gc0 == 0) or (v < ga[gk]) then set_elem_tm(ga, gk, v) end
+            end
+            fun Max ex =
+              let v = coerce_agg_val(ty, call_expr(ex, pp))
+              if (gc0 == 0) or (v > ga[gk]) then set_elem_tm(ga, gk, v) end
+            end
+          end
+        end
+
+        fun emit_ungrp_avg_upd(ac, acc, ex) =
+          set_tm(ac, ac + 1)
+          set_tm(acc, acc + dbl (call_expr(ex, pp)))
+        end
+
+        fun emit_ungrp_agg(ag, ty: str, acc, ok) =
+          ag.op def
+            fun Count() =
+              set_tm(acc, acc + 1)
+            end
+            fun Sum ex =
+              set_tm(acc, acc + coerce_agg_val(ty, call_expr(ex, pp)))
+            end
+            fun Avg ex =
+              emit_ungrp_avg_upd(avg_cnt_box.v, acc, ex)
+            end
+            fun Min ex =
+              let v = coerce_agg_val(ty, call_expr(ex, pp))
+              if (not ok) or (v < acc) then
+                set_tm(acc, v)
+                set_tm(ok, true)
+              end
+            end
+            fun Max ex =
+              let v = coerce_agg_val(ty, call_expr(ex, pp))
+              if (not ok) or (v > acc) then
+                set_tm(acc, v)
+                set_tm(ok, true)
+              end
+            end
+          end
+        end
+
+        fun emit_leaf () =
+          if is_grouped then
+            let gk = call_expr(plan.group_expr, pp)
+            let gc0 = gcnt_tm[gk]
+            set_elem_tm(gcnt_tm, gk, gc0 + 1)
+            var ai = 0
+            for ai < aggs.len do
+              emit_grp_agg(aggs[ai], agg_tys[ai], acc_vars[ai], gk, gc0)
+              ai = ai + 1
+            end
+          else
+            var ai = 0
+            for ai < aggs.len do
+              emit_ungrp_agg(aggs[ai], agg_tys[ai], acc_vars[ai], ok_vars[ai])
+              ai = ai + 1
+            end
+          end
+          nil
+        end
+
+        fun emit_steps(si: int, last_u: int, last_e, last_hi) =
+          if si >= steps.len then
+            emit_leaf ()
+            return nil
+          end
+
+          fun emit_out(u_tm, rel_id: int, src_slot: int, dst_slot: int, o_off_tm, o_dst_tm, o_rel_tm) =
+            let hi = o_off_tm[u_tm + 1]
+            for e in range(o_off_tm[u_tm], hi) do
+              if o_rel_tm[e] == rel_id then
+                let dst = o_dst_tm[e]
+                (ctx.tms)[dst_slot] = dst
+                emit_steps(si + 1, src_slot, e, hi)
+              end
+            end
+          end
+
+          fun emit_in(v_tm, rel_id: int, dst_slot: int, src_slot: int, i_off_tm, i_src_tm, i_rel_tm) =
+            let hi = i_off_tm[v_tm + 1]
+            for e in range(i_off_tm[v_tm], hi) do
+              if i_rel_tm[e] == rel_id then
+                let src = i_src_tm[e]
+                (ctx.tms)[src_slot] = src
+                emit_steps(si + 1, -1, nil, nil)
+              end
+            end
+          end
+
+          fun emit_merge(p, pu, v_tm, rel_id: int, w_slot: int, o_off_tm, o_dst_tm, o_rel_tm) =
+            var val q = o_off_tm[v_tm]
+            let qv = o_off_tm[v_tm + 1]
+            for (p < pu) and (q < qv) do
+              let a = o_dst_tm[p]
+              let b = o_dst_tm[q]
+              if a == b then
+                if (o_rel_tm[p] == rel_id) and (o_rel_tm[q] == rel_id) then
+                  (ctx.tms)[w_slot] = a
+                  emit_steps(si + 1, -1, nil, nil)
+                end
+                set_tm(p, p + 1)
+                set_tm(q, q + 1)
+              else
+                if a < b then set_tm(p, p + 1) else set_tm(q, q + 1) end
+              end
+            end
+          end
+
+          fun emit_intersect(u_tm, v_tm, u_slot: int, rel_id: int, w_slot: int, o_off_tm, o_dst_tm, o_rel_tm) =
+            if last_u == u_slot then
+              var val p = last_e + 1
+              emit_merge(p, last_hi, v_tm, rel_id, w_slot, o_off_tm, o_dst_tm, o_rel_tm)
+            else
+              var val p = o_off_tm[u_tm]
+              let pu = o_off_tm[u_tm + 1]
+              for (p < pu) and (o_dst_tm[p] <= v_tm) do
+                set_tm(p, p + 1)
+              end
+              emit_merge(p, pu, v_tm, rel_id, w_slot, o_off_tm, o_dst_tm, o_rel_tm)
+            end
+          end
+
+          fun emit_scan_all(slot: int, n_tm) =
+            for u in range(0, n_tm) do
+              (ctx.tms)[slot] = u
+              emit_steps(si + 1, -1, nil, nil)
+            end
+          end
+
+          fun emit_scan(slot: int, kid: int, n_tm, kind_tm) =
+            for u in range(0, n_tm) do
+              if kind_tm[u] == kid then
+                (ctx.tms)[slot] = u
+                emit_steps(si + 1, -1, nil, nil)
+              end
+            end
+          end
+
+          (steps[si]) def
+            fun ScanAll slot =
+              emit_scan_all(slot, stms.n)
+            end
+            fun Scan s =
+              emit_scan(s.slot, s.kind, stms.n, stms.kind)
+            end
+            fun Where pred =
+              if call_expr(pred, pp) then
+                emit_steps(si + 1, last_u, last_e, last_hi)
+              end
+            end
+            fun Out s =
+              emit_out(ctx.tms[s.src], s.rel, s.src, s.dst, stms.o_off, stms.o_dst, stms.o_rel)
+            end
+            fun In s =
+              emit_in(ctx.tms[s.dst], s.rel, s.dst, s.src, stms.i_off, stms.i_src, stms.i_rel)
+            end
+            fun IntersectAfter s =
+              emit_intersect(ctx.tms[s.u], ctx.tms[s.v], s.u, s.rel, s.w, stms.o_off, stms.o_dst, stms.o_rel)
+            end
+          end
+        end
+
+        emit_steps(0, -1, nil, nil)
+
+        fun emit_grp_field(row, bk, fname: str, ag, ga) =
+          ag.op def
+            fun Count() = set_elem_tm(row, fname, ga[bk])
+            fun Sum ex  = set_elem_tm(row, fname, ga[bk])
+            fun Min ex  =
+              if gcnt_tm[bk] > 0 then set_elem_tm(row, fname, ga[bk])
+              else set_elem_tm(row, fname, nil) end
+            end
+            fun Max ex  =
+              if gcnt_tm[bk] > 0 then set_elem_tm(row, fname, ga[bk])
+              else set_elem_tm(row, fname, nil) end
+            end
+            fun Avg ex  =
+              if gcnt_tm[bk] > 0 then set_elem_tm(row, fname, ga[bk] / dbl (gcnt_tm[bk]))
+              else set_elem_tm(row, fname, 0.0) end
+            end
+          end
+        end
+
+        fun emit_ungrp_avg_out(out, fname: str, acc, ac) =
+          if ac > 0 then set_elem_tm(out, fname, acc / dbl ac)
+          else set_elem_tm(out, fname, 0.0) end
+        end
+
+        fun emit_ungrp_field(out, fname: str, ag, acc, ok) =
+          ag.op def
+            fun Count() = set_elem_tm(out, fname, acc)
+            fun Sum ex  = set_elem_tm(out, fname, acc)
+            fun Min ex  =
+              if ok then set_elem_tm(out, fname, acc)
+              else set_elem_tm(out, fname, nil) end
+            end
+            fun Max ex  =
+              if ok then set_elem_tm(out, fname, acc)
+              else set_elem_tm(out, fname, nil) end
+            end
+            fun Avg ex  =
+              emit_ungrp_avg_out(out, fname, acc, avg_cnt_box.v)
+            end
+          end
+        end
+
+        if is_grouped then
+          let rows = grow_val ()
+          for bk in range(0, nb_val) do
+            let row = new_table ()
+            set_elem_tm(row, "key", bk)
+            var ai = 0
+            for ai < aggs.len do
+              let ag = aggs[ai]
+              emit_grp_field(row, bk, ag.name, ag, acc_vars[ai])
+              ai = ai + 1
+            end
+            push(rows, row)
+          end
+          rows
+        else
+          let out = new_table ()
+          var ai = 0
+          for ai < aggs.len do
+            let ag = aggs[ai]
+            emit_ungrp_field(out, ag.name, ag, acc_vars[ai], ok_vars[ai])
+            ai = ai + 1
+          end
+          out
+        end
+      end
+    end
+  end
+
+  -- ── 7. Engine 2: Reference Interpreter (`eval_plan`) ────────────────────────
+  fun eval_plan(sc, plan, params_tbl) =
+    let ctx = plan.ctx
+    let steps = plan.steps
+    let aggs = plan.aggs
+    let is_grouped = (plan.group_expr != nil)
+    let nb = if is_grouped then plan.nbuckets else 1 end
+    ctx.mode = "interp"
+    ctx.snap = sc
+    ctx.params = params_tbl
+    ctx.vals = grow.i32 (plan.nslots)
+    defer do
+      ctx.mode = "plan"
+      ctx.snap = nil
+      ctx.params = nil
+    end
+    let pp = ParamProxy [ _ctx = ctx ]
+
+    let acc_vals = grow ()
+    let acc_ok   = grow ()
+    let g_cnts   = grow.i32 nb
+    var avg_cnt  = 0
+    var ai = 0
+    for ai < aggs.len do
+      if is_grouped then
+        let arr_g = grow ()
+        var bi = 0
+        for bi < nb do arr_g:push 0; bi = bi + 1 end
+        acc_vals:push arr_g
+      else
+        acc_vals:push 0
+        acc_ok:push false
+      end
+      ai = ai + 1
+    end
+
+    fun record_row () =
+      if is_grouped then
+        let gk = call_expr(plan.group_expr, pp)
+        let c0 = g_cnts[gk]
+        g_cnts[gk] = c0 + 1
+        var j = 0
+        for j < aggs.len do
+          let arr_g = acc_vals[j]
+          let ag = aggs[j]
+          ag.op def
+            fun Count() =
+              arr_g[gk] = c0 + 1
+            end
+            fun Sum ex =
+              arr_g[gk] = arr_g[gk] + call_expr(ex, pp)
+            end
+            fun Avg ex =
+              arr_g[gk] = arr_g[gk] + dbl (call_expr(ex, pp))
+            end
+            fun Min ex =
+              let v = call_expr(ex, pp)
+              if c0 == 0 or v < arr_g[gk] then arr_g[gk] = v end
+            end
+            fun Max ex =
+              let v = call_expr(ex, pp)
+              if c0 == 0 or v > arr_g[gk] then arr_g[gk] = v end
+            end
+          end
+          j = j + 1
+        end
+      else
+        avg_cnt = avg_cnt + 1
+        var j = 0
+        for j < aggs.len do
+          let ag = aggs[j]
+          ag.op def
+            fun Count() =
+              acc_vals[j] = acc_vals[j] + 1
+            end
+            fun Sum ex =
+              acc_vals[j] = acc_vals[j] + call_expr(ex, pp)
+            end
+            fun Avg ex =
+              acc_vals[j] = dbl (acc_vals[j]) + dbl (call_expr(ex, pp))
+            end
+            fun Min ex =
+              let v = call_expr(ex, pp)
+              if not acc_ok[j] or v < acc_vals[j] then acc_vals[j] = v; acc_ok[j] = true end
+            end
+            fun Max ex =
+              let v = call_expr(ex, pp)
+              if not acc_ok[j] or v > acc_vals[j] then acc_vals[j] = v; acc_ok[j] = true end
+            end
+          end
+          j = j + 1
+        end
+      end
+    end
+
+    let n = sc.n
+    let kind = sc.kind
+    let o_off = sc.o_off; let o_dst = sc.o_dst; let o_rel = sc.o_rel
+    let i_off = sc.i_off; let i_src = sc.i_src; let i_rel = sc.i_rel
+
+    fun walk(si: int) =
+      if si >= steps.len then
+        record_row ()
+        return nil
+      end
+      let st = steps[si]
+      st def
+        fun ScanAll slot =
+          var u = 0
+          for u < n do
+            (ctx.vals)[slot] = u
+            walk (si + 1)
+            u = u + 1
+          end
+        end
+        fun Scan s =
+          var u = 0
+          for u < n do
+            if kind[u] == s.kind then
+              (ctx.vals)[s.slot] = u
+              walk (si + 1)
+            end
+            u = u + 1
+          end
+        end
+        fun Where pred =
+          if call_expr(pred, pp) then walk (si + 1) end
+        end
+        fun Out s =
+          let u = (ctx.vals)[s.src]
+          var e = o_off[u]; let hi = o_off[u + 1]
+          for e < hi do
+            if o_rel[e] == s.rel then
+              (ctx.vals)[s.dst] = o_dst[e]
+              walk (si + 1)
+            end
+            e = e + 1
+          end
+        end
+        fun In s =
+          let v = (ctx.vals)[s.dst]
+          var e = i_off[v]; let hi = i_off[v + 1]
+          for e < hi do
+            if i_rel[e] == s.rel then
+              (ctx.vals)[s.src] = i_src[e]
+              walk (si + 1)
+            end
+            e = e + 1
+          end
+        end
+        fun IntersectAfter s =
+          let u = (ctx.vals)[s.u]
+          let v = (ctx.vals)[s.v]
+          var p = o_off[u]; let pu = o_off[u + 1]
+          var q = o_off[v]; let qv = o_off[v + 1]
+          for p < pu and o_dst[p] <= v do p = p + 1 end
+          for q < qv and o_dst[q] <= v do q = q + 1 end
+          for p < pu and q < qv do
+            let a = o_dst[p]; let b = o_dst[q]
+            if a == b then
+              if o_rel[p] == s.rel and o_rel[q] == s.rel then
+                (ctx.vals)[s.w] = a
+                walk (si + 1)
+              end
+              p = p + 1; q = q + 1
+            else if a < b then p = p + 1
+            else q = q + 1 end
+          end
+        end
+      end
+    end
+
+    walk 0
+    if is_grouped then
+      let rows = grow ()
+      var bk = 0
+      for bk < nb do
+        let row = [ key = bk ]
+        var j = 0
+        for j < aggs.len do
+          let ag = aggs[j]
+          let arr_g = acc_vals[j]
+          let v = ag.op def
+            fun Count() = arr_g[bk]
+            fun Sum ex  = arr_g[bk]
+            fun Min ex  = if g_cnts[bk] > 0 then arr_g[bk] else nil end
+            fun Max ex  = if g_cnts[bk] > 0 then arr_g[bk] else nil end
+            fun Avg ex  = if g_cnts[bk] > 0 then dbl (arr_g[bk]) / dbl (g_cnts[bk]) else 0.0 end
+          end
+          row[ag.name] = v
+          j = j + 1
+        end
+        rows:push row
+        bk = bk + 1
+      end
+      rows
+    else
+      let out = []
+      var j = 0
+      for j < aggs.len do
+        let ag = aggs[j]
+        let v = ag.op def
+          fun Count() = acc_vals[j]
+          fun Sum ex  = acc_vals[j]
+          fun Min ex  = if acc_ok[j] then acc_vals[j] else nil end
+          fun Max ex  = if acc_ok[j] then acc_vals[j] else nil end
+          fun Avg ex  = if avg_cnt > 0 then dbl (acc_vals[j]) / dbl avg_cnt else 0.0 end
+        end
+        out[ag.name] = v
+        j = j + 1
+      end
+      out
+    end
+  end
+
+  -- ── 8. Query Builder Activity & `CompiledQuery` Interface ───────────────────
+  CompiledQuery.exec = fun (self, g: Graph, args...) do
+    let plan = self._plan
+    let p = if args.len > 0 and args[0] != nil then args[0] else [] end
+    let sc = load_snap(g, plan.need_kind, plan.need_out, plan.need_in, plan.cols, false, false)
+    (self._fn)(sc, p)
+  end
+  CompiledQuery.@call = fun (self, args...) do
+    if self._g == nil then fail "schema-only query must use q:exec(g[, params])" end
+    let p = if args.len > 0 and args[0] != nil then args[0] else [] end
+    self:exec(self._g, p)
+  end
+  CompiledQuery.plan       = fun self do self._plan end
+  CompiledQuery.source     = fun self do
+    if self._src == nil then
+      self._src = staged.text (make_stage_unit (self._plan))
+    end
+    self._src
+  end
+  CompiledQuery.exec_interp = fun (self, g: Graph, args...) do
+    let plan = self._plan
+    let p = if args.len > 0 and args[0] != nil then args[0] else [] end
+    let sc = load_snap(g, plan.need_kind, plan.need_out, plan.need_in, plan.cols, false, false)
+    eval_plan(sc, plan, p)
+  end
+  CompiledQuery.run_interp = fun (self, args...) do
+    if self._g == nil then fail "schema-only query must use q:exec_interp(g[, params])" end
+    let p = if args.len > 0 and args[0] != nil then args[0] else [] end
+    self:exec_interp(self._g, p)
+  end
+
+  fun build_and_check(g_opt, schema: Schema, body): PlanCheck =
+    let steps = grow ()
+    let ctx = [
+      mode = "plan", schema = schema, snap = nil, err = nil,
+      need_kind = false, kind_tm = nil, col_tms = nil,
+      probe_kind = nil, probe_col = nil, probe_param = nil,
+      used_cols = nil, seen_cols = nil,
+      expr_cols = nil, expr_seen = nil,
+      used_params = nil, seen_params = nil,
+      param_tms = nil, tms = nil, vals = nil, params = nil
+    ]
+    var nslots = 0
+    var group_expr = nil
+    var nbuckets = 0
+    var aggs = nil
+
+    fun new_node () =
+      let s = nslots
+      nslots = nslots + 1
+      NodeVar [ _slot = s, _ctx = ctx ]
+    end
+
+    fun is_fn x =
+      not (x == nil or x is int or x is dbl or x is bool or x is str or x is grow or x is table or x is type)
+    end
+
+    fun check_expr(x, verb: str) =
+      if not (x is FieldRef or is_fn x) then
+        note_plan_err(ctx, verb .. " expects a node field or function")
+      end
+    end
+
+    let vocab = def
+      fun scan_all () =
+        let nv = new_node ()
+        steps:push (Step.ScanAll (nv._slot))
+        nv
+      end
+
+      fun scan k =
+        let nv = new_node ()
+        if not (k is Kind) then
+          note_plan_err(ctx, "scan expects a Kind descriptor")
+        else
+          steps:push (Step.Scan [ slot = nv._slot, kind = k.id ])
+        end
+        nv
+      end
+
+      fun where pred =
+        if not (is_fn pred) then
+          note_plan_err(ctx, "where expects a predicate function")
+        else
+          steps:push (Step.Where pred)
+        end
+        nil
+      end
+
+      fun out(src, r) =
+        let nv = new_node ()
+        if not (src is NodeVar) then note_plan_err(ctx, "out expects a NodeVar source")
+        else if not (r is Rel) then note_plan_err(ctx, "out expects a Rel descriptor")
+        else steps:push (Step.Out [ src = src._slot, rel = r.id, dst = nv._slot ]) end
+        nv
+      end
+
+      fun in_rel(dst, r) =
+        let nv = new_node ()
+        if not (dst is NodeVar) then note_plan_err(ctx, "in_rel expects a NodeVar destination")
+        else if not (r is Rel) then note_plan_err(ctx, "in_rel expects a Rel descriptor")
+        else steps:push (Step.In [ dst = dst._slot, rel = r.id, src = nv._slot ]) end
+        nv
+      end
+
+      fun intersect_after(u, v, r) =
+        let nv = new_node ()
+        if not (u is NodeVar) or not (v is NodeVar) then note_plan_err(ctx, "intersect_after expects two NodeVars")
+        else if not (r is Rel) then note_plan_err(ctx, "intersect_after expects a Rel descriptor")
+        else steps:push (Step.IntersectAfter [ u = u._slot, v = v._slot, rel = r.id, w = nv._slot ]) end
+        nv
+      end
+
+      fun group_by(key_ex, nb) =
+        check_expr(key_ex, "group_by")
+        if not (nb is int) or nb <= 0 then
+          note_plan_err(ctx, "group_by expects positive bucket count")
+        else
+          group_expr = key_ex
+          nbuckets = nb
+        end
+        nil
+      end
+
+      fun count () = AggOp.Count ()
+      fun sum ex =
+        check_expr(ex, "sum")
+        AggOp.Sum ex
+      end
+      fun min ex =
+        check_expr(ex, "min")
+        AggOp.Min ex
+      end
+      fun max ex =
+        check_expr(ex, "max")
+        AggOp.Max ex
+      end
+      fun avg ex =
+        check_expr(ex, "avg")
+        AggOp.Avg ex
+      end
+
+      fun agg(spec: table) =
+        if aggs != nil then
+          note_plan_err(ctx, "agg may only be specified once per query")
+          return nil
+        end
+        let lst = grow ()
+        for f in @.fields spec do
+          if not (f.val is AggOp) then
+            note_plan_err(ctx, "agg field '" .. f.name .. "' must be count/sum/min/max/avg")
+          else
+            lst:push [ name = f.name, op = f.val ]
+          end
+        end
+        if lst.len == 0 then note_plan_err(ctx, "agg requires at least one output field") end
+        aggs = lst
+        nil
+      end
+    end
+
+    body vocab
+    if ctx.err != nil then return PlanCheck.Bad (ctx.err) end
+    if aggs == nil then return PlanCheck.Bad "query requires an `agg [...]` specification" end
+    let plan = [
+      ctx = ctx, steps = steps, nslots = nslots,
+      group_expr = group_expr, nbuckets = nbuckets, aggs = aggs,
+      cols = nil, params = nil, agg_tys = nil,
+      need_n = false, need_kind = false, need_out = false, need_in = false, need_avg_cnt = false
+    ]
+    probe_plan(schema, plan)
+    if ctx.err != nil then return PlanCheck.Bad (ctx.err) end
+    let compiled = staged.jit (make_stage_unit plan)
+    if ctx.err != nil then return PlanCheck.Bad (ctx.err) end
+    PlanCheck.Ok (CompiledQuery [ _g = g_opt, _plan = plan, _fn = compiled.query, _src = nil ])
+  end
+
+  Graph.try_compile = fun (self, body) do build_and_check(self, self.schema, body) end
+  Graph.compile = fun (self, body) do
+    (build_and_check(self, self.schema, body)) def
+      fun Ok q    = q
+      fun Bad msg = fail msg
+    end
+  end
+
+  fun try_compile_schema(schema_spec: table, body) =
+    build_and_check(nil, parse_schema schema_spec, body)
+  end
+
+  fun compile_schema(schema_spec: table, body) =
+    (try_compile_schema(schema_spec, body)) def
+      fun Ok q    = q
+      fun Bad msg = fail msg
+    end
+  end
+
+  [
+    Kind = KindWord, Rel = RelWord, Col = ColWord,
+    Graph = Graph, Schema = Schema,
+    Step = Step, AggOp = AggOp, PlanCheck = PlanCheck, EdgeDiff = EdgeDiff,
+    CompiledQuery = CompiledQuery,
+    open = open_graph,
+    build = build_graph,
+    compile = compile_schema,
+    try_compile = try_compile_schema
+  ]
+end
+
+let graphdb = graphdb_module ()

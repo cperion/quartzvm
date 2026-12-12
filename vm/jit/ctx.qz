@@ -45,8 +45,8 @@ fun emit_ctx () = c.within do
     TK_MOV_RR = 1, TK_FMOV = 2, TK_MOV_IMM = 3, TK_FMOV_IMM = 4,
     TK_UNBOX_PTR = 5, TK_GUARD_INT = 6, TK_GUARD_GROW = 7, TK_GUARD_SHAPE = 8,
     TK_GROW_LEN = 9, TK_STORE_FP = 10, TK_STORE_FP_F = 11, TK_STORE_FP_IMM = 12,
-    TK_LOAD_FP = 13, TK_LOAD_FP2 = 14, TK_LOAD_FP_F = 15,
-    TK_G2F = 16, TK_MOV_RR_G2F = 17, TK_F2G = 18,
+    TK_LOAD_FP = 13, TK_LOAD_FP_F = 15,
+    TK_G2F = 16, TK_F2G = 18,
     TK_BGE_RR = 19, TK_BGE_RI = 20,
     TK_GROW_GET_F64 = 21, TK_GROW_GET_I32 = 22, TK_GROW_GET_U8 = 23,
     TK_GROW_SET_F64 = 24, TK_GROW_SET_I32 = 25, TK_GROW_SET_U8 = 26,
@@ -91,6 +91,7 @@ fun emit_ctx () = c.within do
   define MAX_VOBJS        = 8
   define MAX_VOBJ_SLOTS   = 8
   define MAX_KSHAPES      = 8
+  define MAX_KFIELDS      = 6
   define JS_SCRATCH_CAP   = 8192
   define UBUF_CAP         = 8
   define UBUF_SLOTS       = 64
@@ -130,6 +131,7 @@ fun emit_ctx () = c.within do
 
   struct VObj = [ aux = u32, n = u8, used = u8, kind = u8, stk = u8, el = arr VVal MAX_VOBJ_SLOTS ]
   struct KShape = [ obj = u64, shape = u32 ]
+  struct KField = [ reg = u8, idx = u8, tag = u8, dst = u8, shape = u32, aux = u32 ]
 
   struct IFrame = [
     ret_pc = u32, call_pc = u32, proto = ptr Proto,
@@ -146,8 +148,9 @@ fun emit_ctx () = c.within do
     clo = VVal,
     ret = arr VVal NRET_SLOTS,
     depth = u8, idepth = u8, bias = u8, vspill = u8, fp_hwm = u8,
-    entry = u8, nksh = u8, nvobjs = u8, last_nrets = i8,
+    entry = u8, nksh = u8, nkf = u8, nvobjs = u8, last_nrets = i8,
     ksh = arr KShape MAX_KSHAPES,
+    kf = arr KField MAX_KFIELDS,
     proto = ptr Proto, pc = u32,
     loc = arr VVal NLOC,
     vobjs = arr VObj MAX_VOBJS,
@@ -298,6 +301,7 @@ fun emit_ctx () = c.within do
     sites = arr Site MAX_STUB_SITES, nsites = int,
     main_tls_base = uintptr,
     ubuf = arr PendingOp UBUF_SLOTS, uhead = int, unbuf = int,
+    tail_op = PendingOp, tail_addr = ptr u8, tail_end = ptr u8, tail_block_start = ptr u8, tail_proto = ptr (const Proto), tail_valid = u8, tail_frames_n = u8,
     code_spans = CodeSpans,
     stub_spans = CodeSpans,       -- the same, for code emitted into the stub area (append-only, sorted)
     cur_pc = u32,

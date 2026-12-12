@@ -592,12 +592,20 @@ __attribute__((format(printf, 1, 2))) __attribute__((noreturn)) void vm_error(co
       fprintf(stderr, "%s", (list[i].pc == (uint32_t)1) ? (const char *)"  ... (repeated)\n" : (const char *)"  ... (truncated)\n");
     } else {
       const Proto *p = list[i].proto;
+      size_t plen = strlen(p->name);
+      size_t d = plen;
+      while ((d > (size_t)0) && (p->name[d - (size_t)1] >= '0') && (p->name[d - (size_t)1] <= '9')) {
+        d = d - (size_t)1;
+      }
+      if ((d < plen) && (d >= (size_t)3) && (p->name[d - (size_t)1] == 's') && (p->name[d - (size_t)2] == '_') && (p->name[d - (size_t)3] == '_')) {
+        plen = d - (size_t)3;
+      }
       uint32_t ln = (uint32_t)0;
       const char *fnm = proto_loc(p, list[i].pc, (int)list[i].has_pc, &ln, NULL);
       if (fnm != NULL) {
-        fprintf(stderr, "  at %s (%s:%u)\n", p->name, fnm, ln);
+        fprintf(stderr, "  at %.*s (%s:%u)\n", (int)plen, p->name, fnm, ln);
       } else {
-        fprintf(stderr, "  at %s\n", p->name);
+        fprintf(stderr, "  at %.*s\n", (int)plen, p->name);
       }
     }
   }
@@ -1770,6 +1778,14 @@ static void table_set_impl(Val *op, uint32_t sym, Val *vp, GcRoots *roots, int r
   if ((t->h.flags & (uint8_t)OF_SEALED) != (uint8_t)0) {
     vm_error("cannot mutate sealed type");
   }
+  uint32_t sid = shape_schema(t->h.aux);
+  if (sid != (uint32_t)0) {
+    if (sym == SYM_META) {
+      vm_error("cannot change @meta of typed instance");
+    }
+    table_set_schema(t, sid, sym, vp[0], roots);
+    return;
+  }
   if (sym == SYM_META) {
     uint32_t ns = t->h.aux;
     if (vp[0] == V_NIL) {
@@ -1779,6 +1795,10 @@ static void table_set_impl(Val *op, uint32_t sym, Val *vp, GcRoots *roots, int r
         vm_error("metatable must be a table or nil");
       }
       ObjTable *mt = (ObjTable *)AS_PTR(vp[0]);
+      if ((mt->h.flags & (uint8_t)OF_SCHEMA) != (uint8_t)0) {
+        schema_attach(t, schema_of_meta(mt), roots);
+        return;
+      }
       if ((mt->h.flags & (uint8_t)OF_SEALED) != (uint8_t)0) {
         uint32_t nf = shape_nfields(t->h.aux);
         for (uint32_t i = (uint32_t)0; i < nf; i++) {

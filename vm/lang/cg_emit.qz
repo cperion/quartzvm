@@ -98,7 +98,7 @@ fun emit_lang_cg_emit () = c.within do
     let s = fp.scope_cur
     fp.scope_cur = s + 1
     if fp.scope_cur > fp.scope_max then fp.scope_max = fp.scope_cur end
-    if s > 254 then lerr(0, "function '%s' needs more than 255 locals", fp.name) end
+    if s >= int MAX_LOCALS then lerr(0, "function '%s' needs more than %d locals", fp.name, int MAX_LOCALS) end
     s
   end
 

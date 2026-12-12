@@ -2,9 +2,15 @@
 -- Run and compare all 14 Are We Fast Yet benchmarks (best of N full process runs, ms):
 --   - Quartz --tier=interp (+/- superinstructions) vs luajit -joff
 --   - Quartz JIT           (+/- superinstructions) vs luajit
+--   - Quartz AOT           (`quartz aot` .qbin built once, untimed; timed: load + run) vs luajit
+--   - node (V8) on the AWFY JavaScript harness, vs Quartz JIT and AOT
 -- usage: luajit bench/awfy/run.lua [runs] [scale]
+--   runs (default 3) is a maximum: each measurement stops repeating after AWFY_BUDGET_MS (default 1000) ms
 --   scale (default 1) multiplies every benchmark's iterations on both sides, so steady state outweighs
 --   process startup and compilation
+-- The reference harnesses come from a clone of the AWFY repository, in bench/awfy/ref (git-ignored) or $AWFY_REF:
+--   git clone --depth 1 https://github.com/smarr/are-we-fast-yet bench/awfy/ref
+-- The runner stops if the clone, luajit, or node is missing: a comparison is never silently left out.
 
 local ffi = require("ffi")
 local bit = require("bit")
@@ -57,10 +63,15 @@ local function spawn(argv, cwd)
   return rc, dt, slurp(OUT), slurp(ERR)
 end
 
+-- Best of up to `runs` runs, stopping early once the runs so far took BUDGET_MS in total (always at least one):
+-- fast cells get the full best-of-N, a cell that takes seconds per run (LuaJIT -joff on havlak) runs once.
+local BUDGET_MS = tonumber(os.getenv("AWFY_BUDGET_MS")) or 1000
 local function bench_cmd(argv, cwd, runs, expect_true)
-  local best = 1e9
+  local best, spent = 1e9, 0
   for _ = 1, runs do
+    if spent >= BUDGET_MS then break end
     local rc, dt, out, err = spawn(argv, cwd)
+    spent = spent + dt
     if rc ~= 0 then error("cmd failed: " .. table.concat(argv, " ") .. "\n" .. out .. "\n" .. err) end
     if expect_true and out:gsub("%s+$", "") ~= "true" then
       error(("wrong output for %s: %q"):format(table.concat(argv, " "), out))
@@ -84,7 +95,9 @@ local SELF = realpath(arg[0])
 local ROOT = SELF:match("^(.*)/bench/awfy/[^/]*$")
 local QUARTZ = ROOT .. "/quartz"
 local AWFY_QZ = ROOT .. "/bench/awfy"
-local AWFY_LUA = "/tmp/awfy/benchmarks/Lua"
+local AWFY_REF = os.getenv("AWFY_REF") or (ROOT .. "/bench/awfy/ref")
+local AWFY_LUA = AWFY_REF .. "/benchmarks/Lua"
+local AWFY_JS = AWFY_REF .. "/benchmarks/JavaScript"
 
 -- { qz name, lua benchmark name, lua num_iters, lua inner_iters }
 local BENCHMARKS = {
@@ -98,15 +111,30 @@ local BENCHMARKS = {
 local runs = tonumber(arg[1]) or 3
 local scale = tonumber(arg[2]) or 1
 local function exists(p) local f = io.open(p); if f then f:close() end; return f ~= nil end
-local has_lj = os.execute("command -v luajit >/dev/null 2>&1")
-has_lj = (has_lj == 0 or has_lj == true) and exists(AWFY_LUA .. "/harness.lua")
+local function have(cmd) local r = os.execute("command -v " .. cmd .. " >/dev/null 2>&1"); return r == 0 or r == true end
+local function need(ok, what)
+  if not ok then io.stderr:write("bench/awfy/run.lua: " .. what .. "\n"); os.exit(2) end
+end
+need(exists(AWFY_LUA .. "/harness.lua") and exists(AWFY_JS .. "/harness.js"),
+  "no AWFY reference harnesses in " .. AWFY_REF ..
+  "\n  git clone --depth 1 https://github.com/smarr/are-we-fast-yet " .. AWFY_REF)
+need(have("luajit"), "luajit is not installed")
+need(have("node"), "node is not installed")
 
-local hdr = ("%-11s | %7s %7s %5s | %7s %7s || %7s %7s %5s | %7s %7s"):format(
-  "benchmark", "int-no", "int-sup", "sup", "lj-off", "int/ljo", "jit-no", "jit-sup", "sup", "luajit", "jit/lj")
+local hdr = ("%-11s | %7s %7s %5s | %7s %7s || %7s %7s %5s | %7s %7s || %7s %7s || %7s %7s %7s"):format(
+  "benchmark", "int-no", "int-sup", "sup", "lj-off", "int/ljo", "jit-no", "jit-sup", "sup", "luajit", "jit/lj",
+  "aot", "aot/lj", "node", "jit/nd", "aot/nd")
 print(hdr)
 print(("-"):rep(#hdr))
 
-local int_sups, int_ljo, jit_sups, jit_lj = {}, {}, {}, {}
+local int_sups, int_ljo, jit_sups, jit_lj, aot_lj, jit_nd, aot_nd = {}, {}, {}, {}, {}, {}, {}
+local AOT_DIR = os.getenv("TMPDIR") or "/tmp"
+local function aot_build(name, qz)
+  local qb = AOT_DIR .. "/awfy_" .. name .. ".qbin"
+  local rc = spawn({ QUARTZ, "aot", qz, "-o", qb }, nil)
+  if rc ~= 0 then error("aot failed: " .. qz) end
+  return qb
+end
 for _, b in ipairs(BENCHMARKS) do
   local name, lclass, lnum, linner = b[1], b[2], b[3], b[4]
   local qz = AWFY_QZ .. "/" .. name .. ".qz"
@@ -115,29 +143,25 @@ for _, b in ipairs(BENCHMARKS) do
   local is_ = bench_cmd({ QUARTZ, "--tier=interp", qz, sc }, nil, runs, true)
   local jn = bench_cmd({ QUARTZ, "--no-super", qz, sc }, nil, runs, true)
   local js = bench_cmd({ QUARTZ, qz, sc }, nil, runs, true)
+  local qb = aot_build(name, qz)
+  local as = bench_cmd({ QUARTZ, qb, sc }, nil, runs, true)
+  os.remove(qb)
   local ig, jg = in_ / is_, jn / js
   int_sups[#int_sups + 1] = ig; jit_sups[#jit_sups + 1] = jg
-  if has_lj then
-    local ln = tostring(lnum * scale)
-    local ljo = bench_cmd({ "luajit", "-joff", "harness.lua", lclass, ln, tostring(linner) }, AWFY_LUA, runs)
-    local lj = bench_cmd({ "luajit", "harness.lua", lclass, ln, tostring(linner) }, AWFY_LUA, runs)
-    local ri, rj = ljo / is_, lj / js
-    int_ljo[#int_ljo + 1] = ri; jit_lj[#jit_lj + 1] = rj
-    print(("%-11s | %6.1fm %6.1fm %4.2fx | %6.1fm %6.2fx || %6.1fm %6.1fm %4.2fx | %6.1fm %6.2fx"):format(
-      name, in_, is_, ig, ljo, ri, jn, js, jg, lj, rj))
-  else
-    print(("%-11s | %6.1fm %6.1fm %4.2fx | %7s %7s || %6.1fm %6.1fm %4.2fx | %7s %7s"):format(
-      name, in_, is_, ig, "n/a", "n/a", jn, js, jg, "n/a", "n/a"))
-  end
+  local ln = tostring(lnum * scale)
+  local ljo = bench_cmd({ "luajit", "-joff", "harness.lua", lclass, ln, tostring(linner) }, AWFY_LUA, runs)
+  local lj = bench_cmd({ "luajit", "harness.lua", lclass, ln, tostring(linner) }, AWFY_LUA, runs)
+  local nd = bench_cmd({ "node", "harness.js", lclass, ln, tostring(linner) }, AWFY_JS, runs)
+  local ri, rj, ra, rjn, ran = ljo / is_, lj / js, lj / as, nd / js, nd / as
+  int_ljo[#int_ljo + 1] = ri; jit_lj[#jit_lj + 1] = rj; aot_lj[#aot_lj + 1] = ra
+  jit_nd[#jit_nd + 1] = rjn; aot_nd[#aot_nd + 1] = ran
+  print(("%-11s | %6.1fm %6.1fm %4.2fx | %6.1fm %6.2fx || %6.1fm %6.1fm %4.2fx | %6.1fm %6.2fx || %6.1fm %6.2fx || %6.1fm %6.2fx %6.2fx"):format(
+    name, in_, is_, ig, ljo, ri, jn, js, jg, lj, rj, as, ra, nd, rjn, ran))
   io.stdout:flush()
 end
 
 print(("-"):rep(#hdr))
-if has_lj then
-  print(("%-11s | %7s %7s %4.2fx | %7s %6.2fx || %7s %7s %4.2fx | %7s %6.2fx"):format(
-    "geomean", "", "", gmean(int_sups), "", gmean(int_ljo), "", "", gmean(jit_sups), "", gmean(jit_lj)))
-else
-  print(("%-11s | %7s %7s %4.2fx | %7s %7s || %7s %7s %4.2fx | %7s %7s"):format(
-    "geomean", "", "", gmean(int_sups), "", "", "", "", gmean(jit_sups), "", ""))
-end
+print(("%-11s | %7s %7s %4.2fx | %7s %6.2fx || %7s %7s %4.2fx | %7s %6.2fx || %7s %6.2fx || %7s %6.2fx %6.2fx"):format(
+  "geomean", "", "", gmean(int_sups), "", gmean(int_ljo), "", "", gmean(jit_sups), "", gmean(jit_lj), "", gmean(aot_lj),
+  "", gmean(jit_nd), gmean(aot_nd)))
 os.remove(OUT); os.remove(ERR)

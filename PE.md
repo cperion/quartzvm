@@ -354,6 +354,13 @@ from an escaped one is reachable by unknown code, so it escapes too.
 After the escape, every operation on the object is emitted, in program order, because unknown code can read and
 write it.
 
+**Unknown code may rebind mutable globals, but not `let` globals.** At an unknown call, every `var` global is
+stored if it has a pending value and then forgotten. A `let` global (`gonce`) is written only by its own
+definition in main, so a concretely known binding stays known; only the object it holds escapes. This is what
+keeps a continuation-threaded guest (SYNTAX.md) specializing after the program has parsed its arguments.
+A top-level `var` that no function references is not a global at all: lowering makes it a local of main
+(`localize_top_vars` in [`vm/lang/lower.qz`](vm/lang/lower.qz)), so it lives in a slot and is never forgotten.
+
 **Scope allocation keeps the region proof's decision.** The region proof ([`GC.md`](GC.md)) runs before wordcode emission (`sa_pass` in [`vm/lang/scope_alloc.qz`](vm/lang/scope_alloc.qz)) and marks non-escaping allocations `NEWOBJ_S`, `NEWGROW_S`, and `NEWCLO_S0`/`NEWCLO_S1` on a scope stack (`S0`/`S1`) between `SCOPE_ENTER` and `SCOPE_EXIT`. The symbolic evaluator treats an `_S` allocation like `NEWOBJ`: a real GC object on a `once && RF_MAIN` path, or a virtual `Rec` recording `sop` and `scid` otherwise. On `CLS_SCOPE_EXIT`, virtual `Rec`s with `scid == closed` are cleared; if an object's identity escapes earlier, `mat_rec` emits the corresponding `_S`/`_S0`/`_S1` op, and `SCOPE_ENTER`/`SCOPE_EXIT` pass through unchanged. The proof stays valid: partial evaluation only removes allocations or moves their fields into slots, it never makes an object outlive its scope.
 
 **Aliases survive forks and joins.** Values refer to the evaluator's object records, not to copies. A fork
@@ -519,9 +526,11 @@ Correctness comes from the design and from expected results, not from comparing 
 
 ## 11. Consequences
 
-- Known code runs in the symbolic VM on Tier 1 `vm_dispatch`, bounded optionally by `--pe-budget=N` (default `-1`, unlimited for `emit`/`run --pe`, and `8192` default in `quartz check`) and `--pe-rec=N` (default `8`, `-1` unlimited). When a cap is hit, the evaluator freezes/widens loops and recursions cleanly (`budget_trip`) rather than hanging.
+- Known code runs in the symbolic VM on Tier 1 `vm_dispatch`, bounded by `--pe-budget=N` (default `8` for `run`, `aot` and `emit`, `-1` unlimited on request, capped at `8192` in `quartz check`). Inlining is bounded by the compiler's own native stack: each PE run reserves a slice below its starting frame (a quarter of `RLIMIT_STACK`, clamped to 256 KiB–2 MiB, about 180 nested inlines), and `stack_low` turns further calls into residual calls. When either limit is hit, the evaluator widens loops and recursions cleanly (`budget_trip`) rather than hanging or overflowing.
 - Objects built on a run-once path are real objects in the VM heap. Those whose identity escapes into the residue
-  are part of the program's initial heap. Nothing is rolled back.
+  are part of the program's initial heap. Writes on a run-once path are not rolled back, so frames and loop headers
+  that have already mutated real compile-time objects are never restarted or rewound and instead widen at the
+  re-entry or back-edge point.
 - Objects are virtual, field by field (7.2). A field the residue needs lives in a slot. The box is built, or the
   compile-time object referenced, only when the object's identity escapes. From then on, operations on it are
   emitted in program order.
@@ -530,14 +539,14 @@ Correctness comes from the design and from expected results, not from comparing 
 
 - **Interfacing with the world is unknown.** I/O (`print`, files, FFI, actors) is always emitted, even with known
   arguments, as in 4.2. Its inputs may be known, but the world it acts on is not. Compiling, and `quartz emit`,
-  never perform the program's output. Input from the world (`@.args`, files, time) is unknown at compile time and
-  read when the program runs.
+  never perform the program's output. Input from the world (`@.args` and its alias `@.sys.args`, files, time) is unknown at
+  compile time and read when the program runs, also in an AOT `.qbin`.
 - **Known objects are written into `.qasm`.** Level 1's residue refers to objects in the compile-time heap
   (tables, grows, strings, closures, and the graph they form). `asm_dump` (`quartz emit`) serializes those objects into the `.qasm` file via `data <name> = table ()` / `grow` / `clo` / `path` and `set.field` / `set.meta` / `set.grow` / `set.upv`, and `qvm` rebuilds them inside `with_immortal`, so a program written by `quartz emit` and run by `qvm` behaves identically to the same program compiled and run in one process.
 
 ## 13. Acceptance tests
 
-In [`tests/pe/`](tests/pe/run.sh), run by `./tests/pe/run.sh` (9 passed, 0 failed checks). Each test has a `.expect` (output); `.emit` lists required and `!`-forbidden substrings in `quartz emit`; `.roundtrip` checks that `qvm` on the emitted `.qasm` prints `.expect`. Unknown values come from the world (`@.args`), the source of unknowns in a closed program (§12). (Static symbolic checking via `sym_check` / `SYM_U_FAC` / `UF_POISON` is additionally covered in [`tests/check/`](tests/run.sh) `c01`..`c03`.)
+In [`tests/pe/`](tests/pe/run.sh), run by `./tests/pe/run.sh` (14 passed, 0 failed checks). Each test has a `.expect` (output); `.emit` lists required and `!`-forbidden substrings in `quartz emit`; `.roundtrip` checks that `qvm` on the emitted `.qasm` prints `.expect`; `.emitflags` gives extra `emit` arguments (`p01` and `p14` use `--pe-budget=-1` to test full compile-time execution). Unknown values come from the world (`@.args`), the source of unknowns in a closed program (§12). (Static symbolic checking via `sym_check` / `SYM_U_FAC` / `UF_POISON` is additionally covered in [`tests/check/`](tests/run.sh) `c01`..`c03`.)
 
 | test | checks |
 |---|---|
@@ -550,3 +559,8 @@ In [`tests/pe/`](tests/pe/run.sh), run by `./tests/pe/run.sh` (9 passed, 0 faile
 | `p07_print_known` | `print` with a known argument stays in the residue |
 | `p08_world_input_unknown` | `@.args.len` is read when the program runs (`LOC_HEAP`), not folded to the compile run's arguments |
 | `p09_known_objects_in_qasm` | known objects (`string`, the type `dbl`) serialize as `data` / `set.*` in `.qasm` and roundtrip through `qvm` |
+| `p10_abandoned_inline_heap_write` | an inline abandoned at the budget does not leave its heap writes in the initial heap |
+| `p11_tail_ctor_ret_count` | a function ending in a tail call to a type constructor returns its value (`snrets` stays `1`) |
+| `p12_sys_args_unknown` | `@.sys.args.len` is read when the program runs, like `@.args` |
+| `p13_let_global_survives_unknown_call` | after an unknown call, a `let` global stays known and the continuation-threaded guest still collapses to `tailcall step__s1` |
+| `p14_deep_known_recursion_folds` | 150 nested calls on a known argument fold to one constant: recursion is bounded by the native stack guard, not a fixed depth |

@@ -343,6 +343,45 @@ fun immdb_vec_mod V =
     cur
   end
 
+  fun vec_extend_raw(h, hdr_ref, ek, src) =
+    let n = src.len
+    if n == 0 then
+      if hdr_ref == 0 then return make_hdr(h, 0, 0, 0, ek) end
+      return hdr_ref
+    end
+    var cur = if hdr_ref == 0 then make_hdr(h, 0, 0, 0, ek) else hdr_ref end
+    let len0, shift0, root0, cur_ek = hdr_info(h, cur)
+    if cur_ek != ek then @.error "immdb.Vec: typed extend kind mismatch" end
+    if (len0 % CHUNK_SIZE) == 0 then
+      let sub = if ek == EK_F64 then SUB_F64 else if ek == EK_I32 then SUB_I32 else SUB_U8 end
+      let esz = if ek == EK_F64 then 8 else if ek == EK_I32 then 4 else 1 end
+      let sptr = cptr src
+      var root = root0
+      var shift = shift0
+      var cidx = int (len0 / CHUNK_SIZE)
+      var pos = 0
+      for pos < n do
+        let rem = n - pos
+        let clen = if rem < CHUNK_SIZE then rem else CHUNK_SIZE end
+        let ch = H.tx_alloc_bytes(h, sub, clen * esz)
+        let dp = H.obj_payload_ptr(h, ch)
+        memcpy(dp, ptr_add(sptr, pos * esz), clen * esz)
+        let r2, s2 = radix_push_item(h, root, shift, cidx, ch, TAG_REF)
+        root = r2
+        shift = s2
+        cidx = cidx + 1
+        pos = pos + clen
+      end
+      let nh = cow_hdr(h, cur, ek)
+      let hp = H.ref_ptr(h, nh)
+      V.write_slot_raw(hp, 8,  len0 + n, TAG_INT)
+      V.write_slot_raw(hp, 16, shift,    TAG_INT)
+      V.write_slot_ref(hp, 24, root)
+      return nh
+    end
+    vec_extend_typed(h, cur, ek, src)
+  end
+
   fun radix_pop(h, node, shift, last_idx) =
     let p = H.ref_ptr(h, node)
     let nlen = r_i32(p, 4)
@@ -437,6 +476,30 @@ fun immdb_vec_mod V =
     g
   end
 
+  -- Materialize an entire typed vector into one contiguous `grow.f64` / `grow.i32` / `grow.u8`
+  fun vec_to_grow(h, hdr_ref) =
+    let len, shift, root, ek = hdr_info(h, hdr_ref)
+    if ek == EK_VAL then @.error "immdb.Vec: to_grow requires a typed vector (f64/i32/u8)" end
+    let out = if ek == EK_F64 then grow.f64 len else if ek == EK_I32 then grow.i32 len else grow.u8 len end
+    if len == 0 then return out end
+    let dst_base = cptr out
+    let nc = int ((len + CHUNK_SIZE - 1) / CHUNK_SIZE)
+    var boff = 0
+    var cidx = 0
+    for cidx < nc do
+      let rleaf = radix_leaf_for(h, root, shift, cidx)
+      let leaf = V.slot_ref(H.ref_ptr(h, rleaf), 8 + (cidx & RADIX_MASK) * 8)
+      let p, kind, _, blen = H.obj_hdr(h, leaf)
+      let src = ptr_add(p, H.payload_off kind)
+      if blen > 0 then
+        memcpy(ptr_add(dst_base, boff), src, blen)
+        boff = boff + blen
+      end
+      cidx = cidx + 1
+    end
+    out
+  end
+
   def
     V = V
     EK_VAL = EK_VAL
@@ -456,9 +519,11 @@ fun immdb_vec_mod V =
     push_ref = vec_push_ref
     push_raw = vec_push_raw
     extend_typed = vec_extend_typed
+    extend_raw = vec_extend_raw
     pop = vec_pop
     nchunks = vec_nchunks
     chunk_ptr = vec_chunk_ptr
     chunk_grow = vec_chunk_grow
+    to_grow = vec_to_grow
   end
 end

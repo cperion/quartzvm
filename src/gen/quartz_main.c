@@ -19,7 +19,7 @@ static double now_s(void) {
 }
 
 static void show_usage(FILE *f) {
-  fprintf(f, "Quartz — two-transition partial-evaluating language on embedded QuartzVM (qvm)\n\nUsage:\n  quartz [run|emit|aot|check|lsp] [options] <file.qz>\n\nCommands:\n  run    (default)           Compile (lowering + partial evaluation) and execute on QuartzVM\n  emit                       Emit residual stack wordcode (.qasm) to stdout or -o FILE\n  aot                        Ahead-of-time SBBV compile to native relocatable .qbin\n  check                      Parse, partially evaluate, and verify bytecode without running\n  lsp                        Start the Language Server Protocol (LSP) stdio server\n\nExecution tier (for `run`):\n  --tier=jit|interp|stack    Select execution tier (default: jit)\n  --jit                      Tier 0: copy-and-patch x86-64 JIT (default)\n  --interp                   Tier 1: threaded micro-op interpreter\n  --stack                    Stack VM: wordcode handlers assembled from micro-ops (no LBBV)\n\nFrontend / partial evaluation options:\n  --emit-bc, --qasm          Emit residual wordcode assembly (shorthand for `quartz emit`)\n  -o FILE                    Write emitted .qasm or .qbin output to FILE\n  --pe                       Run Transition 1 symbolic PE (default for `emit`; implied by --pe-budget/--pe-rec)\n  --no-pe                    Emit/run the plain lowering without Transition 1 PE (default for `run`/`check`)\n  --pe-budget=N              Max PE loop/rec unroll steps per function (implies --pe; default: -1, unlimited)\n  --pe-rec=N                 Max PE recursive inline depth (implies --pe; -1 = unlimited, default: 8)\n\nJIT / VM options:\n  --no-facts                 Disable LBBV tile removal (all DYN, generic tiles)\n  --no-super                 Disable peephole superinstruction fusion\n  --no-vec                   Disable LBBV vectorization\n  --sbbv                     Compile AOT with Static Basic Block Versioning (in-memory)\n  --sbbv-limit=N             Max SBBV versions per block before merge (implies --sbbv; default: 2)\n  --aot-strict               Disable hybrid runtime shape stubs under --sbbv\n  --cap=N                    Max versions per bytecode position before the generic one (1..255, default: 255)\n  --self-inline=N            Max recursive self-inline depth (default: 4)\n  --gc-stress[=N]            Force GC collection every N allocations (default: 13; 1 = every alloc)\n  --gc-audit                 Poison freed scope-stack memory (catches use after a scope exit)\n\nInspection & profiling:\n  --uops                     Print residual 3-address micro-ops as compiled\n  --profile-uops             Run Tier 1 and print top micro-ops & pairs\n  --stats                    Print JIT and GC statistics\n  --time                     Print execution time\n  --dump FILE                Dump compiled code arena to FILE\n  --pretty-errors            Render source snippets and carets on errors (auto on TTY)\n  --no-pretty-errors         Use compact single-line error output\n  -V, --version              Show version (0.2.0)\n  -h, --help                 Show this help\n");
+  fprintf(f, "Quartz — two-transition partial-evaluating language on embedded QuartzVM (qvm)\n\nUsage:\n  quartz [run|emit|aot|check|lsp] [options] <file.qz>\n\nCommands:\n  run    (default)           Compile (lowering + partial evaluation) and execute on QuartzVM\n  emit                       Emit residual stack wordcode (.qasm) to stdout or -o FILE\n  aot                        Ahead-of-time SBBV compile to native relocatable .qbin\n  check                      Parse, partially evaluate, and verify bytecode without running\n  lsp                        Start the Language Server Protocol (LSP) stdio server\n\nExecution tier (for `run`):\n  --tier=jit|interp|stack    Select execution tier (default: jit)\n  --jit                      Tier 0: copy-and-patch x86-64 JIT (default)\n  --interp                   Tier 1: threaded micro-op interpreter\n  --stack                    Stack VM: wordcode handlers assembled from micro-ops (no LBBV)\n\nFrontend / partial evaluation options:\n  --emit-bc, --qasm          Emit residual wordcode assembly (shorthand for `quartz emit`)\n  -o FILE                    Write emitted .qasm or .qbin output to FILE\n  --pe                       Run Transition 1 symbolic PE (default for run/aot/emit; implied by --pe-budget)\n  --no-pe                    Emit/run the plain lowering without Transition 1 PE (default for check)\n  --pe-budget=N              Max PE loop/rec unroll steps per function (implies --pe; default: 8 for run/aot/emit, -1 = unlimited)\n\nJIT / VM options:\n  --no-facts                 Disable LBBV tile removal (all DYN, generic tiles)\n  --no-super                 Disable peephole superinstruction fusion\n  --no-vec                   Disable LBBV vectorization\n  --sbbv                     Compile AOT with Static Basic Block Versioning (in-memory)\n  --sbbv-limit=N             Max SBBV versions per block before merge (implies --sbbv; default: 2)\n  --aot-strict               Disable hybrid runtime shape stubs under --sbbv\n  --cap=N                    Max versions per bytecode position before the generic one (1..255, default: 255)\n  --self-inline=N            Max recursive self-inline depth (default: 4)\n  --gc-stress[=N]            Force GC collection every N allocations (default: 13; 1 = every alloc)\n  --gc-audit                 Poison freed scope-stack memory (catches use after a scope exit)\n\nInspection & profiling:\n  --uops                     Print residual 3-address micro-ops as compiled\n  --profile-uops             Run Tier 1 and print top micro-ops & pairs\n  --stats                    Print JIT and GC statistics\n  --time                     Print execution time\n  --dump FILE                Dump compiled code arena to FILE\n  --pretty-errors            Render source snippets and carets on errors (auto on TTY)\n  --no-pretty-errors         Use compact single-line error output\n  -V, --version              Show version (0.2.0)\n  -h, --help                 Show this help\n");
 }
 
 int main(int argc, char **argv) {
@@ -33,6 +33,7 @@ int main(int argc, char **argv) {
   (void)lsp_buf;
   int mode = 0;
   int pe_override = -1;
+  int pe_budget_set = 0;
   const char *out_path = NULL;
   int script_argc = 0;
   char **script_argv = NULL;
@@ -166,13 +167,7 @@ int main(int argc, char **argv) {
     }
     if (strncmp(a, "--pe-budget=", (size_t)12) == 0) {
       sym_pe_budget = atoi(a + 12);
-      if (pe_override < 0) {
-        pe_override = 1;
-      }
-      continue;
-    }
-    if (strncmp(a, "--pe-rec=", (size_t)9) == 0) {
-      sym_pe_rec = atoi(a + 9);
+      pe_budget_set = 1;
       if (pe_override < 0) {
         pe_override = 1;
       }
@@ -297,7 +292,7 @@ int main(int argc, char **argv) {
   }
   bc_init();
   gc_init();
-  if ((mode == 0) || (mode == 3) || (mode == 4)) {
+  if ((mode == 0) || (mode == 3) || (mode == 4) || (mode == 5) || (mode == 6)) {
     jit_init();
   }
   gc_enabled = 0;
@@ -327,8 +322,11 @@ int main(int argc, char **argv) {
       if (pe_override == 0) {
         lang_nope = 1;
       } else {
-        lang_nope = (mode == 1) ? 0 : 1;
+        lang_nope = (mode == 2) ? 1 : 0;
       }
+    }
+    if ((lang_nope == 0) && (mode != 2) && (pe_budget_set == 0)) {
+      sym_pe_budget = 8;
     }
     size_t plen = strlen(path);
     int is_qasm = (int)((mode == 3) && (plen >= (size_t)5) && (strcmp(path + plen - (size_t)5, ".qasm") == 0));
@@ -385,7 +383,16 @@ int main(int argc, char **argv) {
     }
   } else {
     if (is_qb != 0) {
+      if (pe_override == 0) {
+        lang_nope = 1;
+      } else {
+        lang_nope = 0;
+      }
+      if ((lang_nope == 0) && (pe_budget_set == 0)) {
+        sym_pe_budget = 8;
+      }
       asm_begin(path);
+      lang_init_runtime();
       char qerr[256] = {0};
       if (qbin_load_file(path, &prog, qerr, sizeof(qerr)) == NULL) {
         fprintf(stderr, "%s\n", qerr);
@@ -405,10 +412,8 @@ int main(int argc, char **argv) {
       jit_load(prog);
     }
   }
-  Val result = jit_run(prog);
-  if (result != V_NIL) {
-    vm_print_m(result, NULL, NULL, (uint32_t)0, (uint32_t)0, (uint32_t)0);
-  }
+  Val _ = jit_run(prog);
+  (void)_;
   double t1 = now_s();
   if (show_time != 0) {
     fprintf(stderr, "time: %.3f s\n", t1 - t0);

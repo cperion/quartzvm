@@ -1,0 +1,32 @@
+-- Regression test for abandoned inline keeping real heap writes (`reenter` / `enter` / `budget_trip`).
+type P = def
+  fun new cls = cls [count = 0]
+  fun permute(self, n) =
+    self.count = self.count + 1
+    if n != 0 then
+      var i = n
+      for i >= 1:
+        self:permute(n - 1)
+        i = i - 1
+      end
+    end
+  end
+  fun world_rec(self, n) =
+    self.count = self.count + 1
+    if n > @.args.len then
+      self:world_rec(n - 1)
+    end
+  end
+end
+
+let b = P:new()
+b:permute 2
+print b.count
+
+let b2 = P:new()
+b2:permute 4
+print b2.count
+
+let b3 = P:new()
+b3:world_rec 3
+print b3.count

@@ -8,18 +8,32 @@ import lib.json
 import lib.rpc
 
 let KEYWORDS = [
-  "fun", "let", "var", "if", "then", "else", "for", "in", "do", "end",
-  "return", "defer", "import", "record", "enum", "struct",
-  "and", "or", "not", "is", "true", "false", "nil"
+  "let", "var", "in", "do", "end", "endall", "def", "fun",
+  "if", "then", "else", "for", "is", "and", "or", "not",
+  "nil", "true", "false", "print", "return", "defer", "import"
 ]
 
-let BUILTINS = [
-  "print", "str", "int", "dbl", "grow", "string",
-  "@io", "@.obs", "@.fields", "@.error"
+let TYPE_BUILTINS = [
+  "int", "dbl", "bool", "str", "table", "ptr", "val", "void",
+  "cptr", "grow", "string", "meta", "type", "union", "actor", "extern", "Result"
+]
+
+let FN_BUILTINS = [
+  "Ok", "Err", "@load", "@loadfile", "@loadstring",
+  "@.error", "@.fields", "@.str", "@.arity"
+]
+
+let MOD_BUILTINS = [
+  "@io", "@fs", "@sys", "@env", "@.obs", "@.micro"
 ]
 
 let docs = []
+let disk_cache = []
 var root_dir = ""
+var initialized = false
+var got_shutdown = false
+var exit_code = 0
+var pos_encoding = "utf-16"
 
 fun hex_val ch =
   if ch >= "0"[0] and ch <= "9"[0] then return ch - "0"[0] end
@@ -53,11 +67,38 @@ fun uri_to_path uri =
   out
 end
 
+let HEX_UP = "0123456789ABCDEF"
+
+fun encode_uri_path p =
+  let out = string:new ()
+  var i = 0
+  let n = p.len
+  for i < n do
+    let c = p[i]
+    if c == " "[0] or c == "%"[0] or c == "#"[0] or c == "?"[0] or c == "["[0] or c == "]"[0] then
+      out:byte ("%"[0])
+      out:byte (HEX_UP[(c >> 4) & 15])
+      out:byte (HEX_UP[c & 15])
+    else
+      out:byte c
+    end
+    i = i + 1
+  end
+  out
+end
+
 fun path_to_uri path =
   if path:starts_with "file://" then return path end
-  if path:starts_with "/" then return "file://" .. path end
-  if root_dir.len > 0 then return "file://" .. root_dir .. "/" .. path end
-  "file:///" .. path
+  var full = path
+  if full:starts_with "./" then full = full:sub(2, full.len - 2) end
+  if not (full:starts_with "/") then
+    if root_dir.len > 0 then
+      full = root_dir .. "/" .. full
+    else
+      full = "/" .. full
+    end
+  end
+  "file://" .. encode_uri_path full
 end
 
 fun base_name path =
@@ -69,17 +110,118 @@ fun base_name path =
   path
 end
 
-fun lsp_pos(line1, col1) =
-  let l0 = if line1 > 0 then line1 - 1 else 0 end
-  let c0 = if col1 > 0 then col1 - 1 else 0 end
-  [ line = l0, character = c0 ]
+fun get_doc_text path =
+  if path == nil or path.len == 0 then return nil end
+  let t = docs[path]
+  if t != nil then return t end
+  let cached = disk_cache[path]
+  if cached != nil then return cached end
+  let r = @io.read_file path
+  if r:is_ok then
+    let txt = r:unwrap
+    disk_cache[path] = txt
+    return txt
+  end
+  nil
 end
 
-fun lsp_range d =
+fun line_start_off(text, line0) =
+  if text == nil then return -1 end
+  var cur_l = 0
+  var i = 0
+  let n = text.len
+  for i < n and cur_l < line0 do
+    if text[i] == 10 then cur_l = cur_l + 1 end
+    i = i + 1
+  end
+  if cur_l < line0 then return -1 end
+  i
+end
+
+fun utf8_col1_to_lsp_char(text, line1, col1) =
+  let c0 = if col1 > 0 then col1 - 1 else 0 end
+  if pos_encoding == "utf-8" or text == nil then return c0 end
+  let lstart = line_start_off(text, if line1 > 0 then line1 - 1 else 0 end)
+  if lstart < 0 then return c0 end
+  let n = text.len
+  let target = lstart + c0
+  var i = lstart
+  var u16 = 0
+  for i < target and i < n and text[i] != 10 and text[i] != 13 do
+    let b = text[i]
+    if b < 128 then
+      i = i + 1; u16 = u16 + 1
+    else if (b & 224) == 192 then
+      i = i + 2; u16 = u16 + 1
+    else if (b & 240) == 224 then
+      i = i + 3; u16 = u16 + 1
+    else if (b & 248) == 240 then
+      i = i + 4; u16 = u16 + 2
+    else
+      i = i + 1; u16 = u16 + 1
+    end
+  end
+  u16
+end
+
+fun lsp_char_to_utf8_col1(text, line0, char0) =
+  if pos_encoding == "utf-8" or text == nil then return char0 + 1 end
+  let lstart = line_start_off(text, line0)
+  if lstart < 0 then return char0 + 1 end
+  let n = text.len
+  var i = lstart
+  var u16 = 0
+  for u16 < char0 and i < n and text[i] != 10 and text[i] != 13 do
+    let b = text[i]
+    if b < 128 then
+      i = i + 1; u16 = u16 + 1
+    else if (b & 224) == 192 then
+      i = i + 2; u16 = u16 + 1
+    else if (b & 240) == 224 then
+      i = i + 3; u16 = u16 + 1
+    else if (b & 248) == 240 then
+      i = i + 4; u16 = u16 + 2
+    else
+      i = i + 1; u16 = u16 + 1
+    end
+  end
+  if i > n then i = n end
+  (i - lstart) + 1
+end
+
+fun pos_to_utf8_off(text, line0, char0) =
+  if text == nil then return -1 end
+  let lstart = line_start_off(text, line0)
+  if lstart < 0 then return text.len end
+  let c1 = lsp_char_to_utf8_col1(text, line0, char0)
+  let off = lstart + (c1 - 1)
+  if off > text.len then text.len else off end
+end
+
+fun lsp_pos_in(path, line1, col1) =
+  let l0 = if line1 > 0 then line1 - 1 else 0 end
+  let txt = if pos_encoding == "utf-8" then nil else get_doc_text path end
+  [ line = l0, character = utf8_col1_to_lsp_char(txt, line1, col1) ]
+end
+
+fun lsp_range_in(path, d) =
+  let use_path = if d.file != nil and d.file.len > 0 then d.file else path end
+  let txt = if pos_encoding == "utf-8" then nil else get_doc_text use_path end
   let r = []
-  r.start = lsp_pos(d.line, d.col)
-  r["end"] = lsp_pos(d.end_line, d.end_col)
+  r.start = [
+    line      = if d.line > 0 then d.line - 1 else 0 end,
+    character = utf8_col1_to_lsp_char(txt, d.line, d.col)
+  ]
+  r["end"] = [
+    line      = if d.end_line > 0 then d.end_line - 1 else 0 end,
+    character = utf8_col1_to_lsp_char(txt, d.end_line, d.end_col)
+  ]
   r
+end
+
+fun req_pos1(path, pos) =
+  let txt = if pos_encoding == "utf-8" then nil else get_doc_text path end
+  [ line = pos.line + 1, col = lsp_char_to_utf8_col1(txt, pos.line, pos.character) ]
 end
 
 fun pos_in_range(rf, line1, col1) =
@@ -92,13 +234,16 @@ fun comp_kind k =
   if k == "field" then return 5 end
   if k == "let" or k == "var" or k == "param" then return 6 end
   if k == "type" then return 7 end
-  if k == "meta" then return 14 end
+  if k == "meta" then return 7 end
   1
 end
 
 fun sym_kind k =
   if k == "fn" then return 12 end
   if k == "type" then return 5 end
+  if k == "meta" then return 11 end
+  if k == "let" then return 14 end
+  if k == "field" then return 8 end
   13
 end
 
@@ -106,18 +251,21 @@ fun is_id_ch c =
   (c >= "a"[0] and c <= "z"[0]) or (c >= "A"[0] and c <= "Z"[0]) or (c >= "0"[0] and c <= "9"[0]) or c == "_"[0]
 end
 
-fun text_pos_to_off(text, line0, char0) =
-  if text == nil then return -1 end
-  var cur_l = 0
-  var i = 0
-  let n = text.len
-  for i < n and cur_l < line0 do
-    if text[i] == 10 then cur_l = cur_l + 1 end
+fun is_valid_ident name =
+  if not (name is string) or name.len == 0 or name.len > 40 or name == "_" then return false end
+  let c0 = name[0]
+  if not ((c0 >= "a"[0] and c0 <= "z"[0]) or (c0 >= "A"[0] and c0 <= "Z"[0]) or c0 == "_"[0]) then
+    return false
+  end
+  var i = 1
+  for i < name.len do
+    if not (is_id_ch (name[i])) then return false end
     i = i + 1
   end
-  if cur_l < line0 then return -1 end
-  let off = i + char0
-  if off > n then n else off end
+  for kw in KEYWORDS do
+    if name == kw then return false end
+  end
+  true
 end
 
 fun off_to_pos1(text, off) =
@@ -134,7 +282,7 @@ fun off_to_pos1(text, off) =
 end
 
 fun is_member_ctx(text, line0, char0) =
-  let off = text_pos_to_off(text, line0, char0)
+  let off = pos_to_utf8_off(text, line0, char0)
   if off <= 0 then return false end
   var i = off - 1
   for i >= 0 and is_id_ch (text[i]) do i = i - 1 end
@@ -183,6 +331,25 @@ fun parse_sig_params sig =
   out
 end
 
+fun apply_content_changes(text0, cc) =
+  var text = if text0 == nil then "" else text0 end
+  for ch in cc do
+    if ch.range != nil and ch.range.start != nil and ch.range["end"] != nil then
+      let s = ch.range.start
+      let e = ch.range["end"]
+      let o0 = pos_to_utf8_off(text, s.line, s.character)
+      let o1 = pos_to_utf8_off(text, e.line, e.character)
+      if o0 >= 0 and o1 >= o0 and o1 <= text.len then
+        let rep = if ch.text == nil then "" else ch.text end
+        text = text:sub(0, o0) .. rep .. text:sub(o1, text.len - o1)
+      end
+    else if ch.text != nil then
+      text = ch.text
+    end
+  end
+  text
+end
+
 fun publish_diags(out, uri, path) =
   let ds = @.obs.check path
   let items = grow ()
@@ -190,15 +357,15 @@ fun publish_diags(out, uri, path) =
     for d in ds do
       if d.file == nil or d.file.len == 0 or d.file == path then
         let diag = [
-          range    = lsp_range d,
+          range    = lsp_range_in(path, d),
           severity = d.sev,
           source   = "quartz",
           message  = d.msg
         ]
         if d.note_msg != nil and d.note_msg.len > 0 and d.note_file != nil and d.note_file.len > 0 then
           let nr = []
-          nr.start = lsp_pos(d.note_line, d.note_col)
-          nr["end"] = lsp_pos(d.note_line, d.note_col + 1)
+          nr.start = lsp_pos_in(d.note_file, d.note_line, d.note_col)
+          nr["end"] = lsp_pos_in(d.note_file, d.note_line, d.note_col + 1)
           diag.relatedInformation = [
             [
               location = [ uri = path_to_uri (d.note_file), range = nr ],
@@ -238,7 +405,8 @@ end
 fun handle_completion(out, id, params) =
   let path = uri_to_path (params.textDocument.uri)
   let pos = params.position
-  let raw = @.obs.complete(path, pos.line + 1, pos.character + 1)
+  let p1 = req_pos1(path, pos)
+  let raw = @.obs.complete(path, p1.line, p1.col)
   let items = grow ()
   let seen = []
   if raw != nil then
@@ -260,10 +428,22 @@ fun handle_completion(out, id, params) =
         items:push [ label = kw, kind = 14, detail = "keyword" ]
       end
     end
-    for bi in BUILTINS do
-      if seen[bi] == nil then
-        seen[bi] = true
-        items:push [ label = bi, kind = 3, detail = "builtin" ]
+    for tb in TYPE_BUILTINS do
+      if seen[tb] == nil then
+        seen[tb] = true
+        items:push [ label = tb, kind = 7, detail = "type" ]
+      end
+    end
+    for fb in FN_BUILTINS do
+      if seen[fb] == nil then
+        seen[fb] = true
+        items:push [ label = fb, kind = 3, detail = "builtin" ]
+      end
+    end
+    for mb in MOD_BUILTINS do
+      if seen[mb] == nil then
+        seen[mb] = true
+        items:push [ label = mb, kind = 9, detail = "module" ]
       end
     end
   end
@@ -278,14 +458,19 @@ fun handle_symbols(out, id, params) =
   let nodes = grow ()
   if syms != nil then
     for s in syms do
-      let sel = lsp_range s
+      let sel = lsp_range_in(path, s)
       let full_r = []
       full_r.start = sel.start
+      var el = sel["end"].line
+      var ec = sel["end"].character
       if s.body_end_line != nil and s.body_end_line > 0 then
-        full_r["end"] = lsp_pos(s.body_end_line, s.body_end_col)
-      else
-        full_r["end"] = sel["end"]
+        let bp = lsp_pos_in(path, s.body_end_line, s.body_end_col)
+        if bp.line > el or (bp.line == el and bp.character > ec) then
+          el = bp.line
+          ec = bp.character
+        end
       end
+      full_r["end"] = [ line = el, character = ec ]
       let node = [
         name           = s.name,
         detail         = if s.sig != nil then s.sig else "" end,
@@ -314,31 +499,73 @@ fun handle_symbols(out, id, params) =
   rpc.reply(out, id, roots)
 end
 
+fun find_call_open(text, off) =
+  let p_off = grow ()
+  let p_com = grow ()
+  let p_bdep = grow ()
+  var i = 0
+  var in_str = false
+  var in_comment = false
+  for i < off do
+    let c = text[i]
+    if in_comment then
+      if c == 10 then in_comment = false end
+      i = i + 1
+    else if in_str then
+      if c == "\\"[0] and i + 1 < off then
+        i = i + 2
+      else
+        if c == "\""[0] then in_str = false end
+        i = i + 1
+      end
+    else
+      if c == "-"[0] and i + 1 < off and text[i + 1] == "-"[0] then
+        in_comment = true
+        i = i + 2
+      else if c == "\""[0] then
+        in_str = true
+        i = i + 1
+      else
+        if c == "("[0] then
+          p_off:push i
+          p_com:push 0
+          p_bdep:push 0
+        else if p_off.len > 0 then
+          let top = p_off.len - 1
+          if c == ")"[0] then
+            if p_bdep[top] == 0 then
+              p_off:pop ()
+              p_com:pop ()
+              p_bdep:pop ()
+            end
+          else if c == "["[0] then
+            p_bdep[top] = p_bdep[top] + 1
+          else if c == "]"[0] then
+            if p_bdep[top] > 0 then p_bdep[top] = p_bdep[top] - 1 end
+          else if c == ","[0] and p_bdep[top] == 0 then
+            p_com[top] = p_com[top] + 1
+          end
+        end
+        i = i + 1
+      end
+    end
+  end
+  if p_off.len == 0 then return nil end
+  let top = p_off.len - 1
+  [ open_off = p_off[top], commas = p_com[top] ]
+end
+
 fun handle_signature_help(out, id, params) =
   let path = uri_to_path (params.textDocument.uri)
   let text = docs[path]
   let pos = params.position
-  let off = text_pos_to_off(text, pos.line, pos.character)
+  let off = pos_to_utf8_off(text, pos.line, pos.character)
   if off <= 0 then rpc.reply(out, id, json.null); return true end
 
-  var i = off - 1
-  var depth = 0
-  var commas = 0
-  var open_off = -1
-  for i >= 0 and open_off < 0 do
-    let c = text[i]
-    if c == ")"[0] then depth = depth + 1
-    else if c == "("[0] then
-      if depth == 0 then open_off = i
-      else depth = depth - 1 end
-    else if c == ","[0] and depth == 0 then
-      commas = commas + 1
-    end
-    i = i - 1
-  end
-  if open_off <= 0 then rpc.reply(out, id, json.null); return true end
+  let fc = find_call_open(text, off)
+  if fc == nil or fc.open_off <= 0 then rpc.reply(out, id, json.null); return true end
 
-  var ci = open_off - 1
+  var ci = fc.open_off - 1
   for ci >= 0 and (text[ci] == 32 or text[ci] == 9) do ci = ci - 1 end
   if ci < 0 or not (is_id_ch (text[ci])) then rpc.reply(out, id, json.null); return true end
   let p1 = off_to_pos1(text, ci)
@@ -348,49 +575,90 @@ fun handle_signature_help(out, id, params) =
   let pnames = parse_sig_params (h.sig)
   let pinfo = grow ()
   for pn in pnames do pinfo:push [ label = pn ] end
+  var active_param = fc.commas
+  if pnames.len > 0 and pnames[pnames.len - 1]:ends_with "..." and active_param >= pnames.len then
+    active_param = pnames.len - 1
+  end
   let sig_obj = [
-    label         = h.sig,
-    documentation = if h.doc != nil then h.doc else "" end,
-    parameters    = pinfo
+    label      = h.sig,
+    parameters = pinfo
   ]
+  if h.doc != nil and h.doc.len > 0 then
+    sig_obj.documentation = [ kind = "markdown", value = h.doc ]
+  end
   rpc.reply(out, id, [
     signatures      = [ sig_obj ],
     activeSignature = 0,
-    activeParameter = commas
+    activeParameter = active_param
   ])
 end
 
 fun has_td params = params != nil and params.textDocument != nil and params.textDocument.uri != nil
 fun has_td_pos params = has_td params and params.position != nil and params.position.line != nil and params.position.character != nil
 
+fun strip_trailing_slash s =
+  if s.len > 1 and s:ends_with "/" then s:sub(0, s.len - 1) else s end
+end
+
+fun client_wants_utf8 params =
+  if params != nil and params.capabilities != nil and params.capabilities.general != nil then
+    let encs = params.capabilities.general.positionEncodings
+    if encs is grow then
+      for e in encs do
+        if e == "utf-8" then return true end
+      end
+    end
+  end
+  false
+end
+
 fun dispatch_msg(out, msg) =
   let method = msg.method
   let id = msg.id
   let params = msg.params
 
+  if method == "exit" then
+    exit_code = if got_shutdown then 0 else 1 end
+    return false
+  end
+
+  if not initialized and method != "initialize" then
+    if id != nil then rpc.error(out, id, -32002, "server not initialized") end
+    return true
+  end
+
+  if got_shutdown then
+    if id != nil then rpc.error(out, id, -32600, "server is shutting down") end
+    return true
+  end
+
   if method == "initialize" then
+    initialized = true
+    pos_encoding = if client_wants_utf8 params then "utf-8" else "utf-16" end
     if params != nil then
-      if params.rootUri != nil and (params.rootUri is string) then
-        root_dir = uri_to_path (params.rootUri)
+      if params.workspaceFolders is grow and params.workspaceFolders.len > 0 and
+         params.workspaceFolders[0].uri is string then
+        root_dir = strip_trailing_slash (uri_to_path (params.workspaceFolders[0].uri))
+      else if params.rootUri != nil and (params.rootUri is string) then
+        root_dir = strip_trailing_slash (uri_to_path (params.rootUri))
       else if params.rootPath != nil and (params.rootPath is string) then
-        root_dir = params.rootPath
+        root_dir = strip_trailing_slash (params.rootPath)
       end
     end
     let res = [
-      positionEncoding = "utf-8",
       capabilities = [
-        positionEncoding = "utf-8",
-        textDocumentSync = 1,
-        completionProvider = [ triggerCharacters = [".", ":"] ],
-        hoverProvider = true,
-        definitionProvider = true,
-        referencesProvider = true,
-        documentSymbolProvider = true,
+        positionEncoding          = pos_encoding,
+        textDocumentSync          = [ openClose = true, change = 2, save = [ includeText = true ] ],
+        completionProvider        = [ triggerCharacters = [".", ":"] ],
+        hoverProvider             = true,
+        definitionProvider        = true,
+        referencesProvider        = true,
+        documentSymbolProvider    = true,
         documentHighlightProvider = true,
-        renameProvider = [ prepareProvider = true ],
-        signatureHelpProvider = [ triggerCharacters = ["(", ","] ],
-        inlayHintProvider = true,
-        workspaceSymbolProvider = true
+        renameProvider            = [ prepareProvider = true ],
+        signatureHelpProvider     = [ triggerCharacters = ["(", ","] ],
+        inlayHintProvider         = true,
+        workspaceSymbolProvider   = true
       ],
       serverInfo = [ name = "quartz-lsp", version = "0.2.0" ]
     ]
@@ -398,38 +666,58 @@ fun dispatch_msg(out, msg) =
     return true
   end
   if method == "initialized" then return true end
-  if method == "shutdown" then rpc.reply(out, id, json.null); return true end
-  if method == "exit" then return false end
+  if method == "$/cancelRequest" or method == "$/setTrace" or
+     method == "workspace/didChangeConfiguration" or method == "workspace/didChangeWatchedFiles" then
+    return true
+  end
+  if method == "shutdown" then
+    got_shutdown = true
+    rpc.reply(out, id, json.null)
+    return true
+  end
   if method == "textDocument/didOpen" then
+    if not (has_td params) then return true end
     let td = params.textDocument
     let path = uri_to_path (td.uri)
-    docs[path] = td.text
-    @.obs.set_file(path, td.text)
+    let txt = if td.text != nil then td.text else "" end
+    docs[path] = txt
+    disk_cache[path] = nil
+    @.obs.set_file(path, txt)
     publish_diags(out, td.uri, path)
     return true
   end
   if method == "textDocument/didChange" then
+    if not (has_td params) then return true end
     let td = params.textDocument
     let cc = params.contentChanges
     if cc != nil and cc.len > 0 then
       let path = uri_to_path (td.uri)
-      let txt = cc[cc.len - 1].text
+      let txt = apply_content_changes(docs[path], cc)
       docs[path] = txt
+      disk_cache[path] = nil
       @.obs.set_file(path, txt)
       publish_diags(out, td.uri, path)
     end
     return true
   end
   if method == "textDocument/didSave" then
+    if not (has_td params) then return true end
     let td = params.textDocument
     let path = uri_to_path (td.uri)
+    if params.text != nil then
+      docs[path] = params.text
+      disk_cache[path] = nil
+      @.obs.set_file(path, params.text)
+    end
     publish_diags(out, td.uri, path)
     return true
   end
   if method == "textDocument/didClose" then
+    if not (has_td params) then return true end
     let td = params.textDocument
     let path = uri_to_path (td.uri)
     docs[path] = nil
+    disk_cache[path] = nil
     @.obs.drop_file path
     rpc.notify(out, "textDocument/publishDiagnostics", [ uri = td.uri, diagnostics = grow () ])
     return true
@@ -441,14 +729,14 @@ fun dispatch_msg(out, msg) =
   if method == "textDocument/hover" then
     if not (has_td_pos params) then rpc.error(out, id, -32602, "invalid params"); return true end
     let path = uri_to_path (params.textDocument.uri)
-    let pos = params.position
-    let h = @.obs.hover(path, pos.line + 1, pos.character + 1)
+    let p1 = req_pos1(path, params.position)
+    let h = @.obs.hover(path, p1.line, p1.col)
     if h == nil then
       rpc.reply(out, id, json.null)
     else
       rpc.reply(out, id, [
         contents = [ kind = "markdown", value = format_hover_md(h, path) ],
-        range    = lsp_range h
+        range    = lsp_range_in(path, h)
       ])
     end
     return true
@@ -456,14 +744,14 @@ fun dispatch_msg(out, msg) =
   if method == "textDocument/definition" then
     if not (has_td_pos params) then rpc.error(out, id, -32602, "invalid params"); return true end
     let path = uri_to_path (params.textDocument.uri)
-    let pos = params.position
-    let d = @.obs.goto_def(path, pos.line + 1, pos.character + 1)
+    let p1 = req_pos1(path, params.position)
+    let d = @.obs.goto_def(path, p1.line, p1.col)
     if d == nil then
       rpc.reply(out, id, json.null)
     else
       rpc.reply(out, id, [
         uri   = path_to_uri (d.file),
-        range = lsp_range d
+        range = lsp_range_in(d.file, d)
       ])
     end
     return true
@@ -471,12 +759,15 @@ fun dispatch_msg(out, msg) =
   if method == "textDocument/references" then
     if not (has_td_pos params) then rpc.error(out, id, -32602, "invalid params"); return true end
     let path = uri_to_path (params.textDocument.uri)
-    let pos = params.position
-    let refs = @.obs.references(path, pos.line + 1, pos.character + 1)
+    let p1 = req_pos1(path, params.position)
+    let inc_decl = if params.context != nil and params.context.includeDeclaration == false then false else true end
+    let refs = @.obs.references(path, p1.line, p1.col)
     let locs = grow ()
     if refs != nil then
       for rf in refs do
-        locs:push [ uri = path_to_uri (rf.file), range = lsp_range rf ]
+        if inc_decl or rf.is_def != true then
+          locs:push [ uri = path_to_uri (rf.file), range = lsp_range_in(rf.file, rf) ]
+        end
       end
     end
     rpc.reply(out, id, locs)
@@ -485,12 +776,17 @@ fun dispatch_msg(out, msg) =
   if method == "textDocument/documentHighlight" then
     if not (has_td_pos params) then rpc.error(out, id, -32602, "invalid params"); return true end
     let path = uri_to_path (params.textDocument.uri)
-    let pos = params.position
-    let refs = @.obs.references(path, pos.line + 1, pos.character + 1)
+    let p1 = req_pos1(path, params.position)
+    let refs = @.obs.references(path, p1.line, p1.col)
     let out_hl = grow ()
     if refs != nil then
       for rf in refs do
-        if rf.file == path then out_hl:push [ range = lsp_range rf, kind = 1 ] end
+        if rf.file == path then
+          out_hl:push [
+            range = lsp_range_in(path, rf),
+            kind  = if rf.is_def == true then 3 else 2 end
+          ]
+        end
       end
     end
     rpc.reply(out, id, out_hl)
@@ -503,14 +799,12 @@ fun dispatch_msg(out, msg) =
   if method == "textDocument/prepareRename" then
     if not (has_td_pos params) then rpc.error(out, id, -32602, "invalid params"); return true end
     let path = uri_to_path (params.textDocument.uri)
-    let pos = params.position
-    let l1 = pos.line + 1
-    let c1 = pos.character + 1
-    let refs = @.obs.references(path, l1, c1)
+    let p1 = req_pos1(path, params.position)
+    let refs = @.obs.references(path, p1.line, p1.col)
     var best = nil
     if refs != nil then
       for rf in refs do
-        if rf.file == path and pos_in_range(rf, l1, c1) then best = lsp_range rf end
+        if rf.file == path and pos_in_range(rf, p1.line, p1.col) then best = lsp_range_in(path, rf) end
       end
     end
     if best == nil then rpc.reply(out, id, json.null) else rpc.reply(out, id, best) end
@@ -518,11 +812,13 @@ fun dispatch_msg(out, msg) =
   end
   if method == "textDocument/rename" then
     if not (has_td_pos params) or params.newName == nil then rpc.error(out, id, -32602, "invalid params"); return true end
+    if not (is_valid_ident (params.newName)) then rpc.error(out, id, -32602, "invalid identifier for rename"); return true end
     let path = uri_to_path (params.textDocument.uri)
-    let pos = params.position
-    let refs = @.obs.references(path, pos.line + 1, pos.character + 1)
+    let p1 = req_pos1(path, params.position)
+    let refs = @.obs.references(path, p1.line, p1.col)
     let changes = []
     let seen_ed = []
+    var any_ed = false
     if refs != nil then
       for rf in refs do
         let u = path_to_uri (rf.file)
@@ -530,11 +826,13 @@ fun dispatch_msg(out, msg) =
         if seen_ed[ek] == nil then
           seen_ed[ek] = true
           if changes[u] == nil then changes[u] = grow () end
-          changes[u]:push [ range = lsp_range rf, newText = params.newName ]
+          changes[u]:push [ range = lsp_range_in(rf.file, rf), newText = params.newName ]
+          any_ed = true
         end
       end
     end
-    rpc.reply(out, id, [ changes = changes ])
+    if not any_ed then rpc.reply(out, id, json.null)
+    else rpc.reply(out, id, [ changes = changes ]) end
     return true
   end
   if method == "textDocument/signatureHelp" then
@@ -550,10 +848,10 @@ fun dispatch_msg(out, msg) =
     if raw != nil then
       for ih in raw do
         out_h:push [
-          position    = lsp_pos(ih.line, ih.col),
+          position    = lsp_pos_in(path, ih.line, ih.col),
           label       = ih.label,
           kind        = ih.kind,
-          paddingLeft = true
+          paddingLeft = not (ih.label:starts_with ":")
         ]
       end
     end
@@ -569,7 +867,7 @@ fun dispatch_msg(out, msg) =
         out_ws:push [
           name     = s.name,
           kind     = sym_kind (s.kind),
-          location = [ uri = path_to_uri (s.file), range = lsp_range s ]
+          location = [ uri = path_to_uri (s.file), range = lsp_range_in(s.file, s) ]
         ]
       end
     end
@@ -595,6 +893,8 @@ fun main () =
       running = dispatch_msg(out, msg)
     end
   end
+  if exit_code != 0 then @sys.exit exit_code end
+  nil
 end
 
 main ()

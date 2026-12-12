@@ -1,0 +1,31 @@
+-- t05_typed_fields: valid typed table/struct field annotations in `quartz check`
+type Point [x = dbl, y = dbl] = def
+  fun new(cls, x: dbl, y: dbl): Point = cls [x = x, y = y]
+  fun norm2(self: Point): dbl = self.x * self.x + self.y * self.y
+  fun move(self: Point, dx: dbl, dy: dbl) =
+    self.x = self.x + dx
+    self.y = self.y + dy
+  end
+end
+
+type Holder [pt = Point, next = type.opt type.self, tags = grow.i32] = def
+  fun get_x(self: Holder): dbl = self.pt.x
+  fun bump(self: Holder): int = self.tags[0] + 1
+end
+
+fun use_point(p: Point): dbl =
+  p:move(1.0, 2.0)
+  p:norm2 ()
+end
+
+fun use_holder(h: Holder): dbl =
+  h.pt = Point [y = 4.0, x = 3.0]
+  h.next = nil
+  h:get_x () + dbl (h:bump ())
+end
+
+let p0: Point = Point [x = 3.0, y = 4.0]
+print (use_point p0)
+let gv = grow.i32 1
+let h0 = Holder [pt = p0, next = nil, tags = gv]
+print (use_holder h0)

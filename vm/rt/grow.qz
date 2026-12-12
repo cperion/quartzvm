@@ -52,7 +52,8 @@ c.unit grow_mod = do
 
   fun reg_builtins tbl prefix specs =
     for s in specs do
-      vm_set_field(tbl, s.name, mk_ptr (vm_mk_builtin(prefix .. s.name, s.nargs, BuiltinFn (s.fn), if s.world == true then 0 else 1 end)))
+      let pure = if s.world == true then 0 else if s.mutates == true then 2 else 1 end
+      vm_set_field(tbl, s.name, mk_ptr (vm_mk_builtin(prefix .. s.name, s.nargs, BuiltinFn (s.fn), pure)))
     end
   end
 
@@ -111,6 +112,9 @@ c.unit grow_mod = do
   fun grow_header(kind, meta) = c.within do u32 kind | (class_for meta << 8) end
 
   export fun grow_set_meta(g: ptr ObjGrow, meta: ptr ObjTable): void =
+    if meta != null and (meta.h.flags & u8 OF_SCHEMA) != u8 0 then
+      vm_error "cannot attach table schema metatable to grow"
+    end
     let na = (g.h.aux & u32 255) | (class_for meta << 8)
     g.meta = meta
     if na != g.h.aux then g.h.aux = na; g_vm.shape_epoch = g_vm.shape_epoch + 1 end
@@ -763,7 +767,9 @@ c.unit grow_mod = do
     let cname = if d == 1 then "_s0_concat" else "_s1_concat" end
     let fc = def_builtin ("gb" .. cname) (fun a n r do
       if can_fast_concat(a[0], a[1]) then return grow_concat_on(d, a[0], a[1], r) end
-      if r == null then vm_error "attempt to concatenate unsupported values" end
+      if r == null then
+        return c.call_list(vm_prim2_m, [PRIM_CONCAT, a[0], a[1], (ptr Val) null, (ptr Val) null, u32 0, u32 0, u32 0])
+      end
       c.call_list(vm_prim2_m, [PRIM_CONCAT, a[0], a[1], r.regs, r.fp, r.extent, r.mask, r.rawmask])
     end)
     grow_s_fns:push [ name = cname, nargs = 2, fn = fc ]
@@ -817,8 +823,8 @@ c.unit grow_mod = do
       t = table_new_unrooted ()
       g_grow_ns = t
       reg_builtins t "@grow." [
-        [ name = "push",    nargs = 2, fn = gb_push_fn ],
-        [ name = "pop",     nargs = 1, fn = gb_pop ],
+        [ name = "push",    nargs = 2, fn = gb_push_fn, mutates = true ],
+        [ name = "pop",     nargs = 1, fn = gb_pop, mutates = true ],
         [ name = "collect", nargs = 0, fn = gb_collect ]
       ]
     end

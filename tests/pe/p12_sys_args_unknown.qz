@@ -1,0 +1,3 @@
+-- @.sys.args is the same world input as @.args: unknown at compile time, read when the program runs
+-- (an AOT .qbin must see its own argv, not the compile run's).
+print @.sys.args.len

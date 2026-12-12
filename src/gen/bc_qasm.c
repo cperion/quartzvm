@@ -9197,10 +9197,52 @@ void asm_prelude(const char *text) {
       continue;
     }
     asm_set_loc(NULL, ds->line);
-    QLit *lp = &ds->obj;
-    Val ov = (lp->kind == 0) ? lp->v : asm_resolve_name(lp->name);
-    QLit *lp_1 = &ds->val;
-    table_set_slot(&ov, SYM_META, (lp_1->kind == 0) ? lp_1->v : asm_resolve_name(lp_1->name), NULL, NULL, (uint32_t)0, (uint32_t)0);
+    QLit *lp = &ds->val;
+    Val mv = (lp->kind == 0) ? lp->v : asm_resolve_name(lp->name);
+    if (((g_meta_type != NULL) && (mv == MKPTR(g_meta_type))) || ((g_opt_meta != NULL) && (mv == MKPTR(g_opt_meta)))) {
+      QLit *lp_1 = &ds->obj;
+      Val ov = (lp_1->kind == 0) ? lp_1->v : asm_resolve_name(lp_1->name);
+      table_set_slot(&ov, SYM_META, mv, NULL, NULL, (uint32_t)0, (uint32_t)0);
+      if (IS_PTR(ov) && (((ObjHeader *)AS_PTR(ov))->type == OBJ_TABLE)) {
+        int is_opt = (int)((g_opt_meta != NULL) && (mv == MKPTR(g_opt_meta)));
+        int is_checked = (int)(table_get((ObjTable *)AS_PTR(ov), (uint32_t)FSYM_AT_CHECKED) == V_TRUE);
+        if ((is_opt != 0) || (is_checked != 0)) {
+          ((ObjHeader *)AS_PTR(ov))->flags = ((ObjHeader *)AS_PTR(ov))->flags | (uint8_t)OF_SEALED;
+        }
+      }
+    }
+  }
+  for (int32_t i = (int32_t)0; i < cp_1->ddecls.len; i++) {
+    DataDecl *dd = &cp_1->ddecls.data[i];
+    if ((dd->kind == DK_TABLE) && IS_PTR(g_globals[dd->g]) && (((ObjHeader *)AS_PTR(g_globals[dd->g]))->type == OBJ_TABLE)) {
+      ObjTable *t = (ObjTable *)AS_PTR(g_globals[dd->g]);
+      if ((g_meta_type != NULL) && (shape_meta(t->h.aux) == g_meta_type) && (table_get(t, (uint32_t)FSYM_AT_FIELDS) != V_NIL)) {
+        (void)schema_rebuild_pass1(t);
+      }
+    }
+  }
+  for (int32_t i = (int32_t)0; i < cp_1->ddecls.len; i++) {
+    DataDecl *dd = &cp_1->ddecls.data[i];
+    if ((dd->kind == DK_TABLE) && IS_PTR(g_globals[dd->g]) && (((ObjHeader *)AS_PTR(g_globals[dd->g]))->type == OBJ_TABLE)) {
+      ObjTable *t = (ObjTable *)AS_PTR(g_globals[dd->g]);
+      if ((g_meta_type != NULL) && (shape_meta(t->h.aux) == g_meta_type) && (table_get(t, (uint32_t)FSYM_AT_FIELDS) != V_NIL)) {
+        schema_rebuild_pass2(t);
+      }
+    }
+  }
+  for (int32_t i = (int32_t)0; i < cp_1->dsets.len; i++) {
+    DataSet *ds = &cp_1->dsets.data[i];
+    if (ds->kind != SK_META) {
+      continue;
+    }
+    asm_set_loc(NULL, ds->line);
+    QLit *lp = &ds->val;
+    Val mv = (lp->kind == 0) ? lp->v : asm_resolve_name(lp->name);
+    if (!(((g_meta_type != NULL) && (mv == MKPTR(g_meta_type))) || ((g_opt_meta != NULL) && (mv == MKPTR(g_opt_meta))))) {
+      QLit *lp_1 = &ds->obj;
+      Val ov = (lp_1->kind == 0) ? lp_1->v : asm_resolve_name(lp_1->name);
+      table_set_slot(&ov, SYM_META, mv, NULL, NULL, (uint32_t)0, (uint32_t)0);
+    }
   }
   t_unwind = unw.prev;
   gc_immortal_end();
@@ -9485,10 +9527,52 @@ Program *asm_load(const char *path) {
       continue;
     }
     asm_set_loc(NULL, ds->line);
-    QLit *lp = &ds->obj;
-    Val ov = (lp->kind == 0) ? lp->v : asm_resolve_name(lp->name);
-    QLit *lp_1 = &ds->val;
-    table_set_slot(&ov, SYM_META, (lp_1->kind == 0) ? lp_1->v : asm_resolve_name(lp_1->name), NULL, NULL, (uint32_t)0, (uint32_t)0);
+    QLit *lp = &ds->val;
+    Val mv = (lp->kind == 0) ? lp->v : asm_resolve_name(lp->name);
+    if (((g_meta_type != NULL) && (mv == MKPTR(g_meta_type))) || ((g_opt_meta != NULL) && (mv == MKPTR(g_opt_meta)))) {
+      QLit *lp_1 = &ds->obj;
+      Val ov = (lp_1->kind == 0) ? lp_1->v : asm_resolve_name(lp_1->name);
+      table_set_slot(&ov, SYM_META, mv, NULL, NULL, (uint32_t)0, (uint32_t)0);
+      if (IS_PTR(ov) && (((ObjHeader *)AS_PTR(ov))->type == OBJ_TABLE)) {
+        int is_opt = (int)((g_opt_meta != NULL) && (mv == MKPTR(g_opt_meta)));
+        int is_checked = (int)(table_get((ObjTable *)AS_PTR(ov), (uint32_t)FSYM_AT_CHECKED) == V_TRUE);
+        if ((is_opt != 0) || (is_checked != 0)) {
+          ((ObjHeader *)AS_PTR(ov))->flags = ((ObjHeader *)AS_PTR(ov))->flags | (uint8_t)OF_SEALED;
+        }
+      }
+    }
+  }
+  for (int32_t i = (int32_t)0; i < cp_1->ddecls.len; i++) {
+    DataDecl *dd = &cp_1->ddecls.data[i];
+    if ((dd->kind == DK_TABLE) && IS_PTR(g_globals[dd->g]) && (((ObjHeader *)AS_PTR(g_globals[dd->g]))->type == OBJ_TABLE)) {
+      ObjTable *t = (ObjTable *)AS_PTR(g_globals[dd->g]);
+      if ((g_meta_type != NULL) && (shape_meta(t->h.aux) == g_meta_type) && (table_get(t, (uint32_t)FSYM_AT_FIELDS) != V_NIL)) {
+        (void)schema_rebuild_pass1(t);
+      }
+    }
+  }
+  for (int32_t i = (int32_t)0; i < cp_1->ddecls.len; i++) {
+    DataDecl *dd = &cp_1->ddecls.data[i];
+    if ((dd->kind == DK_TABLE) && IS_PTR(g_globals[dd->g]) && (((ObjHeader *)AS_PTR(g_globals[dd->g]))->type == OBJ_TABLE)) {
+      ObjTable *t = (ObjTable *)AS_PTR(g_globals[dd->g]);
+      if ((g_meta_type != NULL) && (shape_meta(t->h.aux) == g_meta_type) && (table_get(t, (uint32_t)FSYM_AT_FIELDS) != V_NIL)) {
+        schema_rebuild_pass2(t);
+      }
+    }
+  }
+  for (int32_t i = (int32_t)0; i < cp_1->dsets.len; i++) {
+    DataSet *ds = &cp_1->dsets.data[i];
+    if (ds->kind != SK_META) {
+      continue;
+    }
+    asm_set_loc(NULL, ds->line);
+    QLit *lp = &ds->val;
+    Val mv = (lp->kind == 0) ? lp->v : asm_resolve_name(lp->name);
+    if (!(((g_meta_type != NULL) && (mv == MKPTR(g_meta_type))) || ((g_opt_meta != NULL) && (mv == MKPTR(g_opt_meta))))) {
+      QLit *lp_1 = &ds->obj;
+      Val ov = (lp_1->kind == 0) ? lp_1->v : asm_resolve_name(lp_1->name);
+      table_set_slot(&ov, SYM_META, mv, NULL, NULL, (uint32_t)0, (uint32_t)0);
+    }
   }
   t_unwind = unw_1.prev;
   gc_immortal_end();

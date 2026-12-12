@@ -1,6 +1,6 @@
 # Quartz Syntax & Language Reference
 
-Quartz (`.qz`) is a compact, expression-oriented, Microbe-inspired language compiled to **QuartzVM (`qvm`)** stack wordcode—executed directly via LBBV JIT by default in `quartz run`, or specialized ahead of time through **Transition-1 Partial Evaluation & Residualization** (`quartz emit` by default, or `quartz run --pe`).
+Quartz (`.qz`) is a compact, expression-oriented, Microbe-inspired language compiled to **QuartzVM (`qvm`)** stack wordcode—specialized first by one layer of **Transition-1 Partial Evaluation & Residualization** (on by default in `quartz run`, `quartz aot` and `quartz emit`), then executed by the LBBV JIT or compiled ahead of time to a `.qbin`.
 
 > **CLI:** `quartz run file.qz` · `quartz emit file.qz -o out.qasm` · `quartz check file.qz` · `quartz lsp` · `qvm out.qasm`
 
@@ -84,7 +84,7 @@ var  <name> [: T] = <expr>                     -- a mutable binding
 ### `let` (immutable) and `var` (mutable)
 ```quartz
 let x = 10                    -- immutable (folded/substituted when known)
-var count = 0                 -- mutable local or top-level global
+var count = 0                 -- mutable local; at top level, a global only if a function uses it
 count = count + 1
 
 let y = 20 in y * 2           -- expression-scoped let-in
@@ -372,12 +372,15 @@ fun dot(a: Vec2, b: Vec2): dbl do a.x * b.x + a.y * b.y end
 type Positive = def
   fun @check(self, v) = v is int and v > 0
 end
-type Point = def
-  fun norm2 self = self.x * self.x + self.y * self.y
+type Point [x = dbl, y = dbl] = def
+  fun norm2(self: Point): dbl = self.x * self.x + self.y * self.y
+end
+type Node [val = int, next = type.opt type.self] = def
+  fun new(cls, v: int, nxt: type.opt Node): Node = cls [val = v, next = nxt] end
 end
 let p: Positive = 7
 let pt = Point [x = 3.0, y = 4.0]
-print (Positive is type)      -- true (`is type` matches primitive types, unions, `meta`, `type`, and tables with `@check`)
+print (Positive is type)      -- true (`is type` matches primitive types, unions, `meta`, `type`, `type.opt`, and tables with `@check`)
 
 -- Generic / parameterized type constructors via `T: type`
 fun Option(T: type): type = type [
@@ -488,10 +491,13 @@ let guest = while_op(
 -- compile-time stack pointers (`sp`) into one flat `tailcall step__s1` loop.
 ```
 
-Notice the split CLI defaults fit this workflow directly:
-- **`quartz run` (`--no-pe` default):** instant startup for everyday `.qz` code; LBBV handles runtime specialization.
-- **`quartz check` (`sym_check` on by default, `--no-pe` to skip):** multi-error parsing (`BC_HOLE` recovery), bytecode verification, and symbolic type/flow checking.
-- **`quartz emit` (PE on by default) / `quartz run --pe`:** run Transition-1 PE ahead of time to burn away semantic adapters and emit lean standalone `.qasm` for `qvm`.
+The specialization holds even when unknown calls run first (parsing `@sys.args`, FFI, I/O): `guest` is a `let` global, and unknown code can mutate the object a `let` global holds but never rebind it, so PE keeps the binding. A `var` global is forgotten at every unknown call.
+
+The CLI defaults fit this workflow directly:
+- **`quartz run` (PE on, `--pe-budget=8`):** PE burns away semantic adapters and unrolls at most 8 known steps per function; LBBV handles runtime specialization. `--no-pe` skips it.
+- **`quartz aot` (PE on, `--pe-budget=8`):** the same residue, compiled with SBBV into a `.qbin` that loads without PE or JIT warm-up.
+- **`quartz emit` (PE on, `--pe-budget=8`):** emit the residue as standalone `.qasm` for `qvm`.
+- **`quartz check` (`sym_check` on, PE off):** multi-error parsing (`BC_HOLE` recovery), bytecode verification, and symbolic type/flow checking.
 
 ### Slow-Path Traps to Avoid
 
@@ -503,6 +509,6 @@ Notice the split CLI defaults fit this workflow directly:
    - Pushing an unknown runtime value into an initially unspecialized `grow` literal during PE widens its element kind to `grow val` (boxed slots). Use `grow.i32` / `grow.f64` / `grow.u8` (or a `[0, 0, ...]` literal initialized with known defaults before storing dynamic runtime inputs) so LBBV keeps emitting unboxed `GROW_GET_I32`/`GROW_SET_I32`/`GROW_GET_F64`.
 4. **String-key indexing (`st["r0"]`) on hot VM state tables:**
    - Dynamic string subscripting on tables (`t[k]`) goes through generic `GETI`/`SETI` table lookup rather than cached field offsets (`t.r0`) or integer-indexed `grow` (`st[0]`). Store VM state in scalar parameters (`r0..r7` when fixed), `.field` table accesses, or `grow.i32`/`grow.f64`.
-5. **Unlimited compile-time unrolling on huge constant bounds (`--pe-budget`, `--pe-rec`):**
-   - `--pe-budget=-1` (the default when `--pe`/`emit` is enabled) executes fully known loops at compile time; feed unknown inputs via `@.args`/I/O or pass `--pe-budget=N` when large constant inputs shouldn't unroll statically. If deep combinator chains exceed the `8`-level recursive specialization cap, raise `--pe-rec=N` (e.g. `--pe-rec=32`).
+5. **Unlimited compile-time unrolling on huge constant bounds (`--pe-budget`):**
+   - `run`, `aot` and `emit` all default to `--pe-budget=8`, which unrolls at most 8 steps per function. `--pe-budget=-1` executes fully known loops at compile time, however long: a `for i < 250000` with a known bound becomes 250,000 inlined copies. Feed unknown inputs via `@.args`/`@sys.args`/I/O, or pass `--pe-budget=N` explicitly. Known recursion inlines until the compiler's native stack slice runs low (about 180 nested calls), then becomes residual calls; tail-calling continuation chains do not nest and are unaffected.
    - **Always verify the residue:** `quartz emit file.qz` shows immediately whether your combinators collapsed into a clean `step__s1` loop (`tailcall step__s1`) or leaked residual `clo` / `tailcall_s` dispatches, and `quartz --stats --time` confirms LBBV version/stub counts.

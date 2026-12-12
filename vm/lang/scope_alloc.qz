@@ -1362,6 +1362,27 @@ fun emit_lang_scope_alloc () = c.within do
         if SA.grps[r].state == u8 ST_LOCAL then fp.sa_need[int (SA.grps[r].sc)] = u8 1 end
       end
       var int changed = 0
+      -- A dest-passing N_CALL clone places both the returned container and its transitive ST_RET
+      -- content in the caller's scope, so the call site's group must outlive its entire content chain.
+      for i in range(i32 0, SA.sites.len) do
+        let s = ref (SA.sites[i])
+        if nd(s.nid).k == N_CALL then
+          let dc = sa_dest_callee (s.nid)
+          if dc != NO_ID and fn_of(dc).sa_sum.builds_c != u8 0 then
+            let r = grp_find (s.grp)
+            let st0 = SA.grps[r].state; let sc0 = SA.grps[r].sc
+            var i32 cur = SA.grps[r].content
+            for step in range(0, 16) do
+              if cur == NO_GRP then break () end
+              let cr = grp_find cur
+              if cr == r then break () end
+              grp_promote(r, int (SA.grps[cr].state), int (SA.grps[cr].sc))
+              cur = SA.grps[cr].content
+            end
+            if SA.grps[r].state != st0 or SA.grps[r].sc != sc0 then changed = 1 end
+          end
+        end
+      end
       for i in range(i32 0, SA.sites.len) do
         let s = ref (SA.sites[i])
         let r = grp_find (s.grp)
@@ -1431,7 +1452,10 @@ fun emit_lang_scope_alloc () = c.within do
     end
     for i in range(i32 0, SA.sites.len) do
       let r = grp_find (SA.sites[i].grp)
-      if SA.grps[r].state == u8 ST_RET then out.builds = u8 1; break () end
+      if SA.grps[r].state == u8 ST_RET then
+        out.builds = u8 1
+        if r != gr then out.builds_c = u8 1 end
+      end
     end
   end
 
@@ -1454,6 +1478,7 @@ fun emit_lang_scope_alloc () = c.within do
     if (dst.ret_meta | src.ret_meta) != dst.ret_meta then dst.ret_meta = dst.ret_meta | src.ret_meta; ch = 1 end
     if (dst.uesc | src.uesc) != dst.uesc then dst.uesc = dst.uesc | src.uesc; ch = 1 end
     if (dst.ucesc | src.ucesc) != dst.ucesc then dst.ucesc = dst.ucesc | src.ucesc; ch = 1 end
+    if (dst.builds_c | src.builds_c) != dst.builds_c then dst.builds_c = dst.builds_c | src.builds_c; ch = 1 end
     -- For cyclic SCCs, `builds` starts optimistically at 1 and can only drop to 0 monotonically.
     if cyclic != 0 then
       if dst.builds != u8 0 and src.builds == u8 0 then dst.builds = u8 0; ch = 1 end

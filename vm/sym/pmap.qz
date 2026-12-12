@@ -1,0 +1,834 @@
+-- vm/sym/pmap.qz — Bump Arena (`SymArena`) & Canonical 16-Way Bitmap-Compressed Radix Trie (`PmHdr`)
+--
+-- Used for all persistent maps in `vm/sym/`:
+--   * `St.vrecs` : u32 -> ptr (const RecNode)
+--   * `St.rrecs` : u32 -> ptr (const RecNode)
+--   * `St.gw`    : u32 -> Val
+--   * `RecNode.fields` : u32 -> Val
+--
+-- `emit_sym_pmap_types ()` defines `ArenaSlab`, `SymArena`, `PmFlags`, `PmHdr`, `arena_*`,
+-- `pm_get`, `pm_iter`, and `pm_diff2` (so it can also be unit-tested standalone).
+-- `emit_sym_pmap_ops ()` instantiates `"val"` and `"rec"` mutators (`pm_put_*`, `pm_del_*`,
+-- `pm_filter_rec`, `pm_merge_*`) once `RecNode` and `is_u`/`is_k`/`payload` are in scope.
+
+import lib.c
+import lib.c_arena
+import vm.kit.c_kit
+import vm.spec.abi
+
+fun emit_sym_pmap_types () = c.within do
+  define PM_SLAB_CAP = lit(usize, "65536u")
+
+  enum PmFlags = [
+    PM_LEAF       = 1,
+    PM_HAS_PTR    = 2,
+    PM_HAS_SCOPED = 4
+  ]
+
+  struct ArenaSlab = forward
+  complete ArenaSlab [
+    next = ptr ArenaSlab,
+    cap  = usize
+  ]
+
+  struct SymArena = [
+    head     = ptr ArenaSlab,
+    cur_slab = ptr ArenaSlab,
+    cur      = ptr u8,
+    lim      = ptr u8
+  ]
+
+  -- 48-byte common trie node header (8-byte aligned), followed immediately on `SymArena` by:
+  --   PM_LEAF:   u64 val
+  --   PM_BRANCH: u64 ch[popcount(mask)]
+  struct PmHdr = [
+    gc_epoch = u32,
+    key      = u32,
+    mask     = u16,
+    shift    = u8,
+    flags    = u8,
+    count    = u32,
+    loc_mask = arr u64 4
+  ]
+
+  -- ---- Bump arena (`SymArena`) ----
+  fun slab_data s = c.within do
+    (ptr u8) s + sizeof ArenaSlab
+  end
+
+  static fun arena_alloc_slow(a: ptr SymArena, sz: usize): ptr void =
+    var (ptr ArenaSlab) s = a.cur_slab
+    if s != null then s = s.next end
+    for s != null and s.cap < sz do
+      s = s.next
+    end
+    if s == null then
+      let cap = select(sz > PM_SLAB_CAP, sz, PM_SLAB_CAP)
+      s = (ptr ArenaSlab) (malloc (sizeof ArenaSlab + cap))
+      oom_check s
+      s.cap = cap
+      s.next = null
+      if a.head == null then
+        a.head = s
+      else
+        -- Link right after `cur_slab` (or at tail if `cur_slab` was null) so `head` stays live
+        var (ptr ArenaSlab) tail = select(a.cur_slab != null, a.cur_slab, a.head)
+        for tail.next != null do tail = tail.next end
+        tail.next = s
+      end
+    end
+    let base = slab_data s
+    a.cur_slab = s
+    a.cur = base + sz
+    a.lim = base + s.cap
+    (ptr void) base
+  end
+
+  fun arena_alloc a sz = c.within do
+    let ap = a
+    let aligned = (usize sz + usize 7) & ~usize 7
+    var (ptr void) res = null
+    if ap.cur != null and usize (ap.lim - ap.cur) >= aligned then
+      res = (ptr void) (ap.cur)
+      ap.cur = ap.cur + aligned
+    else
+      res = arena_alloc_slow(ap, aligned)
+    end
+    res
+  end
+
+  fun arena_rewind a = c.within do
+    let ap = a
+    if ap.head != null then
+      let s = ap.head
+      let base = slab_data s
+      ap.cur_slab = s
+      ap.cur = base
+      ap.lim = base + s.cap
+    end
+    nil
+  end
+
+  fun arena_free a = c.within do
+    let ap = a
+    var (ptr ArenaSlab) s = ap.head
+    for s != null do
+      let nxt = s.next
+      free s
+      s = nxt
+    end
+    memset(ap, 0, sizeof SymArena)
+    nil
+  end
+
+  -- ---- Trie node payload & bit helpers ----
+  fun pm_popcnt m = c.within do
+    raw.expr(u32, "__builtin_popcount((unsigned)(" .. (c.u32 m)._c .. "))")
+  end
+
+  fun pm_ctz m = c.within do
+    raw.expr(u32, "__builtin_ctz((unsigned)(" .. (c.u32 m)._c .. "))")
+  end
+
+  fun pm_clz32 x = c.within do
+    raw.expr(u32, "__builtin_clz((unsigned)(" .. (c.u32 x)._c .. "))")
+  end
+
+  fun pm_count n = c.within do
+    let np = n
+    select(np == null, u32 0, np.count)
+  end
+
+  fun pm_is_leaf n = c.within do
+    int ((n.flags & u8 PM_LEAF) != u8 0)
+  end
+
+  fun pm_leaf_val_ptr n = c.within do
+    (ptr u64) ((ptr u8) n + sizeof PmHdr)
+  end
+
+  fun pm_leaf_cval_ptr n = c.within do
+    (ptr (const u64)) ((ptr (const u8)) n + sizeof PmHdr)
+  end
+
+  fun pm_ch n = c.within do
+    (ptr u64) ((ptr u8) n + sizeof PmHdr)
+  end
+
+  fun pm_cch n = c.within do
+    (ptr (const u64)) ((ptr (const u8)) n + sizeof PmHdr)
+  end
+
+  fun pm_slot_idx mask nib = c.within do
+    pm_popcnt (u32 mask & ((u32 1 << u32 nib) - u32 1))
+  end
+
+  fun pm_prefix k sh = c.within do
+    let kv = u32 k; let sv = int sh
+    select(sv >= 28, u32 0, kv & (~u32 0 << (sv + 4)))
+  end
+
+  fun pm_prefix_diff k1 k2 sh = c.within do
+    let d = u32 k1 ^ u32 k2; let sv = int sh
+    select(sv >= 28, u32 0, d >> (sv + 4))
+  end
+
+  fun pm_diff_shift k1 k2 = c.within do
+    let d = u32 k1 ^ u32 k2
+    int ((u32 31 - pm_clz32 d) & ~u32 3)
+  end
+
+  fun pm_node_sh n = c.within do
+    let np = n
+    select(pm_is_leaf np != 0, -1, int (np.shift))
+  end
+
+  -- ---- Non-recursive lookup ----
+  static fun pm_get(root: ptr (const PmHdr), key: u32): ptr (const u64) =
+    var (ptr (const PmHdr)) n = root
+    for n != null do
+      if (n.flags & u8 PM_LEAF) != u8 0 then
+        return select(n.key == key, pm_leaf_cval_ptr n, (ptr (const u64)) null)
+      end
+      if pm_prefix_diff key (n.key) (n.shift) != u32 0 then
+        return (ptr (const u64)) null
+      end
+      let nib = (key >> int (n.shift)) & u32 15
+      let bit = u32 1 << nib
+      if (u32 (n.mask) & bit) == u32 0 then
+        return (ptr (const u64)) null
+      end
+      let idx = pm_slot_idx (n.mask) nib
+      let cch = pm_cch n
+      if n.shift == u8 0 then
+        return ref (cch[idx])
+      end
+      n = (ptr (const PmHdr)) (uintptr (cch[idx]))
+    end
+    (ptr (const u64)) null
+  end
+
+  -- ---- Iterative ordered traversal (zero recursion, callback inlined by `lib/c.qz`) ----
+  fun pm_iter root cb = c.within do
+    let r0 = root
+    if r0 != null then
+      if pm_is_leaf r0 != 0 then
+        cb(r0.key, (pm_leaf_cval_ptr r0)[0])
+      else
+        var (arr (ptr (const PmHdr)) 8) stk = undef
+        var (arr u16 8) rem = undef
+        var int sp = 0
+        stk[0] = r0
+        rem[0] = r0.mask
+        for sp >= 0 do
+          let n = stk[sp]
+          let m = u32 (rem[sp])
+          if m == u32 0 then
+            sp = sp - 1
+          else
+            let nib = pm_ctz m
+            rem[sp] = u16 (m & ~(u32 1 << nib))
+            let idx = pm_slot_idx (n.mask) nib
+            let cch = pm_cch n
+            if n.shift == u8 0 then
+              cb(n.key | nib, cch[idx])
+            else
+              let ch = (ptr (const PmHdr)) (uintptr (cch[idx]))
+              if pm_is_leaf ch != 0 then
+                cb(ch.key, (pm_leaf_cval_ptr ch)[0])
+              else
+                sp = sp + 1
+                stk[sp] = ch
+                rem[sp] = ch.mask
+              end
+            end
+          end
+        end
+      end
+    end
+    nil
+  end
+
+  -- ---- Iterative 2-way diff (`a == b` subtrees skipped in O(1); `on_stop` via `break ()` or `return`) ----
+  -- `cb`: table `[ both = fun key va vb do ... end, only_a = fun key va do ... end, only_b = fun key vb do ... end ]`
+  fun pm_diff2 a0 b0 cb = c.within do
+    let pa0 = (ptr (const PmHdr)) a0
+    let pb0 = (ptr (const PmHdr)) b0
+    if pa0 != pb0 then
+      var (arr (ptr (const PmHdr)) 16) stk_a = undef
+      var (arr (ptr (const PmHdr)) 16) stk_b = undef
+      var (arr u32 16) stk_ma = undef
+      var (arr u32 16) stk_mb = undef
+      var (arr u32 16) stk_loop = undef
+      var (arr u32 16) stk_pfx = undef
+      var (arr i8 16) stk_sh = undef
+      var int sp = -1
+      var int pm_stop = 0
+
+      let push_pair = fun (aa, bb) do
+        if aa != bb and pm_stop == 0 then
+          if aa != null and bb != null and pm_is_leaf aa != 0 and pm_is_leaf bb != 0 and aa.key == bb.key then
+            let va = (pm_leaf_cval_ptr aa)[0]
+            let vb = (pm_leaf_cval_ptr bb)[0]
+            if va != vb and cb.both != nil then pm_stop = cb.both(aa.key, va, vb) end
+          else if aa == null and bb != null and pm_is_leaf bb != 0 then
+            if cb.only_b != nil then pm_stop = cb.only_b(bb.key, (pm_leaf_cval_ptr bb)[0]) end
+          else if bb == null and aa != null and pm_is_leaf aa != 0 then
+            if cb.only_a != nil then pm_stop = cb.only_a(aa.key, (pm_leaf_cval_ptr aa)[0]) end
+          else
+            let ref_n = select(aa != null, aa, bb)
+            var int sh = pm_node_sh ref_n
+            if aa != null and bb != null then
+              let shb = pm_node_sh bb
+              if shb > sh then sh = shb end
+              if aa.key != bb.key then
+                let dsh = pm_diff_shift (aa.key) (bb.key)
+                if dsh > sh then sh = dsh end
+              end
+            end
+            var u32 ma = u32 0
+            var u32 mb = u32 0
+            if aa != null then
+              ma = select(pm_node_sh aa == sh, u32 (aa.mask), u32 1 << ((aa.key >> sh) & u32 15))
+            end
+            if bb != null then
+              mb = select(pm_node_sh bb == sh, u32 (bb.mask), u32 1 << ((bb.key >> sh) & u32 15))
+            end
+            sp = sp + 1
+            stk_a[sp] = aa
+            stk_b[sp] = bb
+            stk_ma[sp] = ma
+            stk_mb[sp] = mb
+            stk_loop[sp] = ma | mb
+            stk_pfx[sp] = pm_prefix (ref_n.key) sh
+            stk_sh[sp] = i8 sh
+          end
+        end
+        nil
+      end
+
+      push_pair(pa0, pb0)
+      for sp >= 0 and pm_stop == 0 do
+        let lm = stk_loop[sp]
+        if lm == u32 0 then
+          sp = sp - 1
+        else
+          let nib = pm_ctz lm
+          let bit = u32 1 << nib
+          stk_loop[sp] = lm & ~bit
+          let aa = stk_a[sp]
+          let bb = stk_b[sp]
+          let in_a = (stk_ma[sp] & bit) != u32 0
+          let in_b = (stk_mb[sp] & bit) != u32 0
+          let sh = int (stk_sh[sp])
+          if sh == 0 then
+            if in_a and in_b then
+              let va = select(pm_is_leaf aa != 0, (pm_leaf_cval_ptr aa)[0], (pm_cch aa)[pm_slot_idx (aa.mask) nib])
+              let vb = select(pm_is_leaf bb != 0, (pm_leaf_cval_ptr bb)[0], (pm_cch bb)[pm_slot_idx (bb.mask) nib])
+              if va != vb and cb.both != nil then pm_stop = cb.both(stk_pfx[sp] | nib, va, vb) end
+            else if in_a then
+              if cb.only_a != nil then
+                pm_stop = cb.only_a(stk_pfx[sp] | nib, select(pm_is_leaf aa != 0, (pm_leaf_cval_ptr aa)[0], (pm_cch aa)[pm_slot_idx (aa.mask) nib]))
+              end
+            else
+              if cb.only_b != nil then
+                pm_stop = cb.only_b(stk_pfx[sp] | nib, select(pm_is_leaf bb != 0, (pm_leaf_cval_ptr bb)[0], (pm_cch bb)[pm_slot_idx (bb.mask) nib]))
+              end
+            end
+          else
+            var (ptr (const PmHdr)) ca = null
+            var (ptr (const PmHdr)) cb_n = null
+            if in_a then
+              ca = select(pm_node_sh aa == sh, (ptr (const PmHdr)) (uintptr ((pm_cch aa)[pm_slot_idx (aa.mask) nib])), aa)
+            end
+            if in_b then
+              cb_n = select(pm_node_sh bb == sh, (ptr (const PmHdr)) (uintptr ((pm_cch bb)[pm_slot_idx (bb.mask) nib])), bb)
+            end
+            push_pair(ca, cb_n)
+          end
+        end
+      end
+    end
+    nil
+  end
+
+  use [
+    arena_alloc  = arena_alloc,
+    arena_rewind = arena_rewind,
+    arena_free   = arena_free,
+    pm_popcnt    = pm_popcnt,
+    pm_ctz       = pm_ctz,
+    pm_clz32     = pm_clz32,
+    pm_is_leaf   = pm_is_leaf,
+    pm_leaf_val_ptr  = pm_leaf_val_ptr,
+    pm_leaf_cval_ptr = pm_leaf_cval_ptr,
+    pm_ch        = pm_ch,
+    pm_cch       = pm_cch,
+    pm_slot_idx  = pm_slot_idx,
+    pm_prefix    = pm_prefix,
+    pm_prefix_diff = pm_prefix_diff,
+    pm_diff_shift = pm_diff_shift,
+    pm_node_sh   = pm_node_sh,
+    pm_count     = pm_count,
+    pm_iter      = pm_iter,
+    pm_diff2     = pm_diff2
+  ]
+end
+
+fun emit_sym_pmap_ops () = c.within do
+  -- Parameterized leaf summary builder (`val_kind` is `"val"` or `"rec"` at C-gen time)
+  fun summarize_leaf val_kind v flags_out loc_out = c.within do
+    let vv = v
+    if val_kind == "val" then
+      let wv = Val vv
+      if is_k wv and is_ptr wv then flags_out = flags_out | u8 PM_HAS_PTR end
+      if is_u wv and payload wv != U_HERE and payload wv < SYM_RETS then
+        let ll = int (payload wv) - 1
+        if ll >= 0 and ll < int MAX_LOCALS then
+          loc_out[ll >> 6] = loc_out[ll >> 6] | (u64 1 << u64 (ll & 63))
+        end
+      end
+    else
+      let rp = (ptr (const RecNode)) (uintptr vv)
+      if rp.real != null then
+        flags_out = flags_out | u8 PM_HAS_PTR
+      else if rp.has_meta != u8 0 and is_k (rp.meta) and is_ptr (rp.meta) then
+        flags_out = flags_out | u8 PM_HAS_PTR
+      else if rp.fields != null and (rp.fields.flags & u8 PM_HAS_PTR) != u8 0 then
+        flags_out = flags_out | u8 PM_HAS_PTR
+      end
+      if rp.scid != 0 then flags_out = flags_out | u8 PM_HAS_SCOPED end
+      for wi in range(0, 4) do loc_out[wi] = loc_out[wi] | rp.loc_mask[wi] end
+    end
+    nil
+  end
+
+  fun mk_leaf_k val_kind arena key val = c.within do
+    let a = arena; let kk = u32 key; let vv = u64 val
+    let n = (ptr PmHdr) (arena_alloc a (sizeof PmHdr + sizeof u64))
+    n.gc_epoch = u32 0
+    n.key      = kk
+    n.mask     = u16 0
+    n.shift    = u8 0
+    n.flags    = u8 PM_LEAF
+    n.count    = u32 1
+    for wi in range(0, 4) do n.loc_mask[wi] = u64 0 end
+    summarize_leaf val_kind vv (n.flags) (n.loc_mask)
+    (pm_leaf_val_ptr n)[0] = vv
+    n
+  end
+
+  fun mk_branch_k val_kind arena pfx sh mask ch = c.within do
+    let a = arena; let pfxv = u32 pfx; let shv = int sh; let mv = u32 mask; let chp = ch
+    let cnt = pm_popcnt mv
+    let n = (ptr PmHdr) (arena_alloc a (sizeof PmHdr + usize cnt * sizeof u64))
+    n.gc_epoch = u32 0
+    n.key      = pfxv
+    n.mask     = u16 mv
+    n.shift    = u8 shv
+    n.flags    = u8 0
+    n.count    = u32 0
+    for wi in range(0, 4) do n.loc_mask[wi] = u64 0 end
+    let nch = pm_ch n
+    for i in range(u32 0, cnt) do
+      let cv = chp[i]
+      nch[i] = cv
+      if shv == 0 then
+        n.count = n.count + u32 1
+        summarize_leaf val_kind cv (n.flags) (n.loc_mask)
+      else
+        let cn = (ptr PmHdr) (uintptr cv)
+        n.count = n.count + cn.count
+        n.flags = n.flags | (cn.flags & u8 (PM_HAS_PTR | PM_HAS_SCOPED))
+        for wi in range(0, 4) do n.loc_mask[wi] = n.loc_mask[wi] | cn.loc_mask[wi] end
+      end
+    end
+    n
+  end
+
+  fun mk_pair_k val_kind arena k1 v1 k2 v2 = c.within do
+    let dsh = pm_diff_shift k1 k2
+    let pfx = pm_prefix k1 dsh
+    let n1 = (k1 >> dsh) & u32 15
+    let n2 = (k2 >> dsh) & u32 15
+    var (arr u64 2) ch = undef
+    let m = (u32 1 << n1) | (u32 1 << n2)
+    if n1 < n2 then ch[0] = v1; ch[1] = v2 else ch[0] = v2; ch[1] = v1 end
+    mk_branch_k val_kind arena pfx dsh m ch
+  end
+
+  let pm_ops = [ put = [], del = [], merge = [] ]
+  for val_kind in [ "val", "rec" ] do
+    let fn_put = "pm_put_" .. val_kind
+    let fn_del = "pm_del_" .. val_kind
+
+    -- Recursive `pm_put_{val,rec}` (depth <= 8)
+    let put_decl = fn_decl(fn_put, ["a", "n", "key", "val", "out_added"], [ptr SymArena, ptr PmHdr, u32, u64, ptr int], ptr PmHdr, [ link = "", attrs = "", cname = nil ], fun args do
+      (fun (a, n, key, val, out_added) do
+        c.within do
+          if n == null then
+            if out_added != null then out_added[0] = 1 end
+            return mk_leaf_k val_kind a key val
+          end
+          if pm_is_leaf n != 0 then
+            if n.key == key then
+              if out_added != null then out_added[0] = 0 end
+              if (pm_leaf_val_ptr n)[0] == val then return n end
+              return mk_leaf_k val_kind a key val
+            end
+            if out_added != null then out_added[0] = 1 end
+            let dsh = pm_diff_shift (n.key) key
+            if dsh == 0 then
+              return mk_pair_k val_kind a (n.key) ((pm_leaf_val_ptr n)[0]) key val
+            end
+            let nl = mk_leaf_k val_kind a key val
+            return mk_pair_k val_kind a (n.key) (u64 (uintptr n)) key (u64 (uintptr nl))
+          end
+          let sh = int (n.shift)
+          if pm_prefix_diff key (n.key) sh != u32 0 then
+            if out_added != null then out_added[0] = 1 end
+            let nl = mk_leaf_k val_kind a key val
+            return mk_pair_k val_kind a (n.key) (u64 (uintptr n)) key (u64 (uintptr nl))
+          end
+          let nib = (key >> sh) & u32 15
+          let bit = u32 1 << nib
+          let m = u32 (n.mask)
+          let cnt = pm_popcnt m
+          let idx = pm_slot_idx m nib
+          let och = pm_ch n
+          if sh == 0 then
+            if (m & bit) != u32 0 then
+              if out_added != null then out_added[0] = 0 end
+              if och[idx] == val then return n end
+              var (arr u64 16) ch = undef
+              for i in range(u32 0, cnt) do ch[i] = och[i] end
+              ch[idx] = val
+              return mk_branch_k val_kind a (n.key) 0 m ch
+            end
+            if out_added != null then out_added[0] = 1 end
+            var (arr u64 16) ch = undef
+            for i in range(u32 0, idx) do ch[i] = och[i] end
+            ch[idx] = val
+            for i in range(idx, cnt) do ch[i + u32 1] = och[i] end
+            return mk_branch_k val_kind a (n.key) 0 (m | bit) ch
+          end
+          var (arr u64 16) ch = undef
+          if (m & bit) != u32 0 then
+            let oc = (ptr PmHdr) (uintptr (och[idx]))
+            let nc = (c.raw.expr(ptr PmHdr, fn_put .. "(" .. a._c .. ", " .. oc._c .. ", " .. key._c .. ", " .. val._c .. ", " .. out_added._c .. ")"))
+            if nc == oc then return n end
+            for i in range(u32 0, cnt) do ch[i] = och[i] end
+            ch[idx] = u64 (uintptr nc)
+            return mk_branch_k val_kind a (n.key) sh m ch
+          end
+          if out_added != null then out_added[0] = 1 end
+          let nl = mk_leaf_k val_kind a key val
+          for i in range(u32 0, idx) do ch[i] = och[i] end
+          ch[idx] = u64 (uintptr nl)
+          for i in range(idx, cnt) do ch[i + u32 1] = och[i] end
+          mk_branch_k val_kind a (n.key) sh (m | bit) ch
+        end
+      end)(args[0], args[1], args[2], args[3], args[4])
+    end)
+
+    -- Recursive `pm_del_{val,rec}` (canonical pruning)
+    let del_decl = fn_decl(fn_del, ["a", "n", "key", "out_rem"], [ptr SymArena, ptr PmHdr, u32, ptr int], ptr PmHdr, [ link = "", attrs = "", cname = nil ], fun args do
+      (fun (a, n, key, out_rem) do
+        c.within do
+          if n == null then
+            if out_rem != null then out_rem[0] = 0 end
+            return (ptr PmHdr) null
+          end
+          if pm_is_leaf n != 0 then
+            if n.key == key then
+              if out_rem != null then out_rem[0] = 1 end
+              return (ptr PmHdr) null
+            end
+            if out_rem != null then out_rem[0] = 0 end
+            return n
+          end
+          let sh = int (n.shift)
+          if pm_prefix_diff key (n.key) sh != u32 0 then
+            if out_rem != null then out_rem[0] = 0 end
+            return n
+          end
+          let nib = (key >> sh) & u32 15
+          let bit = u32 1 << nib
+          let m = u32 (n.mask)
+          if (m & bit) == u32 0 then
+            if out_rem != null then out_rem[0] = 0 end
+            return n
+          end
+          let cnt = pm_popcnt m
+          let idx = pm_slot_idx m nib
+          let och = pm_ch n
+          if sh == 0 then
+            if out_rem != null then out_rem[0] = 1 end
+            let nm = m & ~bit
+            if pm_popcnt nm == u32 1 then
+              let rem_nib = pm_ctz nm
+              let rem_idx = select(idx == u32 0, u32 1, u32 0)
+              return mk_leaf_k val_kind a (n.key | rem_nib) (och[rem_idx])
+            end
+            var (arr u64 16) ch = undef
+            var u32 j = u32 0
+            for i in range(u32 0, cnt) do
+              if i != idx then ch[j] = och[i]; j = j + u32 1 end
+            end
+            return mk_branch_k val_kind a (n.key) 0 nm ch
+          end
+          let oc = (ptr PmHdr) (uintptr (och[idx]))
+          let nc = (c.raw.expr(ptr PmHdr, fn_del .. "(" .. a._c .. ", " .. oc._c .. ", " .. key._c .. ", " .. out_rem._c .. ")"))
+          if nc == oc then return n end
+          if nc != null then
+            var (arr u64 16) ch = undef
+            for i in range(u32 0, cnt) do ch[i] = och[i] end
+            ch[idx] = u64 (uintptr nc)
+            return mk_branch_k val_kind a (n.key) sh m ch
+          end
+          let nm = m & ~bit
+          if pm_popcnt nm == u32 1 then
+            let rem_idx = select(idx == u32 0, u32 1, u32 0)
+            return (ptr PmHdr) (uintptr (och[rem_idx]))
+          end
+          var (arr u64 16) ch = undef
+          var u32 j = u32 0
+          for i in range(u32 0, cnt) do
+            if i != idx then ch[j] = och[i]; j = j + u32 1 end
+          end
+          mk_branch_k val_kind a (n.key) sh nm ch
+        end
+      end)(args[0], args[1], args[2], args[3])
+    end)
+
+    pm_ops.put[val_kind] = put_decl
+    pm_ops.del[val_kind] = del_decl
+  end
+
+  -- ---- Bottom-up `pm_filter_rec(a, n, pred_node, pred_leaf, ctx)` ----
+  -- `pred_node(n, ctx) == 0` skips the entire subtree in O(1) (returns `n` untouched).
+  -- `pred_leaf(key, val, ctx) == 0` drops the leaf.
+  static fun pm_filter_rec(
+    a: ptr SymArena,
+    n: ptr PmHdr,
+    pred_node: ptr (fun (ptr (const PmHdr), ptr void): int),
+    pred_leaf: ptr (fun (u32, u64, ptr void): int),
+    ctx: ptr void
+  ): ptr PmHdr =
+    if n == null then return (ptr PmHdr) null end
+    if pred_node != null and pred_node(n, ctx) == 0 then return n end
+    if pm_is_leaf n != 0 then
+      let keep = pred_leaf(n.key, (pm_leaf_val_ptr n)[0], ctx)
+      return select(keep != 0, n, (ptr PmHdr) null)
+    end
+    let sh = int (n.shift)
+    let m = u32 (n.mask)
+    let och = pm_ch n
+    var (arr u64 16) out_ch = undef
+    var u32 out_m = u32 0
+    var u32 out_cnt = u32 0
+    var int changed = 0
+    var u32 rem = m
+    var u32 oi = u32 0
+    for rem != u32 0 do
+      let nib = pm_ctz rem
+      let bit = u32 1 << nib
+      rem = rem & ~bit
+      if sh == 0 then
+        let vv = och[oi]
+        if pred_leaf(n.key | nib, vv, ctx) != 0 then
+          out_m = out_m | bit
+          out_ch[out_cnt] = vv
+          out_cnt = out_cnt + u32 1
+        else
+          changed = 1
+        end
+      else
+        let oc = (ptr PmHdr) (uintptr (och[oi]))
+        let nc = pm_filter_rec(a, oc, pred_node, pred_leaf, ctx)
+        if nc != oc then changed = 1 end
+        if nc != null then
+          out_m = out_m | bit
+          out_ch[out_cnt] = u64 (uintptr nc)
+          out_cnt = out_cnt + u32 1
+        end
+      end
+      oi = oi + u32 1
+    end
+    if changed == 0 then return n end
+    if out_cnt == u32 0 then return (ptr PmHdr) null end
+    if out_cnt == u32 1 then
+      if sh == 0 then
+        let single_nib = pm_ctz out_m
+        return mk_leaf_k "rec" a (n.key | single_nib) (out_ch[0])
+      end
+      return (ptr PmHdr) (uintptr (out_ch[0]))
+    end
+    mk_branch_k "rec" a (n.key) sh out_m out_ch
+  end
+
+  -- ---- Bottom-up n-way merge (`pm_merge_{val,rec}`) ----
+  -- `cb_leaf(key, vals, pmask, n, ctx, out_keep) -> merged_u64`.
+  -- Note: `pmask` is a pointer to `u8[n]` (1 if key present on path `i`, 0 if absent — supports any `n`!).
+  for val_kind in [ "val", "rec" ] do
+    let fn_merge = "pm_merge_" .. val_kind
+    let m_decl = fn_decl(fn_merge, ["a", "roots", "n", "inter", "cb_leaf", "ctx"],
+      [ptr SymArena, ptr (ptr PmHdr), int, int, ptr (fun (u32, ptr u64, ptr u8, int, ptr void, ptr int): u64), ptr void],
+      ptr PmHdr, [ link = "", attrs = "", cname = nil ], fun args do
+        (fun (a, roots, n, inter, cb_leaf, ctx) do
+          c.within do
+            if n <= 0 then return (ptr PmHdr) null end
+            let r0 = roots[0]
+            var int all_same = 1
+            var (ptr PmHdr) first = null
+            for i in range(0, n) do
+              let ri = roots[i]
+              if ri != r0 then all_same = 0 end
+              if ri == null and inter != 0 then return (ptr PmHdr) null end
+              if first == null and ri != null then first = ri end
+            end
+            if all_same != 0 then return r0 end
+            if first == null then return (ptr PmHdr) null end
+
+            var int sh = pm_node_sh first
+            for i in range(0, n) do
+              let ri = roots[i]
+              if ri != null then
+                let rsh = pm_node_sh ri
+                if rsh > sh then sh = rsh end
+                if ri.key != first.key then
+                  let dsh = pm_diff_shift (ri.key) (first.key)
+                  if dsh > sh then sh = dsh end
+                end
+              end
+            end
+
+            -- Fast stack buffers for n <= 8, S0 fallback for wider merges
+            var (arr u64 8) s_vals = undef
+            var (arr u8 8) s_pres = undef
+            var (arr (ptr PmHdr) 8) s_sub = undef
+            var (arr u32 8) s_imask = undef
+            scoped S0:
+              var (ptr u64) vals = s_vals
+              var (ptr u8) pres = s_pres
+              var (ptr (ptr PmHdr)) sub = s_sub
+              var (ptr u32) imask = s_imask
+              if n > 8 then
+                vals  = (ptr u64) (cstk_alloc(0, usize n * sizeof u64))
+                pres  = (ptr u8)  (cstk_alloc(0, usize n * sizeof u8))
+                sub   = (ptr (ptr PmHdr)) (cstk_alloc(0, usize n * sizeof (ptr PmHdr)))
+                imask = (ptr u32) (cstk_alloc(0, usize n * sizeof u32))
+              end
+
+              if sh < 0 then
+                for i in range(0, n) do
+                  let ri = roots[i]
+                  if ri != null then
+                    pres[i] = u8 1
+                    vals[i] = (pm_leaf_val_ptr ri)[0]
+                  else
+                    pres[i] = u8 0
+                    vals[i] = u64 0
+                  end
+                end
+                var int keep = 1
+                let mv = cb_leaf(first.key, vals, pres, n, ctx, ref keep)
+                if keep == 0 then return (ptr PmHdr) null end
+                if r0 != null and pres[0] != u8 0 and mv == vals[0] then return r0 end
+                return mk_leaf_k val_kind a (first.key) mv
+              end
+
+              let pfx = pm_prefix (first.key) sh
+              var u32 loop_m = select(inter != 0, u32 65535, u32 0)
+              for i in range(0, n) do
+                let ri = roots[i]
+                var u32 im = u32 0
+                if ri != null then
+                  im = select(pm_node_sh ri == sh, u32 (ri.mask), u32 1 << ((ri.key >> sh) & u32 15))
+                end
+                imask[i] = im
+                if inter != 0 then loop_m = loop_m & im else loop_m = loop_m | im end
+              end
+
+              var (arr u64 16) out_ch = undef
+              var u32 out_m = u32 0
+              var u32 out_cnt = u32 0
+              var int same_r0 = int (r0 != null and pm_node_sh r0 == sh)
+              var u32 rem = loop_m
+              for rem != u32 0 do
+                let nib = pm_ctz rem
+                let bit = u32 1 << nib
+                rem = rem & ~bit
+                if sh == 0 then
+                  for i in range(0, n) do
+                    if (imask[i] & bit) != u32 0 then
+                      let ri = roots[i]
+                      pres[i] = u8 1
+                      vals[i] = select(pm_is_leaf ri != 0, (pm_leaf_val_ptr ri)[0], (pm_ch ri)[pm_slot_idx (ri.mask) nib])
+                    else
+                      pres[i] = u8 0
+                      vals[i] = u64 0
+                    end
+                  end
+                  var int keep = 1
+                  let mv = cb_leaf(pfx | nib, vals, pres, n, ctx, ref keep)
+                  if keep != 0 then
+                    out_m = out_m | bit
+                    out_ch[out_cnt] = mv
+                    if same_r0 != 0 then
+                      if (u32 (r0.mask) & bit) == u32 0 or mv != (pm_ch r0)[pm_slot_idx (r0.mask) nib] then same_r0 = 0 end
+                    end
+                    out_cnt = out_cnt + u32 1
+                  else if same_r0 != 0 and (u32 (r0.mask) & bit) != u32 0 then
+                    same_r0 = 0
+                  end
+                else
+                  for i in range(0, n) do
+                    if (imask[i] & bit) == u32 0 then
+                      sub[i] = (ptr PmHdr) null
+                    else
+                      let ri = roots[i]
+                      sub[i] = select(pm_node_sh ri == sh, (ptr PmHdr) (uintptr ((pm_ch ri)[pm_slot_idx (ri.mask) nib])), ri)
+                    end
+                  end
+                  let mc = c.raw.expr(ptr PmHdr, fn_merge .. "(" .. a._c .. ", " .. sub._c .. ", " .. n._c .. ", " .. inter._c .. ", " .. cb_leaf._c .. ", " .. ctx._c .. ")")
+                  if mc != null then
+                    out_m = out_m | bit
+                    out_ch[out_cnt] = u64 (uintptr mc)
+                    if same_r0 != 0 then
+                      if (u32 (r0.mask) & bit) == u32 0 or u64 (uintptr mc) != (pm_ch r0)[pm_slot_idx (r0.mask) nib] then same_r0 = 0 end
+                    end
+                    out_cnt = out_cnt + u32 1
+                  else if same_r0 != 0 and (u32 (r0.mask) & bit) != u32 0 then
+                    same_r0 = 0
+                  end
+                end
+              end
+              if same_r0 != 0 and out_m == u32 (r0.mask) then return r0 end
+              if out_cnt == u32 0 then return (ptr PmHdr) null end
+              if out_cnt == u32 1 then
+                if sh == 0 then
+                  let single_nib = pm_ctz out_m
+                  return mk_leaf_k val_kind a (pfx | single_nib) (out_ch[0])
+                end
+                return (ptr PmHdr) (uintptr (out_ch[0]))
+              end
+              return mk_branch_k val_kind a pfx sh out_m out_ch
+            end
+          end
+        end)(args[0], args[1], args[2], args[3], args[4], args[5])
+      end)
+    pm_ops.merge[val_kind] = m_decl
+  end
+
+  use [
+    pm_put_val   = pm_ops.put["val"],
+    pm_del_val   = pm_ops.del["val"],
+    pm_merge_val = pm_ops.merge["val"],
+    pm_put_rec   = pm_ops.put["rec"],
+    pm_del_rec   = pm_ops.del["rec"],
+    pm_merge_rec = pm_ops.merge["rec"],
+    mk_leaf_val  = fun arena key val do mk_leaf_k "val" arena key val end,
+    mk_leaf_rec  = fun arena key val do mk_leaf_k "rec" arena key val end
+  ]
+end

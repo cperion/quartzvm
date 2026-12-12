@@ -815,7 +815,11 @@ fun emit_lang_codegen () = c.within do
       if nm[0] != char 0 then
         emit_dup f
         push_kid_or_tmp(f, L.kids[np.koff + i], heavy[i])
+        let prev_sp = asm_get_span ()
+        let ksp = nd(L.kids[np.koff + i]).span
+        if ksp != u64 0 then asm_set_span ksp end
         emit_setf_s(f, nm)
+        asm_set_span prev_sp
       end
     end
   end

@@ -130,6 +130,7 @@ for c in EQ_SPECS:
     rules = [
       [ kind = "icmp", a = "INT",  b = "INT",  res = "BOOL", kern = c.op ],
       [ kind = "dcmp", a = "NUM",  b = "NUM",  res = "BOOL", kern = c.op ],
+      [ kind = "lit",  a = "NIL",  b = "NIL",  res = "BOOL", kern = (if c.name == "EQ" then "1" else "0" end) ],
       [ kind = "bits", a = "SAME", b = "SAME", res = "BOOL", kern = c.op ],
       [ kind = "lit",  a = "ANY",  b = "ANY",  res = "BOOL", kern = c.lit ]
     ]
@@ -335,7 +336,6 @@ tpl("MOV_IMM",        "d",     "$D = K64(); NEXT();")
 tpl("SWAP_RR",        "ds",    "Val tmp = $D; $D = $S; $S = tmp; NEXT();")
 tpl("LOAD_FP",        "d",     "$D = FPSLOT(HOLE_A); NEXT();")
 tpl("LOAD_FP_F",      "Df",    "$D = *(double*)((char*)fp + (intptr_t)HOLE_A); NEXT();")
-tpl("LOAD_FP_F2",     "Df Sf", "$D = *(double*)((char*)fp + (intptr_t)HOLE_A); $S = *(double*)((char*)fp + (intptr_t)HOLE_B); NEXT();")
 tpl("LOAD_FP_P",      "d",     "$D = FPSLOT(HOLE_A) & PTR_MASK; NEXT();")
 tpl("BUMP_EPOCH",     "",      "g_vm.shape_epoch++; NEXT();")
 tpl("SAVE_EPOCH_FP",  "",      "FPSLOT(HOLE_A) = MKINT(g_vm.shape_epoch); NEXT();")
@@ -730,6 +730,7 @@ tpl("GUARD_ARITY",   "d",
   "  if (_ph->nargs != (uint8_t)AU || _ph->vararg != 0) BAIL(); NEXT();")
 
 tpl("GET_FIELD",     "ds",   "$D = *(Val*)((char*)(uintptr_t)$S + (intptr_t)HOLE_A); NEXT();")
+tpl("GET_FIELD_G2F", "Df S", "$D = *(double*)((char*)(uintptr_t)$S + (intptr_t)HOLE_A); NEXT();")
 tpl("GET_FIELD_EXT", "ds",   "$D = *(Val*)((char*)((ObjTable*)(uintptr_t)$S)->ext + (intptr_t)HOLE_A); NEXT();")
 tpl("SET_FIELD",     "ds",   "*(Val*)((char*)(uintptr_t)$D + (intptr_t)HOLE_A) = $S; NEXT();")
 tpl("SET_FIELD_K",   "d",    "*(Val*)((char*)(uintptr_t)$D + (intptr_t)HOLE_A) = K64(); NEXT();")
@@ -852,83 +853,60 @@ tpl2("LAZY_STUB", "",
   "SPILL; double _fregs[8] = { f0, f1, f2, f3, f4, f5, f6, f7 }; const uint64_t* nip = (const uint64_t*)jit_resolve((void*)K64(), regs, fp, _fregs); RELOAD; ip = nip; VM_MUSTTAIL return vm_dispatch(VM_IPASS);")
 tpl("ERROR_STACK", "", "NOTE_IP; vm_error_stack();")
 
--- 3b. Superinstructions
+-- 3b. Superinstructions (4 data-driven classes over AWFY/JIT profiles)
+
+-- Class 1: Guard + Unbox collapse (5 x 11v = 55v)
+tpl("GUARD_TABLE_SHAPE_UNBOX", "d",
+  "if (TAG_OF($D) != TAG_PTR || ((ObjHeader*)AS_PTR($D))->type != OBJ_TABLE) BAIL(); ObjHeader* _h = (ObjHeader*)AS_PTR($D); if (_h->aux != AU) BAIL2(); $D = (Val)(uintptr_t)_h; NEXT();")
+tpl("GUARD_GROW_SHAPE_UNBOX", "d",
+  "if (TAG_OF($D) != TAG_PTR || ((ObjHeader*)AS_PTR($D))->type != OBJ_GROW) BAIL(); ObjHeader* _h = (ObjHeader*)AS_PTR($D); if (_h->aux != AU) BAIL2(); $D = (Val)(uintptr_t)_h; NEXT();")
+tpl("GUARD_TABLE_SHAPE", "d",
+  "if (TAG_OF($D) != TAG_PTR || ((ObjHeader*)AS_PTR($D))->type != OBJ_TABLE) BAIL(); if (((ObjHeader*)AS_PTR($D))->aux != AU) BAIL2(); NEXT();")
+tpl("GUARD_GROW_SHAPE", "d",
+  "if (TAG_OF($D) != TAG_PTR || ((ObjHeader*)AS_PTR($D))->type != OBJ_GROW) BAIL(); if (((ObjHeader*)AS_PTR($D))->aux != AU) BAIL2(); NEXT();")
+tpl("GUARD_SHAPE_UNBOX", "d",
+  "ObjHeader* _h = (ObjHeader*)AS_PTR($D); if (_h->aux != AU) BAIL(); $D = (Val)(uintptr_t)_h; NEXT();")
+
+-- Cross-block Load + Guard collapse across inplace_ok SK_PEEK (11 + 11 + 3*121 = 385v)
+tpl("LOAD_FP_GUARD_INT", "d",
+  "Val _v = FPSLOT(HOLE_A); $D = _v; if (TAG_OF(_v) != TAG_INT) BAIL(); NEXT();")
+tpl("LOAD_FP_GUARD_SHAPE_UNBOX", "d",
+  "Val _v = FPSLOT(HOLE_B); ObjHeader* _h = (ObjHeader*)AS_PTR(_v); if (_h->aux != AU) { $D = _v; BAIL(); } $D = (Val)(uintptr_t)_h; NEXT();")
+tpl("GET_FIELD_GUARD_GROW_SHAPE_UNBOX", "ds",
+  "Val _v = *(Val*)((char*)(uintptr_t)$S + (intptr_t)HOLE_B); if (TAG_OF(_v) != TAG_PTR || ((ObjHeader*)AS_PTR(_v))->type != OBJ_GROW) { $D = _v; BAIL(); } ObjHeader* _h = (ObjHeader*)AS_PTR(_v); if (_h->aux != AU) { $D = _v; BAIL2(); } $D = (Val)(uintptr_t)_h; NEXT();")
+tpl("GET_FIELD_GUARD_TABLE_SHAPE_UNBOX", "ds",
+  "Val _v = *(Val*)((char*)(uintptr_t)$S + (intptr_t)HOLE_B); if (TAG_OF(_v) != TAG_PTR || ((ObjHeader*)AS_PTR(_v))->type != OBJ_TABLE) { $D = _v; BAIL(); } ObjHeader* _h = (ObjHeader*)AS_PTR(_v); if (_h->aux != AU) { $D = _v; BAIL2(); } $D = (Val)(uintptr_t)_h; NEXT();")
+tpl("GET_FIELD_GUARD_SHAPE_UNBOX", "ds",
+  "Val _v = *(Val*)((char*)(uintptr_t)$S + (intptr_t)HOLE_B); ObjHeader* _h = (ObjHeader*)AS_PTR(_v); if (_h->aux != AU) { $D = _v; BAIL(); } $D = (Val)(uintptr_t)_h; NEXT();")
+
+-- Class 2: Unbox + Memory access (121 + 88 + 88 + 121 = 418v)
+tpl("UNBOX_PTR_GET_FIELD",   "ds",   "$S = $S & PTR_MASK; $D = *(Val*)((char*)(uintptr_t)$S + (intptr_t)HOLE_A); NEXT();")
+tpl("UNBOX_PTR_GET_FIELD_F", "Df S", "$S = $S & PTR_MASK; $D = *(double*)((char*)(uintptr_t)$S + (intptr_t)HOLE_A); NEXT();")
+tpl("UNBOX_PTR_SET_FIELD_F", "D Sf", "$D = $D & PTR_MASK; *(Val*)((char*)(uintptr_t)$D + (intptr_t)HOLE_A) = DBITS($S); NEXT();")
+tpl("GUARD_SHAPE_UNBOX_GROW_GET_U8", "ds",
+  "ObjGrow* _g = (ObjGrow*)AS_PTR($D); if (_g->h.aux != AU) BAIL(); uint32_t _i = (uint32_t)AS_INT($S); if (__builtin_expect(_i >= _g->len, 0)) { $D = (Val)(uintptr_t)_g; BAIL2(); } $D = (uint32_t)((uint8_t*)_g->data)[_i]; NEXT();")
+
+-- Class 3: Field RMW & Load-Compare-Branch (4 x 121v = 484v)
 tpl("FIELD_ADD_RI", "ds",
   "Val _v = *(Val*)((char*)(uintptr_t)$S + (intptr_t)HOLE_A);\n  int32_t _r;\n  if (__builtin_expect(__builtin_add_overflow(AS_INT(_v), B32, &_r), 0)) { $D = _v; BAIL(); }\n  $D = V_INTBASE | (uint32_t)_r;\n  *(Val*)((char*)(uintptr_t)$S + (intptr_t)HOLE_A) = $D;\n  NEXT();")
-tpl("FIELD_ADD_RR", "das",
-  "Val _v = *(Val*)((char*)(uintptr_t)$A + (intptr_t)HOLE_A);\n  int32_t _r;\n  if (__builtin_expect(__builtin_add_overflow(AS_INT(_v), AS_INT($B), &_r), 0)) { $D = _v; BAIL(); }\n  $D = V_INTBASE | (uint32_t)_r;\n  *(Val*)((char*)(uintptr_t)$A + (intptr_t)HOLE_A) = $D;\n  NEXT();")
-tpl("ADD_RI_ADD_RI", "ds",
-  "int32_t _r1, _r2;\n  if (__builtin_expect(__builtin_add_overflow(AS_INT($D), A32, &_r1), 0)) BAIL();\n  $D = (uint32_t)_r1;\n  if (__builtin_expect(__builtin_add_overflow(AS_INT($S), B32, &_r2), 0)) BAIL2();\n  $S = (uint32_t)_r2;\n  NEXT();")
-tpl("ADD_RI_ADD_RI_JMP", "ds",
-  "int32_t _r1, _r2;\n  if (__builtin_expect(__builtin_add_overflow(AS_INT($D), A32, &_r1), 0)) BAIL();\n  $D = (uint32_t)_r1;\n  if (__builtin_expect(__builtin_add_overflow(AS_INT($S), B32, &_r2), 0)) BAIL2();\n  $S = (uint32_t)_r2;\n  TARGET();")
-tpl("ADD_RI_INC_MOV_JMP", "das",
-  "int32_t _r1, _r2;\n  if (__builtin_expect(__builtin_add_overflow(AS_INT($A), A32, &_r1), 0)) BAIL();\n  $D = (uint32_t)_r1;\n  if (__builtin_expect(__builtin_add_overflow(AS_INT($B), B32, &_r2), 0)) BAIL2();\n  $B = (uint32_t)_r2;\n  $A = $D;\n  TARGET();")
-tpl("ADD_RI_JMP", "da",
-  "int32_t _r;\n  if (__builtin_expect(__builtin_add_overflow(AS_INT($A), A32, &_r), 0)) BAIL();\n  $D = (uint32_t)_r;\n  TARGET();")
-tpl("ADD_RR_JMP", "das",
-  "int32_t _r;\n  if (__builtin_expect(__builtin_add_overflow(AS_INT($A), AS_INT($B), &_r), 0)) BAIL();\n  $D = (uint32_t)_r;\n  TARGET();")
-tpl("ADD_RI_MOV", "das",
-  "int32_t _r;\n  if (__builtin_expect(__builtin_add_overflow(AS_INT($A), A32, &_r), 0)) BAIL();\n  $D = (uint32_t)_r; $B = $D;\n  NEXT();")
-tpl("ADD_RR_MOV", "das",
-  "int32_t _r;\n  if (__builtin_expect(__builtin_add_overflow(AS_INT($A), AS_INT($B), &_r), 0)) BAIL();\n  $D = (uint32_t)_r; $B = $D;\n  NEXT();")
-tpl("ADD_RI_MOV_DS_JMP", "das",
-  "int32_t _r;\n  if (__builtin_expect(__builtin_add_overflow(AS_INT($A), A32, &_r), 0)) BAIL();\n  $A = (uint32_t)_r; $D = $B;\n  TARGET();")
-tpl("ADD_RI_FMOV_JMP", "D Af Bf",
-  "int32_t _r;\n  if (__builtin_expect(__builtin_add_overflow(AS_INT($D), A32, &_r), 0)) BAIL();\n  $D = (uint32_t)_r; $A = $B;\n  TARGET();")
-tpl("MOV_RR_JMP", "ds", "$D = $S; TARGET();")
-tpl("FMOV_JMP", "Df Sf", "$D = $S; TARGET();")
-tpl("ADD_RI_BGE_RI", "d",
-  "int32_t _r;\n  if (__builtin_expect(__builtin_add_overflow(AS_INT($D), A32, &_r), 0)) BAIL();\n  $D = (uint32_t)_r;\n  if (_r >= B32) TARGET();\n  NEXT();")
-tpl("ADD_RI_BLT_RI", "d",
-  "int32_t _r;\n  if (__builtin_expect(__builtin_add_overflow(AS_INT($D), A32, &_r), 0)) BAIL();\n  $D = (uint32_t)_r;\n  if (_r < B32) TARGET();\n  NEXT();")
-tpl("ADD_RI_BGE_RR", "ds",
-  "int32_t _r;\n  if (__builtin_expect(__builtin_add_overflow(AS_INT($D), A32, &_r), 0)) BAIL();\n  $D = (uint32_t)_r;\n  if (_r >= AS_INT($S)) TARGET();\n  NEXT();")
-tpl("ADD_RI_BLT_RR", "ds",
-  "int32_t _r;\n  if (__builtin_expect(__builtin_add_overflow(AS_INT($D), A32, &_r), 0)) BAIL();\n  $D = (uint32_t)_r;\n  if (_r < AS_INT($S)) TARGET();\n  NEXT();")
-tpl("MUL_RI_ADD_RI", "da",
-  "int32_t _r1, _r2;\n  if (__builtin_expect(__builtin_mul_overflow(AS_INT($A), A32, &_r1), 0)) BAIL();\n  if (__builtin_expect(__builtin_add_overflow(_r1, B32, &_r2), 0)) { $D = (uint32_t)_r1; BAIL2(); }\n  $D = (uint32_t)_r2;\n  NEXT();")
-tpl("XMUL_XADD_FFKK", "Df Af", "$D = ($A * AS_DBL(K64())) + AS_DBL(K64B()); NEXT();")
-tpl("LOAD_FP_ADD_RR", "ds",
-  "Val _v = FPSLOT(HOLE_A);\n  int32_t _r;\n  if (__builtin_expect(__builtin_add_overflow(AS_INT(_v), AS_INT($S), &_r), 0)) { $D = _v; BAIL(); }\n  $D = (uint32_t)_r;\n  NEXT();")
-tpl("LOAD_FP_ADD_RR_MOV", "ds",
-  "Val _v = FPSLOT(HOLE_A);\n  int32_t _r;\n  if (__builtin_expect(__builtin_add_overflow(AS_INT(_v), AS_INT($S), &_r), 0)) { $D = _v; BAIL(); }\n  $D = (uint32_t)_r; $S = $D;\n  NEXT();")
-tpl("LOAD_FP_GUARD_INT",     "d",      "Val _v = FPSLOT(HOLE_A); $D = _v; if (TAG_OF(_v) != TAG_INT) BAIL(); NEXT();")
-tpl("LOAD_FP_GUARD_DBL",     "d",      "Val _v = FPSLOT(HOLE_A); $D = _v; if (!IS_DBL(_v)) BAIL(); NEXT();")
-tpl("LOAD_FP_GUARD_TABLE",   "d",      "Val _v = FPSLOT(HOLE_A); $D = _v; if (TAG_OF(_v) != TAG_PTR || ((ObjHeader*)AS_PTR(_v))->type != OBJ_TABLE) BAIL(); NEXT();")
-tpl("BOX_INT_SET_FIELD_ADD", "ds",     "$S = V_INTBASE | (uint32_t)$S; ObjTable* o = (ObjTable*)(uintptr_t)$D; *(Val*)((char*)o + (intptr_t)HOLE_A) = $S; o->h.aux = BU; NEXT();")
-tpl("BOX_PTR_SET_FIELD_ADD", "ds",     "$S = V_PTRBASE | $S; ObjTable* o = (ObjTable*)(uintptr_t)$D; *(Val*)((char*)o + (intptr_t)HOLE_A) = $S; o->h.aux = BU; NEXT();")
-tpl("MOV_IMM_SET_FIELD_ADD", "ds",     "$S = K64(); ObjTable* o = (ObjTable*)(uintptr_t)$D; *(Val*)((char*)o + (intptr_t)HOLE_A) = $S; o->h.aux = BU; NEXT();")
-tpl("UNBOX_PTR_GET_FIELD",   "ds",     "$S = $S & PTR_MASK; $D = *(Val*)((char*)(uintptr_t)$S + (intptr_t)HOLE_A); NEXT();")
-tpl("UNBOX_PTR_GET_FIELD_F", "Df S",   "$S = $S & PTR_MASK; $D = *(double*)((char*)(uintptr_t)$S + (intptr_t)HOLE_A); NEXT();")
-tpl("UNBOX_PTR_SET_FIELD",   "ds",     "$D = $D & PTR_MASK; *(Val*)((char*)(uintptr_t)$D + (intptr_t)HOLE_A) = $S; NEXT();")
-tpl("GET_FIELD_G2F",         "Df S",   "$D = *(double*)((char*)(uintptr_t)$S + (intptr_t)HOLE_A); NEXT();")
-tpl("GUARD_TABLE_SHAPE",     "d",      "if (TAG_OF($D) != TAG_PTR || ((ObjHeader*)AS_PTR($D))->type != OBJ_TABLE || ((ObjHeader*)AS_PTR($D))->aux != AU) BAIL(); NEXT();")
-tpl("GUARD_CLOSURE_PROTO",   "d",      "if (TAG_OF($D) != TAG_PTR || ((ObjHeader*)AS_PTR($D))->type != OBJ_CLOSURE || ((ObjClosure*)AS_PTR($D))->proto != (struct Proto*)K64()) BAIL(); NEXT();")
-tpl("GUARD_INT_INT",         "ds",     "if (TAG_OF($D) != TAG_INT || TAG_OF($S) != TAG_INT) BAIL(); NEXT();")
-tpl("GUARD_DBL_DBL",         "ds",     "if (!IS_DBL($D) || !IS_DBL($S)) BAIL(); NEXT();")
-tpl("STORE_FP_IMM2",         "",       "FPSLOT(HOLE_A) = K64(); FPSLOT(HOLE_B) = K64B(); NEXT();")
-tpl("BOX_INT_RET",           "",       "r0 = V_INTBASE | (uint32_t)r0; " .. RET1)
-tpl("MOV_RR_RET",            "d",      "r0 = $D; " .. RET1)
-tpl("F2G_RET",               "Df",     "r0 = DBITS($D); " .. RET1)
-tpl("BGE_RR_JMP",            "ds",     "if (AS_INT($D) >= AS_INT($S)) TARGET(); BAIL();")
-tpl("BLT_RR_JMP",            "ds",     "if (AS_INT($D) <  AS_INT($S)) TARGET(); BAIL();")
-tpl("BGE_RI_JMP",            "d",      "if (AS_INT($D) >= A32) TARGET(); BAIL();")
-tpl("BLT_RI_JMP",            "d",      "if (AS_INT($D) <  A32) TARGET(); BAIL();")
-tpl("LOAD_GLOBAL_JMP",       "d",      "$D = *(Val*)(uintptr_t)HOLE_A; TARGET();")
-tpl("LOAD_FP_JMP",           "d",      "$D = FPSLOT(HOLE_A); TARGET();")
-tpl("LOAD_FP2",              "ds",     "$D = FPSLOT(HOLE_A); $S = FPSLOT(HOLE_B); NEXT();")
-tpl("ADD_RI_MOV_SAME_JMP",   "ds",
-  "int32_t _r;\n  if (__builtin_expect(__builtin_add_overflow(AS_INT($S), A32, &_r), 0)) BAIL();\n  $D = (uint32_t)_r; $S = $D;\n  TARGET();")
-tpl("ADD_RR_MOV_JMP",        "das",
-  "int32_t _r;\n  if (__builtin_expect(__builtin_add_overflow(AS_INT($A), AS_INT($B), &_r), 0)) BAIL();\n  $D = (uint32_t)_r; $B = $D;\n  TARGET();")
-tpl("F2G_MOV_RR",            "D A Bf",     "$A = DBITS($B); $D = $A; NEXT();")
-tpl("MOV_RR_G2F",            "Df A B",     "$A = $B; $D = AS_DBL($A); NEXT();")
-tpl("F2G_SWAP_RR",           "D A Bf",     "$D = $A; $A = DBITS($B); NEXT();")
-tpl("G2F_XMUL_FFK",          "Df Af S",    "$A = AS_DBL($S); $D = $A * AS_DBL(K64()); NEXT();")
-tpl("G2F_XMUL_FFF",          "Df Af S",    "$A = AS_DBL($S); $D = $D * $A; NEXT();")
-tpl("I2F_XADD_FFF",          "Df Af S",    "$A = i2d(AS_INT($S)); $D = $D + $A; NEXT();")
-tpl("XADD_FFF_F2G",          "D Af Bf Sf", "$A = $B + $S; $D = DBITS($A); NEXT();")
-tpl("XADD_FFK_DIV_K",        "Df Af Bf",   "$A = $A + AS_DBL(K64()); $B = AS_DBL(K64B()); $D = $B / $A; NEXT();")
+for fc in [ [ op = "BNE_RI", cmp = "!=" ], [ op = "BEQ_RI", cmp = "==" ], [ op = "BLE_RI", cmp = "<=" ] ] do
+  tpl("GET_FIELD_" .. fc.op, "ds",
+    "Val _v = *(Val*)((char*)(uintptr_t)$S + (intptr_t)HOLE_A); $D = _v; if (AS_INT(_v) " .. fc.cmp .. " B32) TARGET(); NEXT();")
+end
+
+-- Class 4: Compact Frame & Resolved-Jump Ops (1 + 11 + 11 + 11 + 6*11 + 121 = 221v)
+tpl("STORE_FP_IMM2",    "",   "FPSLOT(HOLE_A) = K64(); FPSLOT(HOLE_B) = K64B(); NEXT();")
+tpl("LOAD_FP_STORE_FP", "d",  "Val _v = FPSLOT(HOLE_A); $D = _v; FPSLOT(HOLE_B) = _v; NEXT();")
+tpl("ADD_RI_JMP",       "d",
+  "int32_t _r; if (__builtin_expect(__builtin_add_overflow(AS_INT($D), A32, &_r), 0)) BAIL(); $D = (uint32_t)_r; TARGET();")
+tpl("BR_FALSY_JMP",     "d",  "if (IS_FALSY($D)) TARGET(); BAIL();")
+for br in [
+  [ op = "BGE_RI", cmp = ">=" ], [ op = "BGT_RI", cmp = ">"  ], [ op = "BLT_RI", cmp = "<"  ],
+  [ op = "BLE_RI", cmp = "<=" ], [ op = "BEQ_RI", cmp = "==" ], [ op = "BNE_RI", cmp = "!=" ]
+] do
+  tpl(br.op .. "_JMP", "d", "if (AS_INT($D) " .. br.cmp .. " A32) TARGET(); BAIL();")
+end
+tpl("GET_FIELD_JMP", "ds", "$D = *(Val*)((char*)(uintptr_t)$S + (intptr_t)HOLE_A); TARGET();")
 
 -- 3c. Vector Stencils (AVX2 + FMA for JIT st_vec_jit.c and Interpreter st_vec_int.c)
 -- Scalar preheader guards, range checks & register save/restore (zero AVX state)
@@ -1627,12 +1605,14 @@ fun rtpred(cls, x) =
   if cls == "INT" then "IS_INT(" .. x .. ")"
   else if cls == "DBL" then "IS_DBL(" .. x .. ")"
   else if cls == "NUM" then "(IS_INT(" .. x .. ") || IS_DBL(" .. x .. "))"
+  else if cls == "NIL" then "(" .. x .. " == V_NIL)"
   else "1" end
 end
 fun ttpred(cls, x) =
   if cls == "INT" then x .. " == TG_INT"
   else if cls == "DBL" then x .. " == TG_DBL"
   else if cls == "NUM" then "(" .. x .. " == TG_INT || " .. x .. " == TG_DBL)"
+  else if cls == "NIL" then x .. " == TG_NIL"
   else "1" end
 end
 fun rk_name k =

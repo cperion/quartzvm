@@ -7,8 +7,12 @@ let PI = 3.141592653589793
 let SOLAR_MASS = 4.0 * PI * PI
 let DAYS_PER_YEAR = 365.24
 
-type Body = def
-  fun new(cls, x: dbl, y: dbl, z: dbl, vx: dbl, vy: dbl, vz: dbl, mass: dbl) =
+type Body [
+  x = dbl, y = dbl, z = dbl,
+  vx = dbl, vy = dbl, vz = dbl,
+  mass = dbl
+] = def
+  fun new(cls, x: dbl, y: dbl, z: dbl, vx: dbl, vy: dbl, vz: dbl, mass: dbl): Body =
     cls [
       x = x,
       y = y,
@@ -19,7 +23,7 @@ type Body = def
       mass = mass * SOLAR_MASS
     ]
   end
-  fun offset_momentum(self, px: dbl, py: dbl, pz: dbl) =
+  fun offset_momentum(self: Body, px: dbl, py: dbl, pz: dbl) =
     self.vx = 0.0 - (px / SOLAR_MASS)
     self.vy = 0.0 - (py / SOLAR_MASS)
     self.vz = 0.0 - (pz / SOLAR_MASS)
@@ -77,34 +81,34 @@ fun create_bodies(): grow.val =
   var pz = 0.0
   var i = 0
   for i < bodies.len:
-    let b = bodies[i]
+    let b: Body = bodies[i]
     px = px + b.vx * b.mass
     py = py + b.vy * b.mass
     pz = pz + b.vz * b.mass
     i = i + 1
   end
-  let b0 = bodies[0]
+  let b0: Body = bodies[0]
   b0:offset_momentum(px, py, pz)
   bodies
 end
 
-type NBodySystem = def
-  fun new cls = cls [bodies = create_bodies()]
-  fun advance(self, dt: dbl) =
+type NBodySystem [bodies = grow.val] = def
+  fun new(cls): NBodySystem = cls [bodies = create_bodies()]
+  fun advance(self: NBodySystem, dt: dbl) =
     let bodies = self.bodies
     let n = bodies.len
     var i = 0
     for i < n:
-      let i_body = bodies[i]
+      let i_body: Body = bodies[i]
       var j = i + 1
       for j < n:
-        let j_body = bodies[j]
+        let j_body: Body = bodies[j]
         let dx = i_body.x - j_body.x
         let dy = i_body.y - j_body.y
         let dz = i_body.z - j_body.z
 
         let dSquared = dx * dx + dy * dy + dz * dz
-        let distance = libm.sqrt dSquared
+        let distance: dbl = libm.sqrt dSquared
         let mag = dt / (dSquared * distance)
 
         i_body.vx = i_body.vx - dx * j_body.mass * mag
@@ -121,28 +125,28 @@ type NBodySystem = def
 
     var k = 0
     for k < n:
-      let body = bodies[k]
+      let body: Body = bodies[k]
       body.x = body.x + dt * body.vx
       body.y = body.y + dt * body.vy
       body.z = body.z + dt * body.vz
       k = k + 1
     end
   end
-  fun energy(self): dbl =
+  fun energy(self: NBodySystem): dbl =
     var e = 0.0
     let bodies = self.bodies
     let n = bodies.len
     var i = 0
     for i < n:
-      let i_body = bodies[i]
+      let i_body: Body = bodies[i]
       e = e + 0.5 * i_body.mass * (i_body.vx * i_body.vx + i_body.vy * i_body.vy + i_body.vz * i_body.vz)
       var j = i + 1
       for j < n:
-        let j_body = bodies[j]
+        let j_body: Body = bodies[j]
         let dx = i_body.x - j_body.x
         let dy = i_body.y - j_body.y
         let dz = i_body.z - j_body.z
-        let distance = libm.sqrt (dx * dx + dy * dy + dz * dz)
+        let distance: dbl = libm.sqrt (dx * dx + dy * dy + dz * dz)
         e = e - (i_body.mass * j_body.mass) / distance
         j = j + 1
       end
@@ -156,7 +160,7 @@ fun run_all(scale: int): bool =
   var ok = true
   var rep = 0
   for rep < scale:
-    let system = NBodySystem:new()
+    let system: NBodySystem = NBodySystem:new()
     var step = 0
     for step < 250000:
       system:advance 0.01

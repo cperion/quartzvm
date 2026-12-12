@@ -229,6 +229,7 @@ typedef struct U64U64Map {
 } U64U64Map;
 
 typedef struct FnCacheKey {
+  uint16_t file_id;
   uint64_t name_hash;
   uint64_t code_hash;
 } FnCacheKey;
@@ -1082,6 +1083,7 @@ void obs_fn_begin(const Proto *q, int *out_hit) {
     g_obs.fn_facts = ObsFactVec_new(-1, 64);
     g_obs.fn_holes = ObsHoleVec_new(-1, 32);
   }
+  uint16_t fid = q->dbg->file_id;
   const Proto *qp = q;
   uint32_t h = (uint32_t)2166136261.0;
   const char *p = qp->name;
@@ -1089,8 +1091,7 @@ void obs_fn_begin(const Proto *q, int *out_hit) {
     h = (h ^ (uint32_t)(uint8_t)*p) * (uint32_t)16777619;
     p = p + 1;
   }
-  FnCacheKey key = (FnCacheKey){ .name_hash = (qp != NULL) ? h : (uint64_t)0, .code_hash = q->dbg->code_hash };
-  uint16_t fid = q->dbg->file_id;
+  FnCacheKey key = (FnCacheKey){ .file_id = fid, .name_hash = (qp != NULL) ? h : (uint64_t)0, .code_hash = q->dbg->code_hash };
   uint32_t anchor = q->dbg->anchor;
   int has_cursor = 0;
   if ((g_obs.cursor_fid == fid) && (g_obs.cursor_off != ~0u) && (q->dbg->body_len > (uint32_t)0)) {
@@ -1249,7 +1250,7 @@ void obs_fn_end(const Proto *q) {
     g_obs.fn_rec = 0;
     return;
   }
-  FnCacheKey key = (FnCacheKey){ .name_hash = g_obs.fn_name_hash, .code_hash = g_obs.fn_code_hash };
+  FnCacheKey key = (FnCacheKey){ .file_id = g_obs.fn_fid, .name_hash = g_obs.fn_name_hash, .code_hash = g_obs.fn_code_hash };
   int32_t idx = -1;
   int32_t *found = FnCacheMap_get_ptr(&g_obs.fn_idx, key);
   if (found != NULL) {
@@ -1745,81 +1746,172 @@ static Val obs_complete_fn(Val *a, int n, GcRoots *r) {
         }
       }
     } else {
-      uint64_t cur_fn = (uint64_t)0;
-      uint32_t best_fl = ~0u;
-      for (int32_t i = (int32_t)0; i < ms->symbols.len; i++) {
-        ObsSymbol *s = &ms->symbols.data[i];
-        if ((s->kind == (uint8_t)OSK_FN) && (s->body_span != (uint64_t)0) && (SPAN_FILE((uint64_t)s->body_span) == fid)) {
-          uint32_t b0 = SPAN_OFF((uint64_t)s->body_span);
-          uint32_t bl = (uint32_t)SPAN_LEN((uint64_t)s->body_span);
-          if ((off >= b0) && (off <= (b0 + bl)) && (bl <= best_fl)) {
-            best_fl = bl;
-            cur_fn = s->span;
+      int is_member = 0;
+      const SrcFile *sf_2 = src_get(fid);
+      if ((sf_2 != NULL) && (sf_2->data != NULL) && (off > (uint32_t)0)) {
+        int64_t ci = (int64_t)((off <= sf_2->len) ? off : sf_2->len) - (int64_t)1;
+        while (ci >= (int64_t)0) {
+          int ch = (int)(uint8_t)sf_2->data[ci];
+          if (((ch >= 97) && (ch <= 122)) || ((ch >= 65) && (ch <= 90)) || ((ch >= 48) && (ch <= 57)) || (ch == 95)) {
+            ci = ci - (int64_t)1;
+          } else {
+            break;
           }
+        }
+        while ((ci >= (int64_t)0) && ((sf_2->data[ci] == (char)32) || (sf_2->data[ci] == (char)9))) {
+          ci = ci - (int64_t)1;
+        }
+        if ((ci >= (int64_t)0) && ((sf_2->data[ci] == (char)46) || (sf_2->data[ci] == (char)58))) {
+          is_member = 1;
         }
       }
-      for (int32_t i = (int32_t)0; i < ms->symbols.len; i++) {
-        ObsSymbol *s = &ms->symbols.data[i];
-        if (SPAN_FILE((uint64_t)s->span) != fid) {
-          continue;
-        }
-        if ((s->parent_span != (uint64_t)0) && (s->parent_span != cur_fn)) {
-          continue;
-        }
-        int dup = 0;
-        for (int32_t i_1 = (int32_t)0; i_1 < i; i_1++) {
-          ObsSymbol *p = &ms->symbols.data[i_1];
-          if ((SPAN_FILE((uint64_t)p->span) == fid) && ((p->parent_span == (uint64_t)0) || (p->parent_span == cur_fn)) && (strcmp(p->name, s->name) == 0)) {
-            dup = 1;
-            break;
+      if (is_member == 0) {
+        uint64_t cur_fn = (uint64_t)0;
+        uint32_t best_fl = ~0u;
+        for (int32_t i = (int32_t)0; i < ms->symbols.len; i++) {
+          ObsSymbol *s = &ms->symbols.data[i];
+          if ((s->kind == (uint8_t)OSK_FN) && (s->body_span != (uint64_t)0) && (SPAN_FILE((uint64_t)s->body_span) == fid)) {
+            uint32_t b0 = SPAN_OFF((uint64_t)s->body_span);
+            uint32_t bl = (uint32_t)SPAN_LEN((uint64_t)s->body_span);
+            if ((off >= b0) && (off <= (b0 + bl)) && (bl <= best_fl)) {
+              best_fl = bl;
+              cur_fn = s->span;
+            }
           }
         }
-        if (dup != 0) {
-          continue;
+        if (cur_fn != (uint64_t)0) {
+          for (int32_t i = (int32_t)0; i < ms->symbols.len; i++) {
+            ObsSymbol *s = &ms->symbols.data[i];
+            if ((SPAN_FILE((uint64_t)s->span) != fid) || (s->parent_span != cur_fn)) {
+              continue;
+            }
+            int dup = 0;
+            for (int32_t i_1 = (int32_t)0; i_1 < i; i_1++) {
+              ObsSymbol *p = &ms->symbols.data[i_1];
+              if ((SPAN_FILE((uint64_t)p->span) == fid) && (p->parent_span == cur_fn) && (strcmp(p->name, s->name) == 0)) {
+                dup = 1;
+                break;
+              }
+            }
+            if (dup != 0) {
+              continue;
+            }
+            ObjTable *t = table_new_unrooted();
+            pins[1] = MKPTR(t);
+            const char *sv = (const char *)s->name;
+            GcRoots *rv = &gr;
+            const char *p = (sv != NULL) ? sv : (const char *)"";
+            vm_set_field(t, "label", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
+            const char *res_1 = "var";
+            switch ((int)s->kind) {
+              case OSK_FN: {
+                res_1 = "fn";
+                break;
+              }
+              case OSK_LET: {
+                res_1 = "let";
+                break;
+              }
+              case OSK_VAR: {
+                res_1 = "var";
+                break;
+              }
+              case OSK_PARAM: {
+                res_1 = "param";
+                break;
+              }
+              case OSK_TYPE: {
+                res_1 = "type";
+                break;
+              }
+              case OSK_META: {
+                res_1 = "meta";
+                break;
+              }
+            }
+            const char *sv_1 = (const char *)res_1;
+            GcRoots *rv_1 = &gr;
+            const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+            vm_set_field(t, "kind", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+            const char *sv_2 = (const char *)s->sig;
+            GcRoots *rv_2 = &gr;
+            const char *p_2 = (sv_2 != NULL) ? sv_2 : (const char *)"";
+            vm_set_field(t, "detail", MKPTR(grow_from_str(p_2, (uint32_t)strlen(p_2), rv_2)));
+            grow_push_raw(pins[0], pins[1], &gr);
+            pins[1] = V_NIL;
+          }
         }
-        ObjTable *t = table_new_unrooted();
-        pins[1] = MKPTR(t);
-        const char *sv = (const char *)s->name;
-        GcRoots *rv = &gr;
-        const char *p = (sv != NULL) ? sv : (const char *)"";
-        vm_set_field(t, "label", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
-        const char *res_1 = "var";
-        switch ((int)s->kind) {
-          case OSK_FN: {
-            res_1 = "fn";
-            break;
+        for (int32_t i = (int32_t)0; i < ms->symbols.len; i++) {
+          ObsSymbol *s = &ms->symbols.data[i];
+          if (s->parent_span != (uint64_t)0) {
+            continue;
           }
-          case OSK_LET: {
-            res_1 = "let";
-            break;
+          int dup = 0;
+          if (cur_fn != (uint64_t)0) {
+            for (int32_t i_1 = (int32_t)0; i_1 < ms->symbols.len; i_1++) {
+              ObsSymbol *p = &ms->symbols.data[i_1];
+              if ((SPAN_FILE((uint64_t)p->span) == fid) && (p->parent_span == cur_fn) && (strcmp(p->name, s->name) == 0)) {
+                dup = 1;
+                break;
+              }
+            }
           }
-          case OSK_VAR: {
-            res_1 = "var";
-            break;
+          if (dup == 0) {
+            for (int32_t i_1 = (int32_t)0; i_1 < i; i_1++) {
+              ObsSymbol *p = &ms->symbols.data[i_1];
+              if ((p->parent_span == (uint64_t)0) && (strcmp(p->name, s->name) == 0)) {
+                dup = 1;
+                break;
+              }
+            }
           }
-          case OSK_PARAM: {
-            res_1 = "param";
-            break;
+          if (dup != 0) {
+            continue;
           }
-          case OSK_TYPE: {
-            res_1 = "type";
-            break;
+          ObjTable *t = table_new_unrooted();
+          pins[1] = MKPTR(t);
+          const char *sv = (const char *)s->name;
+          GcRoots *rv = &gr;
+          const char *p = (sv != NULL) ? sv : (const char *)"";
+          vm_set_field(t, "label", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
+          const char *res_1 = "var";
+          switch ((int)s->kind) {
+            case OSK_FN: {
+              res_1 = "fn";
+              break;
+            }
+            case OSK_LET: {
+              res_1 = "let";
+              break;
+            }
+            case OSK_VAR: {
+              res_1 = "var";
+              break;
+            }
+            case OSK_PARAM: {
+              res_1 = "param";
+              break;
+            }
+            case OSK_TYPE: {
+              res_1 = "type";
+              break;
+            }
+            case OSK_META: {
+              res_1 = "meta";
+              break;
+            }
           }
-          case OSK_META: {
-            res_1 = "meta";
-            break;
-          }
+          const char *sv_1 = (const char *)res_1;
+          GcRoots *rv_1 = &gr;
+          const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+          vm_set_field(t, "kind", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+          const char *sv_2 = (const char *)s->sig;
+          GcRoots *rv_2 = &gr;
+          const char *p_2 = (sv_2 != NULL) ? sv_2 : (const char *)"";
+          vm_set_field(t, "detail", MKPTR(grow_from_str(p_2, (uint32_t)strlen(p_2), rv_2)));
+          grow_push_raw(pins[0], pins[1], &gr);
+          pins[1] = V_NIL;
         }
-        const char *sv_1 = (const char *)res_1;
-        GcRoots *rv_1 = &gr;
-        const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
-        vm_set_field(t, "kind", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
-        const char *sv_2 = (const char *)s->sig;
-        GcRoots *rv_2 = &gr;
-        const char *p_2 = (sv_2 != NULL) ? sv_2 : (const char *)"";
-        vm_set_field(t, "detail", MKPTR(grow_from_str(p_2, (uint32_t)strlen(p_2), rv_2)));
-        grow_push_raw(pins[0], pins[1], &gr);
-        pins[1] = V_NIL;
       }
     }
   }
@@ -2687,7 +2779,7 @@ static Val obs_references_fn(Val *a, int n, GcRoots *r) {
         uint32_t hi = so + ((sl > (uint32_t)0) ? sl : (uint32_t)1);
         ok = (int)((ov >= so) && (ov <= hi));
       }
-      if ((rf->def_span != (uint64_t)0) && (ok != 0)) {
+      if ((rf->sym != (uint32_t)0) && (rf->def_span != (uint64_t)0) && (ok != 0)) {
         uint32_t ln_1 = (uint32_t)SPAN_LEN((uint64_t)rf->use_span);
         if (ln_1 <= best_len) {
           best_len = ln_1;
@@ -2714,14 +2806,28 @@ static Val obs_references_fn(Val *a, int n, GcRoots *r) {
       }
     }
     if (target != (uint64_t)0) {
+      CStackMark mark = cstk_mark(0);
+      ObsDepVec seen_sp = ObsDepVec_new(0, 16);
       for (int32_t i = (int32_t)0; i < g_obs.mods.len; i++) {
         ModSnap *m = &g_obs.mods.data[i];
-        if (m->valid == (uint8_t)0) {
+        const SrcFile *msf = src_get(m->file_id);
+        if ((m->valid == (uint8_t)0) || (msf == NULL) || (msf->data == NULL)) {
           continue;
         }
         for (int32_t i_1 = (int32_t)0; i_1 < m->refs.len; i_1++) {
           ObsRef *rf = &m->refs.data[i_1];
           if (rf->def_span == target) {
+            int dup = 0;
+            for (int32_t i_2 = (int32_t)0; i_2 < seen_sp.len; i_2++) {
+              if (seen_sp.data[i_2].id == rf->use_span) {
+                dup = 1;
+                break;
+              }
+            }
+            if (dup != 0) {
+              continue;
+            }
+            ObsDepVec_push(&seen_sp, (ObsDep){ .kind = (uint8_t)0, .id = rf->use_span, .sym = (uint32_t)0, .fp = (uint64_t)0 });
             ObjTable *t = table_new_unrooted();
             pins[1] = MKPTR(t);
             uint64_t spv = rf->use_span;
@@ -2737,11 +2843,13 @@ static Val obs_references_fn(Val *a, int n, GcRoots *r) {
             vm_set_field(t, "col", MKINT((int32_t)(int32_t)cl_1));
             vm_set_field(t, "end_line", MKINT((int32_t)(int32_t)ln_1));
             vm_set_field(t, "end_col", MKINT((int32_t)(int32_t)ecl));
+            vm_set_field(t, "is_def", MKBOOL((rf->kind == (uint8_t)OK_DEF) || (rf->use_span == target)));
             grow_push_raw(pins[0], pins[1], &gr);
             pins[1] = V_NIL;
           }
         }
       }
+      cstk_rewind(0, mark);
     }
   }
   t_unwind = unw.prev;
@@ -3156,6 +3264,8 @@ static Val obs_inlay_hints_fn(Val *a, int n, GcRoots *r) {
     fid = src_intern_path(path);
   }
   if (ms != NULL) {
+    CStackMark mark = cstk_mark(0);
+    ObsDepVec seen_pos = ObsDepVec_new(0, 32);
     for (int32_t i = (int32_t)0; i < ms->facts.len; i++) {
       ObsSpanFact *f = &ms->facts.data[i];
       if ((f->span == (uint64_t)0) || (SPAN_FILE((uint64_t)f->span) != fid)) {
@@ -3169,11 +3279,31 @@ static Val obs_inlay_hints_fn(Val *a, int n, GcRoots *r) {
       if ((ln < lo_ln) || (ln > hi_ln)) {
         continue;
       }
-      int has_ty = (int)((f->type_str != NULL) && (f->type_str[0] != (char)0) && (strcmp(f->type_str, "any") != 0) && (strcmp(f->type_str, "table") != 0) && (strcmp(f->type_str, "array") != 0));
+      int is_decl = 0;
+      for (int32_t i_1 = (int32_t)0; i_1 < ms->symbols.len; i_1++) {
+        ObsSymbol *sym = &ms->symbols.data[i_1];
+        if ((sym->span == f->span) && ((sym->kind == (uint8_t)OSK_LET) || (sym->kind == (uint8_t)OSK_VAR) || (sym->kind == (uint8_t)OSK_PARAM))) {
+          is_decl = 1;
+          break;
+        }
+      }
+      int has_ty = (int)((is_decl != 0) && (f->type_str != NULL) && (f->type_str[0] != (char)0) && (strcmp(f->type_str, "any") != 0) && (strcmp(f->type_str, "table") != 0) && (strcmp(f->type_str, "grow") != 0) && (strcmp(f->type_str, "array") != 0) && (strcmp(f->type_str, "fn") != 0) && (strncmp(f->type_str, "fn ", (size_t)3) != 0));
       const char *sa = (f->sa_k == (uint8_t)1) ? (const char *)"[S0]" : (f->sa_k == (uint8_t)2) ? (const char *)"[S1]" : (f->sa_k == (uint8_t)3) ? (const char *)"[heap]" : (const char *)"";
       if ((has_ty == 0) && (sa[0] == (char)0)) {
         continue;
       }
+      uint64_t pk = ((uint64_t)ln << 32) | (uint64_t)ecl;
+      int dup = 0;
+      for (int32_t i_1 = (int32_t)0; i_1 < seen_pos.len; i_1++) {
+        if (seen_pos.data[i_1].id == pk) {
+          dup = 1;
+          break;
+        }
+      }
+      if (dup != 0) {
+        continue;
+      }
+      ObsDepVec_push(&seen_pos, (ObsDep){ .kind = (uint8_t)0, .id = pk, .sym = (uint32_t)0, .fp = (uint64_t)0 });
       char lbuf[128] = {0};
       if ((has_ty != 0) && (sa[0] != (char)0)) {
         snprintf(lbuf, sizeof(lbuf), ": %s %s", f->type_str, sa);
@@ -3181,7 +3311,7 @@ static Val obs_inlay_hints_fn(Val *a, int n, GcRoots *r) {
         if (has_ty != 0) {
           snprintf(lbuf, sizeof(lbuf), ": %s", f->type_str);
         } else {
-          snprintf(lbuf, sizeof(lbuf), " %s", sa);
+          snprintf(lbuf, sizeof(lbuf), "%s", sa);
         }
       }
       ObjTable *t = table_new_unrooted();
@@ -3192,10 +3322,11 @@ static Val obs_inlay_hints_fn(Val *a, int n, GcRoots *r) {
       GcRoots *rv = &gr;
       const char *p = (sv != NULL) ? sv : (const char *)"";
       vm_set_field(t, "label", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
-      vm_set_field(t, "kind", MKINT((int32_t)((has_ty != 0) ? 1 : 2)));
+      vm_set_field(t, "kind", MKINT((int32_t)1));
       grow_push_raw(pins[0], pins[1], &gr);
       pins[1] = V_NIL;
     }
+    cstk_rewind(0, mark);
   }
   t_unwind = unw.prev;
   pthread_mutex_unlock(mp);
@@ -3211,9 +3342,12 @@ static Val obs_workspace_symbols_fn(Val *a, int n, GcRoots *r) {
   pthread_mutex_lock(mp);
   UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
   t_unwind = &unw;
+  CStackMark mark = cstk_mark(0);
+  ObsDepVec seen_sp = ObsDepVec_new(0, 32);
   for (int32_t i = (int32_t)0; i < g_obs.mods.len; i++) {
     ModSnap *m = &g_obs.mods.data[i];
-    if (m->valid == (uint8_t)0) {
+    const SrcFile *msf = src_get(m->file_id);
+    if ((m->valid == (uint8_t)0) || (msf == NULL) || (msf->data == NULL)) {
       continue;
     }
     for (int32_t i_1 = (int32_t)0; i_1 < m->symbols.len; i_1++) {
@@ -3221,7 +3355,11 @@ static Val obs_workspace_symbols_fn(Val *a, int n, GcRoots *r) {
         break;
       }
       ObsSymbol *s = &m->symbols.data[i_1];
-      if ((SPAN_FILE((uint64_t)s->span) != m->file_id) || (s->parent_span != (uint64_t)0)) {
+      if (s->parent_span != (uint64_t)0) {
+        continue;
+      }
+      const SrcFile *ssf = src_get(SPAN_FILE((uint64_t)s->span));
+      if ((ssf == NULL) || (ssf->data == NULL)) {
         continue;
       }
       const char *hp = (const char *)s->name;
@@ -3257,6 +3395,17 @@ static Val obs_workspace_symbols_fn(Val *a, int n, GcRoots *r) {
       if (hit == 0) {
         continue;
       }
+      int dup = 0;
+      for (int32_t i_2 = (int32_t)0; i_2 < seen_sp.len; i_2++) {
+        if (seen_sp.data[i_2].id == s->span) {
+          dup = 1;
+          break;
+        }
+      }
+      if (dup != 0) {
+        continue;
+      }
+      ObsDepVec_push(&seen_sp, (ObsDep){ .kind = (uint8_t)0, .id = s->span, .sym = (uint32_t)0, .fp = (uint64_t)0 });
       ObjTable *t = table_new_unrooted();
       pins[1] = MKPTR(t);
       const char *sv = (const char *)s->name;
@@ -3311,6 +3460,7 @@ static Val obs_workspace_symbols_fn(Val *a, int n, GcRoots *r) {
       pins[1] = V_NIL;
     }
   }
+  cstk_rewind(0, mark);
   t_unwind = unw.prev;
   pthread_mutex_unlock(mp);
   return pins[0];
@@ -3699,7 +3849,7 @@ static inline int32_t *FnCacheMap_get_ptr(FnCacheMap *m, FnCacheKey k) {
   if ((m->used == (uint32_t)0) || (m->entries.len == (int32_t)0)) {
     return (int32_t *)NULL;
   }
-  const uint32_t h = (uint32_t)(k.name_hash ^ k.code_hash * 11400714819323198485ull);
+  const uint32_t h = (uint32_t)((uint64_t)k.file_id * 2654435761ull ^ k.name_hash ^ k.code_hash * 11400714819323198485ull);
   const uint32_t mask = (uint32_t)(m->entries.len - (int32_t)1);
   uint32_t idx = h & mask;
   for (;;) {
@@ -3707,7 +3857,7 @@ static inline int32_t *FnCacheMap_get_ptr(FnCacheMap *m, FnCacheKey k) {
     if (e->state == (uint8_t)0) {
       return (int32_t *)NULL;
     }
-    if ((e->hash == h) && (e->key.name_hash == k.name_hash) && (e->key.code_hash == k.code_hash)) {
+    if ((e->hash == h) && (e->key.file_id == k.file_id) && (e->key.name_hash == k.name_hash) && (e->key.code_hash == k.code_hash)) {
       return &e->val;
     }
     idx = (idx + (uint32_t)1) & mask;
@@ -4512,7 +4662,7 @@ static inline int32_t *FnCacheMap_get_or_put(FnCacheMap *m, FnCacheKey k, int32_
       FnCacheMap_rehash(m, m->entries.len * (int32_t)2);
     }
   }
-  const uint32_t h = (uint32_t)(k.name_hash ^ k.code_hash * 11400714819323198485ull);
+  const uint32_t h = (uint32_t)((uint64_t)k.file_id * 2654435761ull ^ k.name_hash ^ k.code_hash * 11400714819323198485ull);
   const uint32_t mask = (uint32_t)(m->entries.len - (int32_t)1);
   uint32_t idx = h & mask;
   for (;;) {
@@ -4528,7 +4678,7 @@ static inline int32_t *FnCacheMap_get_or_put(FnCacheMap *m, FnCacheKey k, int32_
       }
       return &e->val;
     }
-    if ((e->hash == h) && (e->key.name_hash == k.name_hash) && (e->key.code_hash == k.code_hash)) {
+    if ((e->hash == h) && (e->key.file_id == k.file_id) && (e->key.name_hash == k.name_hash) && (e->key.code_hash == k.code_hash)) {
       if (out_added != NULL) {
         out_added[0] = false;
       }

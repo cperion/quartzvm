@@ -141,7 +141,7 @@ fun emit_ffi () = c.within do
       end
       xi = xi + 1
     end
-    if nf > 0 then emit_parallel_xmm(nf, fd, fs, scratch_off) end
+    if nf > 0 then emit_parallel_xmm(nf, fd, fs, scratch_off, u32 0) end
     var int scratch_g = 0
     for r in down(int NREGS, 0) do
       if (arg_gmask & (u32 1 << r)) == u32 0 then scratch_g = r; break () end
@@ -270,6 +270,7 @@ fun emit_ffi () = c.within do
       end
     end
 
+    js.nkf = u8 0
     js.phys[0].rep = res_rep; js.phys[0].sloc = u8 0
     vval_set(js, ref (js.v[0]), v_reg(0, select(jit_nofacts != 0, fk_any (), res_fact)))
     if jit_nofacts != 0 and js.phys[0].rep != u8 REP_BOX then box_phys_reg(cx, 0) end

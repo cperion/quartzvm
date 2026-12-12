@@ -5,3 +5,4 @@ qvm
 tilevm
 bench/bench_c
 .claude/
+bench/awfy/ref/

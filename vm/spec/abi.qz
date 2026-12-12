@@ -46,6 +46,9 @@ let LIMITS = [
   DATA_STACK_SLOTS = "(1u << 20)",
   CALL_STACK_DEPTH = "(1u << 16)"
 ]
+-- Frame slots are addressed by a byte (0..254). A function's locals leave NREGS of them free, so the JIT can
+-- always spill every register of a frame; every bytecode producer (lowering, PE, the assembler) checks this.
+LIMITS.MAX_LOCALS = 255 - LIMITS.NREGS
 
 -- ============================================================================
 -- 2. Canonical Enums, Symbols & C FFI Type Table (`CT_INFO`)
@@ -63,12 +66,17 @@ let GROW_KINDS = [ "GK_EMPTY", "GK_U8", "GK_I32", "GK_F64", "GK_VAL", "GK_RAW", 
 let ACT_KINDS  = [ "ACT_VM", "ACT_CFN", "ACT_CSTRUCT" ]
 let FFI_KINDS  = [ "FFI_NONE", "FFI_D_D", "FFI_DD_D", "FFI_I_I", "FFI_II_I", "FFI_G_D", "FFI_GI_D" ]
 let TG_KINDS   = [ "TG_NONE", "TG_INT", "TG_DBL", "TG_NIL", "TG_BOOL", "TG_CLOSURE", "TG_TABLE", "TG_GROW", "TG_ACTOR", "TG_CPTR" ]
+let FTK_KINDS  = [ "FTK_ANY", "FTK_PRIM_TAG", "FTK_STR", "FTK_GKIND", "FTK_NOMINAL_SCHEMA", "FTK_NOMINAL_META", "FTK_CSTRUCT", "FTK_OPT" ]
 let TY_KINDS   = [
   "TY_VAL", "TY_INT", "TY_DBL", "TY_NIL", "TY_BOOL", "TY_FN", "TY_TABLE", "TY_GROW", "TY_ACTOR", "TY_STR", "TY_VOID", "TY_CPTR",
   "TY_GROW_U8", "TY_GROW_I32", "TY_GROW_F64", "TY_GROW_VAL"
 ]
 let ARG_KINDS  = [ "ARG_N", "ARG_U", "ARG_I", "ARG_J" ]
-let OBJ_FLAGS  = [ [ name = "OF_LARGE", val = 1 ], [ name = "OF_IMMORTAL", val = 2 ], [ name = "OF_S0", val = 4 ], [ name = "OF_S1", val = 8 ], [ name = "OF_SEALED", val = 16 ] ]
+let OBJ_FLAGS  = [
+  [ name = "OF_LARGE", val = 1 ], [ name = "OF_IMMORTAL", val = 2 ],
+  [ name = "OF_S0", val = 4 ], [ name = "OF_S1", val = 8 ],
+  [ name = "OF_SEALED", val = 16 ], [ name = "OF_SCHEMA", val = 32 ]
+]
 
 -- Canonical C FFI type table: shared by `objs.h`, `rt/ffi.qz`, and `jit/ops.qz` / `jit/ffi.qz`
 fun ct id val cname sz align reg signed =
@@ -167,7 +175,9 @@ let FIELD_SYMS = [
   [ id = "FSYM_KIND",        str = "kind" ],
   [ id = "FSYM_SIZE",        str = "size" ],
   [ id = "FSYM_MTIME",       str = "mtime" ],
-  [ id = "FSYM_IS_UNION",    str = "_is_union" ]
+  [ id = "FSYM_IS_UNION",    str = "_is_union" ],
+  [ id = "FSYM_AT_FIELDS",   str = "@fields" ],
+  [ id = "FSYM_OPT_INNER",   str = "_opt_inner" ]
 ]
 
 let UNWIND_KINDS = [
@@ -208,6 +218,10 @@ let T_CField     = c.ext_struct("CField", [
 let T_CStructMeta = c.ext_struct("CStructMeta", [
   cid = c.u32, size = c.u32, align = c.u32, nfields = c.u32,
   meta = c.ptr T_ObjTable, fields = c.ptr T_CField, layout = c.u32
+])
+let T_FieldSpec = c.ext_struct("FieldSpec", [
+  sym = c.u32, kind = c.u8, slot_tag = c.u8, inner_kind = c.u8, _pad = c.u8,
+  param = c.u32, inner_param = c.u32, ty = T_VAL, inner_ty = T_VAL
 ])
 let T_CallFrame  = c.ext_struct("CallFrame",  [ fp = c.ptr T_VAL, closure = c.ptr T_ObjClosure ])
 let T_ProtoHead  = c.ext_struct("ProtoHead",  [ entry = c.ptr c.void, nargs = c.u8, vararg = c.u8 ])
@@ -500,7 +514,7 @@ let TYPE_BINDS = [
   Proto = T_Proto, SymCode = T_SymCode, Program = T_Program, Ins = T_Ins, PbItem = T_PbItem, MetaObj = T_MetaObj, Site = T_Site,
   SrcFile = T_SrcFile, LocalDbg = T_LocalDbg, ProtoDbg = T_ProtoDbg, Diag = T_Diag, FrameLoc = T_FrameLoc,
   GcStats = T_GcStats, BcInfo = T_BcInfo, PrimSel = T_PrimSel,
-  CFnSpec = T_CFnSpec, CField = T_CField, CStructMeta = T_CStructMeta,
+  CFnSpec = T_CFnSpec, CField = T_CField, CStructMeta = T_CStructMeta, FieldSpec = T_FieldSpec,
   CSlab = T_CSlab, CStack = T_CStack, CStackMark = T_CStackMark,
   UnwindNode = T_UnwindNode, SavedInt = T_SavedInt, SavedPtr = T_SavedPtr,
   UnwindFnRec = T_UnwindFnRec, CatchFrame = T_CatchFrame,
@@ -512,9 +526,9 @@ let VAL_CONSTS = [ "V_NIL", "V_FALSE", "V_TRUE", "V_INTBASE", "V_CPTRBASE", "V_P
 for n in VAL_CONSTS do vm_bind n (c.lit(T_VAL, n)) end
 
 let U32_CONSTS = [
-  "NREGS", "NFREGS", "REG_T0", "TABLE_INLINE", "TABLE_SIZE", "GROW_SIZE", "ACTOR_SIZE",
+  "NREGS", "NFREGS", "REG_T0", "MAX_LOCALS", "TABLE_INLINE", "TABLE_SIZE", "GROW_SIZE", "ACTOR_SIZE",
   "DATA_STACK_SLOTS", "CALL_STACK_DEPTH", "MAX_GLOBALS",
-  "OF_LARGE", "OF_IMMORTAL", "OF_S0", "OF_S1", "OF_SEALED",
+  "OF_LARGE", "OF_IMMORTAL", "OF_S0", "OF_S1", "OF_SEALED", "OF_SCHEMA",
   "GK_EMPTY", "GK_U8", "GK_I32", "GK_F64", "GK_VAL", "GK_RAW", "GK_CARRAY",
   "SYM__META_COUNT", "SYM__PREINTERN_COUNT", "SYMC_LEADER", "SYM_TAG_U", "SYM_TAG_V", "SYM_RETS",
   "UF_NONE", "UF_POISON"
@@ -539,6 +553,7 @@ let INT_CONSTS = [
 for n in INT_CONSTS  do vm_bind n (c.lit(c.int, n)) end
 for o in OBJ_KINDS   do vm_bind (o.name) (c.lit(c.int, o.name)) end
 for n in TG_KINDS    do vm_bind n (c.lit(c.int, n)) end
+for n in FTK_KINDS   do vm_bind n (c.lit(c.int, n)) end
 for n in TY_KINDS    do vm_bind n (c.lit(c.int, n)) end
 for n in ARG_KINDS   do vm_bind n (c.lit(c.int, n)) end
 for ct_e in CT_INFO  do vm_bind (ct_e.id) (c.lit(c.int, ct_e.id)) end
@@ -591,6 +606,9 @@ let VM_VARS = [
   [ "g_meta_type", c.ptr T_ObjTable ],
   [ "g_meta_named_meta", c.ptr T_ObjTable ],
   [ "g_type_named_meta", c.ptr T_ObjTable ],
+  [ "g_type_fields_meta", c.ptr T_ObjTable ],
+  [ "g_type_self", c.ptr T_ObjTable ],
+  [ "g_opt_meta", c.ptr T_ObjTable ],
   [ "g_meta_clear_clo", c.ptr T_ObjClosure ],
   [ "g_multithreaded", c.int ],
   [ "svm_on", c.int ],
@@ -610,7 +628,6 @@ let VM_VARS = [
   [ "lang_check_mode", c.int ],
   [ "diag_pretty", c.int ],
   [ "sym_pe_budget", c.int ],
-  [ "sym_pe_rec", c.int ],
   [ "bc_base", c.arr c.u8 256 ],
   [ "bc_info", c.ptr (c.const T_BcInfo), [ hdr = "none" ] ]
 ]
@@ -757,7 +774,21 @@ let VM_FNS_RT = [
   [ "types_init",    fun (c.ptr T_ObjTable): c.ptr T_ObjTable ],
   [ "types_seal",    fun (): c.void ],
   [ "type_prim_id",  fun (T_VAL): c.int ],
+  [ "is_field_spec_table", fun (T_VAL): c.int ],
   [ "type_table_to_shape", fun (c.ptr T_ObjTable): c.u32 ],
+  [ "types_schema_trace", fun (c.ptr (fun (T_VAL): c.void)): c.void ],
+  [ "schema_of_meta",     fun (c.ptr T_ObjTable): c.u32 ],
+  [ "schema_base_shape",  fun (c.u32): c.u32 ],
+  [ "schema_nfields",     fun (c.u32): c.u32 ],
+  [ "schema_field",       fun (c.u32, c.u32): c.ptr (c.const T_FieldSpec) ],
+  [ "schema_meta",        fun (c.u32): c.ptr T_ObjTable ],
+  [ "schema_compile",     fun (c.ptr T_ObjTable, c.ptr T_ObjTable, c.ptr T_GcRoots): c.u32 ],
+  [ "schema_attach",      fun (c.ptr T_ObjTable, c.u32, c.ptr T_GcRoots): c.void ],
+  [ "table_set_schema",   fun (c.ptr T_ObjTable, c.u32, c.u32, T_VAL, c.ptr T_GcRoots): c.void ],
+  [ "schema_rebuild_pass1", fun (c.ptr T_ObjTable): c.u32 ],
+  [ "schema_rebuild_pass2", fun (c.ptr T_ObjTable): c.void ],
+  [ "schema_field_matches", fun (T_VAL, c.ptr (c.const T_FieldSpec), c.ptr T_GcRoots): c.int ],
+  [ "type_opt_make",      fun (T_VAL, c.ptr T_GcRoots): c.ptr T_ObjTable ],
   [ "control_init",  fun (c.ptr T_ObjTable): c.void ],
   [ "io_init",       fun (c.ptr T_ObjTable): c.void ],
   [ "ffi_init",      fun (c.ptr T_ObjTable): c.void ],
@@ -767,6 +798,8 @@ let VM_FNS_RT = [
   [ "shape_find",    fun (c.u32, c.u32): c.int ],
   [ "shape_meta",    fun (c.u32): c.ptr T_ObjTable ],
   [ "shape_set_meta", fun (c.u32, c.ptr T_ObjTable): c.u32 ],
+  [ "shape_schema",  fun (c.u32): c.u32 ],
+  [ "shape_set_schema", fun (c.u32, c.u32): c.void ],
   [ "shape_nfields", fun (c.u32): c.u32 ],
   [ "shape_field_sym", fun (c.u32, c.int): c.u32 ],
   [ "shape_field_tag", fun (c.u32, c.int): c.int ],
@@ -873,6 +906,7 @@ let VM_FNS_UPPER = [
   [ "asm_begin",     fun (c.cstr): c.void ],
   [ "asm_global",    fun (c.cstr): c.u32 ],
   [ "asm_global_once", fun (c.cstr): c.u32 ],
+  [ "asm_global_set_const", fun (c.u32, T_VAL): c.void ],
   [ "asm_shell",     fun (c.cstr, c.int, c.int): c.ptr T_Proto ],
   [ "asm_fn_open",   fun (c.cstr, c.int, c.int, c.int, c.int): c.int ],
   [ "asm_lock",      fun (): c.void ],
@@ -888,7 +922,8 @@ let VM_FNS_UPPER = [
   [ "asm_fn_of",     fun (c.ptr T_Proto): c.int ],
   [ "asm_fn_nconsts", fun (c.int): c.int ],
   [ "asm_fn_const_at", fun (c.int, c.int): T_VAL ],
-  [ "asm_fn_uses_global", fun (c.int, c.u32): c.int ],
+  [ "asm_fn_nitems", fun (c.int): c.int ],
+  [ "asm_fn_item_global", fun (c.int, c.int): c.int ],
   [ "asm_drop_proto", fun (c.ptr T_Proto): c.void ],
   [ "asm_fn_mark",   fun (c.int): c.int ],
   [ "asm_fn_rewind", fun (c.int, c.int): c.void ],
@@ -982,7 +1017,8 @@ let VM_FNS_UPPER = [
   [ "asm_run_prelude_qasm",  fun (): c.void ],
   [ "asm_alloc_proto",       fun (): c.ptr T_Proto ],
   [ "asm_alloc_global",      fun (c.cstr, c.int, c.int): c.u32 ],
-  [ "lang_load",     fun (c.cstr, c.ptr T_FILE): c.ptr T_Program ],
+  [ "lang_load",         fun (c.cstr, c.ptr T_FILE): c.ptr T_Program ],
+  [ "lang_init_runtime", fun (): c.void ],
   [ "vm_set_args",   fun (c.int, c.ptr (c.ptr c.char)): c.void ],
   [ "svm_thread",    fun (c.ptr T_Proto): c.ptr c.void ],
   [ "svm_thread_sym", fun (c.ptr T_Proto): c.ptr T_SymCode ],
@@ -1015,7 +1051,7 @@ let VM_FNS_UPPER = [
   [ "vm_builtin_protos", fun (c.ptr c.int): c.ptr (c.ptr T_Proto) ],
   [ "ffi_parse_clayout_c", fun (c.cstr, c.ptr c.u32, c.ptr c.u8, c.ptr c.u32, c.ptr c.u32, c.int): c.int ],
   [ "sym_run",       fun (c.ptr T_Program): c.void ],
-  [ "sym_run_chunk", fun (c.ptr T_Proto): c.void ],
+  [ "sym_run_chunk", fun (c.ptr T_Proto, c.int): c.void ],
   [ "sym_nl_save",   fun (): c.ptr c.void ],
   [ "sym_nl_restore", fun (c.ptr c.void): c.void ],
   [ "vm_nl_mark",    fun (): c.ptr c.void ],
@@ -1073,7 +1109,7 @@ let ABI = [
   VM = VM_ENTRIES,
   NANBOX = NANBOX, LIMITS = LIMITS,
   OBJ_KINDS = OBJ_KINDS, GROW_KINDS = GROW_KINDS, ACT_KINDS = ACT_KINDS,
-  FFI_KINDS = FFI_KINDS, TG_KINDS = TG_KINDS, TY_KINDS = TY_KINDS,
+  FFI_KINDS = FFI_KINDS, TG_KINDS = TG_KINDS, FTK_KINDS = FTK_KINDS, TY_KINDS = TY_KINDS,
   ARG_KINDS = ARG_KINDS, OBJ_FLAGS = OBJ_FLAGS,
   CT_INFO = CT_INFO, META_SYMS = META_SYMS, FIELD_SYMS = FIELD_SYMS,
   UNWIND_KINDS = UNWIND_KINDS,
@@ -1085,7 +1121,7 @@ let ABI = [
   T_COND = T_COND, T_THREAD = T_THREAD, T_TSPEC = T_TSPEC, T_VALIST = T_VALIST,
   T_ObjHeader = T_ObjHeader, T_ObjArray = T_ObjArray, T_ObjRaw = T_ObjRaw,
   T_ObjTable = T_ObjTable, T_ObjGrow = T_ObjGrow, T_ObjClosure = T_ObjClosure,
-  T_ObjActor = T_ObjActor, T_CField = T_CField, T_CStructMeta = T_CStructMeta,
+  T_ObjActor = T_ObjActor, T_CField = T_CField, T_CStructMeta = T_CStructMeta, T_FieldSpec = T_FieldSpec,
   T_CallFrame = T_CallFrame, T_ProtoHead = T_ProtoHead, T_VmGlobals = T_VmGlobals,
   T_AllocState = T_AllocState, T_GcRoots = T_GcRoots,
   T_Proto = T_Proto, T_SymCode = T_SymCode, T_Program = T_Program,

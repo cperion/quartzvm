@@ -95,6 +95,7 @@ c.header objs = do
     "#define NFREGS      " .. str (ABI.LIMITS.NFREGS) .. "\n" ..
     "#define NREGS       " .. str (ABI.LIMITS.NREGS) .. "\n" ..
     "#define REG_T0      " .. str (ABI.LIMITS.REG_T0) .. "\n" ..
+    "#define MAX_LOCALS  " .. str (ABI.LIMITS.MAX_LOCALS) .. "\n" ..
     "#define VM_FARGS    double f0, double f1, double f2, double f3, double f4, double f5, double f6, double f7\n" ..
     "#define VM_FPASS    f0, f1, f2, f3, f4, f5, f6, f7\n" ..
     "#define VM_ARGS     Val* fp, Val r0, Val r1, Val r2, Val r3, Val r4, Val r5, Val r6, Val r7, Val t0, Val t1, Val t2, VM_FARGS\n" ..
@@ -260,9 +261,11 @@ c.header vm = do
   raw.types "/* Generated from vm/spec/abi.qz — do not edit manually. */"
   raw.types (emit_enum_seq (ABI.ARG_KINDS))
   raw.types (emit_enum_seq (ABI.TG_KINDS))
+  raw.types (emit_enum_seq (ABI.FTK_KINDS))
   raw.types (emit_enum_seq (ABI.TY_KINDS))
 
   raw.types (
+    c.struct_text ABI.T_FieldSpec .. "\n" ..
     c.struct_text ABI.T_Ins .. "\n" ..
     "enum { SYMC_LEADER = 0x80000000u };\n" ..
     "enum { HOLE_ERR = 0, HOLE_DOT = 1, HOLE_COLON = 2, HOLE_SCOPE = 3 };\n" ..

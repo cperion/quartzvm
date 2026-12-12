@@ -118,7 +118,8 @@ enum {
   OF_IMMORTAL = 2,
   OF_S0 = 4,
   OF_S1 = 8,
-  OF_SEALED = 16
+  OF_SEALED = 16,
+  OF_SCHEMA = 32
 };
 typedef struct ObjHeader ObjHeader;
 struct ObjHeader {

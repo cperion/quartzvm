@@ -141,6 +141,9 @@ static inline void cstk_rewind(int id, CStackMark m) {
 }
 
 void grow_set_meta(ObjGrow *g, ObjTable *meta) {
+  if ((meta != NULL) && ((meta->h.flags & (uint8_t)OF_SCHEMA) != (uint8_t)0)) {
+    vm_error("cannot attach table schema metatable to grow");
+  }
   uint32_t na = (g->h.aux & (uint32_t)255) | (((meta == NULL) ? (uint32_t)0 : (meta == g_string_meta) ? g_string_class : class_of_meta(meta)) << 8);
   g->meta = meta;
   if (na != g->h.aux) {
@@ -2133,7 +2136,7 @@ static Val gb_s0_concat(Val *a, int n, GcRoots *r) {
     return grow_concat_on(1, a[0], a[1], r);
   }
   if (r == NULL) {
-    vm_error("attempt to concatenate unsupported values");
+    return vm_prim2_m(PRIM_CONCAT, a[0], a[1], (Val *)NULL, (Val *)NULL, (uint32_t)0, (uint32_t)0, (uint32_t)0);
   }
   return vm_prim2_m(PRIM_CONCAT, a[0], a[1], r->regs, r->fp, r->extent, r->mask, r->rawmask);
 }
@@ -2144,7 +2147,7 @@ static Val gb_s1_concat(Val *a, int n, GcRoots *r) {
     return grow_concat_on(2, a[0], a[1], r);
   }
   if (r == NULL) {
-    vm_error("attempt to concatenate unsupported values");
+    return vm_prim2_m(PRIM_CONCAT, a[0], a[1], (Val *)NULL, (Val *)NULL, (uint32_t)0, (uint32_t)0, (uint32_t)0);
   }
   return vm_prim2_m(PRIM_CONCAT, a[0], a[1], r->regs, r->fp, r->extent, r->mask, r->rawmask);
 }
@@ -2223,8 +2226,8 @@ ObjTable *grow_init(void) {
   vm_set_field(sm, "@ge", MKPTR(vm_mk_builtin("@string.@ge", 2, (BuiltinFn)str_at_ge, 1)));
   t = table_new_unrooted();
   g_grow_ns = t;
-  vm_set_field(t, "push", MKPTR(vm_mk_builtin("@grow.push", 2, (BuiltinFn)gb_push_fn, 1)));
-  vm_set_field(t, "pop", MKPTR(vm_mk_builtin("@grow.pop", 1, (BuiltinFn)gb_pop, 1)));
+  vm_set_field(t, "push", MKPTR(vm_mk_builtin("@grow.push", 2, (BuiltinFn)gb_push_fn, 2)));
+  vm_set_field(t, "pop", MKPTR(vm_mk_builtin("@grow.pop", 1, (BuiltinFn)gb_pop, 2)));
   vm_set_field(t, "collect", MKPTR(vm_mk_builtin("@grow.collect", 0, (BuiltinFn)gb_collect, 1)));
   t_unwind = unw.prev;
   gc_immortal_end();

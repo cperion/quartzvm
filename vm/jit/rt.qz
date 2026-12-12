@@ -373,6 +373,7 @@ fun emit_rt_resolve () = c.within do
           g_jit.vec_entry = null
           if inplace_ok si != 0 then
             g_jit.code_cur = si.site0.insn; code_span_rewind (uintptr (g_jit.code_cur)); inplace = 1
+            g_jit.tail_valid = u8 0
             g_jit.st.inplace = g_jit.st.inplace + u64 1
           else
             ubuf_flush (); align_code(ref (g_jit.code_cur), g_jit.code_end)
@@ -471,6 +472,7 @@ fun emit_rt_resolve () = c.within do
                 else
                   if inplace_ok si != 0 then
                     g_jit.code_cur = si.site0.insn; code_span_rewind (uintptr (g_jit.code_cur)); inplace = 1
+                    g_jit.tail_valid = u8 0
                     g_jit.st.inplace = g_jit.st.inplace + u64 1
                   else
                     ubuf_flush (); align_code(ref (g_jit.code_cur), g_jit.code_end)
@@ -482,6 +484,7 @@ fun emit_rt_resolve () = c.within do
               else
                 if inplace_ok si != 0 then
                   g_jit.code_cur = si.site0.insn; code_span_rewind (uintptr (g_jit.code_cur)); inplace = 1
+                  g_jit.tail_valid = u8 0
                   g_jit.st.inplace = g_jit.st.inplace + u64 1
                 end
                 target = resolve_shared(ref sjs, inplace, si)
@@ -490,6 +493,9 @@ fun emit_rt_resolve () = c.within do
               if inplace_ok si != 0 then
                 g_jit.code_cur = si.site0.insn; code_span_rewind (uintptr (g_jit.code_cur)); inplace = 1
                 g_jit.st.inplace = g_jit.st.inplace + u64 1
+              else
+                g_jit.tail_valid = u8 0
+                if g_jit.code_cur > g_jit.tail_block_start then g_jit.tail_block_start = g_jit.code_cur end
               end
               let nv = vcount(ref sjs, sjs.pc)
               if nv[0] < u8 255 then nv[0] = nv[0] + u8 1 end
@@ -498,6 +504,14 @@ fun emit_rt_resolve () = c.within do
               else
                 g_jit.vrec_wait_stub = null
               end
+              if inplace != 0 and si.kind == u8 SK_PEEK and g_jit.vrec_active == 0 and g_jit.vh_pend_active == 0 and
+                 g_jit.tail_valid != u8 0 and g_jit.tail_end == si.site0.insn and
+                 g_jit.tail_frames_n == sjs.idepth + u8 1 and g_jit.tail_proto == sjs.proto then
+                g_jit.code_cur = g_jit.tail_addr; code_span_rewind (uintptr (g_jit.code_cur))
+                copy_frames_to (ref sjs) (g_jit.cur_frames_n) (g_jit.cur_frames)
+                g_jit.ubuf[0] = g_jit.tail_op; g_jit.uhead = 0; g_jit.unbuf = 1
+              end
+              g_jit.tail_valid = u8 0
               target = g_jit.code_cur
               if si.kind == u8 SK_PEEK then
                 g_jit.st.peeks = g_jit.st.peeks + u64 1
@@ -509,7 +523,7 @@ fun emit_rt_resolve () = c.within do
               g_jit.vrec_active = 0
             end
             raw.stmt "__atomic_thread_fence(__ATOMIC_RELEASE);"
-            if inplace == 0 or target != si.site0.insn then
+            if inplace == 0 then
               for i in range(0, int (si.nsites)) do patch_site(stub_get_site(si, i), target) end
             end
             if si.kind == u8 SK_ENTRY then atomic.store_rel(si.entry_proto.entry, (ptr void) target) end

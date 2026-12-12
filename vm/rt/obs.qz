@@ -73,12 +73,12 @@ fun emit_obs_types () = c.within do
     eq   = fun a b do a == b end
   ]
 
-  struct FnCacheKey = [ name_hash = u64, code_hash = u64 ]
+  struct FnCacheKey = [ file_id = u16, name_hash = u64, code_hash = u64 ]
   hash_map FnCacheMap = [
     key  = FnCacheKey,
     val  = i32,
-    hash = fun k do k.name_hash ^ (k.code_hash * lit(u64, "11400714819323198485ull")) end,
-    eq   = fun a b do a.name_hash == b.name_hash and a.code_hash == b.code_hash end
+    hash = fun k do (u64 (k.file_id) * lit(u64, "2654435761ull")) ^ k.name_hash ^ (k.code_hash * lit(u64, "11400714819323198485ull")) end,
+    eq   = fun a b do a.file_id == b.file_id and a.name_hash == b.name_hash and a.code_hash == b.code_hash end
   ]
   struct FnCacheEntry = [
     key = FnCacheKey, anchor = u32, file_id = u16,
@@ -347,8 +347,8 @@ fun emit_obs_core ot = c.within do
     if out_hit != null then out_hit[0] = 0 end
     if g_obs.active == 0 or q == null or q.dbg == null or q.dbg.code_hash == u64 0 then return end
     ensure_obs ()
-    let key = FnCacheKey [ name_hash = obs_fn_hash_name q, code_hash = q.dbg.code_hash ]
     let fid = q.dbg.file_id
+    let key = FnCacheKey [ file_id = fid, name_hash = obs_fn_hash_name q, code_hash = q.dbg.code_hash ]
     let anchor = q.dbg.anchor
     var int has_cursor = 0
     if g_obs.cursor_fid == fid and g_obs.cursor_off != lit(u32, "~0u") and q.dbg.body_len > u32 0 then
@@ -402,7 +402,7 @@ fun emit_obs_core ot = c.within do
 
   export fun obs_fn_end(q: ptr (const Proto)): void =
     if g_obs.fn_rec == 0 or q == null or q.dbg == null then g_obs.fn_rec = 0; return end
-    let key = FnCacheKey [ name_hash = g_obs.fn_name_hash, code_hash = g_obs.fn_code_hash ]
+    let key = FnCacheKey [ file_id = g_obs.fn_fid, name_hash = g_obs.fn_name_hash, code_hash = g_obs.fn_code_hash ]
     var i32 idx = -1
     let found = g_obs.fn_idx:get_ptr key
     if found != null then
@@ -776,31 +776,76 @@ fun emit_obs_builtins ot = c.within do
             end
           end
         else
-          var u64 cur_fn = u64 0; var u32 best_fl = lit(u32, "~0u")
-          for i in range(i32 0, ms.symbols.len) do
-            let s = ref (ms.symbols.data[i])
-            if s.kind == u8 OSK_FN and s.body_span != u64 0 and span_file (s.body_span) == fid then
-              let b0 = span_off (s.body_span); let bl = u32 (span_len (s.body_span))
-              if off >= b0 and off <= b0 + bl and bl <= best_fl then best_fl = bl; cur_fn = s.span end
-            end
-          end
-          for i in range(i32 0, ms.symbols.len) do
-            let s = ref (ms.symbols.data[i])
-            if span_file (s.span) != fid then continue () end
-            if s.parent_span != u64 0 and s.parent_span != cur_fn then continue () end
-            var int dup = 0
-            for j in range(i32 0, i) do
-              let p = ref (ms.symbols.data[j])
-              if span_file (p.span) == fid and (p.parent_span == u64 0 or p.parent_span == cur_fn) and strcmp(p.name, s.name) == 0 then
-                dup = 1; break ()
+          var int is_member = 0
+          let sf = src_get fid
+          if sf != null and sf.data != null and off > u32 0 then
+            var i64 ci = i64 (select(off <= sf.len, off, sf.len)) - i64 1
+            for ci >= i64 0 do
+              let ch = int (u8 (sf.data[ci]))
+              if (ch >= 97 and ch <= 122) or (ch >= 65 and ch <= 90) or (ch >= 48 and ch <= 57) or ch == 95 then
+                ci = ci - i64 1
+              else
+                break ()
               end
             end
-            if dup != 0 then continue () end
-            let t = table_new_unrooted (); pins[1] = mk_ptr t
-            vm_set_field(t, "label",  obs_str(s.name, ref gr))
-            vm_set_field(t, "kind",   obs_str(sym_kind_name (s.kind), ref gr))
-            vm_set_field(t, "detail", obs_str(s.sig, ref gr))
-            grow_push_raw(pins[0], pins[1], ref gr); pins[1] = V_NIL
+            for ci >= i64 0 and (sf.data[ci] == char 32 or sf.data[ci] == char 9) do ci = ci - i64 1 end
+            if ci >= i64 0 and (sf.data[ci] == char 46 or sf.data[ci] == char 58) then is_member = 1 end
+          end
+          if is_member == 0 then
+            var u64 cur_fn = u64 0; var u32 best_fl = lit(u32, "~0u")
+            for i in range(i32 0, ms.symbols.len) do
+              let s = ref (ms.symbols.data[i])
+              if s.kind == u8 OSK_FN and s.body_span != u64 0 and span_file (s.body_span) == fid then
+                let b0 = span_off (s.body_span); let bl = u32 (span_len (s.body_span))
+                if off >= b0 and off <= b0 + bl and bl <= best_fl then best_fl = bl; cur_fn = s.span end
+              end
+            end
+            if cur_fn != u64 0 then
+              for i in range(i32 0, ms.symbols.len) do
+                let s = ref (ms.symbols.data[i])
+                if span_file (s.span) != fid or s.parent_span != cur_fn then continue () end
+                var int dup = 0
+                for j in range(i32 0, i) do
+                  let p = ref (ms.symbols.data[j])
+                  if span_file (p.span) == fid and p.parent_span == cur_fn and strcmp(p.name, s.name) == 0 then
+                    dup = 1; break ()
+                  end
+                end
+                if dup != 0 then continue () end
+                let t = table_new_unrooted (); pins[1] = mk_ptr t
+                vm_set_field(t, "label",  obs_str(s.name, ref gr))
+                vm_set_field(t, "kind",   obs_str(sym_kind_name (s.kind), ref gr))
+                vm_set_field(t, "detail", obs_str(s.sig, ref gr))
+                grow_push_raw(pins[0], pins[1], ref gr); pins[1] = V_NIL
+              end
+            end
+            for i in range(i32 0, ms.symbols.len) do
+              let s = ref (ms.symbols.data[i])
+              if s.parent_span != u64 0 then continue () end
+              var int dup = 0
+              if cur_fn != u64 0 then
+                for j in range(i32 0, ms.symbols.len) do
+                  let p = ref (ms.symbols.data[j])
+                  if span_file (p.span) == fid and p.parent_span == cur_fn and strcmp(p.name, s.name) == 0 then
+                    dup = 1; break ()
+                  end
+                end
+              end
+              if dup == 0 then
+                for j in range(i32 0, i) do
+                  let p = ref (ms.symbols.data[j])
+                  if p.parent_span == u64 0 and strcmp(p.name, s.name) == 0 then
+                    dup = 1; break ()
+                  end
+                end
+              end
+              if dup != 0 then continue () end
+              let t = table_new_unrooted (); pins[1] = mk_ptr t
+              vm_set_field(t, "label",  obs_str(s.name, ref gr))
+              vm_set_field(t, "kind",   obs_str(sym_kind_name (s.kind), ref gr))
+              vm_set_field(t, "detail", obs_str(s.sig, ref gr))
+              grow_push_raw(pins[0], pins[1], ref gr); pins[1] = V_NIL
+            end
           end
         end
       end
@@ -935,7 +980,7 @@ fun emit_obs_builtins ot = c.within do
         var u64 target = u64 0; var u32 best_len = lit(u32, "~0u")
         for i in range(i32 0, ms.refs.len) do
           let rf = ref (ms.refs.data[i])
-          if rf.def_span != u64 0 and span_contains(rf.use_span, fid, off) != 0 then
+          if rf.sym != u32 0 and rf.def_span != u64 0 and span_contains(rf.use_span, fid, off) != 0 then
             let ln = u32 (span_len (rf.use_span))
             if ln <= best_len then best_len = ln; target = rf.def_span end
           end
@@ -946,15 +991,26 @@ fun emit_obs_builtins ot = c.within do
           end
         end
         if target != u64 0 then
-          for mi in range(i32 0, g_obs.mods.len) do
-            let m = ref (g_obs.mods.data[mi])
-            if m.valid == u8 0 then continue () end
-            for j in range(i32 0, m.refs.len) do
-              let rf = ref (m.refs.data[j])
-              if rf.def_span == target then
-                let t = table_new_unrooted (); pins[1] = mk_ptr t
-                span_pos_fields(t, rf.use_span, 0, ref gr)
-                grow_push_raw(pins[0], pins[1], ref gr); pins[1] = V_NIL
+          scoped S0:
+            var seen_sp = grow_on S0 ObsDepVec 16
+            for mi in range(i32 0, g_obs.mods.len) do
+              let m = ref (g_obs.mods.data[mi])
+              let msf = src_get (m.file_id)
+              if m.valid == u8 0 or msf == null or msf.data == null then continue () end
+              for j in range(i32 0, m.refs.len) do
+                let rf = ref (m.refs.data[j])
+                if rf.def_span == target then
+                  var int dup = 0
+                  for si in range(i32 0, seen_sp.len) do
+                    if seen_sp.data[si].id == rf.use_span then dup = 1; break () end
+                  end
+                  if dup != 0 then continue () end
+                  seen_sp:push (ObsDep [ kind = u8 0, id = rf.use_span, sym = u32 0, fp = u64 0 ])
+                  let t = table_new_unrooted (); pins[1] = mk_ptr t
+                  span_pos_fields(t, rf.use_span, 0, ref gr)
+                  vm_set_field(t, "is_def", mk_bool (rf.kind == u8 OK_DEF or rf.use_span == target))
+                  grow_push_raw(pins[0], pins[1], ref gr); pins[1] = V_NIL
+                end
               end
             end
           end
@@ -1018,26 +1074,43 @@ fun emit_obs_builtins ot = c.within do
       let ms = ensure_mod(path, 0, lit(u32, "~0u"))
       if fid == u16 0 then fid = src_intern_path path end
       if ms != null then
-        for i in range(i32 0, ms.facts.len) do
-          let f = ref (ms.facts.data[i])
-          if f.span == u64 0 or span_file (f.span) != fid then continue () end
-          var u32 ln = u32 0; var u32 cl = u32 0; var u32 ecl = u32 0
-          let _fp = span_resolve(f.span, ref ln, ref cl, ref ecl)
-          raw.stmt ("(void)" .. _fp._c .. ";")
-          if ln < lo_ln or ln > hi_ln then continue () end
-          let has_ty = int (f.type_str != null and f.type_str[0] != char 0 and strcmp(f.type_str, "any") != 0 and strcmp(f.type_str, "table") != 0 and strcmp(f.type_str, "array") != 0)
-          let sa = select(f.sa_k == u8 1, cstr "[S0]", select(f.sa_k == u8 2, cstr "[S1]", select(f.sa_k == u8 3, cstr "[heap]", cstr "")))
-          if has_ty == 0 and sa[0] == char 0 then continue () end
-          var (arr char 128) lbuf = zero
-          if has_ty != 0 and sa[0] != char 0 then snprintf(lbuf, sizeof lbuf, ": %s %s", f.type_str, sa)
-          else if has_ty != 0 then snprintf(lbuf, sizeof lbuf, ": %s", f.type_str)
-          else snprintf(lbuf, sizeof lbuf, " %s", sa) end
-          let t = table_new_unrooted (); pins[1] = mk_ptr t
-          vm_set_field(t, "line",     mk_int (i32 ln))
-          vm_set_field(t, "col",      mk_int (i32 ecl))
-          vm_set_field(t, "label",    obs_str(lbuf, ref gr))
-          vm_set_field(t, "kind",     mk_int (select(has_ty != 0, 1, 2)))
-          grow_push_raw(pins[0], pins[1], ref gr); pins[1] = V_NIL
+        scoped S0:
+          var seen_pos = grow_on S0 ObsDepVec 32
+          for i in range(i32 0, ms.facts.len) do
+            let f = ref (ms.facts.data[i])
+            if f.span == u64 0 or span_file (f.span) != fid then continue () end
+            var u32 ln = u32 0; var u32 cl = u32 0; var u32 ecl = u32 0
+            let _fp = span_resolve(f.span, ref ln, ref cl, ref ecl)
+            raw.stmt ("(void)" .. _fp._c .. ";")
+            if ln < lo_ln or ln > hi_ln then continue () end
+            var int is_decl = 0
+            for si in range(i32 0, ms.symbols.len) do
+              let sym = ref (ms.symbols.data[si])
+              if sym.span == f.span and (sym.kind == u8 OSK_LET or sym.kind == u8 OSK_VAR or sym.kind == u8 OSK_PARAM) then
+                is_decl = 1; break ()
+              end
+            end
+            let has_ty = int (is_decl != 0 and f.type_str != null and f.type_str[0] != char 0 and strcmp(f.type_str, "any") != 0 and strcmp(f.type_str, "table") != 0 and strcmp(f.type_str, "grow") != 0 and strcmp(f.type_str, "array") != 0 and strcmp(f.type_str, "fn") != 0 and strncmp(f.type_str, "fn ", usize 3) != 0)
+            let sa = select(f.sa_k == u8 1, cstr "[S0]", select(f.sa_k == u8 2, cstr "[S1]", select(f.sa_k == u8 3, cstr "[heap]", cstr "")))
+            if has_ty == 0 and sa[0] == char 0 then continue () end
+            let pk = (u64 ln << 32) | u64 ecl
+            var int dup = 0
+            for pi in range(i32 0, seen_pos.len) do
+              if seen_pos.data[pi].id == pk then dup = 1; break () end
+            end
+            if dup != 0 then continue () end
+            seen_pos:push (ObsDep [ kind = u8 0, id = pk, sym = u32 0, fp = u64 0 ])
+            var (arr char 128) lbuf = zero
+            if has_ty != 0 and sa[0] != char 0 then snprintf(lbuf, sizeof lbuf, ": %s %s", f.type_str, sa)
+            else if has_ty != 0 then snprintf(lbuf, sizeof lbuf, ": %s", f.type_str)
+            else snprintf(lbuf, sizeof lbuf, "%s", sa) end
+            let t = table_new_unrooted (); pins[1] = mk_ptr t
+            vm_set_field(t, "line",     mk_int (i32 ln))
+            vm_set_field(t, "col",      mk_int (i32 ecl))
+            vm_set_field(t, "label",    obs_str(lbuf, ref gr))
+            vm_set_field(t, "kind",     mk_int 1)
+            grow_push_raw(pins[0], pins[1], ref gr); pins[1] = V_NIL
+          end
         end
       end
     end
@@ -1050,19 +1123,31 @@ fun emit_obs_builtins ot = c.within do
     var (arr Val 2) pins = [ mk_ptr g, V_NIL ]
     var GcRoots gr = [ regs = pins, mask = u32 3, fp = null, extent = u32 0, rawmask = u32 0, prev = r ]
     with_lock (ref g_obs_mu):
-      for mi in range(i32 0, g_obs.mods.len) do
-        let m = ref (g_obs.mods.data[mi])
-        if m.valid == u8 0 then continue () end
-        for si in range(i32 0, m.symbols.len) do
-          if (as_ptr ObjGrow (pins[0])).len >= u32 200 then break () end
-          let s = ref (m.symbols.data[si])
-          if span_file (s.span) != m.file_id or s.parent_span != u64 0 then continue () end
-          if obs_icontains(s.name, q) == 0 then continue () end
-          let t = table_new_unrooted (); pins[1] = mk_ptr t
-          vm_set_field(t, "name", obs_str(s.name, ref gr))
-          vm_set_field(t, "kind", obs_str(sym_kind_name (s.kind), ref gr))
-          span_pos_fields(t, s.span, 0, ref gr)
-          grow_push_raw(pins[0], pins[1], ref gr); pins[1] = V_NIL
+      scoped S0:
+        var seen_sp = grow_on S0 ObsDepVec 32
+        for mi in range(i32 0, g_obs.mods.len) do
+          let m = ref (g_obs.mods.data[mi])
+          let msf = src_get (m.file_id)
+          if m.valid == u8 0 or msf == null or msf.data == null then continue () end
+          for si in range(i32 0, m.symbols.len) do
+            if (as_ptr ObjGrow (pins[0])).len >= u32 200 then break () end
+            let s = ref (m.symbols.data[si])
+            if s.parent_span != u64 0 then continue () end
+            let ssf = src_get (span_file (s.span))
+            if ssf == null or ssf.data == null then continue () end
+            if obs_icontains(s.name, q) == 0 then continue () end
+            var int dup = 0
+            for di in range(i32 0, seen_sp.len) do
+              if seen_sp.data[di].id == s.span then dup = 1; break () end
+            end
+            if dup != 0 then continue () end
+            seen_sp:push (ObsDep [ kind = u8 0, id = s.span, sym = u32 0, fp = u64 0 ])
+            let t = table_new_unrooted (); pins[1] = mk_ptr t
+            vm_set_field(t, "name", obs_str(s.name, ref gr))
+            vm_set_field(t, "kind", obs_str(sym_kind_name (s.kind), ref gr))
+            span_pos_fields(t, s.span, 0, ref gr)
+            grow_push_raw(pins[0], pins[1], ref gr); pins[1] = V_NIL
+          end
         end
       end
     end

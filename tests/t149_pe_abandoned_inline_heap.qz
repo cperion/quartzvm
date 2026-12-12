@@ -1,0 +1,22 @@
+-- Regression test: abandoned inline method must not bake partial writes into compile-time objects.
+type P = def
+  fun new cls = cls [count = 0]
+  fun permute(self, n) =
+    self.count = self.count + 1
+    if n != 0 then
+      var i = n
+      for i >= 1:
+        self:permute(n - 1)
+        i = i - 1
+      end
+    end
+  end
+end
+
+let b = P:new()
+b:permute 2
+print b.count
+
+let b2 = P:new()
+b2:permute 4
+print b2.count

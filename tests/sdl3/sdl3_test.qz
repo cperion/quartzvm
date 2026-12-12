@@ -1,7 +1,7 @@
--- tests/sdl3_test.qz — Comprehensive Test Suite for `lib/sdl3`
+-- tests/sdl3/sdl3_test.qz — Comprehensive Test Suite for `lib/sdl3`
 --
 -- Headless execution:
---   SDL_VIDEO_DRIVER=dummy SDL_AUDIO_DRIVER=dummy ./quartz run tests/sdl3_test.qz
+--   SDL_VIDEO_DRIVER=dummy SDL_AUDIO_DRIVER=dummy ./quartz run tests/sdl3/sdl3_test.qz
 
 import lib.sdl3
 

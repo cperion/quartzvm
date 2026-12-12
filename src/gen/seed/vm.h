@@ -17,7 +17,22 @@ enum {
   TG_NONE = 0, TG_INT = 1, TG_DBL = 2, TG_NIL = 3, TG_BOOL = 4, TG_CLOSURE = 5, TG_TABLE = 6, TG_GROW = 7, TG_ACTOR = 8, TG_CPTR = 9
 };
 enum {
+  FTK_ANY = 0, FTK_PRIM_TAG = 1, FTK_STR = 2, FTK_GKIND = 3, FTK_NOMINAL_SCHEMA = 4, FTK_NOMINAL_META = 5, FTK_CSTRUCT = 6, FTK_OPT = 7
+};
+enum {
   TY_VAL = 0, TY_INT = 1, TY_DBL = 2, TY_NIL = 3, TY_BOOL = 4, TY_FN = 5, TY_TABLE = 6, TY_GROW = 7, TY_ACTOR = 8, TY_STR = 9, TY_VOID = 10, TY_CPTR = 11, TY_GROW_U8 = 12, TY_GROW_I32 = 13, TY_GROW_F64 = 14, TY_GROW_VAL = 15
+};
+typedef struct FieldSpec FieldSpec;
+struct FieldSpec {
+  uint32_t sym;
+  uint8_t kind;
+  uint8_t slot_tag;
+  uint8_t inner_kind;
+  uint8_t _pad;
+  uint32_t param;
+  uint32_t inner_param;
+  Val ty;
+  Val inner_ty;
 };
 typedef struct Ins Ins;
 struct Ins {
@@ -202,7 +217,9 @@ enum {
   FSYM_SIZE = 65,
   FSYM_MTIME = 66,
   FSYM_IS_UNION = 67,
-  SYM__PREINTERN_COUNT = 68
+  FSYM_AT_FIELDS = 68,
+  FSYM_OPT_INNER = 69,
+  SYM__PREINTERN_COUNT = 70
 };
 #define MAX_GLOBALS      65536
 #define DATA_STACK_SLOTS (1u << 20)
@@ -357,6 +374,9 @@ extern ObjTable *g_union_meta;
 extern ObjTable *g_meta_type;
 extern ObjTable *g_meta_named_meta;
 extern ObjTable *g_type_named_meta;
+extern ObjTable *g_type_fields_meta;
+extern ObjTable *g_type_self;
+extern ObjTable *g_opt_meta;
 extern ObjClosure *g_meta_clear_clo;
 extern int g_multithreaded;
 extern int svm_on;
@@ -409,7 +429,21 @@ int vm_pack_varargs(Proto *, Val *, int);
 ObjTable *types_init(ObjTable *);
 void types_seal(void);
 int type_prim_id(Val);
+int is_field_spec_table(Val);
 uint32_t type_table_to_shape(ObjTable *);
+void types_schema_trace(void (*)(Val));
+uint32_t schema_of_meta(ObjTable *);
+uint32_t schema_base_shape(uint32_t);
+uint32_t schema_nfields(uint32_t);
+const FieldSpec *schema_field(uint32_t, uint32_t);
+ObjTable *schema_meta(uint32_t);
+uint32_t schema_compile(ObjTable *, ObjTable *, GcRoots *);
+void schema_attach(ObjTable *, uint32_t, GcRoots *);
+void table_set_schema(ObjTable *, uint32_t, uint32_t, Val, GcRoots *);
+uint32_t schema_rebuild_pass1(ObjTable *);
+void schema_rebuild_pass2(ObjTable *);
+int schema_field_matches(Val, const FieldSpec *, GcRoots *);
+ObjTable *type_opt_make(Val, GcRoots *);
 void control_init(ObjTable *);
 void io_init(ObjTable *);
 void ffi_init(ObjTable *);
@@ -419,6 +453,8 @@ uint32_t shape_widen(uint32_t, int);
 int shape_find(uint32_t, uint32_t);
 ObjTable *shape_meta(uint32_t);
 uint32_t shape_set_meta(uint32_t, ObjTable *);
+uint32_t shape_schema(uint32_t);
+void shape_set_schema(uint32_t, uint32_t);
 uint32_t shape_nfields(uint32_t);
 uint32_t shape_field_sym(uint32_t, int);
 int shape_field_tag(uint32_t, int);
@@ -501,6 +537,7 @@ Program *asm_load(const char *);
 void asm_begin(const char *);
 uint32_t asm_global(const char *);
 uint32_t asm_global_once(const char *);
+void asm_global_set_const(uint32_t, Val);
 Proto *asm_shell(const char *, int, int);
 int asm_fn_open(const char *, int, int, int, int);
 void asm_lock(void);
@@ -643,7 +680,7 @@ ObjClosure *vm_mk_builtin(const char *, int, BuiltinFn, int);
 Proto **vm_builtin_protos(int *);
 int ffi_parse_clayout_c(const char *, uint32_t *, uint8_t *, uint32_t *, uint32_t *, int);
 void sym_run(Program *);
-void sym_run_chunk(Proto *);
+void sym_run_chunk(Proto *, int);
 void *sym_nl_save(void);
 void sym_nl_restore(void *);
 void *vm_nl_mark(void);

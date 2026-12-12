@@ -20,7 +20,7 @@ fun emit_sym_obs_helpers () = c.within do
     if is_obj ov OBJ_TABLE then
       res = uintptr (as_hdr ov)
     else if is_v ov then
-      let r = rec_of (payload ov)
+      let r = vrec_get (payload ov)
       res = select(r.real != null, uintptr (r.real), (uintptr (u64 (r.id) + u64 1)) | uintptr (lit(u64, "1ull") << 48))
     end
     res
@@ -39,11 +39,14 @@ fun emit_sym_obs_helpers () = c.within do
         if is_obj (uf.ty) OBJ_TABLE then h = (h ^ u64 ((as_ptr ObjTable (uf.ty)).h.aux)) * lit(u64, "1099511628211ull") end
       end
     else if is_v vv then
-      let r = rec_of (payload vv)
+      let r = vrec_get (payload vv)
       h = (h ^ u64 (r.kind)) * lit(u64, "1099511628211ull")
-      for i in range(0, int (r.f.len)) do
-        h = (h ^ u64 (r.f[i].key)) * lit(u64, "1099511628211ull")
+      if r.has_meta != u8 0 then
+        h = (h ^ u64 SYM_META) * lit(u64, "1099511628211ull")
       end
+      pm_iter (r.fields) (fun (fk, fv) do
+        h = (h ^ u64 fk) * lit(u64, "1099511628211ull")
+      end)
     else if is_int vv then
       h = (h ^ u64 (as_int vv)) * lit(u64, "1099511628211ull")
     else if vv == V_TRUE or vv == V_FALSE or vv == V_NIL then
@@ -88,11 +91,11 @@ fun emit_sym_obs_helpers () = c.within do
           hop = hop + 1
         end
       else if is_v ov then
-        let r = rec_of (payload ov)
-        if r.escaped == 0 and r.kind == RK_TABLE then
-          let mi = fld_find r SYM_META
-          if mi >= 0 then
-            var Val mw = r.f[mi].w
+        let r = vrec_get (payload ov)
+        if r.escaped == u8 0 and r.kind == u8 RK_TABLE then
+          let mp = fld_get r (u32 SYM_META)
+          if mp != null then
+            var Val mw = mp[0]
             var int hop = 0
             for hop < 4 and is_obj mw OBJ_TABLE and res == u64 0 do
               let mt = as_ptr ObjTable mw
@@ -130,9 +133,9 @@ fun emit_sym_obs_helpers () = c.within do
         snprintf(tb, ts, "any")
       end
     else if is_v vv then
-      let r = rec_of (payload vv)
-      if r.kind == RK_TABLE then snprintf(tb, ts, "table")
-      else if r.kind == RK_GROW then snprintf(tb, ts, "array")
+      let r = vrec_get (payload vv)
+      if r.kind == u8 RK_TABLE then snprintf(tb, ts, "table")
+      else if r.kind == u8 RK_GROW then snprintf(tb, ts, "grow")
       else snprintf(tb, ts, "fn") end
     else if is_int vv then
       snprintf(tb, ts, "int")
@@ -155,14 +158,14 @@ fun emit_sym_obs_helpers () = c.within do
       if is_str nm then snprintf(tb, ts, "%s", cstr ((as_ptr ObjGrow nm).data))
       else snprintf(tb, ts, "table") end
     else if is_obj vv OBJ_GROW then
-      snprintf(tb, ts, "array")
+      snprintf(tb, ts, "grow")
     else if is_obj vv OBJ_CLOSURE then
       let cl = as_ptr ObjClosure vv
       var cstr nm = select(cl.proto != null and cl.proto.name[0] != char 0, cstr (cl.proto.name), cstr "<fn>")
       snprintf(tb, ts, "fn %s", nm)
     else if is_dbl vv then
       var f64 dv = 0.0; var Val tmpv = vv; memcpy(ref dv, ref tmpv, usize 8)
-      snprintf(tb, ts, "float")
+      snprintf(tb, ts, "dbl")
       snprintf(vb, vs, "%g", dv)
     end
     nil
@@ -213,48 +216,48 @@ fun emit_sym_obs_helpers () = c.within do
       if is_obj ov OBJ_TABLE then
         let t = as_ptr ObjTable ov
         obs_harvest_table_fields(hpv, hkv, t, 4)
-        let ri = real_rec_in (ref (g_sym.L)) (as_hdr ov)
-        if ri >= 0 then
-          let rr = ref (g_sym.L.recs[ri])
-          for i in range(0, int (rr.f.len)) do
-            let fsym = rr.f[i].key
-            if fsym != u32 SYM_META then
-              let nm = sym_name fsym
-              if nm != null and nm[0] != char 0 then
-                var (arr char 96) vb = zero; var (arr char 64) tb = zero
-                obs_fmt_str(rr.f[i].w, vb, sizeof vb, tb, sizeof tb, null, null, null)
-                obs_add_hole_item(hpv, hkv, nm, u8 (select(is_obj (rr.f[i].w) OBJ_CLOSURE, 2, 1)), select(vb[0] != char 0, vb, tb), obs_get_origin(uintptr t, fsym))
-              end
+        let rr = rrec_of_real (as_hdr ov)
+        if rr != null then
+          pm_iter (rr.fields) (fun (fsym, fv) do
+            let fw = Val fv
+            let nm = sym_name fsym
+            if nm != null and nm[0] != char 0 then
+              var (arr char 96) vb = zero; var (arr char 64) tb = zero
+              obs_fmt_str(fw, vb, sizeof vb, tb, sizeof tb, null, null, null)
+              obs_add_hole_item(hpv, hkv, nm, u8 (select(is_obj fw OBJ_CLOSURE, 2, 1)), select(vb[0] != char 0, vb, tb), obs_get_origin(uintptr t, fsym))
             end
-          end
+          end)
         end
       else if is_str ov then
+        obs_add_hole_item(hpv, hkv, "len", u8 1, "int", u64 0)
         if g_string_meta != null then obs_harvest_table_fields(hpv, hkv, g_string_meta, 2) end
       else if is_obj ov OBJ_GROW then
         let g = as_ptr ObjGrow ov
+        obs_add_hole_item(hpv, hkv, "len", u8 1, "int", u64 0)
+        obs_add_hole_item(hpv, hkv, "cap", u8 1, "int", u64 0)
         if g.meta != null then obs_harvest_table_fields(hpv, hkv, g.meta, 4) end
         if g_grow_ns != null then obs_harvest_table_fields(hpv, hkv, g_grow_ns, 2) end
       else if is_v ov then
-        let r = rec_of (payload ov)
+        let r = vrec_get (payload ov)
         let ow = obs_owner_id ov
-        if r.escaped == 0 then
-          if r.kind == RK_TABLE then
-            for i in range(0, int (r.f.len)) do
-              let fsym = r.f[i].key
-              if fsym != u32 SYM_META then
-                let nm = sym_name fsym
-                if nm != null and nm[0] != char 0 then
-                  var (arr char 96) vb = zero; var (arr char 64) tb = zero
-                  obs_fmt_str(r.f[i].w, vb, sizeof vb, tb, sizeof tb, null, null, null)
-                  obs_add_hole_item(hpv, hkv, nm, u8 (select(is_obj (r.f[i].w) OBJ_CLOSURE, 2, 1)), select(vb[0] != char 0, vb, tb), obs_get_origin(ow, fsym))
-                end
+        if r.escaped == u8 0 then
+          if r.kind == u8 RK_TABLE then
+            pm_iter (r.fields) (fun (fsym, fv) do
+              let fw = Val fv
+              let nm = sym_name fsym
+              if nm != null and nm[0] != char 0 then
+                var (arr char 96) vb = zero; var (arr char 64) tb = zero
+                obs_fmt_str(fw, vb, sizeof vb, tb, sizeof tb, null, null, null)
+                obs_add_hole_item(hpv, hkv, nm, u8 (select(is_obj fw OBJ_CLOSURE, 2, 1)), select(vb[0] != char 0, vb, tb), obs_get_origin(ow, fsym))
               end
+            end)
+            let mp = fld_get r (u32 SYM_META)
+            if mp != null and is_obj (mp[0]) OBJ_TABLE then
+              obs_harvest_table_fields(hpv, hkv, as_ptr ObjTable (mp[0]), 4)
             end
-            let mi = fld_find r SYM_META
-            if mi >= 0 and is_obj (r.f[mi].w) OBJ_TABLE then
-              obs_harvest_table_fields(hpv, hkv, as_ptr ObjTable (r.f[mi].w), 4)
-            end
-          else if r.kind == RK_GROW then
+          else if r.kind == u8 RK_GROW then
+            obs_add_hole_item(hpv, hkv, "len", u8 1, "int", u64 0)
+            obs_add_hole_item(hpv, hkv, "cap", u8 1, "int", u64 0)
             if g_grow_ns != null then obs_harvest_table_fields(hpv, hkv, g_grow_ns, 2) end
           end
         end
@@ -262,7 +265,9 @@ fun emit_sym_obs_helpers () = c.within do
         let fid = ufac_of ov
         if usize fid < usize (g_sym.ufacts.len) then
           let uf = ref (g_sym.ufacts[fid])
-          if uf.is_str_ty != u8 0 and g_string_meta != null then obs_harvest_table_fields(hpv, hkv, g_string_meta, 2)
+          if uf.is_str_ty != u8 0 then
+            obs_add_hole_item(hpv, hkv, "len", u8 1, "int", u64 0)
+            if g_string_meta != null then obs_harvest_table_fields(hpv, hkv, g_string_meta, 2) end
           else if is_obj (uf.ty) OBJ_TABLE then obs_harvest_table_fields(hpv, hkv, as_ptr ObjTable (uf.ty), 2) end
         end
       end
@@ -320,9 +325,7 @@ fun emit_sym_frames () = c.within do
     fr.pend = grow_on HEAP PendVec 0
     fr.ret  = grow_on HEAP PendVec 0
     fr.hdr  = grow_on HEAP HdrVec 0
-    fr.entry.slots = grow_on HEAP ValVec 0
-    fr.entry.recs  = grow_on HEAP RecVec 0
-    fr.entry.gw    = grow_on HEAP GwVec 0
+    memset(ref (fr.entry), 0, sizeof St)
     for i in range(0, 8) do fr.saved[i] = -1 end
     if pr != null then fr.rf = pr.rf end
     fr
@@ -330,10 +333,7 @@ fun emit_sym_frames () = c.within do
 
   fun free_frame fr = c.within do
     let fp = fr
-    for i in range(0, int (fp.pend.len)) do st_free (ref (fp.pend[i].st)) end
-    for i in range(0, int (fp.ret.len)) do st_free (ref (fp.ret[i].st)) end
     for i in range(0, int (fp.hdr.len)) do hdr_free (ref (fp.hdr[i])) end
-    st_free (ref (fp.entry))
     fp.pend:free ()
     fp.ret:free ()
     fp.hdr:free ()
@@ -394,12 +394,15 @@ fun emit_sym_frames () = c.within do
     r
   end
 
-  fun rfn_any q = c.within do
+  -- The record whose residue becomes q's own code (RF_MAIN / RF_GENERIC have proto == orig == q; a spec's
+  -- proto is its own new function). A specialization of q does not produce q's code: q stays reachable through
+  -- any closure of it, and through a spec that gave up and tail-calls it.
+  fun rfn_code q = c.within do
     let qp = q
     var (ptr RFn) res = null
     var (ptr RFn) r = g_sym.rfn_head
     for r != null do
-      if r.orig == qp or r.proto == qp then res = r; break () end
+      if r.proto == qp then res = r; break () end
       r = r.next
     end
     res
@@ -499,7 +502,7 @@ fun emit_sym_frames () = c.within do
     proto_depth        = proto_depth,
     clean_outer_active = clean_outer_active,
     new_rfn            = new_rfn,
-    rfn_any            = rfn_any,
+    rfn_code           = rfn_code,
     rfn_of             = rfn_of,
     find_spec          = find_spec,
     proto_has_loop     = proto_has_loop,
@@ -528,12 +531,15 @@ fun emit_sym_call () = c.within do
     if k < 0 then escape cw end
     escape_globals ()
     if is_u cw then
-      var int i = 0
-      for i < int (g_sym.L.recs.len) do
-        if g_sym.L.recs[i].real != null and g_sym.L.recs[i].escaped == 0 then
-          escape_real (g_sym.L.recs[i].real)
+      scoped S0:
+        var HdrPtrVec rlist = grow_on S0 HdrPtrVec 8
+        pm_iter (g_sym.L.rrecs) (fun (k, v) do
+          let rr = (ptr (const RecNode)) (uintptr v)
+          if rr.real != null and rr.escaped == u8 0 then rlist:push (rr.real) end
+        end)
+        for i in range(0, int (rlist.len)) do
+          escape_real (rlist[i])
         end
-        i = i + 1
       end
     end
     for i in range(0, n) do
@@ -588,16 +594,15 @@ fun emit_sym_call () = c.within do
           for i in range(fixed, nn) do grow_push_raw(gv, ap[i], null) end
           ap[fixed] = gv
         else
-          let id = new_rec RK_GROW null
-          (rec_of (u32 id)).gkind = GK_VAL
+          let id = new_vgrow GK_VAL (-1) 0
           for i in range(fixed, nn) do
             var Val w = ap[i]
             if is_u w and payload w == U_HERE then
               let l = new_local (); e_opr BC_STL_R i (i32 l); w = mk_u_fac (u32 l + u32 1) (ufac_of w)
             end
-            fld_set (rec_of (u32 id)) (u32 (i - fixed)) w
+            vfld_put id (u32 (i - fixed)) w
           end
-          ap[fixed] = mk_v (u32 id)
+          ap[fixed] = mk_v id
         end
         res = fixed + 1
       end
@@ -648,6 +653,7 @@ fun emit_sym_call () = c.within do
         for i in range(0, nn) do e[i] = mk_u U_HERE end
         var (ptr RFn) sp = find_spec qp cwv e nn
         if sp == null then sp = new_spec qp cwv e nn end
+        if qp.nupv != u8 0 then escape cwv end
         res = call_emit(mk_ptr (sp.proto.closure), 1, ap, nn, is_tt, hk)
       else
         let k = select(is_obj cwv OBJ_CLOSURE and (as_ptr ObjClosure cwv).h.aux == 0, i32 1, i32 (-1))
@@ -671,6 +677,18 @@ fun emit_sym_call () = c.within do
       end
     else if not (is_obj cwv OBJ_CLOSURE) then
       res = call_emit(cwv, -1, ap, nn, is_tt, hk)
+    else if g_sym.real_mut != aa.rmut then
+      if qp.vararg == u8 0 then
+        var (arr Val 8) e = undef
+        merge_words (aa.args) ap e nn
+        var (ptr RFn) sp = find_spec qp cwv e nn
+        if sp == null then sp = new_spec qp cwv e nn end
+        if qp.nupv != u8 0 then escape cwv end
+        res = call_emit(mk_ptr (sp.proto.closure), 1, ap, nn, is_tt, hk)
+      else
+        let k = select((as_ptr ObjClosure cwv).h.aux == 0, i32 1, i32 (-1))
+        res = call_emit(cwv, k, ap, nn, is_tt, hk)
+      end
     else
       var (arr Val 8) e = undef
       merge_words (aa.args) ap e nn
@@ -692,7 +710,7 @@ fun emit_sym_call () = c.within do
     if a != null and g_sym.L.epoch != a.entry_epoch then return reenter a q cw args n tail hook end
     let pd = proto_depth q
     if pd > 0 then g_sym.rf_steps = g_sym.rf_steps + 1 end
-    if pd > 0 and ((sym_pe_rec >= 0 and pd >= sym_pe_rec) or budget_hit () != 0 or (is_v cw and g_sym.L.once == 0 and caller.top != 0 and caller.proto == q and g_sym.L.epoch != caller.entry_epoch)) then
+    if stack_low () != 0 or (pd > 0 and (budget_hit () != 0 or (is_v cw and g_sym.L.once == 0 and caller.top != 0 and caller.proto == q and g_sym.L.epoch != caller.entry_epoch))) then
       let ca = clean_outer_active q cw
       if ca != null and (ca.top != 0 or (q.nupv == u8 0 and q.vararg == u8 0 and is_obj cw OBJ_CLOSURE)) then
         return reenter ca q cw args n tail hook
@@ -706,14 +724,25 @@ fun emit_sym_call () = c.within do
       if proto_has_loop q != 0 then budget_trip () end
     end
     if nothing_known q cw args n != 0 then
-      var (ptr RFn) g = rfn_any q
+      var (ptr RFn) g = rfn_code q
       if g == null then
         let fid = open_rfn_fid q
         if fid >= 0 then g = new_rfn RF_GENERIC q fid q end
       end
+      let tt = int (tail != 0 and (caller.top != 0 or caller.top_tail != 0))
       if g != null and g.kind == RF_GENERIC then
-        let tt = int (tail != 0 and (caller.top != 0 or caller.top_tail != 0))
         return call_emit(mk_ptr (g.proto.closure), 1, args, n, tt, hook)
+      else if g_sym.chunk_min_pid != u16 0 and q.id < g_sym.chunk_min_pid then
+        return call_emit(cw, 1, args, n, tt, hook)
+      end
+    end
+    if g_sym.L.once == 0 then
+      let high_base = int (int (caller.proto.nlocals) >= 120 and int (q.ncode) >= 24)
+      if high_base != 0 or loc_count (caller.rf) + int (q.nlocals) + 16 >= 160 then
+        if high_base == 0 then loc_gc () end
+        if high_base != 0 or loc_count (caller.rf) + int (q.nlocals) + 16 >= 160 then
+          return emit_widened_call null q cw args n tail hook
+        end
       end
     end
     if should_spec q cw args n != 0 then
@@ -775,7 +804,9 @@ fun emit_sym_call () = c.within do
       cstk_rewind(0, fr.cstk0)
       cstk_rewind(1, fr.cstk1)
       g_sym.cx = fr.cx0; t_errjmp = fr.err0; t_err_unw = fr.err_unw0
-      g_sym.fr = caller; g_sym.regs = regs
+      g_sym.regs = regs
+      unwind_frames fr
+      g_sym.fr = caller
       st_apply (ref (fr.entry)) regs
       asm_fn_rewind((caller.rf).fid, mark)
       g_sym.oids[g_sym.L.oid].alive = fr.alive
@@ -786,6 +817,7 @@ fun emit_sym_call () = c.within do
       for i in range(0, 8) do fa[i] = fr.args[i] end
       free_frame fr
       loc_gc ()
+      if q.nupv != u8 0 then escape cw end
       return call_emit(mk_ptr (spec.proto.closure), 1, fa, n, is_tt, hook)
     end
     var Val r = run_frame fr cregs
@@ -832,8 +864,17 @@ fun emit_sym_call () = c.within do
     t_err_unw = cx.cf_err.entry_unw
     g_err_quiet = select(cx.once != 0, 0, 1)
     g_sym.hook_need_val = cx.need_val
+    g_sym.spec_depth = cx.spec
     g_sym.regs = cx.regs; g_vm.cf = cx.cf
     unwind_frames (cx.fr)
+    for g_sym.L.nsc > cx.snap.nsc do
+      g_sym.L.nsc = g_sym.L.nsc - 1
+      let closed = g_sym.L.sc_id[g_sym.L.nsc]
+      let sl = int (g_sym.L.sc_sl[g_sym.L.nsc])
+      let sk = int (g_sym.L.sc_sk[g_sym.L.nsc])
+      e_op BC_SCOPE_EXIT (i32 ((sl << 1) | sk))
+      vrec_drop_scope closed (g_sym.regs) (g_sym.fr)
+    end
   end
 
   fun catch_save cx need_val = c.within do
@@ -845,6 +886,7 @@ fun emit_sym_call () = c.within do
     cp.alive = g_sym.oids[g_sym.L.oid].alive
     cp.left  = g_sym.oids[g_sym.L.oid].left
     cp.once  = g_sym.L.once; cp.need_val = nv; cp.regs = g_sym.regs
+    cp.spec0 = g_sym.spec_depth; cp.spec = g_sym.spec_depth
     cp.cx0   = g_sym.cx; cp.quiet0 = g_err_quiet; cp.need0 = g_sym.hook_need_val
     vm_catch_enter (ref (cp.cf_err))
     g_sym.cx = cp; set_ref(g_err_quiet, select(g_sym.L.once != 0, 0, 1))
@@ -855,14 +897,15 @@ fun emit_sym_call () = c.within do
     let cp = cx
     vm_catch_leave (ref (cp.cf_err))
     g_sym.cx = cp.cx0; set_ref(g_err_quiet, cp.quiet0); g_sym.hook_need_val = cp.need0
+    g_sym.spec_depth = cp.spec0
     g_sym.regs = cp.regs; g_vm.cf = cp.cf
     unwind_frames (cp.fr)
-    st_free (ref (cp.snap))
   end
 
   static fun catch_fail(cx: ptr Catch): void =
     vm_catch_restore (ref (cx.cf_err))
     g_sym.cx = cx.cx0; g_err_quiet = cx.quiet0; g_sym.hook_need_val = cx.need0
+    g_sym.spec_depth = cx.spec0
     vm_nl_reset (cx.nl)
     g_sym.trapped = int (g_sym.abort_pe == 0)
     if g_sym.abort_pe == 0 and cx.once != 0 and g_sym.check_mode == 0 then fflush stdout; exit 1 end
@@ -873,34 +916,125 @@ fun emit_sym_call () = c.within do
     g_sym.rd = cx.rd; g_sym.nrsv = cx.nrsv
     g_sym.oids[g_sym.L.oid].alive = cx.alive
     g_sym.oids[g_sym.L.oid].left  = cx.left
-    st_free (ref (cx.snap))
     loc_gc ()
+  end
+
+  static fun sym_type_name(mt: ptr ObjTable): cstr =
+    let nm = table_get(mt, FSYM_AT_NAME)
+    select(is_str nm, cstr ((as_ptr ObjGrow nm).data), cstr "<type>")
+  end
+
+  static fun sym_val_fits_type(v: Val, ty: Val, depth: int): int =
+    if depth > 4 then return 1 end
+    if is_poison v != 0 or not (is_k ty) then return 1 end
+    let pid = type_prim_id ty
+    if pid == TY_VAL then return 1 end
+    if g_opt_meta != null and is_obj ty OBJ_TABLE and shape_meta ((as_ptr ObjTable ty).h.aux) == g_opt_meta then
+      if v == V_NIL then return 1 end
+      let inner = table_get(as_ptr ObjTable ty, FSYM_OPT_INNER)
+      if is_u v and ufac_of v >= u16 2 then
+        let uf = ref (g_sym.ufacts[ufac_of v])
+        if uf.tag == u8 TG_NIL then return 1 end
+        if is_obj (uf.ty) OBJ_TABLE and shape_meta ((as_ptr ObjTable (uf.ty)).h.aux) == g_opt_meta then
+          let u_in = table_get(as_ptr ObjTable (uf.ty), FSYM_OPT_INNER)
+          let fi = mk_ufac(u_in, uf.origin_span)
+          return sym_val_fits_type(mk_u_fac (u32 0) fi, inner, depth + 1)
+        end
+      end
+      return sym_val_fits_type(v, inner, depth + 1)
+    end
+    if is_k v then
+      if pid >= 0 then return int (type_matches_fast(v, ty) != 0) end
+      if is_obj ty OBJ_TABLE then
+        let tt = as_ptr ObjTable ty
+        if shape_find(tt.h.aux, SYM_AT_CHECK) < 0 and meta_chain_clean ty != 0 and real_clean v != 0 then
+          return int (type_matches_fast(v, ty) != 0)
+        end
+      end
+      return 1
+    end
+    if is_v v then
+      let rv = vrec_get (payload v)
+      if rv.escaped != u8 0 then return 1 end
+      let k = int (rv.kind)
+      if pid >= 0 then
+        return select(pid == TY_STR or pid == TY_GROW_U8, int (k == RK_GROW and int (rv.gkind) == GK_U8),
+               select(pid == TY_GROW_I32, int (k == RK_GROW and int (rv.gkind) == GK_I32),
+               select(pid == TY_GROW_F64, int (k == RK_GROW and int (rv.gkind) == GK_F64),
+               select(pid == TY_GROW_VAL, int (k == RK_GROW and int (rv.gkind) == GK_VAL),
+                 int (pid == TY_VAL or (pid == TY_TABLE and k == RK_TABLE) or (pid == TY_GROW and k == RK_GROW) or (pid == TY_FN and k == RK_CLO))))))
+      end
+      if is_obj ty OBJ_TABLE then
+        let tt = as_ptr ObjTable ty
+        if OP_SPEC.is_nominal_meta_type tt and real_clean ty != 0 then
+          if k != RK_TABLE and (tt.h.flags & u8 OF_SCHEMA) != u8 0 then return 0 end
+          if k == RK_TABLE then
+            let mp = fld_get rv (u32 SYM_META)
+            if mp == null or mp[0] != ty then return 0 end
+          end
+        end
+      end
+      return 1
+    end
+    if is_u v and ufac_of v >= u16 2 then
+      let uf0 = ref (g_sym.ufacts[ufac_of v])
+      let fac_n = mk_ufac(ty, u64 0)
+      if fac_n < u16 2 then return 1 end
+      let ufn = ref (g_sym.ufacts[fac_n])
+      if uf0.has_sample != u8 0 and (pid >= 0 or (meta_chain_clean (uf0.sample) != 0 and meta_chain_clean ty != 0 and not (is_obj ty OBJ_TABLE and shape_find((as_ptr ObjTable ty).h.aux, SYM_AT_CHECK) >= 0))) then
+        return int (type_matches_fast(uf0.sample, ty) != 0)
+      end
+      if uf0.tag != u8 0 and ufn.tag != u8 0 and uf0.tag != ufn.tag then return 0 end
+      if uf0.meta != null and ufn.meta != null and uf0.meta != ufn.meta and
+         shape_find(uf0.meta.h.aux, SYM_AT_CHECK) < 0 and shape_find(ufn.meta.h.aux, SYM_AT_CHECK) < 0 then
+        return 0
+      end
+      if pid >= TY_GROW_U8 and pid <= TY_GROW_VAL and
+         type_prim_id (uf0.ty) >= TY_GROW_U8 and type_prim_id (uf0.ty) <= TY_GROW_VAL and
+         type_prim_id (uf0.ty) != pid then
+        return 0
+      end
+    end
+    1
   end
 
   fun try_builtin q args n out = c.within do
     let qp = q; let ap = args; let nn = n; let op = out
     var int ok = 0
-    if not (qp.pure == u8 0 or g_sym.L.once == 0 or (rf ()).kind != RF_MAIN) then
+    if not (qp.pure == u8 0 or (qp.pure == u8 2 and g_sym.spec_depth > 0) or g_sym.L.once == 0 or (rf ()).kind != RF_MAIN) then
       if qp.nargs == u8 255 or int (qp.nargs) == nn then
         var int clean = 1
         for i in range(0, nn) do
           if not (is_k (ap[i])) then clean = 0; break () end
           if real_clean (ap[i]) == 0 then clean = 0; break () end
         end
+        if clean != 0 and nn == 3 and strcmp(qp.name, "@.scope") == 0 and is_obj (ap[1]) OBJ_GROW and (as_ptr ObjGrow (ap[1])).len > u32 0 then
+          clean = 0
+        end
         if clean != 0 then
           var (arr Val 8) av = zero
           for i in range(0, nn) do av[i] = ap[i] end
           var Catch cx = zero
           catch_save (ref cx) 1
+          g_sym.spec_depth = g_sym.spec_depth + 1; cx.spec = g_sym.spec_depth
           if setjmp (cx.cf_err.jb) == 0 then
+            let bcf = g_vm.cf + 1
+            if bcf < g_vm.cf_limit then
+              bcf.fp = g_sym.fr.fp
+              bcf.closure = qp.closure
+              g_vm.cf = bcf
+            end
             g_vm.nrets = 1
             let rv = qp.cfunc(av, nn, null)
-            if g_sym.L.epoch != cx.epoch then
+            if g_sym.L.epoch != cx.epoch or asm_fn_mark ((g_sym.fr.rf).fid) != cx.mark then
               g_sym.abort_pe = 1
               vm_longjmp(ref (cx.cf_err.jb), cx.cf_err.entry_unw, 1)
             end
             op[0] = rv
             catch_done (ref cx)
+            for i in range(0, nn) do
+              if is_mutable_real (av[i]) != 0 then g_sym.real_mut = g_sym.real_mut + 1; break () end
+            end
             g_sym.L.snrets = mk_int (i32 (g_vm.nrets))
             for j in range(1, 8) do
               g_sym.L.srets[j] = select(u32 j < g_vm.nrets, g_vm.rets[j], V_NIL)
@@ -959,7 +1093,9 @@ fun emit_sym_call () = c.within do
     catch_save        = catch_save,
     catch_done        = catch_done,
     try_builtin       = try_builtin,
-    builtin_call      = builtin_call
+    builtin_call      = builtin_call,
+    sym_type_name     = sym_type_name,
+    sym_val_fits_type = sym_val_fits_type
   ]
 end
 
@@ -999,10 +1135,9 @@ fun emit_sym_ret () = c.within do
   fun virtualize_clo cw = c.within do
     let cwv = cw
     let cl = as_ptr ObjClosure cwv
-    let id = new_rec RK_CLO null
-    (rec_of (u32 id)).proto = cl.proto
-    for i in range(u32 0, cl.h.aux) do fld_set (rec_of (u32 id)) i (cl.upv[i]) end
-    let v = mk_v (u32 id)
+    let id = new_vclo (cl.proto) (-1) 0
+    for i in range(u32 0, cl.h.aux) do vfld_put id i (cl.upv[i]) end
+    let v = mk_v id
     for i in range(0, NREGS_SYM) do if g_sym.regs[i] == cwv then g_sym.regs[i] = v end end
     for s in range(0, g_sym.fr.nslot) do if g_sym.fr.fp[s] == cwv then g_sym.fr.fp[s] = v end end
     v
@@ -1014,7 +1149,10 @@ fun emit_sym_ret () = c.within do
     var (ptr (const u64)) res = null
     if kind.name == "ret_n" then (if nn == 0 then rp[0] = V_NIL end) end
     if fr.top == 0 and fr.top_tail == 0 then
-      if kind.name == "ret" then g_sym.L.snrets = mk_int 1 end
+      if kind.name == "ret" then
+        g_sym.L.snrets = mk_int 1
+        for i in range(1, 8) do g_sym.L.srets[i] = V_NIL end
+      end
       if kind.name == "ret_n" then
         g_sym.L.snrets = mk_int (i32 nn)
         for i in range(1, 8) do
@@ -1051,11 +1189,34 @@ fun emit_sym_ret () = c.within do
       else
         if is_u (g_sym.L.snrets) and payload (g_sym.L.snrets) == LOC_NRETS then
           e_reg_input rp 0; e_op BC_RET_PASS 0
+        else if is_u (g_sym.L.snrets) then
+          let l = i32 (payload (g_sym.L.snrets)) - 1
+          for i in range(1, 8) do if is_v (g_sym.L.srets[i]) then escape (g_sym.L.srets[i]) end end
+          e_reg_input rp 0
+          for k in range(0, 9) do
+            if k < 8 then
+              let nxt_lbl = new_lbl ()
+              e_op BC_PUSH_L l
+              e_op BC_PUSH_I (i32 k)
+              e_op BC_EQ_S 0
+              e_jmp BC_JF nxt_lbl
+              for i in range(1, k) do e_load_reg i (g_sym.L.srets[i]) end
+              if k == 1 then e_op BC_RET 0 else e_op BC_RET_N (i32 k) end
+              e_bind nxt_lbl
+            else
+              for i in range(1, 8) do e_load_reg i (g_sym.L.srets[i]) end
+              e_op BC_RET_N 8
+            end
+          end
         else
           let cnt = int (as_int (g_sym.L.snrets))
-          e_reg_input rp 0
-          for i in range(1, cnt) do e_load_reg i (g_sym.L.srets[i]) end
-          e_op BC_RET_N (i32 cnt)
+          if cnt == 1 then
+            e_reg_input rp 0; e_op BC_RET 0
+          else
+            if cnt > 0 then e_reg_input rp 0 end
+            for i in range(1, cnt) do e_load_reg i (g_sym.L.srets[i]) end
+            e_op BC_RET_N (i32 cnt)
+          end
         end
       end
       res = path_end END_LEFT
@@ -1090,9 +1251,7 @@ fun emit_sym_ret () = c.within do
       st_apply (ref m) regs
       regs[0] = r0
       g_sym.L.once = once_at_join (g_sym.L.oid)
-      for i in range(0, n) do st_free (ref (xs[i])) end
       fr.ret:clear ()
-      st_free (ref m)
     end
     g_sym.rd = 0
     ip_exit ()
@@ -1120,18 +1279,20 @@ fun emit_sym_ret () = c.within do
   fun try_spread dst src = c.within do
     let dw = dst; let sw = src
     var int ok = 0
-    var (ptr Rec) dst_rec = null
+    var int has_dst = 0
+    var u32 dst_id = u32 0
     if is_v dw then
-      let dr = rec_of (payload dw)
-      if dr.escaped == 0 and dr.kind == RK_TABLE then dst_rec = dr end
+      let dr = vrec_get (payload dw)
+      if dr.escaped == u8 0 and dr.kind == u8 RK_TABLE then has_dst = 1; dst_id = dr.id end
     end
-    if dst_rec != null then
+    if has_dst != 0 then
       if is_v sw then
-        let src_rec = rec_of (payload sw)
-        if src_rec.escaped == 0 and src_rec.kind == RK_TABLE then
-          for i in range(0, int (src_rec.f.len)) do
-            fld_set dst_rec (src_rec.f[i].key) (src_rec.f[i].w)
-          end
+        let src_rec = vrec_get (payload sw)
+        if src_rec.escaped == u8 0 and src_rec.kind == u8 RK_TABLE then
+          ord_iter_fields (src_rec.ord) (src_rec.fields) (fun (fk, fv) do
+            vfld_put dst_id fk (Val fv)
+          end)
+          if src_rec.has_meta != u8 0 then vfld_put dst_id (u32 SYM_META) (src_rec.meta) end
           ok = 1
         end
       else if is_obj sw OBJ_TABLE then
@@ -1139,20 +1300,21 @@ fun emit_sym_ret () = c.within do
           let st = as_ptr ObjTable sw
           let sh = st.h.aux
           for i in range(u32 0, shape_nfields sh) do
-            fld_set dst_rec (shape_field_sym(sh, int i)) (slot_of st i)
+            vfld_put dst_id (shape_field_sym(sh, int i)) (slot_of st i)
           end
           let sm = shape_meta sh
-          if sm != null then fld_set dst_rec SYM_META (mk_ptr sm) end
-          let ri = real_rec_in (ref (g_sym.L)) (as_hdr sw)
-          if ri >= 0 then
-            for i in range(0, int (g_sym.L.recs[ri].f.len)) do
-              fld_set dst_rec (g_sym.L.recs[ri].f[i].key) (g_sym.L.recs[ri].f[i].w)
-            end
+          if sm != null then vfld_put dst_id (u32 SYM_META) (mk_ptr sm) end
+          let rr = rrec_of_real (as_hdr sw)
+          if rr != null then
+            ord_iter_fields (rr.ord) (rr.fields) (fun (fk, fv) do
+              vfld_put dst_id fk (Val fv)
+            end)
+            if rr.has_meta != u8 0 then vfld_put dst_id (u32 SYM_META) (rr.meta) end
           end
           ok = 1
         end
       end
-    else if g_sym.L.once != 0 and (rf ()).kind == RF_MAIN and is_obj dw OBJ_TABLE and is_obj sw OBJ_TABLE then
+    else if g_sym.L.once != 0 and g_sym.spec_depth == 0 and (rf ()).kind == RF_MAIN and is_obj dw OBJ_TABLE and is_obj sw OBJ_TABLE then
       if real_clean dw != 0 and real_clean sw != 0 and real_readable sw != 0 then
         var Val dstv = dw
         let st = as_ptr ObjTable sw
@@ -1177,11 +1339,11 @@ fun emit_sym_ret () = c.within do
     let xv = x; let op = out
     var int ok = 0
     if is_v xv then
-      let rx = rec_of (payload xv)
-      if rx.escaped == 0 then
-        if rx.kind == RK_TABLE then
-          let mi = fld_find rx SYM_META
-          op[0] = select(mi >= 0, rx.f[mi].w, V_NIL)
+      let rx = vrec_get (payload xv)
+      if rx.escaped == u8 0 then
+        if rx.kind == u8 RK_TABLE then
+          let mp = fld_get rx (u32 SYM_META)
+          op[0] = select(mp != null, mp[0], V_NIL)
         else
           op[0] = V_NIL
         end
@@ -1192,15 +1354,15 @@ fun emit_sym_ret () = c.within do
         op[0] = V_NIL; ok = 1
       else if is_obj xv OBJ_TABLE then
         if real_readable xv != 0 then
-          let ri = real_rec_in (ref (g_sym.L)) (as_hdr xv)
+          let rr = rrec_of_real (as_hdr xv)
           var int decided = 0
-          if ri >= 0 then
-            if g_sym.L.recs[ri].escaped != 0 then
+          if rr != null then
+            if rr.escaped != u8 0 then
               decided = 1
             else
-              let fi = fld_find (ref (g_sym.L.recs[ri])) SYM_META
-              if fi >= 0 then
-                let w = g_sym.L.recs[ri].f[fi].w
+              let mp = fld_get rr (u32 SYM_META)
+              if mp != null then
+                let w = mp[0]
                 if not (is_u w and payload w == LOC_HEAP) then op[0] = w; ok = 1 end
                 decided = 1
               end
@@ -1225,23 +1387,23 @@ fun emit_sym_ret () = c.within do
     let tg = target
     var int res = 0
     if is_v tg then
-      let r = rec_of (payload tg)
-      if r.escaped == 0 and r.kind == RK_TABLE then
-        let fi = fld_find r SYM_AT_CHECK
-        if fi >= 0 then
-          let w = r.f[fi].w
+      let r = vrec_get (payload tg)
+      if r.escaped == u8 0 and r.kind == u8 RK_TABLE then
+        let fp = fld_get r (u32 SYM_AT_CHECK)
+        if fp != null then
+          let w = fp[0]
           if is_obj w OBJ_CLOSURE then res = 1
-          else if is_v w then res = int ((rec_of (payload w)).kind == RK_CLO) end
+          else if is_v w then res = int ((vrec_get (payload w)).kind == u8 RK_CLO) end
         end
       end
     else if is_obj tg OBJ_TABLE then
-      let ri = real_rec_in (ref (g_sym.L)) (as_hdr tg)
-      if ri >= 0 and g_sym.L.recs[ri].escaped == 0 then
-        let fi = fld_find (ref (g_sym.L.recs[ri])) SYM_AT_CHECK
-        if fi >= 0 then
-          let w = g_sym.L.recs[ri].f[fi].w
+      let rr = rrec_of_real (as_hdr tg)
+      if rr != null and rr.escaped == u8 0 then
+        let fp = fld_get rr (u32 SYM_AT_CHECK)
+        if fp != null then
+          let w = fp[0]
           if is_obj w OBJ_CLOSURE then res = 1
-          else if is_v w then res = int ((rec_of (payload w)).kind == RK_CLO) end
+          else if is_v w then res = int ((vrec_get (payload w)).kind == u8 RK_CLO) end
         end
       else if real_readable tg != 0 then
         res = int (is_obj (table_get(as_ptr ObjTable tg, SYM_AT_CHECK)) OBJ_CLOSURE)
@@ -1250,36 +1412,47 @@ fun emit_sym_ret () = c.within do
     res
   end
 
-  fun try_set_meta_pe target mt nm checked out = c.within do
-    let tg = target; let mv = mt; let nmv = nm; let ch = checked; let op = out
+  fun try_set_meta_pe target mt nm checked err_clo out = c.within do
+    let tg = target; let mv = mt; let nmv = nm; let ch = checked; let ec = err_clo; let op = out
     var int ok = 0
-    var (ptr Rec) vt = null
+    var int has_vt = 0
+    var u32 vt_id = u32 0
     if is_v tg then
-      let r = rec_of (payload tg)
-      if r.escaped == 0 and r.kind == RK_TABLE then vt = r end
+      let r = vrec_get (payload tg)
+      if r.escaped == u8 0 and r.kind == u8 RK_TABLE then has_vt = 1; vt_id = r.id end
     end
-    if vt != null then
-      if nmv != V_NIL then fld_set vt FSYM_AT_NAME nmv end
-      if ch != 0 then fld_set vt FSYM_AT_CHECKED V_TRUE end
-      fld_set vt SYM_META mv
+    if has_vt != 0 then
+      if nmv != V_NIL then vfld_put vt_id (u32 FSYM_AT_NAME) nmv end
+      if ch != 0 then vfld_put vt_id (u32 FSYM_AT_CHECKED) V_TRUE end
+      vfld_put vt_id (u32 SYM_META) mv
       if g_prog != null and mv != V_NIL then g_prog.has_meta = 1 end
       op[0] = tg; ok = 1
-    else if g_sym.L.once != 0 and (rf ()).kind == RF_MAIN and is_k tg then
+    else if g_sym.L.once != 0 and g_sym.spec_depth == 0 and (rf ()).kind == RF_MAIN and is_k tg then
       if real_readable tg != 0 then
         if is_obj tg OBJ_TABLE then
-          let ri = real_rec_in (ref (g_sym.L)) (as_hdr tg)
+          let rr = rrec_of_real (as_hdr tg)
           var int can_set = 1
-          if ri >= 0 then
+          if rr != null then
             can_set = 0
-            if g_sym.L.recs[ri].escaped == 0 then
-              if fld_find (ref (g_sym.L.recs[ri])) SYM_META < 0 then can_set = 1 end
+            if rr.escaped == u8 0 then
+              if rr.has_meta == u8 0 then can_set = 1 end
             end
           end
           if can_set != 0 then
+            let cf0 = g_vm.cf
+            if ec != V_NIL and is_obj ec OBJ_CLOSURE then
+              let bcf = cf0 + 1
+              if bcf < g_vm.cf_limit then
+                bcf.fp = g_sym.fr.fp
+                bcf.closure = as_ptr ObjClosure ec
+                g_vm.cf = bcf
+              end
+            end
             var Val tv = tg
             if nmv != V_NIL then table_set_raw(ref tv, FSYM_AT_NAME, nmv, null) end
             if ch != 0 then table_set_raw(ref tv, FSYM_AT_CHECKED, V_TRUE, null) end
             table_set_raw(ref tv, SYM_META, mv, null)
+            g_vm.cf = cf0
             if g_prog != null and mv != V_NIL then g_prog.has_meta = 1 end
             g_sym.real_mut = g_sym.real_mut + 1
             op[0] = tv; ok = 1
@@ -1306,8 +1479,8 @@ fun emit_sym_ret () = c.within do
     if is_obj cw OBJ_CLOSURE then
       tq = (as_ptr ObjClosure cw).proto
     else if is_v cw then
-      let rclo = rec_of (payload cw)
-      if rclo.kind == RK_CLO then tq = rclo.proto end
+      let rclo = vrec_get (payload cw)
+      if rclo.kind == u8 RK_CLO then tq = rclo.proto end
     end
     if tail != 0 and g_sym.fr.pend.len == i32 0 and g_sym.fr.top == 0 and tq != null and (is_obj cw OBJ_CLOSURE or is_v (g_sym.fr.clo) or g_sym.fr.top_tail != 0) then
       if tq.cfunc == null and int (tq.nargs) == n and tq.vararg == u8 0 then
@@ -1338,7 +1511,7 @@ fun emit_sym_ret () = c.within do
         end
       end
     end
-    var Val r = 0; var int done = 0
+    var Val r = 0; var int done = 0; var int did_multi = 0
     if g_sym.check_mode != 0 and is_poison cw != 0 then
       if static_k < 0 and is_u cw and payload cw == U_HERE then e_op BC_DROP 0 end
       r = mk_poison (); done = 1
@@ -1350,7 +1523,7 @@ fun emit_sym_ret () = c.within do
           let m = val_meta_of cw
           if m == null then
             bad_call = 1
-          else if m != g_meta_type and m != g_meta_named_meta and m != g_type_named_meta and not (is_obj (table_get(m, SYM_AT_CALL)) OBJ_CLOSURE) then
+          else if m != g_meta_type and m != g_meta_named_meta and m != g_type_named_meta and m != g_type_fields_meta and not (is_obj (table_get(m, SYM_AT_CALL)) OBJ_CLOSURE) then
             bad_call = 1
           end
         end
@@ -1386,16 +1559,24 @@ fun emit_sym_ret () = c.within do
         else if done == 0 and strcmp(q.name, "@meta.of") == 0 and n == 1 then
           if try_meta_of_pe (args[0]) (ref r) != 0 then done = 1 end
         else if done == 0 and strcmp(q.name, "@meta.clear") == 0 and n == 1 then
-          if try_set_meta_pe (args[0]) V_NIL V_NIL 0 (ref r) != 0 then done = 1 end
+          if g_sym.check_mode != 0 and is_u (args[0]) and ufac_of (args[0]) >= u16 2 then
+            let uf = ref (g_sym.ufacts[ufac_of (args[0])])
+            if uf.meta != null and (uf.meta.h.flags & u8 OF_SCHEMA) != u8 0 then
+              sym_emit_diag SEV_ERR DK_TYPE "cannot change @meta of typed instance" (uf.origin_span) "constrained by type annotation here"
+              if static_k < 0 and payload (args[0]) == U_HERE then e_op BC_DROP 0 end
+              r = mk_poison (); done = 1
+            end
+          end
+          if done == 0 and try_set_meta_pe (args[0]) V_NIL V_NIL 0 cw (ref r) != 0 then done = 1 end
         end
         if done == 0 then
-          r = builtin_call q cw args n is_tt 0; done = 1
+          r = builtin_call q cw args n is_tt 0; done = 1; did_multi = 1
           if is_tt != 0 and is_u r and payload r == U_HERE then return path_end END_LEFT end
         end
       else
         var int pn = n
         if static_k < 0 then pn = pack_vararg q args n end
-        if pn >= 0 then r = enter(q, cw, args, pn, tail, 0); done = 1
+        if pn >= 0 then r = enter(q, cw, args, pn, tail, 0); done = 1; did_multi = 1
         else if g_sym.check_mode != 0 then
           var (arr char 160) mb = zero
           if q.vararg != u8 0 then snprintf(mb, sizeof mb, "wrong number of arguments to %s (expected at least %d, got %d)", q.name, int (q.nargs) - 1, n)
@@ -1405,10 +1586,10 @@ fun emit_sym_ret () = c.within do
         else if g_sym.L.once != 0 then vm_pack_varargs(q, args, n) end
       end
     else if done == 0 and is_v cw then
-      let rc = rec_of (payload cw)
-      if rc.kind == RK_CLO then
+      let rc = vrec_get (payload cw)
+      if rc.kind == u8 RK_CLO then
         let pn = pack_vararg (rc.proto) args n
-        if pn >= 0 then r = enter(rc.proto, cw, args, pn, tail, 0); done = 1
+        if pn >= 0 then r = enter(rc.proto, cw, args, pn, tail, 0); done = 1; did_multi = 1
         else if g_sym.check_mode != 0 then
           let qp = rc.proto
           var (arr char 160) mb = zero
@@ -1417,12 +1598,12 @@ fun emit_sym_ret () = c.within do
           sym_emit_diag SEV_ERR DK_ARITY mb (u64 0) null
           r = mk_poison (); done = 1
         end
-      else if rc.escaped == 0 and rc.kind == RK_TABLE and n == 1 then
-        let mi = fld_find rc SYM_META
-        if mi >= 0 and g_meta_type != null and rc.f[mi].w == mk_ptr g_meta_type and has_check_pe cw == 0 then
-          if try_set_meta_pe (args[0]) cw V_NIL 0 (ref r) != 0 then done = 1 end
+      else if rc.escaped == u8 0 and rc.kind == u8 RK_TABLE and n == 1 then
+        let mp = fld_get rc (u32 SYM_META)
+        if mp != null and g_meta_type != null and mp[0] == mk_ptr g_meta_type and has_check_pe cw == 0 then
+          if try_set_meta_pe (args[0]) cw V_NIL 0 (table_get(g_meta_type, SYM_AT_CALL)) (ref r) != 0 then done = 1 end
         end
-      else if g_sym.check_mode != 0 and rc.escaped == 0 and rc.kind == RK_GROW then
+      else if g_sym.check_mode != 0 and rc.escaped == u8 0 and rc.kind == u8 RK_GROW then
         sym_emit_diag SEV_ERR DK_TRAP "attempt to call grow (not a function)" (u64 0) null
         r = mk_poison (); done = 1
       end
@@ -1430,13 +1611,157 @@ fun emit_sym_ret () = c.within do
       if meta_chain_clean cw != 0 then
         let m = val_meta_of cw
         if g_meta_type != null and m == g_meta_type and n == 1 then
-          if has_check_pe cw == 0 then
-            if try_set_meta_pe (args[0]) cw V_NIL 0 (ref r) != 0 then done = 1 end
+          if ((as_hdr cw).flags & u8 OF_SCHEMA) != u8 0 then
+            let mt = as_ptr ObjTable cw
+            let sid = schema_of_meta mt
+            let nf = schema_nfields sid
+            let bsh = schema_base_shape sid
+            if g_sym.check_mode != 0 and is_v (args[0]) then
+              let rv = vrec_get (payload (args[0]))
+              if rv.escaped == u8 0 then
+                if rv.kind != u8 RK_TABLE then
+                  var (arr char 160) mb = zero
+                  snprintf(mb, sizeof mb, "type '%s' expects a table", sym_type_name mt)
+                  sym_emit_diag SEV_ERR DK_TYPE mb (u64 0) null
+                  r = mk_poison (); done = 1
+                else
+                  var int bad_ctor = 0
+                  for fi in range(u32 0, nf) do
+                    let sp = schema_field(sid, fi)
+                    let fp = fld_get rv (sp.sym)
+                    if fp == null then
+                      var (arr char 160) mb = zero
+                      snprintf(mb, sizeof mb, "type '%s': missing field '%s'", sym_type_name mt, sym_name (sp.sym))
+                      sym_emit_diag SEV_ERR DK_TYPE mb (u64 0) null
+                      bad_ctor = 1; break ()
+                    end
+                    if sym_val_fits_type(fp[0], sp.ty, 0) == 0 then
+                      var (arr char 160) mb = zero
+                      snprintf(mb, sizeof mb, "type '%s': field '%s' does not match expected type", sym_type_name mt, sym_name (sp.sym))
+                      sym_emit_diag SEV_ERR DK_TYPE mb (u64 0) null
+                      bad_ctor = 1; break ()
+                    end
+                  end
+                  if bad_ctor == 0 then
+                    pm_iter (rv.fields) (fun (fsym, fv) do
+                      if bad_ctor == 0 and (sym_name fsym)[0] != char "@" and shape_find(bsh, fsym) < 0 then
+                        var (arr char 160) mb = zero
+                        snprintf(mb, sizeof mb, "type '%s': unexpected field '%s'", sym_type_name mt, sym_name fsym)
+                        sym_emit_diag SEV_ERR DK_TYPE mb (u64 0) null
+                        bad_ctor = 1
+                      end
+                    end)
+                  end
+                  if bad_ctor != 0 then r = mk_poison (); done = 1
+                  else if has_check_pe cw == 0 then vfld_put (rv.id) (u32 SYM_META) cw; r = args[0]; done = 1 end
+                end
+              end
+            else if g_sym.L.once != 0 and g_sym.spec_depth == 0 and (rf ()).kind == RF_MAIN and is_k (args[0]) and has_check_pe cw == 0 and real_readable (args[0]) != 0 then
+              if is_obj (args[0]) OBJ_TABLE then
+                var Catch cx = zero
+                catch_save (ref cx) 1
+                if setjmp (cx.cf_err.jb) == 0 then
+                  let ec = table_get(g_meta_type, SYM_AT_CALL)
+                  if ec != V_NIL and is_obj ec OBJ_CLOSURE then
+                    let bcf = g_vm.cf + 1
+                    if bcf < g_vm.cf_limit then
+                      bcf.fp = g_sym.fr.fp
+                      bcf.closure = as_ptr ObjClosure ec
+                      g_vm.cf = bcf
+                    end
+                  end
+                  schema_attach(as_ptr ObjTable (args[0]), sid, null)
+                  catch_done (ref cx)
+                  g_sym.real_mut = g_sym.real_mut + 1
+                  r = args[0]; done = 1
+                else
+                  catch_fail (ref cx)
+                  if g_sym.check_mode != 0 and g_sym.trapped != 0 then
+                    if cx.once == 0 then sym_emit_diag SEV_ERR DK_TYPE (vm_last_error ()) (u64 0) null end
+                    r = mk_poison (); done = 1
+                  end
+                end
+              else if g_sym.check_mode != 0 then
+                var (arr char 160) mb = zero
+                snprintf(mb, sizeof mb, "type '%s' expects a table", sym_type_name mt)
+                sym_emit_diag SEV_ERR DK_TYPE mb (u64 0) null
+                r = mk_poison (); done = 1
+              end
+            end
+          else if has_check_pe cw == 0 then
+            if try_set_meta_pe (args[0]) cw V_NIL 0 (table_get(g_meta_type, SYM_AT_CALL)) (ref r) != 0 then done = 1 end
           end
         else if g_meta_named_meta != null and m == g_meta_named_meta and n == 1 then
-          if try_set_meta_pe (args[0]) (mk_ptr g_meta_type) (table_get(as_ptr ObjTable cw, FSYM_NAME)) 0 (ref r) != 0 then done = 1 end
+          if try_set_meta_pe (args[0]) (mk_ptr g_meta_type) (table_get(as_ptr ObjTable cw, FSYM_NAME)) 0 (table_get(g_meta_named_meta, SYM_AT_CALL)) (ref r) != 0 then done = 1 end
         else if g_type_named_meta != null and m == g_type_named_meta and n == 1 then
-          if try_set_meta_pe (args[0]) (mk_ptr g_meta_type) (table_get(as_ptr ObjTable cw, FSYM_NAME)) 1 (ref r) != 0 then done = 1 end
+          if is_k (args[0]) and real_readable (args[0]) != 0 and is_field_spec_table (args[0]) != 0 then
+            if g_sym.L.once != 0 and (rf ()).kind == RF_MAIN then
+              let nmv = table_get(as_ptr ObjTable cw, FSYM_NAME)
+              let b = table_new_unrooted ()
+              var Val bv = mk_ptr b
+              if nmv != V_NIL then table_set_raw(ref bv, FSYM_NAME, nmv, null) end
+              table_set_raw(ref bv, FSYM_AT_FIELDS, args[0], null)
+              table_set_raw(ref bv, SYM_META, mk_ptr g_type_fields_meta, null)
+              g_sym.real_mut = g_sym.real_mut + 1
+              r = bv; done = 1
+            end
+          else if try_set_meta_pe (args[0]) (mk_ptr g_meta_type) (table_get(as_ptr ObjTable cw, FSYM_NAME)) 1 (table_get(g_type_named_meta, SYM_AT_CALL)) (ref r) != 0 then done = 1 end
+        else if g_type_fields_meta != null and m == g_type_fields_meta and n == 1 then
+          if g_sym.L.once != 0 and g_sym.spec_depth == 0 and (rf ()).kind == RF_MAIN and
+             is_k (args[0]) and is_obj (args[0]) OBJ_TABLE and real_readable (args[0]) != 0 then
+            let box = as_ptr ObjTable cw
+            let nmv = table_get(box, FSYM_NAME)
+            let flds = table_get(box, FSYM_AT_FIELDS)
+            if is_obj flds OBJ_TABLE and real_readable flds != 0 then
+              var Catch cx = zero
+              catch_save (ref cx) 1
+              if setjmp (cx.cf_err.jb) == 0 then
+                var Val sv = args[0]
+                if nmv != V_NIL then table_set_raw(ref sv, FSYM_AT_NAME, nmv, null) end
+                table_set_raw(ref sv, FSYM_AT_CHECKED, V_TRUE, null)
+                table_set_raw(ref sv, SYM_META, mk_ptr g_meta_type, null)
+                void (schema_compile(as_ptr ObjTable sv, as_ptr ObjTable flds, null))
+                (as_hdr sv).flags = (as_hdr sv).flags | u8 OF_SEALED
+                if g_prog != null then g_prog.has_meta = 1 end
+                catch_done (ref cx)
+                g_sym.real_mut = g_sym.real_mut + 1
+                r = sv; done = 1
+              else
+                catch_fail (ref cx)
+                if g_sym.check_mode != 0 and g_sym.trapped != 0 then
+                  if cx.once == 0 then sym_emit_diag SEV_ERR DK_TYPE (vm_last_error ()) (u64 0) null end
+                  r = mk_poison (); done = 1
+                end
+              end
+            end
+          end
+        else if g_type_named_meta != null and m == g_type_named_meta and n == 2 then
+          if g_sym.L.once != 0 and g_sym.spec_depth == 0 and (rf ()).kind == RF_MAIN and
+             is_k (args[0]) and is_k (args[1]) and
+             is_obj (args[0]) OBJ_TABLE and is_obj (args[1]) OBJ_TABLE and
+             real_readable (args[0]) != 0 and real_readable (args[1]) != 0 then
+            let nmv = table_get(as_ptr ObjTable cw, FSYM_NAME)
+            var Catch cx = zero
+            catch_save (ref cx) 1
+            if setjmp (cx.cf_err.jb) == 0 then
+              var Val sv = args[1]
+              if nmv != V_NIL then table_set_raw(ref sv, FSYM_AT_NAME, nmv, null) end
+              table_set_raw(ref sv, FSYM_AT_CHECKED, V_TRUE, null)
+              table_set_raw(ref sv, SYM_META, mk_ptr g_meta_type, null)
+              void (schema_compile(as_ptr ObjTable sv, as_ptr ObjTable (args[0]), null))
+              (as_hdr sv).flags = (as_hdr sv).flags | u8 OF_SEALED
+              if g_prog != null then g_prog.has_meta = 1 end
+              catch_done (ref cx)
+              g_sym.real_mut = g_sym.real_mut + 1
+              r = sv; done = 1
+            else
+              catch_fail (ref cx)
+              if g_sym.check_mode != 0 and g_sym.trapped != 0 then
+                if cx.once == 0 then sym_emit_diag SEV_ERR DK_TYPE (vm_last_error ()) (u64 0) null end
+                r = mk_poison (); done = 1
+              end
+            end
+          end
         else if m != null then
           let hv = table_get(m, SYM_AT_CALL)
           if is_obj hv OBJ_CLOSURE then
@@ -1444,15 +1769,49 @@ fun emit_sym_ret () = c.within do
             if h.proto.cfunc != null then
               if strcmp(h.proto.name, "@meta.@call") == 0 and n == 1 then
                 if args[0] == V_NIL then r = mk_ptr g_meta_clear_clo; done = 1
-                else if try_set_meta_pe (args[0]) (mk_ptr g_meta_type) V_NIL 0 (ref r) != 0 then done = 1 end
+                else if try_set_meta_pe (args[0]) (mk_ptr g_meta_type) V_NIL 0 hv (ref r) != 0 then done = 1 end
               else if strcmp(h.proto.name, "@type_ns.@call") == 0 and n == 1 then
-                if try_set_meta_pe (args[0]) (mk_ptr g_meta_type) V_NIL 1 (ref r) != 0 then done = 1 end
+                if is_k (args[0]) and real_readable (args[0]) != 0 and is_field_spec_table (args[0]) != 0 then
+                  if g_sym.L.once != 0 and (rf ()).kind == RF_MAIN then
+                    let b = table_new_unrooted ()
+                    var Val bv = mk_ptr b
+                    table_set_raw(ref bv, FSYM_AT_FIELDS, args[0], null)
+                    table_set_raw(ref bv, SYM_META, mk_ptr g_type_fields_meta, null)
+                    g_sym.real_mut = g_sym.real_mut + 1
+                    r = bv; done = 1
+                  end
+                else if try_set_meta_pe (args[0]) (mk_ptr g_meta_type) V_NIL 1 hv (ref r) != 0 then done = 1 end
+              else if strcmp(h.proto.name, "@type_ns.@call") == 0 and n == 2 then
+                if g_sym.L.once != 0 and g_sym.spec_depth == 0 and (rf ()).kind == RF_MAIN and
+                   is_k (args[0]) and is_k (args[1]) and
+                   is_obj (args[0]) OBJ_TABLE and is_obj (args[1]) OBJ_TABLE and
+                   real_readable (args[0]) != 0 and real_readable (args[1]) != 0 then
+                  var Catch cx = zero
+                  catch_save (ref cx) 1
+                  if setjmp (cx.cf_err.jb) == 0 then
+                    var Val sv = args[1]
+                    table_set_raw(ref sv, FSYM_AT_CHECKED, V_TRUE, null)
+                    table_set_raw(ref sv, SYM_META, mk_ptr g_meta_type, null)
+                    void (schema_compile(as_ptr ObjTable sv, as_ptr ObjTable (args[0]), null))
+                    (as_hdr sv).flags = (as_hdr sv).flags | u8 OF_SEALED
+                    if g_prog != null then g_prog.has_meta = 1 end
+                    catch_done (ref cx)
+                    g_sym.real_mut = g_sym.real_mut + 1
+                    r = sv; done = 1
+                  else
+                    catch_fail (ref cx)
+                    if g_sym.check_mode != 0 and g_sym.trapped != 0 then
+                      if cx.once == 0 then sym_emit_diag SEV_ERR DK_TYPE (vm_last_error ()) (u64 0) null end
+                      r = mk_poison (); done = 1
+                    end
+                  end
+                end
               end
               if done == 0 then
                 var (arr Val 8) av = zero
                 av[0] = cw
                 for i in range(0, n) do av[i + 1] = args[i] end
-                if try_builtin (h.proto) av (n + 1) (ref r) != 0 then done = 1 end
+                if try_builtin (h.proto) av (n + 1) (ref r) != 0 then done = 1; did_multi = 1 end
               end
             else if (h.proto.vararg == u8 0 and int (h.proto.nargs) == n + 1) or (h.proto.vararg != u8 0 and n + 1 >= int (h.proto.nargs) - 1) then
               var (arr Val 8) av = undef
@@ -1465,7 +1824,7 @@ fun emit_sym_ret () = c.within do
                 end
               end
               let pn = pack_vararg (h.proto) av (n + 1)
-              r = enter(h.proto, hv, av, pn, 0, 1); done = 1
+              r = enter(h.proto, hv, av, pn, 0, 1); done = 1; did_multi = 1
               for i in range(0, 8) do g_sym.atmp[i] = -1 end
               if g_sym.noreturn == 0 and is_u r and payload r != U_HERE then
                 let rl = int (payload r) - 1
@@ -1478,7 +1837,12 @@ fun emit_sym_ret () = c.within do
     end
     if done == 0 then
       r = call_emit(cw, static_k, args, n, is_tt, 0)
+      did_multi = 1
       if is_tt != 0 then return path_end END_LEFT end
+    end
+    if did_multi == 0 then
+      g_sym.L.snrets = mk_int 1
+      for j in range(1, 8) do g_sym.L.srets[j] = V_NIL end
     end
     if g_sym.noreturn != 0 then g_sym.noreturn = 0; return next_path () end
     regs[0] = r
@@ -1508,9 +1872,8 @@ fun emit_sym_field_ops () = c.within do
     end
     if done == 0 and (pv == PRIM_EQ or pv == PRIM_NE) and not (is_u av) and not (is_u bv) and (is_v av or is_v bv) then
       let vw = select(is_v av, av, bv); let ow = select(is_v av, bv, av)
-      let r = rec_of (payload vw)
-      let fi = fld_find r SYM_META
-      let has_meta = int (r.kind == RK_TABLE and fi >= 0 and r.f[fi].w != V_NIL)
+      let r = vrec_get (payload vw)
+      let has_meta = int (r.kind == u8 RK_TABLE and r.has_meta != u8 0 and r.meta != V_NIL)
       if has_meta == 0 and (not (is_ptr ow) or is_v ow) and not (is_obj ow OBJ_TABLE) then
         let same = int (av == bv)
         op[0] = mk_bool (select(pv == PRIM_EQ, same, int (same == 0)))
@@ -1627,23 +1990,55 @@ fun emit_sym_field_ops () = c.within do
         sym_emit_diag SEV_ERR DK_TYPE mb (uf.origin_span) "constrained by type annotation here"
         emit_poison_out regs d 1 1; return nxt
       end
+      if uf.meta != null and (uf.meta.h.flags & u8 OF_SCHEMA) != u8 0 then
+        let sid = schema_of_meta (uf.meta)
+        let bsh = schema_base_shape sid
+        let fidx = shape_find(bsh, sym)
+        if fidx >= 0 then
+          emit_same regs d BC_GETF (i32 sym) 1 1
+          let fac = mk_ufac((schema_field(sid, u32 fidx)).ty, uf.origin_span)
+          let out_w = t_of regs (d - 1)
+          if fac >= u16 2 and is_u out_w then
+            set_t regs (d - 1) (mk_u_fac (payload out_w) fac)
+          end
+          return nxt
+        end
+        if sym == u32 SYM_META then
+          if payload o == U_HERE then e_op BC_DROP 0 end
+          set_t regs (d - 1) (mk_ptr (uf.meta)); return nxt
+        end
+        if real_readable (mk_ptr (uf.meta)) != 0 and (sym_name sym)[0] != char "@" then
+          let mv = table_get(uf.meta, sym)
+          if mv != V_NIL then
+            if payload o == U_HERE then e_op BC_DROP 0 end
+            put_out regs (d - 1) mv; return nxt
+          end
+          if shape_find(uf.meta.h.aux, SYM_AT_GET) < 0 then
+            var (arr char 160) mb = zero
+            snprintf(mb, sizeof mb, "type '%s' has no field or method '%s'", sym_type_name (uf.meta), sym_name sym)
+            sym_emit_diag SEV_ERR DK_TYPE mb (uf.origin_span) "constrained by type annotation here"
+            emit_poison_out regs d 1 1; return nxt
+          end
+        end
+      end
     end
     if is_v o then
-      let r = rec_of (payload o)
-      if r.escaped == 0 then
-        if r.kind == RK_TABLE then
-          let fi = fld_find r sym
-          if fi >= 0 then put_out regs (d - 1) (r.f[fi].w); return nxt end
+      let r = vrec_get (payload o)
+      if r.escaped == u8 0 then
+        if r.kind == u8 RK_TABLE then
+          let fp = fld_get r sym
+          if fp != null then put_out regs (d - 1) (fp[0]); return nxt end
           if sym == u32 SYM_META then set_t regs (d - 1) V_NIL; return nxt end
-          let mi = fld_find r SYM_META
-          if mi < 0 or r.f[mi].w == V_NIL then set_t regs (d - 1) V_NIL; return nxt end
-          if is_obj (r.f[mi].w) OBJ_TABLE then
-            if meta_chain_clean (r.f[mi].w) != 0 then
+          let mp = fld_get r (u32 SYM_META)
+          if mp == null or mp[0] == V_NIL then set_t regs (d - 1) V_NIL; return nxt end
+          let mw = mp[0]
+          if is_obj mw OBJ_TABLE then
+            if meta_chain_clean mw != 0 then
               let pub = int ((sym_name sym)[0] != char "@")
               var (arr Val 2) hook_av = zero
               var (ptr (const u64)) lk_res = nxt
               var int lk_done = 0
-              proto_lookup (as_ptr ObjTable (r.f[mi].w)) sym pub 16 [
+              proto_lookup (as_ptr ObjTable mw) sym pub 16 [
                 find_own = fun t s do
                   let idx = shape_find(t.h.aux, s)
                   var Val fv = V_NIL
@@ -1673,8 +2068,8 @@ fun emit_sym_field_ops () = c.within do
               if lk_done != 0 then return lk_res end
             end
           end
-        else if r.kind == RK_GROW then
-          if sym == u32 FSYM_LEN then set_t regs (d - 1) (mk_int (i32 (r.f.len))); return nxt end
+        else if r.kind == u8 RK_GROW then
+          if sym == u32 FSYM_LEN then set_t regs (d - 1) (mk_int (i32 (r.nfields))); return nxt end
           if sym != u32 FSYM_CAP and g_grow_ns != null then
             if real_clean (mk_ptr g_grow_ns) != 0 then set_t regs (d - 1) (table_get(g_grow_ns, sym)); return nxt end
           end
@@ -1688,14 +2083,25 @@ fun emit_sym_field_ops () = c.within do
       if is_obj o OBJ_TABLE then
         if g_sym.check_mode != 0 and o == g_globals[0] then
           let tv = table_get(as_ptr ObjTable o, sym)
-          if type_prim_id tv >= 0 then set_t regs (d - 1) tv; return nxt end
+          if type_prim_id tv >= 0 or sym == sym_intern "type" or (g_grow_ns != null and tv == mk_ptr g_grow_ns) then
+            set_t regs (d - 1) tv; return nxt
+          end
         end
-        let ri = real_rec_in (ref (g_sym.L)) (as_hdr o)
-        if ri >= 0 then
-          if g_sym.L.recs[ri].escaped != 0 then emit_same regs d BC_GETF (i32 sym) 1 1; return nxt end
-          let fi = fld_find (ref (g_sym.L.recs[ri])) sym
-          if fi >= 0 then
-            let w = g_sym.L.recs[ri].f[fi].w
+        if g_sym.check_mode != 0 then
+          let type_ns_v = table_get(as_ptr ObjTable (g_globals[0]), sym_intern "type")
+          if type_ns_v != V_NIL and o == type_ns_v then
+            let tv = table_get(as_ptr ObjTable o, sym)
+            if sym == sym_intern "opt" or (g_type_self != null and tv == mk_ptr g_type_self) then
+              set_t regs (d - 1) tv; return nxt
+            end
+          end
+        end
+        let rr = rrec_of_real (as_hdr o)
+        if rr != null then
+          if rr.escaped != u8 0 then emit_same regs d BC_GETF (i32 sym) 1 1; return nxt end
+          let fp = fld_get rr sym
+          if fp != null then
+            let w = fp[0]
             if is_u w and payload w == LOC_HEAP then emit_same regs d BC_GETF (i32 sym) 1 1; return nxt end
             put_out regs (d - 1) w; return nxt
           end
@@ -1800,18 +2206,37 @@ fun emit_sym_field_ops () = c.within do
         sym_emit_diag SEV_ERR DK_TYPE mb (uf.origin_span) "constrained by type annotation here"
         emit_poison_out regs d 2 0; return nxt
       end
+      if uf.meta != null and (uf.meta.h.flags & u8 OF_SCHEMA) != u8 0 then
+        if sym == u32 SYM_META then
+          sym_emit_diag SEV_ERR DK_TYPE "cannot change @meta of typed instance" (uf.origin_span) "constrained by type annotation here"
+          emit_poison_out regs d 2 0; return nxt
+        end
+        let sid = schema_of_meta (uf.meta)
+        let fidx = shape_find(schema_base_shape sid, sym)
+        if fidx < 0 then
+          var (arr char 160) mb = zero
+          snprintf(mb, sizeof mb, "type '%s' has no field '%s'", sym_type_name (uf.meta), sym_name sym)
+          sym_emit_diag SEV_ERR DK_TYPE mb (uf.origin_span) "constrained by type annotation here"
+          emit_poison_out regs d 2 0; return nxt
+        end
+        if sym_val_fits_type(v, (schema_field(sid, u32 fidx)).ty, 0) == 0 then
+          var (arr char 160) mb = zero
+          snprintf(mb, sizeof mb, "type '%s': invalid value for field '%s'", sym_type_name (uf.meta), sym_name sym)
+          sym_emit_diag SEV_ERR DK_TYPE mb (uf.origin_span) "constrained by type annotation here"
+          emit_poison_out regs d 2 0; return nxt
+        end
+      end
     end
     if is_v o then
-      let r0 = rec_of (payload o)
-      if r0.escaped == 0 and r0.kind == RK_TABLE then
+      let r0 = vrec_get (payload o)
+      if r0.escaped == u8 0 and r0.kind == u8 RK_TABLE then
         let id = payload o
         if sym == u32 SYM_META and (v == V_NIL or is_obj v OBJ_TABLE) then
-          fld_set (rec_of id) sym v; set_t regs (d - 1) V_NIL; set_t regs (d - 2) V_NIL; return nxt
+          vfld_put id sym v; set_t regs (d - 1) V_NIL; set_t regs (d - 2) V_NIL; return nxt
         end
         if sym != u32 SYM_META then
-          let r = rec_of id; let mi = fld_find r SYM_META
-          if fld_find r sym < 0 and mi >= 0 then
-            let mw = r.f[mi].w
+          if fld_get r0 sym == null and r0.has_meta != u8 0 then
+            let mw = r0.meta
             if is_obj mw OBJ_TABLE then
               if real_clean mw != 0 then
                 let hv = table_get(as_ptr ObjTable mw, SYM_AT_SET)
@@ -1830,9 +2255,9 @@ fun emit_sym_field_ops () = c.within do
           end
           if is_u v then
             let l = new_local ()
-            e_op BC_POP_L (i32 l); fld_set (rec_of id) sym (mk_u_fac (u32 l + u32 1) (ufac_of v))
+            e_op BC_POP_L (i32 l); vfld_put id sym (mk_u_fac (u32 l + u32 1) (ufac_of v))
           else
-            fld_set (rec_of id) sym v
+            vfld_put id sym v
           end
           set_t regs (d - 1) V_NIL; set_t regs (d - 2) V_NIL; return nxt
         end
@@ -1841,11 +2266,11 @@ fun emit_sym_field_ops () = c.within do
     if is_obj o OBJ_TABLE then
       if real_readable o != 0 then
         let t = as_ptr ObjTable o
-        let ri = real_rec_in (ref (g_sym.L)) (as_hdr o)
+        let rr = rrec_of_real (as_hdr o)
         var int absent = 0
         if shape_find(t.h.aux, sym) < 0 then
-          if ri < 0 then absent = 1
-          else if fld_find (ref (g_sym.L.recs[ri])) sym < 0 then absent = 1 end
+          if rr == null then absent = 1
+          else if fld_get rr sym == null then absent = 1 end
         end
         if absent != 0 and sym != u32 SYM_META then
           if meta_chain_clean o != 0 then
@@ -1866,12 +2291,12 @@ fun emit_sym_field_ops () = c.within do
           end
         end
         var int no_rec_fld = 0
-        if ri < 0 then no_rec_fld = 1
-        else if fld_find (ref (g_sym.L.recs[ri])) sym < 0 then no_rec_fld = 1 end
+        if rr == null then no_rec_fld = 1
+        else if fld_get rr sym == null then no_rec_fld = 1 end
         var int meta_ok = 0
         if absent == 0 then meta_ok = 1
         else if meta_chain_clean o != 0 then meta_ok = 1 end
-        if g_sym.L.once != 0 and is_k v and no_rec_fld != 0 and meta_ok != 0 then
+        if g_sym.L.once != 0 and g_sym.spec_depth == 0 and is_k v and no_rec_fld != 0 and meta_ok != 0 then
           var int ok = 0
           var Catch cx = zero
           catch_save (ref cx) 0
@@ -1892,18 +2317,18 @@ fun emit_sym_field_ops () = c.within do
           end
         end
         var int not_esc = 0
-        if ri < 0 then not_esc = 1
-        else if g_sym.L.recs[ri].escaped == 0 then not_esc = 1 end
+        if rr == null then not_esc = 1
+        else if rr.escaped == u8 0 then not_esc = 1 end
         var int meta_ok2 = 0
         if absent == 0 then meta_ok2 = 1
         else if meta_chain_clean o != 0 then meta_ok2 = 1 end
         if sym != u32 SYM_META and not_esc != 0 and meta_ok2 != 0 then
-          let id = real_rec_ensure (as_hdr o)
+          let id = rrec_ensure (as_hdr o)
           if is_u v then
             let l = new_local ()
-            e_op BC_POP_L (i32 l); fld_set (ref (g_sym.L.recs[id])) sym (mk_u_fac (u32 l + u32 1) (ufac_of v))
+            e_op BC_POP_L (i32 l); rfld_put id sym (mk_u_fac (u32 l + u32 1) (ufac_of v))
           else
-            fld_set (ref (g_sym.L.recs[id])) sym v
+            rfld_put id sym v
           end
           set_t regs (d - 1) V_NIL; set_t regs (d - 2) V_NIL; return nxt
         end
@@ -1916,7 +2341,7 @@ fun emit_sym_field_ops () = c.within do
       emit_poison_out regs d 2 0; return nxt
     end
     -- real grow @meta/@set or non-table error on once path
-    if is_k o and is_k v and g_sym.L.once != 0 and not (is_obj o OBJ_TABLE) then
+    if is_k o and is_k v and g_sym.L.once != 0 and g_sym.spec_depth == 0 and not (is_obj o OBJ_TABLE) then
       if real_readable o != 0 then
         var int ok = 0
         var Catch cx = zero
@@ -1951,7 +2376,7 @@ fun emit_sym_field_ops () = c.within do
     end
     var int is_tbl_g = int (is_obj g OBJ_TABLE)
     if done == 0 and is_tbl_g == 0 and is_v g then
-      if (rec_of (payload g)).kind == RK_TABLE then is_tbl_g = 1 end
+      if (vrec_get (payload g)).kind == u8 RK_TABLE then is_tbl_g = 1 end
     end
     if done == 0 and (k.name == "geti" or k.name == "seti") and is_str i and is_tbl_g != 0 then
       let sg = as_ptr ObjGrow i
@@ -1972,26 +2397,27 @@ fun emit_sym_field_ops () = c.within do
       end
     end
     if done == 0 and is_v g then
-      let r = rec_of (payload g)
-      if r.escaped == 0 and r.kind == RK_GROW then
+      let r = vrec_get (payload g)
+      if r.escaped == u8 0 and r.kind == u8 RK_GROW then
         if k.name == "push" then
           if is_u i then
-            let l = new_local (); e_op BC_POP_L (i32 l); fld_set r (u32 (r.f.len)) (mk_u_fac (u32 l + u32 1) (ufac_of i))
+            let l = new_local (); e_op BC_POP_L (i32 l); vfld_put (r.id) (r.nfields) (mk_u_fac (u32 l + u32 1) (ufac_of i))
           else
-            fld_set r (u32 (r.f.len)) i
+            vfld_put (r.id) (r.nfields) i
           end
           set_t rp (dd - 1) V_NIL; set_t rp (dd - 2) V_NIL; done = 1
         else if is_int i then
           let idx = as_int i
-          if idx >= 0 and idx < int (r.f.len) then
+          if idx >= 0 and idx < int (r.nfields) then
             if k.name == "geti" then
-              set_t rp (dd - 1) V_NIL; put_out rp (dd - 2) (r.f[idx].w); done = 1
+              let gp = fld_get r (u32 idx)
+              set_t rp (dd - 1) V_NIL; put_out rp (dd - 2) (select(gp != null, gp[0], V_NIL)); done = 1
             else
               let v = t_of rp (dd - 1)
               if is_u v then
-                let l = new_local (); e_op BC_POP_L (i32 l); r.f[idx].w = mk_u_fac (u32 l + u32 1) (ufac_of v)
+                let l = new_local (); e_op BC_POP_L (i32 l); vfld_put (r.id) (u32 idx) (mk_u_fac (u32 l + u32 1) (ufac_of v))
               else
-                r.f[idx].w = v
+                vfld_put (r.id) (u32 idx) v
               end
               set_t rp (dd - 1) V_NIL; set_t rp (dd - 2) V_NIL; set_t rp (dd - 3) V_NIL; done = 1
             end
@@ -2006,7 +2432,7 @@ fun emit_sym_field_ops () = c.within do
     if done == 0 then
       var int all_known = 1
       for j in range(dd - npop, dd) do if not (is_k (t_of rp j)) then all_known = 0 end end
-      if all_known != 0 and (k.name == "geti" or g_sym.L.once != 0) then
+      if all_known != 0 and (k.name == "geti" or (g_sym.L.once != 0 and g_sym.spec_depth == 0)) then
         if real_readable g != 0 then
           var int ok = 0
           var Val r = V_NIL
@@ -2078,16 +2504,16 @@ fun emit_sym_field_ops () = c.within do
     if done == 0 and is_k ty and not (is_u v) then
       let pid = type_prim_id ty
       if is_v v and pid >= 0 then
-        let rv0 = rec_of (payload v)
-        let k = rv0.kind
-        let m = select(pid == TY_STR or pid == TY_GROW_U8, int (k == RK_GROW and rv0.gkind == GK_U8),
-                select(pid == TY_GROW_I32, int (k == RK_GROW and rv0.gkind == GK_I32),
-                select(pid == TY_GROW_F64, int (k == RK_GROW and rv0.gkind == GK_F64),
-                select(pid == TY_GROW_VAL, int (k == RK_GROW and rv0.gkind == GK_VAL),
+        let rv0 = vrec_get (payload v)
+        let k = int (rv0.kind)
+        let m = select(pid == TY_STR or pid == TY_GROW_U8, int (k == RK_GROW and int (rv0.gkind) == GK_U8),
+                select(pid == TY_GROW_I32, int (k == RK_GROW and int (rv0.gkind) == GK_I32),
+                select(pid == TY_GROW_F64, int (k == RK_GROW and int (rv0.gkind) == GK_F64),
+                select(pid == TY_GROW_VAL, int (k == RK_GROW and int (rv0.gkind) == GK_VAL),
                   int (pid == TY_VAL or (pid == TY_TABLE and k == RK_TABLE) or (pid == TY_GROW and k == RK_GROW) or (pid == TY_FN and k == RK_CLO))))))
         if kc.name == "is" then set_t rp (dd - 1) V_NIL; set_t rp (dd - 2) (mk_bool m); done = 1
         else if m != 0 then set_t rp (dd - 1) V_NIL; done = 1
-        else if g_sym.check_mode != 0 and not (pid == TY_STR and rv0.escaped != 0) and not (pid >= TY_GROW_U8 and pid <= TY_GROW_VAL and rv0.escaped != 0 and rv0.gkind == GK_EMPTY) then
+        else if g_sym.check_mode != 0 and not (pid == TY_STR and rv0.escaped != u8 0) and not (pid >= TY_GROW_U8 and pid <= TY_GROW_VAL and rv0.escaped != u8 0 and int (rv0.gkind) == GK_EMPTY) then
           let rkn = select(k == RK_TABLE, cstr "<table>", select(k == RK_CLO, cstr "<fn>", cstr "<grow>"))
           let exp_nm = table_get(as_ptr ObjTable ty, FSYM_NAME)
           var (arr char 160) mb = zero
@@ -2098,15 +2524,13 @@ fun emit_sym_field_ops () = c.within do
         end
       end
       if done == 0 and is_v v and is_obj ty OBJ_TABLE then
-        let rv = rec_of (payload v)
-        if rv.escaped == 0 then
+        let rv = vrec_get (payload v)
+        if rv.escaped == u8 0 then
           let tt = as_ptr ObjTable ty
           if OP_SPEC.is_nominal_meta_type tt then
             if real_clean ty != 0 then
-              var int mi = -1
-              if rv.kind == RK_TABLE then mi = fld_find rv SYM_META end
               var int m = 0
-              if mi >= 0 then if rv.f[mi].w == ty then m = 1 end end
+              if rv.kind == u8 RK_TABLE and rv.has_meta != u8 0 and rv.meta == ty then m = 1 end
               if kc.name == "is" then set_t rp (dd - 1) V_NIL; set_t rp (dd - 2) (mk_bool m); done = 1
               else if m != 0 then set_t rp (dd - 1) V_NIL; done = 1
               else if g_sym.check_mode != 0 then
@@ -2114,11 +2538,11 @@ fun emit_sym_field_ops () = c.within do
                 fail_check_type(rp, dd, v); done = 1
               end
             end
-          else if g_sym.check_mode != 0 and kc.name == "check" and OP_SPEC.is_structural_type tt and rv.kind == RK_TABLE then
+          else if g_sym.check_mode != 0 and kc.name == "check" and OP_SPEC.is_structural_type tt and rv.kind == u8 RK_TABLE then
             let nf = shape_nfields (tt.h.aux)
             for fi_idx in range(u32 0, nf) do
               let fsym = shape_field_sym(tt.h.aux, int fi_idx)
-              if fld_find rv fsym < 0 then
+              if fld_get rv fsym == null then
                 var (arr char 160) mb = zero
                 snprintf(mb, sizeof mb, "type check failed: table is missing field '%s'", sym_name fsym)
                 sym_emit_diag SEV_ERR DK_TYPE mb (u64 0) null
@@ -2165,6 +2589,11 @@ fun emit_sym_field_ops () = c.within do
           let pid = type_prim_id ty
           if pid == TY_VAL then
             bad = 0
+          else if g_opt_meta != null and is_obj ty OBJ_TABLE and shape_meta ((as_ptr ObjTable ty).h.aux) == g_opt_meta then
+            if uf0.tag != u8 TG_NIL then
+              let inner = table_get(as_ptr ObjTable ty, FSYM_OPT_INNER)
+              bad = int (sym_val_fits_type(v, inner, 0) == 0)
+            end
           else if uf0.has_sample != u8 0 and (pid >= 0 or (meta_chain_clean (uf0.sample) != 0 and meta_chain_clean ty != 0 and not (is_obj ty OBJ_TABLE and shape_find((as_ptr ObjTable ty).h.aux, SYM_AT_CHECK) >= 0))) then
             bad = int (type_matches_fast(uf0.sample, ty) == 0)
           else if uf0.tag != u8 0 and ufn.tag != u8 0 and uf0.tag != ufn.tag then
@@ -2225,19 +2654,19 @@ fun emit_sym_field_ops () = c.within do
     var int done = 0
     var int is_clo = int (is_obj o OBJ_CLOSURE)
     if is_clo == 0 and is_v o then
-      if (rec_of (payload o)).kind == RK_CLO then is_clo = 1 end
+      if (vrec_get (payload o)).kind == u8 RK_CLO then is_clo = 1 end
     end
     if is_clo != 0 then
       g_sym.L.srets[1] = V_NIL; g_sym.L.snrets = mk_int 2; done = 1
     else
       var (ptr ObjClosure) h = null
       if is_v o then
-        let r = rec_of (payload o)
-        if r.escaped == 0 then
-          if r.kind == RK_TABLE then
-            let mi = fld_find r SYM_META
-            if mi >= 0 then
-              let mw = r.f[mi].w
+        let r = vrec_get (payload o)
+        if r.escaped == u8 0 then
+          if r.kind == u8 RK_TABLE then
+            let mp = fld_get r (u32 SYM_META)
+            if mp != null then
+              let mw = mp[0]
               if is_obj mw OBJ_TABLE then
                 if real_clean mw != 0 then
                   let iv = table_get(as_ptr ObjTable mw, SYM_AT_ITER)
@@ -2245,7 +2674,7 @@ fun emit_sym_field_ops () = c.within do
                 end
               end
             end
-          else if r.kind == RK_GROW then
+          else if r.kind == u8 RK_GROW then
             h = (grow_iter_proto ()).closure
           end
         end
@@ -2331,6 +2760,7 @@ fun emit_sym_rt () = c.within do
         g_sym.nsid = g_sym.nsid + 1
         g_sym.L.sc_id[g_sym.L.nsc] = g_sym.nsid
         g_sym.L.sc_sk[g_sym.L.nsc] = u8 sk
+        g_sym.L.sc_sl[g_sym.L.nsc] = u16 sl
         g_sym.L.nsc = g_sym.L.nsc + 1
       end
     else
@@ -2338,19 +2768,7 @@ fun emit_sym_rt () = c.within do
       if g_sym.L.nsc > 0 then
         g_sym.L.nsc = g_sym.L.nsc - 1
         let closed = g_sym.L.sc_id[g_sym.L.nsc]
-        var int kept = 0
-        for i in range(0, int (g_sym.L.recs.len)) do
-          if g_sym.L.recs[i].real == null and g_sym.L.recs[i].scid == closed then
-            let dead_v = mk_v (u32 (g_sym.L.recs[i].id))
-            for k in range(0, NREGS_SYM) do if rp[k] == dead_v then rp[k] = V_NIL end end
-            for s in range(0, fp.nslot) do if fp.fp[s] == dead_v then fp.fp[s] = V_NIL end end
-            g_sym.L.recs[i].f:free ()
-          else
-            if kept != i then g_sym.L.recs[kept] = g_sym.L.recs[i] end
-            kept = kept + 1
-          end
-        end
-        g_sym.L.recs.len = i32 kept
+        vrec_drop_scope closed rp fp
       end
     end
     nxt
@@ -2544,60 +2962,58 @@ fun emit_sym_rt () = c.within do
         end
         case(CLS_SETG):
           let v = t_of regs (d - 1)
-          if g_sym.obs_on != 0 and (rf ()).kind == RF_MAIN then
-            obs_set_mod_env_fp(u32 a, obs_val_fp v)
+          if g_sym.obs_on != 0 then
+            obs_record_val(obs_cur_span fr, v)
+            if (rf ()).kind == RF_MAIN then
+              obs_set_mod_env_fp(u32 a, obs_val_fp v)
+            end
           end
           if (rf ()).kind != RF_MAIN then
             emit_same regs d op a 1 0
           else
-            if g_sym.L.once != 0 and is_k v and gw_find (u32 a) < 0 then
+            if g_sym.L.once != 0 and g_sym.spec_depth == 0 and is_k v and gw_get (u32 a) == null then
               g_globals[a] = v; g_sym.real_mut = g_sym.real_mut + 1
             else if is_u v then
-              let l = new_local (); e_op BC_POP_L (i32 l); gw_set (u32 a) (mk_u_fac (u32 l + u32 1) (ufac_of v))
+              let l = new_local (); e_op BC_POP_L (i32 l); gw_put (u32 a) (mk_u_fac (u32 l + u32 1) (ufac_of v))
             else
-              gw_set (u32 a) v
+              gw_put (u32 a) v
             end
             set_t regs (d - 1) V_NIL
           end
         end
         for is_sc in [ false, true ] do
           case (if is_sc then CLS_NEWOBJ_S else CLS_NEWOBJ end) do
-            if g_sym.L.once != 0 and (rf ()).kind == RF_MAIN then
+            if g_sym.L.once != 0 and g_sym.spec_depth == 0 and (rf ()).kind == RF_MAIN then
               set_t regs d (mk_ptr (table_new_unrooted ()))
             else
-              let id = new_rec RK_TABLE null
-              if is_sc then (rec_of (u32 id)).sop = int a; (rec_of (u32 id)).scid = active_scope (int a) end
-              set_t regs d (mk_v (u32 id))
+              let sop = select(is_sc, int a, -1)
+              let scid = select(is_sc, active_scope (int a), 0)
+              set_t regs d (mk_v (new_vtable sop scid))
             end
           end
         end
         for is_sc in [ false, true ] do
           case (if is_sc then CLS_NEWGROW_S else CLS_NEWGROW end) do
             let kind = if is_sc then a >> 1 else a end
-            if g_sym.L.once != 0 and (rf ()).kind == RF_MAIN then
+            if g_sym.L.once != 0 and g_sym.spec_depth == 0 and (rf ()).kind == RF_MAIN then
               set_t regs d (mk_ptr (grow_new(u8 kind, 0, null, null)))
             else
-              let id = new_rec RK_GROW null
-              (rec_of (u32 id)).gkind = int kind
-              if is_sc then
-                (rec_of (u32 id)).sop  = int (a & 1)
-                (rec_of (u32 id)).scid = active_scope (int (a & 1))
-              end
-              set_t regs d (mk_v (u32 id))
+              let sop = select(is_sc, int (a & 1), -1)
+              let scid = select(is_sc, active_scope (int (a & 1)), 0)
+              set_t regs d (mk_v (new_vgrow (int kind) sop scid))
             end
           end
         end
         for sc in [ -1, 0, 1 ] do
           case (if sc < 0 then CLS_NEWCLO else if sc == 0 then CLS_NEWCLO_S0 else CLS_NEWCLO_S1 end) do
             let p = (as_ptr ObjClosure (q.consts[a])).proto
-            if g_sym.L.once != 0 and (rf ()).kind == RF_MAIN then
+            if g_sym.L.once != 0 and g_sym.spec_depth == 0 and (rf ()).kind == RF_MAIN then
               set_t regs d (mk_ptr (closure_new_upv p))
             else
-              let id = new_rec RK_CLO null
-              (rec_of (u32 id)).proto = p
-              if sc >= 0 then (rec_of (u32 id)).sop = sc; (rec_of (u32 id)).scid = active_scope sc end
-              for i in range(u32 0, u32 (p.nupv)) do fld_set (rec_of (u32 id)) i V_NIL end
-              set_t regs d (mk_v (u32 id))
+              let scid = if sc >= 0 then active_scope sc else 0 end
+              let id = new_vclo p sc scid
+              for i in range(u32 0, u32 (p.nupv)) do vfld_put id i V_NIL end
+              set_t regs d (mk_v id)
             end
           end
         end
@@ -2605,7 +3021,7 @@ fun emit_sym_rt () = c.within do
           var Val cw = t_of regs (d - 2); let v = t_of regs (d - 1)
           var int sdone = 0
           if is_obj cw OBJ_CLOSURE then
-            if g_sym.L.once != 0 and (rf ()).kind == RF_MAIN and is_k v then
+            if g_sym.L.once != 0 and g_sym.spec_depth == 0 and (rf ()).kind == RF_MAIN and is_k v then
               vm_setu(u32 a, cw, v); g_sym.real_mut = g_sym.real_mut + 1
               set_t regs (d - 1) V_NIL; set_t regs (d - 2) V_NIL; sdone = 1
             else
@@ -2614,12 +3030,12 @@ fun emit_sym_rt () = c.within do
           end
           if sdone == 0 then
             var int cw_un_esc = 0
-            if is_v cw then cw_un_esc = int ((rec_of (payload cw)).escaped == 0) end
+            if is_v cw then cw_un_esc = int ((vrec_get (payload cw)).escaped == u8 0) end
             if cw_un_esc != 0 then
               if is_u v then
-                let l = new_local (); e_op BC_POP_L (i32 l); fld_set (rec_of (payload cw)) (u32 a) (mk_u_fac (u32 l + u32 1) (ufac_of v))
+                let l = new_local (); e_op BC_POP_L (i32 l); vfld_put (payload cw) (u32 a) (mk_u_fac (u32 l + u32 1) (ufac_of v))
               else
-                fld_set (rec_of (payload cw)) (u32 a) v
+                vfld_put (payload cw) (u32 a) v
               end
               set_t regs (d - 1) V_NIL; set_t regs (d - 2) V_NIL
             else
@@ -2631,8 +3047,8 @@ fun emit_sym_rt () = c.within do
           let cw = fr.clo
           if is_obj cw OBJ_CLOSURE then set_t regs d ((as_ptr ObjClosure cw).upv[a])
           else if is_v cw then
-            let r = rec_of (payload cw); let fi = fld_find r (u32 a)
-            put_out regs d (select(fi >= 0, r.f[fi].w, V_NIL))
+            let r = vrec_get (payload cw); let fp_u = fld_get r (u32 a)
+            put_out regs d (select(fp_u != null, fp_u[0], V_NIL))
           else emit_same regs d op a 0 1 end
         end
         case(CLS_GETF)  do res = op_getf(regs, d, u32 a, nxt) end

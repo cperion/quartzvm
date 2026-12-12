@@ -1,0 +1,29 @@
+# Real-world races, 2026-12-11, power profile performance. Quartz c38a266+uncommitted (PE budget 8),
+# LuaJIT 2.1, node v22.22.2, C = cc -O2. Best of runs; every version checked to produce the same output.
+
+## Strings and objects: CSV -> JSON, 300,000 rows, 16.4 MB (bench/gen_csv.lua), byte-identical output
+Quartz AOT   121.2 ms
+Quartz JIT   122.7 ms      5.3x faster than Node, 5.8x faster than LuaJIT
+Node         651.0 ms
+LuaJIT       712.7 ms
+  bench/csv2json.qz (examples/csv2json.qz), bench/csv2json.lua, bench/csv2json.js
+
+## Actors: log pipeline, 1,000,000 lines, 50 MB (bench/gen_log.lua), split -> parse actor -> aggregate actor
+Quartz       284.1 ms      1.45x faster than Node (worker_threads + MessageChannel)
+Node         411.6 ms
+  same summary: lines=1000000 200=561054 201=105492 304=103759 404=115804 500=113891 paths=4998
+  bench/actors_pipeline.qz, bench/actors_pipeline.js
+  note: Quartz has no built-in hash map; the Quartz version carries a 20-line string set (Node uses Set)
+
+## Actors: ping-pong round trip, small record (bench/actors_race.*)
+Quartz       6.76 us       1.49x faster than Node
+Node        10.06 us
+
+## FFI: 10M calls to libm hypot (bench/ffi_calls.*)
+C            41.3 ms
+LuaJIT       40.9 ms
+Quartz       45.1 ms       1.10x LuaJIT (Node: no built-in FFI)
+
+## FFI data: particle sim, 200,000 particles x 50 steps (bench/ffi_race.*)
+arrays (SoA):   C 8.0 ms | Quartz 12.2 ms | LuaJIT 18.9 ms | Node 34.6 ms
+C structs (AoS): C 30.5 ms | LuaJIT 29.9 ms | Node 48.7 ms (Float64Array) | Quartz 110 ms   <- Quartz's gap

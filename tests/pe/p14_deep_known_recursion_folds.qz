@@ -1,0 +1,4 @@
+-- Statically decided recursion runs at compile time until the compiler's native stack slice runs low
+-- (`stack_low`), not to a fixed depth: 150 nested calls on a known argument fold to one constant.
+fun down(n) = if n == 0 then 0 else 1 + down(n - 1) end
+print(down 150)

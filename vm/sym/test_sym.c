@@ -10,8 +10,6 @@ int main(int argc, char** argv) {
   for (int i = 1; i < argc; i++) {
     if (strncmp(argv[i], "--pe-budget=", 12) == 0) {
       sym_pe_budget = atoi(argv[i] + 12);
-    } else if (strncmp(argv[i], "--pe-rec=", 9) == 0) {
-      sym_pe_rec = atoi(argv[i] + 9);
     } else if (!in_path) {
       in_path = argv[i];
     } else if (!out_path) {
@@ -19,7 +17,7 @@ int main(int argc, char** argv) {
     }
   }
   if (!in_path) {
-    fprintf(stderr, "usage: test_sym [--pe-budget=N] [--pe-rec=N] <in.qasm> [out.qasm]\n");
+    fprintf(stderr, "usage: test_sym [--pe-budget=N] <in.qasm> [out.qasm]\n");
     return 2;
   }
 

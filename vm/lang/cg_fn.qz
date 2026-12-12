@@ -123,6 +123,241 @@ fun emit_lang_cg_fn () = c.within do
     for i in range(0, fp.nparams) do reach_node (vr(fp.params[i]).type) end
   end
 
+  static fun has_meta_root_setf(nid: i32): int =
+    if nid == NO_ID then return 0 end
+    let np = nd nid
+    if np.k == N_SETF and np.a != NO_ID and nd(np.a).k == N_META_ROOT then return 1 end
+    if np.k == N_FN then
+      if has_meta_root_setf (fn_of(np.proto).body) != 0 then return 1 end
+    end
+    each_child_id(nid, do(ch) if has_meta_root_setf ch != 0 then return 1 end)
+    0
+  end
+
+  static fun eval_static_val(nid: i32, out_v: ptr Val): int =
+    if nid == NO_ID then return 0 end
+    let np = nd nid
+    switch (np.k):
+      case(N_NIL)   do out_v[0] = V_NIL; return 1 end
+      case(N_TRUE)  do out_v[0] = V_TRUE; return 1 end
+      case(N_FALSE) do out_v[0] = V_FALSE; return 1 end
+      case(N_INT, N_NUM) do out_v[0] = lit_val nid; return 1 end
+      case(N_STR) do
+        with_immortal:
+          out_v[0] = mk_ptr (grow_from_str(np.str, np.slen, null))
+        end
+        return 1
+      end
+      case(N_META_ROOT) do out_v[0] = g_globals[0]; return 1 end
+      case(N_FN) do
+        let fp = fn_of (np.proto)
+        if fp.upvs.len == i32 0 and fp.proto != null and fp.proto.closure != null then
+          out_v[0] = mk_ptr (fp.proto.closure); return 1
+        end
+        return 0
+      end
+      case(N_VAR) do
+        let v = np.vr
+        if v == NO_ID then return 0 end
+        let vp = vr v
+        if vp.kind == V_NONE then
+          if vp.sfn != NO_ID then
+            let sp = fn_of (vp.sfn)
+            if sp.proto != null and sp.proto.closure != null then
+              out_v[0] = mk_ptr (sp.proto.closure); return 1
+            end
+            return 0
+          end
+          out_v[0] = vp.cval; return 1
+        end
+        if vp.kind == V_GLOBAL and vp.is_var == 0 then
+          let gi = asm_find_global (vp.gname)
+          if gi >= 0 and g_prog != null and u32 gi < g_prog.nglobals and g_prog.gconst[gi] != u8 0 and g_globals[gi] != V_NIL then
+            out_v[0] = g_globals[gi]; return 1
+          end
+        end
+        return 0
+      end
+      case(N_GETF) do
+        var Val bv = V_NIL
+        if eval_static_val(np.a, ref bv) == 0 then return 0 end
+        if not (is_obj bv OBJ_TABLE) then return 0 end
+        let bt = as_ptr ObjTable bv
+        let type_ns_v = table_get(as_ptr ObjTable (g_globals[0]), sym_intern "type")
+        let allowed = int (
+          bv == g_globals[0] or bv == type_ns_v or
+          (g_grow_ns != null and bt == g_grow_ns) or
+          (g_meta_type != null and bt == g_meta_type) or
+          (bt.h.flags & u8 OF_SEALED) != u8 0
+        )
+        if allowed == 0 then return 0 end
+        let fv = table_get(bt, sym_intern (np.name))
+        if fv == V_NIL then return 0 end
+        out_v[0] = fv; return 1
+      end
+      case(N_CALL) do
+        if np.n != 1 then return 0 end
+        var Val cv = V_NIL
+        if eval_static_val(np.a, ref cv) == 0 then return 0 end
+        let type_ns_v = table_get(as_ptr ObjTable (g_globals[0]), sym_intern "type")
+        if not (is_obj type_ns_v OBJ_TABLE) then return 0 end
+        let opt_fn = table_get(as_ptr ObjTable type_ns_v, sym_intern "opt")
+        if cv != opt_fn then return 0 end
+        var Val iv = V_NIL
+        if eval_static_val(L.kids[np.koff], ref iv) == 0 then return 0 end
+        if iv == V_NIL then return 0 end
+        let pid = type_prim_id iv
+        if pid == TY_NIL then return 0 end
+        if is_obj iv OBJ_TABLE and g_opt_meta != null and shape_meta ((as_ptr ObjTable iv).h.aux) == g_opt_meta then return 0 end
+        let valid_inner = int (
+          pid >= 0 or
+          (g_type_self != null and iv == mk_ptr g_type_self) or
+          (is_obj iv OBJ_TABLE and g_meta_type != null and shape_meta ((as_ptr ObjTable iv).h.aux) == g_meta_type)
+        )
+        if valid_inner == 0 then return 0 end
+        with_immortal:
+          out_v[0] = mk_ptr (type_opt_make(iv, null))
+        end
+        return 1
+      end
+      default do return 0 end
+    end
+    0
+  end
+
+  static fun match_type_callee(cid: i32, out_name: ptr cstr): int =
+    out_name[0] = null
+    if cid == NO_ID then return 0 end
+    let cp = nd cid
+    if cp.k == N_GETF and cp.a != NO_ID and nd(cp.a).k == N_META_ROOT and strcmp(cp.name, "type") == 0 then
+      return 1
+    end
+    if cp.k == N_LETIN and cp.a != NO_ID and cp.b != NO_ID then
+      let ap = nd (cp.a)
+      if ap.k != N_GETF or ap.a == NO_ID or nd(ap.a).k != N_META_ROOT or strcmp(ap.name, "type") != 0 then
+        return 0
+      end
+      let outer = nd (cp.b)
+      if outer.k != N_IF or outer.c_ == NO_ID then return 0 end
+      let inner = nd (outer.c_)
+      if inner.k != N_IF or inner.c_ == NO_ID then return 0 end
+      let call = nd (inner.c_)
+      if call.k != N_CALL or call.n != 2 or call.a == NO_ID then return 0 end
+      let gh = nd (call.a)
+      if gh.k != N_GETF or strcmp(gh.name, "@named") != 0 then return 0 end
+      let snode = L.kids[call.koff + 1]
+      if snode == NO_ID or nd(snode).k != N_STR then return 0 end
+      out_name[0] = nd(snode).str
+      return 1
+    end
+    0
+  end
+
+  static fun preinit_top_types(m: i32): void =
+    if m == NO_ID or fn_of(m).body == NO_ID then return end
+    let bp = nd (fn_of(m).body)
+    if bp.k != N_SEQ then return end
+    if has_meta_root_setf (fn_of(m).body) != 0 then return end
+    for i in range(0, bp.n) do
+      let st = L.kids[bp.koff + i]
+      if st == NO_ID or nd(st).k != N_LET then continue () end
+      let v = nd(st).vr
+      if v == NO_ID or vr(v).kind != V_GLOBAL or vr(v).is_var != 0 or vr(v).boxed != 0 then continue () end
+      let init = nd(st).a
+      if init == NO_ID or nd(init).k != N_CALL or (nd(init).n != 1 and nd(init).n != 2) then continue () end
+      var cstr tname = null
+      if match_type_callee(nd(init).a, ref tname) == 0 then continue () end
+      let has_fields = int (nd(init).n == 2)
+      let fnode = select(has_fields != 0, L.kids[nd(init).koff], NO_ID)
+      let bnode = L.kids[nd(init).koff + has_fields]
+      if bnode == NO_ID or nd(bnode).k != N_OBJ or nd(bnode).op != 0 or nd(bnode).n > 256 then continue () end
+      if has_fields != 0 and (fnode == NO_ID or nd(fnode).k != N_OBJ or nd(fnode).op != 0 or nd(fnode).n <= 0 or nd(fnode).n > 64) then
+        continue ()
+      end
+
+      var (arr u32 64) fsyms = zero
+      var (arr Val 64) fvals = zero
+      var int nf = 0
+      var int fok = 1
+      if has_fields != 0 then
+        let fp = nd fnode
+        nf = fp.n
+        for fi in range(0, nf) do
+          let fnm = L.names[fp.noff + fi]
+          if fnm == null or fnm[0] == char 0 or fnm[0] == char "@" then fok = 0; break () end
+          let fsym = sym_intern fnm
+          for pi in range(0, fi) do
+            if fsyms[pi] == fsym then fok = 0; break () end
+          end
+          if fok == 0 then break () end
+          if eval_static_val(L.kids[fp.koff + fi], ref (fvals[fi])) == 0 then fok = 0; break () end
+          fsyms[fi] = fsym
+        end
+      end
+      if fok == 0 then continue () end
+
+      let bnp = nd bnode
+      var (arr u32 256) bsyms = zero
+      var (arr Val 256) bvals = zero
+      let nb = bnp.n
+      var int bok = 1
+      var int has_name_in_body = 0
+      for bi in range(0, nb) do
+        let bnm = L.names[bnp.noff + bi]
+        if bnm == null or bnm[0] == char 0 or strcmp(bnm, "@meta") == 0 or strcmp(bnm, "@fields") == 0 then
+          bok = 0; break ()
+        end
+        if strcmp(bnm, "@name") == 0 then has_name_in_body = 1 end
+        let bsym = sym_intern bnm
+        if has_fields != 0 then
+          for fi in range(0, nf) do
+            if fsyms[fi] == bsym then bok = 0; break () end
+          end
+          if bok == 0 then break () end
+        end
+        if eval_static_val(L.kids[bnp.koff + bi], ref (bvals[bi])) == 0 then bok = 0; break () end
+        bsyms[bi] = bsym
+      end
+      if bok == 0 then continue () end
+
+      var Val mtv = V_NIL
+      var int ok = 1
+      with_immortal:
+        var Val ftv = V_NIL
+        if has_fields != 0 then
+          let ftbl = table_new_unrooted ()
+          ftv = mk_ptr ftbl
+          for fi in range(0, nf) do
+            table_set_raw(ref ftv, fsyms[fi], fvals[fi], null)
+          end
+          if is_field_spec_table ftv == 0 then ok = 0 end
+        end
+        if ok != 0 then
+          let mt = table_new_unrooted ()
+          mtv = mk_ptr mt
+          table_set_raw(ref mtv, SYM_META, mk_ptr g_meta_type, null)
+          for bi in range(0, nb) do
+            table_set_raw(ref mtv, bsyms[bi], bvals[bi], null)
+          end
+          if tname != null and has_name_in_body == 0 then
+            table_set_raw(ref mtv, FSYM_AT_NAME, mk_ptr (grow_from_str(tname, u32 (strlen tname), null)), null)
+          end
+          table_set_raw(ref mtv, FSYM_AT_CHECKED, V_TRUE, null)
+          if has_fields != 0 then
+            void (schema_compile(as_ptr ObjTable mtv, as_ptr ObjTable ftv, null))
+          end
+          (as_hdr mtv).flags = (as_hdr mtv).flags | u8 OF_SEALED
+          if g_prog != null then g_prog.has_meta = u8 1 end
+        end
+      end
+      if ok == 0 then continue () end
+
+      let gi = asm_global (vr(v).gname)
+      asm_global_set_const(gi, mtv)
+      L.kids[bp.koff + i] = mk(N_NIL, nd(st).line)
+    end
+  end
+
   static fun assemble_reach(): void =
     for i in range(i32 0, L.reach.len) do
       let rf = L.reach[i]
@@ -134,6 +369,19 @@ fun emit_lang_cg_fn () = c.within do
     end
     for i in range(i32 0, L.reach.len) do
       let rf = L.reach[i]
+      if fn_of(rf).is_main != 0 then continue () end
+      finish_fn rf
+      if L.runtime != 0 then
+        fn_of(rf).proto.shape_pure = u8 0
+        jit_attach_proto (fn_of(rf).proto)
+      end
+    end
+    for i in range(i32 0, L.reach.len) do
+      let rf = L.reach[i]
+      if fn_of(rf).is_main == 0 then continue () end
+      if L.runtime == 0 and L.recover_mode == 0 and lang_check_mode == 0 then
+        preinit_top_types rf
+      end
       finish_fn rf
       if L.runtime != 0 then
         fn_of(rf).proto.shape_pure = u8 0

@@ -18,30 +18,33 @@ let rpc = (fun () do
   end
 
   fun read_msg inp =
-    var clen = -1
-    var saw_header = false
-    var done = false
-    for not done do
-      let lr = inp:read_line ()
-      if not (lr:is_ok) then return nil end
-      let line = lr:unwrap
-      if line == nil then return nil end
-      let trimmed = strings.trim line
-      if trimmed.len == 0 then
-        if saw_header then done = true end
-      else
-        saw_header = true
-        let lo = trimmed:lower
-        if lo:starts_with "content-length:" then
-          clen = (strings.trim (trimmed:sub(15, trimmed.len - 15))):to_int
+    for true do
+      var clen = -1
+      var saw_header = false
+      var done = false
+      for not done do
+        let lr = inp:read_line ()
+        if not (lr:is_ok) then return nil end
+        let line = lr:unwrap
+        if line == nil then return nil end
+        let trimmed = strings.trim line
+        if trimmed.len == 0 then
+          if saw_header then done = true end
+        else
+          saw_header = true
+          let lo = trimmed:lower
+          if lo:starts_with "content-length:" then
+            let parsed = (strings.trim (trimmed:sub(15, trimmed.len - 15))):to_int
+            if parsed != nil then clen = parsed end
+          end
         end
       end
+      if clen > 0 then
+        let body = read_exact(inp, clen)
+        if body == nil then return nil end
+        return json.decode body
+      end
     end
-    if clen < 0 then @.error "rpc.read_msg: missing Content-Length header" end
-    if clen == 0 then return nil end
-    let body = read_exact(inp, clen)
-    if body == nil then return nil end
-    json.decode body
   end
 
   fun write_msg(out, msg) =
@@ -53,7 +56,8 @@ let rpc = (fun () do
   end
 
   fun reply(out, id, result) =
-    var resp = [ jsonrpc = "2.0", id = id, result = result ]
+    let r = if result == nil then json.null else result end
+    var resp = [ jsonrpc = "2.0", id = id, result = r ]
     write_msg(out, resp)
   end
 

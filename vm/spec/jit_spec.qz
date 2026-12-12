@@ -72,6 +72,7 @@ let JIT_FNS = [
   [ "shape_child_v",     fun (c.u32, c.u32, T_VAL): c.u32 ],
   [ "shape_child_const", fun (c.u32, c.u32, T_VAL): c.u32 ],
   [ "shape_count",       fun (): c.u32 ],
+  [ "shape_schema",      fun (c.u32): c.u32 ],
   [ "sym_intern",        fun (c.cstr): c.u32 ],
   [ "grow_iter_proto",   fun (): c.ptr T_Proto ],
   [ "micro_load_builtins", fun (): c.void ]
@@ -112,8 +113,10 @@ fun UVGG b d a x         = b + (d * NREGS_I + a) * NREGS_I + x
 fun FBIT k               = c.lit(c.u32, "1u") << (c.lit(c.int, "16") + k)
 fun TOS js p             = c.lit(c.int, "REG_T0") + c.int (js.depth) - 1 - p
 
+let _fn_shape_schema = c.ext_fn("shape_schema", fun (c.u32): c.u32)
 fun is_eternal_shape f =
   c.int (f.tag) == c.lit(c.int, "TG_ACTOR") or
+  (c.int (f.tag) == c.lit(c.int, "TG_TABLE") and _fn_shape_schema (f.aux) != c.u32 0) or
   (c.int (f.tag) == c.lit(c.int, "TG_GROW") and
     ((f.aux & c.u32 255) == c.lit(c.u32, "GK_RAW") or (f.aux & c.u32 255) == c.lit(c.u32, "GK_CARRAY")))
 end
@@ -299,6 +302,7 @@ end
 fun fu_finish r w o =
   c.within do memset(o, 0, sizeof PendingOp) end
   o.id = fu_encode (r.out)
+  if r.qhint != nil then o.qhint = w[r.qhint].qhint end
   if r.hv != nil then
     for f in @.fields (r.hv) do o.hv[c.name ("H_" .. f.name)] = w[f.val.i].hv[c.name ("H_" .. f.val.h)] end
   end
@@ -340,100 +344,69 @@ fun emit_fusion w n o rules = c.within do
 end
 
 let FUSION = fusion_rules do
+  -- 4-op Class 3 & Cross-block Load+Guard: Field RMW, GET_FIELD + GUARD_{GROW,TABLE} + SHAPE + UNBOX
   rule(fun (d, s) do [ match = [ u2("GET_FIELD", d, s), u2("ADD_RI", d, d), u1("BOX_INT", d), u2("SET_FIELD", s, d) ],
     where = [ ne(d, s), hole_eq(0, "A", 3, "A") ], out = u2("FIELD_ADD_RI", d, s), hv = [ A = hole(0, "A"), B = hole(1, "A") ], bail = 1 ] end)
-  rule(fun (d, a, other) do [ match = [ u2("GET_FIELD", d, a), u3("ADD_RR", d, either(d, other)), u1("BOX_INT", d), u2("SET_FIELD", a, d) ],
-    where = [ ne(d, a), ne(other, d), hole_eq(0, "A", 3, "A") ], out = u3("FIELD_ADD_RR", d, a, other), hv = [ A = hole(0, "A") ], bail = 1 ] end)
-  rule(fun (d, a, b) do [ match = [ u2("ADD_RI", d, a), u2("ADD_RI", b, b), u2("MOV_RR", a, d), jmp ],
-    where = [ ne(d, a), ne(b, d), ne(b, a) ], out = u3("ADD_RI_INC_MOV_JMP", d, a, b),
-    hv = [ A = hole(0, "A"), B = hole(1, "A") ], bail = 0, bail2 = 1, target_code = 3 ] end)
+  rule(fun (d, s) do [ match = [ u2("GET_FIELD", d, s), u1("GUARD_GROW", d), u1("GUARD_SHAPE", d), u1("UNBOX_PTR", d) ],
+    where = [ ne(d, s) ], out = u2("GET_FIELD_GUARD_GROW_SHAPE_UNBOX", d, s), hv = [ A = hole(2, "A"), B = hole(0, "A") ], bail = 1, bail2 = 2, qhint = 2 ] end)
+  rule(fun (d, s) do [ match = [ u2("GET_FIELD", d, s), u1("GUARD_TABLE", d), u1("GUARD_SHAPE", d), u1("UNBOX_PTR", d) ],
+    where = [ ne(d, s) ], out = u2("GET_FIELD_GUARD_TABLE_SHAPE_UNBOX", d, s), hv = [ A = hole(2, "A"), B = hole(0, "A") ], bail = 1, bail2 = 2, qhint = 2 ] end)
 
+  -- 3-op Class 1, 2, 3 & Cross-block Load+Guard
   rule(fun (d, s) do [ match = [ u2("GET_FIELD", d, s), u2("ADD_RI", d, d), u2("SET_FIELD_I", s, d) ],
     where = [ ne(d, s), hole_eq(0, "A", 2, "A") ], out = u2("FIELD_ADD_RI", d, s), hv = [ A = hole(0, "A"), B = hole(1, "A") ], bail = 1 ] end)
-  rule(fun (d, a, other) do [ match = [ u2("GET_FIELD", d, a), u3("ADD_RR", d, either(d, other)), u2("SET_FIELD_I", a, d) ],
-    where = [ ne(d, a), ne(other, d), hole_eq(0, "A", 2, "A") ], out = u3("FIELD_ADD_RR", d, a, other), hv = [ A = hole(0, "A") ], bail = 1 ] end)
-  rule(fun (d, other) do [ match = [ u1("LOAD_FP", d), u3("ADD_RR", d, either(d, other)), u2("MOV_RR", other, d) ],
-    where = [ ne(other, d) ], out = u2("LOAD_FP_ADD_RR_MOV", d, other), hv = [ A = hole(0, "A") ], bail = 1 ] end)
-  rule(fun (a, b, d) do [ match = [ uff("XADD_FFK", a, a), u1f("FMOV_IMM", b), ufff("XDIV_FFF", d, b, a) ],
-    where = [ ne(b, a) ], out = ufff("XADD_FFK_DIV_K", d, a, b), hv = [ K64 = hole(0, "K64"), K64B = hole(1, "K64") ] ] end)
-  rule(fun (d, s) do [ match = [ u2("ADD_RI", d, d), u2("ADD_RI", s, s), jmp ], out = u2("ADD_RI_ADD_RI_JMP", d, s),
-    hv = [ A = hole(0, "A"), B = hole(1, "A") ], bail = 0, bail2 = 1, target_code = 2 ] end)
-  rule(fun (d, d2, b) do [ match = [ u2("ADD_RI", d, d), u2("MOV_RR", d2, b), jmp ], where = [ ne(d, b) ],
-    out = u3("ADD_RI_MOV_DS_JMP", d2, d, b), hv = [ A = hole(0, "A") ], bail = 0, target_code = 2 ] end)
-  rule(fun (d, a, b) do [ match = [ u2("ADD_RI", d, d), uff("FMOV", a, b), jmp ],
-    out = ufff("ADD_RI_FMOV_JMP", d, a, b), hv = [ A = hole(0, "A") ], bail = 0, target_code = 2 ] end)
-  rule(fun (d, a) do [ match = [ u2("ADD_RI", d, a), u2("MOV_RR", a, d), jmp ], where = [ ne(d, a) ],
-    out = u2("ADD_RI_MOV_SAME_JMP", d, a), hv = [ A = hole(0, "A") ], bail = 0, target_code = 2 ] end)
-  rule(fun (d, a, b, x, oa) do [ match = [ u3("ADD_RR", d, a, b), u2("MOV_RR", x, d), jmp ],
-    where = [ among(x, a, b, oa), ne(x, d) ], out = u3("ADD_RR_MOV_JMP", d, oa, x), bail = 0, target_code = 2 ] end)
+  rule(fun (d, s) do [ match = [ u2("GET_FIELD", d, s), u1("GUARD_SHAPE", d), u1("UNBOX_PTR", d) ],
+    where = [ ne(d, s) ], out = u2("GET_FIELD_GUARD_SHAPE_UNBOX", d, s), hv = [ A = hole(1, "A"), B = hole(0, "A") ], bail = 1, qhint = 1 ] end)
+  rule(fun (d) do [ match = [ u1("LOAD_FP", d), u1("GUARD_SHAPE", d), u1("UNBOX_PTR", d) ],
+    out = u1("LOAD_FP_GUARD_SHAPE_UNBOX", d), hv = [ A = hole(1, "A"), B = hole(0, "A") ], bail = 1, qhint = 1 ] end)
+  rule(fun (d) do [ match = [ u1("GUARD_TABLE", d), u1("GUARD_SHAPE", d), u1("UNBOX_PTR", d) ],
+    out = u1("GUARD_TABLE_SHAPE_UNBOX", d), hv = [ A = hole(1, "A") ], bail = 0, bail2 = 1, qhint = 1 ] end)
+  rule(fun (d) do [ match = [ u1("GUARD_GROW", d), u1("GUARD_SHAPE", d), u1("UNBOX_PTR", d) ],
+    out = u1("GUARD_GROW_SHAPE_UNBOX", d), hv = [ A = hole(1, "A") ], bail = 0, bail2 = 1, qhint = 1 ] end)
+  rule(fun (d, s) do [ match = [ u1("GUARD_SHAPE", d), u1("UNBOX_PTR", d), u3("GROW_GET_U8", d, d, s) ],
+    where = [ ne(d, s) ], out = u2("GUARD_SHAPE_UNBOX_GROW_GET_U8", d, s), hv = [ A = hole(0, "A") ], bail = 0, bail2 = 2, qhint = 0 ] end)
 
-  rule(fun (d, a) do [ match = [ u2("ADD_RI", d, a), jmp ], out = u2("ADD_RI_JMP", d, a), hv = [ A = hole(0, "A") ], bail = 0, target_code = 1 ] end)
-  rule(fun (d, a, b) do [ match = [ u3("ADD_RR", d, a, b), jmp ], out = u3("ADD_RR_JMP", d, a, b), bail = 0, target_code = 1 ] end)
-  rule(fun (d, s) do [ match = [ u2("MOV_RR", d, s), jmp ], out = u2("MOV_RR_JMP", d, s), target_code = 1 ] end)
-  rule(fun (d, s) do [ match = [ uff("FMOV", d, s), jmp ], out = uff("FMOV_JMP", d, s), target_code = 1 ] end)
-  for br in [ "BGE_RR", "BLT_RR" ] do
-    rule(fun (d, s) do [ match = [ u2(br, d, s), jmp ], out = u2(br .. "_JMP", d, s), target = 0, bail_code = 1 ] end)
+  -- 2-op Class 1: Guard + Shape / Unbox pairs & Load+Guard
+  rule(fun (d) do [ match = [ u1("GUARD_TABLE", d), u1("GUARD_SHAPE", d) ],
+    out = u1("GUARD_TABLE_SHAPE", d), hv = [ A = hole(1, "A") ], bail = 0, bail2 = 1, qhint = 1 ] end)
+  rule(fun (d) do [ match = [ u1("GUARD_GROW", d), u1("GUARD_SHAPE", d) ],
+    out = u1("GUARD_GROW_SHAPE", d), hv = [ A = hole(1, "A") ], bail = 0, bail2 = 1, qhint = 1 ] end)
+  rule(fun (d) do [ match = [ u1("GUARD_SHAPE", d), u1("UNBOX_PTR", d) ],
+    out = u1("GUARD_SHAPE_UNBOX", d), hv = [ A = hole(0, "A") ], bail = 0, qhint = 0 ] end)
+  rule(fun (d) do [ match = [ u1("LOAD_FP", d), u1("GUARD_INT", d) ],
+    out = u1("LOAD_FP_GUARD_INT", d), hv = [ A = hole(0, "A") ], bail = 1 ] end)
+
+  -- 2-op Class 2: Unbox + Field load/store
+  rule(fun (s, d) do [ match = [ u1("UNBOX_PTR", s), u2("GET_FIELD", d, s) ],
+    out = u2("UNBOX_PTR_GET_FIELD", d, s), hv = [ A = hole(1, "A") ] ] end)
+  rule(fun (s, d) do [ match = [ u1("UNBOX_PTR", s), ufg("GET_FIELD_G2F", d, s) ],
+    out = ufg("UNBOX_PTR_GET_FIELD_F", d, s), hv = [ A = hole(1, "A") ] ] end)
+  rule(fun (d, s) do [ match = [ u1("UNBOX_PTR", d), ugf("SET_FIELD_F", d, s) ],
+    out = ugf("UNBOX_PTR_SET_FIELD_F", d, s), hv = [ A = hole(1, "A") ] ] end)
+
+  -- 2-op Class 3: Load-Compare-Branch & Field-Jump
+  for br in [ "BNE_RI", "BEQ_RI", "BLE_RI" ] do
+    rule(fun (d, s) do [ match = [ u2("GET_FIELD", d, s), u1(br, d) ],
+      out = u2("GET_FIELD_" .. br, d, s), hv = [ A = hole(0, "A"), B = hole(1, "A") ], target = 1 ] end)
   end
-  for br in [ "BGE_RI", "BLT_RI" ] do
-    rule(fun (d) do [ match = [ u1(br, d), jmp ], out = u1(br .. "_JMP", d), hv = [ A = hole(0, "A") ], target = 0, bail_code = 1 ] end)
-  end
-  for ld in [ "LOAD_GLOBAL", "LOAD_FP" ] do
-    rule(fun (d) do [ match = [ u1(ld, d), jmp ], out = u1(ld .. "_JMP", d), hv = [ A = hole(0, "A") ], target_code = 1 ] end)
-  end
-  rule(fun () do [ match = [ u1("BOX_INT", 0), u0("RET") ], out = u0("BOX_INT_RET") ] end)
-  rule(fun (s) do [ match = [ u2("MOV_RR", 0, s), u0("RET") ], out = u1("MOV_RR_RET", s) ] end)
-  rule(fun (s) do [ match = [ ugf("F2G", 0, s), u0("RET") ], out = u1("F2G_RET", s) ] end)
-  rule(fun (d, s) do [ match = [ u2("ADD_RI", d, d), u2("ADD_RI", s, s) ], out = u2("ADD_RI_ADD_RI", d, s),
-    hv = [ A = hole(0, "A"), B = hole(1, "A") ], bail = 0, bail2 = 1 ] end)
-  for bi in [ "BGE_RI", "BLT_RI" ] do
-    rule(fun (d) do [ match = [ u2("ADD_RI", d, d), u1(bi, d) ], out = u1("ADD_RI_" .. bi, d),
-      hv = [ A = hole(0, "A"), B = hole(1, "A") ], bail = 0, target = 1 ] end)
-  end
-  for br in [ "BGE_RR", "BLT_RR" ] do
-    rule(fun (d, s) do [ match = [ u2("ADD_RI", d, d), u2(br, d, s) ], out = u2("ADD_RI_" .. br, d, s),
-      hv = [ A = hole(0, "A") ], bail = 0, target = 1 ] end)
-  end
-  rule(fun (d, a, b) do [ match = [ u2("ADD_RI", d, a), u2("MOV_RR", b, d) ], where = [ ne(b, d) ],
-    out = u3("ADD_RI_MOV", d, a, b), hv = [ A = hole(0, "A") ], bail = 0 ] end)
-  rule(fun (d, a, b, x, oa) do [ match = [ u3("ADD_RR", d, a, b), u2("MOV_RR", x, d) ],
-    where = [ among(x, a, b, oa), ne(x, d) ], out = u3("ADD_RR_MOV", d, oa, x), bail = 0 ] end)
-  rule(fun (d, a) do [ match = [ u2("MUL_RI", d, a), u2("ADD_RI", d, d) ], out = u2("MUL_RI_ADD_RI", d, a),
-    hv = [ A = hole(0, "A"), B = hole(1, "A") ], bail = 0, bail2 = 1 ] end)
-  rule(fun (d, a) do [ match = [ uff("XMUL_FFK", d, a), uff("XADD_FFK", d, d) ], out = uff("XMUL_XADD_FFKK", d, a),
-    hv = [ K64 = hole(0, "K64"), K64B = hole(1, "K64") ] ] end)
-  rule(fun (d, other) do [ match = [ u1("LOAD_FP", d), u3("ADD_RR", d, either(d, other)) ], where = [ ne(other, d) ],
-    out = u2("LOAD_FP_ADD_RR", d, other), hv = [ A = hole(0, "A") ], bail = 1 ] end)
-  for g in [ "GUARD_INT", "GUARD_DBL", "GUARD_TABLE" ] do
-    rule(fun (d) do [ match = [ u1("LOAD_FP", d), u1(g, d) ], out = u1("LOAD_FP_" .. g, d), hv = [ A = hole(0, "A") ], bail = 1 ] end)
-  end
-  rule(fun (d, s) do [ match = [ u1("LOAD_FP", d), u1("LOAD_FP", s) ], where = [ ne(d, s) ], out = u2("LOAD_FP2", d, s),
-    hv = [ A = hole(0, "A"), B = hole(1, "A") ] ] end)
-  rule(fun (d, s) do [ match = [ u1f("LOAD_FP_F", d), u1f("LOAD_FP_F", s) ], where = [ ne(d, s) ], out = uff("LOAD_FP_F2", d, s),
-    hv = [ A = hole(0, "A"), B = hole(1, "A") ] ] end)
-  for pf in [ [ op = "BOX_INT", k = false ], [ op = "BOX_PTR", k = false ], [ op = "MOV_IMM", k = true ] ] do
-    rule(fun (s, d) do [ match = [ u1(pf.op, s), u2("SET_FIELD_ADD", d, s) ], where = [ ne(d, s) ], out = u2(pf.op .. "_SET_FIELD_ADD", d, s),
-      hv = if pf.k then [ A = hole(1, "A"), B = hole(1, "B"), K64 = hole(0, "K64") ] else [ A = hole(1, "A"), B = hole(1, "B") ] end ] end)
-  end
-  rule(fun (s, d) do [ match = [ u1("UNBOX_PTR", s), u2("GET_FIELD", d, s) ], out = u2("UNBOX_PTR_GET_FIELD", d, s), hv = [ A = hole(1, "A") ] ] end)
-  rule(fun (s, d) do [ match = [ u1("UNBOX_PTR", s), ufg("GET_FIELD_G2F", d, s) ], out = ufg("UNBOX_PTR_GET_FIELD_F", d, s), hv = [ A = hole(1, "A") ] ] end)
-  rule(fun (s, b) do [ match = [ u1("UNBOX_PTR", s), u2("SET_FIELD", s, b) ], where = [ ne(s, b) ], out = u2("UNBOX_PTR_SET_FIELD", s, b), hv = [ A = hole(1, "A") ] ] end)
-  rule(fun (d, s, a) do [ match = [ u2("GET_FIELD", d, s), ufg("G2F", a, d) ], where = [ fhome(d, a) ], out = ufg("GET_FIELD_G2F", a, s), hv = [ A = hole(0, "A") ] ] end)
-  rule(fun (d) do [ match = [ u1("GUARD_TABLE", d), u1("GUARD_SHAPE", d) ], where = [ same_bails(0, 1) ],
-    out = u1("GUARD_TABLE_SHAPE", d), hv = [ A = hole(1, "A") ], bail = 0 ] end)
-  rule(fun (d) do [ match = [ u1("GUARD_CLOSURE", d), u1("GUARD_PROTO", d) ], where = [ same_bails(0, 1) ],
-    out = u1("GUARD_CLOSURE_PROTO", d), hv = [ K64 = hole(1, "K64") ], bail = 0 ] end)
-  for g in [ [ "GUARD_INT", "GUARD_INT_INT" ], [ "GUARD_DBL", "GUARD_DBL_DBL" ] ] do
-    rule(fun (d, s) do [ match = [ u1(g[0], d), u1(g[0], s) ], where = [ same_bails(0, 1) ], out = u2(g[1], d, s), bail = 0 ] end)
-  end
+  rule(fun (d, s) do [ match = [ u2("GET_FIELD", d, s), jmp ],
+    out = u2("GET_FIELD_JMP", d, s), hv = [ A = hole(0, "A") ], target_code = 1 ] end)
+
+  -- 2-op Class 4: Compact Frame & Resolved-Jump Ops
   rule(fun () do [ match = [ u0("STORE_FP_IMM"), u0("STORE_FP_IMM") ], out = u0("STORE_FP_IMM2"),
     hv = [ A = hole(0, "A"), B = hole(1, "A"), K64 = hole(0, "K64"), K64B = hole(1, "K64") ] ] end)
-  rule(fun (a, b, d) do [ match = [ ugf("F2G", a, b), u2("MOV_RR", d, a) ], where = [ ne(d, a) ], out = uggf("F2G_MOV_RR", d, a, b) ] end)
-  rule(fun (a, b, other) do [ match = [ ugf("F2G", a, b), u2("SWAP_RR", either(a, other)) ], where = [ ne(other, a) ], out = uggf("F2G_SWAP_RR", a, other, b) ] end)
-  rule(fun (a, b, d) do [ match = [ u2("MOV_RR", a, b), ufg("G2F", d, a) ], out = ufgg("MOV_RR_G2F", d, a, b) ] end)
-  rule(fun (a, s, d) do [ match = [ ufg("G2F", a, s), uff("XMUL_FFK", d, a) ], out = uffg("G2F_XMUL_FFK", d, a, s), hv = [ K64 = hole(1, "K64") ] ] end)
-  rule(fun (a, s, d) do [ match = [ ufg("G2F", a, s), ufff("XMUL_FFF", d, either(d, a)) ], where = [ ne(d, a) ], out = uffg("G2F_XMUL_FFF", d, a, s) ] end)
-  rule(fun (a, s, d) do [ match = [ ufg("I2F", a, s), ufff("XADD_FFF", d, either(d, a)) ], where = [ ne(d, a) ], out = uffg("I2F_XADD_FFF", d, a, s) ] end)
-  rule(fun (a, b, s, d) do [ match = [ ufff("XADD_FFF", a, b, s), ugf("F2G", d, a) ], out = ugfff("XADD_FFF_F2G", d, a, b, s) ] end)
+  rule(fun (d) do [ match = [ u1("LOAD_FP", d), u1("UNBOX_PTR", d) ],
+    out = u1("LOAD_FP_P", d), hv = [ A = hole(0, "A") ] ] end)
+  rule(fun (d) do [ match = [ u1("LOAD_FP", d), u1("STORE_FP", d) ],
+    out = u1("LOAD_FP_STORE_FP", d), hv = [ A = hole(0, "A"), B = hole(1, "A") ] ] end)
+  rule(fun (d) do [ match = [ u2("ADD_RI", d, d), jmp ],
+    out = u1("ADD_RI_JMP", d), hv = [ A = hole(0, "A") ], bail = 0, target_code = 1 ] end)
+  rule(fun (d) do [ match = [ u1("BR_FALSY", d), jmp ],
+    out = u1("BR_FALSY_JMP", d), target = 0, bail_code = 1 ] end)
+  for br in [ "BGE_RI", "BGT_RI", "BLT_RI", "BLE_RI", "BEQ_RI", "BNE_RI" ] do
+    rule(fun (d) do [ match = [ u1(br, d), jmp ],
+      out = u1(br .. "_JMP", d), hv = [ A = hole(0, "A") ], target = 0, bail_code = 1 ] end)
+  end
 end
 
 -- ============================================================================
@@ -441,7 +414,6 @@ end
 -- ============================================================================
 let TRACE_OPS = [
   [ op = "MOV_RR",         shape = "u2",   kind = "TK_MOV_RR",         imm = nil   ],
-  [ op = "MOV_RR_JMP",     shape = "u2",   kind = "TK_MOV_RR",         imm = nil   ],
   [ op = "FMOV",           shape = "uff",  kind = "TK_FMOV",           imm = nil   ],
   [ op = "MOV_IMM",        shape = "u1",   kind = "TK_MOV_IMM",        imm = "K64" ],
   [ op = "FMOV_IMM",       shape = "u1f",  kind = "TK_FMOV_IMM",       imm = "K64" ],
@@ -458,10 +430,8 @@ let TRACE_OPS = [
   [ op = "STORE_FP_IMM",   shape = "u0",   kind = "TK_STORE_FP_IMM",   imm = "AK"  ],
   [ op = "LOAD_FP",        shape = "u1",   kind = "TK_LOAD_FP",        imm = "A"   ],
   [ op = "LOAD_FP_P",      shape = "u1",   kind = "TK_LOAD_FP",        imm = "A"   ],
-  [ op = "LOAD_FP2",       shape = "u2",   kind = "TK_LOAD_FP2",       imm = "AB"  ],
   [ op = "LOAD_FP_F",      shape = "u1f",  kind = "TK_LOAD_FP_F",      imm = "A"   ],
   [ op = "G2F",            shape = "ufg",  kind = "TK_G2F",            imm = nil   ],
-  [ op = "MOV_RR_G2F",     shape = "ufgg", kind = "TK_MOV_RR_G2F",     imm = nil   ],
   [ op = "F2G",            shape = "ugf",  kind = "TK_F2G",            imm = nil   ],
   [ op = "BGE_RR",         shape = "u2",   kind = "TK_BGE_RR",         imm = nil   ],
   [ op = "BGE_RI",         shape = "u1",   kind = "TK_BGE_RI",         imm = "A"   ],
@@ -553,6 +523,7 @@ let JSTATE_HDR_FIELDS = [
   [ name = "fp_hwm",     kind = "u8",  logical = false ],
   [ name = "entry",      kind = "u8",  logical = true  ],
   [ name = "nksh",       kind = "u8",  logical = false ],
+  [ name = "nkf",        kind = "u8",  logical = false ],
   [ name = "nvobjs",     kind = "u8",  logical = false ],
   [ name = "last_nrets", kind = "i8",  logical = false ],
   [ name = "proto",      kind = "mem", logical = true  ],
@@ -870,6 +841,18 @@ fun emit_js_pack k b n env codec = c.within do
     let fnl = env.proto_nloc(f.proto, env.INLOC)
     for l in range(0, fnl) do emit_vval_pack k b n ((ptr (const (env.VVal))) (ref (f.loc[l]))) env codec end
   end
+  if codec.logical then
+    var u8 nkf_res = u8 0
+    for i in range(0, int (k.nkf)) do
+      if k.kf[i].tag != u8 0 then nkf_res = nkf_res + u8 1 end
+    end
+    codec.put_b(b, n, nkf_res)
+    for i in range(0, int (k.nkf)) do
+      if k.kf[i].tag != u8 0 then codec.put_kf(b, n, ref (k.kf[i])) end
+    end
+  else
+    for i in range(0, int (k.nkf)) do codec.put_kf(b, n, ref (k.kf[i])) end
+  end
   nil
 end
 
@@ -934,6 +917,7 @@ fun emit_js_unpack d b n env codec = c.within do
     let fnl = env.proto_nloc(f.proto, env.INLOC)
     for l in range(0, fnl) do f.loc[l] = emit_vval_unpack b n env codec end
   end
+  for i in range(0, int (d.nkf)) do codec.get_kf(b, n, ref (d.kf[i])) end
   nil
 end
 

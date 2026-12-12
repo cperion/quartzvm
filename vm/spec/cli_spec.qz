@@ -121,17 +121,18 @@ fun build_cli cfg =
         jit_sbbv = jit_sbbv, jit_sbbv_limit = jit_sbbv_limit, jit_aot_strict = jit_aot_strict,
         gc_stress = gc_stress, gc_audit = gc_audit, lang_nope = lang_nope,
         lang_check_mode = lang_check_mode, diag_pretty = diag_pretty,
-        sym_pe_budget = sym_pe_budget, sym_pe_rec = sym_pe_rec,
+        sym_pe_budget = sym_pe_budget,
         atoi = atoi, atol = atol
       ]
 
       if cfg.is_quartz then
         var int mode = 0
         var int pe_override = -1
+        var int pe_budget_set = 0
         var cstr out_path = null
         var int script_argc = 0
         var (ptr (ptr char)) script_argv = null
-        st.mode = mode; st.pe_override = pe_override; st.out_path = out_path
+        st.mode = mode; st.pe_override = pe_override; st.pe_budget_set = pe_budget_set; st.out_path = out_path
         st.script_argc = script_argc; st.script_argv = script_argv
         if first_arg < argc then
           if strcmp(argv[first_arg], "run") == 0 then mode = 0; first_arg = first_arg + 1
@@ -200,7 +201,7 @@ fun build_cli cfg =
       bc_init ()
       gc_init ()
       if cfg.is_quartz then
-        if st.mode == 0 or st.mode == 3 or st.mode == 4 then jit_init () end
+        if st.mode == 0 or st.mode == 3 or st.mode == 4 or st.mode == 5 or st.mode == 6 then jit_init () end
       else
         jit_init ()
       end
@@ -227,7 +228,10 @@ fun build_cli cfg =
         end
         if st.pe_override == 1 then lang_nope = select(st.mode == 2, 1, 0)
         else if st.pe_override == 0 then lang_nope = 1
-        else lang_nope = select(st.mode == 1, 0, 1) end
+        else lang_nope = select(st.mode == 2, 1, 0) end
+        if lang_nope == 0 and st.mode != 2 and st.pe_budget_set == 0 then
+          sym_pe_budget = 8
+        end
         let plen = strlen path
         let is_qasm = int (st.mode == 3 and plen >= usize 5 and strcmp(path + plen - usize 5, ".qasm") == 0)
         prog = if is_qasm != 0 then asm_load path else lang_load(path, st.qasm_out) end
@@ -268,7 +272,12 @@ fun build_cli cfg =
           return 0
         end
       else if is_qb != 0 then
+        if cfg.is_quartz then
+          if st.pe_override == 0 then lang_nope = 1 else lang_nope = 0 end
+          if lang_nope == 0 and st.pe_budget_set == 0 then sym_pe_budget = 8 end
+        end
         asm_begin path
+        if cfg.is_quartz then lang_init_runtime () end
         var (arr char 256) qerr = zero
         if qbin_load_file(path, ref prog, qerr, sizeof qerr) == null then
           fprintf(stderr, "%s\n", qerr)
@@ -283,9 +292,8 @@ fun build_cli cfg =
       let t0 = now_s ()
       if use_stack != 0 then svm_load prog
       else if is_qb == 0 then jit_load prog end
-      let result = jit_run prog
-      -- a script's value (its last expression) is printed unless nil
-      if result != V_NIL then vm_print_m(result, null, null, u32 0, u32 0, u32 0) end
+      let _ = jit_run prog
+      raw.stmt ("(void)" .. _._c .. ";")
       let t1 = now_s ()
 
       if show_time != 0 then fprintf(stderr, "time: %.3f s\n", t1 - t0) end

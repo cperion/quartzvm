@@ -137,12 +137,36 @@ typedef struct FnSrcs {
   int stk;
 } FnSrcs;
 
+typedef struct GlobalIndexEntry {
+  uint32_t hash;
+  uint8_t state;
+  const char *key;
+  uint32_t val;
+} GlobalIndexEntry;
+
+typedef struct GlobalIndexEntries {
+  GlobalIndexEntry *data;
+  int32_t len;
+  int32_t cap;
+  int stk;
+} GlobalIndexEntries;
+
+typedef struct GlobalIndex {
+  GlobalIndexEntries entries;
+  uint32_t used;
+} GlobalIndex;
+
+typedef struct Globals {
+  CStrs names;
+  U8Vec gconst;
+  U8Vec gonce;
+  GlobalIndex index;
+} Globals;
+
 typedef struct SavedBcUnit {
   Program p;
   ProtosP protos;
-  CStrs gnames;
-  U8Vec gconst;
-  U8Vec gonce;
+  Globals globals;
   FnSrcs fns;
   const char *path;
   uint16_t file_id;
@@ -179,6 +203,7 @@ int asm_find_global(const char *s);
 uint32_t asm_add_global(const char *s, int isconst);
 uint32_t asm_global(const char *name);
 uint32_t asm_global_once(const char *name);
+void asm_global_set_const(uint32_t g, Val v);
 int asm_nfns(void);
 int asm_find_fn(const char *name);
 void pb_layout(PbItem *items, int nitems, const int *lbl_item, int nlbl, uint16_t **out, uint32_t *outn);
@@ -202,7 +227,8 @@ Proto *asm_fn_proto(int fid);
 int asm_fn_of(Proto *p);
 int asm_fn_nconsts(int fid);
 Val asm_fn_const_at(int fid, int i);
-int asm_fn_uses_global(int fid, uint32_t g);
+int asm_fn_nitems(int fid);
+int asm_fn_item_global(int fid, int i);
 void asm_drop_proto(Proto *p);
 int asm_fn_mark(int fid);
 void asm_fn_rewind(int fid, int mark);
@@ -227,8 +253,10 @@ void asm_run_prelude_qasm(void);
 Proto *asm_alloc_proto(void);
 uint32_t asm_alloc_global(const char *name, int is_const, int is_once);
 Proto *asm_register_proto(Proto *p);
+static inline uint32_t *GlobalIndex_get_ptr(GlobalIndex *m, const char *k);
 static inline void CStrs_push(CStrs *g, char *v);
 static inline void U8Vec_push(U8Vec *g, uint8_t v);
+static inline uint32_t *GlobalIndex_get_or_put(GlobalIndex *m, const char *k, uint32_t init_v, bool *out_added);
 __attribute__((noinline)) static Proto *ProtoPool_alloc(ProtoPool *p);
 static inline void ProtosP_push(ProtosP *g, Proto *v);
 static inline U64Vec U64Vec_new(int stk, int32_t cap);
@@ -239,16 +267,19 @@ static inline void Ints_free(Ints *g);
 static inline void Lits_free(Lits *g);
 static inline void CStrs_trunc(CStrs *g, int32_t n);
 static inline void U8Vec_trunc(U8Vec *g, int32_t n);
+static inline void GlobalIndex_clear(GlobalIndex *m);
 static inline void ProtosP_trunc(ProtosP *g, int32_t n);
 static inline void MetaObjs_push(MetaObjs *g, MetaObj v);
 static inline ProtosP ProtosP_new(int stk, int32_t cap);
 static inline CStrs CStrs_new(int stk, int32_t cap);
 static inline U8Vec U8Vec_new(int stk, int32_t cap);
+static inline GlobalIndexEntries GlobalIndexEntries_new(int stk, int32_t cap);
 static inline FnSrcs FnSrcs_new(int stk, int32_t cap);
 static inline void FnSrcs_free(FnSrcs *g);
 static inline void ProtosP_free(ProtosP *g);
 static inline void CStrs_free(CStrs *g);
 static inline void U8Vec_free(U8Vec *g);
+static inline void GlobalIndex_free(GlobalIndex *m);
 static inline void FnSrcs_push(FnSrcs *g, FnSrc v);
 static inline void PbItems_trunc(PbItems *g, int32_t n);
 static inline void PbItems_push(PbItems *g, PbItem v);
@@ -258,23 +289,25 @@ static inline void Ints_resize_zero(Ints *g, int32_t n);
 static inline void Lits_push(Lits *g, Lit v);
 __attribute__((noinline)) static void CStrs_grow(CStrs *g, int32_t need);
 __attribute__((noinline)) static void U8Vec_grow(U8Vec *g, int32_t need);
+__attribute__((noinline)) static void GlobalIndex_rehash(GlobalIndex *m, int32_t new_cap);
 static inline ProtoPoolPage ProtoPoolPage_new(int stk, int32_t cap);
 static inline void ProtoPoolPages_push(ProtoPoolPages *g, ProtoPoolPage v);
 __attribute__((noinline)) static void ProtosP_grow(ProtosP *g, int32_t need);
 __attribute__((noinline)) static void U64Vec_grow(U64Vec *g, int32_t need);
 __attribute__((noinline)) static void MetaObjs_grow(MetaObjs *g, int32_t need);
+static inline void GlobalIndexEntries_free(GlobalIndexEntries *g);
 __attribute__((noinline)) static void FnSrcs_grow(FnSrcs *g, int32_t need);
 __attribute__((noinline)) static void PbItems_grow(PbItems *g, int32_t need);
 __attribute__((noinline)) static void Ints_grow(Ints *g, int32_t need);
 __attribute__((noinline)) static void Labels_grow(Labels *g, int32_t need);
 __attribute__((noinline)) static void Lits_grow(Lits *g, int32_t need);
+static inline void GlobalIndexEntries_resize_zero(GlobalIndexEntries *g, int32_t n);
 __attribute__((noinline)) static void ProtoPoolPages_grow(ProtoPoolPages *g, int32_t need);
+__attribute__((noinline)) static void GlobalIndexEntries_grow(GlobalIndexEntries *g, int32_t need);
 
 static Program P = {0};
 static ProtosP g_protos = { .data = NULL, .len = 0, .cap = 0, .stk = (int32_t)-1 };
-static CStrs g_gnames = { .data = NULL, .len = 0, .cap = 0, .stk = (int32_t)-1 };
-static U8Vec g_gconst = { .data = NULL, .len = 0, .cap = 0, .stk = (int32_t)-1 };
-static U8Vec g_gonce = { .data = NULL, .len = 0, .cap = 0, .stk = (int32_t)-1 };
+static Globals g_gl = { .names = { .data = NULL, .len = 0, .cap = 0, .stk = (int32_t)-1 }, .gconst = { .data = NULL, .len = 0, .cap = 0, .stk = (int32_t)-1 }, .gonce = { .data = NULL, .len = 0, .cap = 0, .stk = (int32_t)-1 }, .index = { .entries = { .data = NULL, .len = 0, .cap = 0, .stk = (int32_t)-1 }, .used = (uint32_t)0 } };
 static FnSrcs g_fns = { .data = NULL, .len = 0, .cap = 0, .stk = (int32_t)-1 };
 static MetaObjs g_meta_objs = { .data = NULL, .len = 0, .cap = 0, .stk = (int32_t)-1 };
 static ProtoPool g_proto_pool = { .pages = { .data = NULL, .len = 0, .cap = 0, .stk = (int32_t)-1 }, .len = 0, .stk = -1 };
@@ -459,19 +492,15 @@ void asm_fn_set_dbg(int fid, uint64_t decl_span, uint32_t body_len, LocalDbg *lo
 }
 
 int asm_find_global(const char *s) {
-  for (int32_t i = (int32_t)0; i < g_gnames.len; i++) {
-    if ((g_gnames.data[i][0] == s[0]) && (strcmp(g_gnames.data[i], s) == 0)) {
-      return (int)i;
-    }
-  }
-  return -1;
+  uint32_t *vp = GlobalIndex_get_ptr(&g_gl.index, s);
+  return (vp != NULL) ? (int)vp[0] : -1;
 }
 
 uint32_t asm_add_global(const char *s, int isconst) {
   if (asm_find_global(s) >= 0) {
     die("global '%s' redeclared", s);
   }
-  if ((uint32_t)g_gnames.len >= MAX_GLOBALS) {
+  if ((uint32_t)g_gl.names.len >= MAX_GLOBALS) {
     die("too many globals");
   }
   char *nm = strdup(s);
@@ -479,17 +508,19 @@ uint32_t asm_add_global(const char *s, int isconst) {
     fprintf(stderr, "out of memory\n");
     exit(3);
   }
-  uint32_t id = (uint32_t)g_gnames.len;
-  CStrs_push(&g_gnames, nm);
-  U8Vec_push(&g_gconst, (uint8_t)isconst);
-  U8Vec_push(&g_gonce, (uint8_t)0);
+  uint32_t id = (uint32_t)g_gl.names.len;
+  CStrs_push(&g_gl.names, nm);
+  U8Vec_push(&g_gl.gconst, (uint8_t)isconst);
+  U8Vec_push(&g_gl.gonce, (uint8_t)0);
+  bool added = false;
+  GlobalIndex_get_or_put(&g_gl.index, nm, id, &added);
   g_globals[id] = V_NIL;
   P.protos = g_protos.data;
   P.nprotos = (int)g_protos.len;
-  P.gnames = g_gnames.data;
-  P.gconst = g_gconst.data;
-  P.gonce = g_gonce.data;
-  P.nglobals = (uint32_t)g_gnames.len;
+  P.gnames = g_gl.names.data;
+  P.gconst = g_gl.gconst.data;
+  P.gonce = g_gl.gonce.data;
+  P.nglobals = (uint32_t)g_gl.names.len;
   return id;
 }
 
@@ -506,8 +537,16 @@ uint32_t asm_global(const char *name) {
 
 uint32_t asm_global_once(const char *name) {
   uint32_t g = asm_global(name);
-  g_gonce.data[g] = (uint8_t)1;
+  g_gl.gonce.data[g] = (uint8_t)1;
   return g;
+}
+
+void asm_global_set_const(uint32_t g, Val v) {
+  if (g < (uint32_t)g_gl.gconst.len) {
+    g_gl.gconst.data[g] = (uint8_t)1;
+    g_gl.gonce.data[g] = (uint8_t)0;
+    g_globals[g] = v;
+  }
 }
 
 int asm_nfns(void) {
@@ -622,10 +661,10 @@ void asm_fn_make_proto(int i) {
   ProtosP_push(&g_protos, pv_1);
   P.protos = g_protos.data;
   P.nprotos = (int)g_protos.len;
-  P.gnames = g_gnames.data;
-  P.gconst = g_gconst.data;
-  P.gonce = g_gonce.data;
-  P.nglobals = (uint32_t)g_gnames.len;
+  P.gnames = g_gl.names.data;
+  P.gconst = g_gl.gconst.data;
+  P.gonce = g_gl.gonce.data;
+  P.nglobals = (uint32_t)g_gl.names.len;
   t_unwind = unw.prev;
   pthread_mutex_unlock(mp);
   p->closure = closure_new(p);
@@ -661,7 +700,7 @@ Val asm_resolve_name(const char *nm) {
   if (g < 0) {
     die("unknown name '%s'", nm);
   }
-  if (g_gconst.data[g] == (uint8_t)0) {
+  if (g_gl.gconst.data[g] == (uint8_t)0) {
     die("'%s' is a mutable global; only const globals can be constants", nm);
   }
   return g_globals[g];
@@ -975,13 +1014,18 @@ void asm_begin(const char *path) {
       }
     }
     g_fns.len = (int32_t)0;
-    for (int32_t i = (int32_t)1; i < g_gnames.len; i++) {
-      free(g_gnames.data[i]);
+    for (int32_t i = (int32_t)1; i < g_gl.names.len; i++) {
       g_globals[i] = V_NIL;
     }
-    CStrs_trunc(&g_gnames, (int32_t)(int32_t)1);
-    U8Vec_trunc(&g_gconst, (int32_t)(int32_t)1);
-    U8Vec_trunc(&g_gonce, (int32_t)(int32_t)1);
+    for (int32_t i = (int32_t)1; i < g_gl.names.len; i++) {
+      free(g_gl.names.data[i]);
+    }
+    CStrs_trunc(&g_gl.names, (int32_t)(int32_t)1);
+    U8Vec_trunc(&g_gl.gconst, (int32_t)(int32_t)1);
+    U8Vec_trunc(&g_gl.gonce, (int32_t)(int32_t)1);
+    GlobalIndex_clear(&g_gl.index);
+    bool added = false;
+    GlobalIndex_get_or_put(&g_gl.index, g_gl.names.data[0], (uint32_t)0, &added);
     ProtosP_trunc(&g_protos, (int32_t)g_base_nprotos);
     P.entry = NULL;
     P.has_meta = (uint8_t)0;
@@ -991,10 +1035,10 @@ void asm_begin(const char *path) {
     P.nsyms = sym_count();
     P.protos = g_protos.data;
     P.nprotos = (int)g_protos.len;
-    P.gnames = g_gnames.data;
-    P.gconst = g_gconst.data;
-    P.gonce = g_gonce.data;
-    P.nglobals = (uint32_t)g_gnames.len;
+    P.gnames = g_gl.names.data;
+    P.gconst = g_gl.gconst.data;
+    P.gonce = g_gl.gonce.data;
+    P.nglobals = (uint32_t)g_gl.names.len;
     g_prog = &P;
     return;
   }
@@ -1079,11 +1123,45 @@ void asm_begin(const char *path) {
   P.nsyms = sym_count();
   P.protos = g_protos.data;
   P.nprotos = (int)g_protos.len;
-  P.gnames = g_gnames.data;
-  P.gconst = g_gconst.data;
-  P.gonce = g_gonce.data;
-  P.nglobals = (uint32_t)g_gnames.len;
+  P.gnames = g_gl.names.data;
+  P.gconst = g_gl.gconst.data;
+  P.gonce = g_gl.gonce.data;
+  P.nglobals = (uint32_t)g_gl.names.len;
   g_prog = &P;
+  Proto *_gp = grow_iter_proto();
+  (void)_gp;
+  for (int32_t i = (int32_t)0; i < g_fns.len; i++) {
+    FnSrc *f = &g_fns.data[i];
+    PbItems_free(&f->items);
+    Labels_free(&f->labels);
+    Ints_free(&f->lbl_item);
+    Lits_free(&f->lits);
+    Ints_free(&f->nmap);
+    if (f->loc_dbg != NULL) {
+      free(f->loc_dbg);
+      f->loc_dbg = NULL;
+    }
+  }
+  g_fns.len = (int32_t)0;
+  for (int32_t i = (int32_t)1; i < g_gl.names.len; i++) {
+    g_globals[i] = V_NIL;
+  }
+  for (int32_t i = (int32_t)1; i < g_gl.names.len; i++) {
+    free(g_gl.names.data[i]);
+  }
+  CStrs_trunc(&g_gl.names, (int32_t)(int32_t)1);
+  U8Vec_trunc(&g_gl.gconst, (int32_t)(int32_t)1);
+  U8Vec_trunc(&g_gl.gonce, (int32_t)(int32_t)1);
+  GlobalIndex_clear(&g_gl.index);
+  bool added = false;
+  GlobalIndex_get_or_put(&g_gl.index, g_gl.names.data[0], (uint32_t)0, &added);
+  g_base_nprotos = g_protos.len;
+  P.protos = g_protos.data;
+  P.nprotos = (int)g_protos.len;
+  P.gnames = g_gl.names.data;
+  P.gconst = g_gl.gconst.data;
+  P.gonce = g_gl.gonce.data;
+  P.nglobals = (uint32_t)g_gl.names.len;
   if (getenv("QUARTZ_NO_PRELUDE") == NULL) {
     if (qbin_try_load_prelude() == 0) {
       asm_prelude(qz_prelude_qasm);
@@ -1128,13 +1206,18 @@ void asm_begin(const char *path) {
       }
     }
     g_fns.len = (int32_t)0;
-    for (int32_t i = (int32_t)1; i < g_gnames.len; i++) {
-      free(g_gnames.data[i]);
+    for (int32_t i = (int32_t)1; i < g_gl.names.len; i++) {
       g_globals[i] = V_NIL;
     }
-    CStrs_trunc(&g_gnames, (int32_t)(int32_t)1);
-    U8Vec_trunc(&g_gconst, (int32_t)(int32_t)1);
-    U8Vec_trunc(&g_gonce, (int32_t)(int32_t)1);
+    for (int32_t i = (int32_t)1; i < g_gl.names.len; i++) {
+      free(g_gl.names.data[i]);
+    }
+    CStrs_trunc(&g_gl.names, (int32_t)(int32_t)1);
+    U8Vec_trunc(&g_gl.gconst, (int32_t)(int32_t)1);
+    U8Vec_trunc(&g_gl.gonce, (int32_t)(int32_t)1);
+    GlobalIndex_clear(&g_gl.index);
+    bool added_1 = false;
+    GlobalIndex_get_or_put(&g_gl.index, g_gl.names.data[0], (uint32_t)0, &added_1);
     g_base_vararg = P.has_vararg;
     if (P.upv_immutable == (uint8_t)0) {
       die("prelude: a prelude function mutates upvalues");
@@ -1205,10 +1288,10 @@ void asm_begin(const char *path) {
     P.nsyms = sym_count();
     P.protos = g_protos.data;
     P.nprotos = (int)g_protos.len;
-    P.gnames = g_gnames.data;
-    P.gconst = g_gconst.data;
-    P.gonce = g_gonce.data;
-    P.nglobals = (uint32_t)g_gnames.len;
+    P.gnames = g_gl.names.data;
+    P.gconst = g_gl.gconst.data;
+    P.gonce = g_gl.gonce.data;
+    P.nglobals = (uint32_t)g_gl.names.len;
   }
 }
 
@@ -1223,9 +1306,7 @@ void asm_push_unit(void) {
   memset(su, 0, sizeof(SavedBcUnit));
   su->p = P;
   su->protos = g_protos;
-  su->gnames = g_gnames;
-  su->gconst = g_gconst;
-  su->gonce = g_gonce;
+  su->globals = g_gl;
   su->fns = g_fns;
   su->path = g_path;
   su->file_id = g_file_id;
@@ -1233,7 +1314,7 @@ void asm_push_unit(void) {
   su->span = g_span;
   su->gen_span = g_gen_span;
   su->begun = g_begun;
-  uint32_t ng = (uint32_t)g_gnames.len;
+  uint32_t ng = (uint32_t)g_gl.names.len;
   su->saved_nglobals = ng;
   if (ng > (uint32_t)1) {
     Val *buf = (Val *)malloc((size_t)(ng - (uint32_t)1) * sizeof(Val));
@@ -1253,12 +1334,19 @@ void asm_push_unit(void) {
   for (int32_t i = (int32_t)0; i < g_base_nprotos; i++) {
     ProtosP_push(&g_protos, su->protos.data[i]);
   }
-  g_gnames = CStrs_new(-1, 32);
-  CStrs_push(&g_gnames, strdup("__meta"));
-  g_gconst = U8Vec_new(-1, 32);
-  U8Vec_push(&g_gconst, (uint8_t)1);
-  g_gonce = U8Vec_new(-1, 32);
-  U8Vec_push(&g_gonce, (uint8_t)0);
+  g_gl = (Globals){ .names = CStrs_new(-1, 32), .gconst = U8Vec_new(-1, 32), .gonce = U8Vec_new(-1, 32), .index = (GlobalIndex){ .entries = GlobalIndexEntries_new(-1, 0), .used = (uint32_t)0 } };
+  char *nm = strdup("__meta");
+  if (nm == NULL) {
+    fprintf(stderr, "out of memory\n");
+    exit(3);
+  }
+  uint32_t id = (uint32_t)g_gl.names.len;
+  CStrs_push(&g_gl.names, nm);
+  U8Vec_push(&g_gl.gconst, (uint8_t)1);
+  U8Vec_push(&g_gl.gonce, (uint8_t)0);
+  bool added = false;
+  GlobalIndex_get_or_put(&g_gl.index, nm, id, &added);
+  (void)id;
   g_fns = FnSrcs_new(-1, 32);
   g_path = NULL;
   g_file_id = (uint16_t)0;
@@ -1271,10 +1359,10 @@ void asm_push_unit(void) {
   P.nsyms = sym_count();
   P.protos = g_protos.data;
   P.nprotos = (int)g_protos.len;
-  P.gnames = g_gnames.data;
-  P.gconst = g_gconst.data;
-  P.gonce = g_gonce.data;
-  P.nglobals = (uint32_t)g_gnames.len;
+  P.gnames = g_gl.names.data;
+  P.gconst = g_gl.gconst.data;
+  P.gonce = g_gl.gonce.data;
+  P.nglobals = (uint32_t)g_gl.names.len;
   g_prog = &P;
 }
 
@@ -1296,24 +1384,23 @@ void asm_pop_unit(void) {
   }
   FnSrcs_free(&g_fns);
   ProtosP_free(&g_protos);
-  for (int32_t i = (int32_t)0; i < g_gnames.len; i++) {
-    if (g_gnames.data[i] != NULL) {
-      free(g_gnames.data[i]);
-    }
-  }
-  for (int32_t i = (int32_t)1; i < g_gnames.len; i++) {
+  for (int32_t i = (int32_t)1; i < g_gl.names.len; i++) {
     g_globals[i] = V_NIL;
   }
-  CStrs_free(&g_gnames);
-  U8Vec_free(&g_gconst);
-  U8Vec_free(&g_gonce);
+  for (int32_t i = (int32_t)0; i < g_gl.names.len; i++) {
+    if (g_gl.names.data[i] != NULL) {
+      free(g_gl.names.data[i]);
+    }
+  }
+  CStrs_free(&g_gl.names);
+  U8Vec_free(&g_gl.gconst);
+  U8Vec_free(&g_gl.gonce);
+  GlobalIndex_free(&g_gl.index);
   g_nsaved_units = g_nsaved_units - 1;
   SavedBcUnit *su = &g_saved_units[g_nsaved_units];
   P = su->p;
   g_protos = su->protos;
-  g_gnames = su->gnames;
-  g_gconst = su->gconst;
-  g_gonce = su->gonce;
+  g_gl = su->globals;
   g_fns = su->fns;
   g_path = su->path;
   g_file_id = su->file_id;
@@ -1331,10 +1418,10 @@ void asm_pop_unit(void) {
   memset(su, 0, sizeof(SavedBcUnit));
   P.protos = g_protos.data;
   P.nprotos = (int)g_protos.len;
-  P.gnames = g_gnames.data;
-  P.gconst = g_gconst.data;
-  P.gonce = g_gonce.data;
-  P.nglobals = (uint32_t)g_gnames.len;
+  P.gnames = g_gl.names.data;
+  P.gconst = g_gl.gconst.data;
+  P.gonce = g_gl.gonce.data;
+  P.nglobals = (uint32_t)g_gl.names.len;
   g_prog = &P;
 }
 
@@ -1523,8 +1610,8 @@ int asm_fn_decl_qasm(const char *name, int nargs, int nupv, int vararg, int over
 }
 
 void asm_fn_set_nlocals(int fid, int nlocals) {
-  if (nlocals > 255) {
-    die("locals > 255");
+  if (nlocals > (int)MAX_LOCALS) {
+    die("a function needs %d locals; the limit is %d (frame slots the JIT can spill into)", nlocals, (int)MAX_LOCALS);
   }
   if (nlocals > g_fns.data[fid].nlocals) {
     g_fns.data[fid].nlocals = nlocals;
@@ -1576,15 +1663,13 @@ Val asm_fn_const_at(int fid, int i) {
   return (g_fns.data[fid].lits.data[i].kind == 0) ? g_fns.data[fid].lits.data[i].v : V_NIL;
 }
 
-int asm_fn_uses_global(int fid, uint32_t g) {
-  FnSrc *f = &g_fns.data[fid];
-  for (int32_t i = (int32_t)0; i < f->items.len; i++) {
-    int op = f->items.data[i].op;
-    if (((op == BC_GETG) || (op == BC_SETG)) && ((uint32_t)f->items.data[i].a == g)) {
-      return 1;
-    }
-  }
-  return 0;
+int asm_fn_nitems(int fid) {
+  return (int)g_fns.data[fid].items.len;
+}
+
+int asm_fn_item_global(int fid, int i) {
+  PbItem *it = &g_fns.data[fid].items.data[i];
+  return ((it->op == BC_GETG) || (it->op == BC_SETG)) ? (int)it->a : -1;
 }
 
 void asm_drop_proto(Proto *p) {
@@ -1601,10 +1686,10 @@ void asm_drop_proto(Proto *p) {
       g_protos.len = g_protos.len - (int32_t)1;
       P.protos = g_protos.data;
       P.nprotos = (int)g_protos.len;
-      P.gnames = g_gnames.data;
-      P.gconst = g_gconst.data;
-      P.gonce = g_gonce.data;
-      P.nglobals = (uint32_t)g_gnames.len;
+      P.gnames = g_gl.names.data;
+      P.gconst = g_gl.gconst.data;
+      P.gonce = g_gl.gonce.data;
+      P.nglobals = (uint32_t)g_gl.names.len;
       t_unwind = unw.prev;
       pthread_mutex_unlock(mp);
       return;
@@ -2028,10 +2113,10 @@ Program *asm_finish(const char *entry) {
   P.nsyms = sym_count();
   P.protos = g_protos.data;
   P.nprotos = (int)g_protos.len;
-  P.gnames = g_gnames.data;
-  P.gconst = g_gconst.data;
-  P.gonce = g_gonce.data;
-  P.nglobals = (uint32_t)g_gnames.len;
+  P.gnames = g_gl.names.data;
+  P.gconst = g_gl.gconst.data;
+  P.gonce = g_gl.gonce.data;
+  P.nglobals = (uint32_t)g_gl.names.len;
   g_prog = &P;
   return &P;
 }
@@ -2107,19 +2192,24 @@ void asm_run_prelude_qasm(void) {
     }
   }
   g_fns.len = (int32_t)0;
-  for (int32_t i = (int32_t)1; i < g_gnames.len; i++) {
-    free(g_gnames.data[i]);
+  for (int32_t i = (int32_t)1; i < g_gl.names.len; i++) {
     g_globals[i] = V_NIL;
   }
-  CStrs_trunc(&g_gnames, (int32_t)(int32_t)1);
-  U8Vec_trunc(&g_gconst, (int32_t)(int32_t)1);
-  U8Vec_trunc(&g_gonce, (int32_t)(int32_t)1);
+  for (int32_t i = (int32_t)1; i < g_gl.names.len; i++) {
+    free(g_gl.names.data[i]);
+  }
+  CStrs_trunc(&g_gl.names, (int32_t)(int32_t)1);
+  U8Vec_trunc(&g_gl.gconst, (int32_t)(int32_t)1);
+  U8Vec_trunc(&g_gl.gonce, (int32_t)(int32_t)1);
+  GlobalIndex_clear(&g_gl.index);
+  bool added = false;
+  GlobalIndex_get_or_put(&g_gl.index, g_gl.names.data[0], (uint32_t)0, &added);
   P.protos = g_protos.data;
   P.nprotos = (int)g_protos.len;
-  P.gnames = g_gnames.data;
-  P.gconst = g_gconst.data;
-  P.gonce = g_gonce.data;
-  P.nglobals = (uint32_t)g_gnames.len;
+  P.gnames = g_gl.names.data;
+  P.gconst = g_gl.gconst.data;
+  P.gonce = g_gl.gonce.data;
+  P.nglobals = (uint32_t)g_gl.names.len;
 }
 
 Proto *asm_alloc_proto(void) {
@@ -2135,10 +2225,10 @@ Proto *asm_alloc_proto(void) {
   ProtosP_push(&g_protos, pv);
   P.protos = g_protos.data;
   P.nprotos = (int)g_protos.len;
-  P.gnames = g_gnames.data;
-  P.gconst = g_gconst.data;
-  P.gonce = g_gonce.data;
-  P.nglobals = (uint32_t)g_gnames.len;
+  P.gnames = g_gl.names.data;
+  P.gconst = g_gl.gconst.data;
+  P.gonce = g_gl.gonce.data;
+  P.nglobals = (uint32_t)g_gl.names.len;
   t_unwind = unw.prev;
   pthread_mutex_unlock(mp);
   return q;
@@ -2146,21 +2236,28 @@ Proto *asm_alloc_proto(void) {
 
 uint32_t asm_alloc_global(const char *name, int is_const, int is_once) {
   asm_lock();
-  if ((uint32_t)g_gnames.len >= MAX_GLOBALS) {
+  if ((uint32_t)g_gl.names.len >= MAX_GLOBALS) {
     asm_unlock(NULL);
     die("too many globals");
   }
-  uint32_t id = (uint32_t)g_gnames.len;
-  CStrs_push(&g_gnames, strdup((name != NULL) ? name : ""));
-  U8Vec_push(&g_gconst, (uint8_t)((is_const != 0) ? 1 : 0));
-  U8Vec_push(&g_gonce, (uint8_t)((is_once != 0) ? 1 : 0));
+  char *nm = strdup((name != NULL) ? name : (const char *)"");
+  if (nm == NULL) {
+    fprintf(stderr, "out of memory\n");
+    exit(3);
+  }
+  uint32_t id = (uint32_t)g_gl.names.len;
+  CStrs_push(&g_gl.names, nm);
+  U8Vec_push(&g_gl.gconst, (uint8_t)((is_const != 0) ? 1 : 0));
+  U8Vec_push(&g_gl.gonce, (uint8_t)((is_once != 0) ? 1 : 0));
+  bool added = false;
+  GlobalIndex_get_or_put(&g_gl.index, nm, id, &added);
   g_globals[id] = V_NIL;
   P.protos = g_protos.data;
   P.nprotos = (int)g_protos.len;
-  P.gnames = g_gnames.data;
-  P.gconst = g_gconst.data;
-  P.gonce = g_gonce.data;
-  P.nglobals = (uint32_t)g_gnames.len;
+  P.gnames = g_gl.names.data;
+  P.gconst = g_gl.gconst.data;
+  P.gonce = g_gl.gonce.data;
+  P.nglobals = (uint32_t)g_gl.names.len;
   asm_unlock(NULL);
   return id;
 }
@@ -2175,10 +2272,10 @@ Proto *asm_register_proto(Proto *p) {
   ProtosP_push(&g_protos, pv);
   P.protos = g_protos.data;
   P.nprotos = (int)g_protos.len;
-  P.gnames = g_gnames.data;
-  P.gconst = g_gconst.data;
-  P.gonce = g_gonce.data;
-  P.nglobals = (uint32_t)g_gnames.len;
+  P.gnames = g_gl.names.data;
+  P.gconst = g_gl.gconst.data;
+  P.gonce = g_gl.gonce.data;
+  P.nglobals = (uint32_t)g_gl.names.len;
   t_unwind = unw.prev;
   pthread_mutex_unlock(mp);
   if (p->arena_id == (int32_t)0) {
@@ -2195,6 +2292,32 @@ Proto *asm_register_proto(Proto *p) {
   return p;
 }
 
+static inline uint32_t *GlobalIndex_get_ptr(GlobalIndex *m, const char *k) {
+  if ((m->used == (uint32_t)0) || (m->entries.len == (int32_t)0)) {
+    return (uint32_t *)NULL;
+  }
+  uint32_t h = (uint32_t)2166136261.0;
+  const char *p = k;
+  while (*p != 0) {
+    h = (h ^ (uint32_t)(uint8_t)*p) * (uint32_t)16777619;
+    p = p + 1;
+  }
+  const uint32_t h_1 = (uint32_t)h;
+  const uint32_t mask = (uint32_t)(m->entries.len - (int32_t)1);
+  uint32_t idx = h_1 & mask;
+  for (;;) {
+    GlobalIndexEntry *e = &m->entries.data[idx];
+    if (e->state == (uint8_t)0) {
+      return (uint32_t *)NULL;
+    }
+    if ((e->hash == h_1) && (strcmp(e->key, k) == 0)) {
+      return &e->val;
+    }
+    idx = (idx + (uint32_t)1) & mask;
+  }
+  return (uint32_t *)NULL;
+}
+
 static inline void CStrs_push(CStrs *g, char *v) {
   if (__builtin_expect(!!(g->len == g->cap), 0)) {
     CStrs_grow(g, g->len + (int32_t)1);
@@ -2209,6 +2332,47 @@ static inline void U8Vec_push(U8Vec *g, uint8_t v) {
   }
   g->data[g->len] = v;
   g->len = g->len + (int32_t)1;
+}
+
+static inline uint32_t *GlobalIndex_get_or_put(GlobalIndex *m, const char *k, uint32_t init_v, bool *out_added) {
+  if (m->entries.len == (int32_t)0) {
+    GlobalIndex_rehash(m, (int32_t)8);
+  } else {
+    if (((uint64_t)m->used + (uint64_t)1) * (uint64_t)10 > (uint64_t)m->entries.len * (uint64_t)7) {
+      GlobalIndex_rehash(m, m->entries.len * (int32_t)2);
+    }
+  }
+  uint32_t h = (uint32_t)2166136261.0;
+  const char *p = k;
+  while (*p != 0) {
+    h = (h ^ (uint32_t)(uint8_t)*p) * (uint32_t)16777619;
+    p = p + 1;
+  }
+  const uint32_t h_1 = (uint32_t)h;
+  const uint32_t mask = (uint32_t)(m->entries.len - (int32_t)1);
+  uint32_t idx = h_1 & mask;
+  for (;;) {
+    GlobalIndexEntry *e = &m->entries.data[idx];
+    if (e->state == (uint8_t)0) {
+      e->hash = h_1;
+      e->state = (uint8_t)1;
+      e->key = k;
+      e->val = init_v;
+      m->used = m->used + (uint32_t)1;
+      if (out_added != NULL) {
+        out_added[0] = true;
+      }
+      return &e->val;
+    }
+    if ((e->hash == h_1) && (strcmp(e->key, k) == 0)) {
+      if (out_added != NULL) {
+        out_added[0] = false;
+      }
+      return &e->val;
+    }
+    idx = (idx + (uint32_t)1) & mask;
+  }
+  return (uint32_t *)NULL;
 }
 
 __attribute__((noinline)) static Proto *ProtoPool_alloc(ProtoPool *p) {
@@ -2306,6 +2470,13 @@ static inline void U8Vec_trunc(U8Vec *g, int32_t n) {
   }
 }
 
+static inline void GlobalIndex_clear(GlobalIndex *m) {
+  if (m->entries.len > (int32_t)0) {
+    memset(m->entries.data, 0, (size_t)m->entries.len * sizeof(GlobalIndexEntry));
+  }
+  m->used = (uint32_t)0;
+}
+
 static inline void ProtosP_trunc(ProtosP *g, int32_t n) {
   const int32_t nn = (n < (int32_t)0) ? (int32_t)0 : n;
   if (nn < g->len) {
@@ -2372,6 +2543,23 @@ static inline U8Vec U8Vec_new(int stk, int32_t cap) {
   return (U8Vec){ .data = data, .len = (int32_t)0, .cap = cap, .stk = stk };
 }
 
+static inline GlobalIndexEntries GlobalIndexEntries_new(int stk, int32_t cap) {
+  if (cap <= (int32_t)0) {
+    return (GlobalIndexEntries){ .data = NULL, .len = (int32_t)0, .cap = (int32_t)0, .stk = stk };
+  }
+  const size_t nbytes = (size_t)cap * sizeof(GlobalIndexEntry);
+  GlobalIndexEntry *data = NULL;
+  if (stk < 0) {
+    data = (GlobalIndexEntry *)malloc(nbytes);
+    if ((data == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+  } else {
+    data = (GlobalIndexEntry *)cstk_alloc(stk, nbytes);
+  }
+  return (GlobalIndexEntries){ .data = data, .len = (int32_t)0, .cap = cap, .stk = stk };
+}
+
 static inline FnSrcs FnSrcs_new(int stk, int32_t cap) {
   if (cap <= (int32_t)0) {
     return (FnSrcs){ .data = NULL, .len = (int32_t)0, .cap = (int32_t)0, .stk = stk };
@@ -2423,6 +2611,11 @@ static inline void U8Vec_free(U8Vec *g) {
     g->len = (int32_t)0;
     g->cap = (int32_t)0;
   }
+}
+
+static inline void GlobalIndex_free(GlobalIndex *m) {
+  GlobalIndexEntries_free(&m->entries);
+  m->used = (uint32_t)0;
 }
 
 static inline void FnSrcs_push(FnSrcs *g, FnSrc v) {
@@ -2585,6 +2778,26 @@ __attribute__((noinline)) static void U8Vec_grow(U8Vec *g, int32_t need) {
   }
   g->data = nd;
   g->cap = ncap;
+}
+
+__attribute__((noinline)) static void GlobalIndex_rehash(GlobalIndex *m, int32_t new_cap) {
+  const int stk = m->entries.stk;
+  GlobalIndexEntries next = GlobalIndexEntries_new(stk, new_cap);
+  GlobalIndexEntries_resize_zero(&next, (int32_t)new_cap);
+  const uint32_t mask = (uint32_t)(new_cap - (int32_t)1);
+  const int32_t old_cap = m->entries.len;
+  for (int32_t i = (int32_t)0; i < old_cap; i++) {
+    GlobalIndexEntry src = m->entries.data[i];
+    if (src.state != (uint8_t)0) {
+      uint32_t idx = src.hash & mask;
+      while (next.data[idx].state != (uint8_t)0) {
+        idx = (idx + (uint32_t)1) & mask;
+      }
+      next.data[idx] = src;
+    }
+  }
+  GlobalIndexEntries_free(&m->entries);
+  m->entries = next;
 }
 
 static inline ProtoPoolPage ProtoPoolPage_new(int stk, int32_t cap) {
@@ -2763,6 +2976,15 @@ __attribute__((noinline)) static void MetaObjs_grow(MetaObjs *g, int32_t need) {
   }
   g->data = nd;
   g->cap = ncap;
+}
+
+static inline void GlobalIndexEntries_free(GlobalIndexEntries *g) {
+  if ((g->stk < 0) && (g->data != NULL)) {
+    free(g->data);
+    g->data = NULL;
+    g->len = (int32_t)0;
+    g->cap = (int32_t)0;
+  }
 }
 
 __attribute__((noinline)) static void FnSrcs_grow(FnSrcs *g, int32_t need) {
@@ -3020,6 +3242,19 @@ __attribute__((noinline)) static void Lits_grow(Lits *g, int32_t need) {
   g->cap = ncap;
 }
 
+static inline void GlobalIndexEntries_resize_zero(GlobalIndexEntries *g, int32_t n) {
+  if (n < (int32_t)0) {
+    abort();
+  }
+  if (n > g->cap) {
+    GlobalIndexEntries_grow(g, n);
+  }
+  if (n > g->len) {
+    memset(g->data + g->len, 0, (size_t)(n - g->len) * sizeof(GlobalIndexEntry));
+  }
+  g->len = n;
+}
+
 __attribute__((noinline)) static void ProtoPoolPages_grow(ProtoPoolPages *g, int32_t need) {
   if (need < (int32_t)0) {
     abort();
@@ -3066,6 +3301,57 @@ __attribute__((noinline)) static void ProtoPoolPages_grow(ProtoPoolPages *g, int
   ProtoPoolPage *nd = (ProtoPoolPage *)cstk_alloc(g->stk, nbytes);
   if (g->len > (int32_t)0) {
     memcpy(nd, g->data, (size_t)g->len * sizeof(ProtoPoolPage));
+  }
+  g->data = nd;
+  g->cap = ncap;
+}
+
+__attribute__((noinline)) static void GlobalIndexEntries_grow(GlobalIndexEntries *g, int32_t need) {
+  if (need < (int32_t)0) {
+    abort();
+  }
+  if (need <= g->cap) {
+    return;
+  }
+  int32_t ncap = (g->cap > (int32_t)0) ? g->cap : (int32_t)4;
+  while (ncap < need) {
+    if (ncap > (int32_t)1073741823) {
+      ncap = need;
+      break;
+    }
+    ncap = ncap * (int32_t)2;
+  }
+  const size_t nbytes = (size_t)ncap * sizeof(GlobalIndexEntry);
+  if (g->stk < 0) {
+    GlobalIndexEntry *nd = (GlobalIndexEntry *)realloc(g->data, nbytes);
+    if ((nd == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+    g->data = nd;
+    g->cap = ncap;
+    return;
+  }
+  CStack *s = &t_cstk[g->stk];
+  size_t new_aligned = (nbytes + (size_t)15) & ~(size_t)15;
+  if (new_aligned == (size_t)0) {
+    new_aligned = (size_t)16;
+  }
+  if ((g->data != NULL) && (g->cap > (int32_t)0) && (s->slab != NULL)) {
+    size_t old_aligned = ((size_t)g->cap * sizeof(GlobalIndexEntry) + (size_t)15) & ~(size_t)15;
+    if (old_aligned == (size_t)0) {
+      old_aligned = (size_t)16;
+    }
+    const uintptr_t d_addr = (uintptr_t)g->data;
+    const uintptr_t slab_base = (uintptr_t)((uint8_t *)s->slab + sizeof(CSlab));
+    if ((d_addr >= slab_base) && ((d_addr + (uintptr_t)old_aligned) == (uintptr_t)s->cur) && (((uintptr_t)s->endp - d_addr) >= (uintptr_t)new_aligned)) {
+      s->cur = (uint8_t *)g->data + new_aligned;
+      g->cap = ncap;
+      return;
+    }
+  }
+  GlobalIndexEntry *nd = (GlobalIndexEntry *)cstk_alloc(g->stk, nbytes);
+  if (g->len > (int32_t)0) {
+    memcpy(nd, g->data, (size_t)g->len * sizeof(GlobalIndexEntry));
   }
   g->data = nd;
   g->cap = ncap;

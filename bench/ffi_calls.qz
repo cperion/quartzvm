@@ -1,0 +1,28 @@
+-- bench/ffi_calls.qz — raw C call overhead: 10M calls to libm `hypot` through `extern`
+-- (vs bench/ffi_calls.lua, LuaJIT `ffi.C`). Usage: ./quartz bench/ffi_calls.qz
+extern libm "libm.so.6" = def
+  hypot = fun (dbl, dbl): dbl
+end
+
+fun calls(n) =
+  var i = 0
+  var acc = 0.0
+  for i < n do
+    acc = acc + libm.hypot(dbl i, 1.0)
+    i = i + 1
+  end
+  acc
+end
+
+let N = 10000000
+var best = 1.0e9
+var acc = 0.0
+var rep = 0
+for rep < 3 do
+  let t0 = @sys.clock ()
+  acc = calls N
+  let dt = @sys.clock () - t0
+  if dt < best then best = dt end
+  rep = rep + 1
+end
+print ("10M hypot calls: " .. str (best * 1000.0) .. " ms (" .. str (best * 1.0e9 / dbl N) .. " ns/call) acc=" .. str acc)

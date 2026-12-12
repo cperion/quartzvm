@@ -129,13 +129,13 @@ build/libqvm.a: $(VM_OBJS) $(INTO)
 build/libquartz.a: build/lang.o $(VM_OBJS) $(INTO)
 	@rm -f $@; ar rcs $@ $^
 
-build/c_embed_host: tests/c_embed_host.c src/quartz.h build/libquartz.a
-	$(CC) $(RTFLAGS) tests/c_embed_host.c build/libquartz.a -o $@ $(LDFLAGS)
+build/c_embed_host: tests/embed/c_embed_host.c src/quartz.h build/libquartz.a
+	$(CC) $(RTFLAGS) tests/embed/c_embed_host.c build/libquartz.a -o $@ $(LDFLAGS)
 
 embed: build/libqvm.a build/libquartz.a
 
 test-embed: build/c_embed_host
-	./build/c_embed_host tests/c_embed_lib.qz
+	./build/c_embed_host tests/embed/c_embed_lib.qz
 
 # Regenerate src/gen/ from vm/ with the generator (it need not build from the current src/gen/); then `make`
 bootstrap:

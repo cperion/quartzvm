@@ -133,10 +133,8 @@ typedef enum {
   TK_STORE_FP_F = 11,
   TK_STORE_FP_IMM = 12,
   TK_LOAD_FP = 13,
-  TK_LOAD_FP2 = 14,
   TK_LOAD_FP_F = 15,
   TK_G2F = 16,
-  TK_MOV_RR_G2F = 17,
   TK_F2G = 18,
   TK_BGE_RR = 19,
   TK_BGE_RI = 20,
@@ -207,6 +205,7 @@ typedef enum {
 #define MAX_VOBJS 8
 #define MAX_VOBJ_SLOTS 8
 #define MAX_KSHAPES 8
+#define MAX_KFIELDS 6
 #define JS_SCRATCH_CAP 8192
 #define UBUF_CAP 8
 #define UBUF_SLOTS 64
@@ -302,6 +301,15 @@ typedef struct KShape {
   uint32_t shape;
 } KShape;
 
+typedef struct KField {
+  uint8_t reg;
+  uint8_t idx;
+  uint8_t tag;
+  uint8_t dst;
+  uint32_t shape;
+  uint32_t aux;
+} KField;
+
 typedef struct IFrame {
   uint32_t ret_pc;
   uint32_t call_pc;
@@ -327,9 +335,11 @@ typedef struct JitState {
   uint8_t fp_hwm;
   uint8_t entry;
   uint8_t nksh;
+  uint8_t nkf;
   uint8_t nvobjs;
   int8_t last_nrets;
   KShape ksh[MAX_KSHAPES];
+  KField kf[MAX_KFIELDS];
   Proto *proto;
   uint32_t pc;
   VVal loc[NLOC];
@@ -555,6 +565,13 @@ typedef struct JitCtx {
   PendingOp ubuf[UBUF_SLOTS];
   int uhead;
   int unbuf;
+  PendingOp tail_op;
+  uint8_t *tail_addr;
+  uint8_t *tail_end;
+  uint8_t *tail_block_start;
+  const Proto *tail_proto;
+  uint8_t tail_valid;
+  uint8_t tail_frames_n;
   CodeSpans code_spans;
   CodeSpans stub_spans;
   uint32_t cur_pc;
@@ -799,6 +816,8 @@ typedef enum {
   TD_CSTRUCT = 4,
   TD_NOMINAL = 5,
   TD_STRUCTURAL = 6,
+  TD_NOMINAL_SCHEMA = 7,
+  TD_OPT = 8,
 } TypeDescKind;
 
 typedef struct TypeDesc {
@@ -992,7 +1011,7 @@ typedef struct SbbvJoinEnv {
 } SbbvJoinEnv;
 
 #define QBIN_MAGIC 0x4E494251u
-#define QBIN_VERSION 1
+#define QBIN_VERSION 2
 #define QBIN_HYBRID 1
 #define QBIN_STRICT 2
 #define QBIN_FEAT_AVX2_FMA 4
@@ -1019,6 +1038,9 @@ typedef struct SbbvJoinEnv {
 #define QC_GROW 7
 #define QC_CLOSURE 8
 #define QC_OBJ_META 9
+#define QC_OPT_META 10
+#define QC_TYPE_SELF 11
+#define QC_FIELDS_META 12
 #define QP_USER 0
 #define QP_BASE_PROTO 1
 #define QP_BUILTIN_NAME 2
@@ -1551,14 +1573,15 @@ static StubInfo *new_stub(int kind, const JitState *js);
 static void stub_site(StubInfo *si, Site s);
 static inline int is_jmp_res(const PendingOp *p);
 static inline int same_bail(const PendingOp *a, const PendingOp *b);
+static inline int is_tail_fusible(const PendingOp *op);
 static int uop_try_fuse(const PendingOp *w, int n, PendingOp *o);
 static void decode_trace_op(const PendingOp *op, TraceOp *out);
 static void ubuf_flush(void);
 static uint8_t *tile_h(int id, uint64_t A, uint64_t B, uint64_t C, uint64_t K, uint64_t K2, uint8_t qh);
 static uint8_t *tile(int id, uint64_t A, uint64_t B, uint64_t C, uint64_t K, uint64_t K2);
 static Site emit_jmp(const void *target);
-static void emit_parallel_xmm(int nf, int *fd, int *fs, uint64_t scratch_fp_off);
-static void emit_parallel_gpr(int ng, int *gd, int *gs);
+static void emit_parallel_xmm(int nf, int *fd, int *fs, uint64_t scratch_fp_off, uint32_t keep_mask);
+static void emit_parallel_gpr(int ng, int *gd, int *gs, uint32_t keep_mask);
 static inline Fact fact_of_val(Val v);
 static inline VVal v_dead(void);
 static inline VVal v_const(Val k);
@@ -1573,6 +1596,15 @@ static inline VVal v_vview(int r, uint8_t sl, uint32_t a);
 static inline VVal v_fp(uint8_t sl, Fact f);
 static inline VVal v_ret(int i, Fact f);
 static inline int vval_uses_reg(const VVal *p);
+static int kfield_lt(const KField *a, const KField *b);
+static void kfield_sort(JitState *js);
+static void kfield_drop_reg(JitState *js, int r);
+static void kfield_on_store(JitState *js, uint32_t shape, int idx);
+static void kfield_sweep(JitState *js, int drop_pending);
+static int kfield_find(const JitState *js, int reg, int idx, uint32_t shape, Fact *out_f);
+static void kfield_add_pending(JitState *js, int reg, int idx, int dst, uint32_t shape);
+static void kfield_promote(JitState *js, int r, Fact nf);
+static inline void clear_phys_reg(JitState *js, int p);
 static inline void vval_set(JitState *js, VVal *dst, VVal nv);
 static void recount_phys(JitState *js);
 static void verify_js(JitState *js, const char *where);
@@ -1694,9 +1726,14 @@ static int string_cmp(Ctx *cx, int p, int dst_slot, int a, int b, int pop_from);
 static int nilcmp_needs_hook(Ctx *cx, int p, int idx, int t, uint32_t pin);
 static void prim2(Ctx *cx, int p, PrimDst pd, int a, int b, Val bimm);
 static int resolve_grow_field(Ctx *cx, uint32_t gaux, uint32_t sym, Val *out);
+static Fact schema_field_fact(uint32_t sid, int idx);
+static int vval_matches_leaf(Fact fv, int is_k, Val kv, uint8_t kind, uint32_t param, Val ty);
+static int vval_matches_spec(const JitState *js, const VVal *vv, const FieldSpec *sp);
+static int emit_schema_val_guard(Ctx *cx, int v, const FieldSpec *sp);
 static void getf(Ctx *c, uint32_t sym, uint32_t next);
 static void setf_slots(Ctx *cx, int o, int v, uint32_t sym, int npop);
 static TypeDesc classify_type(Val tyv);
+static int slot_satisfies_td(const JitState *js, int v, TypeDesc td);
 static int salloc_grow_at(Ctx *cx, int dst, int pop_from, int stk, uint32_t kind);
 static int salloc_grow_lower(Ctx *cx, int stk, uint32_t kind);
 static void call_cfunc_direct(Ctx *cx, Proto *q, int nargs, int self_first, int is_tail);
@@ -2022,6 +2059,7 @@ static QBinCtx g_qbin = {0};
 static uint32_t qbin_intern_const_obj(ObjHeader *oh);
 static QVal qbin_intern_val(Val v);
 static uint32_t qbin_intern_proto(Proto *q);
+static void qbin_widen_proto_bc(Proto *q, uint32_t nglobals, int preserve_orig);
 static void qbin_collect_reachable_val(Val v, uint8_t *mask, QPtrMap *vis, const Program *p, int start_p);
 static inline size_t cstk_used_id(int id) {
   CStack *s = &t_cstk[id];
@@ -3478,6 +3516,11 @@ static size_t js_pack_raw(const JitState *k, uint8_t *b) {
     fatal("js snapshot buffer overflow");
   }
   b[n] = (uint8_t)k->nksh;
+  n = n + (size_t)1;
+  if ((n + (size_t)1) > (size_t)JS_SCRATCH_CAP) {
+    fatal("js snapshot buffer overflow");
+  }
+  b[n] = (uint8_t)k->nkf;
   n = n + (size_t)1;
   if ((n + (size_t)1) > (size_t)JS_SCRATCH_CAP) {
     fatal("js snapshot buffer overflow");
@@ -5111,6 +5154,38 @@ static size_t js_pack_raw(const JitState *k, uint8_t *b) {
       }
     }
   }
+  for (int i = 0; i < (int)k->nkf; i++) {
+    if ((n + (size_t)1) > (size_t)JS_SCRATCH_CAP) {
+      fatal("js snapshot buffer overflow");
+    }
+    b[n] = (uint8_t)(&k->kf[i])->reg;
+    n = n + (size_t)1;
+    if ((n + (size_t)1) > (size_t)JS_SCRATCH_CAP) {
+      fatal("js snapshot buffer overflow");
+    }
+    b[n] = (uint8_t)(&k->kf[i])->idx;
+    n = n + (size_t)1;
+    if ((n + (size_t)1) > (size_t)JS_SCRATCH_CAP) {
+      fatal("js snapshot buffer overflow");
+    }
+    b[n] = (uint8_t)(&k->kf[i])->tag;
+    n = n + (size_t)1;
+    if ((n + (size_t)1) > (size_t)JS_SCRATCH_CAP) {
+      fatal("js snapshot buffer overflow");
+    }
+    b[n] = (uint8_t)(&k->kf[i])->dst;
+    n = n + (size_t)1;
+    if ((n + sizeof((&k->kf[i])->shape)) > (size_t)JS_SCRATCH_CAP) {
+      fatal("js snapshot buffer overflow");
+    }
+    memcpy(b + n, &(&k->kf[i])->shape, sizeof((&k->kf[i])->shape));
+    n = n + sizeof((&k->kf[i])->shape);
+    if ((n + sizeof((&k->kf[i])->aux)) > (size_t)JS_SCRATCH_CAP) {
+      fatal("js snapshot buffer overflow");
+    }
+    memcpy(b + n, &(&k->kf[i])->aux, sizeof((&k->kf[i])->aux));
+    n = n + sizeof((&k->kf[i])->aux);
+  }
   return n;
 }
 
@@ -5139,10 +5214,13 @@ static void js_unpack(JitState *d, const uint8_t *b) {
   d->nksh = v_6;
   const uint8_t v_7 = b[n];
   n = n + (size_t)1;
-  d->nvobjs = v_7;
+  d->nkf = v_7;
   const uint8_t v_8 = b[n];
   n = n + (size_t)1;
-  d->last_nrets = (int8_t)v_8;
+  d->nvobjs = v_8;
+  const uint8_t v_9 = b[n];
+  n = n + (size_t)1;
+  d->last_nrets = (int8_t)v_9;
   memcpy(&d->proto, b + n, sizeof(d->proto));
   n = n + sizeof(d->proto);
   memcpy(&d->pc, b + n, sizeof(d->pc));
@@ -5150,54 +5228,54 @@ static void js_unpack(JitState *d, const uint8_t *b) {
   memcpy(d->phys, b + n, sizeof(d->phys));
   n = n + sizeof(d->phys);
   for (int i = 0; i < (int)NREGS; i++) {
-    VVal v_9 = {0};
-    const uint8_t v_10 = b[n];
+    VVal v_10 = {0};
+    const uint8_t v_11 = b[n];
     n = n + (size_t)1;
-    v_9.loc = v_10;
-    switch ((int)v_9.loc) {
+    v_10.loc = v_11;
+    switch ((int)v_10.loc) {
       case LOC_CONST: {
-        memcpy(&v_9.kval, b + n, sizeof(v_9.kval));
-        n = n + sizeof(v_9.kval);
+        memcpy(&v_10.kval, b + n, sizeof(v_10.kval));
+        n = n + sizeof(v_10.kval);
         break;
       }
       case LOC_VOBJ: {
-        const uint8_t v_11 = b[n];
-        n = n + (size_t)1;
-        v_9.reg = v_11;
-        v_9.fact.kind = (uint8_t)FK_TYPED;
         const uint8_t v_12 = b[n];
         n = n + (size_t)1;
-        v_9.fact.tag = v_12;
+        v_10.reg = v_12;
+        v_10.fact.kind = (uint8_t)FK_TYPED;
+        const uint8_t v_13 = b[n];
+        n = n + (size_t)1;
+        v_10.fact.tag = v_13;
         break;
       }
       case LOC_VVIEW: {
-        const uint8_t v_11 = b[n];
-        n = n + (size_t)1;
-        v_9.reg = v_11;
         const uint8_t v_12 = b[n];
         n = n + (size_t)1;
-        v_9.fp_slot = v_12;
-        v_9.fact.kind = (uint8_t)FK_SHAPE;
-        v_9.fact.tag = (uint8_t)TG_GROW;
-        memcpy(&v_9.fact.aux, b + n, sizeof(v_9.fact.aux));
-        n = n + sizeof(v_9.fact.aux);
+        v_10.reg = v_12;
+        const uint8_t v_13 = b[n];
+        n = n + (size_t)1;
+        v_10.fp_slot = v_13;
+        v_10.fact.kind = (uint8_t)FK_SHAPE;
+        v_10.fact.tag = (uint8_t)TG_GROW;
+        memcpy(&v_10.fact.aux, b + n, sizeof(v_10.fact.aux));
+        n = n + sizeof(v_10.fact.aux);
         break;
       }
       case LOC_REG: {
-        const uint8_t v_11 = b[n];
-        n = n + (size_t)1;
-        v_9.reg = v_11;
         const uint8_t v_12 = b[n];
         n = n + (size_t)1;
-        v_9.flags = v_12;
-        Fact f = {0};
+        v_10.reg = v_12;
         const uint8_t v_13 = b[n];
         n = n + (size_t)1;
-        f.kind = v_13;
+        v_10.flags = v_13;
+        Fact f = {0};
+        const uint8_t v_14 = b[n];
+        n = n + (size_t)1;
+        f.kind = v_14;
         if (f.kind != (uint8_t)FK_ANY) {
-          const uint8_t v_14 = b[n];
+          const uint8_t v_15 = b[n];
           n = n + (size_t)1;
-          f.tag = v_14;
+          f.tag = v_15;
           if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE) || (f.kind == (uint8_t)FK_META) || (f.kind == (uint8_t)FK_GKIND)) {
             memcpy(&f.aux, b + n, sizeof(f.aux));
             n = n + sizeof(f.aux);
@@ -5210,24 +5288,24 @@ static void js_unpack(JitState *d, const uint8_t *b) {
             }
           }
         }
-        v_9.fact = f;
+        v_10.fact = f;
         break;
       }
       case LOC_FP: {
-        const uint8_t v_11 = b[n];
-        n = n + (size_t)1;
-        v_9.fp_slot = v_11;
         const uint8_t v_12 = b[n];
         n = n + (size_t)1;
-        v_9.flags = v_12;
-        Fact f = {0};
+        v_10.fp_slot = v_12;
         const uint8_t v_13 = b[n];
         n = n + (size_t)1;
-        f.kind = v_13;
+        v_10.flags = v_13;
+        Fact f = {0};
+        const uint8_t v_14 = b[n];
+        n = n + (size_t)1;
+        f.kind = v_14;
         if (f.kind != (uint8_t)FK_ANY) {
-          const uint8_t v_14 = b[n];
+          const uint8_t v_15 = b[n];
           n = n + (size_t)1;
-          f.tag = v_14;
+          f.tag = v_15;
           if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE) || (f.kind == (uint8_t)FK_META) || (f.kind == (uint8_t)FK_GKIND)) {
             memcpy(&f.aux, b + n, sizeof(f.aux));
             n = n + sizeof(f.aux);
@@ -5240,24 +5318,24 @@ static void js_unpack(JitState *d, const uint8_t *b) {
             }
           }
         }
-        v_9.fact = f;
+        v_10.fact = f;
         break;
       }
       case LOC_RET: {
-        const uint8_t v_11 = b[n];
-        n = n + (size_t)1;
-        v_9.reg = v_11;
         const uint8_t v_12 = b[n];
         n = n + (size_t)1;
-        v_9.flags = v_12;
-        Fact f = {0};
+        v_10.reg = v_12;
         const uint8_t v_13 = b[n];
         n = n + (size_t)1;
-        f.kind = v_13;
+        v_10.flags = v_13;
+        Fact f = {0};
+        const uint8_t v_14 = b[n];
+        n = n + (size_t)1;
+        f.kind = v_14;
         if (f.kind != (uint8_t)FK_ANY) {
-          const uint8_t v_14 = b[n];
+          const uint8_t v_15 = b[n];
           n = n + (size_t)1;
-          f.tag = v_14;
+          f.tag = v_15;
           if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE) || (f.kind == (uint8_t)FK_META) || (f.kind == (uint8_t)FK_GKIND)) {
             memcpy(&f.aux, b + n, sizeof(f.aux));
             n = n + sizeof(f.aux);
@@ -5270,62 +5348,62 @@ static void js_unpack(JitState *d, const uint8_t *b) {
             }
           }
         }
-        v_9.fact = f;
+        v_10.fact = f;
         break;
       }
       default: {
       }
     }
-    d->v[i] = v_9;
+    d->v[i] = v_10;
   }
-  VVal v_9 = {0};
-  const uint8_t v_10 = b[n];
+  VVal v_10 = {0};
+  const uint8_t v_11 = b[n];
   n = n + (size_t)1;
-  v_9.loc = v_10;
-  switch ((int)v_9.loc) {
+  v_10.loc = v_11;
+  switch ((int)v_10.loc) {
     case LOC_CONST: {
-      memcpy(&v_9.kval, b + n, sizeof(v_9.kval));
-      n = n + sizeof(v_9.kval);
+      memcpy(&v_10.kval, b + n, sizeof(v_10.kval));
+      n = n + sizeof(v_10.kval);
       break;
     }
     case LOC_VOBJ: {
-      const uint8_t v_11 = b[n];
-      n = n + (size_t)1;
-      v_9.reg = v_11;
-      v_9.fact.kind = (uint8_t)FK_TYPED;
       const uint8_t v_12 = b[n];
       n = n + (size_t)1;
-      v_9.fact.tag = v_12;
+      v_10.reg = v_12;
+      v_10.fact.kind = (uint8_t)FK_TYPED;
+      const uint8_t v_13 = b[n];
+      n = n + (size_t)1;
+      v_10.fact.tag = v_13;
       break;
     }
     case LOC_VVIEW: {
-      const uint8_t v_11 = b[n];
-      n = n + (size_t)1;
-      v_9.reg = v_11;
       const uint8_t v_12 = b[n];
       n = n + (size_t)1;
-      v_9.fp_slot = v_12;
-      v_9.fact.kind = (uint8_t)FK_SHAPE;
-      v_9.fact.tag = (uint8_t)TG_GROW;
-      memcpy(&v_9.fact.aux, b + n, sizeof(v_9.fact.aux));
-      n = n + sizeof(v_9.fact.aux);
+      v_10.reg = v_12;
+      const uint8_t v_13 = b[n];
+      n = n + (size_t)1;
+      v_10.fp_slot = v_13;
+      v_10.fact.kind = (uint8_t)FK_SHAPE;
+      v_10.fact.tag = (uint8_t)TG_GROW;
+      memcpy(&v_10.fact.aux, b + n, sizeof(v_10.fact.aux));
+      n = n + sizeof(v_10.fact.aux);
       break;
     }
     case LOC_REG: {
-      const uint8_t v_11 = b[n];
-      n = n + (size_t)1;
-      v_9.reg = v_11;
       const uint8_t v_12 = b[n];
       n = n + (size_t)1;
-      v_9.flags = v_12;
-      Fact f = {0};
+      v_10.reg = v_12;
       const uint8_t v_13 = b[n];
       n = n + (size_t)1;
-      f.kind = v_13;
+      v_10.flags = v_13;
+      Fact f = {0};
+      const uint8_t v_14 = b[n];
+      n = n + (size_t)1;
+      f.kind = v_14;
       if (f.kind != (uint8_t)FK_ANY) {
-        const uint8_t v_14 = b[n];
+        const uint8_t v_15 = b[n];
         n = n + (size_t)1;
-        f.tag = v_14;
+        f.tag = v_15;
         if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE) || (f.kind == (uint8_t)FK_META) || (f.kind == (uint8_t)FK_GKIND)) {
           memcpy(&f.aux, b + n, sizeof(f.aux));
           n = n + sizeof(f.aux);
@@ -5338,24 +5416,24 @@ static void js_unpack(JitState *d, const uint8_t *b) {
           }
         }
       }
-      v_9.fact = f;
+      v_10.fact = f;
       break;
     }
     case LOC_FP: {
-      const uint8_t v_11 = b[n];
-      n = n + (size_t)1;
-      v_9.fp_slot = v_11;
       const uint8_t v_12 = b[n];
       n = n + (size_t)1;
-      v_9.flags = v_12;
-      Fact f = {0};
+      v_10.fp_slot = v_12;
       const uint8_t v_13 = b[n];
       n = n + (size_t)1;
-      f.kind = v_13;
+      v_10.flags = v_13;
+      Fact f = {0};
+      const uint8_t v_14 = b[n];
+      n = n + (size_t)1;
+      f.kind = v_14;
       if (f.kind != (uint8_t)FK_ANY) {
-        const uint8_t v_14 = b[n];
+        const uint8_t v_15 = b[n];
         n = n + (size_t)1;
-        f.tag = v_14;
+        f.tag = v_15;
         if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE) || (f.kind == (uint8_t)FK_META) || (f.kind == (uint8_t)FK_GKIND)) {
           memcpy(&f.aux, b + n, sizeof(f.aux));
           n = n + sizeof(f.aux);
@@ -5368,24 +5446,24 @@ static void js_unpack(JitState *d, const uint8_t *b) {
           }
         }
       }
-      v_9.fact = f;
+      v_10.fact = f;
       break;
     }
     case LOC_RET: {
-      const uint8_t v_11 = b[n];
-      n = n + (size_t)1;
-      v_9.reg = v_11;
       const uint8_t v_12 = b[n];
       n = n + (size_t)1;
-      v_9.flags = v_12;
-      Fact f = {0};
+      v_10.reg = v_12;
       const uint8_t v_13 = b[n];
       n = n + (size_t)1;
-      f.kind = v_13;
+      v_10.flags = v_13;
+      Fact f = {0};
+      const uint8_t v_14 = b[n];
+      n = n + (size_t)1;
+      f.kind = v_14;
       if (f.kind != (uint8_t)FK_ANY) {
-        const uint8_t v_14 = b[n];
+        const uint8_t v_15 = b[n];
         n = n + (size_t)1;
-        f.tag = v_14;
+        f.tag = v_15;
         if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE) || (f.kind == (uint8_t)FK_META) || (f.kind == (uint8_t)FK_GKIND)) {
           memcpy(&f.aux, b + n, sizeof(f.aux));
           n = n + sizeof(f.aux);
@@ -5398,64 +5476,64 @@ static void js_unpack(JitState *d, const uint8_t *b) {
           }
         }
       }
-      v_9.fact = f;
+      v_10.fact = f;
       break;
     }
     default: {
     }
   }
-  d->clo = v_9;
+  d->clo = v_10;
   int knl = ((d->proto != NULL) && ((int)d->proto->nlocals < NLOC)) ? (int)d->proto->nlocals : NLOC;
   if (d->entry == (uint8_t)0) {
     for (int i = 0; i < knl; i++) {
-      VVal v_11 = {0};
-      const uint8_t v_12 = b[n];
+      VVal v_12 = {0};
+      const uint8_t v_13 = b[n];
       n = n + (size_t)1;
-      v_11.loc = v_12;
-      switch ((int)v_11.loc) {
+      v_12.loc = v_13;
+      switch ((int)v_12.loc) {
         case LOC_CONST: {
-          memcpy(&v_11.kval, b + n, sizeof(v_11.kval));
-          n = n + sizeof(v_11.kval);
+          memcpy(&v_12.kval, b + n, sizeof(v_12.kval));
+          n = n + sizeof(v_12.kval);
           break;
         }
         case LOC_VOBJ: {
-          const uint8_t v_13 = b[n];
-          n = n + (size_t)1;
-          v_11.reg = v_13;
-          v_11.fact.kind = (uint8_t)FK_TYPED;
           const uint8_t v_14 = b[n];
           n = n + (size_t)1;
-          v_11.fact.tag = v_14;
+          v_12.reg = v_14;
+          v_12.fact.kind = (uint8_t)FK_TYPED;
+          const uint8_t v_15 = b[n];
+          n = n + (size_t)1;
+          v_12.fact.tag = v_15;
           break;
         }
         case LOC_VVIEW: {
-          const uint8_t v_13 = b[n];
-          n = n + (size_t)1;
-          v_11.reg = v_13;
           const uint8_t v_14 = b[n];
           n = n + (size_t)1;
-          v_11.fp_slot = v_14;
-          v_11.fact.kind = (uint8_t)FK_SHAPE;
-          v_11.fact.tag = (uint8_t)TG_GROW;
-          memcpy(&v_11.fact.aux, b + n, sizeof(v_11.fact.aux));
-          n = n + sizeof(v_11.fact.aux);
+          v_12.reg = v_14;
+          const uint8_t v_15 = b[n];
+          n = n + (size_t)1;
+          v_12.fp_slot = v_15;
+          v_12.fact.kind = (uint8_t)FK_SHAPE;
+          v_12.fact.tag = (uint8_t)TG_GROW;
+          memcpy(&v_12.fact.aux, b + n, sizeof(v_12.fact.aux));
+          n = n + sizeof(v_12.fact.aux);
           break;
         }
         case LOC_REG: {
-          const uint8_t v_13 = b[n];
-          n = n + (size_t)1;
-          v_11.reg = v_13;
           const uint8_t v_14 = b[n];
           n = n + (size_t)1;
-          v_11.flags = v_14;
-          Fact f = {0};
+          v_12.reg = v_14;
           const uint8_t v_15 = b[n];
           n = n + (size_t)1;
-          f.kind = v_15;
+          v_12.flags = v_15;
+          Fact f = {0};
+          const uint8_t v_16 = b[n];
+          n = n + (size_t)1;
+          f.kind = v_16;
           if (f.kind != (uint8_t)FK_ANY) {
-            const uint8_t v_16 = b[n];
+            const uint8_t v_17 = b[n];
             n = n + (size_t)1;
-            f.tag = v_16;
+            f.tag = v_17;
             if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE) || (f.kind == (uint8_t)FK_META) || (f.kind == (uint8_t)FK_GKIND)) {
               memcpy(&f.aux, b + n, sizeof(f.aux));
               n = n + sizeof(f.aux);
@@ -5468,24 +5546,24 @@ static void js_unpack(JitState *d, const uint8_t *b) {
               }
             }
           }
-          v_11.fact = f;
+          v_12.fact = f;
           break;
         }
         case LOC_FP: {
-          const uint8_t v_13 = b[n];
-          n = n + (size_t)1;
-          v_11.fp_slot = v_13;
           const uint8_t v_14 = b[n];
           n = n + (size_t)1;
-          v_11.flags = v_14;
-          Fact f = {0};
+          v_12.fp_slot = v_14;
           const uint8_t v_15 = b[n];
           n = n + (size_t)1;
-          f.kind = v_15;
+          v_12.flags = v_15;
+          Fact f = {0};
+          const uint8_t v_16 = b[n];
+          n = n + (size_t)1;
+          f.kind = v_16;
           if (f.kind != (uint8_t)FK_ANY) {
-            const uint8_t v_16 = b[n];
+            const uint8_t v_17 = b[n];
             n = n + (size_t)1;
-            f.tag = v_16;
+            f.tag = v_17;
             if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE) || (f.kind == (uint8_t)FK_META) || (f.kind == (uint8_t)FK_GKIND)) {
               memcpy(&f.aux, b + n, sizeof(f.aux));
               n = n + sizeof(f.aux);
@@ -5498,24 +5576,24 @@ static void js_unpack(JitState *d, const uint8_t *b) {
               }
             }
           }
-          v_11.fact = f;
+          v_12.fact = f;
           break;
         }
         case LOC_RET: {
-          const uint8_t v_13 = b[n];
-          n = n + (size_t)1;
-          v_11.reg = v_13;
           const uint8_t v_14 = b[n];
           n = n + (size_t)1;
-          v_11.flags = v_14;
-          Fact f = {0};
+          v_12.reg = v_14;
           const uint8_t v_15 = b[n];
           n = n + (size_t)1;
-          f.kind = v_15;
+          v_12.flags = v_15;
+          Fact f = {0};
+          const uint8_t v_16 = b[n];
+          n = n + (size_t)1;
+          f.kind = v_16;
           if (f.kind != (uint8_t)FK_ANY) {
-            const uint8_t v_16 = b[n];
+            const uint8_t v_17 = b[n];
             n = n + (size_t)1;
-            f.tag = v_16;
+            f.tag = v_17;
             if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE) || (f.kind == (uint8_t)FK_META) || (f.kind == (uint8_t)FK_GKIND)) {
               memcpy(&f.aux, b + n, sizeof(f.aux));
               n = n + sizeof(f.aux);
@@ -5528,13 +5606,13 @@ static void js_unpack(JitState *d, const uint8_t *b) {
               }
             }
           }
-          v_11.fact = f;
+          v_12.fact = f;
           break;
         }
         default: {
         }
       }
-      d->loc[i] = v_11;
+      d->loc[i] = v_12;
     }
   } else {
     if (knl > 0) {
@@ -5544,54 +5622,54 @@ static void js_unpack(JitState *d, const uint8_t *b) {
   memset(d->ret, 0, sizeof(d->ret));
   if (d->last_nrets >= (int8_t)2) {
     for (int i = 1; i < (int)d->last_nrets; i++) {
-      VVal v_11 = {0};
-      const uint8_t v_12 = b[n];
+      VVal v_12 = {0};
+      const uint8_t v_13 = b[n];
       n = n + (size_t)1;
-      v_11.loc = v_12;
-      switch ((int)v_11.loc) {
+      v_12.loc = v_13;
+      switch ((int)v_12.loc) {
         case LOC_CONST: {
-          memcpy(&v_11.kval, b + n, sizeof(v_11.kval));
-          n = n + sizeof(v_11.kval);
+          memcpy(&v_12.kval, b + n, sizeof(v_12.kval));
+          n = n + sizeof(v_12.kval);
           break;
         }
         case LOC_VOBJ: {
-          const uint8_t v_13 = b[n];
-          n = n + (size_t)1;
-          v_11.reg = v_13;
-          v_11.fact.kind = (uint8_t)FK_TYPED;
           const uint8_t v_14 = b[n];
           n = n + (size_t)1;
-          v_11.fact.tag = v_14;
+          v_12.reg = v_14;
+          v_12.fact.kind = (uint8_t)FK_TYPED;
+          const uint8_t v_15 = b[n];
+          n = n + (size_t)1;
+          v_12.fact.tag = v_15;
           break;
         }
         case LOC_VVIEW: {
-          const uint8_t v_13 = b[n];
-          n = n + (size_t)1;
-          v_11.reg = v_13;
           const uint8_t v_14 = b[n];
           n = n + (size_t)1;
-          v_11.fp_slot = v_14;
-          v_11.fact.kind = (uint8_t)FK_SHAPE;
-          v_11.fact.tag = (uint8_t)TG_GROW;
-          memcpy(&v_11.fact.aux, b + n, sizeof(v_11.fact.aux));
-          n = n + sizeof(v_11.fact.aux);
+          v_12.reg = v_14;
+          const uint8_t v_15 = b[n];
+          n = n + (size_t)1;
+          v_12.fp_slot = v_15;
+          v_12.fact.kind = (uint8_t)FK_SHAPE;
+          v_12.fact.tag = (uint8_t)TG_GROW;
+          memcpy(&v_12.fact.aux, b + n, sizeof(v_12.fact.aux));
+          n = n + sizeof(v_12.fact.aux);
           break;
         }
         case LOC_REG: {
-          const uint8_t v_13 = b[n];
-          n = n + (size_t)1;
-          v_11.reg = v_13;
           const uint8_t v_14 = b[n];
           n = n + (size_t)1;
-          v_11.flags = v_14;
-          Fact f = {0};
+          v_12.reg = v_14;
           const uint8_t v_15 = b[n];
           n = n + (size_t)1;
-          f.kind = v_15;
+          v_12.flags = v_15;
+          Fact f = {0};
+          const uint8_t v_16 = b[n];
+          n = n + (size_t)1;
+          f.kind = v_16;
           if (f.kind != (uint8_t)FK_ANY) {
-            const uint8_t v_16 = b[n];
+            const uint8_t v_17 = b[n];
             n = n + (size_t)1;
-            f.tag = v_16;
+            f.tag = v_17;
             if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE) || (f.kind == (uint8_t)FK_META) || (f.kind == (uint8_t)FK_GKIND)) {
               memcpy(&f.aux, b + n, sizeof(f.aux));
               n = n + sizeof(f.aux);
@@ -5604,24 +5682,24 @@ static void js_unpack(JitState *d, const uint8_t *b) {
               }
             }
           }
-          v_11.fact = f;
+          v_12.fact = f;
           break;
         }
         case LOC_FP: {
-          const uint8_t v_13 = b[n];
-          n = n + (size_t)1;
-          v_11.fp_slot = v_13;
           const uint8_t v_14 = b[n];
           n = n + (size_t)1;
-          v_11.flags = v_14;
-          Fact f = {0};
+          v_12.fp_slot = v_14;
           const uint8_t v_15 = b[n];
           n = n + (size_t)1;
-          f.kind = v_15;
+          v_12.flags = v_15;
+          Fact f = {0};
+          const uint8_t v_16 = b[n];
+          n = n + (size_t)1;
+          f.kind = v_16;
           if (f.kind != (uint8_t)FK_ANY) {
-            const uint8_t v_16 = b[n];
+            const uint8_t v_17 = b[n];
             n = n + (size_t)1;
-            f.tag = v_16;
+            f.tag = v_17;
             if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE) || (f.kind == (uint8_t)FK_META) || (f.kind == (uint8_t)FK_GKIND)) {
               memcpy(&f.aux, b + n, sizeof(f.aux));
               n = n + sizeof(f.aux);
@@ -5634,24 +5712,24 @@ static void js_unpack(JitState *d, const uint8_t *b) {
               }
             }
           }
-          v_11.fact = f;
+          v_12.fact = f;
           break;
         }
         case LOC_RET: {
-          const uint8_t v_13 = b[n];
-          n = n + (size_t)1;
-          v_11.reg = v_13;
           const uint8_t v_14 = b[n];
           n = n + (size_t)1;
-          v_11.flags = v_14;
-          Fact f = {0};
+          v_12.reg = v_14;
           const uint8_t v_15 = b[n];
           n = n + (size_t)1;
-          f.kind = v_15;
+          v_12.flags = v_15;
+          Fact f = {0};
+          const uint8_t v_16 = b[n];
+          n = n + (size_t)1;
+          f.kind = v_16;
           if (f.kind != (uint8_t)FK_ANY) {
-            const uint8_t v_16 = b[n];
+            const uint8_t v_17 = b[n];
             n = n + (size_t)1;
-            f.tag = v_16;
+            f.tag = v_17;
             if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE) || (f.kind == (uint8_t)FK_META) || (f.kind == (uint8_t)FK_GKIND)) {
               memcpy(&f.aux, b + n, sizeof(f.aux));
               n = n + sizeof(f.aux);
@@ -5664,13 +5742,13 @@ static void js_unpack(JitState *d, const uint8_t *b) {
               }
             }
           }
-          v_11.fact = f;
+          v_12.fact = f;
           break;
         }
         default: {
         }
       }
-      d->ret[i] = v_11;
+      d->ret[i] = v_12;
     }
   }
   for (int i = 0; i < (int)d->nksh; i++) {
@@ -5680,72 +5758,72 @@ static void js_unpack(JitState *d, const uint8_t *b) {
     n = n + sizeof((&d->ksh[i])->shape);
   }
   if (d->nvobjs != (uint8_t)0) {
-    const uint8_t v_11 = b[n];
+    const uint8_t v_12 = b[n];
     n = n + (size_t)1;
     for (int i = 0; i < MAX_VOBJS; i++) {
-      if (((uint32_t)v_11 & ((uint32_t)1 << i)) != (uint32_t)0) {
+      if (((uint32_t)v_12 & ((uint32_t)1 << i)) != (uint32_t)0) {
         VObj *vc = &d->vobjs[i];
         vc->used = (uint8_t)1;
         memcpy(&vc->aux, b + n, sizeof(vc->aux));
         n = n + sizeof(vc->aux);
-        const uint8_t v_12 = b[n];
-        n = n + (size_t)1;
-        vc->n = v_12;
         const uint8_t v_13 = b[n];
         n = n + (size_t)1;
-        vc->kind = v_13;
+        vc->n = v_13;
         const uint8_t v_14 = b[n];
         n = n + (size_t)1;
-        vc->stk = v_14;
+        vc->kind = v_14;
+        const uint8_t v_15 = b[n];
+        n = n + (size_t)1;
+        vc->stk = v_15;
         for (int i_1 = 0; i_1 < (int)vc->n; i_1++) {
-          VVal v_15 = {0};
-          const uint8_t v_16 = b[n];
+          VVal v_16 = {0};
+          const uint8_t v_17 = b[n];
           n = n + (size_t)1;
-          v_15.loc = v_16;
-          switch ((int)v_15.loc) {
+          v_16.loc = v_17;
+          switch ((int)v_16.loc) {
             case LOC_CONST: {
-              memcpy(&v_15.kval, b + n, sizeof(v_15.kval));
-              n = n + sizeof(v_15.kval);
+              memcpy(&v_16.kval, b + n, sizeof(v_16.kval));
+              n = n + sizeof(v_16.kval);
               break;
             }
             case LOC_VOBJ: {
-              const uint8_t v_17 = b[n];
-              n = n + (size_t)1;
-              v_15.reg = v_17;
-              v_15.fact.kind = (uint8_t)FK_TYPED;
               const uint8_t v_18 = b[n];
               n = n + (size_t)1;
-              v_15.fact.tag = v_18;
+              v_16.reg = v_18;
+              v_16.fact.kind = (uint8_t)FK_TYPED;
+              const uint8_t v_19 = b[n];
+              n = n + (size_t)1;
+              v_16.fact.tag = v_19;
               break;
             }
             case LOC_VVIEW: {
-              const uint8_t v_17 = b[n];
-              n = n + (size_t)1;
-              v_15.reg = v_17;
               const uint8_t v_18 = b[n];
               n = n + (size_t)1;
-              v_15.fp_slot = v_18;
-              v_15.fact.kind = (uint8_t)FK_SHAPE;
-              v_15.fact.tag = (uint8_t)TG_GROW;
-              memcpy(&v_15.fact.aux, b + n, sizeof(v_15.fact.aux));
-              n = n + sizeof(v_15.fact.aux);
+              v_16.reg = v_18;
+              const uint8_t v_19 = b[n];
+              n = n + (size_t)1;
+              v_16.fp_slot = v_19;
+              v_16.fact.kind = (uint8_t)FK_SHAPE;
+              v_16.fact.tag = (uint8_t)TG_GROW;
+              memcpy(&v_16.fact.aux, b + n, sizeof(v_16.fact.aux));
+              n = n + sizeof(v_16.fact.aux);
               break;
             }
             case LOC_REG: {
-              const uint8_t v_17 = b[n];
-              n = n + (size_t)1;
-              v_15.reg = v_17;
               const uint8_t v_18 = b[n];
               n = n + (size_t)1;
-              v_15.flags = v_18;
-              Fact f = {0};
+              v_16.reg = v_18;
               const uint8_t v_19 = b[n];
               n = n + (size_t)1;
-              f.kind = v_19;
+              v_16.flags = v_19;
+              Fact f = {0};
+              const uint8_t v_20 = b[n];
+              n = n + (size_t)1;
+              f.kind = v_20;
               if (f.kind != (uint8_t)FK_ANY) {
-                const uint8_t v_20 = b[n];
+                const uint8_t v_21 = b[n];
                 n = n + (size_t)1;
-                f.tag = v_20;
+                f.tag = v_21;
                 if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE) || (f.kind == (uint8_t)FK_META) || (f.kind == (uint8_t)FK_GKIND)) {
                   memcpy(&f.aux, b + n, sizeof(f.aux));
                   n = n + sizeof(f.aux);
@@ -5758,24 +5836,24 @@ static void js_unpack(JitState *d, const uint8_t *b) {
                   }
                 }
               }
-              v_15.fact = f;
+              v_16.fact = f;
               break;
             }
             case LOC_FP: {
-              const uint8_t v_17 = b[n];
-              n = n + (size_t)1;
-              v_15.fp_slot = v_17;
               const uint8_t v_18 = b[n];
               n = n + (size_t)1;
-              v_15.flags = v_18;
-              Fact f = {0};
+              v_16.fp_slot = v_18;
               const uint8_t v_19 = b[n];
               n = n + (size_t)1;
-              f.kind = v_19;
+              v_16.flags = v_19;
+              Fact f = {0};
+              const uint8_t v_20 = b[n];
+              n = n + (size_t)1;
+              f.kind = v_20;
               if (f.kind != (uint8_t)FK_ANY) {
-                const uint8_t v_20 = b[n];
+                const uint8_t v_21 = b[n];
                 n = n + (size_t)1;
-                f.tag = v_20;
+                f.tag = v_21;
                 if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE) || (f.kind == (uint8_t)FK_META) || (f.kind == (uint8_t)FK_GKIND)) {
                   memcpy(&f.aux, b + n, sizeof(f.aux));
                   n = n + sizeof(f.aux);
@@ -5788,24 +5866,24 @@ static void js_unpack(JitState *d, const uint8_t *b) {
                   }
                 }
               }
-              v_15.fact = f;
+              v_16.fact = f;
               break;
             }
             case LOC_RET: {
-              const uint8_t v_17 = b[n];
-              n = n + (size_t)1;
-              v_15.reg = v_17;
               const uint8_t v_18 = b[n];
               n = n + (size_t)1;
-              v_15.flags = v_18;
-              Fact f = {0};
+              v_16.reg = v_18;
               const uint8_t v_19 = b[n];
               n = n + (size_t)1;
-              f.kind = v_19;
+              v_16.flags = v_19;
+              Fact f = {0};
+              const uint8_t v_20 = b[n];
+              n = n + (size_t)1;
+              f.kind = v_20;
               if (f.kind != (uint8_t)FK_ANY) {
-                const uint8_t v_20 = b[n];
+                const uint8_t v_21 = b[n];
                 n = n + (size_t)1;
-                f.tag = v_20;
+                f.tag = v_21;
                 if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE) || (f.kind == (uint8_t)FK_META) || (f.kind == (uint8_t)FK_GKIND)) {
                   memcpy(&f.aux, b + n, sizeof(f.aux));
                   n = n + sizeof(f.aux);
@@ -5818,13 +5896,13 @@ static void js_unpack(JitState *d, const uint8_t *b) {
                   }
                 }
               }
-              v_15.fact = f;
+              v_16.fact = f;
               break;
             }
             default: {
             }
           }
-          vc->el[i_1] = v_15;
+          vc->el[i_1] = v_16;
         }
         if ((int)vc->n < MAX_VOBJ_SLOTS) {
           memset(&vc->el[(int)vc->n], 0, (size_t)(MAX_VOBJ_SLOTS - (int)vc->n) * sizeof(VVal));
@@ -5846,66 +5924,66 @@ static void js_unpack(JitState *d, const uint8_t *b) {
     n = n + sizeof(f->call_pc);
     memcpy(&f->proto, b + n, sizeof(f->proto));
     n = n + sizeof(f->proto);
-    const uint8_t v_11 = b[n];
-    n = n + (size_t)1;
-    f->bias = v_11;
     const uint8_t v_12 = b[n];
     n = n + (size_t)1;
-    f->ret_dst = (int8_t)v_12;
+    f->bias = v_12;
     const uint8_t v_13 = b[n];
     n = n + (size_t)1;
-    f->ret_depth = v_13;
+    f->ret_dst = (int8_t)v_13;
     const uint8_t v_14 = b[n];
     n = n + (size_t)1;
-    f->tail_hops = v_14;
-    VVal v_15 = {0};
-    const uint8_t v_16 = b[n];
+    f->ret_depth = v_14;
+    const uint8_t v_15 = b[n];
     n = n + (size_t)1;
-    v_15.loc = v_16;
-    switch ((int)v_15.loc) {
+    f->tail_hops = v_15;
+    VVal v_16 = {0};
+    const uint8_t v_17 = b[n];
+    n = n + (size_t)1;
+    v_16.loc = v_17;
+    switch ((int)v_16.loc) {
       case LOC_CONST: {
-        memcpy(&v_15.kval, b + n, sizeof(v_15.kval));
-        n = n + sizeof(v_15.kval);
+        memcpy(&v_16.kval, b + n, sizeof(v_16.kval));
+        n = n + sizeof(v_16.kval);
         break;
       }
       case LOC_VOBJ: {
-        const uint8_t v_17 = b[n];
-        n = n + (size_t)1;
-        v_15.reg = v_17;
-        v_15.fact.kind = (uint8_t)FK_TYPED;
         const uint8_t v_18 = b[n];
         n = n + (size_t)1;
-        v_15.fact.tag = v_18;
+        v_16.reg = v_18;
+        v_16.fact.kind = (uint8_t)FK_TYPED;
+        const uint8_t v_19 = b[n];
+        n = n + (size_t)1;
+        v_16.fact.tag = v_19;
         break;
       }
       case LOC_VVIEW: {
-        const uint8_t v_17 = b[n];
-        n = n + (size_t)1;
-        v_15.reg = v_17;
         const uint8_t v_18 = b[n];
         n = n + (size_t)1;
-        v_15.fp_slot = v_18;
-        v_15.fact.kind = (uint8_t)FK_SHAPE;
-        v_15.fact.tag = (uint8_t)TG_GROW;
-        memcpy(&v_15.fact.aux, b + n, sizeof(v_15.fact.aux));
-        n = n + sizeof(v_15.fact.aux);
+        v_16.reg = v_18;
+        const uint8_t v_19 = b[n];
+        n = n + (size_t)1;
+        v_16.fp_slot = v_19;
+        v_16.fact.kind = (uint8_t)FK_SHAPE;
+        v_16.fact.tag = (uint8_t)TG_GROW;
+        memcpy(&v_16.fact.aux, b + n, sizeof(v_16.fact.aux));
+        n = n + sizeof(v_16.fact.aux);
         break;
       }
       case LOC_REG: {
-        const uint8_t v_17 = b[n];
-        n = n + (size_t)1;
-        v_15.reg = v_17;
         const uint8_t v_18 = b[n];
         n = n + (size_t)1;
-        v_15.flags = v_18;
-        Fact f_1 = {0};
+        v_16.reg = v_18;
         const uint8_t v_19 = b[n];
         n = n + (size_t)1;
-        f_1.kind = v_19;
+        v_16.flags = v_19;
+        Fact f_1 = {0};
+        const uint8_t v_20 = b[n];
+        n = n + (size_t)1;
+        f_1.kind = v_20;
         if (f_1.kind != (uint8_t)FK_ANY) {
-          const uint8_t v_20 = b[n];
+          const uint8_t v_21 = b[n];
           n = n + (size_t)1;
-          f_1.tag = v_20;
+          f_1.tag = v_21;
           if ((f_1.kind == (uint8_t)FK_SHAPE) || (f_1.kind == (uint8_t)FK_CLOSURE) || (f_1.kind == (uint8_t)FK_META) || (f_1.kind == (uint8_t)FK_GKIND)) {
             memcpy(&f_1.aux, b + n, sizeof(f_1.aux));
             n = n + sizeof(f_1.aux);
@@ -5918,24 +5996,24 @@ static void js_unpack(JitState *d, const uint8_t *b) {
             }
           }
         }
-        v_15.fact = f_1;
+        v_16.fact = f_1;
         break;
       }
       case LOC_FP: {
-        const uint8_t v_17 = b[n];
-        n = n + (size_t)1;
-        v_15.fp_slot = v_17;
         const uint8_t v_18 = b[n];
         n = n + (size_t)1;
-        v_15.flags = v_18;
-        Fact f_1 = {0};
+        v_16.fp_slot = v_18;
         const uint8_t v_19 = b[n];
         n = n + (size_t)1;
-        f_1.kind = v_19;
+        v_16.flags = v_19;
+        Fact f_1 = {0};
+        const uint8_t v_20 = b[n];
+        n = n + (size_t)1;
+        f_1.kind = v_20;
         if (f_1.kind != (uint8_t)FK_ANY) {
-          const uint8_t v_20 = b[n];
+          const uint8_t v_21 = b[n];
           n = n + (size_t)1;
-          f_1.tag = v_20;
+          f_1.tag = v_21;
           if ((f_1.kind == (uint8_t)FK_SHAPE) || (f_1.kind == (uint8_t)FK_CLOSURE) || (f_1.kind == (uint8_t)FK_META) || (f_1.kind == (uint8_t)FK_GKIND)) {
             memcpy(&f_1.aux, b + n, sizeof(f_1.aux));
             n = n + sizeof(f_1.aux);
@@ -5948,24 +6026,24 @@ static void js_unpack(JitState *d, const uint8_t *b) {
             }
           }
         }
-        v_15.fact = f_1;
+        v_16.fact = f_1;
         break;
       }
       case LOC_RET: {
-        const uint8_t v_17 = b[n];
-        n = n + (size_t)1;
-        v_15.reg = v_17;
         const uint8_t v_18 = b[n];
         n = n + (size_t)1;
-        v_15.flags = v_18;
-        Fact f_1 = {0};
+        v_16.reg = v_18;
         const uint8_t v_19 = b[n];
         n = n + (size_t)1;
-        f_1.kind = v_19;
+        v_16.flags = v_19;
+        Fact f_1 = {0};
+        const uint8_t v_20 = b[n];
+        n = n + (size_t)1;
+        f_1.kind = v_20;
         if (f_1.kind != (uint8_t)FK_ANY) {
-          const uint8_t v_20 = b[n];
+          const uint8_t v_21 = b[n];
           n = n + (size_t)1;
-          f_1.tag = v_20;
+          f_1.tag = v_21;
           if ((f_1.kind == (uint8_t)FK_SHAPE) || (f_1.kind == (uint8_t)FK_CLOSURE) || (f_1.kind == (uint8_t)FK_META) || (f_1.kind == (uint8_t)FK_GKIND)) {
             memcpy(&f_1.aux, b + n, sizeof(f_1.aux));
             n = n + sizeof(f_1.aux);
@@ -5978,65 +6056,65 @@ static void js_unpack(JitState *d, const uint8_t *b) {
             }
           }
         }
-        v_15.fact = f_1;
+        v_16.fact = f_1;
         break;
       }
       default: {
       }
     }
-    f->clo = v_15;
-    const uint8_t v_17 = b[n];
+    f->clo = v_16;
+    const uint8_t v_18 = b[n];
     n = n + (size_t)1;
     for (int i_1 = 0; i_1 < NBANK; i_1++) {
-      if (((uint32_t)v_17 & ((uint32_t)1 << i_1)) != (uint32_t)0) {
-        VVal v_18 = {0};
-        const uint8_t v_19 = b[n];
+      if (((uint32_t)v_18 & ((uint32_t)1 << i_1)) != (uint32_t)0) {
+        VVal v_19 = {0};
+        const uint8_t v_20 = b[n];
         n = n + (size_t)1;
-        v_18.loc = v_19;
-        switch ((int)v_18.loc) {
+        v_19.loc = v_20;
+        switch ((int)v_19.loc) {
           case LOC_CONST: {
-            memcpy(&v_18.kval, b + n, sizeof(v_18.kval));
-            n = n + sizeof(v_18.kval);
+            memcpy(&v_19.kval, b + n, sizeof(v_19.kval));
+            n = n + sizeof(v_19.kval);
             break;
           }
           case LOC_VOBJ: {
-            const uint8_t v_20 = b[n];
-            n = n + (size_t)1;
-            v_18.reg = v_20;
-            v_18.fact.kind = (uint8_t)FK_TYPED;
             const uint8_t v_21 = b[n];
             n = n + (size_t)1;
-            v_18.fact.tag = v_21;
+            v_19.reg = v_21;
+            v_19.fact.kind = (uint8_t)FK_TYPED;
+            const uint8_t v_22 = b[n];
+            n = n + (size_t)1;
+            v_19.fact.tag = v_22;
             break;
           }
           case LOC_VVIEW: {
-            const uint8_t v_20 = b[n];
-            n = n + (size_t)1;
-            v_18.reg = v_20;
             const uint8_t v_21 = b[n];
             n = n + (size_t)1;
-            v_18.fp_slot = v_21;
-            v_18.fact.kind = (uint8_t)FK_SHAPE;
-            v_18.fact.tag = (uint8_t)TG_GROW;
-            memcpy(&v_18.fact.aux, b + n, sizeof(v_18.fact.aux));
-            n = n + sizeof(v_18.fact.aux);
+            v_19.reg = v_21;
+            const uint8_t v_22 = b[n];
+            n = n + (size_t)1;
+            v_19.fp_slot = v_22;
+            v_19.fact.kind = (uint8_t)FK_SHAPE;
+            v_19.fact.tag = (uint8_t)TG_GROW;
+            memcpy(&v_19.fact.aux, b + n, sizeof(v_19.fact.aux));
+            n = n + sizeof(v_19.fact.aux);
             break;
           }
           case LOC_REG: {
-            const uint8_t v_20 = b[n];
-            n = n + (size_t)1;
-            v_18.reg = v_20;
             const uint8_t v_21 = b[n];
             n = n + (size_t)1;
-            v_18.flags = v_21;
-            Fact f_1 = {0};
+            v_19.reg = v_21;
             const uint8_t v_22 = b[n];
             n = n + (size_t)1;
-            f_1.kind = v_22;
+            v_19.flags = v_22;
+            Fact f_1 = {0};
+            const uint8_t v_23 = b[n];
+            n = n + (size_t)1;
+            f_1.kind = v_23;
             if (f_1.kind != (uint8_t)FK_ANY) {
-              const uint8_t v_23 = b[n];
+              const uint8_t v_24 = b[n];
               n = n + (size_t)1;
-              f_1.tag = v_23;
+              f_1.tag = v_24;
               if ((f_1.kind == (uint8_t)FK_SHAPE) || (f_1.kind == (uint8_t)FK_CLOSURE) || (f_1.kind == (uint8_t)FK_META) || (f_1.kind == (uint8_t)FK_GKIND)) {
                 memcpy(&f_1.aux, b + n, sizeof(f_1.aux));
                 n = n + sizeof(f_1.aux);
@@ -6049,24 +6127,24 @@ static void js_unpack(JitState *d, const uint8_t *b) {
                 }
               }
             }
-            v_18.fact = f_1;
+            v_19.fact = f_1;
             break;
           }
           case LOC_FP: {
-            const uint8_t v_20 = b[n];
-            n = n + (size_t)1;
-            v_18.fp_slot = v_20;
             const uint8_t v_21 = b[n];
             n = n + (size_t)1;
-            v_18.flags = v_21;
-            Fact f_1 = {0};
+            v_19.fp_slot = v_21;
             const uint8_t v_22 = b[n];
             n = n + (size_t)1;
-            f_1.kind = v_22;
+            v_19.flags = v_22;
+            Fact f_1 = {0};
+            const uint8_t v_23 = b[n];
+            n = n + (size_t)1;
+            f_1.kind = v_23;
             if (f_1.kind != (uint8_t)FK_ANY) {
-              const uint8_t v_23 = b[n];
+              const uint8_t v_24 = b[n];
               n = n + (size_t)1;
-              f_1.tag = v_23;
+              f_1.tag = v_24;
               if ((f_1.kind == (uint8_t)FK_SHAPE) || (f_1.kind == (uint8_t)FK_CLOSURE) || (f_1.kind == (uint8_t)FK_META) || (f_1.kind == (uint8_t)FK_GKIND)) {
                 memcpy(&f_1.aux, b + n, sizeof(f_1.aux));
                 n = n + sizeof(f_1.aux);
@@ -6079,24 +6157,24 @@ static void js_unpack(JitState *d, const uint8_t *b) {
                 }
               }
             }
-            v_18.fact = f_1;
+            v_19.fact = f_1;
             break;
           }
           case LOC_RET: {
-            const uint8_t v_20 = b[n];
-            n = n + (size_t)1;
-            v_18.reg = v_20;
             const uint8_t v_21 = b[n];
             n = n + (size_t)1;
-            v_18.flags = v_21;
-            Fact f_1 = {0};
+            v_19.reg = v_21;
             const uint8_t v_22 = b[n];
             n = n + (size_t)1;
-            f_1.kind = v_22;
+            v_19.flags = v_22;
+            Fact f_1 = {0};
+            const uint8_t v_23 = b[n];
+            n = n + (size_t)1;
+            f_1.kind = v_23;
             if (f_1.kind != (uint8_t)FK_ANY) {
-              const uint8_t v_23 = b[n];
+              const uint8_t v_24 = b[n];
               n = n + (size_t)1;
-              f_1.tag = v_23;
+              f_1.tag = v_24;
               if ((f_1.kind == (uint8_t)FK_SHAPE) || (f_1.kind == (uint8_t)FK_CLOSURE) || (f_1.kind == (uint8_t)FK_META) || (f_1.kind == (uint8_t)FK_GKIND)) {
                 memcpy(&f_1.aux, b + n, sizeof(f_1.aux));
                 n = n + sizeof(f_1.aux);
@@ -6109,67 +6187,67 @@ static void js_unpack(JitState *d, const uint8_t *b) {
                 }
               }
             }
-            v_18.fact = f_1;
+            v_19.fact = f_1;
             break;
           }
           default: {
           }
         }
-        f->saved[i_1] = v_18;
+        f->saved[i_1] = v_19;
       } else {
         memset(&f->saved[i_1], 0, sizeof(VVal));
       }
     }
     int fnl = ((f->proto != NULL) && ((int)f->proto->nlocals < INLOC)) ? (int)f->proto->nlocals : INLOC;
     for (int i_1 = 0; i_1 < fnl; i_1++) {
-      VVal v_18 = {0};
-      const uint8_t v_19 = b[n];
+      VVal v_19 = {0};
+      const uint8_t v_20 = b[n];
       n = n + (size_t)1;
-      v_18.loc = v_19;
-      switch ((int)v_18.loc) {
+      v_19.loc = v_20;
+      switch ((int)v_19.loc) {
         case LOC_CONST: {
-          memcpy(&v_18.kval, b + n, sizeof(v_18.kval));
-          n = n + sizeof(v_18.kval);
+          memcpy(&v_19.kval, b + n, sizeof(v_19.kval));
+          n = n + sizeof(v_19.kval);
           break;
         }
         case LOC_VOBJ: {
-          const uint8_t v_20 = b[n];
-          n = n + (size_t)1;
-          v_18.reg = v_20;
-          v_18.fact.kind = (uint8_t)FK_TYPED;
           const uint8_t v_21 = b[n];
           n = n + (size_t)1;
-          v_18.fact.tag = v_21;
+          v_19.reg = v_21;
+          v_19.fact.kind = (uint8_t)FK_TYPED;
+          const uint8_t v_22 = b[n];
+          n = n + (size_t)1;
+          v_19.fact.tag = v_22;
           break;
         }
         case LOC_VVIEW: {
-          const uint8_t v_20 = b[n];
-          n = n + (size_t)1;
-          v_18.reg = v_20;
           const uint8_t v_21 = b[n];
           n = n + (size_t)1;
-          v_18.fp_slot = v_21;
-          v_18.fact.kind = (uint8_t)FK_SHAPE;
-          v_18.fact.tag = (uint8_t)TG_GROW;
-          memcpy(&v_18.fact.aux, b + n, sizeof(v_18.fact.aux));
-          n = n + sizeof(v_18.fact.aux);
+          v_19.reg = v_21;
+          const uint8_t v_22 = b[n];
+          n = n + (size_t)1;
+          v_19.fp_slot = v_22;
+          v_19.fact.kind = (uint8_t)FK_SHAPE;
+          v_19.fact.tag = (uint8_t)TG_GROW;
+          memcpy(&v_19.fact.aux, b + n, sizeof(v_19.fact.aux));
+          n = n + sizeof(v_19.fact.aux);
           break;
         }
         case LOC_REG: {
-          const uint8_t v_20 = b[n];
-          n = n + (size_t)1;
-          v_18.reg = v_20;
           const uint8_t v_21 = b[n];
           n = n + (size_t)1;
-          v_18.flags = v_21;
-          Fact f_1 = {0};
+          v_19.reg = v_21;
           const uint8_t v_22 = b[n];
           n = n + (size_t)1;
-          f_1.kind = v_22;
+          v_19.flags = v_22;
+          Fact f_1 = {0};
+          const uint8_t v_23 = b[n];
+          n = n + (size_t)1;
+          f_1.kind = v_23;
           if (f_1.kind != (uint8_t)FK_ANY) {
-            const uint8_t v_23 = b[n];
+            const uint8_t v_24 = b[n];
             n = n + (size_t)1;
-            f_1.tag = v_23;
+            f_1.tag = v_24;
             if ((f_1.kind == (uint8_t)FK_SHAPE) || (f_1.kind == (uint8_t)FK_CLOSURE) || (f_1.kind == (uint8_t)FK_META) || (f_1.kind == (uint8_t)FK_GKIND)) {
               memcpy(&f_1.aux, b + n, sizeof(f_1.aux));
               n = n + sizeof(f_1.aux);
@@ -6182,24 +6260,24 @@ static void js_unpack(JitState *d, const uint8_t *b) {
               }
             }
           }
-          v_18.fact = f_1;
+          v_19.fact = f_1;
           break;
         }
         case LOC_FP: {
-          const uint8_t v_20 = b[n];
-          n = n + (size_t)1;
-          v_18.fp_slot = v_20;
           const uint8_t v_21 = b[n];
           n = n + (size_t)1;
-          v_18.flags = v_21;
-          Fact f_1 = {0};
+          v_19.fp_slot = v_21;
           const uint8_t v_22 = b[n];
           n = n + (size_t)1;
-          f_1.kind = v_22;
+          v_19.flags = v_22;
+          Fact f_1 = {0};
+          const uint8_t v_23 = b[n];
+          n = n + (size_t)1;
+          f_1.kind = v_23;
           if (f_1.kind != (uint8_t)FK_ANY) {
-            const uint8_t v_23 = b[n];
+            const uint8_t v_24 = b[n];
             n = n + (size_t)1;
-            f_1.tag = v_23;
+            f_1.tag = v_24;
             if ((f_1.kind == (uint8_t)FK_SHAPE) || (f_1.kind == (uint8_t)FK_CLOSURE) || (f_1.kind == (uint8_t)FK_META) || (f_1.kind == (uint8_t)FK_GKIND)) {
               memcpy(&f_1.aux, b + n, sizeof(f_1.aux));
               n = n + sizeof(f_1.aux);
@@ -6212,24 +6290,24 @@ static void js_unpack(JitState *d, const uint8_t *b) {
               }
             }
           }
-          v_18.fact = f_1;
+          v_19.fact = f_1;
           break;
         }
         case LOC_RET: {
-          const uint8_t v_20 = b[n];
-          n = n + (size_t)1;
-          v_18.reg = v_20;
           const uint8_t v_21 = b[n];
           n = n + (size_t)1;
-          v_18.flags = v_21;
-          Fact f_1 = {0};
+          v_19.reg = v_21;
           const uint8_t v_22 = b[n];
           n = n + (size_t)1;
-          f_1.kind = v_22;
+          v_19.flags = v_22;
+          Fact f_1 = {0};
+          const uint8_t v_23 = b[n];
+          n = n + (size_t)1;
+          f_1.kind = v_23;
           if (f_1.kind != (uint8_t)FK_ANY) {
-            const uint8_t v_23 = b[n];
+            const uint8_t v_24 = b[n];
             n = n + (size_t)1;
-            f_1.tag = v_23;
+            f_1.tag = v_24;
             if ((f_1.kind == (uint8_t)FK_SHAPE) || (f_1.kind == (uint8_t)FK_CLOSURE) || (f_1.kind == (uint8_t)FK_META) || (f_1.kind == (uint8_t)FK_GKIND)) {
               memcpy(&f_1.aux, b + n, sizeof(f_1.aux));
               n = n + sizeof(f_1.aux);
@@ -6242,14 +6320,32 @@ static void js_unpack(JitState *d, const uint8_t *b) {
               }
             }
           }
-          v_18.fact = f_1;
+          v_19.fact = f_1;
           break;
         }
         default: {
         }
       }
-      f->loc[i_1] = v_18;
+      f->loc[i_1] = v_19;
     }
+  }
+  for (int i = 0; i < (int)d->nkf; i++) {
+    const uint8_t v_12 = b[n];
+    n = n + (size_t)1;
+    (&d->kf[i])->reg = v_12;
+    const uint8_t v_13 = b[n];
+    n = n + (size_t)1;
+    (&d->kf[i])->idx = v_13;
+    const uint8_t v_14 = b[n];
+    n = n + (size_t)1;
+    (&d->kf[i])->tag = v_14;
+    const uint8_t v_15 = b[n];
+    n = n + (size_t)1;
+    (&d->kf[i])->dst = v_15;
+    memcpy(&(&d->kf[i])->shape, b + n, sizeof((&d->kf[i])->shape));
+    n = n + sizeof((&d->kf[i])->shape);
+    memcpy(&(&d->kf[i])->aux, b + n, sizeof((&d->kf[i])->aux));
+    n = n + sizeof((&d->kf[i])->aux);
   }
 }
 
@@ -9210,6 +9306,58 @@ static size_t ser_logical(const JitState *k, uint8_t *b) {
       }
     }
   }
+  uint8_t nkf_res = (uint8_t)0;
+  for (int i = 0; i < (int)k->nkf; i++) {
+    if (k->kf[i].tag != (uint8_t)0) {
+      nkf_res = nkf_res + (uint8_t)1;
+    }
+  }
+  if ((n + (size_t)1) > (size_t)JS_SCRATCH_CAP) {
+    fatal("js snapshot buffer overflow");
+  }
+  b[n] = (uint8_t)nkf_res;
+  n = n + (size_t)1;
+  for (int i = 0; i < (int)k->nkf; i++) {
+    if (k->kf[i].tag != (uint8_t)0) {
+      if (k->entry != (uint8_t)0) {
+        if ((n + (size_t)1) > (size_t)JS_SCRATCH_CAP) {
+          fatal("js snapshot buffer overflow");
+        }
+        b[n] = (uint8_t)(int)(&k->kf[i])->reg;
+        n = n + (size_t)1;
+      } else {
+        if (canon_reg[(int)(&k->kf[i])->reg] < (int8_t)0) {
+          canon_reg[(int)(&k->kf[i])->reg] = (int8_t)next_cid;
+          next_cid = next_cid + 1;
+        }
+        if ((n + (size_t)1) > (size_t)JS_SCRATCH_CAP) {
+          fatal("js snapshot buffer overflow");
+        }
+        b[n] = (uint8_t)canon_reg[(int)(&k->kf[i])->reg];
+        n = n + (size_t)1;
+      }
+      if ((n + (size_t)1) > (size_t)JS_SCRATCH_CAP) {
+        fatal("js snapshot buffer overflow");
+      }
+      b[n] = (uint8_t)(&k->kf[i])->idx;
+      n = n + (size_t)1;
+      if ((n + (size_t)1) > (size_t)JS_SCRATCH_CAP) {
+        fatal("js snapshot buffer overflow");
+      }
+      b[n] = (uint8_t)(&k->kf[i])->tag;
+      n = n + (size_t)1;
+      if ((n + sizeof((&k->kf[i])->shape)) > (size_t)JS_SCRATCH_CAP) {
+        fatal("js snapshot buffer overflow");
+      }
+      memcpy(b + n, &(&k->kf[i])->shape, sizeof((&k->kf[i])->shape));
+      n = n + sizeof((&k->kf[i])->shape);
+      if ((n + sizeof((&k->kf[i])->aux)) > (size_t)JS_SCRATCH_CAP) {
+        fatal("js snapshot buffer overflow");
+      }
+      memcpy(b + n, &(&k->kf[i])->aux, sizeof((&k->kf[i])->aux));
+      n = n + sizeof((&k->kf[i])->aux);
+    }
+  }
   return n;
 }
 
@@ -9256,6 +9404,10 @@ static VEntry *vinsert_entry(const JitState *k, uint8_t *code) {
     g_jit.ecur = &g_jit.code_cur;
     g_jit.eend = &g_jit.code_end;
     g_jit.prof_last_idx = (int32_t)-1;
+  }
+  g_jit.tail_valid = (uint8_t)0;
+  if (code > g_jit.tail_block_start) {
+    g_jit.tail_block_start = code;
   }
   size_t n = 0;
   uint64_t h = 0;
@@ -9757,6 +9909,21 @@ static inline int same_bail(const PendingOp *a, const PendingOp *b) {
   return (int)((a->b_stub == b->b_stub) && (a->b_code == b->b_code));
 }
 
+static inline int is_tail_fusible(const PendingOp *op) {
+  int id = op->id;
+  if (id == UOP_STORE_FP_IMM) {
+    return 1;
+  }
+  if ((id >= UOP_LOAD_FP) && (id < (UOP_LOAD_FP + NREGS))) {
+    return 1;
+  }
+  if ((id >= UOP_GET_FIELD) && (id < (UOP_GET_FIELD + NREGS * NREGS))) {
+    int v = id - UOP_GET_FIELD;
+    return (int)(v / NREGS != v % NREGS);
+  }
+  return 0;
+}
+
 static int uop_try_fuse(const PendingOp *w, int n, PendingOp *o) {
   switch (w[0].id) {
     case UOP_GET_FIELD ... UOP_GET_FIELD + NREGS * NREGS - 1: {
@@ -9794,28 +9961,55 @@ static int uop_try_fuse(const PendingOp *w, int n, PendingOp *o) {
         int x0_1 = v_1 / NREGS;
         int x1_1 = v_1 % NREGS;
         if (x0_1 != x1_1) {
-          if ((w[1].id >= UOP_ADD_RR) && (w[1].id < (UOP_ADD_RR + NREGS * NREGS * NREGS))) {
-            int v_2 = w[1].id - UOP_ADD_RR;
-            int ra = v_2 / NREGS % NREGS;
-            int rb = v_2 % NREGS;
-            if ((v_2 / (NREGS * NREGS) == x0_1) && ((ra == x0_1) || (rb == x0_1))) {
-              int x2 = (ra == x0_1) ? rb : ra;
-              if (x2 != x0_1) {
-                if ((w[2].id >= UOP_BOX_INT) && (w[2].id < (UOP_BOX_INT + NREGS))) {
-                  int v_3 = w[2].id - UOP_BOX_INT;
-                  if (v_3 == x0_1) {
-                    if ((w[3].id >= UOP_SET_FIELD) && (w[3].id < (UOP_SET_FIELD + NREGS * NREGS))) {
-                      int v_4 = w[3].id - UOP_SET_FIELD;
-                      if ((v_4 / NREGS == x1_1) && (v_4 % NREGS == x0_1)) {
-                        if (w[0].hv[H_A] == w[3].hv[H_A]) {
-                          memset(o, 0, sizeof(PendingOp));
-                          o->id = UOP_FIELD_ADD_RR + (x0_1 * NREGS + x1_1) * NREGS + x2;
-                          o->hv[H_A] = w[0].hv[H_A];
-                          o->b_stub = w[1].b_stub;
-                          o->b_code = w[1].b_code;
-                          return 4;
-                        }
-                      }
+          if ((w[1].id >= UOP_GUARD_GROW) && (w[1].id < (UOP_GUARD_GROW + NREGS))) {
+            int v_2 = w[1].id - UOP_GUARD_GROW;
+            if (v_2 == x0_1) {
+              if ((w[2].id >= UOP_GUARD_SHAPE) && (w[2].id < (UOP_GUARD_SHAPE + NREGS))) {
+                int v_3 = w[2].id - UOP_GUARD_SHAPE;
+                if (v_3 == x0_1) {
+                  if ((w[3].id >= UOP_UNBOX_PTR) && (w[3].id < (UOP_UNBOX_PTR + NREGS))) {
+                    int v_4 = w[3].id - UOP_UNBOX_PTR;
+                    if (v_4 == x0_1) {
+                      memset(o, 0, sizeof(PendingOp));
+                      o->id = UOP_GET_FIELD_GUARD_GROW_SHAPE_UNBOX + x0_1 * NREGS + x1_1;
+                      o->qhint = w[2].qhint;
+                      o->hv[H_A] = w[2].hv[H_A];
+                      o->hv[H_B] = w[0].hv[H_A];
+                      o->b_stub = w[1].b_stub;
+                      o->b_code = w[1].b_code;
+                      o->b2_stub = w[2].b_stub;
+                      o->b2_code = w[2].b_code;
+                      return 4;
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+        int v_2 = w[0].id - UOP_GET_FIELD;
+        int x0_2 = v_2 / NREGS;
+        int x1_2 = v_2 % NREGS;
+        if (x0_2 != x1_2) {
+          if ((w[1].id >= UOP_GUARD_TABLE) && (w[1].id < (UOP_GUARD_TABLE + NREGS))) {
+            int v_3 = w[1].id - UOP_GUARD_TABLE;
+            if (v_3 == x0_2) {
+              if ((w[2].id >= UOP_GUARD_SHAPE) && (w[2].id < (UOP_GUARD_SHAPE + NREGS))) {
+                int v_4 = w[2].id - UOP_GUARD_SHAPE;
+                if (v_4 == x0_2) {
+                  if ((w[3].id >= UOP_UNBOX_PTR) && (w[3].id < (UOP_UNBOX_PTR + NREGS))) {
+                    int v_5 = w[3].id - UOP_UNBOX_PTR;
+                    if (v_5 == x0_2) {
+                      memset(o, 0, sizeof(PendingOp));
+                      o->id = UOP_GET_FIELD_GUARD_TABLE_SHAPE_UNBOX + x0_2 * NREGS + x1_2;
+                      o->qhint = w[2].qhint;
+                      o->hv[H_A] = w[2].hv[H_A];
+                      o->hv[H_B] = w[0].hv[H_A];
+                      o->b_stub = w[1].b_stub;
+                      o->b_code = w[1].b_code;
+                      o->b2_stub = w[2].b_stub;
+                      o->b2_code = w[2].b_code;
+                      return 4;
                     }
                   }
                 }
@@ -9853,304 +10047,17 @@ static int uop_try_fuse(const PendingOp *w, int n, PendingOp *o) {
         int x0_1 = v_1 / NREGS;
         int x1_1 = v_1 % NREGS;
         if (x0_1 != x1_1) {
-          if ((w[1].id >= UOP_ADD_RR) && (w[1].id < (UOP_ADD_RR + NREGS * NREGS * NREGS))) {
-            int v_2 = w[1].id - UOP_ADD_RR;
-            int ra = v_2 / NREGS % NREGS;
-            int rb = v_2 % NREGS;
-            if ((v_2 / (NREGS * NREGS) == x0_1) && ((ra == x0_1) || (rb == x0_1))) {
-              int x2 = (ra == x0_1) ? rb : ra;
-              if (x2 != x0_1) {
-                if ((w[2].id >= UOP_SET_FIELD_I) && (w[2].id < (UOP_SET_FIELD_I + NREGS * NREGS))) {
-                  int v_3 = w[2].id - UOP_SET_FIELD_I;
-                  if ((v_3 / NREGS == x1_1) && (v_3 % NREGS == x0_1)) {
-                    if (w[0].hv[H_A] == w[2].hv[H_A]) {
-                      memset(o, 0, sizeof(PendingOp));
-                      o->id = UOP_FIELD_ADD_RR + (x0_1 * NREGS + x1_1) * NREGS + x2;
-                      o->hv[H_A] = w[0].hv[H_A];
-                      o->b_stub = w[1].b_stub;
-                      o->b_code = w[1].b_code;
-                      return 3;
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-      if (n >= 2) {
-        int v = w[0].id - UOP_GET_FIELD;
-        int x0 = v / NREGS;
-        int x1 = v % NREGS;
-        if ((w[1].id >= UOP_G2F) && (w[1].id < (UOP_G2F + NFREGS * NREGS))) {
-          int v_1 = w[1].id - UOP_G2F;
-          int x2 = v_1 / NREGS;
-          if (v_1 % NREGS == x0) {
-            if ((int)FHOME[x0] == x2) {
-              memset(o, 0, sizeof(PendingOp));
-              o->id = UOP_GET_FIELD_G2F + x2 * NREGS + x1;
-              o->hv[H_A] = w[0].hv[H_A];
-              return 2;
-            }
-          }
-        }
-      }
-      break;
-    }
-    case UOP_ADD_RI ... UOP_ADD_RI + NREGS * NREGS - 1: {
-      if (n >= 4) {
-        int v = w[0].id - UOP_ADD_RI;
-        int x0 = v / NREGS;
-        int x1 = v % NREGS;
-        if (x0 != x1) {
-          if ((w[1].id >= UOP_ADD_RI) && (w[1].id < (UOP_ADD_RI + NREGS * NREGS))) {
-            int v_1 = w[1].id - UOP_ADD_RI;
-            int x2 = v_1 / NREGS;
-            if (v_1 % NREGS == x2) {
-              if ((x2 != x0) && (x2 != x1)) {
-                if ((w[2].id >= UOP_MOV_RR) && (w[2].id < (UOP_MOV_RR + NREGS * NREGS))) {
-                  int v_2 = w[2].id - UOP_MOV_RR;
-                  if ((v_2 / NREGS == x1) && (v_2 % NREGS == x0)) {
-                    if (is_jmp_res(&w[3]) != 0) {
-                      memset(o, 0, sizeof(PendingOp));
-                      o->id = UOP_ADD_RI_INC_MOV_JMP + (x0 * NREGS + x1) * NREGS + x2;
-                      o->hv[H_A] = w[0].hv[H_A];
-                      o->hv[H_B] = w[1].hv[H_A];
-                      o->b_stub = w[0].b_stub;
-                      o->b_code = w[0].b_code;
-                      o->b2_stub = w[1].b_stub;
-                      o->b2_code = w[1].b_code;
-                      o->t_code = w[3].t_code;
-                      return 4;
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-      if (n >= 3) {
-        int v = w[0].id - UOP_ADD_RI;
-        int x0 = v / NREGS;
-        if (v % NREGS == x0) {
-          if ((w[1].id >= UOP_ADD_RI) && (w[1].id < (UOP_ADD_RI + NREGS * NREGS))) {
-            int v_1 = w[1].id - UOP_ADD_RI;
-            int x1 = v_1 / NREGS;
-            if (v_1 % NREGS == x1) {
-              if (is_jmp_res(&w[2]) != 0) {
-                memset(o, 0, sizeof(PendingOp));
-                o->id = UOP_ADD_RI_ADD_RI_JMP + x0 * NREGS + x1;
-                o->hv[H_A] = w[0].hv[H_A];
-                o->hv[H_B] = w[1].hv[H_A];
-                o->b_stub = w[0].b_stub;
-                o->b_code = w[0].b_code;
-                o->b2_stub = w[1].b_stub;
-                o->b2_code = w[1].b_code;
-                o->t_code = w[2].t_code;
-                return 3;
-              }
-            }
-          }
-        }
-        int v_1 = w[0].id - UOP_ADD_RI;
-        int x0_1 = v_1 / NREGS;
-        if (v_1 % NREGS == x0_1) {
-          if ((w[1].id >= UOP_MOV_RR) && (w[1].id < (UOP_MOV_RR + NREGS * NREGS))) {
-            int v_2 = w[1].id - UOP_MOV_RR;
-            int x1 = v_2 / NREGS;
-            int x2 = v_2 % NREGS;
-            if (x0_1 != x2) {
-              if (is_jmp_res(&w[2]) != 0) {
-                memset(o, 0, sizeof(PendingOp));
-                o->id = UOP_ADD_RI_MOV_DS_JMP + (x1 * NREGS + x0_1) * NREGS + x2;
-                o->hv[H_A] = w[0].hv[H_A];
-                o->b_stub = w[0].b_stub;
-                o->b_code = w[0].b_code;
-                o->t_code = w[2].t_code;
-                return 3;
-              }
-            }
-          }
-        }
-        int v_2 = w[0].id - UOP_ADD_RI;
-        int x0_2 = v_2 / NREGS;
-        if (v_2 % NREGS == x0_2) {
-          if ((w[1].id >= UOP_FMOV) && (w[1].id < (UOP_FMOV + NFREGS * NFREGS))) {
-            int v_3 = w[1].id - UOP_FMOV;
-            int x1 = v_3 / NFREGS;
-            int x2 = v_3 % NFREGS;
-            if (is_jmp_res(&w[2]) != 0) {
-              memset(o, 0, sizeof(PendingOp));
-              o->id = UOP_ADD_RI_FMOV_JMP + (x0_2 * NFREGS + x1) * NFREGS + x2;
-              o->hv[H_A] = w[0].hv[H_A];
-              o->b_stub = w[0].b_stub;
-              o->b_code = w[0].b_code;
-              o->t_code = w[2].t_code;
-              return 3;
-            }
-          }
-        }
-        int v_3 = w[0].id - UOP_ADD_RI;
-        int x0_3 = v_3 / NREGS;
-        int x1 = v_3 % NREGS;
-        if (x0_3 != x1) {
-          if ((w[1].id >= UOP_MOV_RR) && (w[1].id < (UOP_MOV_RR + NREGS * NREGS))) {
-            int v_4 = w[1].id - UOP_MOV_RR;
-            if ((v_4 / NREGS == x1) && (v_4 % NREGS == x0_3)) {
-              if (is_jmp_res(&w[2]) != 0) {
-                memset(o, 0, sizeof(PendingOp));
-                o->id = UOP_ADD_RI_MOV_SAME_JMP + x0_3 * NREGS + x1;
-                o->hv[H_A] = w[0].hv[H_A];
-                o->b_stub = w[0].b_stub;
-                o->b_code = w[0].b_code;
-                o->t_code = w[2].t_code;
-                return 3;
-              }
-            }
-          }
-        }
-      }
-      if (n >= 2) {
-        int v = w[0].id - UOP_ADD_RI;
-        int x0 = v / NREGS;
-        int x1 = v % NREGS;
-        if (is_jmp_res(&w[1]) != 0) {
-          memset(o, 0, sizeof(PendingOp));
-          o->id = UOP_ADD_RI_JMP + x0 * NREGS + x1;
-          o->hv[H_A] = w[0].hv[H_A];
-          o->b_stub = w[0].b_stub;
-          o->b_code = w[0].b_code;
-          o->t_code = w[1].t_code;
-          return 2;
-        }
-        int v_1 = w[0].id - UOP_ADD_RI;
-        int x0_1 = v_1 / NREGS;
-        if (v_1 % NREGS == x0_1) {
-          if ((w[1].id >= UOP_ADD_RI) && (w[1].id < (UOP_ADD_RI + NREGS * NREGS))) {
-            int v_2 = w[1].id - UOP_ADD_RI;
-            int x1_1 = v_2 / NREGS;
-            if (v_2 % NREGS == x1_1) {
-              memset(o, 0, sizeof(PendingOp));
-              o->id = UOP_ADD_RI_ADD_RI + x0_1 * NREGS + x1_1;
-              o->hv[H_A] = w[0].hv[H_A];
-              o->hv[H_B] = w[1].hv[H_A];
-              o->b_stub = w[0].b_stub;
-              o->b_code = w[0].b_code;
-              o->b2_stub = w[1].b_stub;
-              o->b2_code = w[1].b_code;
-              return 2;
-            }
-          }
-        }
-        int v_2 = w[0].id - UOP_ADD_RI;
-        int x0_2 = v_2 / NREGS;
-        if (v_2 % NREGS == x0_2) {
-          if ((w[1].id >= UOP_BGE_RI) && (w[1].id < (UOP_BGE_RI + NREGS))) {
-            int v_3 = w[1].id - UOP_BGE_RI;
-            if (v_3 == x0_2) {
-              memset(o, 0, sizeof(PendingOp));
-              o->id = UOP_ADD_RI_BGE_RI + x0_2;
-              o->hv[H_A] = w[0].hv[H_A];
-              o->hv[H_B] = w[1].hv[H_A];
-              o->b_stub = w[0].b_stub;
-              o->b_code = w[0].b_code;
-              o->t_stub = w[1].t_stub;
-              o->t_code = w[1].t_code;
-              return 2;
-            }
-          }
-        }
-        int v_3 = w[0].id - UOP_ADD_RI;
-        int x0_3 = v_3 / NREGS;
-        if (v_3 % NREGS == x0_3) {
-          if ((w[1].id >= UOP_BLT_RI) && (w[1].id < (UOP_BLT_RI + NREGS))) {
-            int v_4 = w[1].id - UOP_BLT_RI;
-            if (v_4 == x0_3) {
-              memset(o, 0, sizeof(PendingOp));
-              o->id = UOP_ADD_RI_BLT_RI + x0_3;
-              o->hv[H_A] = w[0].hv[H_A];
-              o->hv[H_B] = w[1].hv[H_A];
-              o->b_stub = w[0].b_stub;
-              o->b_code = w[0].b_code;
-              o->t_stub = w[1].t_stub;
-              o->t_code = w[1].t_code;
-              return 2;
-            }
-          }
-        }
-        int v_4 = w[0].id - UOP_ADD_RI;
-        int x0_4 = v_4 / NREGS;
-        if (v_4 % NREGS == x0_4) {
-          if ((w[1].id >= UOP_BGE_RR) && (w[1].id < (UOP_BGE_RR + NREGS * NREGS))) {
-            int v_5 = w[1].id - UOP_BGE_RR;
-            int x1_1 = v_5 % NREGS;
-            if (v_5 / NREGS == x0_4) {
-              memset(o, 0, sizeof(PendingOp));
-              o->id = UOP_ADD_RI_BGE_RR + x0_4 * NREGS + x1_1;
-              o->hv[H_A] = w[0].hv[H_A];
-              o->b_stub = w[0].b_stub;
-              o->b_code = w[0].b_code;
-              o->t_stub = w[1].t_stub;
-              o->t_code = w[1].t_code;
-              return 2;
-            }
-          }
-        }
-        int v_5 = w[0].id - UOP_ADD_RI;
-        int x0_5 = v_5 / NREGS;
-        if (v_5 % NREGS == x0_5) {
-          if ((w[1].id >= UOP_BLT_RR) && (w[1].id < (UOP_BLT_RR + NREGS * NREGS))) {
-            int v_6 = w[1].id - UOP_BLT_RR;
-            int x1_1 = v_6 % NREGS;
-            if (v_6 / NREGS == x0_5) {
-              memset(o, 0, sizeof(PendingOp));
-              o->id = UOP_ADD_RI_BLT_RR + x0_5 * NREGS + x1_1;
-              o->hv[H_A] = w[0].hv[H_A];
-              o->b_stub = w[0].b_stub;
-              o->b_code = w[0].b_code;
-              o->t_stub = w[1].t_stub;
-              o->t_code = w[1].t_code;
-              return 2;
-            }
-          }
-        }
-        int v_6 = w[0].id - UOP_ADD_RI;
-        int x0_6 = v_6 / NREGS;
-        int x1_1 = v_6 % NREGS;
-        if ((w[1].id >= UOP_MOV_RR) && (w[1].id < (UOP_MOV_RR + NREGS * NREGS))) {
-          int v_7 = w[1].id - UOP_MOV_RR;
-          int x2 = v_7 / NREGS;
-          if (v_7 % NREGS == x0_6) {
-            if (x2 != x0_6) {
-              memset(o, 0, sizeof(PendingOp));
-              o->id = UOP_ADD_RI_MOV + (x0_6 * NREGS + x1_1) * NREGS + x2;
-              o->hv[H_A] = w[0].hv[H_A];
-              o->b_stub = w[0].b_stub;
-              o->b_code = w[0].b_code;
-              return 2;
-            }
-          }
-        }
-      }
-      break;
-    }
-    case UOP_LOAD_FP ... UOP_LOAD_FP + NREGS - 1: {
-      if (n >= 3) {
-        int v = w[0].id - UOP_LOAD_FP;
-        if ((w[1].id >= UOP_ADD_RR) && (w[1].id < (UOP_ADD_RR + NREGS * NREGS * NREGS))) {
-          int v_1 = w[1].id - UOP_ADD_RR;
-          int ra = v_1 / NREGS % NREGS;
-          int rb = v_1 % NREGS;
-          if ((v_1 / (NREGS * NREGS) == v) && ((ra == v) || (rb == v))) {
-            int x1 = (ra == v) ? rb : ra;
-            if (x1 != v) {
-              if ((w[2].id >= UOP_MOV_RR) && (w[2].id < (UOP_MOV_RR + NREGS * NREGS))) {
-                int v_2 = w[2].id - UOP_MOV_RR;
-                if ((v_2 / NREGS == x1) && (v_2 % NREGS == v)) {
+          if ((w[1].id >= UOP_GUARD_SHAPE) && (w[1].id < (UOP_GUARD_SHAPE + NREGS))) {
+            int v_2 = w[1].id - UOP_GUARD_SHAPE;
+            if (v_2 == x0_1) {
+              if ((w[2].id >= UOP_UNBOX_PTR) && (w[2].id < (UOP_UNBOX_PTR + NREGS))) {
+                int v_3 = w[2].id - UOP_UNBOX_PTR;
+                if (v_3 == x0_1) {
                   memset(o, 0, sizeof(PendingOp));
-                  o->id = UOP_LOAD_FP_ADD_RR_MOV + v * NREGS + x1;
-                  o->hv[H_A] = w[0].hv[H_A];
+                  o->id = UOP_GET_FIELD_GUARD_SHAPE_UNBOX + x0_1 * NREGS + x1_1;
+                  o->qhint = w[1].qhint;
+                  o->hv[H_A] = w[1].hv[H_A];
+                  o->hv[H_B] = w[0].hv[H_A];
                   o->b_stub = w[1].b_stub;
                   o->b_code = w[1].b_code;
                   return 3;
@@ -10161,124 +10068,80 @@ static int uop_try_fuse(const PendingOp *w, int n, PendingOp *o) {
         }
       }
       if (n >= 2) {
-        int v = w[0].id - UOP_LOAD_FP;
+        int v = w[0].id - UOP_GET_FIELD;
+        int x0 = v / NREGS;
+        int x1 = v % NREGS;
+        if ((w[1].id >= UOP_BNE_RI) && (w[1].id < (UOP_BNE_RI + NREGS))) {
+          int v_1 = w[1].id - UOP_BNE_RI;
+          if (v_1 == x0) {
+            memset(o, 0, sizeof(PendingOp));
+            o->id = UOP_GET_FIELD_BNE_RI + x0 * NREGS + x1;
+            o->hv[H_A] = w[0].hv[H_A];
+            o->hv[H_B] = w[1].hv[H_A];
+            o->t_stub = w[1].t_stub;
+            o->t_code = w[1].t_code;
+            return 2;
+          }
+        }
+        int v_1 = w[0].id - UOP_GET_FIELD;
+        int x0_1 = v_1 / NREGS;
+        int x1_1 = v_1 % NREGS;
+        if ((w[1].id >= UOP_BEQ_RI) && (w[1].id < (UOP_BEQ_RI + NREGS))) {
+          int v_2 = w[1].id - UOP_BEQ_RI;
+          if (v_2 == x0_1) {
+            memset(o, 0, sizeof(PendingOp));
+            o->id = UOP_GET_FIELD_BEQ_RI + x0_1 * NREGS + x1_1;
+            o->hv[H_A] = w[0].hv[H_A];
+            o->hv[H_B] = w[1].hv[H_A];
+            o->t_stub = w[1].t_stub;
+            o->t_code = w[1].t_code;
+            return 2;
+          }
+        }
+        int v_2 = w[0].id - UOP_GET_FIELD;
+        int x0_2 = v_2 / NREGS;
+        int x1_2 = v_2 % NREGS;
+        if ((w[1].id >= UOP_BLE_RI) && (w[1].id < (UOP_BLE_RI + NREGS))) {
+          int v_3 = w[1].id - UOP_BLE_RI;
+          if (v_3 == x0_2) {
+            memset(o, 0, sizeof(PendingOp));
+            o->id = UOP_GET_FIELD_BLE_RI + x0_2 * NREGS + x1_2;
+            o->hv[H_A] = w[0].hv[H_A];
+            o->hv[H_B] = w[1].hv[H_A];
+            o->t_stub = w[1].t_stub;
+            o->t_code = w[1].t_code;
+            return 2;
+          }
+        }
+        int v_3 = w[0].id - UOP_GET_FIELD;
+        int x0_3 = v_3 / NREGS;
+        int x1_3 = v_3 % NREGS;
         if (is_jmp_res(&w[1]) != 0) {
           memset(o, 0, sizeof(PendingOp));
-          o->id = UOP_LOAD_FP_JMP + v;
+          o->id = UOP_GET_FIELD_JMP + x0_3 * NREGS + x1_3;
           o->hv[H_A] = w[0].hv[H_A];
           o->t_code = w[1].t_code;
           return 2;
         }
-        int v_1 = w[0].id - UOP_LOAD_FP;
-        if ((w[1].id >= UOP_ADD_RR) && (w[1].id < (UOP_ADD_RR + NREGS * NREGS * NREGS))) {
-          int v_2 = w[1].id - UOP_ADD_RR;
-          int ra = v_2 / NREGS % NREGS;
-          int rb = v_2 % NREGS;
-          if ((v_2 / (NREGS * NREGS) == v_1) && ((ra == v_1) || (rb == v_1))) {
-            int x1 = (ra == v_1) ? rb : ra;
-            if (x1 != v_1) {
-              memset(o, 0, sizeof(PendingOp));
-              o->id = UOP_LOAD_FP_ADD_RR + v_1 * NREGS + x1;
-              o->hv[H_A] = w[0].hv[H_A];
-              o->b_stub = w[1].b_stub;
-              o->b_code = w[1].b_code;
-              return 2;
-            }
-          }
-        }
-        int v_2 = w[0].id - UOP_LOAD_FP;
-        if ((w[1].id >= UOP_GUARD_INT) && (w[1].id < (UOP_GUARD_INT + NREGS))) {
-          int v_3 = w[1].id - UOP_GUARD_INT;
-          if (v_3 == v_2) {
-            memset(o, 0, sizeof(PendingOp));
-            o->id = UOP_LOAD_FP_GUARD_INT + v_2;
-            o->hv[H_A] = w[0].hv[H_A];
-            o->b_stub = w[1].b_stub;
-            o->b_code = w[1].b_code;
-            return 2;
-          }
-        }
-        int v_3 = w[0].id - UOP_LOAD_FP;
-        if ((w[1].id >= UOP_GUARD_DBL) && (w[1].id < (UOP_GUARD_DBL + NREGS))) {
-          int v_4 = w[1].id - UOP_GUARD_DBL;
-          if (v_4 == v_3) {
-            memset(o, 0, sizeof(PendingOp));
-            o->id = UOP_LOAD_FP_GUARD_DBL + v_3;
-            o->hv[H_A] = w[0].hv[H_A];
-            o->b_stub = w[1].b_stub;
-            o->b_code = w[1].b_code;
-            return 2;
-          }
-        }
-        int v_4 = w[0].id - UOP_LOAD_FP;
-        if ((w[1].id >= UOP_GUARD_TABLE) && (w[1].id < (UOP_GUARD_TABLE + NREGS))) {
-          int v_5 = w[1].id - UOP_GUARD_TABLE;
-          if (v_5 == v_4) {
-            memset(o, 0, sizeof(PendingOp));
-            o->id = UOP_LOAD_FP_GUARD_TABLE + v_4;
-            o->hv[H_A] = w[0].hv[H_A];
-            o->b_stub = w[1].b_stub;
-            o->b_code = w[1].b_code;
-            return 2;
-          }
-        }
-        int v_5 = w[0].id - UOP_LOAD_FP;
-        if ((w[1].id >= UOP_LOAD_FP) && (w[1].id < (UOP_LOAD_FP + NREGS))) {
-          int v_6 = w[1].id - UOP_LOAD_FP;
-          if (v_5 != v_6) {
-            memset(o, 0, sizeof(PendingOp));
-            o->id = UOP_LOAD_FP2 + v_5 * NREGS + v_6;
-            o->hv[H_A] = w[0].hv[H_A];
-            o->hv[H_B] = w[1].hv[H_A];
-            return 2;
-          }
-        }
       }
       break;
     }
-    case UOP_XADD_FFK ... UOP_XADD_FFK + NFREGS * NFREGS - 1: {
+    case UOP_LOAD_FP ... UOP_LOAD_FP + NREGS - 1: {
       if (n >= 3) {
-        int v = w[0].id - UOP_XADD_FFK;
-        int x0 = v / NFREGS;
-        if (v % NFREGS == x0) {
-          if ((w[1].id >= UOP_FMOV_IMM) && (w[1].id < (UOP_FMOV_IMM + NFREGS))) {
-            int v_1 = w[1].id - UOP_FMOV_IMM;
-            if (v_1 != x0) {
-              if ((w[2].id >= UOP_XDIV_FFF) && (w[2].id < (UOP_XDIV_FFF + NFREGS * NFREGS * NFREGS))) {
-                int v_2 = w[2].id - UOP_XDIV_FFF;
-                int x2 = v_2 / (NFREGS * NFREGS);
-                if ((v_2 / NFREGS % NFREGS == v_1) && (v_2 % NFREGS == x0)) {
-                  memset(o, 0, sizeof(PendingOp));
-                  o->id = UOP_XADD_FFK_DIV_K + (x2 * NFREGS + x0) * NFREGS + v_1;
-                  o->hv[H_K64] = w[0].hv[H_K64];
-                  o->hv[H_K64B] = w[1].hv[H_K64];
-                  return 3;
-                }
-              }
-            }
-          }
-        }
-      }
-      break;
-    }
-    case UOP_ADD_RR ... UOP_ADD_RR + NREGS * NREGS * NREGS - 1: {
-      if (n >= 3) {
-        int v = w[0].id - UOP_ADD_RR;
-        int x0 = v / (NREGS * NREGS);
-        int x1 = v / NREGS % NREGS;
-        int x2 = v % NREGS;
-        if ((w[1].id >= UOP_MOV_RR) && (w[1].id < (UOP_MOV_RR + NREGS * NREGS))) {
-          int v_1 = w[1].id - UOP_MOV_RR;
-          int x3 = v_1 / NREGS;
-          if (v_1 % NREGS == x0) {
-            if (((x1 == x3) || (x2 == x3)) && (x3 != x0)) {
-              int x4 = (x1 == x3) ? x2 : x1;
-              if (is_jmp_res(&w[2]) != 0) {
+        int v = w[0].id - UOP_LOAD_FP;
+        if ((w[1].id >= UOP_GUARD_SHAPE) && (w[1].id < (UOP_GUARD_SHAPE + NREGS))) {
+          int v_1 = w[1].id - UOP_GUARD_SHAPE;
+          if (v_1 == v) {
+            if ((w[2].id >= UOP_UNBOX_PTR) && (w[2].id < (UOP_UNBOX_PTR + NREGS))) {
+              int v_2 = w[2].id - UOP_UNBOX_PTR;
+              if (v_2 == v) {
                 memset(o, 0, sizeof(PendingOp));
-                o->id = UOP_ADD_RR_MOV_JMP + (x0 * NREGS + x4) * NREGS + x3;
-                o->b_stub = w[0].b_stub;
-                o->b_code = w[0].b_code;
-                o->t_code = w[2].t_code;
+                o->id = UOP_LOAD_FP_GUARD_SHAPE_UNBOX + v;
+                o->qhint = w[1].qhint;
+                o->hv[H_A] = w[1].hv[H_A];
+                o->hv[H_B] = w[0].hv[H_A];
+                o->b_stub = w[1].b_stub;
+                o->b_code = w[1].b_code;
                 return 3;
               }
             }
@@ -10286,246 +10149,74 @@ static int uop_try_fuse(const PendingOp *w, int n, PendingOp *o) {
         }
       }
       if (n >= 2) {
-        int v = w[0].id - UOP_ADD_RR;
-        int x0 = v / (NREGS * NREGS);
-        int x1 = v / NREGS % NREGS;
-        int x2 = v % NREGS;
-        if (is_jmp_res(&w[1]) != 0) {
-          memset(o, 0, sizeof(PendingOp));
-          o->id = UOP_ADD_RR_JMP + (x0 * NREGS + x1) * NREGS + x2;
-          o->b_stub = w[0].b_stub;
-          o->b_code = w[0].b_code;
-          o->t_code = w[1].t_code;
-          return 2;
-        }
-        int v_1 = w[0].id - UOP_ADD_RR;
-        int x0_1 = v_1 / (NREGS * NREGS);
-        int x1_1 = v_1 / NREGS % NREGS;
-        int x2_1 = v_1 % NREGS;
-        if ((w[1].id >= UOP_MOV_RR) && (w[1].id < (UOP_MOV_RR + NREGS * NREGS))) {
-          int v_2 = w[1].id - UOP_MOV_RR;
-          int x3 = v_2 / NREGS;
-          if (v_2 % NREGS == x0_1) {
-            if (((x1_1 == x3) || (x2_1 == x3)) && (x3 != x0_1)) {
-              int x4 = (x1_1 == x3) ? x2_1 : x1_1;
-              memset(o, 0, sizeof(PendingOp));
-              o->id = UOP_ADD_RR_MOV + (x0_1 * NREGS + x4) * NREGS + x3;
-              o->b_stub = w[0].b_stub;
-              o->b_code = w[0].b_code;
-              return 2;
-            }
-          }
-        }
-      }
-      break;
-    }
-    case UOP_MOV_RR ... UOP_MOV_RR + NREGS * NREGS - 1: {
-      if (n >= 2) {
-        int v = w[0].id - UOP_MOV_RR;
-        int x0 = v / NREGS;
-        int x1 = v % NREGS;
-        if (is_jmp_res(&w[1]) != 0) {
-          memset(o, 0, sizeof(PendingOp));
-          o->id = UOP_MOV_RR_JMP + x0 * NREGS + x1;
-          o->t_code = w[1].t_code;
-          return 2;
-        }
-        int v_1 = w[0].id - UOP_MOV_RR;
-        int x0_1 = v_1 % NREGS;
-        if (v_1 / NREGS == 0) {
-          if (w[1].id == UOP_RET) {
+        int v = w[0].id - UOP_LOAD_FP;
+        if ((w[1].id >= UOP_GUARD_INT) && (w[1].id < (UOP_GUARD_INT + NREGS))) {
+          int v_1 = w[1].id - UOP_GUARD_INT;
+          if (v_1 == v) {
             memset(o, 0, sizeof(PendingOp));
-            o->id = UOP_MOV_RR_RET + x0_1;
+            o->id = UOP_LOAD_FP_GUARD_INT + v;
+            o->hv[H_A] = w[0].hv[H_A];
+            o->b_stub = w[1].b_stub;
+            o->b_code = w[1].b_code;
             return 2;
           }
         }
-        int v_2 = w[0].id - UOP_MOV_RR;
-        int x0_2 = v_2 / NREGS;
-        int x1_1 = v_2 % NREGS;
-        if ((w[1].id >= UOP_G2F) && (w[1].id < (UOP_G2F + NFREGS * NREGS))) {
-          int v_3 = w[1].id - UOP_G2F;
-          int x2 = v_3 / NREGS;
-          if (v_3 % NREGS == x0_2) {
+        int v_1 = w[0].id - UOP_LOAD_FP;
+        if ((w[1].id >= UOP_UNBOX_PTR) && (w[1].id < (UOP_UNBOX_PTR + NREGS))) {
+          int v_2 = w[1].id - UOP_UNBOX_PTR;
+          if (v_2 == v_1) {
             memset(o, 0, sizeof(PendingOp));
-            o->id = UOP_MOV_RR_G2F + (x2 * NREGS + x0_2) * NREGS + x1_1;
+            o->id = UOP_LOAD_FP_P + v_1;
+            o->hv[H_A] = w[0].hv[H_A];
             return 2;
           }
         }
-      }
-      break;
-    }
-    case UOP_FMOV ... UOP_FMOV + NFREGS * NFREGS - 1: {
-      if (n >= 2) {
-        int v = w[0].id - UOP_FMOV;
-        int x0 = v / NFREGS;
-        int x1 = v % NFREGS;
-        if (is_jmp_res(&w[1]) != 0) {
-          memset(o, 0, sizeof(PendingOp));
-          o->id = UOP_FMOV_JMP + x0 * NFREGS + x1;
-          o->t_code = w[1].t_code;
-          return 2;
-        }
-      }
-      break;
-    }
-    case UOP_BGE_RR ... UOP_BGE_RR + NREGS * NREGS - 1: {
-      if (n >= 2) {
-        int v = w[0].id - UOP_BGE_RR;
-        int x0 = v / NREGS;
-        int x1 = v % NREGS;
-        if (is_jmp_res(&w[1]) != 0) {
-          memset(o, 0, sizeof(PendingOp));
-          o->id = UOP_BGE_RR_JMP + x0 * NREGS + x1;
-          o->t_stub = w[0].t_stub;
-          o->t_code = w[0].t_code;
-          o->b_code = w[1].t_code;
-          return 2;
-        }
-      }
-      break;
-    }
-    case UOP_BLT_RR ... UOP_BLT_RR + NREGS * NREGS - 1: {
-      if (n >= 2) {
-        int v = w[0].id - UOP_BLT_RR;
-        int x0 = v / NREGS;
-        int x1 = v % NREGS;
-        if (is_jmp_res(&w[1]) != 0) {
-          memset(o, 0, sizeof(PendingOp));
-          o->id = UOP_BLT_RR_JMP + x0 * NREGS + x1;
-          o->t_stub = w[0].t_stub;
-          o->t_code = w[0].t_code;
-          o->b_code = w[1].t_code;
-          return 2;
-        }
-      }
-      break;
-    }
-    case UOP_BGE_RI ... UOP_BGE_RI + NREGS - 1: {
-      if (n >= 2) {
-        int v = w[0].id - UOP_BGE_RI;
-        if (is_jmp_res(&w[1]) != 0) {
-          memset(o, 0, sizeof(PendingOp));
-          o->id = UOP_BGE_RI_JMP + v;
-          o->hv[H_A] = w[0].hv[H_A];
-          o->t_stub = w[0].t_stub;
-          o->t_code = w[0].t_code;
-          o->b_code = w[1].t_code;
-          return 2;
-        }
-      }
-      break;
-    }
-    case UOP_BLT_RI ... UOP_BLT_RI + NREGS - 1: {
-      if (n >= 2) {
-        int v = w[0].id - UOP_BLT_RI;
-        if (is_jmp_res(&w[1]) != 0) {
-          memset(o, 0, sizeof(PendingOp));
-          o->id = UOP_BLT_RI_JMP + v;
-          o->hv[H_A] = w[0].hv[H_A];
-          o->t_stub = w[0].t_stub;
-          o->t_code = w[0].t_code;
-          o->b_code = w[1].t_code;
-          return 2;
-        }
-      }
-      break;
-    }
-    case UOP_LOAD_GLOBAL ... UOP_LOAD_GLOBAL + NREGS - 1: {
-      if (n >= 2) {
-        int v = w[0].id - UOP_LOAD_GLOBAL;
-        if (is_jmp_res(&w[1]) != 0) {
-          memset(o, 0, sizeof(PendingOp));
-          o->id = UOP_LOAD_GLOBAL_JMP + v;
-          o->hv[H_A] = w[0].hv[H_A];
-          o->t_code = w[1].t_code;
-          return 2;
-        }
-      }
-      break;
-    }
-    case UOP_BOX_INT ... UOP_BOX_INT + NREGS - 1: {
-      if (n >= 2) {
-        int v = w[0].id - UOP_BOX_INT;
-        if (v == 0) {
-          if (w[1].id == UOP_RET) {
+        int v_2 = w[0].id - UOP_LOAD_FP;
+        if ((w[1].id >= UOP_STORE_FP) && (w[1].id < (UOP_STORE_FP + NREGS))) {
+          int v_3 = w[1].id - UOP_STORE_FP;
+          if (v_3 == v_2) {
             memset(o, 0, sizeof(PendingOp));
-            o->id = UOP_BOX_INT_RET;
-            return 2;
-          }
-        }
-        int v_1 = w[0].id - UOP_BOX_INT;
-        if ((w[1].id >= UOP_SET_FIELD_ADD) && (w[1].id < (UOP_SET_FIELD_ADD + NREGS * NREGS))) {
-          int v_2 = w[1].id - UOP_SET_FIELD_ADD;
-          int x1 = v_2 / NREGS;
-          if (v_2 % NREGS == v_1) {
-            if (x1 != v_1) {
-              memset(o, 0, sizeof(PendingOp));
-              o->id = UOP_BOX_INT_SET_FIELD_ADD + x1 * NREGS + v_1;
-              o->hv[H_A] = w[1].hv[H_A];
-              o->hv[H_B] = w[1].hv[H_B];
-              return 2;
-            }
-          }
-        }
-      }
-      break;
-    }
-    case UOP_F2G ... UOP_F2G + NREGS * NFREGS - 1: {
-      if (n >= 2) {
-        int v = w[0].id - UOP_F2G;
-        int x0 = v % NFREGS;
-        if (v / NFREGS == 0) {
-          if (w[1].id == UOP_RET) {
-            memset(o, 0, sizeof(PendingOp));
-            o->id = UOP_F2G_RET + x0;
-            return 2;
-          }
-        }
-        int v_1 = w[0].id - UOP_F2G;
-        int x0_1 = v_1 / NFREGS;
-        int x1 = v_1 % NFREGS;
-        if ((w[1].id >= UOP_MOV_RR) && (w[1].id < (UOP_MOV_RR + NREGS * NREGS))) {
-          int v_2 = w[1].id - UOP_MOV_RR;
-          int x2 = v_2 / NREGS;
-          if (v_2 % NREGS == x0_1) {
-            if (x2 != x0_1) {
-              memset(o, 0, sizeof(PendingOp));
-              o->id = UOP_F2G_MOV_RR + (x2 * NREGS + x0_1) * NFREGS + x1;
-              return 2;
-            }
-          }
-        }
-        int v_2 = w[0].id - UOP_F2G;
-        int x0_2 = v_2 / NFREGS;
-        int x1_1 = v_2 % NFREGS;
-        if ((w[1].id >= UOP_SWAP_RR) && (w[1].id < (UOP_SWAP_RR + NREGS * NREGS))) {
-          int v_3 = w[1].id - UOP_SWAP_RR;
-          int ra = v_3 / NREGS;
-          int rb = v_3 % NREGS;
-          if ((ra == x0_2) || (rb == x0_2)) {
-            int x2 = (ra == x0_2) ? rb : ra;
-            if (x2 != x0_2) {
-              memset(o, 0, sizeof(PendingOp));
-              o->id = UOP_F2G_SWAP_RR + (x0_2 * NREGS + x2) * NFREGS + x1_1;
-              return 2;
-            }
-          }
-        }
-      }
-      break;
-    }
-    case UOP_MUL_RI ... UOP_MUL_RI + NREGS * NREGS - 1: {
-      if (n >= 2) {
-        int v = w[0].id - UOP_MUL_RI;
-        int x0 = v / NREGS;
-        int x1 = v % NREGS;
-        if ((w[1].id >= UOP_ADD_RI) && (w[1].id < (UOP_ADD_RI + NREGS * NREGS))) {
-          int v_1 = w[1].id - UOP_ADD_RI;
-          if ((v_1 / NREGS == x0) && (v_1 % NREGS == x0)) {
-            memset(o, 0, sizeof(PendingOp));
-            o->id = UOP_MUL_RI_ADD_RI + x0 * NREGS + x1;
+            o->id = UOP_LOAD_FP_STORE_FP + v_2;
             o->hv[H_A] = w[0].hv[H_A];
             o->hv[H_B] = w[1].hv[H_A];
+            return 2;
+          }
+        }
+      }
+      break;
+    }
+    case UOP_GUARD_TABLE ... UOP_GUARD_TABLE + NREGS - 1: {
+      if (n >= 3) {
+        int v = w[0].id - UOP_GUARD_TABLE;
+        if ((w[1].id >= UOP_GUARD_SHAPE) && (w[1].id < (UOP_GUARD_SHAPE + NREGS))) {
+          int v_1 = w[1].id - UOP_GUARD_SHAPE;
+          if (v_1 == v) {
+            if ((w[2].id >= UOP_UNBOX_PTR) && (w[2].id < (UOP_UNBOX_PTR + NREGS))) {
+              int v_2 = w[2].id - UOP_UNBOX_PTR;
+              if (v_2 == v) {
+                memset(o, 0, sizeof(PendingOp));
+                o->id = UOP_GUARD_TABLE_SHAPE_UNBOX + v;
+                o->qhint = w[1].qhint;
+                o->hv[H_A] = w[1].hv[H_A];
+                o->b_stub = w[0].b_stub;
+                o->b_code = w[0].b_code;
+                o->b2_stub = w[1].b_stub;
+                o->b2_code = w[1].b_code;
+                return 3;
+              }
+            }
+          }
+        }
+      }
+      if (n >= 2) {
+        int v = w[0].id - UOP_GUARD_TABLE;
+        if ((w[1].id >= UOP_GUARD_SHAPE) && (w[1].id < (UOP_GUARD_SHAPE + NREGS))) {
+          int v_1 = w[1].id - UOP_GUARD_SHAPE;
+          if (v_1 == v) {
+            memset(o, 0, sizeof(PendingOp));
+            o->id = UOP_GUARD_TABLE_SHAPE + v;
+            o->qhint = w[1].qhint;
+            o->hv[H_A] = w[1].hv[H_A];
             o->b_stub = w[0].b_stub;
             o->b_code = w[0].b_code;
             o->b2_stub = w[1].b_stub;
@@ -10536,74 +10227,86 @@ static int uop_try_fuse(const PendingOp *w, int n, PendingOp *o) {
       }
       break;
     }
-    case UOP_XMUL_FFK ... UOP_XMUL_FFK + NFREGS * NFREGS - 1: {
+    case UOP_GUARD_GROW ... UOP_GUARD_GROW + NREGS - 1: {
+      if (n >= 3) {
+        int v = w[0].id - UOP_GUARD_GROW;
+        if ((w[1].id >= UOP_GUARD_SHAPE) && (w[1].id < (UOP_GUARD_SHAPE + NREGS))) {
+          int v_1 = w[1].id - UOP_GUARD_SHAPE;
+          if (v_1 == v) {
+            if ((w[2].id >= UOP_UNBOX_PTR) && (w[2].id < (UOP_UNBOX_PTR + NREGS))) {
+              int v_2 = w[2].id - UOP_UNBOX_PTR;
+              if (v_2 == v) {
+                memset(o, 0, sizeof(PendingOp));
+                o->id = UOP_GUARD_GROW_SHAPE_UNBOX + v;
+                o->qhint = w[1].qhint;
+                o->hv[H_A] = w[1].hv[H_A];
+                o->b_stub = w[0].b_stub;
+                o->b_code = w[0].b_code;
+                o->b2_stub = w[1].b_stub;
+                o->b2_code = w[1].b_code;
+                return 3;
+              }
+            }
+          }
+        }
+      }
       if (n >= 2) {
-        int v = w[0].id - UOP_XMUL_FFK;
-        int x0 = v / NFREGS;
-        int x1 = v % NFREGS;
-        if ((w[1].id >= UOP_XADD_FFK) && (w[1].id < (UOP_XADD_FFK + NFREGS * NFREGS))) {
-          int v_1 = w[1].id - UOP_XADD_FFK;
-          if ((v_1 / NFREGS == x0) && (v_1 % NFREGS == x0)) {
+        int v = w[0].id - UOP_GUARD_GROW;
+        if ((w[1].id >= UOP_GUARD_SHAPE) && (w[1].id < (UOP_GUARD_SHAPE + NREGS))) {
+          int v_1 = w[1].id - UOP_GUARD_SHAPE;
+          if (v_1 == v) {
             memset(o, 0, sizeof(PendingOp));
-            o->id = UOP_XMUL_XADD_FFKK + x0 * NFREGS + x1;
-            o->hv[H_K64] = w[0].hv[H_K64];
-            o->hv[H_K64B] = w[1].hv[H_K64];
+            o->id = UOP_GUARD_GROW_SHAPE + v;
+            o->qhint = w[1].qhint;
+            o->hv[H_A] = w[1].hv[H_A];
+            o->b_stub = w[0].b_stub;
+            o->b_code = w[0].b_code;
+            o->b2_stub = w[1].b_stub;
+            o->b2_code = w[1].b_code;
             return 2;
           }
         }
       }
       break;
     }
-    case UOP_LOAD_FP_F ... UOP_LOAD_FP_F + NFREGS - 1: {
+    case UOP_GUARD_SHAPE ... UOP_GUARD_SHAPE + NREGS - 1: {
+      if (n >= 3) {
+        int v = w[0].id - UOP_GUARD_SHAPE;
+        if ((w[1].id >= UOP_UNBOX_PTR) && (w[1].id < (UOP_UNBOX_PTR + NREGS))) {
+          int v_1 = w[1].id - UOP_UNBOX_PTR;
+          if (v_1 == v) {
+            if ((w[2].id >= UOP_GROW_GET_U8) && (w[2].id < (UOP_GROW_GET_U8 + NREGS * NREGS * NREGS))) {
+              int v_2 = w[2].id - UOP_GROW_GET_U8;
+              int x1 = v_2 % NREGS;
+              if ((v_2 / (NREGS * NREGS) == v) && (v_2 / NREGS % NREGS == v)) {
+                if (v != x1) {
+                  memset(o, 0, sizeof(PendingOp));
+                  o->id = UOP_GUARD_SHAPE_UNBOX_GROW_GET_U8 + v * NREGS + x1;
+                  o->qhint = w[0].qhint;
+                  o->hv[H_A] = w[0].hv[H_A];
+                  o->b_stub = w[0].b_stub;
+                  o->b_code = w[0].b_code;
+                  o->b2_stub = w[2].b_stub;
+                  o->b2_code = w[2].b_code;
+                  return 3;
+                }
+              }
+            }
+          }
+        }
+      }
       if (n >= 2) {
-        int v = w[0].id - UOP_LOAD_FP_F;
-        if ((w[1].id >= UOP_LOAD_FP_F) && (w[1].id < (UOP_LOAD_FP_F + NFREGS))) {
-          int v_1 = w[1].id - UOP_LOAD_FP_F;
-          if (v != v_1) {
+        int v = w[0].id - UOP_GUARD_SHAPE;
+        if ((w[1].id >= UOP_UNBOX_PTR) && (w[1].id < (UOP_UNBOX_PTR + NREGS))) {
+          int v_1 = w[1].id - UOP_UNBOX_PTR;
+          if (v_1 == v) {
             memset(o, 0, sizeof(PendingOp));
-            o->id = UOP_LOAD_FP_F2 + v * NFREGS + v_1;
+            o->id = UOP_GUARD_SHAPE_UNBOX + v;
+            o->qhint = w[0].qhint;
             o->hv[H_A] = w[0].hv[H_A];
-            o->hv[H_B] = w[1].hv[H_A];
+            o->b_stub = w[0].b_stub;
+            o->b_code = w[0].b_code;
             return 2;
-          }
-        }
-      }
-      break;
-    }
-    case UOP_BOX_PTR ... UOP_BOX_PTR + NREGS - 1: {
-      if (n >= 2) {
-        int v = w[0].id - UOP_BOX_PTR;
-        if ((w[1].id >= UOP_SET_FIELD_ADD) && (w[1].id < (UOP_SET_FIELD_ADD + NREGS * NREGS))) {
-          int v_1 = w[1].id - UOP_SET_FIELD_ADD;
-          int x1 = v_1 / NREGS;
-          if (v_1 % NREGS == v) {
-            if (x1 != v) {
-              memset(o, 0, sizeof(PendingOp));
-              o->id = UOP_BOX_PTR_SET_FIELD_ADD + x1 * NREGS + v;
-              o->hv[H_A] = w[1].hv[H_A];
-              o->hv[H_B] = w[1].hv[H_B];
-              return 2;
-            }
-          }
-        }
-      }
-      break;
-    }
-    case UOP_MOV_IMM ... UOP_MOV_IMM + NREGS - 1: {
-      if (n >= 2) {
-        int v = w[0].id - UOP_MOV_IMM;
-        if ((w[1].id >= UOP_SET_FIELD_ADD) && (w[1].id < (UOP_SET_FIELD_ADD + NREGS * NREGS))) {
-          int v_1 = w[1].id - UOP_SET_FIELD_ADD;
-          int x1 = v_1 / NREGS;
-          if (v_1 % NREGS == v) {
-            if (x1 != v) {
-              memset(o, 0, sizeof(PendingOp));
-              o->id = UOP_MOV_IMM_SET_FIELD_ADD + x1 * NREGS + v;
-              o->hv[H_A] = w[1].hv[H_A];
-              o->hv[H_B] = w[1].hv[H_B];
-              o->hv[H_K64] = w[0].hv[H_K64];
-              return 2;
-            }
           }
         }
       }
@@ -10634,85 +10337,13 @@ static int uop_try_fuse(const PendingOp *w, int n, PendingOp *o) {
           }
         }
         int v_2 = w[0].id - UOP_UNBOX_PTR;
-        if ((w[1].id >= UOP_SET_FIELD) && (w[1].id < (UOP_SET_FIELD + NREGS * NREGS))) {
-          int v_3 = w[1].id - UOP_SET_FIELD;
-          int x1 = v_3 % NREGS;
-          if (v_3 / NREGS == v_2) {
-            if (v_2 != x1) {
-              memset(o, 0, sizeof(PendingOp));
-              o->id = UOP_UNBOX_PTR_SET_FIELD + v_2 * NREGS + x1;
-              o->hv[H_A] = w[1].hv[H_A];
-              return 2;
-            }
-          }
-        }
-      }
-      break;
-    }
-    case UOP_GUARD_TABLE ... UOP_GUARD_TABLE + NREGS - 1: {
-      if (n >= 2) {
-        int v = w[0].id - UOP_GUARD_TABLE;
-        if ((w[1].id >= UOP_GUARD_SHAPE) && (w[1].id < (UOP_GUARD_SHAPE + NREGS))) {
-          int v_1 = w[1].id - UOP_GUARD_SHAPE;
-          if (v_1 == v) {
-            if (same_bail(&w[0], &w[1]) != 0) {
-              memset(o, 0, sizeof(PendingOp));
-              o->id = UOP_GUARD_TABLE_SHAPE + v;
-              o->hv[H_A] = w[1].hv[H_A];
-              o->b_stub = w[0].b_stub;
-              o->b_code = w[0].b_code;
-              return 2;
-            }
-          }
-        }
-      }
-      break;
-    }
-    case UOP_GUARD_CLOSURE ... UOP_GUARD_CLOSURE + NREGS - 1: {
-      if (n >= 2) {
-        int v = w[0].id - UOP_GUARD_CLOSURE;
-        if ((w[1].id >= UOP_GUARD_PROTO) && (w[1].id < (UOP_GUARD_PROTO + NREGS))) {
-          int v_1 = w[1].id - UOP_GUARD_PROTO;
-          if (v_1 == v) {
-            if (same_bail(&w[0], &w[1]) != 0) {
-              memset(o, 0, sizeof(PendingOp));
-              o->id = UOP_GUARD_CLOSURE_PROTO + v;
-              o->hv[H_K64] = w[1].hv[H_K64];
-              o->b_stub = w[0].b_stub;
-              o->b_code = w[0].b_code;
-              return 2;
-            }
-          }
-        }
-      }
-      break;
-    }
-    case UOP_GUARD_INT ... UOP_GUARD_INT + NREGS - 1: {
-      if (n >= 2) {
-        int v = w[0].id - UOP_GUARD_INT;
-        if ((w[1].id >= UOP_GUARD_INT) && (w[1].id < (UOP_GUARD_INT + NREGS))) {
-          int v_1 = w[1].id - UOP_GUARD_INT;
-          if (same_bail(&w[0], &w[1]) != 0) {
+        if ((w[1].id >= UOP_SET_FIELD_F) && (w[1].id < (UOP_SET_FIELD_F + NREGS * NFREGS))) {
+          int v_3 = w[1].id - UOP_SET_FIELD_F;
+          int x1 = v_3 % NFREGS;
+          if (v_3 / NFREGS == v_2) {
             memset(o, 0, sizeof(PendingOp));
-            o->id = UOP_GUARD_INT_INT + v * NREGS + v_1;
-            o->b_stub = w[0].b_stub;
-            o->b_code = w[0].b_code;
-            return 2;
-          }
-        }
-      }
-      break;
-    }
-    case UOP_GUARD_DBL ... UOP_GUARD_DBL + NREGS - 1: {
-      if (n >= 2) {
-        int v = w[0].id - UOP_GUARD_DBL;
-        if ((w[1].id >= UOP_GUARD_DBL) && (w[1].id < (UOP_GUARD_DBL + NREGS))) {
-          int v_1 = w[1].id - UOP_GUARD_DBL;
-          if (same_bail(&w[0], &w[1]) != 0) {
-            memset(o, 0, sizeof(PendingOp));
-            o->id = UOP_GUARD_DBL_DBL + v * NREGS + v_1;
-            o->b_stub = w[0].b_stub;
-            o->b_code = w[0].b_code;
+            o->id = UOP_UNBOX_PTR_SET_FIELD_F + v_2 * NFREGS + x1;
+            o->hv[H_A] = w[1].hv[H_A];
             return 2;
           }
         }
@@ -10733,75 +10364,124 @@ static int uop_try_fuse(const PendingOp *w, int n, PendingOp *o) {
       }
       break;
     }
-    case UOP_G2F ... UOP_G2F + NFREGS * NREGS - 1: {
+    case UOP_ADD_RI ... UOP_ADD_RI + NREGS * NREGS - 1: {
       if (n >= 2) {
-        int v = w[0].id - UOP_G2F;
+        int v = w[0].id - UOP_ADD_RI;
         int x0 = v / NREGS;
-        int x1 = v % NREGS;
-        if ((w[1].id >= UOP_XMUL_FFK) && (w[1].id < (UOP_XMUL_FFK + NFREGS * NFREGS))) {
-          int v_1 = w[1].id - UOP_XMUL_FFK;
-          int x2 = v_1 / NFREGS;
-          if (v_1 % NFREGS == x0) {
+        if (v % NREGS == x0) {
+          if (is_jmp_res(&w[1]) != 0) {
             memset(o, 0, sizeof(PendingOp));
-            o->id = UOP_G2F_XMUL_FFK + (x2 * NFREGS + x0) * NREGS + x1;
-            o->hv[H_K64] = w[1].hv[H_K64];
+            o->id = UOP_ADD_RI_JMP + x0;
+            o->hv[H_A] = w[0].hv[H_A];
+            o->b_stub = w[0].b_stub;
+            o->b_code = w[0].b_code;
+            o->t_code = w[1].t_code;
             return 2;
-          }
-        }
-        int v_1 = w[0].id - UOP_G2F;
-        int x0_1 = v_1 / NREGS;
-        int x1_1 = v_1 % NREGS;
-        if ((w[1].id >= UOP_XMUL_FFF) && (w[1].id < (UOP_XMUL_FFF + NFREGS * NFREGS * NFREGS))) {
-          int v_2 = w[1].id - UOP_XMUL_FFF;
-          int x2 = v_2 / (NFREGS * NFREGS);
-          int ra = v_2 / NFREGS % NFREGS;
-          int rb = v_2 % NFREGS;
-          if (((ra == x2) && (rb == x0_1)) || ((ra == x0_1) && (rb == x2))) {
-            if (x2 != x0_1) {
-              memset(o, 0, sizeof(PendingOp));
-              o->id = UOP_G2F_XMUL_FFF + (x2 * NFREGS + x0_1) * NREGS + x1_1;
-              return 2;
-            }
           }
         }
       }
       break;
     }
-    case UOP_I2F ... UOP_I2F + NFREGS * NREGS - 1: {
+    case UOP_BR_FALSY ... UOP_BR_FALSY + NREGS - 1: {
       if (n >= 2) {
-        int v = w[0].id - UOP_I2F;
-        int x0 = v / NREGS;
-        int x1 = v % NREGS;
-        if ((w[1].id >= UOP_XADD_FFF) && (w[1].id < (UOP_XADD_FFF + NFREGS * NFREGS * NFREGS))) {
-          int v_1 = w[1].id - UOP_XADD_FFF;
-          int x2 = v_1 / (NFREGS * NFREGS);
-          int ra = v_1 / NFREGS % NFREGS;
-          int rb = v_1 % NFREGS;
-          if (((ra == x2) && (rb == x0)) || ((ra == x0) && (rb == x2))) {
-            if (x2 != x0) {
-              memset(o, 0, sizeof(PendingOp));
-              o->id = UOP_I2F_XADD_FFF + (x2 * NFREGS + x0) * NREGS + x1;
-              return 2;
-            }
-          }
+        int v = w[0].id - UOP_BR_FALSY;
+        if (is_jmp_res(&w[1]) != 0) {
+          memset(o, 0, sizeof(PendingOp));
+          o->id = UOP_BR_FALSY_JMP + v;
+          o->t_stub = w[0].t_stub;
+          o->t_code = w[0].t_code;
+          o->b_code = w[1].t_code;
+          return 2;
         }
       }
       break;
     }
-    case UOP_XADD_FFF ... UOP_XADD_FFF + NFREGS * NFREGS * NFREGS - 1: {
+    case UOP_BGE_RI ... UOP_BGE_RI + NREGS - 1: {
       if (n >= 2) {
-        int v = w[0].id - UOP_XADD_FFF;
-        int x0 = v / (NFREGS * NFREGS);
-        int x1 = v / NFREGS % NFREGS;
-        int x2 = v % NFREGS;
-        if ((w[1].id >= UOP_F2G) && (w[1].id < (UOP_F2G + NREGS * NFREGS))) {
-          int v_1 = w[1].id - UOP_F2G;
-          int x3 = v_1 / NFREGS;
-          if (v_1 % NFREGS == x0) {
-            memset(o, 0, sizeof(PendingOp));
-            o->id = UOP_XADD_FFF_F2G + ((x3 * NFREGS + x0) * NFREGS + x1) * NFREGS + x2;
-            return 2;
-          }
+        int v = w[0].id - UOP_BGE_RI;
+        if (is_jmp_res(&w[1]) != 0) {
+          memset(o, 0, sizeof(PendingOp));
+          o->id = UOP_BGE_RI_JMP + v;
+          o->hv[H_A] = w[0].hv[H_A];
+          o->t_stub = w[0].t_stub;
+          o->t_code = w[0].t_code;
+          o->b_code = w[1].t_code;
+          return 2;
+        }
+      }
+      break;
+    }
+    case UOP_BGT_RI ... UOP_BGT_RI + NREGS - 1: {
+      if (n >= 2) {
+        int v = w[0].id - UOP_BGT_RI;
+        if (is_jmp_res(&w[1]) != 0) {
+          memset(o, 0, sizeof(PendingOp));
+          o->id = UOP_BGT_RI_JMP + v;
+          o->hv[H_A] = w[0].hv[H_A];
+          o->t_stub = w[0].t_stub;
+          o->t_code = w[0].t_code;
+          o->b_code = w[1].t_code;
+          return 2;
+        }
+      }
+      break;
+    }
+    case UOP_BLT_RI ... UOP_BLT_RI + NREGS - 1: {
+      if (n >= 2) {
+        int v = w[0].id - UOP_BLT_RI;
+        if (is_jmp_res(&w[1]) != 0) {
+          memset(o, 0, sizeof(PendingOp));
+          o->id = UOP_BLT_RI_JMP + v;
+          o->hv[H_A] = w[0].hv[H_A];
+          o->t_stub = w[0].t_stub;
+          o->t_code = w[0].t_code;
+          o->b_code = w[1].t_code;
+          return 2;
+        }
+      }
+      break;
+    }
+    case UOP_BLE_RI ... UOP_BLE_RI + NREGS - 1: {
+      if (n >= 2) {
+        int v = w[0].id - UOP_BLE_RI;
+        if (is_jmp_res(&w[1]) != 0) {
+          memset(o, 0, sizeof(PendingOp));
+          o->id = UOP_BLE_RI_JMP + v;
+          o->hv[H_A] = w[0].hv[H_A];
+          o->t_stub = w[0].t_stub;
+          o->t_code = w[0].t_code;
+          o->b_code = w[1].t_code;
+          return 2;
+        }
+      }
+      break;
+    }
+    case UOP_BEQ_RI ... UOP_BEQ_RI + NREGS - 1: {
+      if (n >= 2) {
+        int v = w[0].id - UOP_BEQ_RI;
+        if (is_jmp_res(&w[1]) != 0) {
+          memset(o, 0, sizeof(PendingOp));
+          o->id = UOP_BEQ_RI_JMP + v;
+          o->hv[H_A] = w[0].hv[H_A];
+          o->t_stub = w[0].t_stub;
+          o->t_code = w[0].t_code;
+          o->b_code = w[1].t_code;
+          return 2;
+        }
+      }
+      break;
+    }
+    case UOP_BNE_RI ... UOP_BNE_RI + NREGS - 1: {
+      if (n >= 2) {
+        int v = w[0].id - UOP_BNE_RI;
+        if (is_jmp_res(&w[1]) != 0) {
+          memset(o, 0, sizeof(PendingOp));
+          o->id = UOP_BNE_RI_JMP + v;
+          o->hv[H_A] = w[0].hv[H_A];
+          o->t_stub = w[0].t_stub;
+          o->t_code = w[0].t_code;
+          o->b_code = w[1].t_code;
+          return 2;
         }
       }
       break;
@@ -10821,13 +10501,6 @@ static void decode_trace_op(const PendingOp *op, TraceOp *out) {
     case UOP_MOV_RR ... UOP_MOV_RR + NREGS * NREGS - 1: {
       out->kind = (uint8_t)TK_MOV_RR;
       int tr = op->id - UOP_MOV_RR;
-      out->dst = (int8_t)(tr / NREGS);
-      out->a = (int8_t)(tr % NREGS);
-      break;
-    }
-    case UOP_MOV_RR_JMP ... UOP_MOV_RR_JMP + NREGS * NREGS - 1: {
-      out->kind = (uint8_t)TK_MOV_RR;
-      int tr = op->id - UOP_MOV_RR_JMP;
       out->dst = (int8_t)(tr / NREGS);
       out->a = (int8_t)(tr % NREGS);
       break;
@@ -10940,15 +10613,6 @@ static void decode_trace_op(const PendingOp *op, TraceOp *out) {
       out->imm = op->hv[H_A];
       break;
     }
-    case UOP_LOAD_FP2 ... UOP_LOAD_FP2 + NREGS * NREGS - 1: {
-      out->kind = (uint8_t)TK_LOAD_FP2;
-      int tr = op->id - UOP_LOAD_FP2;
-      out->dst = (int8_t)(tr / NREGS);
-      out->a = (int8_t)(tr % NREGS);
-      out->imm = op->hv[H_A];
-      out->imm2 = op->hv[H_B];
-      break;
-    }
     case UOP_LOAD_FP_F ... UOP_LOAD_FP_F + NFREGS - 1: {
       out->kind = (uint8_t)TK_LOAD_FP_F;
       int tr = op->id - UOP_LOAD_FP_F;
@@ -10961,14 +10625,6 @@ static void decode_trace_op(const PendingOp *op, TraceOp *out) {
       int tr = op->id - UOP_G2F;
       out->dst = (int8_t)(tr / NREGS);
       out->a = (int8_t)(tr % NREGS);
-      break;
-    }
-    case UOP_MOV_RR_G2F ... UOP_MOV_RR_G2F + NFREGS * NREGS * NREGS - 1: {
-      out->kind = (uint8_t)TK_MOV_RR_G2F;
-      int tr = op->id - UOP_MOV_RR_G2F;
-      out->dst = (int8_t)(tr / (NREGS * NREGS));
-      out->a = (int8_t)(tr / NREGS % NREGS);
-      out->b = (int8_t)(tr % NREGS);
       break;
     }
     case UOP_F2G ... UOP_F2G + NREGS * NFREGS - 1: {
@@ -11801,6 +11457,24 @@ static void ubuf_flush(void) {
             }
           }
         }
+        if (g_jit.ecur == &g_jit.code_cur) {
+          if ((&f)->id == UOP_JMP) {
+            if ((g_jit.tail_valid == (uint8_t)0) || (g_jit.tail_end != p)) {
+              g_jit.tail_valid = (uint8_t)0;
+            }
+          } else {
+            if ((jit_tier == 0) && (jit_nosuper == 0) && (jit_profile == 0) && (g_multithreaded == 0) && (qbin_is_recording() == 0) && (g_jit.nsites == 0) && (p > g_jit.tail_block_start) && (g_jit.cur_frames_n != (uint8_t)0) && (is_tail_fusible(&f) != 0)) {
+              g_jit.tail_valid = (uint8_t)1;
+              g_jit.tail_op = (&f)[0];
+              g_jit.tail_addr = p;
+              g_jit.tail_end = g_jit.code_cur;
+              g_jit.tail_proto = g_jit.cur_frames[0].proto;
+              g_jit.tail_frames_n = g_jit.cur_frames_n;
+            } else {
+              g_jit.tail_valid = (uint8_t)0;
+            }
+          }
+        }
       }
       (void)p;
       g_jit.st.fused = g_jit.st.fused + (uint64_t)(k - 1);
@@ -12234,6 +11908,24 @@ static void ubuf_flush(void) {
                 }
               }
               break;
+            }
+          }
+        }
+        if (g_jit.ecur == &g_jit.code_cur) {
+          if ((&g_jit.ubuf[g_jit.uhead])->id == UOP_JMP) {
+            if ((g_jit.tail_valid == (uint8_t)0) || (g_jit.tail_end != p)) {
+              g_jit.tail_valid = (uint8_t)0;
+            }
+          } else {
+            if ((jit_tier == 0) && (jit_nosuper == 0) && (jit_profile == 0) && (g_multithreaded == 0) && (qbin_is_recording() == 0) && (g_jit.nsites == 0) && (p > g_jit.tail_block_start) && (g_jit.cur_frames_n != (uint8_t)0) && (is_tail_fusible(&g_jit.ubuf[g_jit.uhead]) != 0)) {
+              g_jit.tail_valid = (uint8_t)1;
+              g_jit.tail_op = (&g_jit.ubuf[g_jit.uhead])[0];
+              g_jit.tail_addr = p;
+              g_jit.tail_end = g_jit.code_cur;
+              g_jit.tail_proto = g_jit.cur_frames[0].proto;
+              g_jit.tail_frames_n = g_jit.cur_frames_n;
+            } else {
+              g_jit.tail_valid = (uint8_t)0;
             }
           }
         }
@@ -12746,10 +12438,28 @@ static uint8_t *tile_h(int id, uint64_t A, uint64_t B, uint64_t C, uint64_t K, u
           }
         }
       }
+      if (g_jit.ecur == &g_jit.code_cur) {
+        if ((&op)->id == UOP_JMP) {
+          if ((g_jit.tail_valid == (uint8_t)0) || (g_jit.tail_end != p)) {
+            g_jit.tail_valid = (uint8_t)0;
+          }
+        } else {
+          if ((jit_tier == 0) && (jit_nosuper == 0) && (jit_profile == 0) && (g_multithreaded == 0) && (qbin_is_recording() == 0) && (g_jit.nsites == 0) && (p > g_jit.tail_block_start) && (g_jit.cur_frames_n != (uint8_t)0) && (is_tail_fusible(&op) != 0)) {
+            g_jit.tail_valid = (uint8_t)1;
+            g_jit.tail_op = (&op)[0];
+            g_jit.tail_addr = p;
+            g_jit.tail_end = g_jit.code_cur;
+            g_jit.tail_proto = g_jit.cur_frames[0].proto;
+            g_jit.tail_frames_n = g_jit.cur_frames_n;
+          } else {
+            g_jit.tail_valid = (uint8_t)0;
+          }
+        }
+      }
     }
     return p;
   }
-  if (g_jit.unbuf == UBUF_CAP) {
+  if (g_jit.unbuf >= UBUF_CAP) {
     PendingOp f = {0};
     int k = 0;
     if (jit_nosuper == 0) {
@@ -13188,6 +12898,24 @@ static uint8_t *tile_h(int id, uint64_t A, uint64_t B, uint64_t C, uint64_t K, u
             }
           }
         }
+        if (g_jit.ecur == &g_jit.code_cur) {
+          if ((&f)->id == UOP_JMP) {
+            if ((g_jit.tail_valid == (uint8_t)0) || (g_jit.tail_end != p)) {
+              g_jit.tail_valid = (uint8_t)0;
+            }
+          } else {
+            if ((jit_tier == 0) && (jit_nosuper == 0) && (jit_profile == 0) && (g_multithreaded == 0) && (qbin_is_recording() == 0) && (g_jit.nsites == 0) && (p > g_jit.tail_block_start) && (g_jit.cur_frames_n != (uint8_t)0) && (is_tail_fusible(&f) != 0)) {
+              g_jit.tail_valid = (uint8_t)1;
+              g_jit.tail_op = (&f)[0];
+              g_jit.tail_addr = p;
+              g_jit.tail_end = g_jit.code_cur;
+              g_jit.tail_proto = g_jit.cur_frames[0].proto;
+              g_jit.tail_frames_n = g_jit.cur_frames_n;
+            } else {
+              g_jit.tail_valid = (uint8_t)0;
+            }
+          }
+        }
       }
       (void)p;
       g_jit.st.fused = g_jit.st.fused + (uint64_t)(k - 1);
@@ -13621,6 +13349,24 @@ static uint8_t *tile_h(int id, uint64_t A, uint64_t B, uint64_t C, uint64_t K, u
                 }
               }
               break;
+            }
+          }
+        }
+        if (g_jit.ecur == &g_jit.code_cur) {
+          if ((&g_jit.ubuf[g_jit.uhead])->id == UOP_JMP) {
+            if ((g_jit.tail_valid == (uint8_t)0) || (g_jit.tail_end != p)) {
+              g_jit.tail_valid = (uint8_t)0;
+            }
+          } else {
+            if ((jit_tier == 0) && (jit_nosuper == 0) && (jit_profile == 0) && (g_multithreaded == 0) && (qbin_is_recording() == 0) && (g_jit.nsites == 0) && (p > g_jit.tail_block_start) && (g_jit.cur_frames_n != (uint8_t)0) && (is_tail_fusible(&g_jit.ubuf[g_jit.uhead]) != 0)) {
+              g_jit.tail_valid = (uint8_t)1;
+              g_jit.tail_op = (&g_jit.ubuf[g_jit.uhead])[0];
+              g_jit.tail_addr = p;
+              g_jit.tail_end = g_jit.code_cur;
+              g_jit.tail_proto = g_jit.cur_frames[0].proto;
+              g_jit.tail_frames_n = g_jit.cur_frames_n;
+            } else {
+              g_jit.tail_valid = (uint8_t)0;
             }
           }
         }
@@ -14183,6 +13929,24 @@ static Site emit_jmp(const void *target) {
           }
         }
       }
+      if (g_jit.ecur == &g_jit.code_cur) {
+        if ((&op)->id == UOP_JMP) {
+          if ((g_jit.tail_valid == (uint8_t)0) || (g_jit.tail_end != p)) {
+            g_jit.tail_valid = (uint8_t)0;
+          }
+        } else {
+          if ((jit_tier == 0) && (jit_nosuper == 0) && (jit_profile == 0) && (g_multithreaded == 0) && (qbin_is_recording() == 0) && (g_jit.nsites == 0) && (p > g_jit.tail_block_start) && (g_jit.cur_frames_n != (uint8_t)0) && (is_tail_fusible(&op) != 0)) {
+            g_jit.tail_valid = (uint8_t)1;
+            g_jit.tail_op = (&op)[0];
+            g_jit.tail_addr = p;
+            g_jit.tail_end = g_jit.code_cur;
+            g_jit.tail_proto = g_jit.cur_frames[0].proto;
+            g_jit.tail_frames_n = g_jit.cur_frames_n;
+          } else {
+            g_jit.tail_valid = (uint8_t)0;
+          }
+        }
+      }
     }
     (void)p;
     res = g_jit.sites[0];
@@ -14190,7 +13954,7 @@ static Site emit_jmp(const void *target) {
   return res;
 }
 
-static void emit_parallel_xmm(int nf, int *fd, int *fs, uint64_t scratch_fp_off) {
+static void emit_parallel_xmm(int nf, int *fd, int *fs, uint64_t scratch_fp_off, uint32_t keep_mask) {
   uint8_t done[8] = {0};
   int rem = 0;
   for (int i = 0; i < nf; i++) {
@@ -14234,7 +13998,7 @@ static void emit_parallel_xmm(int nf, int *fd, int *fs, uint64_t scratch_fp_off)
       if (c0 < 0) {
         break;
       }
-      uint32_t busy = (uint32_t)0;
+      uint32_t busy = keep_mask;
       for (int i_1 = 0; i_1 < nf; i_1++) {
         if (done[i_1] == (uint8_t)0) {
           busy = busy | ((uint32_t)1 << fs[i_1]) | ((uint32_t)1 << fd[i_1]);
@@ -14287,7 +14051,7 @@ static void emit_parallel_xmm(int nf, int *fd, int *fs, uint64_t scratch_fp_off)
   }
 }
 
-static void emit_parallel_gpr(int ng, int *gd, int *gs) {
+static void emit_parallel_gpr(int ng, int *gd, int *gs, uint32_t keep_mask) {
   uint8_t done[NREGS] = {0};
   int rem = 0;
   for (int i = 0; i < ng; i++) {
@@ -14331,7 +14095,7 @@ static void emit_parallel_gpr(int ng, int *gd, int *gs) {
       if (c0 < 0) {
         break;
       }
-      uint32_t busy = (uint32_t)0;
+      uint32_t busy = keep_mask;
       for (int i_1 = 0; i_1 < ng; i_1++) {
         if (done[i_1] == (uint8_t)0) {
           busy = busy | ((uint32_t)1 << gs[i_1]) | ((uint32_t)1 << gd[i_1]);
@@ -14445,6 +14209,176 @@ static inline int vval_uses_reg(const VVal *p) {
   return (int)(((p->loc == (uint8_t)LOC_REG) || (p->loc == (uint8_t)LOC_VVIEW)) && ((int)p->reg < (int)NREGS));
 }
 
+static int kfield_lt(const KField *a, const KField *b) {
+  int ap = (a->tag == (uint8_t)0) ? 1 : 0;
+  int bp = (b->tag == (uint8_t)0) ? 1 : 0;
+  if (ap != bp) {
+    return (int)(ap < bp);
+  }
+  if (a->reg != b->reg) {
+    return (int)(a->reg < b->reg);
+  }
+  if (a->idx != b->idx) {
+    return (int)(a->idx < b->idx);
+  }
+  return (int)(a->dst < b->dst);
+}
+
+static void kfield_sort(JitState *js) {
+  int n = (int)js->nkf;
+  for (int i = 1; i < n; i++) {
+    KField key = js->kf[i];
+    int j = i - 1;
+    while ((j >= 0) && (kfield_lt(&key, &js->kf[j]) != 0)) {
+      js->kf[j + 1] = js->kf[j];
+      j = j - 1;
+    }
+    js->kf[j + 1] = key;
+  }
+}
+
+static void kfield_drop_reg(JitState *js, int r) {
+  if (js->nkf == (uint8_t)0) {
+    return;
+  }
+  int w = 0;
+  for (int i = 0; i < (int)js->nkf; i++) {
+    KField *k = &js->kf[i];
+    if (!(((int)k->reg == r) || ((k->tag == (uint8_t)0) && ((int)k->dst == r)))) {
+      if (w != i) {
+        js->kf[w] = k[0];
+      }
+      w = w + 1;
+    }
+  }
+  js->nkf = (uint8_t)w;
+}
+
+static void kfield_on_store(JitState *js, uint32_t shape, int idx) {
+  if (js->nkf == (uint8_t)0) {
+    return;
+  }
+  int w = 0;
+  for (int i = 0; i < (int)js->nkf; i++) {
+    KField *k = &js->kf[i];
+    if (!((k->shape == shape) && ((int)k->idx == idx))) {
+      if (w != i) {
+        js->kf[w] = k[0];
+      }
+      w = w + 1;
+    }
+  }
+  js->nkf = (uint8_t)w;
+}
+
+static void kfield_sweep(JitState *js, int drop_pending) {
+  if (js->nkf == (uint8_t)0) {
+    return;
+  }
+  int w = 0;
+  for (int i = 0; i < (int)js->nkf; i++) {
+    KField *k = &js->kf[i];
+    int reg_ok = (int)(((int)k->reg < (int)NREGS) && (js->phys[(int)k->reg].refs > (uint8_t)0));
+    int pend_ok = (int)((k->tag != (uint8_t)0) || ((drop_pending == 0) && ((int)k->dst < (int)NREGS) && (js->phys[(int)k->dst].refs > (uint8_t)0)));
+    if ((reg_ok != 0) && (pend_ok != 0)) {
+      if (w != i) {
+        js->kf[w] = k[0];
+      }
+      w = w + 1;
+    }
+  }
+  js->nkf = (uint8_t)w;
+  kfield_sort(js);
+}
+
+static int kfield_find(const JitState *js, int reg, int idx, uint32_t shape, Fact *out_f) {
+  for (int i = 0; i < (int)js->nkf; i++) {
+    const KField *k = (const KField *)&js->kf[i];
+    if ((k->tag != (uint8_t)0) && ((int)k->reg == reg) && ((int)k->idx == idx) && (k->shape == shape)) {
+      out_f[0] = fk_shape((int)k->tag, k->aux);
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static void kfield_add_pending(JitState *js, int reg, int idx, int dst, uint32_t shape) {
+  if ((reg < 0) || (reg >= (int)NREGS) || (dst < 0) || (dst >= (int)NREGS) || (idx < 0) || (idx >= (int)TABLE_INLINE)) {
+    return;
+  }
+  if ((js->phys[reg].refs == (uint8_t)0) || (js->phys[dst].refs == (uint8_t)0)) {
+    return;
+  }
+  for (int i = 0; i < (int)js->nkf; i++) {
+    KField *k = &js->kf[i];
+    if ((k->tag == (uint8_t)0) && ((int)k->reg == reg) && ((int)k->idx == idx) && ((int)k->dst == dst) && (k->shape == shape)) {
+      return;
+    }
+  }
+  KField nk = (KField){ .reg = (uint8_t)reg, .idx = (uint8_t)idx, .tag = (uint8_t)0, .dst = (uint8_t)dst, .shape = shape, .aux = (uint32_t)0 };
+  if ((int)js->nkf < (int)MAX_KFIELDS) {
+    js->kf[(int)js->nkf] = nk;
+    js->nkf = js->nkf + (uint8_t)1;
+  } else {
+    kfield_sort(js);
+    if (js->kf[(int)MAX_KFIELDS - 1].tag == (uint8_t)0) {
+      js->kf[(int)MAX_KFIELDS - 1] = nk;
+    } else {
+      return;
+    }
+  }
+  kfield_sort(js);
+}
+
+static void kfield_promote(JitState *js, int r, Fact nf) {
+  if (js->nkf == (uint8_t)0) {
+    return;
+  }
+  if ((nf.kind != (uint8_t)FK_SHAPE) || ((nf.tag != (uint8_t)TG_GROW) && (nf.tag != (uint8_t)TG_TABLE)) || (nf.aux == (uint32_t)0)) {
+    return;
+  }
+  int changed = 0;
+  for (int i = 0; i < (int)js->nkf; i++) {
+    KField *k = &js->kf[i];
+    if ((k->tag == (uint8_t)0) && ((int)k->dst == r) && ((int)k->reg < (int)NREGS) && (js->phys[(int)k->reg].refs > (uint8_t)0)) {
+      k->tag = nf.tag;
+      k->aux = nf.aux;
+      k->dst = (uint8_t)255;
+      changed = 1;
+    }
+  }
+  if (changed != 0) {
+    int w = 0;
+    for (int i = 0; i < (int)js->nkf; i++) {
+      KField *ki = &js->kf[i];
+      int dup = 0;
+      if (ki->tag != (uint8_t)0) {
+        for (int i_1 = 0; i_1 < w; i_1++) {
+          KField *kj = &js->kf[i_1];
+          if ((kj->tag != (uint8_t)0) && (kj->reg == ki->reg) && (kj->idx == ki->idx) && (kj->shape == ki->shape)) {
+            kj[0] = ki[0];
+            dup = 1;
+            break;
+          }
+        }
+      }
+      if (dup == 0) {
+        if (w != i) {
+          js->kf[w] = ki[0];
+        }
+        w = w + 1;
+      }
+    }
+    js->nkf = (uint8_t)w;
+    kfield_sort(js);
+  }
+}
+
+static inline void clear_phys_reg(JitState *js, int p) {
+  js->phys[p] = (PhysReg){ .rep = (uint8_t)REP_BOX, .refs = (uint8_t)0, .sloc = (uint8_t)0, ._pad = (uint8_t)0 };
+  kfield_drop_reg(js, p);
+}
+
 static inline void vval_set(JitState *js, VVal *dst, VVal nv) {
   VVal old = *dst;
   dst[0] = nv;
@@ -14457,7 +14391,7 @@ static inline void vval_set(JitState *js, VVal *dst, VVal nv) {
     if (js->phys[or_].refs > (uint8_t)0) {
       js->phys[or_].refs = js->phys[or_].refs - (uint8_t)1;
       if (js->phys[or_].refs == (uint8_t)0) {
-        js->phys[or_] = (PhysReg){ .rep = (uint8_t)REP_BOX, .refs = (uint8_t)0, .sloc = (uint8_t)0, ._pad = (uint8_t)0 };
+        clear_phys_reg(js, or_);
       }
     }
   }
@@ -14527,7 +14461,7 @@ static void recount_phys(JitState *js) {
   }
   for (int i = 0; i < (int)NREGS; i++) {
     if (js->phys[i].refs == (uint8_t)0) {
-      js->phys[i] = (PhysReg){ .rep = (uint8_t)REP_BOX, .refs = (uint8_t)0, .sloc = (uint8_t)0, ._pad = (uint8_t)0 };
+      clear_phys_reg(js, i);
     }
   }
 }
@@ -14741,6 +14675,28 @@ static void verify_js(JitState *js, const char *where) {
     if ((js->phys[i].refs > (uint8_t)0) && (js->phys[i].rep == (uint8_t)REP_F) && (FHOME[i] < (int8_t)0)) {
       fprintf(stderr, "verify_js(%s): phys[%d] REP_F without FHOME\n", where, i);
       exit(3);
+    }
+  }
+  if (js->nkf > (uint8_t)MAX_KFIELDS) {
+    fprintf(stderr, "verify_js(%s): nkf=%u > MAX_KFIELDS\n", where, (uint32_t)js->nkf);
+    exit(3);
+  }
+  for (int i = 0; i < (int)js->nkf; i++) {
+    KField *kf = &js->kf[i];
+    if (((int)kf->reg >= (int)NREGS) || (js->phys[(int)kf->reg].refs == (uint8_t)0)) {
+      fprintf(stderr, "verify_js(%s): dead kfield reg=%u\n", where, (uint32_t)kf->reg);
+      exit(3);
+    }
+    if (kf->tag == (uint8_t)0) {
+      if (((int)kf->dst >= (int)NREGS) || (js->phys[(int)kf->dst].refs == (uint8_t)0)) {
+        fprintf(stderr, "verify_js(%s): dead kfield pending dst=%u\n", where, (uint32_t)kf->dst);
+        exit(3);
+      }
+    } else {
+      if (((kf->tag != (uint8_t)TG_GROW) && (kf->tag != (uint8_t)TG_TABLE)) || (kf->aux == (uint32_t)0)) {
+        fprintf(stderr, "verify_js(%s): bad kfield resolved tag=%u aux=%u\n", where, (uint32_t)kf->tag, kf->aux);
+        exit(3);
+      }
     }
   }
 }
@@ -15818,6 +15774,7 @@ static void normalize(JitState *js) {
     js->phys[i].sloc = (uint8_t)0;
   }
   recount_phys(js);
+  kfield_sweep(js, 1);
 }
 
 static void copy_phys_reg(Ctx *cx, int d, int s) {
@@ -15832,6 +15789,7 @@ static void copy_phys_reg(Ctx *cx, int d, int s) {
     cp->peek_fp = NULL;
     cp->peek_fregs = NULL;
   }
+  kfield_drop_reg(js, d);
   uint8_t srep = js->phys[s].rep;
   if (srep == (uint8_t)REP_F) {
     if (FHOME[d] >= (int8_t)0) {
@@ -16214,6 +16172,7 @@ static void spill_reg_to_fp(Ctx *cx, int p) {
     }
   }
   js->phys[p] = (PhysReg){ .rep = (uint8_t)REP_BOX, .refs = (uint8_t)0, .sloc = (uint8_t)0, ._pad = (uint8_t)0 };
+  kfield_drop_reg(js, p);
 }
 
 static int pick_free_bank_gpr(const JitState *js, int pref, int want_f, uint32_t pin_mask) {
@@ -16544,6 +16503,7 @@ static void materialize_const_into_reg(Ctx *cx, int d, Val v, int box, VVal *dst
     cp->peek_fp = NULL;
     cp->peek_fregs = NULL;
   }
+  kfield_drop_reg(js, d);
   if (jit_nofacts != 0) {
     tile_h(UOP_MOV_IMM + d, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)v, (uint64_t)0, (uint8_t)QH_DEFAULT);
     js->phys[d].rep = (uint8_t)REP_BOX;
@@ -16583,6 +16543,7 @@ static void reload_fp_vval(Ctx *cx, VVal *vp, VVal src, int d, int want_f) {
     cp->peek_fp = NULL;
     cp->peek_fregs = NULL;
   }
+  kfield_drop_reg(js, d);
   VVal nv = {0};
   if ((want_f != 0) && (jit_nofacts == 0) && (f.kind == (uint8_t)FK_TYPED) && (f.tag == (uint8_t)TG_DBL) && (FHOME[d] >= (int8_t)0)) {
     tile_h(UOP_LOAD_FP_F + (int)FHOME[d], (uint64_t)off, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint8_t)QH_DEFAULT);
@@ -17379,6 +17340,7 @@ static void materialize_leaf_vobj(Ctx *cx, uint32_t id, int pref_d, uint32_t pin
     }
   }
   js->phys[p].refs = (uint8_t)0;
+  kfield_drop_reg(js, p);
   for (int i = 0; i < nupv; i++) {
     vval_set(js, &js->vobjs[id].el[i], v_dead());
   }
@@ -17668,7 +17630,7 @@ static void materialize_leaf_vobj(Ctx *cx, uint32_t id, int pref_d, uint32_t pin
     }
   }
   if (js->phys[p].refs == (uint8_t)0) {
-    js->phys[p] = (PhysReg){ .rep = (uint8_t)REP_BOX, .refs = (uint8_t)0, .sloc = (uint8_t)0, ._pad = (uint8_t)0 };
+    clear_phys_reg(js, p);
   }
 }
 
@@ -17784,7 +17746,7 @@ static void materialize_vobj_tree(Ctx *cx, uint32_t root_id, int pref_d, uint32_
             }
           }
         }
-        js->phys[p] = (PhysReg){ .rep = (uint8_t)REP_BOX, .refs = (uint8_t)0, .sloc = (uint8_t)0, ._pad = (uint8_t)0 };
+        clear_phys_reg(js, p);
         for (int i_1 = 0; i_1 < (int)js->vobjs[leaf].n; i_1++) {
           vval_set(js, &js->vobjs[leaf].el[i_1], v_dead());
         }
@@ -18011,7 +17973,7 @@ static void materialize_vobj_tree(Ctx *cx, uint32_t root_id, int pref_d, uint32_
           }
         }
       }
-      js->phys[p] = (PhysReg){ .rep = (uint8_t)REP_BOX, .refs = (uint8_t)0, .sloc = (uint8_t)0, ._pad = (uint8_t)0 };
+      clear_phys_reg(js, p);
       int vlim_1 = (int)NREGS;
       for (int i_1 = 0; i_1 < vlim_1; i_1++) {
         if (((&js->v[i_1])->loc == (uint8_t)LOC_VOBJ) && ((int)(&js->v[i_1])->reg == pick)) {
@@ -18495,6 +18457,7 @@ static void load_local(Ctx *cx, int dst_idx, uint32_t loc_idx) {
         cp->peek_fp = NULL;
         cp->peek_fregs = NULL;
       }
+      kfield_drop_reg(js, d);
       tile_h(UOP_LOAD_FP + d, (uint64_t)(8ull * (uint64_t)((uint32_t)js->bias + loc_idx)), (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint8_t)QH_DEFAULT);
       js->phys[d].rep = (uint8_t)REP_PTR;
       js->phys[d].sloc = (uint8_t)(loc_idx + (uint32_t)1);
@@ -18520,6 +18483,7 @@ static void load_local(Ctx *cx, int dst_idx, uint32_t loc_idx) {
       cp->peek_fp = NULL;
       cp->peek_fregs = NULL;
     }
+    kfield_drop_reg(js, d);
     if ((want_f != 0) && (FHOME[d] >= (int8_t)0)) {
       tile_h(UOP_LOAD_FP_F + (int)FHOME[d], (uint64_t)(8ull * (uint64_t)((uint32_t)js->bias + loc_idx)), (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint8_t)QH_DEFAULT);
       js->phys[d].rep = (uint8_t)REP_F;
@@ -18541,6 +18505,7 @@ static void load_local(Ctx *cx, int dst_idx, uint32_t loc_idx) {
     cp->peek_fp = NULL;
     cp->peek_fregs = NULL;
   }
+  kfield_drop_reg(js, d);
   tile_h(UOP_LOAD_FP + d, (uint64_t)(8ull * (uint64_t)((uint32_t)js->bias + loc_idx)), (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint8_t)QH_DEFAULT);
   js->phys[d].rep = (uint8_t)REP_BOX;
   js->phys[d].sloc = (uint8_t)0;
@@ -18723,14 +18688,15 @@ static void store_local(Ctx *cx, int src_idx, int loc_idx, int do_pop) {
 
 static void widen_saved(JitState *js) {
   js->nksh = (uint8_t)0;
+  js->nkf = (uint8_t)0;
   for (int i = 0; i < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i++) {
-    if ((((int)(*&js->loc[i].fact).kind == FK_SHAPE) && !(((int)(*&js->loc[i].fact).tag == TG_ACTOR) || (((int)(*&js->loc[i].fact).tag == TG_GROW) && ((((*&js->loc[i].fact).aux & (uint32_t)255) == GK_RAW) || (((*&js->loc[i].fact).aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(*&js->loc[i].fact).kind == FK_META) || ((int)(*&js->loc[i].fact).kind == FK_GKIND)) {
+    if ((((int)(*&js->loc[i].fact).kind == FK_SHAPE) && !(((int)(*&js->loc[i].fact).tag == TG_ACTOR) || (((int)(*&js->loc[i].fact).tag == TG_TABLE) && (shape_schema((*&js->loc[i].fact).aux) != (uint32_t)0)) || (((int)(*&js->loc[i].fact).tag == TG_GROW) && ((((*&js->loc[i].fact).aux & (uint32_t)255) == GK_RAW) || (((*&js->loc[i].fact).aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(*&js->loc[i].fact).kind == FK_META) || ((int)(*&js->loc[i].fact).kind == FK_GKIND)) {
       (&js->loc[i].fact)[0] = fk_typed((int)(&js->loc[i].fact)->tag);
     }
   }
   if (js->last_nrets >= (int8_t)2) {
     for (int i = 1; i < (int)js->last_nrets; i++) {
-      if ((((int)(*&js->ret[i].fact).kind == FK_SHAPE) && !(((int)(*&js->ret[i].fact).tag == TG_ACTOR) || (((int)(*&js->ret[i].fact).tag == TG_GROW) && ((((*&js->ret[i].fact).aux & (uint32_t)255) == GK_RAW) || (((*&js->ret[i].fact).aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(*&js->ret[i].fact).kind == FK_META) || ((int)(*&js->ret[i].fact).kind == FK_GKIND)) {
+      if ((((int)(*&js->ret[i].fact).kind == FK_SHAPE) && !(((int)(*&js->ret[i].fact).tag == TG_ACTOR) || (((int)(*&js->ret[i].fact).tag == TG_TABLE) && (shape_schema((*&js->ret[i].fact).aux) != (uint32_t)0)) || (((int)(*&js->ret[i].fact).tag == TG_GROW) && ((((*&js->ret[i].fact).aux & (uint32_t)255) == GK_RAW) || (((*&js->ret[i].fact).aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(*&js->ret[i].fact).kind == FK_META) || ((int)(*&js->ret[i].fact).kind == FK_GKIND)) {
         (&js->ret[i].fact)[0] = fk_typed((int)(&js->ret[i].fact)->tag);
       }
     }
@@ -18739,7 +18705,7 @@ static void widen_saved(JitState *js) {
     for (int i = 0; i < MAX_VOBJS; i++) {
       if (js->vobjs[i].used != (uint8_t)0) {
         for (int i_1 = 0; i_1 < (int)js->vobjs[i].n; i_1++) {
-          if ((((int)(*&js->vobjs[i].el[i_1].fact).kind == FK_SHAPE) && !(((int)(*&js->vobjs[i].el[i_1].fact).tag == TG_ACTOR) || (((int)(*&js->vobjs[i].el[i_1].fact).tag == TG_GROW) && ((((*&js->vobjs[i].el[i_1].fact).aux & (uint32_t)255) == GK_RAW) || (((*&js->vobjs[i].el[i_1].fact).aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(*&js->vobjs[i].el[i_1].fact).kind == FK_META) || ((int)(*&js->vobjs[i].el[i_1].fact).kind == FK_GKIND)) {
+          if ((((int)(*&js->vobjs[i].el[i_1].fact).kind == FK_SHAPE) && !(((int)(*&js->vobjs[i].el[i_1].fact).tag == TG_ACTOR) || (((int)(*&js->vobjs[i].el[i_1].fact).tag == TG_TABLE) && (shape_schema((*&js->vobjs[i].el[i_1].fact).aux) != (uint32_t)0)) || (((int)(*&js->vobjs[i].el[i_1].fact).tag == TG_GROW) && ((((*&js->vobjs[i].el[i_1].fact).aux & (uint32_t)255) == GK_RAW) || (((*&js->vobjs[i].el[i_1].fact).aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(*&js->vobjs[i].el[i_1].fact).kind == FK_META) || ((int)(*&js->vobjs[i].el[i_1].fact).kind == FK_GKIND)) {
             (&js->vobjs[i].el[i_1].fact)[0] = fk_typed((int)(&js->vobjs[i].el[i_1].fact)->tag);
           }
         }
@@ -18748,23 +18714,23 @@ static void widen_saved(JitState *js) {
   }
   for (int i = 0; i < (int)js->idepth; i++) {
     IFrame *fr = &js->istack[i];
-    if ((((int)(*&fr->clo.fact).kind == FK_SHAPE) && !(((int)(*&fr->clo.fact).tag == TG_ACTOR) || (((int)(*&fr->clo.fact).tag == TG_GROW) && ((((*&fr->clo.fact).aux & (uint32_t)255) == GK_RAW) || (((*&fr->clo.fact).aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(*&fr->clo.fact).kind == FK_META) || ((int)(*&fr->clo.fact).kind == FK_GKIND)) {
+    if ((((int)(*&fr->clo.fact).kind == FK_SHAPE) && !(((int)(*&fr->clo.fact).tag == TG_ACTOR) || (((int)(*&fr->clo.fact).tag == TG_TABLE) && (shape_schema((*&fr->clo.fact).aux) != (uint32_t)0)) || (((int)(*&fr->clo.fact).tag == TG_GROW) && ((((*&fr->clo.fact).aux & (uint32_t)255) == GK_RAW) || (((*&fr->clo.fact).aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(*&fr->clo.fact).kind == FK_META) || ((int)(*&fr->clo.fact).kind == FK_GKIND)) {
       (&fr->clo.fact)[0] = fk_typed((int)(&fr->clo.fact)->tag);
     }
     for (int i_1 = 0; i_1 < 8; i_1++) {
-      if ((((int)(*&fr->saved[i_1].fact).kind == FK_SHAPE) && !(((int)(*&fr->saved[i_1].fact).tag == TG_ACTOR) || (((int)(*&fr->saved[i_1].fact).tag == TG_GROW) && ((((*&fr->saved[i_1].fact).aux & (uint32_t)255) == GK_RAW) || (((*&fr->saved[i_1].fact).aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(*&fr->saved[i_1].fact).kind == FK_META) || ((int)(*&fr->saved[i_1].fact).kind == FK_GKIND)) {
+      if ((((int)(*&fr->saved[i_1].fact).kind == FK_SHAPE) && !(((int)(*&fr->saved[i_1].fact).tag == TG_ACTOR) || (((int)(*&fr->saved[i_1].fact).tag == TG_TABLE) && (shape_schema((*&fr->saved[i_1].fact).aux) != (uint32_t)0)) || (((int)(*&fr->saved[i_1].fact).tag == TG_GROW) && ((((*&fr->saved[i_1].fact).aux & (uint32_t)255) == GK_RAW) || (((*&fr->saved[i_1].fact).aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(*&fr->saved[i_1].fact).kind == FK_META) || ((int)(*&fr->saved[i_1].fact).kind == FK_GKIND)) {
         (&fr->saved[i_1].fact)[0] = fk_typed((int)(&fr->saved[i_1].fact)->tag);
       }
     }
     for (int i_1 = 0; i_1 < (((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC); i_1++) {
-      if ((((int)(*&fr->loc[i_1].fact).kind == FK_SHAPE) && !(((int)(*&fr->loc[i_1].fact).tag == TG_ACTOR) || (((int)(*&fr->loc[i_1].fact).tag == TG_GROW) && ((((*&fr->loc[i_1].fact).aux & (uint32_t)255) == GK_RAW) || (((*&fr->loc[i_1].fact).aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(*&fr->loc[i_1].fact).kind == FK_META) || ((int)(*&fr->loc[i_1].fact).kind == FK_GKIND)) {
+      if ((((int)(*&fr->loc[i_1].fact).kind == FK_SHAPE) && !(((int)(*&fr->loc[i_1].fact).tag == TG_ACTOR) || (((int)(*&fr->loc[i_1].fact).tag == TG_TABLE) && (shape_schema((*&fr->loc[i_1].fact).aux) != (uint32_t)0)) || (((int)(*&fr->loc[i_1].fact).tag == TG_GROW) && ((((*&fr->loc[i_1].fact).aux & (uint32_t)255) == GK_RAW) || (((*&fr->loc[i_1].fact).aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(*&fr->loc[i_1].fact).kind == FK_META) || ((int)(*&fr->loc[i_1].fact).kind == FK_GKIND)) {
         (&fr->loc[i_1].fact)[0] = fk_typed((int)(&fr->loc[i_1].fact)->tag);
       }
     }
   }
   for (int i = 0; i < (int)NREGS; i++) {
     if (js->v[i].loc == (uint8_t)LOC_FP) {
-      if ((((int)(*&js->v[i].fact).kind == FK_SHAPE) && !(((int)(*&js->v[i].fact).tag == TG_ACTOR) || (((int)(*&js->v[i].fact).tag == TG_GROW) && ((((*&js->v[i].fact).aux & (uint32_t)255) == GK_RAW) || (((*&js->v[i].fact).aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(*&js->v[i].fact).kind == FK_META) || ((int)(*&js->v[i].fact).kind == FK_GKIND)) {
+      if ((((int)(*&js->v[i].fact).kind == FK_SHAPE) && !(((int)(*&js->v[i].fact).tag == TG_ACTOR) || (((int)(*&js->v[i].fact).tag == TG_TABLE) && (shape_schema((*&js->v[i].fact).aux) != (uint32_t)0)) || (((int)(*&js->v[i].fact).tag == TG_GROW) && ((((*&js->v[i].fact).aux & (uint32_t)255) == GK_RAW) || (((*&js->v[i].fact).aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(*&js->v[i].fact).kind == FK_META) || ((int)(*&js->v[i].fact).kind == FK_GKIND)) {
         (&js->v[i].fact)[0] = fk_typed((int)(&js->v[i].fact)->tag);
       }
     }
@@ -18775,7 +18741,7 @@ static void widen_shapes(JitState *js, int except_r) {
   widen_saved(js);
   for (int i = 0; i < (int)NREGS; i++) {
     if ((js->v[i].loc == (uint8_t)LOC_REG) && ((int)js->v[i].reg != except_r)) {
-      if ((((int)(*&js->v[i].fact).kind == FK_SHAPE) && !(((int)(*&js->v[i].fact).tag == TG_ACTOR) || (((int)(*&js->v[i].fact).tag == TG_GROW) && ((((*&js->v[i].fact).aux & (uint32_t)255) == GK_RAW) || (((*&js->v[i].fact).aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(*&js->v[i].fact).kind == FK_META) || ((int)(*&js->v[i].fact).kind == FK_GKIND)) {
+      if ((((int)(*&js->v[i].fact).kind == FK_SHAPE) && !(((int)(*&js->v[i].fact).tag == TG_ACTOR) || (((int)(*&js->v[i].fact).tag == TG_TABLE) && (shape_schema((*&js->v[i].fact).aux) != (uint32_t)0)) || (((int)(*&js->v[i].fact).tag == TG_GROW) && ((((*&js->v[i].fact).aux & (uint32_t)255) == GK_RAW) || (((*&js->v[i].fact).aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(*&js->v[i].fact).kind == FK_META) || ((int)(*&js->v[i].fact).kind == FK_GKIND)) {
         (&js->v[i].fact)[0] = fk_typed((int)(&js->v[i].fact)->tag);
       }
     }
@@ -18928,6 +18894,7 @@ static void refine_reg_fact(JitState *js, int r, Fact nf) {
       js->loc[li].fact = nf;
     }
   }
+  kfield_promote(js, r, nf);
 }
 
 static int want_tag(Ctx *cx, int idx, uint32_t pin_mask) {
@@ -19350,6 +19317,7 @@ static int place_f(Ctx *cx, int idx, int tag, uint32_t *used, uint32_t pin_mask)
 }
 
 static void emit_abi_moves(Ctx *cx, const MoveItem *items, int n, uint64_t scratch_fp_off, uint8_t *out_reps) {
+  JitState *js = cx->js;
   Ctx *cp = (Ctx *)cx;
   if (cp != NULL) {
     cp->bail = NULL;
@@ -19363,6 +19331,17 @@ static void emit_abi_moves(Ctx *cx, const MoveItem *items, int n, uint64_t scrat
   int fd[8] = {0};
   int fs[8] = {0};
   int nf = 0;
+  uint32_t keep_g = (uint32_t)0;
+  uint32_t keep_f = (uint32_t)0;
+  for (int i = 0; i < (int)NREGS; i++) {
+    if (js->phys[i].refs > (uint8_t)0) {
+      if ((js->phys[i].rep == (uint8_t)REP_F) && (FHOME[i] >= (int8_t)0)) {
+        keep_f = keep_f | ((uint32_t)1 << (uint32_t)(int)FHOME[i]);
+      } else {
+        keep_g = keep_g | ((uint32_t)1 << (uint32_t)i);
+      }
+    }
+  }
   for (int i = 0; i < n; i++) {
     if ((items[i].val.loc == (uint8_t)LOC_REG) && (items[i].rep != (uint8_t)REP_F)) {
       gd[ng] = (int)items[i].dst;
@@ -19371,7 +19350,7 @@ static void emit_abi_moves(Ctx *cx, const MoveItem *items, int n, uint64_t scrat
     }
   }
   if (ng > 0) {
-    emit_parallel_gpr(ng, gd, gs);
+    emit_parallel_gpr(ng, gd, gs, keep_g);
   }
   for (int i = 0; i < n; i++) {
     if ((items[i].val.loc == (uint8_t)LOC_REG) && (items[i].rep == (uint8_t)REP_F)) {
@@ -19393,7 +19372,7 @@ static void emit_abi_moves(Ctx *cx, const MoveItem *items, int n, uint64_t scrat
     }
   }
   if (nf > 0) {
-    emit_parallel_xmm(nf, fd, fs, scratch_fp_off);
+    emit_parallel_xmm(nf, fd, fs, scratch_fp_off, keep_f);
   }
   for (int i = 0; i < n; i++) {
     if ((items[i].val.loc == (uint8_t)LOC_REG) && (items[i].rep != (uint8_t)REP_F)) {
@@ -20227,25 +20206,38 @@ static void emit_edge_reconcile(const JitState *cur_js, const JitState *dst_js) 
       int gd[NREGS] = {0};
       int gs[NREGS] = {0};
       int ng = 0;
+      uint32_t keep_f = (uint32_t)0;
+      uint32_t keep_g = (uint32_t)0;
       for (int i = 0; i < (int)NREGS; i++) {
         int s = (int)dst_src[i];
-        if ((s >= 0) && (s != i)) {
-          if (dst_isf[i] != (uint8_t)0) {
-            fd[nf] = (int)FHOME[i];
-            fs[nf] = (int)FHOME[s];
-            nf = nf + 1;
+        if (s >= 0) {
+          if (s == i) {
+            if (dst_isf[i] != (uint8_t)0) {
+              keep_f = keep_f | ((uint32_t)1 << (uint32_t)(int)FHOME[i]);
+            } else {
+              keep_g = keep_g | ((uint32_t)1 << (uint32_t)i);
+            }
           } else {
-            gd[ng] = i;
-            gs[ng] = s;
-            ng = ng + 1;
+            if (dst_isf[i] != (uint8_t)0) {
+              fd[nf] = (int)FHOME[i];
+              fs[nf] = (int)FHOME[s];
+              nf = nf + 1;
+            } else {
+              gd[ng] = i;
+              gs[ng] = s;
+              ng = ng + 1;
+            }
           }
         }
       }
+      uint32_t ec = (uint32_t)cur_js->bias + (uint32_t)cur_js->proto->nlocals + (uint32_t)cur_js->vspill;
+      uint32_t ed = (uint32_t)dst_js->bias + (uint32_t)dst_js->proto->nlocals + (uint32_t)dst_js->vspill;
+      uint32_t scratch_ext = (ec > ed) ? ec : ed;
       if (nf > 0) {
-        emit_parallel_xmm(nf, fd, fs, 8ull * (uint64_t)((uint32_t)cur_js->bias + (uint32_t)cur_js->proto->nlocals + (uint32_t)cur_js->vspill));
+        emit_parallel_xmm(nf, fd, fs, 8ull * (uint64_t)scratch_ext, keep_f);
       }
       if (ng > 0) {
-        emit_parallel_gpr(ng, gd, gs);
+        emit_parallel_gpr(ng, gd, gs, keep_g);
       }
       return;
     }
@@ -20978,6 +20970,10 @@ static void jump_to(Ctx *cx, uint32_t target, int back) {
             pad = pad - k;
           }
           g_jit.ecur[0] = p;
+          if (g_jit.ecur == &g_jit.code_cur) {
+            g_jit.tail_valid = (uint8_t)0;
+            g_jit.tail_block_start = p;
+          }
         }
         (void)vinsert_entry(js, *g_jit.ecur);
         if ((widened == 0) && (nv[0] < (uint8_t)255)) {
@@ -22327,7 +22323,6 @@ static void vs_load_fp_gpr(const VPlan *vp, VState *st, int d, uint64_t off) {
 static int observe_common(VPlan *vp, VState *st, const TraceOp *op, int pass1, int in_hdr) {
   int d = (int)op->dst;
   int a = (int)op->a;
-  int b = (int)op->b;
   switch ((int)op->kind) {
     case TK_MOV_RR: {
       st->gpr[d] = st->gpr[a];
@@ -22458,11 +22453,6 @@ static int observe_common(VPlan *vp, VState *st, const TraceOp *op, int pass1, i
       vs_load_fp_gpr(vp, st, d, op->imm);
       return 1;
     }
-    case TK_LOAD_FP2: {
-      vs_load_fp_gpr(vp, st, d, op->imm);
-      vs_load_fp_gpr(vp, st, a, op->imm2);
-      return 1;
-    }
     case TK_LOAD_FP_F: {
       uint64_t off = op->imm;
       int idx = -1;
@@ -22488,18 +22478,6 @@ static int observe_common(VPlan *vp, VState *st, const TraceOp *op, int pass1, i
       return 1;
     }
     case TK_G2F: {
-      VSym *src = &st->gpr[a];
-      int rc = 1;
-      if ((src->kind != (uint8_t)SV_CONST) && (src->kind != (uint8_t)SV_INV_FPR) && (src->kind != (uint8_t)SV_INV_FP) && ((pass1 != 0) || ((src->kind != (uint8_t)SV_NODE) && (src->kind != (uint8_t)SV_RED_F64)))) {
-        rc = -1;
-      } else {
-        st->fpr[d] = *src;
-        st->fpr[d].is_f = (uint8_t)0;
-      }
-      return rc;
-    }
-    case TK_MOV_RR_G2F: {
-      st->gpr[a] = st->gpr[b];
       VSym *src = &st->gpr[a];
       int rc = 1;
       if ((src->kind != (uint8_t)SV_CONST) && (src->kind != (uint8_t)SV_INV_FPR) && (src->kind != (uint8_t)SV_INV_FP) && ((pass1 != 0) || ((src->kind != (uint8_t)SV_NODE) && (src->kind != (uint8_t)SV_RED_F64)))) {
@@ -32293,6 +32271,10 @@ static uint8_t *emit_vec_loop(VPlan *vp) {
       pad = pad - k;
     }
     g_jit.ecur[0] = p;
+    if (g_jit.ecur == &g_jit.code_cur) {
+      g_jit.tail_valid = (uint8_t)0;
+      g_jit.tail_block_start = p;
+    }
   }
   uint8_t *vec_entry = *g_jit.ecur;
   emit_preheader(vp, scalar_addr);
@@ -35145,6 +35127,10 @@ static uint8_t *emit_vec_loop(VPlan *vp) {
       pad = pad - k;
     }
     g_jit.ecur[0] = p;
+    if (g_jit.ecur == &g_jit.code_cur) {
+      g_jit.tail_valid = (uint8_t)0;
+      g_jit.tail_block_start = p;
+    }
   }
   uint8_t *vloop = *g_jit.ecur;
   int st_op = (vp->elem_kind == (uint8_t)GK_F64) ? UOP_VSTORE_F64 : (vp->elem_kind == (uint8_t)GK_I32) ? UOP_VSTORE_I32 : UOP_VSTORE_U8;
@@ -39519,10 +39505,14 @@ static void ret_key(JitState *k, const JitState *js, uint32_t next) {
   }
   k->last_nrets = (int8_t)-1;
   memset(k->ret, 0, sizeof(k->ret));
+  k->nkf = (uint8_t)0;
   normalize(k);
 }
 
 static int try_inline_meta(Ctx *c, ObjClosure *hook, const int *args, int nargs, int ret_dst, uint8_t ret_depth, uint32_t next) {
+  if (c->force_generic != 0) {
+    return 0;
+  }
   JitState *js = c->js;
   Proto *q = (Proto *)hook->proto;
   int res = 0;
@@ -39845,6 +39835,9 @@ static int try_inline_meta(Ctx *c, ObjClosure *hook, const int *args, int nargs,
 }
 
 static int try_inline_call(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, int nargs, uint32_t next, int is_tail) {
+  if (c->force_generic != 0) {
+    return 0;
+  }
   JitState *js = c->js;
   int self_first = (int)(mode == -2);
   int self_slot = (self_first != 0) ? (REG_T0 + (int)js->depth - 1 - 0) : -1;
@@ -40618,6 +40611,7 @@ static void inline_ret(Ctx *cx, int is_pass, int nr) {
                 cp->peek_fp = NULL;
                 cp->peek_fregs = NULL;
               }
+              kfield_drop_reg(js, dst);
               vval_set(js, &js->v[REG_T0], v_dead());
               js->phys[dst].rep = (uint8_t)REP_BOX;
               js->phys[dst].sloc = (uint8_t)0;
@@ -40789,7 +40783,7 @@ static uint32_t spill_caller_for_call(Ctx *cx, uint8_t after, int clobber_from) 
         }
       }
     }
-    js->phys[0] = (PhysReg){ .rep = (uint8_t)REP_BOX, .refs = (uint8_t)0, .sloc = (uint8_t)0, ._pad = (uint8_t)0 };
+    clear_phys_reg(js, 0);
   }
   if (clobber_from > 1) {
     for (int i = 1; i < clobber_from; i++) {
@@ -40915,7 +40909,7 @@ static uint32_t spill_caller_for_call(Ctx *cx, uint8_t after, int clobber_from) 
           }
         }
       }
-      js->phys[i] = (PhysReg){ .rep = (uint8_t)REP_BOX, .refs = (uint8_t)0, .sloc = (uint8_t)0, ._pad = (uint8_t)0 };
+      clear_phys_reg(js, i);
     }
   }
   uint32_t base = (uint32_t)js->bias + (uint32_t)js->proto->nlocals;
@@ -41205,7 +41199,7 @@ static void place_preserved_call_args(Ctx *cx, int nargs, int cr_slot, int self_
             }
           }
         }
-        js->phys[i] = (PhysReg){ .rep = (uint8_t)REP_BOX, .refs = (uint8_t)0, .sloc = (uint8_t)0, ._pad = (uint8_t)0 };
+        clear_phys_reg(js, i);
       }
     }
   } else {
@@ -41326,7 +41320,7 @@ static void place_preserved_call_args(Ctx *cx, int nargs, int cr_slot, int self_
             }
           }
         }
-        js->phys[0] = (PhysReg){ .rep = (uint8_t)REP_BOX, .refs = (uint8_t)0, .sloc = (uint8_t)0, ._pad = (uint8_t)0 };
+        clear_phys_reg(js, 0);
       }
     }
     for (int i = 0; i < nargs; i++) {
@@ -41446,7 +41440,7 @@ static void place_preserved_call_args(Ctx *cx, int nargs, int cr_slot, int self_
             }
           }
         }
-        js->phys[i] = (PhysReg){ .rep = (uint8_t)REP_BOX, .refs = (uint8_t)0, .sloc = (uint8_t)0, ._pad = (uint8_t)0 };
+        clear_phys_reg(js, i);
       }
     }
     if (cr_slot >= 0) {
@@ -41566,7 +41560,7 @@ static void place_preserved_call_args(Ctx *cx, int nargs, int cr_slot, int self_
             }
           }
         }
-        js->phys[(int)REG_T0] = (PhysReg){ .rep = (uint8_t)REP_BOX, .refs = (uint8_t)0, .sloc = (uint8_t)0, ._pad = (uint8_t)0 };
+        clear_phys_reg(js, (int)REG_T0);
       }
     }
   }
@@ -41877,22 +41871,22 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
     if (hit == 0) {
       int vlim = (int)NREGS;
       for (int i = 0; i < vlim; i++) {
-        if ((((int)(&js_1->v[i])->fact.kind == FK_SHAPE) && !(((int)(&js_1->v[i])->fact.tag == TG_ACTOR) || (((int)(&js_1->v[i])->fact.tag == TG_GROW) && ((((&js_1->v[i])->fact.aux & (uint32_t)255) == GK_RAW) || (((&js_1->v[i])->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&js_1->v[i])->fact.kind == FK_META) || ((int)(&js_1->v[i])->fact.kind == FK_GKIND)) {
+        if ((((int)(&js_1->v[i])->fact.kind == FK_SHAPE) && !(((int)(&js_1->v[i])->fact.tag == TG_ACTOR) || (((int)(&js_1->v[i])->fact.tag == TG_TABLE) && (shape_schema((&js_1->v[i])->fact.aux) != (uint32_t)0)) || (((int)(&js_1->v[i])->fact.tag == TG_GROW) && ((((&js_1->v[i])->fact.aux & (uint32_t)255) == GK_RAW) || (((&js_1->v[i])->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&js_1->v[i])->fact.kind == FK_META) || ((int)(&js_1->v[i])->fact.kind == FK_GKIND)) {
           hit = 1;
         }
       }
-      if ((((int)(&js_1->clo)->fact.kind == FK_SHAPE) && !(((int)(&js_1->clo)->fact.tag == TG_ACTOR) || (((int)(&js_1->clo)->fact.tag == TG_GROW) && ((((&js_1->clo)->fact.aux & (uint32_t)255) == GK_RAW) || (((&js_1->clo)->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&js_1->clo)->fact.kind == FK_META) || ((int)(&js_1->clo)->fact.kind == FK_GKIND)) {
+      if ((((int)(&js_1->clo)->fact.kind == FK_SHAPE) && !(((int)(&js_1->clo)->fact.tag == TG_ACTOR) || (((int)(&js_1->clo)->fact.tag == TG_TABLE) && (shape_schema((&js_1->clo)->fact.aux) != (uint32_t)0)) || (((int)(&js_1->clo)->fact.tag == TG_GROW) && ((((&js_1->clo)->fact.aux & (uint32_t)255) == GK_RAW) || (((&js_1->clo)->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&js_1->clo)->fact.kind == FK_META) || ((int)(&js_1->clo)->fact.kind == FK_GKIND)) {
         hit = 1;
       }
       int jnl = ((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC;
       for (int i = 0; i < jnl; i++) {
-        if ((((int)(&js_1->loc[i])->fact.kind == FK_SHAPE) && !(((int)(&js_1->loc[i])->fact.tag == TG_ACTOR) || (((int)(&js_1->loc[i])->fact.tag == TG_GROW) && ((((&js_1->loc[i])->fact.aux & (uint32_t)255) == GK_RAW) || (((&js_1->loc[i])->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&js_1->loc[i])->fact.kind == FK_META) || ((int)(&js_1->loc[i])->fact.kind == FK_GKIND)) {
+        if ((((int)(&js_1->loc[i])->fact.kind == FK_SHAPE) && !(((int)(&js_1->loc[i])->fact.tag == TG_ACTOR) || (((int)(&js_1->loc[i])->fact.tag == TG_TABLE) && (shape_schema((&js_1->loc[i])->fact.aux) != (uint32_t)0)) || (((int)(&js_1->loc[i])->fact.tag == TG_GROW) && ((((&js_1->loc[i])->fact.aux & (uint32_t)255) == GK_RAW) || (((&js_1->loc[i])->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&js_1->loc[i])->fact.kind == FK_META) || ((int)(&js_1->loc[i])->fact.kind == FK_GKIND)) {
           hit = 1;
         }
       }
       if (js_1->last_nrets >= (int8_t)2) {
         for (int i = 1; i < (int)js_1->last_nrets; i++) {
-          if ((((int)(&js_1->ret[i])->fact.kind == FK_SHAPE) && !(((int)(&js_1->ret[i])->fact.tag == TG_ACTOR) || (((int)(&js_1->ret[i])->fact.tag == TG_GROW) && ((((&js_1->ret[i])->fact.aux & (uint32_t)255) == GK_RAW) || (((&js_1->ret[i])->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&js_1->ret[i])->fact.kind == FK_META) || ((int)(&js_1->ret[i])->fact.kind == FK_GKIND)) {
+          if ((((int)(&js_1->ret[i])->fact.kind == FK_SHAPE) && !(((int)(&js_1->ret[i])->fact.tag == TG_ACTOR) || (((int)(&js_1->ret[i])->fact.tag == TG_TABLE) && (shape_schema((&js_1->ret[i])->fact.aux) != (uint32_t)0)) || (((int)(&js_1->ret[i])->fact.tag == TG_GROW) && ((((&js_1->ret[i])->fact.aux & (uint32_t)255) == GK_RAW) || (((&js_1->ret[i])->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&js_1->ret[i])->fact.kind == FK_META) || ((int)(&js_1->ret[i])->fact.kind == FK_GKIND)) {
             hit = 1;
           }
         }
@@ -41901,7 +41895,7 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
         for (int i = 0; i < MAX_VOBJS; i++) {
           if (js_1->vobjs[i].used != (uint8_t)0) {
             for (int i_1 = 0; i_1 < (int)js_1->vobjs[i].n; i_1++) {
-              if ((((int)(&js_1->vobjs[i].el[i_1])->fact.kind == FK_SHAPE) && !(((int)(&js_1->vobjs[i].el[i_1])->fact.tag == TG_ACTOR) || (((int)(&js_1->vobjs[i].el[i_1])->fact.tag == TG_GROW) && ((((&js_1->vobjs[i].el[i_1])->fact.aux & (uint32_t)255) == GK_RAW) || (((&js_1->vobjs[i].el[i_1])->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&js_1->vobjs[i].el[i_1])->fact.kind == FK_META) || ((int)(&js_1->vobjs[i].el[i_1])->fact.kind == FK_GKIND)) {
+              if ((((int)(&js_1->vobjs[i].el[i_1])->fact.kind == FK_SHAPE) && !(((int)(&js_1->vobjs[i].el[i_1])->fact.tag == TG_ACTOR) || (((int)(&js_1->vobjs[i].el[i_1])->fact.tag == TG_TABLE) && (shape_schema((&js_1->vobjs[i].el[i_1])->fact.aux) != (uint32_t)0)) || (((int)(&js_1->vobjs[i].el[i_1])->fact.tag == TG_GROW) && ((((&js_1->vobjs[i].el[i_1])->fact.aux & (uint32_t)255) == GK_RAW) || (((&js_1->vobjs[i].el[i_1])->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&js_1->vobjs[i].el[i_1])->fact.kind == FK_META) || ((int)(&js_1->vobjs[i].el[i_1])->fact.kind == FK_GKIND)) {
                 hit = 1;
               }
             }
@@ -41910,17 +41904,17 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
       }
       for (int i = 0; i < (int)js_1->idepth; i++) {
         IFrame *fr = &js_1->istack[i];
-        if ((((int)(&fr->clo)->fact.kind == FK_SHAPE) && !(((int)(&fr->clo)->fact.tag == TG_ACTOR) || (((int)(&fr->clo)->fact.tag == TG_GROW) && ((((&fr->clo)->fact.aux & (uint32_t)255) == GK_RAW) || (((&fr->clo)->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&fr->clo)->fact.kind == FK_META) || ((int)(&fr->clo)->fact.kind == FK_GKIND)) {
+        if ((((int)(&fr->clo)->fact.kind == FK_SHAPE) && !(((int)(&fr->clo)->fact.tag == TG_ACTOR) || (((int)(&fr->clo)->fact.tag == TG_TABLE) && (shape_schema((&fr->clo)->fact.aux) != (uint32_t)0)) || (((int)(&fr->clo)->fact.tag == TG_GROW) && ((((&fr->clo)->fact.aux & (uint32_t)255) == GK_RAW) || (((&fr->clo)->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&fr->clo)->fact.kind == FK_META) || ((int)(&fr->clo)->fact.kind == FK_GKIND)) {
           hit = 1;
         }
         for (int i_1 = 0; i_1 < NBANK; i_1++) {
-          if ((((int)(&fr->saved[i_1])->fact.kind == FK_SHAPE) && !(((int)(&fr->saved[i_1])->fact.tag == TG_ACTOR) || (((int)(&fr->saved[i_1])->fact.tag == TG_GROW) && ((((&fr->saved[i_1])->fact.aux & (uint32_t)255) == GK_RAW) || (((&fr->saved[i_1])->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&fr->saved[i_1])->fact.kind == FK_META) || ((int)(&fr->saved[i_1])->fact.kind == FK_GKIND)) {
+          if ((((int)(&fr->saved[i_1])->fact.kind == FK_SHAPE) && !(((int)(&fr->saved[i_1])->fact.tag == TG_ACTOR) || (((int)(&fr->saved[i_1])->fact.tag == TG_TABLE) && (shape_schema((&fr->saved[i_1])->fact.aux) != (uint32_t)0)) || (((int)(&fr->saved[i_1])->fact.tag == TG_GROW) && ((((&fr->saved[i_1])->fact.aux & (uint32_t)255) == GK_RAW) || (((&fr->saved[i_1])->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&fr->saved[i_1])->fact.kind == FK_META) || ((int)(&fr->saved[i_1])->fact.kind == FK_GKIND)) {
             hit = 1;
           }
         }
         int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
         for (int i_1 = 0; i_1 < fnl; i_1++) {
-          if ((((int)(&fr->loc[i_1])->fact.kind == FK_SHAPE) && !(((int)(&fr->loc[i_1])->fact.tag == TG_ACTOR) || (((int)(&fr->loc[i_1])->fact.tag == TG_GROW) && ((((&fr->loc[i_1])->fact.aux & (uint32_t)255) == GK_RAW) || (((&fr->loc[i_1])->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&fr->loc[i_1])->fact.kind == FK_META) || ((int)(&fr->loc[i_1])->fact.kind == FK_GKIND)) {
+          if ((((int)(&fr->loc[i_1])->fact.kind == FK_SHAPE) && !(((int)(&fr->loc[i_1])->fact.tag == TG_ACTOR) || (((int)(&fr->loc[i_1])->fact.tag == TG_TABLE) && (shape_schema((&fr->loc[i_1])->fact.aux) != (uint32_t)0)) || (((int)(&fr->loc[i_1])->fact.tag == TG_GROW) && ((((&fr->loc[i_1])->fact.aux & (uint32_t)255) == GK_RAW) || (((&fr->loc[i_1])->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&fr->loc[i_1])->fact.kind == FK_META) || ((int)(&fr->loc[i_1])->fact.kind == FK_GKIND)) {
             hit = 1;
           }
         }
@@ -42646,22 +42640,22 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
   if (hit == 0) {
     int vlim = (int)NREGS;
     for (int i = 0; i < vlim; i++) {
-      if ((((int)(&js_1->v[i])->fact.kind == FK_SHAPE) && !(((int)(&js_1->v[i])->fact.tag == TG_ACTOR) || (((int)(&js_1->v[i])->fact.tag == TG_GROW) && ((((&js_1->v[i])->fact.aux & (uint32_t)255) == GK_RAW) || (((&js_1->v[i])->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&js_1->v[i])->fact.kind == FK_META) || ((int)(&js_1->v[i])->fact.kind == FK_GKIND)) {
+      if ((((int)(&js_1->v[i])->fact.kind == FK_SHAPE) && !(((int)(&js_1->v[i])->fact.tag == TG_ACTOR) || (((int)(&js_1->v[i])->fact.tag == TG_TABLE) && (shape_schema((&js_1->v[i])->fact.aux) != (uint32_t)0)) || (((int)(&js_1->v[i])->fact.tag == TG_GROW) && ((((&js_1->v[i])->fact.aux & (uint32_t)255) == GK_RAW) || (((&js_1->v[i])->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&js_1->v[i])->fact.kind == FK_META) || ((int)(&js_1->v[i])->fact.kind == FK_GKIND)) {
         hit = 1;
       }
     }
-    if ((((int)(&js_1->clo)->fact.kind == FK_SHAPE) && !(((int)(&js_1->clo)->fact.tag == TG_ACTOR) || (((int)(&js_1->clo)->fact.tag == TG_GROW) && ((((&js_1->clo)->fact.aux & (uint32_t)255) == GK_RAW) || (((&js_1->clo)->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&js_1->clo)->fact.kind == FK_META) || ((int)(&js_1->clo)->fact.kind == FK_GKIND)) {
+    if ((((int)(&js_1->clo)->fact.kind == FK_SHAPE) && !(((int)(&js_1->clo)->fact.tag == TG_ACTOR) || (((int)(&js_1->clo)->fact.tag == TG_TABLE) && (shape_schema((&js_1->clo)->fact.aux) != (uint32_t)0)) || (((int)(&js_1->clo)->fact.tag == TG_GROW) && ((((&js_1->clo)->fact.aux & (uint32_t)255) == GK_RAW) || (((&js_1->clo)->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&js_1->clo)->fact.kind == FK_META) || ((int)(&js_1->clo)->fact.kind == FK_GKIND)) {
       hit = 1;
     }
     int jnl = ((js_1->proto != NULL) && ((int)js_1->proto->nlocals < NLOC)) ? (int)js_1->proto->nlocals : NLOC;
     for (int i = 0; i < jnl; i++) {
-      if ((((int)(&js_1->loc[i])->fact.kind == FK_SHAPE) && !(((int)(&js_1->loc[i])->fact.tag == TG_ACTOR) || (((int)(&js_1->loc[i])->fact.tag == TG_GROW) && ((((&js_1->loc[i])->fact.aux & (uint32_t)255) == GK_RAW) || (((&js_1->loc[i])->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&js_1->loc[i])->fact.kind == FK_META) || ((int)(&js_1->loc[i])->fact.kind == FK_GKIND)) {
+      if ((((int)(&js_1->loc[i])->fact.kind == FK_SHAPE) && !(((int)(&js_1->loc[i])->fact.tag == TG_ACTOR) || (((int)(&js_1->loc[i])->fact.tag == TG_TABLE) && (shape_schema((&js_1->loc[i])->fact.aux) != (uint32_t)0)) || (((int)(&js_1->loc[i])->fact.tag == TG_GROW) && ((((&js_1->loc[i])->fact.aux & (uint32_t)255) == GK_RAW) || (((&js_1->loc[i])->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&js_1->loc[i])->fact.kind == FK_META) || ((int)(&js_1->loc[i])->fact.kind == FK_GKIND)) {
         hit = 1;
       }
     }
     if (js_1->last_nrets >= (int8_t)2) {
       for (int i = 1; i < (int)js_1->last_nrets; i++) {
-        if ((((int)(&js_1->ret[i])->fact.kind == FK_SHAPE) && !(((int)(&js_1->ret[i])->fact.tag == TG_ACTOR) || (((int)(&js_1->ret[i])->fact.tag == TG_GROW) && ((((&js_1->ret[i])->fact.aux & (uint32_t)255) == GK_RAW) || (((&js_1->ret[i])->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&js_1->ret[i])->fact.kind == FK_META) || ((int)(&js_1->ret[i])->fact.kind == FK_GKIND)) {
+        if ((((int)(&js_1->ret[i])->fact.kind == FK_SHAPE) && !(((int)(&js_1->ret[i])->fact.tag == TG_ACTOR) || (((int)(&js_1->ret[i])->fact.tag == TG_TABLE) && (shape_schema((&js_1->ret[i])->fact.aux) != (uint32_t)0)) || (((int)(&js_1->ret[i])->fact.tag == TG_GROW) && ((((&js_1->ret[i])->fact.aux & (uint32_t)255) == GK_RAW) || (((&js_1->ret[i])->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&js_1->ret[i])->fact.kind == FK_META) || ((int)(&js_1->ret[i])->fact.kind == FK_GKIND)) {
           hit = 1;
         }
       }
@@ -42670,7 +42664,7 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
       for (int i = 0; i < MAX_VOBJS; i++) {
         if (js_1->vobjs[i].used != (uint8_t)0) {
           for (int i_1 = 0; i_1 < (int)js_1->vobjs[i].n; i_1++) {
-            if ((((int)(&js_1->vobjs[i].el[i_1])->fact.kind == FK_SHAPE) && !(((int)(&js_1->vobjs[i].el[i_1])->fact.tag == TG_ACTOR) || (((int)(&js_1->vobjs[i].el[i_1])->fact.tag == TG_GROW) && ((((&js_1->vobjs[i].el[i_1])->fact.aux & (uint32_t)255) == GK_RAW) || (((&js_1->vobjs[i].el[i_1])->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&js_1->vobjs[i].el[i_1])->fact.kind == FK_META) || ((int)(&js_1->vobjs[i].el[i_1])->fact.kind == FK_GKIND)) {
+            if ((((int)(&js_1->vobjs[i].el[i_1])->fact.kind == FK_SHAPE) && !(((int)(&js_1->vobjs[i].el[i_1])->fact.tag == TG_ACTOR) || (((int)(&js_1->vobjs[i].el[i_1])->fact.tag == TG_TABLE) && (shape_schema((&js_1->vobjs[i].el[i_1])->fact.aux) != (uint32_t)0)) || (((int)(&js_1->vobjs[i].el[i_1])->fact.tag == TG_GROW) && ((((&js_1->vobjs[i].el[i_1])->fact.aux & (uint32_t)255) == GK_RAW) || (((&js_1->vobjs[i].el[i_1])->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&js_1->vobjs[i].el[i_1])->fact.kind == FK_META) || ((int)(&js_1->vobjs[i].el[i_1])->fact.kind == FK_GKIND)) {
               hit = 1;
             }
           }
@@ -42679,17 +42673,17 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
     }
     for (int i = 0; i < (int)js_1->idepth; i++) {
       IFrame *fr = &js_1->istack[i];
-      if ((((int)(&fr->clo)->fact.kind == FK_SHAPE) && !(((int)(&fr->clo)->fact.tag == TG_ACTOR) || (((int)(&fr->clo)->fact.tag == TG_GROW) && ((((&fr->clo)->fact.aux & (uint32_t)255) == GK_RAW) || (((&fr->clo)->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&fr->clo)->fact.kind == FK_META) || ((int)(&fr->clo)->fact.kind == FK_GKIND)) {
+      if ((((int)(&fr->clo)->fact.kind == FK_SHAPE) && !(((int)(&fr->clo)->fact.tag == TG_ACTOR) || (((int)(&fr->clo)->fact.tag == TG_TABLE) && (shape_schema((&fr->clo)->fact.aux) != (uint32_t)0)) || (((int)(&fr->clo)->fact.tag == TG_GROW) && ((((&fr->clo)->fact.aux & (uint32_t)255) == GK_RAW) || (((&fr->clo)->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&fr->clo)->fact.kind == FK_META) || ((int)(&fr->clo)->fact.kind == FK_GKIND)) {
         hit = 1;
       }
       for (int i_1 = 0; i_1 < NBANK; i_1++) {
-        if ((((int)(&fr->saved[i_1])->fact.kind == FK_SHAPE) && !(((int)(&fr->saved[i_1])->fact.tag == TG_ACTOR) || (((int)(&fr->saved[i_1])->fact.tag == TG_GROW) && ((((&fr->saved[i_1])->fact.aux & (uint32_t)255) == GK_RAW) || (((&fr->saved[i_1])->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&fr->saved[i_1])->fact.kind == FK_META) || ((int)(&fr->saved[i_1])->fact.kind == FK_GKIND)) {
+        if ((((int)(&fr->saved[i_1])->fact.kind == FK_SHAPE) && !(((int)(&fr->saved[i_1])->fact.tag == TG_ACTOR) || (((int)(&fr->saved[i_1])->fact.tag == TG_TABLE) && (shape_schema((&fr->saved[i_1])->fact.aux) != (uint32_t)0)) || (((int)(&fr->saved[i_1])->fact.tag == TG_GROW) && ((((&fr->saved[i_1])->fact.aux & (uint32_t)255) == GK_RAW) || (((&fr->saved[i_1])->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&fr->saved[i_1])->fact.kind == FK_META) || ((int)(&fr->saved[i_1])->fact.kind == FK_GKIND)) {
           hit = 1;
         }
       }
       int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
       for (int i_1 = 0; i_1 < fnl; i_1++) {
-        if ((((int)(&fr->loc[i_1])->fact.kind == FK_SHAPE) && !(((int)(&fr->loc[i_1])->fact.tag == TG_ACTOR) || (((int)(&fr->loc[i_1])->fact.tag == TG_GROW) && ((((&fr->loc[i_1])->fact.aux & (uint32_t)255) == GK_RAW) || (((&fr->loc[i_1])->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&fr->loc[i_1])->fact.kind == FK_META) || ((int)(&fr->loc[i_1])->fact.kind == FK_GKIND)) {
+        if ((((int)(&fr->loc[i_1])->fact.kind == FK_SHAPE) && !(((int)(&fr->loc[i_1])->fact.tag == TG_ACTOR) || (((int)(&fr->loc[i_1])->fact.tag == TG_TABLE) && (shape_schema((&fr->loc[i_1])->fact.aux) != (uint32_t)0)) || (((int)(&fr->loc[i_1])->fact.tag == TG_GROW) && ((((&fr->loc[i_1])->fact.aux & (uint32_t)255) == GK_RAW) || (((&fr->loc[i_1])->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&fr->loc[i_1])->fact.kind == FK_META) || ((int)(&fr->loc[i_1])->fact.kind == FK_GKIND)) {
           hit = 1;
         }
       }
@@ -43535,22 +43529,22 @@ static void call_dyn(Ctx *c, int nargs, uint32_t next, int is_tail) {
   if (hit == 0) {
     int vlim = (int)NREGS;
     for (int i = 0; i < vlim; i++) {
-      if ((((int)(&js->v[i])->fact.kind == FK_SHAPE) && !(((int)(&js->v[i])->fact.tag == TG_ACTOR) || (((int)(&js->v[i])->fact.tag == TG_GROW) && ((((&js->v[i])->fact.aux & (uint32_t)255) == GK_RAW) || (((&js->v[i])->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&js->v[i])->fact.kind == FK_META) || ((int)(&js->v[i])->fact.kind == FK_GKIND)) {
+      if ((((int)(&js->v[i])->fact.kind == FK_SHAPE) && !(((int)(&js->v[i])->fact.tag == TG_ACTOR) || (((int)(&js->v[i])->fact.tag == TG_TABLE) && (shape_schema((&js->v[i])->fact.aux) != (uint32_t)0)) || (((int)(&js->v[i])->fact.tag == TG_GROW) && ((((&js->v[i])->fact.aux & (uint32_t)255) == GK_RAW) || (((&js->v[i])->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&js->v[i])->fact.kind == FK_META) || ((int)(&js->v[i])->fact.kind == FK_GKIND)) {
         hit = 1;
       }
     }
-    if ((((int)(&js->clo)->fact.kind == FK_SHAPE) && !(((int)(&js->clo)->fact.tag == TG_ACTOR) || (((int)(&js->clo)->fact.tag == TG_GROW) && ((((&js->clo)->fact.aux & (uint32_t)255) == GK_RAW) || (((&js->clo)->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&js->clo)->fact.kind == FK_META) || ((int)(&js->clo)->fact.kind == FK_GKIND)) {
+    if ((((int)(&js->clo)->fact.kind == FK_SHAPE) && !(((int)(&js->clo)->fact.tag == TG_ACTOR) || (((int)(&js->clo)->fact.tag == TG_TABLE) && (shape_schema((&js->clo)->fact.aux) != (uint32_t)0)) || (((int)(&js->clo)->fact.tag == TG_GROW) && ((((&js->clo)->fact.aux & (uint32_t)255) == GK_RAW) || (((&js->clo)->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&js->clo)->fact.kind == FK_META) || ((int)(&js->clo)->fact.kind == FK_GKIND)) {
       hit = 1;
     }
     int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
     for (int i = 0; i < jnl; i++) {
-      if ((((int)(&js->loc[i])->fact.kind == FK_SHAPE) && !(((int)(&js->loc[i])->fact.tag == TG_ACTOR) || (((int)(&js->loc[i])->fact.tag == TG_GROW) && ((((&js->loc[i])->fact.aux & (uint32_t)255) == GK_RAW) || (((&js->loc[i])->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&js->loc[i])->fact.kind == FK_META) || ((int)(&js->loc[i])->fact.kind == FK_GKIND)) {
+      if ((((int)(&js->loc[i])->fact.kind == FK_SHAPE) && !(((int)(&js->loc[i])->fact.tag == TG_ACTOR) || (((int)(&js->loc[i])->fact.tag == TG_TABLE) && (shape_schema((&js->loc[i])->fact.aux) != (uint32_t)0)) || (((int)(&js->loc[i])->fact.tag == TG_GROW) && ((((&js->loc[i])->fact.aux & (uint32_t)255) == GK_RAW) || (((&js->loc[i])->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&js->loc[i])->fact.kind == FK_META) || ((int)(&js->loc[i])->fact.kind == FK_GKIND)) {
         hit = 1;
       }
     }
     if (js->last_nrets >= (int8_t)2) {
       for (int i = 1; i < (int)js->last_nrets; i++) {
-        if ((((int)(&js->ret[i])->fact.kind == FK_SHAPE) && !(((int)(&js->ret[i])->fact.tag == TG_ACTOR) || (((int)(&js->ret[i])->fact.tag == TG_GROW) && ((((&js->ret[i])->fact.aux & (uint32_t)255) == GK_RAW) || (((&js->ret[i])->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&js->ret[i])->fact.kind == FK_META) || ((int)(&js->ret[i])->fact.kind == FK_GKIND)) {
+        if ((((int)(&js->ret[i])->fact.kind == FK_SHAPE) && !(((int)(&js->ret[i])->fact.tag == TG_ACTOR) || (((int)(&js->ret[i])->fact.tag == TG_TABLE) && (shape_schema((&js->ret[i])->fact.aux) != (uint32_t)0)) || (((int)(&js->ret[i])->fact.tag == TG_GROW) && ((((&js->ret[i])->fact.aux & (uint32_t)255) == GK_RAW) || (((&js->ret[i])->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&js->ret[i])->fact.kind == FK_META) || ((int)(&js->ret[i])->fact.kind == FK_GKIND)) {
           hit = 1;
         }
       }
@@ -43559,7 +43553,7 @@ static void call_dyn(Ctx *c, int nargs, uint32_t next, int is_tail) {
       for (int i = 0; i < MAX_VOBJS; i++) {
         if (js->vobjs[i].used != (uint8_t)0) {
           for (int i_1 = 0; i_1 < (int)js->vobjs[i].n; i_1++) {
-            if ((((int)(&js->vobjs[i].el[i_1])->fact.kind == FK_SHAPE) && !(((int)(&js->vobjs[i].el[i_1])->fact.tag == TG_ACTOR) || (((int)(&js->vobjs[i].el[i_1])->fact.tag == TG_GROW) && ((((&js->vobjs[i].el[i_1])->fact.aux & (uint32_t)255) == GK_RAW) || (((&js->vobjs[i].el[i_1])->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&js->vobjs[i].el[i_1])->fact.kind == FK_META) || ((int)(&js->vobjs[i].el[i_1])->fact.kind == FK_GKIND)) {
+            if ((((int)(&js->vobjs[i].el[i_1])->fact.kind == FK_SHAPE) && !(((int)(&js->vobjs[i].el[i_1])->fact.tag == TG_ACTOR) || (((int)(&js->vobjs[i].el[i_1])->fact.tag == TG_TABLE) && (shape_schema((&js->vobjs[i].el[i_1])->fact.aux) != (uint32_t)0)) || (((int)(&js->vobjs[i].el[i_1])->fact.tag == TG_GROW) && ((((&js->vobjs[i].el[i_1])->fact.aux & (uint32_t)255) == GK_RAW) || (((&js->vobjs[i].el[i_1])->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&js->vobjs[i].el[i_1])->fact.kind == FK_META) || ((int)(&js->vobjs[i].el[i_1])->fact.kind == FK_GKIND)) {
               hit = 1;
             }
           }
@@ -43568,17 +43562,17 @@ static void call_dyn(Ctx *c, int nargs, uint32_t next, int is_tail) {
     }
     for (int i = 0; i < (int)js->idepth; i++) {
       IFrame *fr = &js->istack[i];
-      if ((((int)(&fr->clo)->fact.kind == FK_SHAPE) && !(((int)(&fr->clo)->fact.tag == TG_ACTOR) || (((int)(&fr->clo)->fact.tag == TG_GROW) && ((((&fr->clo)->fact.aux & (uint32_t)255) == GK_RAW) || (((&fr->clo)->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&fr->clo)->fact.kind == FK_META) || ((int)(&fr->clo)->fact.kind == FK_GKIND)) {
+      if ((((int)(&fr->clo)->fact.kind == FK_SHAPE) && !(((int)(&fr->clo)->fact.tag == TG_ACTOR) || (((int)(&fr->clo)->fact.tag == TG_TABLE) && (shape_schema((&fr->clo)->fact.aux) != (uint32_t)0)) || (((int)(&fr->clo)->fact.tag == TG_GROW) && ((((&fr->clo)->fact.aux & (uint32_t)255) == GK_RAW) || (((&fr->clo)->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&fr->clo)->fact.kind == FK_META) || ((int)(&fr->clo)->fact.kind == FK_GKIND)) {
         hit = 1;
       }
       for (int i_1 = 0; i_1 < NBANK; i_1++) {
-        if ((((int)(&fr->saved[i_1])->fact.kind == FK_SHAPE) && !(((int)(&fr->saved[i_1])->fact.tag == TG_ACTOR) || (((int)(&fr->saved[i_1])->fact.tag == TG_GROW) && ((((&fr->saved[i_1])->fact.aux & (uint32_t)255) == GK_RAW) || (((&fr->saved[i_1])->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&fr->saved[i_1])->fact.kind == FK_META) || ((int)(&fr->saved[i_1])->fact.kind == FK_GKIND)) {
+        if ((((int)(&fr->saved[i_1])->fact.kind == FK_SHAPE) && !(((int)(&fr->saved[i_1])->fact.tag == TG_ACTOR) || (((int)(&fr->saved[i_1])->fact.tag == TG_TABLE) && (shape_schema((&fr->saved[i_1])->fact.aux) != (uint32_t)0)) || (((int)(&fr->saved[i_1])->fact.tag == TG_GROW) && ((((&fr->saved[i_1])->fact.aux & (uint32_t)255) == GK_RAW) || (((&fr->saved[i_1])->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&fr->saved[i_1])->fact.kind == FK_META) || ((int)(&fr->saved[i_1])->fact.kind == FK_GKIND)) {
           hit = 1;
         }
       }
       int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
       for (int i_1 = 0; i_1 < fnl; i_1++) {
-        if ((((int)(&fr->loc[i_1])->fact.kind == FK_SHAPE) && !(((int)(&fr->loc[i_1])->fact.tag == TG_ACTOR) || (((int)(&fr->loc[i_1])->fact.tag == TG_GROW) && ((((&fr->loc[i_1])->fact.aux & (uint32_t)255) == GK_RAW) || (((&fr->loc[i_1])->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&fr->loc[i_1])->fact.kind == FK_META) || ((int)(&fr->loc[i_1])->fact.kind == FK_GKIND)) {
+        if ((((int)(&fr->loc[i_1])->fact.kind == FK_SHAPE) && !(((int)(&fr->loc[i_1])->fact.tag == TG_ACTOR) || (((int)(&fr->loc[i_1])->fact.tag == TG_TABLE) && (shape_schema((&fr->loc[i_1])->fact.aux) != (uint32_t)0)) || (((int)(&fr->loc[i_1])->fact.tag == TG_GROW) && ((((&fr->loc[i_1])->fact.aux & (uint32_t)255) == GK_RAW) || (((&fr->loc[i_1])->fact.aux & (uint32_t)255) == GK_CARRAY))))) || ((int)(&fr->loc[i_1])->fact.kind == FK_META) || ((int)(&fr->loc[i_1])->fact.kind == FK_GKIND)) {
           hit = 1;
         }
       }
@@ -44322,7 +44316,7 @@ static int try_emit_ffi_actor(Ctx *cx, ObjActor *act, int nargs, uint32_t next, 
     xi = xi + 1;
   }
   if (nf > 0) {
-    emit_parallel_xmm(nf, fd, fs, scratch_off);
+    emit_parallel_xmm(nf, fd, fs, scratch_off, (uint32_t)0);
   }
   int scratch_g = 0;
   for (int i = (int)NREGS; i-- > 0; ) {
@@ -44605,6 +44599,7 @@ static int try_emit_ffi_actor(Ctx *cx, ObjActor *act, int nargs, uint32_t next, 
       }
     }
   }
+  js->nkf = (uint8_t)0;
   js->phys[0].rep = res_rep;
   js->phys[0].sloc = (uint8_t)0;
   vval_set(js, &js->v[0], v_reg(0, (jit_nofacts != 0) ? fk_any() : res_fact));
@@ -44719,6 +44714,7 @@ static void commit_dst_reg(Ctx *cx, int dst_slot, int pop_from, int rd, uint8_t 
     cp->peek_fp = NULL;
     cp->peek_fregs = NULL;
   }
+  kfield_drop_reg(js, rd);
   int cur_top = (int)REG_T0 + (int)js->depth;
   for (int i = pop_from; i < cur_top; i++) {
     js->depth = js->depth - (uint8_t)1;
@@ -45780,6 +45776,398 @@ static int resolve_grow_field(Ctx *cx, uint32_t gaux, uint32_t sym, Val *out) {
   return (int)(r == 1);
 }
 
+static Fact schema_field_fact(uint32_t sid, int idx) {
+  const FieldSpec *sp = schema_field(sid, (uint32_t)idx);
+  if (sp == NULL) {
+    return fk_any();
+  }
+  switch ((int)sp->kind) {
+    case FTK_PRIM_TAG: {
+      return fk_typed((int)sp->param);
+    }
+    case FTK_STR: {
+      return fk_shape(TG_GROW, (uint32_t)GK_U8 | (g_string_class << 8));
+    }
+    case FTK_GKIND: {
+      return fk_gkind(sp->param);
+    }
+    case FTK_NOMINAL_SCHEMA: {
+      return fk_shape(TG_TABLE, sp->param);
+    }
+    case FTK_NOMINAL_META: {
+      return fk_meta(0, sp->param);
+    }
+    case FTK_CSTRUCT: {
+      return fk_shape(TG_GROW, (uint32_t)GK_RAW | (sp->param << 8));
+    }
+    default: {
+      return fk_any();
+    }
+  }
+  return fk_any();
+}
+
+static int vval_matches_leaf(Fact fv, int is_k, Val kv, uint8_t kind, uint32_t param, Val ty) {
+  if (is_k != 0) {
+    switch ((int)kind) {
+      case FTK_ANY: {
+        return (int)(param == (uint32_t)0);
+      }
+      case FTK_PRIM_TAG: {
+        return (int)(val_tag(kv) == (int)param);
+      }
+      case FTK_STR: {
+        return (int)((val_tag(kv) == TG_GROW) && (((ObjHeader *)AS_PTR(kv))->aux == ((uint32_t)GK_U8 | (g_string_class << 8))));
+      }
+      case FTK_GKIND: {
+        return (int)((val_tag(kv) == TG_GROW) && ((((ObjHeader *)AS_PTR(kv))->aux & (uint32_t)255) == param));
+      }
+      case FTK_NOMINAL_SCHEMA: {
+        return (int)((val_tag(kv) == TG_TABLE) && (((ObjHeader *)AS_PTR(kv))->aux == param));
+      }
+      case FTK_NOMINAL_META: {
+        ObjTable *tt = (ObjTable *)AS_PTR(ty);
+        return (int)(((val_tag(kv) == TG_TABLE) && (shape_meta(((ObjTable *)AS_PTR(kv))->h.aux) == tt)) || ((val_tag(kv) == TG_GROW) && (((ObjGrow *)AS_PTR(kv))->meta == tt)));
+      }
+      case FTK_CSTRUCT: {
+        return (int)((val_tag(kv) == TG_GROW) && (((ObjHeader *)AS_PTR(kv))->aux == ((uint32_t)GK_RAW | (param << 8))));
+      }
+      default: {
+        return 0;
+      }
+    }
+    return 0;
+  }
+  switch ((int)kind) {
+    case FTK_ANY: {
+      return (int)(param == (uint32_t)0);
+    }
+    case FTK_PRIM_TAG: {
+      return (int)(fv.tag == (uint8_t)param);
+    }
+    case FTK_STR: {
+      return (int)((fv.kind == (uint8_t)FK_SHAPE) && (fv.tag == (uint8_t)TG_GROW) && (fv.aux == ((uint32_t)GK_U8 | (g_string_class << 8))));
+    }
+    case FTK_GKIND: {
+      return (int)(fact_gkind(fv) == (int)param);
+    }
+    case FTK_NOMINAL_SCHEMA: {
+      return (int)((fv.kind == (uint8_t)FK_SHAPE) && (fv.tag == (uint8_t)TG_TABLE) && (fv.aux == param));
+    }
+    case FTK_NOMINAL_META: {
+      return (int)(fact_meta(fv) == (ObjTable *)AS_PTR(ty));
+    }
+    case FTK_CSTRUCT: {
+      return (int)((fv.kind == (uint8_t)FK_SHAPE) && (fv.tag == (uint8_t)TG_GROW) && (fv.aux == ((uint32_t)GK_RAW | (param << 8))));
+    }
+    default: {
+      return 0;
+    }
+  }
+  return 0;
+}
+
+static int vval_matches_spec(const JitState *js, const VVal *vv, const FieldSpec *sp) {
+  if (jit_nofacts != 0) {
+    return 0;
+  }
+  int is_k = (int)(vv->loc == (uint8_t)LOC_CONST);
+  Val kv = vv->kval;
+  Fact fv = (vv->loc == (uint8_t)LOC_VOBJ) ? vobj_mat_fact(&js->vobjs[(int)vv->reg]) : vv->fact;
+  if (sp->kind == (uint8_t)FTK_OPT) {
+    if (((is_k != 0) && (kv == V_NIL)) || (fv.tag == (uint8_t)TG_NIL)) {
+      return 1;
+    }
+    return vval_matches_leaf(fv, is_k, kv, sp->inner_kind, sp->inner_param, sp->inner_ty);
+  }
+  return vval_matches_leaf(fv, is_k, kv, sp->kind, sp->param, sp->ty);
+}
+
+static int emit_schema_val_guard(Ctx *cx, int v, const FieldSpec *sp) {
+  JitState *js = cx->js;
+  if (vval_matches_spec(js, &js->v[v], sp) != 0) {
+    return 1;
+  }
+  if ((js->v[v].loc == (uint8_t)LOC_CONST) || (js->v[v].loc == (uint8_t)LOC_VOBJ)) {
+    return 0;
+  }
+  int res = 0;
+  if (jit_nofacts == 0) {
+    const VVal *v_1 = (const VVal *)&js->v[v];
+    switch ((int)v_1->loc) {
+      case LOC_CONST: {
+        res = val_tag(v_1->kval);
+        break;
+      }
+      case LOC_VOBJ: {
+        res = (int)v_1->fact.tag;
+        break;
+      }
+      case LOC_VVIEW: {
+        res = TG_GROW;
+        break;
+      }
+      case LOC_REG: case LOC_FP: case LOC_RET: {
+        res = (v_1->fact.kind == (uint8_t)FK_CLOSURE) ? TG_CLOSURE : (int)v_1->fact.tag;
+        break;
+      }
+      default: {
+      }
+    }
+  }
+  int cur_t = res;
+  switch ((int)sp->kind) {
+    case FTK_PRIM_TAG: {
+      int wt = (int)sp->param;
+      if ((cur_t > 0) && (cur_t != wt)) {
+        return 0;
+      }
+      int rv = ensure_gpr(cx, v, 0, (uint32_t)0);
+      StubInfo *et = new_stub(SK_ERR_TYPE, js);
+      if (et != NULL) {
+        et->aux = (uint8_t)v;
+        et->aux_val = sp->ty;
+      }
+      tile_h(guard_of_tag[wt] + rv, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint8_t)QH_DEFAULT);
+      if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
+        if (g_jit.unbuf > 0) {
+          g_jit.ubuf[g_jit.uhead + g_jit.unbuf - 1].b_stub = et;
+        } else {
+          Site s[16] = {0};
+          int n = 0;
+          for (int i = 0; i < g_jit.nsites; i++) {
+            if ((int)g_jit.sites[i].sym == H_BAIL) {
+              s[n] = g_jit.sites[i];
+              n = n + 1;
+            }
+          }
+          for (int i = 0; i < n; i++) {
+            stub_site(et, s[i]);
+          }
+        }
+      }
+      refine_reg_fact(js, rv, fk_typed(wt));
+      return 1;
+    }
+    case FTK_STR: {
+      if ((cur_t > 0) && (cur_t != TG_GROW)) {
+        return 0;
+      }
+      uint32_t sk = (uint32_t)GK_U8 | (g_string_class << 8);
+      int rv = ensure_gpr(cx, v, 0, (uint32_t)0);
+      int is_p = (int)(js->phys[rv].rep == (uint8_t)REP_PTR);
+      StubInfo *et = new_stub(SK_ERR_TYPE, js);
+      if (et != NULL) {
+        et->aux = (uint8_t)v;
+        et->aux_val = sp->ty;
+      }
+      if ((is_p == 0) && (cur_t != TG_GROW)) {
+        tile_h(UOP_GUARD_GROW + rv, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint8_t)QH_DEFAULT);
+        if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
+          if (g_jit.unbuf > 0) {
+            g_jit.ubuf[g_jit.uhead + g_jit.unbuf - 1].b_stub = et;
+          } else {
+            Site s[16] = {0};
+            int n = 0;
+            for (int i = 0; i < g_jit.nsites; i++) {
+              if ((int)g_jit.sites[i].sym == H_BAIL) {
+                s[n] = g_jit.sites[i];
+                n = n + 1;
+              }
+            }
+            for (int i = 0; i < n; i++) {
+              stub_site(et, s[i]);
+            }
+          }
+        }
+      }
+      tile_h(((is_p != 0) ? UOP_GUARD_SHAPE_P : UOP_GUARD_SHAPE) + rv, (uint64_t)(uint64_t)sk, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint8_t)QH_GROW_AUX);
+      if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
+        if (g_jit.unbuf > 0) {
+          g_jit.ubuf[g_jit.uhead + g_jit.unbuf - 1].b_stub = et;
+        } else {
+          Site s[16] = {0};
+          int n = 0;
+          for (int i = 0; i < g_jit.nsites; i++) {
+            if ((int)g_jit.sites[i].sym == H_BAIL) {
+              s[n] = g_jit.sites[i];
+              n = n + 1;
+            }
+          }
+          for (int i = 0; i < n; i++) {
+            stub_site(et, s[i]);
+          }
+        }
+      }
+      refine_reg_fact(js, rv, fk_shape(TG_GROW, sk));
+      return 1;
+    }
+    case FTK_GKIND: {
+      if ((cur_t > 0) && (cur_t != TG_GROW)) {
+        return 0;
+      }
+      uint32_t ek = sp->param;
+      int rv = ensure_gpr(cx, v, 0, (uint32_t)0);
+      int is_p = (int)(js->phys[rv].rep == (uint8_t)REP_PTR);
+      StubInfo *et = new_stub(SK_ERR_TYPE, js);
+      if (et != NULL) {
+        et->aux = (uint8_t)v;
+        et->aux_val = sp->ty;
+      }
+      if ((is_p == 0) && (cur_t != TG_GROW)) {
+        tile_h(UOP_GUARD_GROW + rv, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint8_t)QH_DEFAULT);
+        if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
+          if (g_jit.unbuf > 0) {
+            g_jit.ubuf[g_jit.uhead + g_jit.unbuf - 1].b_stub = et;
+          } else {
+            Site s[16] = {0};
+            int n = 0;
+            for (int i = 0; i < g_jit.nsites; i++) {
+              if ((int)g_jit.sites[i].sym == H_BAIL) {
+                s[n] = g_jit.sites[i];
+                n = n + 1;
+              }
+            }
+            for (int i = 0; i < n; i++) {
+              stub_site(et, s[i]);
+            }
+          }
+        }
+      }
+      tile_h(((is_p != 0) ? UOP_GUARD_GKIND_P : UOP_GUARD_GKIND) + rv, (uint64_t)(uint64_t)ek, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint8_t)QH_DEFAULT);
+      if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
+        if (g_jit.unbuf > 0) {
+          g_jit.ubuf[g_jit.uhead + g_jit.unbuf - 1].b_stub = et;
+        } else {
+          Site s[16] = {0};
+          int n = 0;
+          for (int i = 0; i < g_jit.nsites; i++) {
+            if ((int)g_jit.sites[i].sym == H_BAIL) {
+              s[n] = g_jit.sites[i];
+              n = n + 1;
+            }
+          }
+          for (int i = 0; i < n; i++) {
+            stub_site(et, s[i]);
+          }
+        }
+      }
+      refine_reg_fact(js, rv, fk_gkind(ek));
+      return 1;
+    }
+    case FTK_NOMINAL_SCHEMA: {
+      if ((cur_t > 0) && (cur_t != TG_TABLE)) {
+        return 0;
+      }
+      uint32_t bsh = sp->param;
+      int rv = ensure_gpr(cx, v, 0, (uint32_t)0);
+      int is_p = (int)(js->phys[rv].rep == (uint8_t)REP_PTR);
+      StubInfo *et = new_stub(SK_ERR_TYPE, js);
+      if (et != NULL) {
+        et->aux = (uint8_t)v;
+        et->aux_val = sp->ty;
+      }
+      if ((is_p == 0) && (cur_t != TG_TABLE)) {
+        tile_h(UOP_GUARD_TABLE + rv, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint8_t)QH_DEFAULT);
+        if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
+          if (g_jit.unbuf > 0) {
+            g_jit.ubuf[g_jit.uhead + g_jit.unbuf - 1].b_stub = et;
+          } else {
+            Site s[16] = {0};
+            int n = 0;
+            for (int i = 0; i < g_jit.nsites; i++) {
+              if ((int)g_jit.sites[i].sym == H_BAIL) {
+                s[n] = g_jit.sites[i];
+                n = n + 1;
+              }
+            }
+            for (int i = 0; i < n; i++) {
+              stub_site(et, s[i]);
+            }
+          }
+        }
+      }
+      tile_h(((is_p != 0) ? UOP_GUARD_SHAPE_P : UOP_GUARD_SHAPE) + rv, (uint64_t)(uint64_t)bsh, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint8_t)QH_DEFAULT);
+      if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
+        if (g_jit.unbuf > 0) {
+          g_jit.ubuf[g_jit.uhead + g_jit.unbuf - 1].b_stub = et;
+        } else {
+          Site s[16] = {0};
+          int n = 0;
+          for (int i = 0; i < g_jit.nsites; i++) {
+            if ((int)g_jit.sites[i].sym == H_BAIL) {
+              s[n] = g_jit.sites[i];
+              n = n + 1;
+            }
+          }
+          for (int i = 0; i < n; i++) {
+            stub_site(et, s[i]);
+          }
+        }
+      }
+      refine_reg_fact(js, rv, fk_shape(TG_TABLE, bsh));
+      return 1;
+    }
+    case FTK_CSTRUCT: {
+      if ((cur_t > 0) && (cur_t != TG_GROW)) {
+        return 0;
+      }
+      uint32_t exp_aux = (uint32_t)GK_RAW | (sp->param << 8);
+      int rv = ensure_gpr(cx, v, 0, (uint32_t)0);
+      int is_p = (int)(js->phys[rv].rep == (uint8_t)REP_PTR);
+      StubInfo *et = new_stub(SK_ERR_TYPE, js);
+      if (et != NULL) {
+        et->aux = (uint8_t)v;
+        et->aux_val = sp->ty;
+      }
+      if ((is_p == 0) && (cur_t != TG_GROW)) {
+        tile_h(UOP_GUARD_GROW + rv, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint8_t)QH_DEFAULT);
+        if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
+          if (g_jit.unbuf > 0) {
+            g_jit.ubuf[g_jit.uhead + g_jit.unbuf - 1].b_stub = et;
+          } else {
+            Site s[16] = {0};
+            int n = 0;
+            for (int i = 0; i < g_jit.nsites; i++) {
+              if ((int)g_jit.sites[i].sym == H_BAIL) {
+                s[n] = g_jit.sites[i];
+                n = n + 1;
+              }
+            }
+            for (int i = 0; i < n; i++) {
+              stub_site(et, s[i]);
+            }
+          }
+        }
+      }
+      tile_h(((is_p != 0) ? UOP_GUARD_SHAPE_P : UOP_GUARD_SHAPE) + rv, (uint64_t)(uint64_t)exp_aux, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint8_t)QH_GROW_AUX);
+      if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
+        if (g_jit.unbuf > 0) {
+          g_jit.ubuf[g_jit.uhead + g_jit.unbuf - 1].b_stub = et;
+        } else {
+          Site s[16] = {0};
+          int n = 0;
+          for (int i = 0; i < g_jit.nsites; i++) {
+            if ((int)g_jit.sites[i].sym == H_BAIL) {
+              s[n] = g_jit.sites[i];
+              n = n + 1;
+            }
+          }
+          for (int i = 0; i < n; i++) {
+            stub_site(et, s[i]);
+          }
+        }
+      }
+      refine_reg_fact(js, rv, fk_shape(TG_GROW, exp_aux));
+      return 1;
+    }
+    default: {
+      return 0;
+    }
+  }
+  return 0;
+}
+
 static void getf(Ctx *c, uint32_t sym, uint32_t next) {
   JitState *js = c->js;
   int o = REG_T0 + (int)js->depth - 1 - 0;
@@ -46112,8 +46500,13 @@ static void getf(Ctx *c, uint32_t sym, uint32_t next) {
       set_vconst(c, o, cv);
       return;
     }
-    int ro = to_ptr(c, o, (uint32_t)0);
     int ft = shape_field_tag(shape, idx);
+    uint32_t sid = (jit_nofacts == 0) ? shape_schema(shape) : (uint32_t)0;
+    if ((ft == TG_NIL) && (jit_nofacts == 0) && (sid == (uint32_t)0)) {
+      set_vconst(c, o, V_NIL);
+      return;
+    }
+    int ro = to_ptr(c, o, (uint32_t)0);
     int want_f = (int)((idx < (int)TABLE_INLINE) && (ft == TG_DBL) && (jit_nofacts == 0));
     int pop_b = -1;
     uint32_t after_pop = (uint32_t)0;
@@ -46149,7 +46542,13 @@ static void getf(Ctx *c, uint32_t sym, uint32_t next) {
     } else {
       tile_h(UOP_GET_FIELD_EXT + rd * NREGS + ro, (uint64_t)(uint64_t)((uint32_t)offsetof(ObjArray, v) + (uint32_t)8 * (uint32_t)(idx - (int)TABLE_INLINE)), (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint8_t)QH_DEFAULT);
     }
-    commit_dst_reg(c, cslot, pfrom, rd, (uint8_t)REP_BOX, fk_typed(ft));
+    Fact kff = {0};
+    int kff_hit = ((jit_nofacts == 0) && (sid == (uint32_t)0) && (idx >= 0) && (idx < (int)TABLE_INLINE)) ? kfield_find(js, ro, idx, shape, &kff) : 0;
+    Fact gf_fact = (sid != (uint32_t)0) ? schema_field_fact(sid, idx) : (kff_hit != 0) ? kff : fk_typed(ft);
+    commit_dst_reg(c, cslot, pfrom, rd, (uint8_t)REP_BOX, gf_fact);
+    if ((kff_hit == 0) && (jit_nofacts == 0) && (sid == (uint32_t)0) && (idx >= 0) && (idx < (int)TABLE_INLINE) && (rd != ro) && (js->phys[ro].refs > (uint8_t)0) && ((ft == TG_GROW) || (ft == TG_TABLE) || (ft == FT_ANY))) {
+      kfield_add_pending(js, ro, idx, rd, shape);
+    }
     if (pop_b >= 0) {
       js->pc = after_pop;
       c->jumped = 1;
@@ -46243,7 +46642,7 @@ static void setf_slots(Ctx *cx, int o, int v, uint32_t sym, int npop) {
     if (sym == (uint32_t)SYM_META) {
       if ((js->v[v].loc == (uint8_t)LOC_CONST) && ((js->v[v].kval == V_NIL) || (val_tag(js->v[v].kval) == TG_TABLE))) {
         ObjTable *mt = (js->v[v].kval == V_NIL) ? (ObjTable *)NULL : (ObjTable *)AS_PTR(js->v[v].kval);
-        if ((shape_is_sealed(js->vobjs[vid].aux) == 0) && (shape_sealed_ok(js->vobjs[vid].aux, mt) != 0)) {
+        if (((mt == NULL) || ((mt->h.flags & (uint8_t)OF_SCHEMA) == (uint8_t)0)) && (shape_schema(js->vobjs[vid].aux) == (uint32_t)0) && (shape_is_sealed(js->vobjs[vid].aux) == 0) && (shape_sealed_ok(js->vobjs[vid].aux, mt) != 0)) {
           js->vobjs[vid].aux = shape_set_meta(js->vobjs[vid].aux, mt);
           for (int i = 0; i < npop; i++) {
             js->depth = js->depth - (uint8_t)1;
@@ -46259,74 +46658,91 @@ static void setf_slots(Ctx *cx, int o, int v, uint32_t sym, int npop) {
     } else {
       uint32_t sh0 = js->vobjs[vid].aux;
       int idx0 = shape_find(sh0, sym);
-      int can_vset = (shape_is_sealed(sh0) == 0) ? 1 : 0;
-      if ((can_vset != 0) && (idx0 < 0)) {
-        ObjTable *m0 = shape_meta(sh0);
-        if (m0 != NULL) {
-          if (jit_may_trust_obj(&m0->h) == 0) {
-            can_vset = 0;
-          } else {
-            guard_shape_k(cx, m0, m0->h.aux);
-            if (shape_find(m0->h.aux, (uint32_t)SYM_AT_SET) >= 0) {
+      uint32_t sid0 = shape_schema(sh0);
+      if (sid0 != (uint32_t)0) {
+        if ((idx0 >= 0) && ((js->v[v].loc != (uint8_t)LOC_VOBJ) || (vobj_reaches(js, (int)js->v[v].reg, vid) == 0)) && (vval_matches_spec(js, &js->v[v], schema_field(sid0, (uint32_t)idx0)) != 0)) {
+          VVal cv = capture_vval(cx, v);
+          vval_set(js, &js->vobjs[vid].el[idx0], cv);
+          for (int i = 0; i < npop; i++) {
+            js->depth = js->depth - (uint8_t)1;
+            vval_set(js, &js->v[(int)REG_T0 + (int)js->depth], v_dead());
+          }
+          return;
+        }
+        JitState *js_1 = cx->js;
+        if (js_1->v[o].loc == (uint8_t)LOC_VOBJ) {
+          materialize_vobj_tree(cx, (uint32_t)js_1->v[o].reg, o, (uint32_t)0);
+        }
+      } else {
+        int can_vset = (shape_is_sealed(sh0) == 0) ? 1 : 0;
+        if ((can_vset != 0) && (idx0 < 0)) {
+          ObjTable *m0 = shape_meta(sh0);
+          if (m0 != NULL) {
+            if (jit_may_trust_obj(&m0->h) == 0) {
               can_vset = 0;
-            }
-            if (((m0->h.flags & (uint8_t)OF_SEALED) != (uint8_t)0) && IS_PTR(table_get(m0, sym)) && (((ObjHeader *)AS_PTR(table_get(m0, sym)))->type == OBJ_CLOSURE)) {
-              can_vset = 0;
+            } else {
+              guard_shape_k(cx, m0, m0->h.aux);
+              if (shape_find(m0->h.aux, (uint32_t)SYM_AT_SET) >= 0) {
+                can_vset = 0;
+              }
+              if (((m0->h.flags & (uint8_t)OF_SEALED) != (uint8_t)0) && IS_PTR(table_get(m0, sym)) && (((ObjHeader *)AS_PTR(table_get(m0, sym)))->type == OBJ_CLOSURE)) {
+                can_vset = 0;
+              }
             }
           }
+          if (js->vobjs[vid].n >= (uint8_t)TABLE_INLINE) {
+            can_vset = 0;
+          }
         }
-        if (js->vobjs[vid].n >= (uint8_t)TABLE_INLINE) {
+        if ((js->v[v].loc == (uint8_t)LOC_VOBJ) && (vobj_reaches(js, (int)js->v[v].reg, vid) != 0)) {
           can_vset = 0;
         }
-      }
-      if ((js->v[v].loc == (uint8_t)LOC_VOBJ) && (vobj_reaches(js, (int)js->v[v].reg, vid) != 0)) {
-        can_vset = 0;
-      }
-      if (can_vset != 0) {
-        int vc_const = (int)(js->v[v].loc == (uint8_t)LOC_CONST);
-        Val vc_val = (vc_const != 0) ? js->v[v].kval : (uint64_t)0;
-        int res = 0;
-        if (jit_nofacts == 0) {
-          const VVal *v_1 = (const VVal *)&js->v[v];
-          switch ((int)v_1->loc) {
-            case LOC_CONST: {
-              res = val_tag(v_1->kval);
-              break;
-            }
-            case LOC_VOBJ: {
-              res = (int)v_1->fact.tag;
-              break;
-            }
-            case LOC_VVIEW: {
-              res = TG_GROW;
-              break;
-            }
-            case LOC_REG: case LOC_FP: case LOC_RET: {
-              res = (v_1->fact.kind == (uint8_t)FK_CLOSURE) ? TG_CLOSURE : (int)v_1->fact.tag;
-              break;
-            }
-            default: {
+        if (can_vset != 0) {
+          int vc_const = (int)(js->v[v].loc == (uint8_t)LOC_CONST);
+          Val vc_val = (vc_const != 0) ? js->v[v].kval : (uint64_t)0;
+          int res = 0;
+          if (jit_nofacts == 0) {
+            const VVal *v_1 = (const VVal *)&js->v[v];
+            switch ((int)v_1->loc) {
+              case LOC_CONST: {
+                res = val_tag(v_1->kval);
+                break;
+              }
+              case LOC_VOBJ: {
+                res = (int)v_1->fact.tag;
+                break;
+              }
+              case LOC_VVIEW: {
+                res = TG_GROW;
+                break;
+              }
+              case LOC_REG: case LOC_FP: case LOC_RET: {
+                res = (v_1->fact.kind == (uint8_t)FK_CLOSURE) ? TG_CLOSURE : (int)v_1->fact.tag;
+                break;
+              }
+              default: {
+              }
             }
           }
+          int vc_vt = res;
+          uint32_t ns0 = (idx0 >= 0) ? ((vc_const != 0) ? shape_store_v(sh0, idx0, vc_val) : shape_store(sh0, idx0, vc_vt)) : (vc_const != 0) ? shape_child_v(sh0, sym, vc_val) : shape_child(sh0, sym, vc_vt);
+          int at0 = (idx0 >= 0) ? idx0 : (int)js->vobjs[vid].n;
+          VVal cv = capture_vval(cx, v);
+          vval_set(js, &js->vobjs[vid].el[at0], cv);
+          js->vobjs[vid].aux = ns0;
+          if (idx0 < 0) {
+            js->vobjs[vid].n = js->vobjs[vid].n + (uint8_t)1;
+          }
+          for (int i = 0; i < npop; i++) {
+            js->depth = js->depth - (uint8_t)1;
+            vval_set(js, &js->v[(int)REG_T0 + (int)js->depth], v_dead());
+          }
+          return;
         }
-        int vc_vt = res;
-        uint32_t ns0 = (idx0 >= 0) ? ((vc_const != 0) ? shape_store_v(sh0, idx0, vc_val) : shape_store(sh0, idx0, vc_vt)) : (vc_const != 0) ? shape_child_v(sh0, sym, vc_val) : shape_child(sh0, sym, vc_vt);
-        int at0 = (idx0 >= 0) ? idx0 : (int)js->vobjs[vid].n;
-        VVal cv = capture_vval(cx, v);
-        vval_set(js, &js->vobjs[vid].el[at0], cv);
-        js->vobjs[vid].aux = ns0;
-        if (idx0 < 0) {
-          js->vobjs[vid].n = js->vobjs[vid].n + (uint8_t)1;
+        JitState *js_1 = cx->js;
+        if (js_1->v[o].loc == (uint8_t)LOC_VOBJ) {
+          materialize_vobj_tree(cx, (uint32_t)js_1->v[o].reg, o, (uint32_t)0);
         }
-        for (int i = 0; i < npop; i++) {
-          js->depth = js->depth - (uint8_t)1;
-          vval_set(js, &js->v[(int)REG_T0 + (int)js->depth], v_dead());
-        }
-        return;
-      }
-      JitState *js_1 = cx->js;
-      if (js_1->v[o].loc == (uint8_t)LOC_VOBJ) {
-        materialize_vobj_tree(cx, (uint32_t)js_1->v[o].reg, o, (uint32_t)0);
       }
     }
   }
@@ -46628,9 +47044,9 @@ static void setf_slots(Ctx *cx, int o, int v, uint32_t sym, int npop) {
     int vconst = (int)(js->v[v].loc == (uint8_t)LOC_CONST);
     Val vval = (vconst != 0) ? js->v[v].kval : (uint64_t)0;
     if (sym == (uint32_t)SYM_META) {
-      if ((sh == 1) && (vconst != 0) && ((vval == V_NIL) || (val_tag(vval) == TG_TABLE)) && (shape_is_sealed(shape) == 0)) {
+      if ((sh == 1) && (vconst != 0) && ((vval == V_NIL) || (val_tag(vval) == TG_TABLE)) && (shape_schema(shape) == (uint32_t)0) && (shape_is_sealed(shape) == 0)) {
         ObjTable *mt = (vval == V_NIL) ? (ObjTable *)NULL : (ObjTable *)AS_PTR(vval);
-        if (shape_sealed_ok(shape, mt) != 0) {
+        if (((mt == NULL) || ((mt->h.flags & (uint8_t)OF_SCHEMA) == (uint8_t)0)) && (shape_sealed_ok(shape, mt) != 0)) {
           uint32_t ns = shape_set_meta(shape, mt);
           int is_fr = (int)((js->v[o].flags & (uint8_t)VF_FRESH) != (uint8_t)0);
           int ro = to_ptr(cx, o, (uint32_t)0);
@@ -46661,12 +47077,140 @@ static void setf_slots(Ctx *cx, int o, int v, uint32_t sym, int npop) {
       }
     }
     if (done == 0) {
-      if (sh == 1) {
+      uint32_t sid = ((sh == 1) && (jit_nofacts == 0)) ? shape_schema(shape) : (uint32_t)0;
+      if (sid != (uint32_t)0) {
+        int idx = shape_find(shape, sym);
+        if ((idx < 0) || (emit_schema_val_guard(cx, v, schema_field(sid, (uint32_t)idx)) == 0)) {
+          sh = -1;
+        } else {
+          if (js->v[v].loc == (uint8_t)LOC_REG) {
+            int r = (int)js->v[v].reg;
+            int vlim = (int)NREGS;
+            for (int i = 0; i < vlim; i++) {
+              if (((&js->v[i])->loc == (uint8_t)LOC_REG) && ((int)(&js->v[i])->reg == r)) {
+                (&js->v[i])->flags = (&js->v[i])->flags & (uint8_t)~VF_FRESH;
+              }
+            }
+            if (((&js->clo)->loc == (uint8_t)LOC_REG) && ((int)(&js->clo)->reg == r)) {
+              (&js->clo)->flags = (&js->clo)->flags & (uint8_t)~VF_FRESH;
+            }
+            int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+            for (int i = 0; i < jnl; i++) {
+              if (((&js->loc[i])->loc == (uint8_t)LOC_REG) && ((int)(&js->loc[i])->reg == r)) {
+                (&js->loc[i])->flags = (&js->loc[i])->flags & (uint8_t)~VF_FRESH;
+              }
+            }
+            if (js->last_nrets >= (int8_t)2) {
+              for (int i = 1; i < (int)js->last_nrets; i++) {
+                if (((&js->ret[i])->loc == (uint8_t)LOC_REG) && ((int)(&js->ret[i])->reg == r)) {
+                  (&js->ret[i])->flags = (&js->ret[i])->flags & (uint8_t)~VF_FRESH;
+                }
+              }
+            }
+            if (js->nvobjs != (uint8_t)0) {
+              for (int i = 0; i < MAX_VOBJS; i++) {
+                if (js->vobjs[i].used != (uint8_t)0) {
+                  for (int i_1 = 0; i_1 < (int)js->vobjs[i].n; i_1++) {
+                    if (((&js->vobjs[i].el[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&js->vobjs[i].el[i_1])->reg == r)) {
+                      (&js->vobjs[i].el[i_1])->flags = (&js->vobjs[i].el[i_1])->flags & (uint8_t)~VF_FRESH;
+                    }
+                  }
+                }
+              }
+            }
+            for (int i = 0; i < (int)js->idepth; i++) {
+              IFrame *fr = &js->istack[i];
+              if (((&fr->clo)->loc == (uint8_t)LOC_REG) && ((int)(&fr->clo)->reg == r)) {
+                (&fr->clo)->flags = (&fr->clo)->flags & (uint8_t)~VF_FRESH;
+              }
+              for (int i_1 = 0; i_1 < NBANK; i_1++) {
+                if (((&fr->saved[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&fr->saved[i_1])->reg == r)) {
+                  (&fr->saved[i_1])->flags = (&fr->saved[i_1])->flags & (uint8_t)~VF_FRESH;
+                }
+              }
+              int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+              for (int i_1 = 0; i_1 < fnl; i_1++) {
+                if (((&fr->loc[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&fr->loc[i_1])->reg == r)) {
+                  (&fr->loc[i_1])->flags = (&fr->loc[i_1])->flags & (uint8_t)~VF_FRESH;
+                }
+              }
+            }
+          } else {
+            js->v[v].flags = js->v[v].flags & (uint8_t)~VF_FRESH;
+          }
+          if (idx < (int)TABLE_INLINE) {
+            if (js->v[v].loc == (uint8_t)LOC_VOBJ) {
+              JitState *js_1 = cx->js;
+              if (js_1->v[v].loc == (uint8_t)LOC_VOBJ) {
+                materialize_vobj_tree(cx, (uint32_t)js_1->v[v].reg, v, (uint32_t)0);
+              }
+            }
+            int ro = to_ptr(cx, o, (uint32_t)0);
+            uint64_t off = (uint64_t)offsetof(ObjTable, slot) + (uint64_t)8 * (uint64_t)(uint32_t)idx;
+            if (js->v[v].loc == (uint8_t)LOC_CONST) {
+              Ctx *cp = (Ctx *)cx;
+              if (cp != NULL) {
+                cp->bail = NULL;
+                cp->peek = NULL;
+                cp->peek_fp = NULL;
+                cp->peek_fregs = NULL;
+              }
+              tile_h(UOP_SET_FIELD_K + ro, (uint64_t)off, (uint64_t)0, (uint64_t)0, (uint64_t)js->v[v].kval, (uint64_t)0, (uint8_t)QH_DEFAULT);
+            } else {
+              int rv = ensure_gpr(cx, v, 0, (uint32_t)1 << ro);
+              Ctx *c_p = (Ctx *)cx;
+              Ctx *cp = (Ctx *)c_p;
+              if (cp != NULL) {
+                cp->bail = NULL;
+                cp->peek = NULL;
+                cp->peek_fp = NULL;
+                cp->peek_fregs = NULL;
+              }
+              int f_op = UOP_SET_FIELD_F + ro * NFREGS + (int)FHOME[rv];
+              switch ((int)c_p->js->phys[rv].rep) {
+                case REP_INT: {
+                  tile(UOP_SET_FIELD_I + ro * NREGS + rv, off, 0, 0, 0, 0);
+                  break;
+                }
+                case REP_PTR: {
+                  tile(UOP_SET_FIELD_P + ro * NREGS + rv, off, 0, 0, 0, 0);
+                  break;
+                }
+                case REP_F: {
+                  tile(f_op, off, 0, 0, 0, 0);
+                  break;
+                }
+                default: {
+                  tile(UOP_SET_FIELD + ro * NREGS + rv, off, 0, 0, 0, 0);
+                }
+              }
+            }
+          } else {
+            int rv = to_box(cx, v, (uint32_t)0);
+            int ro = to_ptr(cx, o, (uint32_t)1 << rv);
+            Ctx *cp = (Ctx *)cx;
+            if (cp != NULL) {
+              cp->bail = NULL;
+              cp->peek = NULL;
+              cp->peek_fp = NULL;
+              cp->peek_fregs = NULL;
+            }
+            tile_h(UOP_SET_FIELD_EXT + ro * NREGS + rv, (uint64_t)(uint64_t)((uint32_t)offsetof(ObjArray, v) + (uint32_t)8 * (uint32_t)(idx - (int)TABLE_INLINE)), (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint8_t)QH_DEFAULT);
+          }
+          kfield_on_store(js, shape, idx);
+          for (int i = 0; i < npop; i++) {
+            js->depth = js->depth - (uint8_t)1;
+            vval_set(js, &js->v[(int)REG_T0 + (int)js->depth], v_dead());
+          }
+          done = 1;
+        }
+      }
+      if ((done == 0) && (sh == 1)) {
         if (shape_is_sealed(shape) != 0) {
           sh = -1;
         }
       }
-      if (sh == 1) {
+      if ((done == 0) && (sh == 1)) {
         int idx0 = shape_find(shape, sym);
         if ((idx0 < 0) && (shape_meta(shape) != NULL)) {
           ObjTable *m = shape_meta(shape);
@@ -46690,62 +47234,64 @@ static void setf_slots(Ctx *cx, int o, int v, uint32_t sym, int npop) {
           }
         }
       }
-      if (js->v[v].loc == (uint8_t)LOC_REG) {
-        int r = (int)js->v[v].reg;
-        int vlim = (int)NREGS;
-        for (int i = 0; i < vlim; i++) {
-          if (((&js->v[i])->loc == (uint8_t)LOC_REG) && ((int)(&js->v[i])->reg == r)) {
-            (&js->v[i])->flags = (&js->v[i])->flags & (uint8_t)~VF_FRESH;
-          }
-        }
-        if (((&js->clo)->loc == (uint8_t)LOC_REG) && ((int)(&js->clo)->reg == r)) {
-          (&js->clo)->flags = (&js->clo)->flags & (uint8_t)~VF_FRESH;
-        }
-        int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
-        for (int i = 0; i < jnl; i++) {
-          if (((&js->loc[i])->loc == (uint8_t)LOC_REG) && ((int)(&js->loc[i])->reg == r)) {
-            (&js->loc[i])->flags = (&js->loc[i])->flags & (uint8_t)~VF_FRESH;
-          }
-        }
-        if (js->last_nrets >= (int8_t)2) {
-          for (int i = 1; i < (int)js->last_nrets; i++) {
-            if (((&js->ret[i])->loc == (uint8_t)LOC_REG) && ((int)(&js->ret[i])->reg == r)) {
-              (&js->ret[i])->flags = (&js->ret[i])->flags & (uint8_t)~VF_FRESH;
+      if (done == 0) {
+        if (js->v[v].loc == (uint8_t)LOC_REG) {
+          int r = (int)js->v[v].reg;
+          int vlim = (int)NREGS;
+          for (int i = 0; i < vlim; i++) {
+            if (((&js->v[i])->loc == (uint8_t)LOC_REG) && ((int)(&js->v[i])->reg == r)) {
+              (&js->v[i])->flags = (&js->v[i])->flags & (uint8_t)~VF_FRESH;
             }
           }
-        }
-        if (js->nvobjs != (uint8_t)0) {
-          for (int i = 0; i < MAX_VOBJS; i++) {
-            if (js->vobjs[i].used != (uint8_t)0) {
-              for (int i_1 = 0; i_1 < (int)js->vobjs[i].n; i_1++) {
-                if (((&js->vobjs[i].el[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&js->vobjs[i].el[i_1])->reg == r)) {
-                  (&js->vobjs[i].el[i_1])->flags = (&js->vobjs[i].el[i_1])->flags & (uint8_t)~VF_FRESH;
+          if (((&js->clo)->loc == (uint8_t)LOC_REG) && ((int)(&js->clo)->reg == r)) {
+            (&js->clo)->flags = (&js->clo)->flags & (uint8_t)~VF_FRESH;
+          }
+          int jnl = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
+          for (int i = 0; i < jnl; i++) {
+            if (((&js->loc[i])->loc == (uint8_t)LOC_REG) && ((int)(&js->loc[i])->reg == r)) {
+              (&js->loc[i])->flags = (&js->loc[i])->flags & (uint8_t)~VF_FRESH;
+            }
+          }
+          if (js->last_nrets >= (int8_t)2) {
+            for (int i = 1; i < (int)js->last_nrets; i++) {
+              if (((&js->ret[i])->loc == (uint8_t)LOC_REG) && ((int)(&js->ret[i])->reg == r)) {
+                (&js->ret[i])->flags = (&js->ret[i])->flags & (uint8_t)~VF_FRESH;
+              }
+            }
+          }
+          if (js->nvobjs != (uint8_t)0) {
+            for (int i = 0; i < MAX_VOBJS; i++) {
+              if (js->vobjs[i].used != (uint8_t)0) {
+                for (int i_1 = 0; i_1 < (int)js->vobjs[i].n; i_1++) {
+                  if (((&js->vobjs[i].el[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&js->vobjs[i].el[i_1])->reg == r)) {
+                    (&js->vobjs[i].el[i_1])->flags = (&js->vobjs[i].el[i_1])->flags & (uint8_t)~VF_FRESH;
+                  }
                 }
               }
             }
           }
-        }
-        for (int i = 0; i < (int)js->idepth; i++) {
-          IFrame *fr = &js->istack[i];
-          if (((&fr->clo)->loc == (uint8_t)LOC_REG) && ((int)(&fr->clo)->reg == r)) {
-            (&fr->clo)->flags = (&fr->clo)->flags & (uint8_t)~VF_FRESH;
-          }
-          for (int i_1 = 0; i_1 < NBANK; i_1++) {
-            if (((&fr->saved[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&fr->saved[i_1])->reg == r)) {
-              (&fr->saved[i_1])->flags = (&fr->saved[i_1])->flags & (uint8_t)~VF_FRESH;
+          for (int i = 0; i < (int)js->idepth; i++) {
+            IFrame *fr = &js->istack[i];
+            if (((&fr->clo)->loc == (uint8_t)LOC_REG) && ((int)(&fr->clo)->reg == r)) {
+              (&fr->clo)->flags = (&fr->clo)->flags & (uint8_t)~VF_FRESH;
+            }
+            for (int i_1 = 0; i_1 < NBANK; i_1++) {
+              if (((&fr->saved[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&fr->saved[i_1])->reg == r)) {
+                (&fr->saved[i_1])->flags = (&fr->saved[i_1])->flags & (uint8_t)~VF_FRESH;
+              }
+            }
+            int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+            for (int i_1 = 0; i_1 < fnl; i_1++) {
+              if (((&fr->loc[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&fr->loc[i_1])->reg == r)) {
+                (&fr->loc[i_1])->flags = (&fr->loc[i_1])->flags & (uint8_t)~VF_FRESH;
+              }
             }
           }
-          int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
-          for (int i_1 = 0; i_1 < fnl; i_1++) {
-            if (((&fr->loc[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&fr->loc[i_1])->reg == r)) {
-              (&fr->loc[i_1])->flags = (&fr->loc[i_1])->flags & (uint8_t)~VF_FRESH;
-            }
-          }
+        } else {
+          js->v[v].flags = js->v[v].flags & (uint8_t)~VF_FRESH;
         }
-      } else {
-        js->v[v].flags = js->v[v].flags & (uint8_t)~VF_FRESH;
       }
-      if (sh == 1) {
+      if ((done == 0) && (sh == 1)) {
         int idx = shape_find(shape, sym);
         uint32_t ns = (uint32_t)0;
         int at = 0;
@@ -46803,6 +47349,7 @@ static void setf_slots(Ctx *cx, int o, int v, uint32_t sym, int npop) {
               }
             }
           }
+          kfield_on_store(js, shape, at);
           for (int i = 0; i < npop; i++) {
             js->depth = js->depth - (uint8_t)1;
             vval_set(js, &js->v[(int)REG_T0 + (int)js->depth], v_dead());
@@ -46821,6 +47368,7 @@ static void setf_slots(Ctx *cx, int o, int v, uint32_t sym, int npop) {
           }
           if (ns == shape) {
             tile_h(UOP_SET_FIELD_EXT + ro * NREGS + rv, (uint64_t)(uint64_t)((uint32_t)offsetof(ObjArray, v) + (uint32_t)8 * (uint32_t)(at - (int)TABLE_INLINE)), (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint8_t)QH_DEFAULT);
+            kfield_on_store(js, shape, at);
           } else {
             if (at < (int)TABLE_INLINE) {
               tile_h(UOP_SET_FIELD_ADD + ro * NREGS + rv, (uint64_t)(uint64_t)((uint32_t)offsetof(ObjTable, slot) + (uint32_t)8 * (uint32_t)at), (uint64_t)(uint64_t)ns, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint8_t)QH_DEFAULT);
@@ -47147,8 +47695,17 @@ static TypeDesc classify_type(Val tyv) {
       return td;
     }
     if ((g_meta_type != NULL) && (shape_meta(tt->h.aux) == g_meta_type) && (shape_find(tt->h.aux, (uint32_t)SYM_AT_CHECK) < 0) && (table_get(tt, (uint32_t)SYM_AT_CHECK) == V_NIL)) {
+      if ((tt->h.flags & (uint8_t)OF_SCHEMA) != (uint8_t)0) {
+        td.kind = TD_NOMINAL_SCHEMA;
+        td.param = schema_base_shape(schema_of_meta(tt));
+        return td;
+      }
       td.kind = TD_NOMINAL;
       td.param = class_of_meta(tt);
+      return td;
+    }
+    if ((g_opt_meta != NULL) && (shape_meta(tt->h.aux) == g_opt_meta)) {
+      td.kind = TD_OPT;
       return td;
     }
     if ((shape_meta(tt->h.aux) == NULL) && (table_get(tt, (uint32_t)SYM_AT_CHECK) == V_NIL) && (table_get(tt, (uint32_t)FSYM_IS_UNION) != V_TRUE) && (table_get(tt, (uint32_t)FSYM_INST_META) == V_NIL)) {
@@ -47157,6 +47714,141 @@ static TypeDesc classify_type(Val tyv) {
     }
   }
   return td;
+}
+
+static int slot_satisfies_td(const JitState *js, int v, TypeDesc td) {
+  Fact fv = js->v[v].fact;
+  int cur_t = (js->v[v].loc == (uint8_t)LOC_CONST) ? val_tag(js->v[v].kval) : (js->v[v].loc == (uint8_t)LOC_VOBJ) ? (int)js->v[v].fact.tag : (js->v[v].loc == (uint8_t)LOC_VVIEW) ? TG_GROW : (fv.kind == (uint8_t)FK_CLOSURE) ? TG_CLOSURE : (int)fv.tag;
+  Fact vf = (js->v[v].loc == (uint8_t)LOC_VOBJ) ? vobj_mat_fact(&js->vobjs[(int)js->v[v].reg]) : fv;
+  switch (td.kind) {
+    case TD_ANY: {
+      return 1;
+    }
+    case TD_PRIM_TAG: {
+      return (int)(cur_t == (int)td.param);
+    }
+    case TD_GKIND: {
+      if (js->v[v].loc == (uint8_t)LOC_CONST) {
+        Val kv = js->v[v].kval;
+        return (int)((val_tag(kv) == TG_GROW) && ((((ObjHeader *)AS_PTR(kv))->aux & (uint32_t)255) == td.param));
+      }
+      return (int)(fact_gkind(vf) == (int)td.param);
+    }
+    case TD_NOMINAL_SCHEMA: {
+      if (js->v[v].loc == (uint8_t)LOC_CONST) {
+        Val kv = js->v[v].kval;
+        return (int)((val_tag(kv) == TG_TABLE) && (((ObjTable *)AS_PTR(kv))->h.aux == td.param));
+      }
+      return (int)((vf.kind == (uint8_t)FK_SHAPE) && (vf.tag == (uint8_t)TG_TABLE) && (vf.aux == td.param));
+    }
+    case TD_NOMINAL: {
+      if (js->v[v].loc == (uint8_t)LOC_CONST) {
+        Val kv = js->v[v].kval;
+        return (int)(((val_tag(kv) == TG_TABLE) && (shape_meta(((ObjTable *)AS_PTR(kv))->h.aux) == td.tt)) || ((val_tag(kv) == TG_GROW) && (((ObjGrow *)AS_PTR(kv))->meta == td.tt)));
+      }
+      return (int)(fact_meta(vf) == td.tt);
+    }
+    case TD_CSTRUCT: {
+      uint32_t exp_aux = (uint32_t)GK_RAW | (td.param << 8);
+      if (js->v[v].loc == (uint8_t)LOC_CONST) {
+        Val kv = js->v[v].kval;
+        return (int)((val_tag(kv) == TG_GROW) && (((ObjHeader *)AS_PTR(kv))->aux == exp_aux));
+      }
+      return (int)((vf.kind == (uint8_t)FK_SHAPE) && (vf.tag == (uint8_t)TG_GROW) && (vf.aux == exp_aux));
+    }
+    case TD_STRUCTURAL: {
+      if ((vf.kind == (uint8_t)FK_SHAPE) && (vf.tag == (uint8_t)TG_TABLE)) {
+        ObjTable *tm = shape_meta(td.tt->h.aux);
+        int res = 1;
+        if ((g_meta_type != NULL) && (shape_meta(td.tt->h.aux) == g_meta_type) && (shape_find(td.tt->h.aux, (uint32_t)SYM_AT_CHECK) < 0)) {
+          res = (int)(shape_meta(vf.aux) == td.tt);
+        } else {
+          if ((tm == g_union_meta) || (table_get(td.tt, (uint32_t)FSYM_IS_UNION) == V_TRUE)) {
+            ObjTable *vm = shape_meta(vf.aux);
+            res = (int)((vm != NULL) && (table_get(vm, (uint32_t)FSYM_UNION) == MKPTR(td.tt)));
+          } else {
+            Val im = table_get(td.tt, (uint32_t)FSYM_INST_META);
+            if (im != V_NIL) {
+              ObjTable *vm = shape_meta(vf.aux);
+              res = (int)((vm != NULL) && (MKPTR(vm) == im));
+            } else {
+              if (!((shape_meta(td.tt->h.aux) == NULL) && (shape_find(td.tt->h.aux, (uint32_t)SYM_AT_CHECK) < 0))) {
+                res = 0;
+              } else {
+                uint32_t tsh = td.tt->h.aux;
+                uint32_t nf = shape_nfields(tsh);
+                for (uint32_t i = (uint32_t)0; i < nf; i++) {
+                  uint32_t sym = shape_field_sym(tsh, (int)i);
+                  Val ft = (i < (uint32_t)TABLE_INLINE) ? td.tt->slot[i] : td.tt->ext->v[i - (uint32_t)TABLE_INLINE];
+                  int tid = type_prim_id(ft);
+                  if ((tid < 0) || (tid == TY_STR) || (tid == TY_VOID)) {
+                    res = 0;
+                    break;
+                  }
+                  int vi = shape_find(vf.aux, sym);
+                  if (vi < 0) {
+                    res = 0;
+                    break;
+                  }
+                  int res_1 = 0;
+                  switch (tid) {
+                    case TY_INT: {
+                      res_1 = TG_INT;
+                      break;
+                    }
+                    case TY_DBL: {
+                      res_1 = TG_DBL;
+                      break;
+                    }
+                    case TY_NIL: {
+                      res_1 = TG_NIL;
+                      break;
+                    }
+                    case TY_BOOL: {
+                      res_1 = TG_BOOL;
+                      break;
+                    }
+                    case TY_FN: {
+                      res_1 = TG_CLOSURE;
+                      break;
+                    }
+                    case TY_TABLE: {
+                      res_1 = TG_TABLE;
+                      break;
+                    }
+                    case TY_GROW: {
+                      res_1 = TG_GROW;
+                      break;
+                    }
+                    case TY_ACTOR: {
+                      res_1 = TG_ACTOR;
+                      break;
+                    }
+                    case TY_CPTR: {
+                      res_1 = TG_CPTR;
+                      break;
+                    }
+                    default: {
+                    }
+                  }
+                  if ((tid != TY_VAL) && (shape_field_tag(vf.aux, vi) != res_1)) {
+                    res = 0;
+                    break;
+                  }
+                }
+              }
+            }
+          }
+        }
+        return res;
+      }
+      return 0;
+    }
+    default: {
+      return 0;
+    }
+  }
+  return 0;
 }
 
 static int salloc_grow_at(Ctx *cx, int dst, int pop_from, int stk, uint32_t kind) {
@@ -47653,13 +48345,6 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
           if (tg == 0) {
             res = 0;
           }
-          int tv = 0;
-          if (res < 0) {
-            tv = want_tag(cx, 1, (vval_uses_reg(&js_1->v[0]) != 0) ? ((uint32_t)1 << (int)js_1->v[0].reg) : (uint32_t)0);
-            if (tv == 0) {
-              res = 0;
-            }
-          }
           Fact res_1 = fk_any();
           if (jit_nofacts == 0) {
             const VVal *v = (const VVal *)&js_1->v[0];
@@ -47683,7 +48368,7 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
           int fgk = fact_gkind(res_1);
           uint32_t kind = (uint32_t)0;
           int gk = -1;
-          if ((res < 0) && (tg == TG_GROW) && (tv > 0)) {
+          if ((res < 0) && (tg == TG_GROW)) {
             if ((fgk >= (int)GK_U8) && (fgk <= (int)GK_VAL)) {
               kind = (uint32_t)fgk;
               gk = 1;
@@ -47692,6 +48377,13 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
               if (gk == 0) {
                 res = 0;
               }
+            }
+          }
+          int tv = 0;
+          if ((res < 0) && !((gk == 1) && ((kind & (uint32_t)255) == (uint32_t)GK_VAL))) {
+            tv = want_tag(cx, 1, (vval_uses_reg(&js_1->v[0]) != 0) ? ((uint32_t)1 << (int)js_1->v[0].reg) : (uint32_t)0);
+            if (tv == 0) {
+              res = 0;
             }
           }
           if ((res < 0) && (gk == 1) && ((kind & (uint32_t)255) == (uint32_t)GK_CARRAY) && ((kind >> 8) != (uint32_t)0) && (jit_nofacts == 0)) {
@@ -48558,13 +49250,6 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
           if (tg == 0) {
             res = 0;
           }
-          int tv = 0;
-          if (res < 0) {
-            tv = want_tag(cx, 1, (vval_uses_reg(&js_1->v[0]) != 0) ? ((uint32_t)1 << (int)js_1->v[0].reg) : (uint32_t)0);
-            if (tv == 0) {
-              res = 0;
-            }
-          }
           Fact res_1 = fk_any();
           if (jit_nofacts == 0) {
             const VVal *v = (const VVal *)&js_1->v[0];
@@ -48588,7 +49273,7 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
           int fgk = fact_gkind(res_1);
           uint32_t kind = (uint32_t)0;
           int gk = -1;
-          if ((res < 0) && (tg == TG_GROW) && (tv > 0)) {
+          if ((res < 0) && (tg == TG_GROW)) {
             if ((fgk >= (int)GK_U8) && (fgk <= (int)GK_VAL)) {
               kind = (uint32_t)fgk;
               gk = 1;
@@ -48597,6 +49282,13 @@ static int emit_call_proto(Ctx *cx, ObjClosure *const_clo, Proto *q, int mode, i
               if (gk == 0) {
                 res = 0;
               }
+            }
+          }
+          int tv = 0;
+          if ((res < 0) && !((gk == 1) && ((kind & (uint32_t)255) == (uint32_t)GK_VAL))) {
+            tv = want_tag(cx, 1, (vval_uses_reg(&js_1->v[0]) != 0) ? ((uint32_t)1 << (int)js_1->v[0].reg) : (uint32_t)0);
+            if (tv == 0) {
+              res = 0;
             }
           }
           if ((res < 0) && (gk == 1) && ((kind & (uint32_t)255) == (uint32_t)GK_CARRAY) && ((kind >> 8) != (uint32_t)0) && (jit_nofacts == 0)) {
@@ -50563,7 +51255,132 @@ static int try_emit_meta_ctor(Ctx *cx, ObjTable *mt, int is_tail) {
     if (ws == 0) {
       return 1;
     }
-    if ((ws == 1) && (shape_is_sealed(sh) == 0) && (shape_sealed_ok(sh, mt) != 0) && (jit_may_trust_obj(&mt->h) != 0)) {
+    if ((ws == 1) && (shape_schema(sh) == (uint32_t)0) && (shape_is_sealed(sh) == 0) && (shape_sealed_ok(sh, mt) != 0) && (jit_may_trust_obj(&mt->h) != 0)) {
+      if ((mt->h.flags & (uint8_t)OF_SCHEMA) != (uint8_t)0) {
+        uint32_t sid = schema_of_meta(mt);
+        uint32_t nf = schema_nfields(sid);
+        uint32_t bsh = schema_base_shape(sid);
+        if ((sid == (uint32_t)0) || (bsh == (uint32_t)0) || (shape_nfields(sh) != nf)) {
+          return 0;
+        }
+        if ((js->v[0].loc == (uint8_t)LOC_VOBJ) && (js->vobjs[(int)js->v[0].reg].kind == (uint8_t)VK_OBJ) && (nf <= (uint32_t)TABLE_INLINE)) {
+          int vid = (int)js->v[0].reg;
+          VVal reordered[TABLE_INLINE] = {0};
+          for (uint32_t i = (uint32_t)0; i < nf; i++) {
+            const FieldSpec *sp = schema_field(sid, i);
+            int sidx = shape_find(sh, sp->sym);
+            if (sidx < 0) {
+              return 0;
+            }
+            if (vval_matches_spec(js, &js->vobjs[vid].el[sidx], sp) == 0) {
+              return 0;
+            }
+            reordered[i] = js->vobjs[vid].el[sidx];
+          }
+          guard_shape_k(cx, mt, mt->h.aux);
+          js->depth = js->depth - (uint8_t)1;
+          vval_set(js, &js->v[(int)REG_T0 + (int)js->depth], v_dead());
+          if (js->last_nrets >= (int8_t)2) {
+            for (int i = 1; i < (int)js->last_nrets; i++) {
+              vval_set(js, &js->ret[i], v_dead());
+            }
+          }
+          js->last_nrets = (int8_t)-1;
+          memset(js->ret, 0, sizeof(js->ret));
+          js->last_nrets = (int8_t)1;
+          for (uint32_t i = (uint32_t)0; i < nf; i++) {
+            js->vobjs[vid].el[i] = reordered[i];
+          }
+          js->vobjs[vid].aux = bsh;
+          if (is_tail != 0) {
+            JitState *js_1 = cx->js;
+            if (js_1->idepth > (uint8_t)0) {
+              inline_ret(cx, 0, 1);
+            } else {
+              if (js_1->v[0].loc == (uint8_t)LOC_VOBJ) {
+                JitState *js_2 = cx->js;
+                if (js_2->v[0].loc == (uint8_t)LOC_VOBJ) {
+                  materialize_vobj_tree(cx, (uint32_t)js_2->v[0].reg, 0, (uint32_t)0);
+                }
+              }
+              if (js_1->v[0].loc == (uint8_t)LOC_VVIEW) {
+                materialize_view_reg(cx, (int)js_1->v[0].reg);
+              }
+              MoveItem item[1] = {0};
+              item[0] = (MoveItem){ .dst = (uint8_t)0, .rep = (js_1->v[0].loc == (uint8_t)LOC_REG) ? js_1->phys[(int)js_1->v[0].reg].rep : (uint8_t)REP_BOX, .want_box = (uint8_t)1, ._pad = (uint8_t)0, .val = js_1->v[0] };
+              emit_abi_moves(cx, item, 1, 8ull * (uint64_t)((uint32_t)js_1->bias + (uint32_t)js_1->proto->nlocals + (uint32_t)js_1->vspill), NULL);
+              tile_h(false ? UOP_RET_PASS : UOP_RET, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint8_t)QH_DEFAULT);
+              cx->ended = 1;
+            }
+          }
+          return 1;
+        }
+        int mat_ok = 1;
+        for (uint32_t i = (uint32_t)0; i < nf; i++) {
+          const FieldSpec *sp = schema_field(sid, i);
+          if (shape_field_sym(sh, (int)i) != sp->sym) {
+            mat_ok = 0;
+            break;
+          }
+          if (!(((sp->kind == (uint8_t)FTK_ANY) && (sp->param == (uint32_t)0)) || ((sp->kind == (uint8_t)FTK_PRIM_TAG) && (shape_field_tag(sh, (int)i) == (int)sp->param)))) {
+            mat_ok = 0;
+            break;
+          }
+        }
+        if (mat_ok == 0) {
+          return 0;
+        }
+        int is_fr = (int)((js->v[0].flags & (uint8_t)VF_FRESH) != (uint8_t)0);
+        guard_shape_k(cx, mt, mt->h.aux);
+        js->depth = js->depth - (uint8_t)1;
+        vval_set(js, &js->v[(int)REG_T0 + (int)js->depth], v_dead());
+        if (js->last_nrets >= (int8_t)2) {
+          for (int i = 1; i < (int)js->last_nrets; i++) {
+            vval_set(js, &js->ret[i], v_dead());
+          }
+        }
+        js->last_nrets = (int8_t)-1;
+        memset(js->ret, 0, sizeof(js->ret));
+        js->last_nrets = (int8_t)1;
+        int r0 = to_ptr(cx, 0, (uint32_t)0);
+        if (bsh != sh) {
+          Ctx *cp = (Ctx *)cx;
+          if (cp != NULL) {
+            cp->bail = NULL;
+            cp->peek = NULL;
+            cp->peek_fp = NULL;
+            cp->peek_fregs = NULL;
+          }
+          tile_h(UOP_SET_SHAPE + r0, (uint64_t)(uint64_t)bsh, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint8_t)QH_DEFAULT);
+          if (is_fr == 0) {
+            tile_h(UOP_BUMP_EPOCH, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint8_t)QH_DEFAULT);
+          }
+          widen_shapes(js, r0);
+          refine_reg_fact(js, r0, fk_shape(TG_TABLE, bsh));
+        }
+        if (is_tail != 0) {
+          JitState *js_1 = cx->js;
+          if (js_1->idepth > (uint8_t)0) {
+            inline_ret(cx, 0, 1);
+          } else {
+            if (js_1->v[0].loc == (uint8_t)LOC_VOBJ) {
+              JitState *js_2 = cx->js;
+              if (js_2->v[0].loc == (uint8_t)LOC_VOBJ) {
+                materialize_vobj_tree(cx, (uint32_t)js_2->v[0].reg, 0, (uint32_t)0);
+              }
+            }
+            if (js_1->v[0].loc == (uint8_t)LOC_VVIEW) {
+              materialize_view_reg(cx, (int)js_1->v[0].reg);
+            }
+            MoveItem item[1] = {0};
+            item[0] = (MoveItem){ .dst = (uint8_t)0, .rep = (js_1->v[0].loc == (uint8_t)LOC_REG) ? js_1->phys[(int)js_1->v[0].reg].rep : (uint8_t)REP_BOX, .want_box = (uint8_t)1, ._pad = (uint8_t)0, .val = js_1->v[0] };
+            emit_abi_moves(cx, item, 1, 8ull * (uint64_t)((uint32_t)js_1->bias + (uint32_t)js_1->proto->nlocals + (uint32_t)js_1->vspill), NULL);
+            tile_h(false ? UOP_RET_PASS : UOP_RET, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint8_t)QH_DEFAULT);
+            cx->ended = 1;
+          }
+        }
+        return 1;
+      }
       uint32_t ns = shape_set_meta(sh, mt);
       int is_fr = (int)((js->v[0].flags & (uint8_t)VF_FRESH) != (uint8_t)0);
       guard_shape_k(cx, mt, mt->h.aux);
@@ -50621,7 +51438,7 @@ static int try_emit_meta_ctor(Ctx *cx, ObjTable *mt, int is_tail) {
       return 1;
     }
   } else {
-    if (ta == TG_GROW) {
+    if ((ta == TG_GROW) && ((mt->h.flags & (uint8_t)OF_SCHEMA) == (uint8_t)0)) {
       uint32_t ga = (uint32_t)0;
       int wg = emit_want_aux(cx, 0, &ga, TG_GROW, (uint32_t)0);
       if (wg == 0) {
@@ -55139,6 +55956,7 @@ static void compile_step(Ctx *c) {
           cp->peek_fp = NULL;
           cp->peek_fregs = NULL;
         }
+        kfield_drop_reg(js_2, rd);
         fp_check_extent(js_2, "tGC");
         uint32_t m = 0;
         for (int i = 0; i < (int)NREGS; i++) {
@@ -55245,6 +56063,7 @@ static void compile_step(Ctx *c) {
           cp->peek_fp = NULL;
           cp->peek_fregs = NULL;
         }
+        kfield_drop_reg(js_2, rd);
         fp_check_extent(js_2, "tGC");
         uint32_t m = 0;
         for (int i = 0; i < (int)NREGS; i++) {
@@ -55337,6 +56156,7 @@ static void compile_step(Ctx *c) {
         cp->peek_fp = NULL;
         cp->peek_fregs = NULL;
       }
+      kfield_drop_reg(js_1, rd);
       fp_check_extent(js_1, "tGC");
       uint32_t m = 0;
       for (int i = 0; i < (int)NREGS; i++) {
@@ -55468,6 +56288,7 @@ static void compile_step(Ctx *c) {
         cp->peek_fp = NULL;
         cp->peek_fregs = NULL;
       }
+      kfield_drop_reg(js_1, rd);
       fp_check_extent(js_1, "tGC");
       uint32_t m = 0;
       for (int i = 0; i < (int)NREGS; i++) {
@@ -56078,11 +56899,6 @@ static void compile_step(Ctx *c) {
         ti = want_tag(c, idx, (uint32_t)0);
         if (ti == 0) {
           done = 1;
-        } else {
-          tv = want_tag(c, val, (uint32_t)0);
-          if (tv == 0) {
-            done = 1;
-          }
         }
       }
       if ((done == 0) && (jit_nofacts == 0) && (tg == TG_TABLE) && (ti > 0) && (ti != TG_GROW) && (js_1->depth == (uint8_t)3)) {
@@ -56114,9 +56930,14 @@ static void compile_step(Ctx *c) {
                 }
               }
               if (res == 1) {
-                int sargs[3] = { g, idx, val };
-                if (try_inline_meta(c, hook, sargs, 3, (int)REG_T0, (uint8_t)0, next) != 0) {
+                tv = want_tag(c, val, (uint32_t)0);
+                if (tv == 0) {
                   done = 1;
+                } else {
+                  int sargs[3] = { g, idx, val };
+                  if (try_inline_meta(c, hook, sargs, 3, (int)REG_T0, (uint8_t)0, next) != 0) {
+                    done = 1;
+                  }
                 }
               }
             }
@@ -56146,13 +56967,21 @@ static void compile_step(Ctx *c) {
       int fgk = fact_gkind(res);
       uint32_t kind = (uint32_t)0;
       int gk = -1;
-      if ((done == 0) && (tg == TG_GROW) && (ti == TG_INT) && (tv > 0)) {
+      if ((done == 0) && (tg == TG_GROW) && (ti == TG_INT)) {
         if ((fgk >= (int)GK_U8) && (fgk <= (int)GK_VAL)) {
           kind = (uint32_t)fgk;
           gk = 1;
         } else {
           gk = emit_want_aux(c, g, &kind, TG_GROW, (uint32_t)0);
           if (gk == 0) {
+            done = 1;
+          }
+        }
+      }
+      if ((done == 0) && (gk == 1) && ((kind & (uint32_t)255) != (uint32_t)GK_VAL)) {
+        if (tv == 0) {
+          tv = want_tag(c, val, (uint32_t)0);
+          if (tv == 0) {
             done = 1;
           }
         }
@@ -56500,14 +57329,6 @@ static void compile_step(Ctx *c) {
       if (tg == 0) {
         res = 0;
       }
-      int tv = 0;
-      if (res < 0) {
-        int i_1 = REG_T0 + (int)js_1->depth - 1 - 1;
-        tv = want_tag(c, REG_T0 + (int)js_1->depth - 1 - 0, ((i_1 >= 0) && (vval_uses_reg(&js_2->v[i_1]) != 0)) ? ((uint32_t)1 << (int)js_2->v[i_1].reg) : (uint32_t)0);
-        if (tv == 0) {
-          res = 0;
-        }
-      }
       Fact res_1 = fk_any();
       if (jit_nofacts == 0) {
         const VVal *v = (const VVal *)&js_2->v[REG_T0 + (int)js_1->depth - 1 - 1];
@@ -56531,7 +57352,7 @@ static void compile_step(Ctx *c) {
       int fgk = fact_gkind(res_1);
       uint32_t kind = (uint32_t)0;
       int gk = -1;
-      if ((res < 0) && (tg == TG_GROW) && (tv > 0)) {
+      if ((res < 0) && (tg == TG_GROW)) {
         if ((fgk >= (int)GK_U8) && (fgk <= (int)GK_VAL)) {
           kind = (uint32_t)fgk;
           gk = 1;
@@ -56541,6 +57362,14 @@ static void compile_step(Ctx *c) {
           if (gk == 0) {
             res = 0;
           }
+        }
+      }
+      int tv = 0;
+      if ((res < 0) && !((gk == 1) && ((kind & (uint32_t)255) == (uint32_t)GK_VAL))) {
+        int i_1 = REG_T0 + (int)js_1->depth - 1 - 1;
+        tv = want_tag(c, REG_T0 + (int)js_1->depth - 1 - 0, ((i_1 >= 0) && (vval_uses_reg(&js_2->v[i_1]) != 0)) ? ((uint32_t)1 << (int)js_2->v[i_1].reg) : (uint32_t)0);
+        if (tv == 0) {
+          res = 0;
         }
       }
       if ((res < 0) && (gk == 1) && ((kind & (uint32_t)255) == (uint32_t)GK_CARRAY) && ((kind >> 8) != (uint32_t)0) && (jit_nofacts == 0)) {
@@ -57528,6 +58357,108 @@ static void compile_step(Ctx *c) {
             } else {
               if (IS_PTR(tyv) && (((ObjHeader *)AS_PTR(tyv))->type == OBJ_TABLE)) {
                 ObjTable *tt = (ObjTable *)AS_PTR(tyv);
+                if (td.kind == TD_NOMINAL_SCHEMA) {
+                  Val kv = js_1->v[v].kval;
+                  if (((js_1->v[v].loc == (uint8_t)LOC_CONST) && (val_tag(kv) == TG_TABLE) && (((ObjTable *)AS_PTR(kv))->h.aux == td.param)) || ((fv.kind == (uint8_t)FK_SHAPE) && (fv.tag == (uint8_t)TG_TABLE) && (fv.aux == td.param))) {
+                    js_1->depth = js_1->depth - (uint8_t)1;
+                    vval_set(js_1, &js_1->v[(int)REG_T0 + (int)js_1->depth], v_dead());
+                    done = 1;
+                  } else {
+                    if ((cur_t == TG_TABLE) || ((cur_t == 0) && (fv.kind == (uint8_t)FK_ANY))) {
+                      int rv = ensure_gpr(c, v, 0, (uint32_t)0);
+                      int is_p = (int)(js_1->phys[rv].rep == (uint8_t)REP_PTR);
+                      StubInfo *bsi = NULL;
+                      if ((cur_t == TG_TABLE) || (jit_aot_strict != 0)) {
+                        bsi = new_stub(SK_ERR_TYPE, js_1);
+                        if (bsi != NULL) {
+                          bsi->aux = (uint8_t)v;
+                          bsi->aux_val = tyv;
+                        }
+                      } else {
+                        if (c->bail == NULL) {
+                          c->bail = new_stub(SK_PEEK, c->js);
+                          if (c->bail != NULL) {
+                            c->bail->aux = (uint8_t)c->force_dbl;
+                          }
+                        }
+                        bsi = c->bail;
+                      }
+                      int res_2 = 0;
+                      if (jit_nofacts == 0) {
+                        const VVal *v_1 = (const VVal *)&js_1->v[v];
+                        switch ((int)v_1->loc) {
+                          case LOC_CONST: {
+                            res_2 = val_tag(v_1->kval);
+                            break;
+                          }
+                          case LOC_VOBJ: {
+                            res_2 = (int)v_1->fact.tag;
+                            break;
+                          }
+                          case LOC_VVIEW: {
+                            res_2 = TG_GROW;
+                            break;
+                          }
+                          case LOC_REG: case LOC_FP: case LOC_RET: {
+                            res_2 = (v_1->fact.kind == (uint8_t)FK_CLOSURE) ? TG_CLOSURE : (int)v_1->fact.tag;
+                            break;
+                          }
+                          default: {
+                          }
+                        }
+                      }
+                      if ((is_p == 0) && (res_2 != TG_TABLE)) {
+                        tile_h(UOP_GUARD_TABLE + rv, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint8_t)QH_DEFAULT);
+                        if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
+                          if (g_jit.unbuf > 0) {
+                            g_jit.ubuf[g_jit.uhead + g_jit.unbuf - 1].b_stub = bsi;
+                          } else {
+                            Site s[16] = {0};
+                            int n = 0;
+                            for (int i = 0; i < g_jit.nsites; i++) {
+                              if ((int)g_jit.sites[i].sym == H_BAIL) {
+                                s[n] = g_jit.sites[i];
+                                n = n + 1;
+                              }
+                            }
+                            for (int i = 0; i < n; i++) {
+                              stub_site(bsi, s[i]);
+                            }
+                          }
+                        }
+                      }
+                      tile_h(((is_p != 0) ? UOP_GUARD_SHAPE_P : UOP_GUARD_SHAPE) + rv, (uint64_t)(uint64_t)td.param, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint8_t)QH_DEFAULT);
+                      if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
+                        if (g_jit.unbuf > 0) {
+                          g_jit.ubuf[g_jit.uhead + g_jit.unbuf - 1].b_stub = bsi;
+                        } else {
+                          Site s[16] = {0};
+                          int n = 0;
+                          for (int i = 0; i < g_jit.nsites; i++) {
+                            if ((int)g_jit.sites[i].sym == H_BAIL) {
+                              s[n] = g_jit.sites[i];
+                              n = n + 1;
+                            }
+                          }
+                          for (int i = 0; i < n; i++) {
+                            stub_site(bsi, s[i]);
+                          }
+                        }
+                      }
+                      refine_reg_fact(js_1, rv, fk_shape(TG_TABLE, td.param));
+                      js_1->depth = js_1->depth - (uint8_t)1;
+                      vval_set(js_1, &js_1->v[(int)REG_T0 + (int)js_1->depth], v_dead());
+                      done = 1;
+                    }
+                  }
+                }
+                if (td.kind == TD_OPT) {
+                  if ((cur_t == TG_NIL) || (slot_satisfies_td(js_1, v, classify_type(table_get(tt, (uint32_t)FSYM_OPT_INNER))) != 0)) {
+                    js_1->depth = js_1->depth - (uint8_t)1;
+                    vval_set(js_1, &js_1->v[(int)REG_T0 + (int)js_1->depth], v_dead());
+                    done = 1;
+                  }
+                }
                 if (td.kind == TD_NOMINAL) {
                   Val kv = js_1->v[v].kval;
                   if (((js_1->v[v].loc == (uint8_t)LOC_CONST) && (((val_tag(kv) == TG_TABLE) && (shape_meta(((ObjTable *)AS_PTR(kv))->h.aux) == tt)) || ((val_tag(kv) == TG_GROW) && (((ObjGrow *)AS_PTR(kv))->meta == tt)))) || (fact_meta(fv) == tt)) {
@@ -58314,7 +59245,39 @@ static void compile_step(Ctx *c) {
             } else {
               if (IS_PTR(tyv) && (((ObjHeader *)AS_PTR(tyv))->type == OBJ_TABLE)) {
                 ObjTable *tt = (ObjTable *)AS_PTR(tyv);
-                if ((g_meta_type != NULL) && (shape_meta(tt->h.aux) == g_meta_type) && (shape_find(tt->h.aux, (uint32_t)SYM_AT_CHECK) < 0)) {
+                if (td.kind == TD_OPT) {
+                  TypeDesc itd = classify_type(table_get(tt, (uint32_t)FSYM_OPT_INNER));
+                  if ((cur_t == TG_NIL) || (slot_satisfies_td(js_1, v, itd) != 0)) {
+                    set_vconst(c, v, V_TRUE);
+                    js_1->depth = js_1->depth - (uint8_t)1;
+                    vval_set(js_1, &js_1->v[(int)REG_T0 + (int)js_1->depth], v_dead());
+                    done = 1;
+                  } else {
+                    if ((cur_t > 0) && (cur_t != TG_NIL)) {
+                      if ((itd.kind == TD_PRIM_TAG) && (cur_t != (int)itd.param)) {
+                        set_vconst(c, v, V_FALSE);
+                        js_1->depth = js_1->depth - (uint8_t)1;
+                        vval_set(js_1, &js_1->v[(int)REG_T0 + (int)js_1->depth], v_dead());
+                        done = 1;
+                      } else {
+                        if (((itd.kind == TD_GKIND) || (itd.kind == TD_CSTRUCT)) && (cur_t != TG_GROW)) {
+                          set_vconst(c, v, V_FALSE);
+                          js_1->depth = js_1->depth - (uint8_t)1;
+                          vval_set(js_1, &js_1->v[(int)REG_T0 + (int)js_1->depth], v_dead());
+                          done = 1;
+                        } else {
+                          if ((itd.kind == TD_NOMINAL_SCHEMA) && (cur_t != TG_TABLE)) {
+                            set_vconst(c, v, V_FALSE);
+                            js_1->depth = js_1->depth - (uint8_t)1;
+                            vval_set(js_1, &js_1->v[(int)REG_T0 + (int)js_1->depth], v_dead());
+                            done = 1;
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+                if ((done == 0) && (g_meta_type != NULL) && (shape_meta(tt->h.aux) == g_meta_type) && (shape_find(tt->h.aux, (uint32_t)SYM_AT_CHECK) < 0)) {
                   if (js_1->v[v].loc == (uint8_t)LOC_CONST) {
                     Val kv = js_1->v[v].kval;
                     int ok = (int)(((val_tag(kv) == TG_TABLE) && (shape_meta(((ObjTable *)AS_PTR(kv))->h.aux) == tt)) || ((val_tag(kv) == TG_GROW) && (((ObjGrow *)AS_PTR(kv))->meta == tt)));
@@ -58323,17 +59286,24 @@ static void compile_step(Ctx *c) {
                     vval_set(js_1, &js_1->v[(int)REG_T0 + (int)js_1->depth], v_dead());
                     done = 1;
                   } else {
-                    if (fact_meta(fv) != NULL) {
-                      set_vconst(c, v, MKBOOL((int)(fact_meta(fv) == tt)));
+                    if ((td.kind == TD_NOMINAL_SCHEMA) && (fv.kind == (uint8_t)FK_SHAPE) && (fv.tag == (uint8_t)TG_TABLE)) {
+                      set_vconst(c, v, MKBOOL((int)(fv.aux == td.param)));
                       js_1->depth = js_1->depth - (uint8_t)1;
                       vval_set(js_1, &js_1->v[(int)REG_T0 + (int)js_1->depth], v_dead());
                       done = 1;
                     } else {
-                      if ((cur_t > 0) && (cur_t != TG_TABLE) && (cur_t != TG_GROW)) {
-                        set_vconst(c, v, V_FALSE);
+                      if (fact_meta(fv) != NULL) {
+                        set_vconst(c, v, MKBOOL((int)(fact_meta(fv) == tt)));
                         js_1->depth = js_1->depth - (uint8_t)1;
                         vval_set(js_1, &js_1->v[(int)REG_T0 + (int)js_1->depth], v_dead());
                         done = 1;
+                      } else {
+                        if ((cur_t > 0) && (((td.kind == TD_NOMINAL_SCHEMA) && (cur_t != TG_TABLE)) || ((cur_t != TG_TABLE) && (cur_t != TG_GROW)))) {
+                          set_vconst(c, v, V_FALSE);
+                          js_1->depth = js_1->depth - (uint8_t)1;
+                          vval_set(js_1, &js_1->v[(int)REG_T0 + (int)js_1->depth], v_dead());
+                          done = 1;
+                        }
                       }
                     }
                   }
@@ -58613,7 +59583,7 @@ static void compile_step(Ctx *c) {
             }
           }
         }
-        if ((done == 0) && ((td.kind == TD_PRIM_TAG) || (td.kind == TD_GKIND) || (td.kind == TD_NOMINAL)) && (next < js_1->proto->ncode) && (js_1->proto->leader[next] == (uint8_t)0)) {
+        if ((done == 0) && ((td.kind == TD_PRIM_TAG) || (td.kind == TD_GKIND) || (td.kind == TD_NOMINAL) || (td.kind == TD_NOMINAL_SCHEMA)) && (next < js_1->proto->ncode) && (js_1->proto->leader[next] == (uint8_t)0)) {
           Ins nx = bc_decode(js_1->proto->code, next);
           int ncls = (int)bc_info[nx.op].cls;
           if ((ncls == CLS_JF) || (ncls == CLS_JT)) {
@@ -58643,18 +59613,31 @@ static void compile_step(Ctx *c) {
                 br_a = (uint64_t)td.param;
                 nf = fk_gkind(td.param);
               } else {
-                if ((td.kind == TD_NOMINAL) && (cur_t != TG_GROW)) {
+                if ((td.kind == TD_NOMINAL_SCHEMA) && (cur_t != TG_GROW)) {
                   if (cur_t == TG_TABLE) {
                     br_r = ensure_gpr(c, v, 0, (uint32_t)0);
                     int is_p = (int)(js_1->phys[br_r].rep == (uint8_t)REP_PTR);
                     st_id = ((is_p != 0) ? ((is_jt != 0) ? UOP_BR_META_P : UOP_BR_NMETA_P) : (is_jt != 0) ? UOP_BR_META : UOP_BR_NMETA) + br_r;
-                    br_k = (uint64_t)(uintptr_t)td.tt;
-                    nf = fk_meta(TG_TABLE, td.param);
                   } else {
                     br_r = to_box(c, v, (uint32_t)0);
                     st_id = ((is_jt != 0) ? UOP_BR_META : UOP_BR_NMETA) + br_r;
-                    br_k = (uint64_t)(uintptr_t)td.tt;
-                    nf = fk_meta(0, td.param);
+                  }
+                  br_k = (uint64_t)(uintptr_t)td.tt;
+                  nf = fk_shape(TG_TABLE, td.param);
+                } else {
+                  if ((td.kind == TD_NOMINAL) && (cur_t != TG_GROW)) {
+                    if (cur_t == TG_TABLE) {
+                      br_r = ensure_gpr(c, v, 0, (uint32_t)0);
+                      int is_p = (int)(js_1->phys[br_r].rep == (uint8_t)REP_PTR);
+                      st_id = ((is_p != 0) ? ((is_jt != 0) ? UOP_BR_META_P : UOP_BR_NMETA_P) : (is_jt != 0) ? UOP_BR_META : UOP_BR_NMETA) + br_r;
+                      br_k = (uint64_t)(uintptr_t)td.tt;
+                      nf = fk_meta(TG_TABLE, td.param);
+                    } else {
+                      br_r = to_box(c, v, (uint32_t)0);
+                      st_id = ((is_jt != 0) ? UOP_BR_META : UOP_BR_NMETA) + br_r;
+                      br_k = (uint64_t)(uintptr_t)td.tt;
+                      nf = fk_meta(0, td.param);
+                    }
                   }
                 }
               }
@@ -60223,6 +61206,76 @@ static void sbbv_join_js(JitState *out, const JitState *a, const JitState *b) {
       }
     }
   }
+  for (int i = 0; i < (int)a->nkf; i++) {
+    const KField *ka = (const KField *)&a->kf[i];
+    if (ka->tag == (uint8_t)0) {
+      continue;
+    }
+    int has_reg = 0;
+    int vlim_2 = (int)NREGS;
+    for (int i_1 = 0; i_1 < vlim_2; i_1++) {
+      if (((&out->v[i_1])->loc == (uint8_t)LOC_REG) && ((&out->v[i_1])->reg == ka->reg) && ((&out->v[i_1])->fact.kind == (uint8_t)FK_SHAPE) && ((&out->v[i_1])->fact.tag == (uint8_t)TG_TABLE) && ((&out->v[i_1])->fact.aux == ka->shape)) {
+        has_reg = 1;
+      }
+    }
+    if (((&out->clo)->loc == (uint8_t)LOC_REG) && ((&out->clo)->reg == ka->reg) && ((&out->clo)->fact.kind == (uint8_t)FK_SHAPE) && ((&out->clo)->fact.tag == (uint8_t)TG_TABLE) && ((&out->clo)->fact.aux == ka->shape)) {
+      has_reg = 1;
+    }
+    int jnl = ((out->proto != NULL) && ((int)out->proto->nlocals < NLOC)) ? (int)out->proto->nlocals : NLOC;
+    for (int i_1 = 0; i_1 < jnl; i_1++) {
+      if (((&out->loc[i_1])->loc == (uint8_t)LOC_REG) && ((&out->loc[i_1])->reg == ka->reg) && ((&out->loc[i_1])->fact.kind == (uint8_t)FK_SHAPE) && ((&out->loc[i_1])->fact.tag == (uint8_t)TG_TABLE) && ((&out->loc[i_1])->fact.aux == ka->shape)) {
+        has_reg = 1;
+      }
+    }
+    if (out->last_nrets >= (int8_t)2) {
+      for (int i_1 = 1; i_1 < (int)out->last_nrets; i_1++) {
+        if (((&out->ret[i_1])->loc == (uint8_t)LOC_REG) && ((&out->ret[i_1])->reg == ka->reg) && ((&out->ret[i_1])->fact.kind == (uint8_t)FK_SHAPE) && ((&out->ret[i_1])->fact.tag == (uint8_t)TG_TABLE) && ((&out->ret[i_1])->fact.aux == ka->shape)) {
+          has_reg = 1;
+        }
+      }
+    }
+    if (out->nvobjs != (uint8_t)0) {
+      for (int i_1 = 0; i_1 < MAX_VOBJS; i_1++) {
+        if (out->vobjs[i_1].used != (uint8_t)0) {
+          for (int i_2 = 0; i_2 < (int)out->vobjs[i_1].n; i_2++) {
+            if (((&out->vobjs[i_1].el[i_2])->loc == (uint8_t)LOC_REG) && ((&out->vobjs[i_1].el[i_2])->reg == ka->reg) && ((&out->vobjs[i_1].el[i_2])->fact.kind == (uint8_t)FK_SHAPE) && ((&out->vobjs[i_1].el[i_2])->fact.tag == (uint8_t)TG_TABLE) && ((&out->vobjs[i_1].el[i_2])->fact.aux == ka->shape)) {
+              has_reg = 1;
+            }
+          }
+        }
+      }
+    }
+    for (int i_1 = 0; i_1 < (int)out->idepth; i_1++) {
+      IFrame *fr = &out->istack[i_1];
+      if (((&fr->clo)->loc == (uint8_t)LOC_REG) && ((&fr->clo)->reg == ka->reg) && ((&fr->clo)->fact.kind == (uint8_t)FK_SHAPE) && ((&fr->clo)->fact.tag == (uint8_t)TG_TABLE) && ((&fr->clo)->fact.aux == ka->shape)) {
+        has_reg = 1;
+      }
+      for (int i_2 = 0; i_2 < NBANK; i_2++) {
+        if (((&fr->saved[i_2])->loc == (uint8_t)LOC_REG) && ((&fr->saved[i_2])->reg == ka->reg) && ((&fr->saved[i_2])->fact.kind == (uint8_t)FK_SHAPE) && ((&fr->saved[i_2])->fact.tag == (uint8_t)TG_TABLE) && ((&fr->saved[i_2])->fact.aux == ka->shape)) {
+          has_reg = 1;
+        }
+      }
+      int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+      for (int i_2 = 0; i_2 < fnl; i_2++) {
+        if (((&fr->loc[i_2])->loc == (uint8_t)LOC_REG) && ((&fr->loc[i_2])->reg == ka->reg) && ((&fr->loc[i_2])->fact.kind == (uint8_t)FK_SHAPE) && ((&fr->loc[i_2])->fact.tag == (uint8_t)TG_TABLE) && ((&fr->loc[i_2])->fact.aux == ka->shape)) {
+          has_reg = 1;
+        }
+      }
+    }
+    if (has_reg == 0) {
+      continue;
+    }
+    for (int i_1 = 0; i_1 < (int)b->nkf; i_1++) {
+      const KField *kb = (const KField *)&b->kf[i_1];
+      if ((kb->tag == ka->tag) && (kb->reg == ka->reg) && (kb->idx == ka->idx) && (kb->shape == ka->shape) && (kb->aux == ka->aux)) {
+        if (out->nkf < (uint8_t)MAX_KFIELDS) {
+          out->kf[(int)out->nkf] = ka[0];
+          out->nkf = out->nkf + (uint8_t)1;
+        }
+        break;
+      }
+    }
+  }
   if (out->proto != NULL) {
     uint32_t base = (uint32_t)out->bias + (uint32_t)out->proto->nlocals;
     if ((je.max_fp > base) && ((je.max_fp - base) > (uint32_t)out->vspill)) {
@@ -60425,9 +61478,38 @@ static int sbbv_pick_spec_tag(const Ctx *cx, int idx) {
   if (cls == CLS_UNOP_S) {
     return TG_INT;
   }
-  if ((cls == CLS_GETI) || (cls == CLS_SETI)) {
-    int is_idx = (int)(((cls == CLS_GETI) && (idx == (REG_T0 + (int)js->depth - 1 - 0))) || ((cls == CLS_SETI) && (idx == (REG_T0 + (int)js->depth - 1 - 1))));
-    return (is_idx != 0) ? TG_INT : TG_GROW;
+  if (cls == CLS_GETI) {
+    return (idx == (REG_T0 + (int)js->depth - 1 - 0)) ? TG_INT : TG_GROW;
+  }
+  if (cls == CLS_SETI) {
+    if (idx == (REG_T0 + (int)js->depth - 1 - 2)) {
+      return TG_GROW;
+    }
+    if (idx == (REG_T0 + (int)js->depth - 1 - 1)) {
+      return TG_INT;
+    }
+    Fact res = fk_any();
+    if (jit_nofacts == 0) {
+      const VVal *v = (const VVal *)&js->v[REG_T0 + (int)js->depth - 1 - 2];
+      switch ((int)v->loc) {
+        case LOC_CONST: {
+          res = fk_typed(val_tag(v->kval));
+          break;
+        }
+        case LOC_VOBJ: {
+          res = vobj_mat_fact(&js->vobjs[(int)v->reg]);
+          break;
+        }
+        case LOC_VVIEW: case LOC_REG: case LOC_FP: case LOC_RET: {
+          res = v->fact;
+          break;
+        }
+        default: {
+        }
+      }
+    }
+    int fgk = fact_gkind(res);
+    return (fgk == (int)GK_F64) ? TG_DBL : TG_INT;
   }
   if ((cls == CLS_PUSH) && (idx == (REG_T0 + (int)js->depth - 1 - 1))) {
     return TG_GROW;
@@ -61181,6 +62263,10 @@ static void sbbv_compile_internal(Program *p, int start_proto, const uint8_t *ac
           pad = pad - k;
         }
         out_cur[0] = p_1;
+        if (out_cur == &g_jit.code_cur) {
+          g_jit.tail_valid = (uint8_t)0;
+          g_jit.tail_block_start = p_1;
+        }
       }
     }
     bp->code = *out_cur;
@@ -61767,6 +62853,8 @@ static uint32_t qbin_intern_proto(Proto *q) {
     pr->base_idx = (uint32_t)q->id;
     return idx;
   }
+  qbin_widen_proto_bc(q, g_prog ? g_prog->nglobals : 0u, 0);
+  g_qbin.protos.data[idx].ncode = q->ncode;
   uint32_t q0 = (uint32_t)g_qbin.qvals.len;
   if (q->nconsts > (uint32_t)0) {
     int32_t base = g_qbin.qvals.len;
@@ -61843,7 +62931,7 @@ static uint32_t qbin_intern_const_obj(ObjHeader *oh) {
     return p[0];
   }
   uint32_t idx = (uint32_t)g_qbin.consts.len;
-  QConstVec_push(&g_qbin.consts, (QConstRec){ .kind = (uint8_t)QC_SCALAR, .sub_kind = (uint8_t)0, .obj_flags = oh->flags & (uint8_t)OF_SEALED, ._pad = (uint8_t)0, .aux = (uint32_t)0, .sym = (uint32_t)0, .off = (uint32_t)0, .len = (uint32_t)0, .sval = V_NIL });
+  QConstVec_push(&g_qbin.consts, (QConstRec){ .kind = (uint8_t)QC_SCALAR, .sub_kind = (uint8_t)0, .obj_flags = oh->flags & (uint8_t)(OF_SEALED | OF_SCHEMA), ._pad = (uint8_t)0, .aux = (uint32_t)0, .sym = (uint32_t)0, .off = (uint32_t)0, .len = (uint32_t)0, .sval = V_NIL });
   QPtrMap_put(&g_qbin.const_map, key, idx);
   if ((g_globals[0] != V_NIL) && (oh == (ObjHeader *)AS_PTR(g_globals[0]))) {
     g_qbin.consts.data[idx].kind = (uint8_t)QC_GLOBAL_META;
@@ -61851,6 +62939,18 @@ static uint32_t qbin_intern_const_obj(ObjHeader *oh) {
   }
   if ((g_string_meta != NULL) && (oh == &g_string_meta->h)) {
     g_qbin.consts.data[idx].kind = (uint8_t)QC_STRING_META;
+    return idx;
+  }
+  if ((g_opt_meta != NULL) && (oh == &g_opt_meta->h)) {
+    g_qbin.consts.data[idx].kind = (uint8_t)QC_OPT_META;
+    return idx;
+  }
+  if ((g_type_self != NULL) && (oh == &g_type_self->h)) {
+    g_qbin.consts.data[idx].kind = (uint8_t)QC_TYPE_SELF;
+    return idx;
+  }
+  if ((g_type_fields_meta != NULL) && (oh == &g_type_fields_meta->h)) {
+    g_qbin.consts.data[idx].kind = (uint8_t)QC_FIELDS_META;
     return idx;
   }
   QMetaPath *mp = QMetaMap_get_ptr(&g_qbin.meta_map, key);
@@ -62054,6 +63154,11 @@ static size_t qbin_pack_js(const JitState *k, uint8_t *b) {
     fatal("qbin snapshot buffer overflow");
   }
   b[n] = (uint8_t)k->nksh;
+  n = n + (size_t)1;
+  if ((n + (size_t)1) > (size_t)JS_SCRATCH_CAP) {
+    fatal("qbin snapshot buffer overflow");
+  }
+  b[n] = (uint8_t)k->nkf;
   n = n + (size_t)1;
   if ((n + (size_t)1) > (size_t)JS_SCRATCH_CAP) {
     fatal("qbin snapshot buffer overflow");
@@ -63718,6 +64823,47 @@ static size_t qbin_pack_js(const JitState *k, uint8_t *b) {
       }
     }
   }
+  for (int i = 0; i < (int)k->nkf; i++) {
+    if ((n + (size_t)1) > (size_t)JS_SCRATCH_CAP) {
+      fatal("qbin snapshot buffer overflow");
+    }
+    b[n] = (uint8_t)(&k->kf[i])->reg;
+    n = n + (size_t)1;
+    if ((n + (size_t)1) > (size_t)JS_SCRATCH_CAP) {
+      fatal("qbin snapshot buffer overflow");
+    }
+    b[n] = (uint8_t)(&k->kf[i])->idx;
+    n = n + (size_t)1;
+    if ((n + (size_t)1) > (size_t)JS_SCRATCH_CAP) {
+      fatal("qbin snapshot buffer overflow");
+    }
+    b[n] = (uint8_t)(&k->kf[i])->tag;
+    n = n + (size_t)1;
+    if ((n + (size_t)1) > (size_t)JS_SCRATCH_CAP) {
+      fatal("qbin snapshot buffer overflow");
+    }
+    b[n] = (uint8_t)(&k->kf[i])->dst;
+    n = n + (size_t)1;
+    uint32_t ksh = qbin_intern_shape((&k->kf[i])->shape);
+    uint32_t kaux = (uint32_t)0;
+    if ((&k->kf[i])->tag == (uint8_t)TG_GROW) {
+      kaux = qbin_intern_grow_aux((&k->kf[i])->aux);
+    } else {
+      if ((&k->kf[i])->tag != (uint8_t)0) {
+        kaux = qbin_intern_shape((&k->kf[i])->aux);
+      }
+    }
+    if ((n + sizeof(ksh)) > (size_t)JS_SCRATCH_CAP) {
+      fatal("qbin snapshot buffer overflow");
+    }
+    memcpy(b + n, &ksh, sizeof(ksh));
+    n = n + sizeof(ksh);
+    if ((n + sizeof(kaux)) > (size_t)JS_SCRATCH_CAP) {
+      fatal("qbin snapshot buffer overflow");
+    }
+    memcpy(b + n, &kaux, sizeof(kaux));
+    n = n + sizeof(kaux);
+  }
   return n;
 }
 
@@ -63787,12 +64933,12 @@ static void qbin_on_emit_jit(const uint8_t *dst, int id, const uint64_t *hv, uin
       continue;
     }
     const uint64_t v = hv[hsym];
-    if ((hsym == H_A) && ((0 || ((id) >= UOP_LOAD_GLOBAL && (id) < UOP_LOAD_GLOBAL_MUT) || ((id) >= UOP_LOAD_GLOBAL_MUT && (id) < UOP_STORE_GLOBAL) || ((id) >= UOP_STORE_GLOBAL && (id) < UOP_STORE_GLOBAL_K) || ((id) >= UOP_STORE_GLOBAL_K && (id) < UOP_GENERIC2) || ((id) >= UOP_LOAD_GLOBAL_JMP && (id) < UOP_LOAD_FP_JMP)) != 0)) {
+    if ((hsym == H_A) && ((0 || ((id) >= UOP_LOAD_GLOBAL && (id) < UOP_LOAD_GLOBAL_MUT) || ((id) >= UOP_LOAD_GLOBAL_MUT && (id) < UOP_STORE_GLOBAL) || ((id) >= UOP_STORE_GLOBAL && (id) < UOP_STORE_GLOBAL_K) || ((id) >= UOP_STORE_GLOBAL_K && (id) < UOP_GENERIC2)) != 0)) {
       Val *gp = (Val *)(uintptr_t)v;
       uint32_t gi = (uint32_t)(gp - &g_globals[0]);
       qbin_add_hole_reloc(dst, h, QR_GLOBAL, qbin_intern_global(gi));
     } else {
-      if ((hsym == H_K64) && ((0 || ((id) >= UOP_ALLOC_CLOSURE_S0 && (id) < UOP_SCOPE_ENTER_0) || ((id) >= UOP_ALLOC_CLOSURE_S1 && (id) < UOP_SCOPE_ENTER_1) || ((id) >= UOP_GUARD_PROTO && (id) < UOP_GUARD_PROTO_P) || ((id) >= UOP_GUARD_PROTO_P && (id) < UOP_GUARD_ARITY) || ((id) >= UOP_ALLOC_CLOSURE && (id) < UOP_LOAD_UPV) || ((id) >= UOP_GUARD_CLOSURE_PROTO && (id) < UOP_GUARD_INT_INT)) != 0)) {
+      if ((hsym == H_K64) && ((0 || ((id) >= UOP_ALLOC_CLOSURE_S0 && (id) < UOP_SCOPE_ENTER_0) || ((id) >= UOP_ALLOC_CLOSURE_S1 && (id) < UOP_SCOPE_ENTER_1) || ((id) >= UOP_GUARD_PROTO && (id) < UOP_GUARD_PROTO_P) || ((id) >= UOP_GUARD_PROTO_P && (id) < UOP_GUARD_ARITY) || ((id) >= UOP_ALLOC_CLOSURE && (id) < UOP_LOAD_UPV)) != 0)) {
         Proto *qp = (Proto *)(uintptr_t)v;
         qbin_add_hole_reloc(dst, h, QR_PROTO, qbin_intern_proto(qp));
       } else {
@@ -63834,10 +64980,10 @@ static void qbin_on_emit_jit(const uint8_t *dst, int id, const uint64_t *hv, uin
                     qbin_add_hole_reloc(dst, h, QR_SHAPE, qbin_intern_shape((uint32_t)v));
                   }
                 } else {
-                  if (((hsym == H_A) && ((0 || ((id) >= UOP_SET_SHAPE && (id) < UOP_SET_GROW_META) || ((id) >= UOP_GUARD_TABLE_SHAPE && (id) < UOP_GUARD_CLOSURE_PROTO)) != 0)) || ((hsym == H_B) && ((0 || ((id) >= UOP_SET_FIELD_ADD && (id) < UOP_ALLOC_TABLE) || ((id) >= UOP_BOX_INT_SET_FIELD_ADD && (id) < UOP_BOX_PTR_SET_FIELD_ADD) || ((id) >= UOP_BOX_PTR_SET_FIELD_ADD && (id) < UOP_MOV_IMM_SET_FIELD_ADD) || ((id) >= UOP_MOV_IMM_SET_FIELD_ADD && (id) < UOP_UNBOX_PTR_GET_FIELD)) != 0))) {
+                  if (((hsym == H_A) && ((0 || ((id) >= UOP_SET_SHAPE && (id) < UOP_SET_GROW_META)) != 0)) || ((hsym == H_B) && ((0 || ((id) >= UOP_SET_FIELD_ADD && (id) < UOP_ALLOC_TABLE)) != 0))) {
                     qbin_add_hole_reloc(dst, h, QR_SHAPE, qbin_intern_shape((uint32_t)v));
                   } else {
-                    if ((hsym == H_A) && ((0 || ((id) >= UOP_GUARD_SHAPE && (id) < UOP_GUARD_SHAPE_P) || ((id) >= UOP_GUARD_SHAPE_P && (id) < UOP_TEST_SHAPE_BIT)) != 0)) {
+                    if ((hsym == H_A) && ((0 || ((id) >= UOP_GUARD_SHAPE && (id) < UOP_GUARD_SHAPE_P) || ((id) >= UOP_GUARD_SHAPE_P && (id) < UOP_TEST_SHAPE_BIT) || ((id) >= UOP_GUARD_TABLE_SHAPE_UNBOX && (id) < UOP_GUARD_GROW_SHAPE_UNBOX) || ((id) >= UOP_GUARD_GROW_SHAPE_UNBOX && (id) < UOP_GUARD_TABLE_SHAPE) || ((id) >= UOP_GUARD_TABLE_SHAPE && (id) < UOP_GUARD_GROW_SHAPE) || ((id) >= UOP_GUARD_GROW_SHAPE && (id) < UOP_GUARD_SHAPE_UNBOX) || ((id) >= UOP_GUARD_SHAPE_UNBOX && (id) < UOP_LOAD_FP_GUARD_INT) || ((id) >= UOP_LOAD_FP_GUARD_SHAPE_UNBOX && (id) < UOP_GET_FIELD_GUARD_GROW_SHAPE_UNBOX) || ((id) >= UOP_GET_FIELD_GUARD_GROW_SHAPE_UNBOX && (id) < UOP_GET_FIELD_GUARD_TABLE_SHAPE_UNBOX) || ((id) >= UOP_GET_FIELD_GUARD_TABLE_SHAPE_UNBOX && (id) < UOP_GET_FIELD_GUARD_SHAPE_UNBOX) || ((id) >= UOP_GET_FIELD_GUARD_SHAPE_UNBOX && (id) < UOP_UNBOX_PTR_GET_FIELD) || ((id) >= UOP_GUARD_SHAPE_UNBOX_GROW_GET_U8 && (id) < UOP_FIELD_ADD_RI)) != 0)) {
                       if (qhint == (uint8_t)QH_GROW_AUX) {
                         qbin_add_hole_reloc(dst, h, QR_GROW_AUX, qbin_intern_grow_aux((uint32_t)v));
                       } else {
@@ -63878,7 +65024,7 @@ static void qbin_on_emit_jit(const uint8_t *dst, int id, const uint64_t *hv, uin
                                 }
                               }
                             } else {
-                              if (((hsym == H_K64) && ((0 || ((id) >= UOP_STORE_FP_IMM && (id) < UOP_BR_TRUTHY) || ((id) >= UOP_GUARD_ACTOR_K && (id) < UOP_GUARD_EQ_K) || ((id) >= UOP_GROW_SET_VAL_K && (id) < UOP_GROW_GET_U8_NB) || ((id) >= UOP_GROW_SET_VAL_K_NB && (id) < UOP_CARRAY_PUSH_PTR) || ((id) >= UOP_GROW_PUSH_VAL_K && (id) < UOP_GROW_PUSH_VAL_FP) || ((id) >= UOP_SET_FIELD_K && (id) < UOP_SET_FIELD_I) || ((id) >= UOP_STORE_GLOBAL_K && (id) < UOP_GENERIC2) || ((id) >= UOP_GENERIC2_K && (id) < UOP_GENERIC1) || ((id) >= UOP_STORE_RET_K && (id) < UOP_STORE_RET_I) || ((id) >= UOP_MOV_IMM_SET_FIELD_ADD && (id) < UOP_UNBOX_PTR_GET_FIELD) || ((id) >= UOP_STORE_FP_IMM2 && (id) < UOP_BOX_INT_RET)) != 0)) || ((hsym == H_K64B) && ((0 || ((id) >= UOP_STORE_FP_IMM2 && (id) < UOP_BOX_INT_RET)) != 0))) {
+                              if (((hsym == H_K64) && ((0 || ((id) >= UOP_STORE_FP_IMM && (id) < UOP_BR_TRUTHY) || ((id) >= UOP_GUARD_ACTOR_K && (id) < UOP_GUARD_EQ_K) || ((id) >= UOP_GROW_SET_VAL_K && (id) < UOP_GROW_GET_U8_NB) || ((id) >= UOP_GROW_SET_VAL_K_NB && (id) < UOP_CARRAY_PUSH_PTR) || ((id) >= UOP_GROW_PUSH_VAL_K && (id) < UOP_GROW_PUSH_VAL_FP) || ((id) >= UOP_SET_FIELD_K && (id) < UOP_SET_FIELD_I) || ((id) >= UOP_STORE_GLOBAL_K && (id) < UOP_GENERIC2) || ((id) >= UOP_GENERIC2_K && (id) < UOP_GENERIC1) || ((id) >= UOP_STORE_RET_K && (id) < UOP_STORE_RET_I) || ((id) >= UOP_STORE_FP_IMM2 && (id) < UOP_LOAD_FP_STORE_FP)) != 0)) || ((hsym == H_K64B) && ((0 || ((id) >= UOP_STORE_FP_IMM2 && (id) < UOP_LOAD_FP_STORE_FP)) != 0))) {
                                 if (IS_PTR(v)) {
                                   qbin_add_hole_reloc(dst, h, QR_CONST, qbin_intern_const_obj((ObjHeader *)AS_PTR(v)));
                                 }
@@ -64383,7 +65529,8 @@ static int qbin_save_impl(Program *p, ObjClosure *entry_clo, int active_only, in
   if (active_mask != NULL) {
     free(active_mask);
   }
-  uint32_t total_code_len = main_len + adap_len;
+  uint32_t adap_off = (adap_len > (uint32_t)0) ? ((main_len + (uint32_t)16 + (uint32_t)15) & ~(uint32_t)15) : main_len;
+  uint32_t total_code_len = adap_off + adap_len;
   uint8_t *code_buf = NULL;
   if (total_code_len > (uint32_t)0) {
     code_buf = (uint8_t *)malloc((size_t)total_code_len);
@@ -64394,14 +65541,17 @@ static int qbin_save_impl(Program *p, ObjClosure *entry_clo, int active_only, in
     if (main_len > (uint32_t)0) {
       memcpy(code_buf, g_sbbv.main_base, (size_t)main_len);
     }
+    if (adap_off > main_len) {
+      memset(code_buf + main_len, 204, (size_t)(adap_off - main_len));
+    }
     if (adap_len > (uint32_t)0) {
-      memcpy(code_buf + main_len, g_sbbv.adap_base, (size_t)adap_len);
+      memcpy(code_buf + adap_off, g_sbbv.adap_base, (size_t)adap_len);
     }
   }
   for (int32_t i = (int32_t)0; i < g_qbin.fixups.len; i++) {
     QInternalFixup *fx = &g_qbin.fixups.data[i];
-    uint32_t po = (fx->patch_in_adap != (uint8_t)0) ? (main_len + fx->patch_off) : fx->patch_off;
-    uint32_t to = (fx->target_in_adap != (uint8_t)0) ? (main_len + fx->target_off) : fx->target_off;
+    uint32_t po = (fx->patch_in_adap != (uint8_t)0) ? (adap_off + fx->patch_off) : fx->patch_off;
+    uint32_t to = (fx->target_in_adap != (uint8_t)0) ? (adap_off + fx->target_off) : fx->target_off;
     uint8_t *P = code_buf + po;
     uint64_t S = (uint64_t)(uintptr_t)(code_buf + to);
     switch ((int)fx->rkind) {
@@ -64454,19 +65604,41 @@ static int qbin_save_impl(Program *p, ObjClosure *entry_clo, int active_only, in
     bool targ_in_adap = (rl->rkind & (uint8_t)64) != (uint8_t)0;
     rl->rkind = raw_rk;
     if (in_adap) {
-      rl->code_off = main_len + rl->code_off;
-      rl->insn_off = main_len + rl->insn_off;
+      rl->code_off = adap_off + rl->code_off;
+      rl->insn_off = adap_off + rl->insn_off;
     }
     if ((rl->target_kind == (uint8_t)QR_CODE_OFF) && targ_in_adap) {
-      rl->idx = main_len + rl->idx;
+      rl->idx = adap_off + rl->idx;
     }
   }
   for (int32_t i = (int32_t)0; i < g_qbin.spans.len; i++) {
     QSpanRec *sp = &g_qbin.spans.data[i];
     if (sp->region != (uint8_t)0) {
-      sp->lo_off = main_len + sp->lo_off;
-      sp->hi_off = main_len + sp->hi_off;
+      sp->lo_off = adap_off + sp->lo_off;
+      sp->hi_off = adap_off + sp->hi_off;
     }
+  }
+  if (g_qbin.spans.len > (int32_t)1) {
+    QSpanRec *tmp = (QSpanRec *)malloc((size_t)g_qbin.spans.len * sizeof(QSpanRec));
+    if (tmp == NULL) {
+      fprintf(stderr, "out of memory\n");
+      exit(3);
+    }
+    int32_t k = (int32_t)0;
+    for (int32_t i = (int32_t)0; i < g_qbin.spans.len; i++) {
+      if (g_qbin.spans.data[i].region == (uint8_t)0) {
+        tmp[k] = g_qbin.spans.data[i];
+        k = k + (int32_t)1;
+      }
+    }
+    for (int32_t i = (int32_t)0; i < g_qbin.spans.len; i++) {
+      if (g_qbin.spans.data[i].region != (uint8_t)0) {
+        tmp[k] = g_qbin.spans.data[i];
+        k = k + (int32_t)1;
+      }
+    }
+    memcpy(g_qbin.spans.data, tmp, (size_t)g_qbin.spans.len * sizeof(QSpanRec));
+    free(tmp);
   }
   if (g_qbin.reloc_err != 0) {
     if (code_buf != NULL) {
@@ -64629,10 +65801,13 @@ static int qbin_unpack_js(JitState *d, const uint8_t *b, const QLoadTables *lt) 
   d->nksh = v_6;
   const uint8_t v_7 = b[n];
   n = n + (size_t)1;
-  d->nvobjs = v_7;
+  d->nkf = v_7;
   const uint8_t v_8 = b[n];
   n = n + (size_t)1;
-  d->last_nrets = (int8_t)v_8;
+  d->nvobjs = v_8;
+  const uint8_t v_9 = b[n];
+  n = n + (size_t)1;
+  d->last_nrets = (int8_t)v_9;
   uint32_t pidx = (uint32_t)0;
   memcpy(&pidx, b + n, sizeof(pidx));
   n = n + sizeof(pidx);
@@ -64645,11 +65820,11 @@ static int qbin_unpack_js(JitState *d, const uint8_t *b, const QLoadTables *lt) 
   memcpy(d->phys, b + n, sizeof(d->phys));
   n = n + sizeof(d->phys);
   for (int i = 0; i < (int)NREGS; i++) {
-    VVal v_9 = {0};
-    const uint8_t v_10 = b[n];
+    VVal v_10 = {0};
+    const uint8_t v_11 = b[n];
     n = n + (size_t)1;
-    v_9.loc = v_10;
-    switch ((int)v_9.loc) {
+    v_10.loc = v_11;
+    switch ((int)v_10.loc) {
       case LOC_CONST: {
         QVal qv = {0};
         memcpy(&qv, b + n, sizeof(qv));
@@ -64657,52 +65832,52 @@ static int qbin_unpack_js(JitState *d, const uint8_t *b, const QLoadTables *lt) 
         if ((qv.kind == (uint8_t)QV_CONST) && (qv.idx >= lt->nconsts)) {
           return 0;
         }
-        v_9.kval = qbin_load_qval(&qv, lt->consts, lt->nconsts);
+        v_10.kval = qbin_load_qval(&qv, lt->consts, lt->nconsts);
         break;
       }
       case LOC_VOBJ: {
-        const uint8_t v_11 = b[n];
-        n = n + (size_t)1;
-        v_9.reg = v_11;
-        v_9.fact.kind = (uint8_t)FK_TYPED;
         const uint8_t v_12 = b[n];
         n = n + (size_t)1;
-        v_9.fact.tag = v_12;
+        v_10.reg = v_12;
+        v_10.fact.kind = (uint8_t)FK_TYPED;
+        const uint8_t v_13 = b[n];
+        n = n + (size_t)1;
+        v_10.fact.tag = v_13;
         break;
       }
       case LOC_VVIEW: {
-        const uint8_t v_11 = b[n];
-        n = n + (size_t)1;
-        v_9.reg = v_11;
         const uint8_t v_12 = b[n];
         n = n + (size_t)1;
-        v_9.fp_slot = v_12;
-        v_9.fact.kind = (uint8_t)FK_SHAPE;
-        v_9.fact.tag = (uint8_t)TG_GROW;
+        v_10.reg = v_12;
+        const uint8_t v_13 = b[n];
+        n = n + (size_t)1;
+        v_10.fp_slot = v_13;
+        v_10.fact.kind = (uint8_t)FK_SHAPE;
+        v_10.fact.tag = (uint8_t)TG_GROW;
         uint32_t gidx = (uint32_t)0;
         memcpy(&gidx, b + n, sizeof(gidx));
         n = n + sizeof(gidx);
         if (gidx >= lt->ngrow_aux) {
           return 0;
         }
-        v_9.fact.aux = lt->grow_auxs[gidx];
+        v_10.fact.aux = lt->grow_auxs[gidx];
         break;
       }
       case LOC_REG: {
-        const uint8_t v_11 = b[n];
-        n = n + (size_t)1;
-        v_9.reg = v_11;
         const uint8_t v_12 = b[n];
         n = n + (size_t)1;
-        v_9.flags = v_12;
-        Fact f = {0};
+        v_10.reg = v_12;
         const uint8_t v_13 = b[n];
         n = n + (size_t)1;
-        f.kind = v_13;
+        v_10.flags = v_13;
+        Fact f = {0};
+        const uint8_t v_14 = b[n];
+        n = n + (size_t)1;
+        f.kind = v_14;
         if (f.kind != (uint8_t)FK_ANY) {
-          const uint8_t v_14 = b[n];
+          const uint8_t v_15 = b[n];
           n = n + (size_t)1;
-          f.tag = v_14;
+          f.tag = v_15;
           if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE) || (f.kind == (uint8_t)FK_META) || (f.kind == (uint8_t)FK_GKIND)) {
             memcpy(&f.aux, b + n, sizeof(f.aux));
             n = n + sizeof(f.aux);
@@ -64718,24 +65893,24 @@ static int qbin_unpack_js(JitState *d, const uint8_t *b, const QLoadTables *lt) 
         if (qbin_unswizzle_fact(&f, 0, lt) == 0) {
           return 0;
         }
-        v_9.fact = f;
+        v_10.fact = f;
         break;
       }
       case LOC_FP: {
-        const uint8_t v_11 = b[n];
-        n = n + (size_t)1;
-        v_9.fp_slot = v_11;
         const uint8_t v_12 = b[n];
         n = n + (size_t)1;
-        v_9.flags = v_12;
-        Fact f = {0};
+        v_10.fp_slot = v_12;
         const uint8_t v_13 = b[n];
         n = n + (size_t)1;
-        f.kind = v_13;
+        v_10.flags = v_13;
+        Fact f = {0};
+        const uint8_t v_14 = b[n];
+        n = n + (size_t)1;
+        f.kind = v_14;
         if (f.kind != (uint8_t)FK_ANY) {
-          const uint8_t v_14 = b[n];
+          const uint8_t v_15 = b[n];
           n = n + (size_t)1;
-          f.tag = v_14;
+          f.tag = v_15;
           if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE) || (f.kind == (uint8_t)FK_META) || (f.kind == (uint8_t)FK_GKIND)) {
             memcpy(&f.aux, b + n, sizeof(f.aux));
             n = n + sizeof(f.aux);
@@ -64751,24 +65926,24 @@ static int qbin_unpack_js(JitState *d, const uint8_t *b, const QLoadTables *lt) 
         if (qbin_unswizzle_fact(&f, 0, lt) == 0) {
           return 0;
         }
-        v_9.fact = f;
+        v_10.fact = f;
         break;
       }
       case LOC_RET: {
-        const uint8_t v_11 = b[n];
-        n = n + (size_t)1;
-        v_9.reg = v_11;
         const uint8_t v_12 = b[n];
         n = n + (size_t)1;
-        v_9.flags = v_12;
-        Fact f = {0};
+        v_10.reg = v_12;
         const uint8_t v_13 = b[n];
         n = n + (size_t)1;
-        f.kind = v_13;
+        v_10.flags = v_13;
+        Fact f = {0};
+        const uint8_t v_14 = b[n];
+        n = n + (size_t)1;
+        f.kind = v_14;
         if (f.kind != (uint8_t)FK_ANY) {
-          const uint8_t v_14 = b[n];
+          const uint8_t v_15 = b[n];
           n = n + (size_t)1;
-          f.tag = v_14;
+          f.tag = v_15;
           if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE) || (f.kind == (uint8_t)FK_META) || (f.kind == (uint8_t)FK_GKIND)) {
             memcpy(&f.aux, b + n, sizeof(f.aux));
             n = n + sizeof(f.aux);
@@ -64784,19 +65959,19 @@ static int qbin_unpack_js(JitState *d, const uint8_t *b, const QLoadTables *lt) 
         if (qbin_unswizzle_fact(&f, 0, lt) == 0) {
           return 0;
         }
-        v_9.fact = f;
+        v_10.fact = f;
         break;
       }
       default: {
       }
     }
-    d->v[i] = v_9;
+    d->v[i] = v_10;
   }
-  VVal v_9 = {0};
-  const uint8_t v_10 = b[n];
+  VVal v_10 = {0};
+  const uint8_t v_11 = b[n];
   n = n + (size_t)1;
-  v_9.loc = v_10;
-  switch ((int)v_9.loc) {
+  v_10.loc = v_11;
+  switch ((int)v_10.loc) {
     case LOC_CONST: {
       QVal qv = {0};
       memcpy(&qv, b + n, sizeof(qv));
@@ -64804,52 +65979,52 @@ static int qbin_unpack_js(JitState *d, const uint8_t *b, const QLoadTables *lt) 
       if ((qv.kind == (uint8_t)QV_CONST) && (qv.idx >= lt->nconsts)) {
         return 0;
       }
-      v_9.kval = qbin_load_qval(&qv, lt->consts, lt->nconsts);
+      v_10.kval = qbin_load_qval(&qv, lt->consts, lt->nconsts);
       break;
     }
     case LOC_VOBJ: {
-      const uint8_t v_11 = b[n];
-      n = n + (size_t)1;
-      v_9.reg = v_11;
-      v_9.fact.kind = (uint8_t)FK_TYPED;
       const uint8_t v_12 = b[n];
       n = n + (size_t)1;
-      v_9.fact.tag = v_12;
+      v_10.reg = v_12;
+      v_10.fact.kind = (uint8_t)FK_TYPED;
+      const uint8_t v_13 = b[n];
+      n = n + (size_t)1;
+      v_10.fact.tag = v_13;
       break;
     }
     case LOC_VVIEW: {
-      const uint8_t v_11 = b[n];
-      n = n + (size_t)1;
-      v_9.reg = v_11;
       const uint8_t v_12 = b[n];
       n = n + (size_t)1;
-      v_9.fp_slot = v_12;
-      v_9.fact.kind = (uint8_t)FK_SHAPE;
-      v_9.fact.tag = (uint8_t)TG_GROW;
+      v_10.reg = v_12;
+      const uint8_t v_13 = b[n];
+      n = n + (size_t)1;
+      v_10.fp_slot = v_13;
+      v_10.fact.kind = (uint8_t)FK_SHAPE;
+      v_10.fact.tag = (uint8_t)TG_GROW;
       uint32_t gidx = (uint32_t)0;
       memcpy(&gidx, b + n, sizeof(gidx));
       n = n + sizeof(gidx);
       if (gidx >= lt->ngrow_aux) {
         return 0;
       }
-      v_9.fact.aux = lt->grow_auxs[gidx];
+      v_10.fact.aux = lt->grow_auxs[gidx];
       break;
     }
     case LOC_REG: {
-      const uint8_t v_11 = b[n];
-      n = n + (size_t)1;
-      v_9.reg = v_11;
       const uint8_t v_12 = b[n];
       n = n + (size_t)1;
-      v_9.flags = v_12;
-      Fact f = {0};
+      v_10.reg = v_12;
       const uint8_t v_13 = b[n];
       n = n + (size_t)1;
-      f.kind = v_13;
+      v_10.flags = v_13;
+      Fact f = {0};
+      const uint8_t v_14 = b[n];
+      n = n + (size_t)1;
+      f.kind = v_14;
       if (f.kind != (uint8_t)FK_ANY) {
-        const uint8_t v_14 = b[n];
+        const uint8_t v_15 = b[n];
         n = n + (size_t)1;
-        f.tag = v_14;
+        f.tag = v_15;
         if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE) || (f.kind == (uint8_t)FK_META) || (f.kind == (uint8_t)FK_GKIND)) {
           memcpy(&f.aux, b + n, sizeof(f.aux));
           n = n + sizeof(f.aux);
@@ -64865,24 +66040,24 @@ static int qbin_unpack_js(JitState *d, const uint8_t *b, const QLoadTables *lt) 
       if (qbin_unswizzle_fact(&f, 0, lt) == 0) {
         return 0;
       }
-      v_9.fact = f;
+      v_10.fact = f;
       break;
     }
     case LOC_FP: {
-      const uint8_t v_11 = b[n];
-      n = n + (size_t)1;
-      v_9.fp_slot = v_11;
       const uint8_t v_12 = b[n];
       n = n + (size_t)1;
-      v_9.flags = v_12;
-      Fact f = {0};
+      v_10.fp_slot = v_12;
       const uint8_t v_13 = b[n];
       n = n + (size_t)1;
-      f.kind = v_13;
+      v_10.flags = v_13;
+      Fact f = {0};
+      const uint8_t v_14 = b[n];
+      n = n + (size_t)1;
+      f.kind = v_14;
       if (f.kind != (uint8_t)FK_ANY) {
-        const uint8_t v_14 = b[n];
+        const uint8_t v_15 = b[n];
         n = n + (size_t)1;
-        f.tag = v_14;
+        f.tag = v_15;
         if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE) || (f.kind == (uint8_t)FK_META) || (f.kind == (uint8_t)FK_GKIND)) {
           memcpy(&f.aux, b + n, sizeof(f.aux));
           n = n + sizeof(f.aux);
@@ -64898,24 +66073,24 @@ static int qbin_unpack_js(JitState *d, const uint8_t *b, const QLoadTables *lt) 
       if (qbin_unswizzle_fact(&f, 0, lt) == 0) {
         return 0;
       }
-      v_9.fact = f;
+      v_10.fact = f;
       break;
     }
     case LOC_RET: {
-      const uint8_t v_11 = b[n];
-      n = n + (size_t)1;
-      v_9.reg = v_11;
       const uint8_t v_12 = b[n];
       n = n + (size_t)1;
-      v_9.flags = v_12;
-      Fact f = {0};
+      v_10.reg = v_12;
       const uint8_t v_13 = b[n];
       n = n + (size_t)1;
-      f.kind = v_13;
+      v_10.flags = v_13;
+      Fact f = {0};
+      const uint8_t v_14 = b[n];
+      n = n + (size_t)1;
+      f.kind = v_14;
       if (f.kind != (uint8_t)FK_ANY) {
-        const uint8_t v_14 = b[n];
+        const uint8_t v_15 = b[n];
         n = n + (size_t)1;
-        f.tag = v_14;
+        f.tag = v_15;
         if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE) || (f.kind == (uint8_t)FK_META) || (f.kind == (uint8_t)FK_GKIND)) {
           memcpy(&f.aux, b + n, sizeof(f.aux));
           n = n + sizeof(f.aux);
@@ -64931,21 +66106,21 @@ static int qbin_unpack_js(JitState *d, const uint8_t *b, const QLoadTables *lt) 
       if (qbin_unswizzle_fact(&f, 0, lt) == 0) {
         return 0;
       }
-      v_9.fact = f;
+      v_10.fact = f;
       break;
     }
     default: {
     }
   }
-  d->clo = v_9;
+  d->clo = v_10;
   int knl = ((d->proto != NULL) && ((int)d->proto->nlocals < NLOC)) ? (int)d->proto->nlocals : NLOC;
   if (d->entry == (uint8_t)0) {
     for (int i = 0; i < knl; i++) {
-      VVal v_11 = {0};
-      const uint8_t v_12 = b[n];
+      VVal v_12 = {0};
+      const uint8_t v_13 = b[n];
       n = n + (size_t)1;
-      v_11.loc = v_12;
-      switch ((int)v_11.loc) {
+      v_12.loc = v_13;
+      switch ((int)v_12.loc) {
         case LOC_CONST: {
           QVal qv = {0};
           memcpy(&qv, b + n, sizeof(qv));
@@ -64953,52 +66128,52 @@ static int qbin_unpack_js(JitState *d, const uint8_t *b, const QLoadTables *lt) 
           if ((qv.kind == (uint8_t)QV_CONST) && (qv.idx >= lt->nconsts)) {
             return 0;
           }
-          v_11.kval = qbin_load_qval(&qv, lt->consts, lt->nconsts);
+          v_12.kval = qbin_load_qval(&qv, lt->consts, lt->nconsts);
           break;
         }
         case LOC_VOBJ: {
-          const uint8_t v_13 = b[n];
-          n = n + (size_t)1;
-          v_11.reg = v_13;
-          v_11.fact.kind = (uint8_t)FK_TYPED;
           const uint8_t v_14 = b[n];
           n = n + (size_t)1;
-          v_11.fact.tag = v_14;
+          v_12.reg = v_14;
+          v_12.fact.kind = (uint8_t)FK_TYPED;
+          const uint8_t v_15 = b[n];
+          n = n + (size_t)1;
+          v_12.fact.tag = v_15;
           break;
         }
         case LOC_VVIEW: {
-          const uint8_t v_13 = b[n];
-          n = n + (size_t)1;
-          v_11.reg = v_13;
           const uint8_t v_14 = b[n];
           n = n + (size_t)1;
-          v_11.fp_slot = v_14;
-          v_11.fact.kind = (uint8_t)FK_SHAPE;
-          v_11.fact.tag = (uint8_t)TG_GROW;
+          v_12.reg = v_14;
+          const uint8_t v_15 = b[n];
+          n = n + (size_t)1;
+          v_12.fp_slot = v_15;
+          v_12.fact.kind = (uint8_t)FK_SHAPE;
+          v_12.fact.tag = (uint8_t)TG_GROW;
           uint32_t gidx = (uint32_t)0;
           memcpy(&gidx, b + n, sizeof(gidx));
           n = n + sizeof(gidx);
           if (gidx >= lt->ngrow_aux) {
             return 0;
           }
-          v_11.fact.aux = lt->grow_auxs[gidx];
+          v_12.fact.aux = lt->grow_auxs[gidx];
           break;
         }
         case LOC_REG: {
-          const uint8_t v_13 = b[n];
-          n = n + (size_t)1;
-          v_11.reg = v_13;
           const uint8_t v_14 = b[n];
           n = n + (size_t)1;
-          v_11.flags = v_14;
-          Fact f = {0};
+          v_12.reg = v_14;
           const uint8_t v_15 = b[n];
           n = n + (size_t)1;
-          f.kind = v_15;
+          v_12.flags = v_15;
+          Fact f = {0};
+          const uint8_t v_16 = b[n];
+          n = n + (size_t)1;
+          f.kind = v_16;
           if (f.kind != (uint8_t)FK_ANY) {
-            const uint8_t v_16 = b[n];
+            const uint8_t v_17 = b[n];
             n = n + (size_t)1;
-            f.tag = v_16;
+            f.tag = v_17;
             if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE) || (f.kind == (uint8_t)FK_META) || (f.kind == (uint8_t)FK_GKIND)) {
               memcpy(&f.aux, b + n, sizeof(f.aux));
               n = n + sizeof(f.aux);
@@ -65014,24 +66189,24 @@ static int qbin_unpack_js(JitState *d, const uint8_t *b, const QLoadTables *lt) 
           if (qbin_unswizzle_fact(&f, 0, lt) == 0) {
             return 0;
           }
-          v_11.fact = f;
+          v_12.fact = f;
           break;
         }
         case LOC_FP: {
-          const uint8_t v_13 = b[n];
-          n = n + (size_t)1;
-          v_11.fp_slot = v_13;
           const uint8_t v_14 = b[n];
           n = n + (size_t)1;
-          v_11.flags = v_14;
-          Fact f = {0};
+          v_12.fp_slot = v_14;
           const uint8_t v_15 = b[n];
           n = n + (size_t)1;
-          f.kind = v_15;
+          v_12.flags = v_15;
+          Fact f = {0};
+          const uint8_t v_16 = b[n];
+          n = n + (size_t)1;
+          f.kind = v_16;
           if (f.kind != (uint8_t)FK_ANY) {
-            const uint8_t v_16 = b[n];
+            const uint8_t v_17 = b[n];
             n = n + (size_t)1;
-            f.tag = v_16;
+            f.tag = v_17;
             if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE) || (f.kind == (uint8_t)FK_META) || (f.kind == (uint8_t)FK_GKIND)) {
               memcpy(&f.aux, b + n, sizeof(f.aux));
               n = n + sizeof(f.aux);
@@ -65047,24 +66222,24 @@ static int qbin_unpack_js(JitState *d, const uint8_t *b, const QLoadTables *lt) 
           if (qbin_unswizzle_fact(&f, 0, lt) == 0) {
             return 0;
           }
-          v_11.fact = f;
+          v_12.fact = f;
           break;
         }
         case LOC_RET: {
-          const uint8_t v_13 = b[n];
-          n = n + (size_t)1;
-          v_11.reg = v_13;
           const uint8_t v_14 = b[n];
           n = n + (size_t)1;
-          v_11.flags = v_14;
-          Fact f = {0};
+          v_12.reg = v_14;
           const uint8_t v_15 = b[n];
           n = n + (size_t)1;
-          f.kind = v_15;
+          v_12.flags = v_15;
+          Fact f = {0};
+          const uint8_t v_16 = b[n];
+          n = n + (size_t)1;
+          f.kind = v_16;
           if (f.kind != (uint8_t)FK_ANY) {
-            const uint8_t v_16 = b[n];
+            const uint8_t v_17 = b[n];
             n = n + (size_t)1;
-            f.tag = v_16;
+            f.tag = v_17;
             if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE) || (f.kind == (uint8_t)FK_META) || (f.kind == (uint8_t)FK_GKIND)) {
               memcpy(&f.aux, b + n, sizeof(f.aux));
               n = n + sizeof(f.aux);
@@ -65080,13 +66255,13 @@ static int qbin_unpack_js(JitState *d, const uint8_t *b, const QLoadTables *lt) 
           if (qbin_unswizzle_fact(&f, 0, lt) == 0) {
             return 0;
           }
-          v_11.fact = f;
+          v_12.fact = f;
           break;
         }
         default: {
         }
       }
-      d->loc[i] = v_11;
+      d->loc[i] = v_12;
     }
   } else {
     if (knl > 0) {
@@ -65096,11 +66271,11 @@ static int qbin_unpack_js(JitState *d, const uint8_t *b, const QLoadTables *lt) 
   memset(d->ret, 0, sizeof(d->ret));
   if (d->last_nrets >= (int8_t)2) {
     for (int i = 1; i < (int)d->last_nrets; i++) {
-      VVal v_11 = {0};
-      const uint8_t v_12 = b[n];
+      VVal v_12 = {0};
+      const uint8_t v_13 = b[n];
       n = n + (size_t)1;
-      v_11.loc = v_12;
-      switch ((int)v_11.loc) {
+      v_12.loc = v_13;
+      switch ((int)v_12.loc) {
         case LOC_CONST: {
           QVal qv = {0};
           memcpy(&qv, b + n, sizeof(qv));
@@ -65108,52 +66283,52 @@ static int qbin_unpack_js(JitState *d, const uint8_t *b, const QLoadTables *lt) 
           if ((qv.kind == (uint8_t)QV_CONST) && (qv.idx >= lt->nconsts)) {
             return 0;
           }
-          v_11.kval = qbin_load_qval(&qv, lt->consts, lt->nconsts);
+          v_12.kval = qbin_load_qval(&qv, lt->consts, lt->nconsts);
           break;
         }
         case LOC_VOBJ: {
-          const uint8_t v_13 = b[n];
-          n = n + (size_t)1;
-          v_11.reg = v_13;
-          v_11.fact.kind = (uint8_t)FK_TYPED;
           const uint8_t v_14 = b[n];
           n = n + (size_t)1;
-          v_11.fact.tag = v_14;
+          v_12.reg = v_14;
+          v_12.fact.kind = (uint8_t)FK_TYPED;
+          const uint8_t v_15 = b[n];
+          n = n + (size_t)1;
+          v_12.fact.tag = v_15;
           break;
         }
         case LOC_VVIEW: {
-          const uint8_t v_13 = b[n];
-          n = n + (size_t)1;
-          v_11.reg = v_13;
           const uint8_t v_14 = b[n];
           n = n + (size_t)1;
-          v_11.fp_slot = v_14;
-          v_11.fact.kind = (uint8_t)FK_SHAPE;
-          v_11.fact.tag = (uint8_t)TG_GROW;
+          v_12.reg = v_14;
+          const uint8_t v_15 = b[n];
+          n = n + (size_t)1;
+          v_12.fp_slot = v_15;
+          v_12.fact.kind = (uint8_t)FK_SHAPE;
+          v_12.fact.tag = (uint8_t)TG_GROW;
           uint32_t gidx = (uint32_t)0;
           memcpy(&gidx, b + n, sizeof(gidx));
           n = n + sizeof(gidx);
           if (gidx >= lt->ngrow_aux) {
             return 0;
           }
-          v_11.fact.aux = lt->grow_auxs[gidx];
+          v_12.fact.aux = lt->grow_auxs[gidx];
           break;
         }
         case LOC_REG: {
-          const uint8_t v_13 = b[n];
-          n = n + (size_t)1;
-          v_11.reg = v_13;
           const uint8_t v_14 = b[n];
           n = n + (size_t)1;
-          v_11.flags = v_14;
-          Fact f = {0};
+          v_12.reg = v_14;
           const uint8_t v_15 = b[n];
           n = n + (size_t)1;
-          f.kind = v_15;
+          v_12.flags = v_15;
+          Fact f = {0};
+          const uint8_t v_16 = b[n];
+          n = n + (size_t)1;
+          f.kind = v_16;
           if (f.kind != (uint8_t)FK_ANY) {
-            const uint8_t v_16 = b[n];
+            const uint8_t v_17 = b[n];
             n = n + (size_t)1;
-            f.tag = v_16;
+            f.tag = v_17;
             if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE) || (f.kind == (uint8_t)FK_META) || (f.kind == (uint8_t)FK_GKIND)) {
               memcpy(&f.aux, b + n, sizeof(f.aux));
               n = n + sizeof(f.aux);
@@ -65169,24 +66344,24 @@ static int qbin_unpack_js(JitState *d, const uint8_t *b, const QLoadTables *lt) 
           if (qbin_unswizzle_fact(&f, 0, lt) == 0) {
             return 0;
           }
-          v_11.fact = f;
+          v_12.fact = f;
           break;
         }
         case LOC_FP: {
-          const uint8_t v_13 = b[n];
-          n = n + (size_t)1;
-          v_11.fp_slot = v_13;
           const uint8_t v_14 = b[n];
           n = n + (size_t)1;
-          v_11.flags = v_14;
-          Fact f = {0};
+          v_12.fp_slot = v_14;
           const uint8_t v_15 = b[n];
           n = n + (size_t)1;
-          f.kind = v_15;
+          v_12.flags = v_15;
+          Fact f = {0};
+          const uint8_t v_16 = b[n];
+          n = n + (size_t)1;
+          f.kind = v_16;
           if (f.kind != (uint8_t)FK_ANY) {
-            const uint8_t v_16 = b[n];
+            const uint8_t v_17 = b[n];
             n = n + (size_t)1;
-            f.tag = v_16;
+            f.tag = v_17;
             if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE) || (f.kind == (uint8_t)FK_META) || (f.kind == (uint8_t)FK_GKIND)) {
               memcpy(&f.aux, b + n, sizeof(f.aux));
               n = n + sizeof(f.aux);
@@ -65202,24 +66377,24 @@ static int qbin_unpack_js(JitState *d, const uint8_t *b, const QLoadTables *lt) 
           if (qbin_unswizzle_fact(&f, 0, lt) == 0) {
             return 0;
           }
-          v_11.fact = f;
+          v_12.fact = f;
           break;
         }
         case LOC_RET: {
-          const uint8_t v_13 = b[n];
-          n = n + (size_t)1;
-          v_11.reg = v_13;
           const uint8_t v_14 = b[n];
           n = n + (size_t)1;
-          v_11.flags = v_14;
-          Fact f = {0};
+          v_12.reg = v_14;
           const uint8_t v_15 = b[n];
           n = n + (size_t)1;
-          f.kind = v_15;
+          v_12.flags = v_15;
+          Fact f = {0};
+          const uint8_t v_16 = b[n];
+          n = n + (size_t)1;
+          f.kind = v_16;
           if (f.kind != (uint8_t)FK_ANY) {
-            const uint8_t v_16 = b[n];
+            const uint8_t v_17 = b[n];
             n = n + (size_t)1;
-            f.tag = v_16;
+            f.tag = v_17;
             if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE) || (f.kind == (uint8_t)FK_META) || (f.kind == (uint8_t)FK_GKIND)) {
               memcpy(&f.aux, b + n, sizeof(f.aux));
               n = n + sizeof(f.aux);
@@ -65235,13 +66410,13 @@ static int qbin_unpack_js(JitState *d, const uint8_t *b, const QLoadTables *lt) 
           if (qbin_unswizzle_fact(&f, 0, lt) == 0) {
             return 0;
           }
-          v_11.fact = f;
+          v_12.fact = f;
           break;
         }
         default: {
         }
       }
-      d->ret[i] = v_11;
+      d->ret[i] = v_12;
     }
   }
   for (int i = 0; i < (int)d->nksh; i++) {
@@ -65258,23 +66433,23 @@ static int qbin_unpack_js(JitState *d, const uint8_t *b, const QLoadTables *lt) 
     (&d->ksh[i])->shape = lt->shapes[si];
   }
   if (d->nvobjs != (uint8_t)0) {
-    const uint8_t v_11 = b[n];
+    const uint8_t v_12 = b[n];
     n = n + (size_t)1;
     for (int i = 0; i < MAX_VOBJS; i++) {
-      if (((uint32_t)v_11 & ((uint32_t)1 << i)) != (uint32_t)0) {
+      if (((uint32_t)v_12 & ((uint32_t)1 << i)) != (uint32_t)0) {
         VObj *vc = &d->vobjs[i];
         vc->used = (uint8_t)1;
         memcpy(&vc->aux, b + n, sizeof(vc->aux));
         n = n + sizeof(vc->aux);
-        const uint8_t v_12 = b[n];
-        n = n + (size_t)1;
-        vc->n = v_12;
         const uint8_t v_13 = b[n];
         n = n + (size_t)1;
-        vc->kind = v_13;
+        vc->n = v_13;
         const uint8_t v_14 = b[n];
         n = n + (size_t)1;
-        vc->stk = v_14;
+        vc->kind = v_14;
+        const uint8_t v_15 = b[n];
+        n = n + (size_t)1;
+        vc->stk = v_15;
         if (vc->kind == (uint8_t)VK_OBJ) {
           if (vc->aux >= lt->nshapes) {
             return 0;
@@ -65289,11 +66464,11 @@ static int qbin_unpack_js(JitState *d, const uint8_t *b, const QLoadTables *lt) 
           }
         }
         for (int i_1 = 0; i_1 < (int)vc->n; i_1++) {
-          VVal v_15 = {0};
-          const uint8_t v_16 = b[n];
+          VVal v_16 = {0};
+          const uint8_t v_17 = b[n];
           n = n + (size_t)1;
-          v_15.loc = v_16;
-          switch ((int)v_15.loc) {
+          v_16.loc = v_17;
+          switch ((int)v_16.loc) {
             case LOC_CONST: {
               QVal qv = {0};
               memcpy(&qv, b + n, sizeof(qv));
@@ -65301,52 +66476,52 @@ static int qbin_unpack_js(JitState *d, const uint8_t *b, const QLoadTables *lt) 
               if ((qv.kind == (uint8_t)QV_CONST) && (qv.idx >= lt->nconsts)) {
                 return 0;
               }
-              v_15.kval = qbin_load_qval(&qv, lt->consts, lt->nconsts);
+              v_16.kval = qbin_load_qval(&qv, lt->consts, lt->nconsts);
               break;
             }
             case LOC_VOBJ: {
-              const uint8_t v_17 = b[n];
-              n = n + (size_t)1;
-              v_15.reg = v_17;
-              v_15.fact.kind = (uint8_t)FK_TYPED;
               const uint8_t v_18 = b[n];
               n = n + (size_t)1;
-              v_15.fact.tag = v_18;
+              v_16.reg = v_18;
+              v_16.fact.kind = (uint8_t)FK_TYPED;
+              const uint8_t v_19 = b[n];
+              n = n + (size_t)1;
+              v_16.fact.tag = v_19;
               break;
             }
             case LOC_VVIEW: {
-              const uint8_t v_17 = b[n];
-              n = n + (size_t)1;
-              v_15.reg = v_17;
               const uint8_t v_18 = b[n];
               n = n + (size_t)1;
-              v_15.fp_slot = v_18;
-              v_15.fact.kind = (uint8_t)FK_SHAPE;
-              v_15.fact.tag = (uint8_t)TG_GROW;
+              v_16.reg = v_18;
+              const uint8_t v_19 = b[n];
+              n = n + (size_t)1;
+              v_16.fp_slot = v_19;
+              v_16.fact.kind = (uint8_t)FK_SHAPE;
+              v_16.fact.tag = (uint8_t)TG_GROW;
               uint32_t gidx = (uint32_t)0;
               memcpy(&gidx, b + n, sizeof(gidx));
               n = n + sizeof(gidx);
               if (gidx >= lt->ngrow_aux) {
                 return 0;
               }
-              v_15.fact.aux = lt->grow_auxs[gidx];
+              v_16.fact.aux = lt->grow_auxs[gidx];
               break;
             }
             case LOC_REG: {
-              const uint8_t v_17 = b[n];
-              n = n + (size_t)1;
-              v_15.reg = v_17;
               const uint8_t v_18 = b[n];
               n = n + (size_t)1;
-              v_15.flags = v_18;
-              Fact f = {0};
+              v_16.reg = v_18;
               const uint8_t v_19 = b[n];
               n = n + (size_t)1;
-              f.kind = v_19;
+              v_16.flags = v_19;
+              Fact f = {0};
+              const uint8_t v_20 = b[n];
+              n = n + (size_t)1;
+              f.kind = v_20;
               if (f.kind != (uint8_t)FK_ANY) {
-                const uint8_t v_20 = b[n];
+                const uint8_t v_21 = b[n];
                 n = n + (size_t)1;
-                f.tag = v_20;
+                f.tag = v_21;
                 if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE) || (f.kind == (uint8_t)FK_META) || (f.kind == (uint8_t)FK_GKIND)) {
                   memcpy(&f.aux, b + n, sizeof(f.aux));
                   n = n + sizeof(f.aux);
@@ -65362,24 +66537,24 @@ static int qbin_unpack_js(JitState *d, const uint8_t *b, const QLoadTables *lt) 
               if (qbin_unswizzle_fact(&f, 0, lt) == 0) {
                 return 0;
               }
-              v_15.fact = f;
+              v_16.fact = f;
               break;
             }
             case LOC_FP: {
-              const uint8_t v_17 = b[n];
-              n = n + (size_t)1;
-              v_15.fp_slot = v_17;
               const uint8_t v_18 = b[n];
               n = n + (size_t)1;
-              v_15.flags = v_18;
-              Fact f = {0};
+              v_16.fp_slot = v_18;
               const uint8_t v_19 = b[n];
               n = n + (size_t)1;
-              f.kind = v_19;
+              v_16.flags = v_19;
+              Fact f = {0};
+              const uint8_t v_20 = b[n];
+              n = n + (size_t)1;
+              f.kind = v_20;
               if (f.kind != (uint8_t)FK_ANY) {
-                const uint8_t v_20 = b[n];
+                const uint8_t v_21 = b[n];
                 n = n + (size_t)1;
-                f.tag = v_20;
+                f.tag = v_21;
                 if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE) || (f.kind == (uint8_t)FK_META) || (f.kind == (uint8_t)FK_GKIND)) {
                   memcpy(&f.aux, b + n, sizeof(f.aux));
                   n = n + sizeof(f.aux);
@@ -65395,24 +66570,24 @@ static int qbin_unpack_js(JitState *d, const uint8_t *b, const QLoadTables *lt) 
               if (qbin_unswizzle_fact(&f, 0, lt) == 0) {
                 return 0;
               }
-              v_15.fact = f;
+              v_16.fact = f;
               break;
             }
             case LOC_RET: {
-              const uint8_t v_17 = b[n];
-              n = n + (size_t)1;
-              v_15.reg = v_17;
               const uint8_t v_18 = b[n];
               n = n + (size_t)1;
-              v_15.flags = v_18;
-              Fact f = {0};
+              v_16.reg = v_18;
               const uint8_t v_19 = b[n];
               n = n + (size_t)1;
-              f.kind = v_19;
+              v_16.flags = v_19;
+              Fact f = {0};
+              const uint8_t v_20 = b[n];
+              n = n + (size_t)1;
+              f.kind = v_20;
               if (f.kind != (uint8_t)FK_ANY) {
-                const uint8_t v_20 = b[n];
+                const uint8_t v_21 = b[n];
                 n = n + (size_t)1;
-                f.tag = v_20;
+                f.tag = v_21;
                 if ((f.kind == (uint8_t)FK_SHAPE) || (f.kind == (uint8_t)FK_CLOSURE) || (f.kind == (uint8_t)FK_META) || (f.kind == (uint8_t)FK_GKIND)) {
                   memcpy(&f.aux, b + n, sizeof(f.aux));
                   n = n + sizeof(f.aux);
@@ -65428,13 +66603,13 @@ static int qbin_unpack_js(JitState *d, const uint8_t *b, const QLoadTables *lt) 
               if (qbin_unswizzle_fact(&f, 0, lt) == 0) {
                 return 0;
               }
-              v_15.fact = f;
+              v_16.fact = f;
               break;
             }
             default: {
             }
           }
-          vc->el[i_1] = v_15;
+          vc->el[i_1] = v_16;
         }
         if ((int)vc->n < MAX_VOBJ_SLOTS) {
           memset(&vc->el[(int)vc->n], 0, (size_t)(MAX_VOBJ_SLOTS - (int)vc->n) * sizeof(VVal));
@@ -65461,23 +66636,23 @@ static int qbin_unpack_js(JitState *d, const uint8_t *b, const QLoadTables *lt) 
       return 0;
     }
     f->proto = lt->protos[pidx_1];
-    const uint8_t v_11 = b[n];
-    n = n + (size_t)1;
-    f->bias = v_11;
     const uint8_t v_12 = b[n];
     n = n + (size_t)1;
-    f->ret_dst = (int8_t)v_12;
+    f->bias = v_12;
     const uint8_t v_13 = b[n];
     n = n + (size_t)1;
-    f->ret_depth = v_13;
+    f->ret_dst = (int8_t)v_13;
     const uint8_t v_14 = b[n];
     n = n + (size_t)1;
-    f->tail_hops = v_14;
-    VVal v_15 = {0};
-    const uint8_t v_16 = b[n];
+    f->ret_depth = v_14;
+    const uint8_t v_15 = b[n];
     n = n + (size_t)1;
-    v_15.loc = v_16;
-    switch ((int)v_15.loc) {
+    f->tail_hops = v_15;
+    VVal v_16 = {0};
+    const uint8_t v_17 = b[n];
+    n = n + (size_t)1;
+    v_16.loc = v_17;
+    switch ((int)v_16.loc) {
       case LOC_CONST: {
         QVal qv = {0};
         memcpy(&qv, b + n, sizeof(qv));
@@ -65485,52 +66660,52 @@ static int qbin_unpack_js(JitState *d, const uint8_t *b, const QLoadTables *lt) 
         if ((qv.kind == (uint8_t)QV_CONST) && (qv.idx >= lt->nconsts)) {
           return 0;
         }
-        v_15.kval = qbin_load_qval(&qv, lt->consts, lt->nconsts);
+        v_16.kval = qbin_load_qval(&qv, lt->consts, lt->nconsts);
         break;
       }
       case LOC_VOBJ: {
-        const uint8_t v_17 = b[n];
-        n = n + (size_t)1;
-        v_15.reg = v_17;
-        v_15.fact.kind = (uint8_t)FK_TYPED;
         const uint8_t v_18 = b[n];
         n = n + (size_t)1;
-        v_15.fact.tag = v_18;
+        v_16.reg = v_18;
+        v_16.fact.kind = (uint8_t)FK_TYPED;
+        const uint8_t v_19 = b[n];
+        n = n + (size_t)1;
+        v_16.fact.tag = v_19;
         break;
       }
       case LOC_VVIEW: {
-        const uint8_t v_17 = b[n];
-        n = n + (size_t)1;
-        v_15.reg = v_17;
         const uint8_t v_18 = b[n];
         n = n + (size_t)1;
-        v_15.fp_slot = v_18;
-        v_15.fact.kind = (uint8_t)FK_SHAPE;
-        v_15.fact.tag = (uint8_t)TG_GROW;
+        v_16.reg = v_18;
+        const uint8_t v_19 = b[n];
+        n = n + (size_t)1;
+        v_16.fp_slot = v_19;
+        v_16.fact.kind = (uint8_t)FK_SHAPE;
+        v_16.fact.tag = (uint8_t)TG_GROW;
         uint32_t gidx = (uint32_t)0;
         memcpy(&gidx, b + n, sizeof(gidx));
         n = n + sizeof(gidx);
         if (gidx >= lt->ngrow_aux) {
           return 0;
         }
-        v_15.fact.aux = lt->grow_auxs[gidx];
+        v_16.fact.aux = lt->grow_auxs[gidx];
         break;
       }
       case LOC_REG: {
-        const uint8_t v_17 = b[n];
-        n = n + (size_t)1;
-        v_15.reg = v_17;
         const uint8_t v_18 = b[n];
         n = n + (size_t)1;
-        v_15.flags = v_18;
-        Fact f_1 = {0};
+        v_16.reg = v_18;
         const uint8_t v_19 = b[n];
         n = n + (size_t)1;
-        f_1.kind = v_19;
+        v_16.flags = v_19;
+        Fact f_1 = {0};
+        const uint8_t v_20 = b[n];
+        n = n + (size_t)1;
+        f_1.kind = v_20;
         if (f_1.kind != (uint8_t)FK_ANY) {
-          const uint8_t v_20 = b[n];
+          const uint8_t v_21 = b[n];
           n = n + (size_t)1;
-          f_1.tag = v_20;
+          f_1.tag = v_21;
           if ((f_1.kind == (uint8_t)FK_SHAPE) || (f_1.kind == (uint8_t)FK_CLOSURE) || (f_1.kind == (uint8_t)FK_META) || (f_1.kind == (uint8_t)FK_GKIND)) {
             memcpy(&f_1.aux, b + n, sizeof(f_1.aux));
             n = n + sizeof(f_1.aux);
@@ -65546,24 +66721,24 @@ static int qbin_unpack_js(JitState *d, const uint8_t *b, const QLoadTables *lt) 
         if (qbin_unswizzle_fact(&f_1, 0, lt) == 0) {
           return 0;
         }
-        v_15.fact = f_1;
+        v_16.fact = f_1;
         break;
       }
       case LOC_FP: {
-        const uint8_t v_17 = b[n];
-        n = n + (size_t)1;
-        v_15.fp_slot = v_17;
         const uint8_t v_18 = b[n];
         n = n + (size_t)1;
-        v_15.flags = v_18;
-        Fact f_1 = {0};
+        v_16.fp_slot = v_18;
         const uint8_t v_19 = b[n];
         n = n + (size_t)1;
-        f_1.kind = v_19;
+        v_16.flags = v_19;
+        Fact f_1 = {0};
+        const uint8_t v_20 = b[n];
+        n = n + (size_t)1;
+        f_1.kind = v_20;
         if (f_1.kind != (uint8_t)FK_ANY) {
-          const uint8_t v_20 = b[n];
+          const uint8_t v_21 = b[n];
           n = n + (size_t)1;
-          f_1.tag = v_20;
+          f_1.tag = v_21;
           if ((f_1.kind == (uint8_t)FK_SHAPE) || (f_1.kind == (uint8_t)FK_CLOSURE) || (f_1.kind == (uint8_t)FK_META) || (f_1.kind == (uint8_t)FK_GKIND)) {
             memcpy(&f_1.aux, b + n, sizeof(f_1.aux));
             n = n + sizeof(f_1.aux);
@@ -65579,24 +66754,24 @@ static int qbin_unpack_js(JitState *d, const uint8_t *b, const QLoadTables *lt) 
         if (qbin_unswizzle_fact(&f_1, 0, lt) == 0) {
           return 0;
         }
-        v_15.fact = f_1;
+        v_16.fact = f_1;
         break;
       }
       case LOC_RET: {
-        const uint8_t v_17 = b[n];
-        n = n + (size_t)1;
-        v_15.reg = v_17;
         const uint8_t v_18 = b[n];
         n = n + (size_t)1;
-        v_15.flags = v_18;
-        Fact f_1 = {0};
+        v_16.reg = v_18;
         const uint8_t v_19 = b[n];
         n = n + (size_t)1;
-        f_1.kind = v_19;
+        v_16.flags = v_19;
+        Fact f_1 = {0};
+        const uint8_t v_20 = b[n];
+        n = n + (size_t)1;
+        f_1.kind = v_20;
         if (f_1.kind != (uint8_t)FK_ANY) {
-          const uint8_t v_20 = b[n];
+          const uint8_t v_21 = b[n];
           n = n + (size_t)1;
-          f_1.tag = v_20;
+          f_1.tag = v_21;
           if ((f_1.kind == (uint8_t)FK_SHAPE) || (f_1.kind == (uint8_t)FK_CLOSURE) || (f_1.kind == (uint8_t)FK_META) || (f_1.kind == (uint8_t)FK_GKIND)) {
             memcpy(&f_1.aux, b + n, sizeof(f_1.aux));
             n = n + sizeof(f_1.aux);
@@ -65612,22 +66787,22 @@ static int qbin_unpack_js(JitState *d, const uint8_t *b, const QLoadTables *lt) 
         if (qbin_unswizzle_fact(&f_1, 0, lt) == 0) {
           return 0;
         }
-        v_15.fact = f_1;
+        v_16.fact = f_1;
         break;
       }
       default: {
       }
     }
-    f->clo = v_15;
-    const uint8_t v_17 = b[n];
+    f->clo = v_16;
+    const uint8_t v_18 = b[n];
     n = n + (size_t)1;
     for (int i_1 = 0; i_1 < NBANK; i_1++) {
-      if (((uint32_t)v_17 & ((uint32_t)1 << i_1)) != (uint32_t)0) {
-        VVal v_18 = {0};
-        const uint8_t v_19 = b[n];
+      if (((uint32_t)v_18 & ((uint32_t)1 << i_1)) != (uint32_t)0) {
+        VVal v_19 = {0};
+        const uint8_t v_20 = b[n];
         n = n + (size_t)1;
-        v_18.loc = v_19;
-        switch ((int)v_18.loc) {
+        v_19.loc = v_20;
+        switch ((int)v_19.loc) {
           case LOC_CONST: {
             QVal qv = {0};
             memcpy(&qv, b + n, sizeof(qv));
@@ -65635,52 +66810,52 @@ static int qbin_unpack_js(JitState *d, const uint8_t *b, const QLoadTables *lt) 
             if ((qv.kind == (uint8_t)QV_CONST) && (qv.idx >= lt->nconsts)) {
               return 0;
             }
-            v_18.kval = qbin_load_qval(&qv, lt->consts, lt->nconsts);
+            v_19.kval = qbin_load_qval(&qv, lt->consts, lt->nconsts);
             break;
           }
           case LOC_VOBJ: {
-            const uint8_t v_20 = b[n];
-            n = n + (size_t)1;
-            v_18.reg = v_20;
-            v_18.fact.kind = (uint8_t)FK_TYPED;
             const uint8_t v_21 = b[n];
             n = n + (size_t)1;
-            v_18.fact.tag = v_21;
+            v_19.reg = v_21;
+            v_19.fact.kind = (uint8_t)FK_TYPED;
+            const uint8_t v_22 = b[n];
+            n = n + (size_t)1;
+            v_19.fact.tag = v_22;
             break;
           }
           case LOC_VVIEW: {
-            const uint8_t v_20 = b[n];
-            n = n + (size_t)1;
-            v_18.reg = v_20;
             const uint8_t v_21 = b[n];
             n = n + (size_t)1;
-            v_18.fp_slot = v_21;
-            v_18.fact.kind = (uint8_t)FK_SHAPE;
-            v_18.fact.tag = (uint8_t)TG_GROW;
+            v_19.reg = v_21;
+            const uint8_t v_22 = b[n];
+            n = n + (size_t)1;
+            v_19.fp_slot = v_22;
+            v_19.fact.kind = (uint8_t)FK_SHAPE;
+            v_19.fact.tag = (uint8_t)TG_GROW;
             uint32_t gidx = (uint32_t)0;
             memcpy(&gidx, b + n, sizeof(gidx));
             n = n + sizeof(gidx);
             if (gidx >= lt->ngrow_aux) {
               return 0;
             }
-            v_18.fact.aux = lt->grow_auxs[gidx];
+            v_19.fact.aux = lt->grow_auxs[gidx];
             break;
           }
           case LOC_REG: {
-            const uint8_t v_20 = b[n];
-            n = n + (size_t)1;
-            v_18.reg = v_20;
             const uint8_t v_21 = b[n];
             n = n + (size_t)1;
-            v_18.flags = v_21;
-            Fact f_1 = {0};
+            v_19.reg = v_21;
             const uint8_t v_22 = b[n];
             n = n + (size_t)1;
-            f_1.kind = v_22;
+            v_19.flags = v_22;
+            Fact f_1 = {0};
+            const uint8_t v_23 = b[n];
+            n = n + (size_t)1;
+            f_1.kind = v_23;
             if (f_1.kind != (uint8_t)FK_ANY) {
-              const uint8_t v_23 = b[n];
+              const uint8_t v_24 = b[n];
               n = n + (size_t)1;
-              f_1.tag = v_23;
+              f_1.tag = v_24;
               if ((f_1.kind == (uint8_t)FK_SHAPE) || (f_1.kind == (uint8_t)FK_CLOSURE) || (f_1.kind == (uint8_t)FK_META) || (f_1.kind == (uint8_t)FK_GKIND)) {
                 memcpy(&f_1.aux, b + n, sizeof(f_1.aux));
                 n = n + sizeof(f_1.aux);
@@ -65696,24 +66871,24 @@ static int qbin_unpack_js(JitState *d, const uint8_t *b, const QLoadTables *lt) 
             if (qbin_unswizzle_fact(&f_1, 0, lt) == 0) {
               return 0;
             }
-            v_18.fact = f_1;
+            v_19.fact = f_1;
             break;
           }
           case LOC_FP: {
-            const uint8_t v_20 = b[n];
-            n = n + (size_t)1;
-            v_18.fp_slot = v_20;
             const uint8_t v_21 = b[n];
             n = n + (size_t)1;
-            v_18.flags = v_21;
-            Fact f_1 = {0};
+            v_19.fp_slot = v_21;
             const uint8_t v_22 = b[n];
             n = n + (size_t)1;
-            f_1.kind = v_22;
+            v_19.flags = v_22;
+            Fact f_1 = {0};
+            const uint8_t v_23 = b[n];
+            n = n + (size_t)1;
+            f_1.kind = v_23;
             if (f_1.kind != (uint8_t)FK_ANY) {
-              const uint8_t v_23 = b[n];
+              const uint8_t v_24 = b[n];
               n = n + (size_t)1;
-              f_1.tag = v_23;
+              f_1.tag = v_24;
               if ((f_1.kind == (uint8_t)FK_SHAPE) || (f_1.kind == (uint8_t)FK_CLOSURE) || (f_1.kind == (uint8_t)FK_META) || (f_1.kind == (uint8_t)FK_GKIND)) {
                 memcpy(&f_1.aux, b + n, sizeof(f_1.aux));
                 n = n + sizeof(f_1.aux);
@@ -65729,24 +66904,24 @@ static int qbin_unpack_js(JitState *d, const uint8_t *b, const QLoadTables *lt) 
             if (qbin_unswizzle_fact(&f_1, 0, lt) == 0) {
               return 0;
             }
-            v_18.fact = f_1;
+            v_19.fact = f_1;
             break;
           }
           case LOC_RET: {
-            const uint8_t v_20 = b[n];
-            n = n + (size_t)1;
-            v_18.reg = v_20;
             const uint8_t v_21 = b[n];
             n = n + (size_t)1;
-            v_18.flags = v_21;
-            Fact f_1 = {0};
+            v_19.reg = v_21;
             const uint8_t v_22 = b[n];
             n = n + (size_t)1;
-            f_1.kind = v_22;
+            v_19.flags = v_22;
+            Fact f_1 = {0};
+            const uint8_t v_23 = b[n];
+            n = n + (size_t)1;
+            f_1.kind = v_23;
             if (f_1.kind != (uint8_t)FK_ANY) {
-              const uint8_t v_23 = b[n];
+              const uint8_t v_24 = b[n];
               n = n + (size_t)1;
-              f_1.tag = v_23;
+              f_1.tag = v_24;
               if ((f_1.kind == (uint8_t)FK_SHAPE) || (f_1.kind == (uint8_t)FK_CLOSURE) || (f_1.kind == (uint8_t)FK_META) || (f_1.kind == (uint8_t)FK_GKIND)) {
                 memcpy(&f_1.aux, b + n, sizeof(f_1.aux));
                 n = n + sizeof(f_1.aux);
@@ -65762,24 +66937,24 @@ static int qbin_unpack_js(JitState *d, const uint8_t *b, const QLoadTables *lt) 
             if (qbin_unswizzle_fact(&f_1, 0, lt) == 0) {
               return 0;
             }
-            v_18.fact = f_1;
+            v_19.fact = f_1;
             break;
           }
           default: {
           }
         }
-        f->saved[i_1] = v_18;
+        f->saved[i_1] = v_19;
       } else {
         memset(&f->saved[i_1], 0, sizeof(VVal));
       }
     }
     int fnl = ((f->proto != NULL) && ((int)f->proto->nlocals < INLOC)) ? (int)f->proto->nlocals : INLOC;
     for (int i_1 = 0; i_1 < fnl; i_1++) {
-      VVal v_18 = {0};
-      const uint8_t v_19 = b[n];
+      VVal v_19 = {0};
+      const uint8_t v_20 = b[n];
       n = n + (size_t)1;
-      v_18.loc = v_19;
-      switch ((int)v_18.loc) {
+      v_19.loc = v_20;
+      switch ((int)v_19.loc) {
         case LOC_CONST: {
           QVal qv = {0};
           memcpy(&qv, b + n, sizeof(qv));
@@ -65787,52 +66962,52 @@ static int qbin_unpack_js(JitState *d, const uint8_t *b, const QLoadTables *lt) 
           if ((qv.kind == (uint8_t)QV_CONST) && (qv.idx >= lt->nconsts)) {
             return 0;
           }
-          v_18.kval = qbin_load_qval(&qv, lt->consts, lt->nconsts);
+          v_19.kval = qbin_load_qval(&qv, lt->consts, lt->nconsts);
           break;
         }
         case LOC_VOBJ: {
-          const uint8_t v_20 = b[n];
-          n = n + (size_t)1;
-          v_18.reg = v_20;
-          v_18.fact.kind = (uint8_t)FK_TYPED;
           const uint8_t v_21 = b[n];
           n = n + (size_t)1;
-          v_18.fact.tag = v_21;
+          v_19.reg = v_21;
+          v_19.fact.kind = (uint8_t)FK_TYPED;
+          const uint8_t v_22 = b[n];
+          n = n + (size_t)1;
+          v_19.fact.tag = v_22;
           break;
         }
         case LOC_VVIEW: {
-          const uint8_t v_20 = b[n];
-          n = n + (size_t)1;
-          v_18.reg = v_20;
           const uint8_t v_21 = b[n];
           n = n + (size_t)1;
-          v_18.fp_slot = v_21;
-          v_18.fact.kind = (uint8_t)FK_SHAPE;
-          v_18.fact.tag = (uint8_t)TG_GROW;
+          v_19.reg = v_21;
+          const uint8_t v_22 = b[n];
+          n = n + (size_t)1;
+          v_19.fp_slot = v_22;
+          v_19.fact.kind = (uint8_t)FK_SHAPE;
+          v_19.fact.tag = (uint8_t)TG_GROW;
           uint32_t gidx = (uint32_t)0;
           memcpy(&gidx, b + n, sizeof(gidx));
           n = n + sizeof(gidx);
           if (gidx >= lt->ngrow_aux) {
             return 0;
           }
-          v_18.fact.aux = lt->grow_auxs[gidx];
+          v_19.fact.aux = lt->grow_auxs[gidx];
           break;
         }
         case LOC_REG: {
-          const uint8_t v_20 = b[n];
-          n = n + (size_t)1;
-          v_18.reg = v_20;
           const uint8_t v_21 = b[n];
           n = n + (size_t)1;
-          v_18.flags = v_21;
-          Fact f_1 = {0};
+          v_19.reg = v_21;
           const uint8_t v_22 = b[n];
           n = n + (size_t)1;
-          f_1.kind = v_22;
+          v_19.flags = v_22;
+          Fact f_1 = {0};
+          const uint8_t v_23 = b[n];
+          n = n + (size_t)1;
+          f_1.kind = v_23;
           if (f_1.kind != (uint8_t)FK_ANY) {
-            const uint8_t v_23 = b[n];
+            const uint8_t v_24 = b[n];
             n = n + (size_t)1;
-            f_1.tag = v_23;
+            f_1.tag = v_24;
             if ((f_1.kind == (uint8_t)FK_SHAPE) || (f_1.kind == (uint8_t)FK_CLOSURE) || (f_1.kind == (uint8_t)FK_META) || (f_1.kind == (uint8_t)FK_GKIND)) {
               memcpy(&f_1.aux, b + n, sizeof(f_1.aux));
               n = n + sizeof(f_1.aux);
@@ -65848,24 +67023,24 @@ static int qbin_unpack_js(JitState *d, const uint8_t *b, const QLoadTables *lt) 
           if (qbin_unswizzle_fact(&f_1, 0, lt) == 0) {
             return 0;
           }
-          v_18.fact = f_1;
+          v_19.fact = f_1;
           break;
         }
         case LOC_FP: {
-          const uint8_t v_20 = b[n];
-          n = n + (size_t)1;
-          v_18.fp_slot = v_20;
           const uint8_t v_21 = b[n];
           n = n + (size_t)1;
-          v_18.flags = v_21;
-          Fact f_1 = {0};
+          v_19.fp_slot = v_21;
           const uint8_t v_22 = b[n];
           n = n + (size_t)1;
-          f_1.kind = v_22;
+          v_19.flags = v_22;
+          Fact f_1 = {0};
+          const uint8_t v_23 = b[n];
+          n = n + (size_t)1;
+          f_1.kind = v_23;
           if (f_1.kind != (uint8_t)FK_ANY) {
-            const uint8_t v_23 = b[n];
+            const uint8_t v_24 = b[n];
             n = n + (size_t)1;
-            f_1.tag = v_23;
+            f_1.tag = v_24;
             if ((f_1.kind == (uint8_t)FK_SHAPE) || (f_1.kind == (uint8_t)FK_CLOSURE) || (f_1.kind == (uint8_t)FK_META) || (f_1.kind == (uint8_t)FK_GKIND)) {
               memcpy(&f_1.aux, b + n, sizeof(f_1.aux));
               n = n + sizeof(f_1.aux);
@@ -65881,24 +67056,24 @@ static int qbin_unpack_js(JitState *d, const uint8_t *b, const QLoadTables *lt) 
           if (qbin_unswizzle_fact(&f_1, 0, lt) == 0) {
             return 0;
           }
-          v_18.fact = f_1;
+          v_19.fact = f_1;
           break;
         }
         case LOC_RET: {
-          const uint8_t v_20 = b[n];
-          n = n + (size_t)1;
-          v_18.reg = v_20;
           const uint8_t v_21 = b[n];
           n = n + (size_t)1;
-          v_18.flags = v_21;
-          Fact f_1 = {0};
+          v_19.reg = v_21;
           const uint8_t v_22 = b[n];
           n = n + (size_t)1;
-          f_1.kind = v_22;
+          v_19.flags = v_22;
+          Fact f_1 = {0};
+          const uint8_t v_23 = b[n];
+          n = n + (size_t)1;
+          f_1.kind = v_23;
           if (f_1.kind != (uint8_t)FK_ANY) {
-            const uint8_t v_23 = b[n];
+            const uint8_t v_24 = b[n];
             n = n + (size_t)1;
-            f_1.tag = v_23;
+            f_1.tag = v_24;
             if ((f_1.kind == (uint8_t)FK_SHAPE) || (f_1.kind == (uint8_t)FK_CLOSURE) || (f_1.kind == (uint8_t)FK_META) || (f_1.kind == (uint8_t)FK_GKIND)) {
               memcpy(&f_1.aux, b + n, sizeof(f_1.aux));
               n = n + sizeof(f_1.aux);
@@ -65914,13 +67089,52 @@ static int qbin_unpack_js(JitState *d, const uint8_t *b, const QLoadTables *lt) 
           if (qbin_unswizzle_fact(&f_1, 0, lt) == 0) {
             return 0;
           }
-          v_18.fact = f_1;
+          v_19.fact = f_1;
           break;
         }
         default: {
         }
       }
-      f->loc[i_1] = v_18;
+      f->loc[i_1] = v_19;
+    }
+  }
+  for (int i = 0; i < (int)d->nkf; i++) {
+    const uint8_t v_12 = b[n];
+    n = n + (size_t)1;
+    (&d->kf[i])->reg = v_12;
+    const uint8_t v_13 = b[n];
+    n = n + (size_t)1;
+    (&d->kf[i])->idx = v_13;
+    const uint8_t v_14 = b[n];
+    n = n + (size_t)1;
+    (&d->kf[i])->tag = v_14;
+    const uint8_t v_15 = b[n];
+    n = n + (size_t)1;
+    (&d->kf[i])->dst = v_15;
+    uint32_t ksh = (uint32_t)0;
+    uint32_t kaux = (uint32_t)0;
+    memcpy(&ksh, b + n, sizeof(ksh));
+    n = n + sizeof(ksh);
+    memcpy(&kaux, b + n, sizeof(kaux));
+    n = n + sizeof(kaux);
+    if (ksh >= lt->nshapes) {
+      return 0;
+    }
+    (&d->kf[i])->shape = lt->shapes[ksh];
+    if ((&d->kf[i])->tag == (uint8_t)0) {
+      (&d->kf[i])->aux = (uint32_t)0;
+    } else {
+      if ((&d->kf[i])->tag == (uint8_t)TG_GROW) {
+        if (kaux >= lt->ngrow_aux) {
+          return 0;
+        }
+        (&d->kf[i])->aux = lt->grow_auxs[kaux];
+      } else {
+        if (kaux >= lt->nshapes) {
+          return 0;
+        }
+        (&d->kf[i])->aux = lt->shapes[kaux];
+      }
     }
   }
   return 1;
@@ -66188,6 +67402,18 @@ static ObjClosure *qbin_load_buf_ex(const uint8_t *buf, size_t len, QLoadArgs *a
         l_consts[i] = (g_string_meta != NULL) ? MKPTR(g_string_meta) : V_NIL;
         break;
       }
+      case QC_OPT_META: {
+        l_consts[i] = (g_opt_meta != NULL) ? MKPTR(g_opt_meta) : V_NIL;
+        break;
+      }
+      case QC_TYPE_SELF: {
+        l_consts[i] = (g_type_self != NULL) ? MKPTR(g_type_self) : V_NIL;
+        break;
+      }
+      case QC_FIELDS_META: {
+        l_consts[i] = (g_type_fields_meta != NULL) ? MKPTR(g_type_fields_meta) : V_NIL;
+        break;
+      }
       case QC_META_FIELD: {
         if ((cr->aux < i) && (cr->sym < hdr->nsyms) && IS_PTR(l_consts[cr->aux]) && (((ObjHeader *)AS_PTR(l_consts[cr->aux]))->type == OBJ_TABLE)) {
           l_consts[i] = table_get((ObjTable *)AS_PTR(l_consts[cr->aux]), l_syms[cr->sym]);
@@ -66376,6 +67602,18 @@ static ObjClosure *qbin_load_buf_ex(const uint8_t *buf, size_t len, QLoadArgs *a
       t->h.flags = t->h.flags | cr->obj_flags;
     }
   }
+  for (uint32_t i = (uint32_t)0; i < hdr->nconsts; i++) {
+    const QConstRec *cr = &const_sec[i];
+    if ((cr->kind == (uint8_t)QC_TABLE) && ((cr->obj_flags & (uint8_t)OF_SCHEMA) != (uint8_t)0)) {
+      (void)schema_rebuild_pass1((ObjTable *)AS_PTR(l_consts[i]));
+    }
+  }
+  for (uint32_t i = (uint32_t)0; i < hdr->nconsts; i++) {
+    const QConstRec *cr = &const_sec[i];
+    if ((cr->kind == (uint8_t)QC_TABLE) && ((cr->obj_flags & (uint8_t)OF_SCHEMA) != (uint8_t)0)) {
+      schema_rebuild_pass2((ObjTable *)AS_PTR(l_consts[i]));
+    }
+  }
   for (uint32_t i = (uint32_t)1; i < hdr->nglobal_rec; i++) {
     Val iv = qbin_load_qval(&global_sec[i].init_val, l_consts, hdr->nconsts);
     if (iv != V_NIL) {
@@ -66489,8 +67727,24 @@ static ObjClosure *qbin_load_buf_ex(const uint8_t *buf, size_t len, QLoadArgs *a
   g_prog->nsyms = sym_count();
   if ((jit_tier != 0) || (svm_on != 0)) {
     for (uint32_t i = (uint32_t)0; i < hdr->nprotos; i++) {
-      if (proto_sec[i].kind == (uint8_t)QP_USER) {
-        jit_attach_proto(l_protos[i]);
+      Proto *q = l_protos[i];
+      if ((proto_sec[i].kind == (uint8_t)QP_USER) || ((q != NULL) && (q->entry == NULL))) {
+        jit_attach_proto(q);
+      }
+    }
+    if (g_prog != NULL) {
+      for (int i = 0; i < g_prog->nprotos; i++) {
+        Proto *q = g_prog->protos[i];
+        if ((q != NULL) && (q->entry == NULL)) {
+          jit_attach_proto(q);
+        }
+      }
+    }
+    int nb_fb = 0;
+    Proto **bps_fb = vm_builtin_protos(&nb_fb);
+    for (int i = 0; i < nb_fb; i++) {
+      if ((bps_fb[i] != NULL) && (bps_fb[i]->entry == NULL)) {
+        jit_attach_proto(bps_fb[i]);
       }
     }
     ObjClosure *ec = NULL;
@@ -66614,6 +67868,10 @@ static ObjClosure *qbin_load_buf_ex(const uint8_t *buf, size_t len, QLoadArgs *a
       pad = pad - k;
     }
     (&g_jit.code_cur)[0] = p;
+    if (&g_jit.code_cur == &g_jit.code_cur) {
+      g_jit.tail_valid = (uint8_t)0;
+      g_jit.tail_block_start = p;
+    }
   }
   if ((g_jit.code_cur + hdr->code_len + 64) > g_jit.code_end) {
     fatal("code arena full");
@@ -67532,6 +68790,24 @@ static void emit_gtree_node(GuardTree *gt, int *idxs, int count, uint8_t *miss_c
           }
         }
       }
+      if (g_jit.ecur == &g_jit.code_cur) {
+        if ((&op)->id == UOP_JMP) {
+          if ((g_jit.tail_valid == (uint8_t)0) || (g_jit.tail_end != p)) {
+            g_jit.tail_valid = (uint8_t)0;
+          }
+        } else {
+          if ((jit_tier == 0) && (jit_nosuper == 0) && (jit_profile == 0) && (g_multithreaded == 0) && (qbin_is_recording() == 0) && (g_jit.nsites == 0) && (p > g_jit.tail_block_start) && (g_jit.cur_frames_n != (uint8_t)0) && (is_tail_fusible(&op) != 0)) {
+            g_jit.tail_valid = (uint8_t)1;
+            g_jit.tail_op = (&op)[0];
+            g_jit.tail_addr = p;
+            g_jit.tail_end = g_jit.code_cur;
+            g_jit.tail_proto = g_jit.cur_frames[0].proto;
+            g_jit.tail_frames_n = g_jit.cur_frames_n;
+          } else {
+            g_jit.tail_valid = (uint8_t)0;
+          }
+        }
+      }
     }
     (void)p;
     PendingOp jop = {0};
@@ -67965,6 +69241,24 @@ static void emit_gtree_node(GuardTree *gt, int *idxs, int count, uint8_t *miss_c
               }
             }
             break;
+          }
+        }
+      }
+      if (g_jit.ecur == &g_jit.code_cur) {
+        if ((&jop)->id == UOP_JMP) {
+          if ((g_jit.tail_valid == (uint8_t)0) || (g_jit.tail_end != p_1)) {
+            g_jit.tail_valid = (uint8_t)0;
+          }
+        } else {
+          if ((jit_tier == 0) && (jit_nosuper == 0) && (jit_profile == 0) && (g_multithreaded == 0) && (qbin_is_recording() == 0) && (g_jit.nsites == 0) && (p_1 > g_jit.tail_block_start) && (g_jit.cur_frames_n != (uint8_t)0) && (is_tail_fusible(&jop) != 0)) {
+            g_jit.tail_valid = (uint8_t)1;
+            g_jit.tail_op = (&jop)[0];
+            g_jit.tail_addr = p_1;
+            g_jit.tail_end = g_jit.code_cur;
+            g_jit.tail_proto = g_jit.cur_frames[0].proto;
+            g_jit.tail_frames_n = g_jit.cur_frames_n;
+          } else {
+            g_jit.tail_valid = (uint8_t)0;
           }
         }
       }
@@ -68451,6 +69745,24 @@ static void emit_gtree_node(GuardTree *gt, int *idxs, int count, uint8_t *miss_c
         }
       }
     }
+    if (g_jit.ecur == &g_jit.code_cur) {
+      if ((&top)->id == UOP_JMP) {
+        if ((g_jit.tail_valid == (uint8_t)0) || (g_jit.tail_end != p)) {
+          g_jit.tail_valid = (uint8_t)0;
+        }
+      } else {
+        if ((jit_tier == 0) && (jit_nosuper == 0) && (jit_profile == 0) && (g_multithreaded == 0) && (qbin_is_recording() == 0) && (g_jit.nsites == 0) && (p > g_jit.tail_block_start) && (g_jit.cur_frames_n != (uint8_t)0) && (is_tail_fusible(&top) != 0)) {
+          g_jit.tail_valid = (uint8_t)1;
+          g_jit.tail_op = (&top)[0];
+          g_jit.tail_addr = p;
+          g_jit.tail_end = g_jit.code_cur;
+          g_jit.tail_proto = g_jit.cur_frames[0].proto;
+          g_jit.tail_frames_n = g_jit.cur_frames_n;
+        } else {
+          g_jit.tail_valid = (uint8_t)0;
+        }
+      }
+    }
   }
   (void)p;
   Site right_site = g_jit.sites[0];
@@ -68597,6 +69909,10 @@ static uint8_t *emit_gtree(GuardTree *gt, uint8_t *miss_code) {
       pad = pad - k;
     }
     (&g_jit.code_cur)[0] = p;
+    if (&g_jit.code_cur == &g_jit.code_cur) {
+      g_jit.tail_valid = (uint8_t)0;
+      g_jit.tail_block_start = p;
+    }
   }
   uint8_t *start = g_jit.code_cur;
   int idxs[GTREE_MAX] = {0};
@@ -68713,6 +70029,10 @@ static void *resolve_gtree(StubInfo *si, JitState *sjs, Val *regs, Val *fp, doub
         pad = pad - k;
       }
       (&g_jit.code_cur)[0] = p;
+      if (&g_jit.code_cur == &g_jit.code_cur) {
+        g_jit.tail_valid = (uint8_t)0;
+        g_jit.tail_block_start = p;
+      }
     }
     uint8_t *body = g_jit.code_cur;
     g_jit.vrec_wait_stub = NULL;
@@ -68865,6 +70185,10 @@ static void *resolve_gtree(StubInfo *si, JitState *sjs, Val *regs, Val *fp, doub
       pad = pad - k;
     }
     (&g_jit.code_cur)[0] = p;
+    if (&g_jit.code_cur == &g_jit.code_cur) {
+      g_jit.tail_valid = (uint8_t)0;
+      g_jit.tail_block_start = p;
+    }
   }
   uint8_t *body = g_jit.code_cur;
   JitState bjs;
@@ -69107,6 +70431,10 @@ static void *resolve_gtree_miss(StubInfo *si, Val *regs, Val *fp, double *fregs,
         pad = pad - k;
       }
       (&g_jit.code_cur)[0] = p;
+      if (&g_jit.code_cur == &g_jit.code_cur) {
+        g_jit.tail_valid = (uint8_t)0;
+        g_jit.tail_block_start = p;
+      }
     }
     uint8_t *body_gen = g_jit.code_cur;
     g_jit.vrec_wait_stub = NULL;
@@ -69314,6 +70642,10 @@ static void *resolve_gtree_miss(StubInfo *si, Val *regs, Val *fp, double *fregs,
       pad = pad - k;
     }
     (&g_jit.code_cur)[0] = p;
+    if (&g_jit.code_cur == &g_jit.code_cur) {
+      g_jit.tail_valid = (uint8_t)0;
+      g_jit.tail_block_start = p;
+    }
   }
   uint8_t *body = g_jit.code_cur;
   JitState bjs;
@@ -69641,6 +70973,7 @@ void *jit_resolve(void *stub, Val *regs, Val *fp, double *fregs) {
           g_jit.code_spans.data[g_jit.code_spans.len - (int32_t)1].hi = pcv;
         }
         inplace = 1;
+        g_jit.tail_valid = (uint8_t)0;
         g_jit.st.inplace = g_jit.st.inplace + (uint64_t)1;
       } else {
         ubuf_flush();
@@ -69730,6 +71063,10 @@ void *jit_resolve(void *stub, Val *regs, Val *fp, double *fregs) {
             pad = pad - k;
           }
           (&g_jit.code_cur)[0] = p;
+          if (&g_jit.code_cur == &g_jit.code_cur) {
+            g_jit.tail_valid = (uint8_t)0;
+            g_jit.tail_block_start = p;
+          }
         }
       }
       uint8_t *entry_addr = g_jit.code_cur;
@@ -70130,6 +71467,7 @@ void *jit_resolve(void *stub, Val *regs, Val *fp, double *fregs) {
                     g_jit.code_spans.data[g_jit.code_spans.len - (int32_t)1].hi = pcv;
                   }
                   inplace = 1;
+                  g_jit.tail_valid = (uint8_t)0;
                   g_jit.st.inplace = g_jit.st.inplace + (uint64_t)1;
                 } else {
                   ubuf_flush();
@@ -70219,6 +71557,10 @@ void *jit_resolve(void *stub, Val *regs, Val *fp, double *fregs) {
                       pad = pad - k;
                     }
                     (&g_jit.code_cur)[0] = p;
+                    if (&g_jit.code_cur == &g_jit.code_cur) {
+                      g_jit.tail_valid = (uint8_t)0;
+                      g_jit.tail_block_start = p;
+                    }
                   }
                 }
                 target = g_jit.code_cur;
@@ -70243,6 +71585,7 @@ void *jit_resolve(void *stub, Val *regs, Val *fp, double *fregs) {
                   g_jit.code_spans.data[g_jit.code_spans.len - (int32_t)1].hi = pcv;
                 }
                 inplace = 1;
+                g_jit.tail_valid = (uint8_t)0;
                 g_jit.st.inplace = g_jit.st.inplace + (uint64_t)1;
               }
               JitState *kp = &sjs;
@@ -70335,6 +71678,10 @@ void *jit_resolve(void *stub, Val *regs, Val *fp, double *fregs) {
                     pad = pad - k;
                   }
                   (&g_jit.code_cur)[0] = p;
+                  if (&g_jit.code_cur == &g_jit.code_cur) {
+                    g_jit.tail_valid = (uint8_t)0;
+                    g_jit.tail_block_start = p;
+                  }
                 }
               }
               uint8_t *start = g_jit.code_cur;
@@ -70471,6 +71818,11 @@ void *jit_resolve(void *stub, Val *regs, Val *fp, double *fregs) {
               }
               inplace = 1;
               g_jit.st.inplace = g_jit.st.inplace + (uint64_t)1;
+            } else {
+              g_jit.tail_valid = (uint8_t)0;
+              if (g_jit.code_cur > g_jit.tail_block_start) {
+                g_jit.tail_block_start = g_jit.code_cur;
+              }
             }
             uint8_t *t_1;
             if ((&sjs)->idepth == (uint8_t)0) {
@@ -70490,6 +71842,31 @@ void *jit_resolve(void *stub, Val *regs, Val *fp, double *fregs) {
             } else {
               g_jit.vrec_wait_stub = NULL;
             }
+            if ((inplace != 0) && (si->kind == (uint8_t)SK_PEEK) && (g_jit.vrec_active == 0) && (g_jit.vh_pend_active == 0) && (g_jit.tail_valid != (uint8_t)0) && (g_jit.tail_end == si->site0.insn) && (g_jit.tail_frames_n == (sjs.idepth + (uint8_t)1)) && (g_jit.tail_proto == sjs.proto)) {
+              g_jit.code_cur = g_jit.tail_addr;
+              uintptr_t pcv = (uintptr_t)g_jit.code_cur;
+              while ((g_jit.code_spans.len > (int32_t)0) && (g_jit.code_spans.data[g_jit.code_spans.len - (int32_t)1].lo >= pcv)) {
+                g_jit.code_spans.len = g_jit.code_spans.len - (int32_t)1;
+              }
+              if ((g_jit.code_spans.len > (int32_t)0) && (g_jit.code_spans.data[g_jit.code_spans.len - (int32_t)1].hi > pcv)) {
+                g_jit.code_spans.data[g_jit.code_spans.len - (int32_t)1].hi = pcv;
+              }
+              uint8_t idep = (&sjs)->idepth;
+              if (idep > (uint8_t)MAX_INLINE_DEPTH) {
+                idep = (uint8_t)MAX_INLINE_DEPTH;
+              }
+              uint8_t n = idep + (uint8_t)1;
+              g_jit.cur_frames_n = n;
+              g_jit.cur_frames[0] = (FrameLoc){ .proto = (&sjs)->proto, .pc = (&sjs)->pc, .has_pc = (uint8_t)1 };
+              for (uint8_t i = (uint8_t)1; i < n; i++) {
+                IFrame *f = &(&sjs)->istack[(int)idep - (int)i];
+                g_jit.cur_frames[i] = (FrameLoc){ .proto = f->proto, .pc = f->call_pc, .has_pc = (uint8_t)1 };
+              }
+              g_jit.ubuf[0] = g_jit.tail_op;
+              g_jit.uhead = 0;
+              g_jit.unbuf = 1;
+            }
+            g_jit.tail_valid = (uint8_t)0;
             target = g_jit.code_cur;
             if (si->kind == (uint8_t)SK_PEEK) {
               g_jit.st.peeks = g_jit.st.peeks + (uint64_t)1;
@@ -70501,7 +71878,7 @@ void *jit_resolve(void *stub, Val *regs, Val *fp, double *fregs) {
             g_jit.vrec_active = 0;
           }
           __atomic_thread_fence(__ATOMIC_RELEASE);
-          if ((inplace == 0) || (target != si->site0.insn)) {
+          if (inplace == 0) {
             for (int i = 0; i < (int)si->nsites; i++) {
               switch ((int)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->kind) {
                 case RK_ABS64: case RK_WORD: {

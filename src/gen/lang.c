@@ -157,6 +157,7 @@ typedef struct SaSum {
   uint8_t ret_cesc;
   uint8_t ret_meta;
   uint8_t builds;
+  uint8_t builds_c;
   uint16_t uesc;
   uint16_t ucesc;
 } SaSum;
@@ -192,6 +193,7 @@ typedef struct Var {
   Val cval;
   uint64_t decl_span;
   int top;
+  int shared;
   int32_t type;
   char gname[48];
   int32_t next;
@@ -338,6 +340,7 @@ typedef struct Fn {
   int is_lambda;
   int vararg;
   int is_defer;
+  uint8_t obs_named;
   Ids overs;
   int32_t over_last;
   int over_lbl;
@@ -854,7 +857,7 @@ static int32_t parse_call_args(int32_t head);
 static int32_t parse_postfix_ex(int allow_colon);
 static int32_t parse_postfix(void);
 static int32_t parse_type(void);
-static int32_t make_method_call(int32_t recv, const char *mname, int line, int32_t extra_koff, int32_t extra0, int nextra);
+static int32_t make_method_call(int32_t recv, const char *mname, uint64_t mname_sp, int line, int32_t extra_koff, int32_t extra0, int nextra);
 static int method_colon_pos(void);
 static int32_t parse_method_chain(int32_t head_in);
 static int32_t parse_app(void);
@@ -1164,6 +1167,10 @@ static int is_stmt_expr(const Node *np);
 static void finish_fn(int32_t f);
 static void reach_node(int32_t nid);
 static void reach_fn(int32_t f);
+static int has_meta_root_setf(int32_t nid);
+static int eval_static_val(int32_t nid, Val *out_v);
+static int match_type_callee(int32_t cid, const char **out_name);
+static void preinit_top_types(int32_t m);
 static void assemble_reach(void);
 static void reset_compiler(const char *path);
 static int32_t new_root_fn(const char *nm, const char *file, int is_main);
@@ -1175,6 +1182,7 @@ static ObjClosure *read_file_and_compile(const char *path, Val env);
 static Val lang_loadfile_fn(Val *a, int n, GcRoots *roots);
 static Val lang_load_fn(Val *a, int n, GcRoots *roots);
 Program *lang_load_for_obs(const char *path, uint64_t *out_imp_hash, uint32_t *out_nimp);
+void lang_init_runtime(void);
 Program *lang_load(const char *path, FILE *qasm);
 int qz_load_file(void *vm, const char *path);
 static inline FileBytes FileBytes_new(int stk);
@@ -2955,6 +2963,7 @@ static int32_t resolve(const char *nm, int line) {
     v_1->sa_fn = NO_ID;
     v_1->ovar = NO_ID;
     v_1->oidx = 0;
+    v_1->shared = 0;
     int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
     uint64_t res_2 = (uint64_t)0;
     if (L.lexing != 0) {
@@ -3531,6 +3540,7 @@ static const char *lex_try_import(const char *s, const char *cur_path, const cha
       q = q + 1;
     }
   }
+  int imp_line = line_p[0];
   if (q[0] == (char)10) {
     line_p[0] = line_p[0] + 1;
     q = q + 1;
@@ -3636,10 +3646,11 @@ static const char *lex_try_import(const char *s, const char *cur_path, const cha
   }
   if ((has_ov == 0) && (probe == NULL)) {
     if (L.recover_mode != 0) {
-      rec_err((uint64_t)0, line_p[0], DK_RESOLVE, "import: cannot open '%s'", fpath);
+      uint64_t imp_sp = ((L.cur_fid != (uint16_t)0) && (L.cur_src != NULL) && (ml > 0)) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)(uint32_t)(mod_start - L.cur_src), (uint16_t)(uint16_t)ml) : (uint64_t)0;
+      rec_err(imp_sp, imp_line, DK_RESOLVE, "import: cannot open '%s'", fpath);
       return q;
     }
-    lerr(line_p[0], "import: cannot open '%s'", fpath);
+    lerr(imp_line, "import: cannot open '%s'", fpath);
   }
   if (probe != NULL) {
     fclose(probe);
@@ -3670,16 +3681,29 @@ static const char *lex_try_import(const char *s, const char *cur_path, const cha
 
 static const char *lex_string(const char *s, int line, Tok *out_t) {
   const char *p = s + 1;
+  int err_emitted = 0;
   CStackMark mark = cstk_mark(1);
   Chars buf = Chars_new(1, 32);
   while ((p[0] != (char)0) && (p[0] != (char)34)) {
     char ch = (char)0;
     if (p[0] == (char)10) {
+      if (L.recover_mode != 0) {
+        uint64_t sp = ((L.cur_fid != (uint16_t)0) && (L.cur_src != NULL)) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)(uint32_t)(s - L.cur_src), (uint16_t)(uint16_t)1) : (uint64_t)0;
+        rec_err(sp, line, DK_SYNTAX, "unterminated string literal");
+        err_emitted = 1;
+        break;
+      }
       lerr(line, "unterminated string literal");
     }
     if (p[0] == (char)92) {
       p = p + 1;
       if (p[0] == (char)0) {
+        if (L.recover_mode != 0) {
+          uint64_t sp = ((L.cur_fid != (uint16_t)0) && (L.cur_src != NULL)) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)(uint32_t)(s - L.cur_src), (uint16_t)(uint16_t)1) : (uint64_t)0;
+          rec_err(sp, line, DK_SYNTAX, "unterminated string literal");
+          err_emitted = 1;
+          break;
+        }
         lerr(line, "unterminated string literal");
       }
       switch (p[0]) {
@@ -3708,7 +3732,13 @@ static const char *lex_string(const char *s, int line, Tok *out_t) {
           break;
         }
         default: {
-          lerr(line, "unknown escape '\\%c'", p[0]);
+          if (L.recover_mode != 0) {
+            uint64_t sp = ((L.cur_fid != (uint16_t)0) && (L.cur_src != NULL)) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)(uint32_t)(p - L.cur_src), (uint16_t)(uint16_t)1) : (uint64_t)0;
+            rec_err(sp, line, DK_SYNTAX, "unknown escape '\\%c'", p[0]);
+            ch = p[0];
+          } else {
+            lerr(line, "unknown escape '\\%c'", p[0]);
+          }
         }
       }
       p = p + 1;
@@ -3718,10 +3748,18 @@ static const char *lex_string(const char *s, int line, Tok *out_t) {
     }
     Chars_push(&buf, ch);
   }
-  if (p[0] != (char)34) {
-    lerr(line, "unterminated string literal");
+  if (p[0] == (char)34) {
+    p = p + 1;
+  } else {
+    if (L.recover_mode != 0) {
+      if (err_emitted == 0) {
+        uint64_t sp = ((L.cur_fid != (uint16_t)0) && (L.cur_src != NULL)) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)(uint32_t)(s - L.cur_src), (uint16_t)(uint16_t)1) : (uint64_t)0;
+        rec_err(sp, line, DK_SYNTAX, "unterminated string literal");
+      }
+    } else {
+      lerr(line, "unterminated string literal");
+    }
   }
-  p = p + 1;
   uint32_t slen = (uint32_t)buf.len;
   out_t->k = TK_STR;
   out_t->str = StrPool_intern(&L.strs, (const char *)buf.data, (size_t)(size_t)buf.len);
@@ -3759,6 +3797,12 @@ static const char *lex_long_string(const char *s, int level, int *line_p, Tok *o
   int closed = 0;
   while (closed == 0) {
     if (p[0] == (char)0) {
+      if (L.recover_mode != 0) {
+        uint64_t sp = ((L.cur_fid != (uint16_t)0) && (L.cur_src != NULL)) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)(uint32_t)(s - L.cur_src), (uint16_t)(uint16_t)2) : (uint64_t)0;
+        rec_err(sp, line0, DK_SYNTAX, "unterminated long string literal");
+        closed = 1;
+        continue;
+      }
       lerr(line0, "unterminated long string literal");
     }
     if (p[0] == (char)93) {
@@ -3811,7 +3855,15 @@ static const char *lex_number(const char *s, int line, Tok *out_t) {
     }
   }
   if ((isalpha((int)(uint8_t)e[0]) != 0) || (e[0] == (char)95)) {
-    lerr(line, "bad number");
+    if (L.recover_mode != 0) {
+      uint64_t sp = ((L.cur_fid != (uint16_t)0) && (L.cur_src != NULL)) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)(uint32_t)(s - L.cur_src), (uint16_t)(uint16_t)1) : (uint64_t)0;
+      rec_err(sp, line, DK_SYNTAX, "bad number");
+      while ((isalnum((int)(uint8_t)e[0]) != 0) || (e[0] == (char)95)) {
+        e = e + 1;
+      }
+    } else {
+      lerr(line, "bad number");
+    }
   }
   return e;
 }
@@ -3875,13 +3927,19 @@ static void lex_into_fid(const char *src, const char *cur_path, uint16_t fid) {
         n = n + 1;
       }
       if (n > 40) {
-        lerr(line, "meta name too long");
+        if (L.recover_mode != 0) {
+          uint64_t msp = (fid != (uint16_t)0) ? MK_SPAN((uint16_t)fid, (uint32_t)(uint32_t)(tstart - src), (uint16_t)(uint16_t)40) : (uint64_t)0;
+          rec_err(msp, line, DK_SYNTAX, "meta name too long");
+        } else {
+          lerr(line, "meta name too long");
+        }
       }
-      memcpy(t.s, s, (size_t)n);
-      t.s[n] = (char)0;
+      int cpn = (n > 40) ? 40 : n;
+      memcpy(t.s, s, (size_t)cpn);
+      t.s[cpn] = (char)0;
       if (strcmp(t.s, "@meta") == 0) {
         uint32_t off = (tstart >= src) ? (uint32_t)(tstart - src) : (uint32_t)0;
-        uint16_t len = (((tstart + n) > tstart) && ((tstart + n - tstart) < 65535)) ? (uint16_t)(tstart + n - tstart) : (uint16_t)1;
+        uint16_t len = (((tstart + cpn) > tstart) && ((tstart + cpn - tstart) < 65535)) ? (uint16_t)(tstart + cpn - tstart) : (uint16_t)1;
         (&t)->span = (fid != (uint16_t)0) ? MK_SPAN((uint16_t)fid, (uint32_t)off, (uint16_t)len) : (uint64_t)0;
         if (L.recover_mode != 0) {
           rec_err(t.span, line, DK_SYNTAX, "`@meta` is not valid syntax; use `meta` to declare or attach a metatable, `meta.of` to inspect it, and `meta.clear` (or `meta nil`) to clear it");
@@ -3903,10 +3961,16 @@ static void lex_into_fid(const char *src, const char *cur_path, uint16_t fid) {
         n = n + 1;
       }
       if (n > 40) {
-        lerr(line, "name too long");
+        if (L.recover_mode != 0) {
+          uint64_t isp = (fid != (uint16_t)0) ? MK_SPAN((uint16_t)fid, (uint32_t)(uint32_t)(tstart - src), (uint16_t)(uint16_t)40) : (uint64_t)0;
+          rec_err(isp, line, DK_SYNTAX, "name too long");
+        } else {
+          lerr(line, "name too long");
+        }
       }
-      memcpy(t.s, s, (size_t)n);
-      t.s[n] = (char)0;
+      int cpn = (n > 40) ? 40 : n;
+      memcpy(t.s, s, (size_t)cpn);
+      t.s[cpn] = (char)0;
       s = s + n;
       t.k = (is_keyword(t.s) != 0) ? TK_KW : TK_ID;
       uint32_t off = (tstart >= src) ? (uint32_t)(tstart - src) : (uint32_t)0;
@@ -5839,12 +5903,124 @@ static int32_t parse_entries(int line, int brackets) {
     }
     if (is_fn_def_any(L.pos) != 0) {
       int fline = peek()->line;
+      uint64_t fsp = L.toks.data[L.pos + 1].span;
       const char *cs = (const char *)L.toks.data[L.pos + 1].s;
       const char *fname = StrPool_intern(&L.strs, cs, (size_t)strlen(cs));
       check_dup_names(&ns, fname, L.toks.data[L.pos + 1].line);
       L.pos = L.pos + 2;
       L.def_body = 1;
-      int32_t fval = parse_fn(NO_ID, fline);
+      int32_t mf = new_fn((fname[0] == (char)64) ? (const char *)NULL : fname);
+      (&(L.fns.pages.data[((uint32_t)(int32_t)mf) >> 6].data[((uint32_t)(int32_t)mf) & 63]))->decl_span = fsp;
+      (&(L.fns.pages.data[((uint32_t)(int32_t)mf) >> 6].data[((uint32_t)(int32_t)mf) & 63]))->nparams = -1;
+      (&(L.fns.pages.data[((uint32_t)(int32_t)mf) >> 6].data[((uint32_t)(int32_t)mf) & 63]))->obs_named = (uint8_t)1;
+      int32_t fval = parse_fn(mf, fline);
+      (&(L.nodes.pages.data[((uint32_t)(int32_t)fval) >> 6].data[((uint32_t)(int32_t)fval) & 63]))->span = fsp;
+      int32_t cur = (int32_t)L.cur;
+      uint64_t res_1 = (uint64_t)0;
+      while ((cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->is_main == 0)) {
+        if (((&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->obs_named != (uint8_t)0) && ((&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->decl_span != (uint64_t)0)) {
+          res_1 = (&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->decl_span;
+          break;
+        }
+        cur = (&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->parent;
+      }
+      int32_t ff = (int32_t)mf;
+      const char *nms = (const char *)fname;
+      uint64_t nspv = (uint64_t)fsp;
+      uint64_t pspv = (uint64_t)res_1;
+      if ((obs_active() != 0) && (ff != NO_ID) && (nms != NULL) && (nspv != (uint64_t)0)) {
+        Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)ff) >> 6].data[((uint32_t)(int32_t)ff) & 63]));
+        uint16_t bl = (fp->body_len > (uint32_t)0) ? ((fp->body_len < (uint32_t)65535) ? (uint16_t)fp->body_len : (uint16_t)65535) : SPAN_LEN((uint64_t)nspv);
+        uint64_t bv = (nspv != (uint64_t)0) ? MK_SPAN((uint16_t)SPAN_FILE((uint64_t)nspv), (uint32_t)SPAN_OFF((uint64_t)nspv), (uint16_t)bl) : (uint64_t)0;
+        char sbuf[256] = {0};
+        int pos = snprintf(sbuf, sizeof(sbuf), "fun %s", nms);
+        if (fp->curry == NO_ID) {
+          char *sb = (char *)sbuf;
+          int bz = (int)sizeof(sbuf);
+          int p_1 = (int)pos;
+          int32_t cf = (int32_t)ff;
+          Fn *fp_1 = (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]));
+          int nlo = (fp_1->nparams > 0) ? (((&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.len != (int32_t)0) ? (7 + (int)(&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.len) : (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->nparams) : 0;
+          if (p_1 < (bz - 10)) {
+            p_1 = p_1 + snprintf(sb + p_1, (size_t)(bz - p_1), "(");
+          }
+          for (int i = 0; i < nlo; i++) {
+            int32_t pv = (((&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.len != (int32_t)0) && (i >= 7)) ? (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.data[i - 7] : (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->params[i];
+            if ((i > 0) && (p_1 < (bz - 20))) {
+              p_1 = p_1 + snprintf(sb + p_1, (size_t)(bz - p_1), ", ");
+            }
+            if (p_1 < (bz - 20)) {
+              p_1 = p_1 + snprintf(sb + p_1, (size_t)(bz - p_1), "%s", (&(L.vars.pages.data[((uint32_t)(int32_t)pv) >> 6].data[((uint32_t)(int32_t)pv) & 63]))->name);
+            }
+            int32_t pt = (&(L.vars.pages.data[((uint32_t)(int32_t)pv) >> 6].data[((uint32_t)(int32_t)pv) & 63]))->type;
+            if ((pt != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)pt) >> 6].data[((uint32_t)(int32_t)pt) & 63]))->k == N_VAR) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)pt) >> 6].data[((uint32_t)(int32_t)pt) & 63]))->vr != NO_ID) && (p_1 < (bz - 20))) {
+              p_1 = p_1 + snprintf(sb + p_1, (size_t)(bz - p_1), ": %s", (&(L.vars.pages.data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)pt) >> 6].data[((uint32_t)(int32_t)pt) & 63]))->vr) >> 6].data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)pt) >> 6].data[((uint32_t)(int32_t)pt) & 63]))->vr) & 63]))->name);
+            }
+          }
+          if ((fp_1->vararg != 0) && (p_1 < (bz - 10))) {
+            p_1 = p_1 + snprintf(sb + p_1, (size_t)(bz - p_1), "%s...", (nlo > 0) ? (const char *)", " : (const char *)"");
+          }
+          if (p_1 < (bz - 5)) {
+            p_1 = p_1 + snprintf(sb + p_1, (size_t)(bz - p_1), ")");
+          }
+          int32_t rt = fp_1->ret_type;
+          if ((rt != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)rt) >> 6].data[((uint32_t)(int32_t)rt) & 63]))->k == N_VAR) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)rt) >> 6].data[((uint32_t)(int32_t)rt) & 63]))->vr != NO_ID) && (p_1 < (bz - 10))) {
+            p_1 = p_1 + snprintf(sb + p_1, (size_t)(bz - p_1), ": %s", (&(L.vars.pages.data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)rt) >> 6].data[((uint32_t)(int32_t)rt) & 63]))->vr) >> 6].data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)rt) >> 6].data[((uint32_t)(int32_t)rt) & 63]))->vr) & 63]))->name);
+          }
+          pos = p_1;
+        } else {
+          int32_t cur_f = ff;
+          while (cur_f != NO_ID) {
+            char *sb = (char *)sbuf;
+            int bz = (int)sizeof(sbuf);
+            int p_1 = (int)pos;
+            int32_t cf = (int32_t)cur_f;
+            Fn *fp_1 = (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]));
+            int nlo = (fp_1->nparams > 0) ? (((&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.len != (int32_t)0) ? (7 + (int)(&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.len) : (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->nparams) : 0;
+            bool bare = (nlo == 1) && (fp_1->vararg == 0) && (fp_1->ret_type == NO_ID) && ((&(L.vars.pages.data[((uint32_t)(int32_t)((((&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.len != (int32_t)0) && false) ? (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.data[-7] : (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->params[0])) >> 6].data[((uint32_t)(int32_t)((((&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.len != (int32_t)0) && false) ? (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.data[-7] : (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->params[0])) & 63]))->type == NO_ID);
+            if (bare) {
+              if (p_1 < (bz - 10)) {
+                p_1 = p_1 + snprintf(sb + p_1, (size_t)(bz - p_1), " %s", (&(L.vars.pages.data[((uint32_t)(int32_t)((((&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.len != (int32_t)0) && false) ? (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.data[-7] : (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->params[0])) >> 6].data[((uint32_t)(int32_t)((((&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.len != (int32_t)0) && false) ? (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.data[-7] : (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->params[0])) & 63]))->name);
+              }
+            } else {
+              if (p_1 < (bz - 10)) {
+                p_1 = p_1 + snprintf(sb + p_1, (size_t)(bz - p_1), " ");
+              }
+              if (p_1 < (bz - 10)) {
+                p_1 = p_1 + snprintf(sb + p_1, (size_t)(bz - p_1), "(");
+              }
+              for (int i = 0; i < nlo; i++) {
+                int32_t pv = (((&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.len != (int32_t)0) && (i >= 7)) ? (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.data[i - 7] : (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->params[i];
+                if ((i > 0) && (p_1 < (bz - 20))) {
+                  p_1 = p_1 + snprintf(sb + p_1, (size_t)(bz - p_1), ", ");
+                }
+                if (p_1 < (bz - 20)) {
+                  p_1 = p_1 + snprintf(sb + p_1, (size_t)(bz - p_1), "%s", (&(L.vars.pages.data[((uint32_t)(int32_t)pv) >> 6].data[((uint32_t)(int32_t)pv) & 63]))->name);
+                }
+                int32_t pt = (&(L.vars.pages.data[((uint32_t)(int32_t)pv) >> 6].data[((uint32_t)(int32_t)pv) & 63]))->type;
+                if ((pt != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)pt) >> 6].data[((uint32_t)(int32_t)pt) & 63]))->k == N_VAR) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)pt) >> 6].data[((uint32_t)(int32_t)pt) & 63]))->vr != NO_ID) && (p_1 < (bz - 20))) {
+                  p_1 = p_1 + snprintf(sb + p_1, (size_t)(bz - p_1), ": %s", (&(L.vars.pages.data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)pt) >> 6].data[((uint32_t)(int32_t)pt) & 63]))->vr) >> 6].data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)pt) >> 6].data[((uint32_t)(int32_t)pt) & 63]))->vr) & 63]))->name);
+                }
+              }
+              if ((fp_1->vararg != 0) && (p_1 < (bz - 10))) {
+                p_1 = p_1 + snprintf(sb + p_1, (size_t)(bz - p_1), "%s...", (nlo > 0) ? (const char *)", " : (const char *)"");
+              }
+              if (p_1 < (bz - 5)) {
+                p_1 = p_1 + snprintf(sb + p_1, (size_t)(bz - p_1), ")");
+              }
+              int32_t rt = fp_1->ret_type;
+              if ((rt != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)rt) >> 6].data[((uint32_t)(int32_t)rt) & 63]))->k == N_VAR) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)rt) >> 6].data[((uint32_t)(int32_t)rt) & 63]))->vr != NO_ID) && (p_1 < (bz - 10))) {
+                p_1 = p_1 + snprintf(sb + p_1, (size_t)(bz - p_1), ": %s", (&(L.vars.pages.data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)rt) >> 6].data[((uint32_t)(int32_t)rt) & 63]))->vr) >> 6].data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)rt) >> 6].data[((uint32_t)(int32_t)rt) & 63]))->vr) & 63]))->name);
+              }
+            }
+            pos = p_1;
+            cur_f = (&(L.fns.pages.data[((uint32_t)(int32_t)cur_f) >> 6].data[((uint32_t)(int32_t)cur_f) & 63]))->curry;
+          }
+        }
+        (void)pos;
+        obs_add_symbol(nms, nspv, bv, pspv, (uint8_t)1, sbuf);
+        obs_add_ref(nspv, nspv, sym_intern(nms), (uint8_t)2);
+      }
       CStrs_push(&ns, fname);
       Ids_push(&vs, fval);
       skip_nl();
@@ -5915,12 +6091,16 @@ static int32_t parse_entries(int line, int brackets) {
     if (((peek()->k != TK_ID) && (peek()->k != TK_META)) || !has_eq) {
       lerr(peek()->line, "a table entry is `name = value`, `.name`, `fun name … = …`, `def name = … end`, or `word name … = …`");
     }
+    uint64_t ename_sp = peek()->span;
     const char *cs = (const char *)peek()->s;
     const char *ename = StrPool_intern(&L.strs, cs, (size_t)strlen(cs));
     check_dup_names(&ns, ename, peek()->line);
     L.pos = L.pos + 2;
     skip_nl();
     int32_t eval = parse_expr();
+    if ((&(L.nodes.pages.data[((uint32_t)(int32_t)eval) >> 6].data[((uint32_t)(int32_t)eval) & 63]))->span == (uint64_t)0) {
+      (&(L.nodes.pages.data[((uint32_t)(int32_t)eval) >> 6].data[((uint32_t)(int32_t)eval) & 63]))->span = ename_sp;
+    }
     CStrs_push(&ns, ename);
     Ids_push(&vs, eval);
     skip_nl();
@@ -7832,7 +8012,7 @@ static int32_t parse_type(void) {
   return cid;
 }
 
-static int32_t make_method_call(int32_t recv, const char *mname, int line, int32_t extra_koff, int32_t extra0, int nextra) {
+static int32_t make_method_call(int32_t recv, const char *mname, uint64_t mname_sp, int line, int32_t extra_koff, int32_t extra0, int nextra) {
   if (nextra >= 255) {
     lerr(line, "more than 254 method arguments (255 including receiver)");
   }
@@ -7944,6 +8124,7 @@ static int32_t make_method_call(int32_t recv, const char *mname, int line, int32
     p_1->st_var = NO_ID;
     const int32_t g = id_1;
     (&(L.nodes.pages.data[((uint32_t)(int32_t)g) >> 6].data[((uint32_t)(int32_t)g) & 63]))->a = recv;
+    (&(L.nodes.pages.data[((uint32_t)(int32_t)g) >> 6].data[((uint32_t)(int32_t)g) & 63]))->span = mname_sp;
     snprintf((&(L.nodes.pages.data[((uint32_t)(int32_t)g) >> 6].data[((uint32_t)(int32_t)g) & 63]))->name, 48, "%s", mname);
     const int32_t id_2 = L.nodes.len;
     Node *p_2 = Nodes_alloc(&L.nodes);
@@ -8038,6 +8219,7 @@ static int32_t make_method_call(int32_t recv, const char *mname, int line, int32
   v->sa_fn = NO_ID;
   v->ovar = NO_ID;
   v->oidx = 0;
+  v->shared = 0;
   int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
   uint64_t res = (uint64_t)0;
   if (L.lexing != 0) {
@@ -8254,6 +8436,7 @@ static int32_t make_method_call(int32_t recv, const char *mname, int line, int32
   p_2->st_var = NO_ID;
   const int32_t g = id_2;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)g) >> 6].data[((uint32_t)(int32_t)g) & 63]))->a = r1;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)g) >> 6].data[((uint32_t)(int32_t)g) & 63]))->span = mname_sp;
   snprintf((&(L.nodes.pages.data[((uint32_t)(int32_t)g) >> 6].data[((uint32_t)(int32_t)g) & 63]))->name, 48, "%s", mname);
   const int32_t id_3 = L.nodes.len;
   Node *p_3 = Nodes_alloc(&L.nodes);
@@ -8388,8 +8571,16 @@ static int32_t make_method_call(int32_t recv, const char *mname, int line, int32
 }
 
 static int method_colon_pos(void) {
-  if ((isop(":") != 0) && (peek()->sp == 0) && ((int)((isop(":") != 0) && ((L.toks.data[L.pos + 1].k == TK_NL) || (L.toks.data[L.pos + 1].k == TK_EOF))) == 0)) {
-    return L.pos;
+  if ((isop(":") != 0) && (peek()->sp == 0)) {
+    if ((int)((isop(":") != 0) && ((L.toks.data[L.pos + 1].k == TK_NL) || (L.toks.data[L.pos + 1].k == TK_EOF))) == 0) {
+      return L.pos;
+    }
+    if ((L.recover_mode != 0) && (obs_active() != 0)) {
+      uint64_t csp = peek()->span;
+      if ((SPAN_FILE((uint64_t)csp) == obs_cursor_fid()) && (obs_cursor_off() == (SPAN_OFF((uint64_t)csp) + (uint32_t)1))) {
+        return L.pos;
+      }
+    }
   }
   int q = L.pos;
   while (L.toks.data[q].k == TK_NL) {
@@ -8521,7 +8712,7 @@ static int32_t parse_method_chain(int32_t head_in) {
       }
     }
     uint64_t head_sp = (&(L.nodes.pages.data[((uint32_t)(int32_t)head) >> 6].data[((uint32_t)(int32_t)head) & 63]))->span;
-    head = make_method_call(head, mname, mline, ekoff, extra0, nargs);
+    head = make_method_call(head, mname, mname_sp, mline, ekoff, extra0, nargs);
     uint64_t a = (uint64_t)head_sp;
     uint64_t b = (uint64_t)((L.pos > 0) ? L.toks.data[L.pos - 1].span : mname_sp);
     uint64_t res = a;
@@ -10014,10 +10205,12 @@ static int32_t parse_loop(int line) {
   L.comma_depth = L.comma_depth + 1;
   if ((is_loop_state_bind(L.pos) != 0) || (is_loop_iter_head(L.pos) != 0)) {
     const char *snames[8] = {0};
+    uint64_t sspans[8] = {0};
     int32_t stypes[8] = {0};
     int32_t sinits[8] = {0};
     int ns = 0;
     const char *inames[8] = {0};
+    uint64_t ispans[8] = {0};
     int32_t itypes[8] = {0};
     int ni = 0;
     int seen_iter = 0;
@@ -10026,6 +10219,7 @@ static int32_t parse_loop(int line) {
         if (ns == 8) {
           lerr(peek()->line, "more than 8 loop state variables");
         }
+        sspans[ns] = peek()->span;
         const char *cs = (const char *)peek()->s;
         snames[ns] = StrPool_intern(&L.strs, cs, (size_t)strlen(cs));
         L.pos = L.pos + 1;
@@ -10100,6 +10294,7 @@ static int32_t parse_loop(int line) {
         if (ni == 7) {
           lerr(peek()->line, "more than 7 iterator variables");
         }
+        ispans[ni] = peek()->span;
         const char *cs = (const char *)peek()->s;
         inames[ni] = StrPool_intern(&L.strs, cs, (size_t)strlen(cs));
         L.pos = L.pos + 1;
@@ -10175,6 +10370,7 @@ static int32_t parse_loop(int line) {
         v->sa_fn = NO_ID;
         v->ovar = NO_ID;
         v->oidx = 0;
+        v->shared = 0;
         int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
         uint64_t res_1 = (uint64_t)0;
         if (L.lexing != 0) {
@@ -10219,7 +10415,25 @@ static int32_t parse_loop(int line) {
         v->seq = L.nbound;
         const int32_t sv = vid;
         (&(L.vars.pages.data[((uint32_t)(int32_t)sv) >> 6].data[((uint32_t)(int32_t)sv) & 63]))->type = stypes[i];
+        (&(L.vars.pages.data[((uint32_t)(int32_t)sv) >> 6].data[((uint32_t)(int32_t)sv) & 63]))->decl_span = sspans[i];
         L.vids.data[voff + i] = sv;
+        int32_t vv = (int32_t)sv;
+        uint8_t kv = (uint8_t)3;
+        uint64_t bv = (uint64_t)(uint64_t)0;
+        if ((obs_active() != 0) && (vv != NO_ID) && ((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span != (uint64_t)0)) {
+          int32_t cur = (int32_t)L.cur;
+          uint64_t res_2 = (uint64_t)0;
+          while ((cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->is_main == 0)) {
+            if (((&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->obs_named != (uint8_t)0) && ((&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->decl_span != (uint64_t)0)) {
+              res_2 = (&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->decl_span;
+              break;
+            }
+            cur = (&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->parent;
+          }
+          uint64_t psp = res_2;
+          obs_add_symbol((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->name, (&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span, bv, psp, kv, NULL);
+          obs_add_ref((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span, (&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span, sym_intern((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->name), (uint8_t)2);
+        }
       }
     }
     if (ni != 0) {
@@ -10255,6 +10469,7 @@ static int32_t parse_loop(int line) {
           v->sa_fn = NO_ID;
           v->ovar = NO_ID;
           v->oidx = 0;
+          v->shared = 0;
           int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
           uint64_t res_1 = (uint64_t)0;
           if (L.lexing != 0) {
@@ -10299,7 +10514,25 @@ static int32_t parse_loop(int line) {
           v->seq = L.nbound;
           const int32_t iv = vid;
           (&(L.vars.pages.data[((uint32_t)(int32_t)iv) >> 6].data[((uint32_t)(int32_t)iv) & 63]))->type = itypes[i];
+          (&(L.vars.pages.data[((uint32_t)(int32_t)iv) >> 6].data[((uint32_t)(int32_t)iv) & 63]))->decl_span = ispans[i];
           L.vids.data[ivoff + i] = iv;
+          int32_t vv = (int32_t)iv;
+          uint8_t kv = (uint8_t)2;
+          uint64_t bv = (uint64_t)(uint64_t)0;
+          if ((obs_active() != 0) && (vv != NO_ID) && ((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span != (uint64_t)0)) {
+            int32_t cur = (int32_t)L.cur;
+            uint64_t res_2 = (uint64_t)0;
+            while ((cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->is_main == 0)) {
+              if (((&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->obs_named != (uint8_t)0) && ((&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->decl_span != (uint64_t)0)) {
+                res_2 = (&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->decl_span;
+                break;
+              }
+              cur = (&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->parent;
+            }
+            uint64_t psp = res_2;
+            obs_add_symbol((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->name, (&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span, bv, psp, kv, NULL);
+            obs_add_ref((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span, (&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span, sym_intern((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->name), (uint8_t)2);
+          }
         }
       }
       const int32_t vid = L.vars.len;
@@ -10319,6 +10552,7 @@ static int32_t parse_loop(int line) {
       v->sa_fn = NO_ID;
       v->ovar = NO_ID;
       v->oidx = 0;
+      v->shared = 0;
       int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
       uint64_t res_1 = (uint64_t)0;
       if (L.lexing != 0) {
@@ -10379,6 +10613,7 @@ static int32_t parse_loop(int line) {
       v_1->sa_fn = NO_ID;
       v_1->ovar = NO_ID;
       v_1->oidx = 0;
+      v_1->shared = 0;
       int bline_1 = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
       uint64_t res_2 = (uint64_t)0;
       if (L.lexing != 0) {
@@ -10713,6 +10948,7 @@ static int32_t parse_let(int allow_stmt, int is_var) {
     v->sa_fn = NO_ID;
     v->ovar = NO_ID;
     v->oidx = 0;
+    v->shared = 0;
     int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
     uint64_t res_3 = (uint64_t)0;
     if (L.lexing != 0) {
@@ -10911,6 +11147,7 @@ static int32_t parse_let(int allow_stmt, int is_var) {
       v->sa_fn = NO_ID;
       v->ovar = NO_ID;
       v->oidx = 0;
+      v->shared = 0;
       int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
       uint64_t res = (uint64_t)0;
       if (L.lexing != 0) {
@@ -10968,7 +11205,16 @@ static int32_t parse_let(int allow_stmt, int is_var) {
       uint8_t kv = (uint8_t)((is_var != 0) ? 3 : 2);
       uint64_t bv = (uint64_t)(uint64_t)0;
       if ((obs_active() != 0) && (vv != NO_ID) && ((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span != (uint64_t)0)) {
-        uint64_t psp = ((L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)(int32_t)L.cur) >> 6].data[((uint32_t)(int32_t)L.cur) & 63]))->is_main == 0)) ? (&(L.fns.pages.data[((uint32_t)(int32_t)L.cur) >> 6].data[((uint32_t)(int32_t)L.cur) & 63]))->decl_span : (uint64_t)0;
+        int32_t cur = (int32_t)L.cur;
+        uint64_t res_1 = (uint64_t)0;
+        while ((cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->is_main == 0)) {
+          if (((&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->obs_named != (uint8_t)0) && ((&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->decl_span != (uint64_t)0)) {
+            res_1 = (&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->decl_span;
+            break;
+          }
+          cur = (&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->parent;
+        }
+        uint64_t psp = res_1;
         obs_add_symbol((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->name, (&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span, bv, psp, kv, NULL);
         obs_add_ref((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span, (&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span, sym_intern((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->name), (uint8_t)2);
       }
@@ -11122,10 +11368,12 @@ static int32_t parse_let(int allow_stmt, int is_var) {
         s = (&(L.vars.pages.data[((uint32_t)(int32_t)s) >> 6].data[((uint32_t)(int32_t)s) & 63]))->next;
       }
       v = res;
+      (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->obs_named = (uint8_t)1;
     } else {
       f = new_fn(nm);
       (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->decl_span = nsp;
       (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->nparams = -1;
+      (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->obs_named = (uint8_t)1;
       const int32_t vid = L.vars.len;
       Var *v_1 = Vars_alloc(&L.vars);
       snprintf(v_1->name, 48, "%s", (const char *)nm);
@@ -11143,6 +11391,7 @@ static int32_t parse_let(int allow_stmt, int is_var) {
       v_1->sa_fn = NO_ID;
       v_1->ovar = NO_ID;
       v_1->oidx = 0;
+      v_1->shared = 0;
       int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
       uint64_t res = (uint64_t)0;
       if (L.lexing != 0) {
@@ -11196,41 +11445,115 @@ static int32_t parse_let(int allow_stmt, int is_var) {
     int32_t vv = (int32_t)v;
     uint64_t nspv = (uint64_t)nsp;
     if ((obs_active() != 0) && (ff != NO_ID) && (vv != NO_ID) && ((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span != (uint64_t)0)) {
-      Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)ff) >> 6].data[((uint32_t)(int32_t)ff) & 63]));
-      uint16_t bl = (fp->body_len > (uint32_t)0) ? ((fp->body_len < (uint32_t)65535) ? (uint16_t)fp->body_len : (uint16_t)65535) : SPAN_LEN((uint64_t)nspv);
-      uint64_t bv = (nspv != (uint64_t)0) ? MK_SPAN((uint16_t)SPAN_FILE((uint64_t)nspv), (uint32_t)SPAN_OFF((uint64_t)nspv), (uint16_t)bl) : (uint64_t)0;
-      int32_t pr = fp->parent;
-      uint64_t psp = ((pr != NO_ID) && ((&(L.fns.pages.data[((uint32_t)(int32_t)pr) >> 6].data[((uint32_t)(int32_t)pr) & 63]))->is_main == 0)) ? (&(L.fns.pages.data[((uint32_t)(int32_t)pr) >> 6].data[((uint32_t)(int32_t)pr) & 63]))->decl_span : (uint64_t)0;
-      char sbuf[256] = {0};
-      int pos = snprintf(sbuf, sizeof(sbuf), "fun %s(", (&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->name);
-      int nlo = (fp->nparams > 0) ? (((&(L.fns.pages.data[((uint32_t)(int32_t)ff) >> 6].data[((uint32_t)(int32_t)ff) & 63]))->overs.len != (int32_t)0) ? (7 + (int)(&(L.fns.pages.data[((uint32_t)(int32_t)ff) >> 6].data[((uint32_t)(int32_t)ff) & 63]))->overs.len) : (&(L.fns.pages.data[((uint32_t)(int32_t)ff) >> 6].data[((uint32_t)(int32_t)ff) & 63]))->nparams) : 0;
-      for (int i = 0; i < nlo; i++) {
-        int32_t pv = (((&(L.fns.pages.data[((uint32_t)(int32_t)ff) >> 6].data[((uint32_t)(int32_t)ff) & 63]))->overs.len != (int32_t)0) && (i >= 7)) ? (&(L.fns.pages.data[((uint32_t)(int32_t)ff) >> 6].data[((uint32_t)(int32_t)ff) & 63]))->overs.data[i - 7] : (&(L.fns.pages.data[((uint32_t)(int32_t)ff) >> 6].data[((uint32_t)(int32_t)ff) & 63]))->params[i];
-        if ((i > 0) && (pos < 230)) {
-          pos = pos + snprintf(sbuf + pos, (size_t)(250 - pos), ", ");
+      int32_t cur = (int32_t)(&(L.fns.pages.data[((uint32_t)(int32_t)ff) >> 6].data[((uint32_t)(int32_t)ff) & 63]))->parent;
+      uint64_t res = (uint64_t)0;
+      while ((cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->is_main == 0)) {
+        if (((&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->obs_named != (uint8_t)0) && ((&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->decl_span != (uint64_t)0)) {
+          res = (&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->decl_span;
+          break;
         }
-        if (pos < 230) {
-          pos = pos + snprintf(sbuf + pos, (size_t)(250 - pos), "%s", (&(L.vars.pages.data[((uint32_t)(int32_t)pv) >> 6].data[((uint32_t)(int32_t)pv) & 63]))->name);
+        cur = (&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->parent;
+      }
+      uint64_t psp = res;
+      int32_t ff_1 = (int32_t)ff;
+      const char *nms = (const char *)(&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->name;
+      uint64_t nspv_1 = (uint64_t)(&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span;
+      uint64_t pspv = (uint64_t)psp;
+      if ((obs_active() != 0) && (ff_1 != NO_ID) && (nms != NULL) && (nspv_1 != (uint64_t)0)) {
+        Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)ff_1) >> 6].data[((uint32_t)(int32_t)ff_1) & 63]));
+        uint16_t bl = (fp->body_len > (uint32_t)0) ? ((fp->body_len < (uint32_t)65535) ? (uint16_t)fp->body_len : (uint16_t)65535) : SPAN_LEN((uint64_t)nspv_1);
+        uint64_t bv = (nspv_1 != (uint64_t)0) ? MK_SPAN((uint16_t)SPAN_FILE((uint64_t)nspv_1), (uint32_t)SPAN_OFF((uint64_t)nspv_1), (uint16_t)bl) : (uint64_t)0;
+        char sbuf[256] = {0};
+        int pos = snprintf(sbuf, sizeof(sbuf), "fun %s", nms);
+        if (fp->curry == NO_ID) {
+          char *sb = (char *)sbuf;
+          int bz = (int)sizeof(sbuf);
+          int p = (int)pos;
+          int32_t cf = (int32_t)ff_1;
+          Fn *fp_1 = (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]));
+          int nlo = (fp_1->nparams > 0) ? (((&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.len != (int32_t)0) ? (7 + (int)(&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.len) : (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->nparams) : 0;
+          if (p < (bz - 10)) {
+            p = p + snprintf(sb + p, (size_t)(bz - p), "(");
+          }
+          for (int i = 0; i < nlo; i++) {
+            int32_t pv = (((&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.len != (int32_t)0) && (i >= 7)) ? (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.data[i - 7] : (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->params[i];
+            if ((i > 0) && (p < (bz - 20))) {
+              p = p + snprintf(sb + p, (size_t)(bz - p), ", ");
+            }
+            if (p < (bz - 20)) {
+              p = p + snprintf(sb + p, (size_t)(bz - p), "%s", (&(L.vars.pages.data[((uint32_t)(int32_t)pv) >> 6].data[((uint32_t)(int32_t)pv) & 63]))->name);
+            }
+            int32_t pt = (&(L.vars.pages.data[((uint32_t)(int32_t)pv) >> 6].data[((uint32_t)(int32_t)pv) & 63]))->type;
+            if ((pt != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)pt) >> 6].data[((uint32_t)(int32_t)pt) & 63]))->k == N_VAR) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)pt) >> 6].data[((uint32_t)(int32_t)pt) & 63]))->vr != NO_ID) && (p < (bz - 20))) {
+              p = p + snprintf(sb + p, (size_t)(bz - p), ": %s", (&(L.vars.pages.data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)pt) >> 6].data[((uint32_t)(int32_t)pt) & 63]))->vr) >> 6].data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)pt) >> 6].data[((uint32_t)(int32_t)pt) & 63]))->vr) & 63]))->name);
+            }
+          }
+          if ((fp_1->vararg != 0) && (p < (bz - 10))) {
+            p = p + snprintf(sb + p, (size_t)(bz - p), "%s...", (nlo > 0) ? (const char *)", " : (const char *)"");
+          }
+          if (p < (bz - 5)) {
+            p = p + snprintf(sb + p, (size_t)(bz - p), ")");
+          }
+          int32_t rt = fp_1->ret_type;
+          if ((rt != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)rt) >> 6].data[((uint32_t)(int32_t)rt) & 63]))->k == N_VAR) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)rt) >> 6].data[((uint32_t)(int32_t)rt) & 63]))->vr != NO_ID) && (p < (bz - 10))) {
+            p = p + snprintf(sb + p, (size_t)(bz - p), ": %s", (&(L.vars.pages.data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)rt) >> 6].data[((uint32_t)(int32_t)rt) & 63]))->vr) >> 6].data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)rt) >> 6].data[((uint32_t)(int32_t)rt) & 63]))->vr) & 63]))->name);
+          }
+          pos = p;
+        } else {
+          int32_t cur_f = ff_1;
+          while (cur_f != NO_ID) {
+            char *sb = (char *)sbuf;
+            int bz = (int)sizeof(sbuf);
+            int p = (int)pos;
+            int32_t cf = (int32_t)cur_f;
+            Fn *fp_1 = (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]));
+            int nlo = (fp_1->nparams > 0) ? (((&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.len != (int32_t)0) ? (7 + (int)(&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.len) : (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->nparams) : 0;
+            bool bare = (nlo == 1) && (fp_1->vararg == 0) && (fp_1->ret_type == NO_ID) && ((&(L.vars.pages.data[((uint32_t)(int32_t)((((&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.len != (int32_t)0) && false) ? (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.data[-7] : (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->params[0])) >> 6].data[((uint32_t)(int32_t)((((&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.len != (int32_t)0) && false) ? (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.data[-7] : (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->params[0])) & 63]))->type == NO_ID);
+            if (bare) {
+              if (p < (bz - 10)) {
+                p = p + snprintf(sb + p, (size_t)(bz - p), " %s", (&(L.vars.pages.data[((uint32_t)(int32_t)((((&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.len != (int32_t)0) && false) ? (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.data[-7] : (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->params[0])) >> 6].data[((uint32_t)(int32_t)((((&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.len != (int32_t)0) && false) ? (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.data[-7] : (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->params[0])) & 63]))->name);
+              }
+            } else {
+              if (p < (bz - 10)) {
+                p = p + snprintf(sb + p, (size_t)(bz - p), " ");
+              }
+              if (p < (bz - 10)) {
+                p = p + snprintf(sb + p, (size_t)(bz - p), "(");
+              }
+              for (int i = 0; i < nlo; i++) {
+                int32_t pv = (((&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.len != (int32_t)0) && (i >= 7)) ? (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.data[i - 7] : (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->params[i];
+                if ((i > 0) && (p < (bz - 20))) {
+                  p = p + snprintf(sb + p, (size_t)(bz - p), ", ");
+                }
+                if (p < (bz - 20)) {
+                  p = p + snprintf(sb + p, (size_t)(bz - p), "%s", (&(L.vars.pages.data[((uint32_t)(int32_t)pv) >> 6].data[((uint32_t)(int32_t)pv) & 63]))->name);
+                }
+                int32_t pt = (&(L.vars.pages.data[((uint32_t)(int32_t)pv) >> 6].data[((uint32_t)(int32_t)pv) & 63]))->type;
+                if ((pt != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)pt) >> 6].data[((uint32_t)(int32_t)pt) & 63]))->k == N_VAR) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)pt) >> 6].data[((uint32_t)(int32_t)pt) & 63]))->vr != NO_ID) && (p < (bz - 20))) {
+                  p = p + snprintf(sb + p, (size_t)(bz - p), ": %s", (&(L.vars.pages.data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)pt) >> 6].data[((uint32_t)(int32_t)pt) & 63]))->vr) >> 6].data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)pt) >> 6].data[((uint32_t)(int32_t)pt) & 63]))->vr) & 63]))->name);
+                }
+              }
+              if ((fp_1->vararg != 0) && (p < (bz - 10))) {
+                p = p + snprintf(sb + p, (size_t)(bz - p), "%s...", (nlo > 0) ? (const char *)", " : (const char *)"");
+              }
+              if (p < (bz - 5)) {
+                p = p + snprintf(sb + p, (size_t)(bz - p), ")");
+              }
+              int32_t rt = fp_1->ret_type;
+              if ((rt != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)rt) >> 6].data[((uint32_t)(int32_t)rt) & 63]))->k == N_VAR) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)rt) >> 6].data[((uint32_t)(int32_t)rt) & 63]))->vr != NO_ID) && (p < (bz - 10))) {
+                p = p + snprintf(sb + p, (size_t)(bz - p), ": %s", (&(L.vars.pages.data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)rt) >> 6].data[((uint32_t)(int32_t)rt) & 63]))->vr) >> 6].data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)rt) >> 6].data[((uint32_t)(int32_t)rt) & 63]))->vr) & 63]))->name);
+              }
+            }
+            pos = p;
+            cur_f = (&(L.fns.pages.data[((uint32_t)(int32_t)cur_f) >> 6].data[((uint32_t)(int32_t)cur_f) & 63]))->curry;
+          }
         }
-        int32_t pt = (&(L.vars.pages.data[((uint32_t)(int32_t)pv) >> 6].data[((uint32_t)(int32_t)pv) & 63]))->type;
-        if ((pt != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)pt) >> 6].data[((uint32_t)(int32_t)pt) & 63]))->k == N_VAR) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)pt) >> 6].data[((uint32_t)(int32_t)pt) & 63]))->vr != NO_ID) && (pos < 230)) {
-          pos = pos + snprintf(sbuf + pos, (size_t)(250 - pos), ": %s", (&(L.vars.pages.data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)pt) >> 6].data[((uint32_t)(int32_t)pt) & 63]))->vr) >> 6].data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)pt) >> 6].data[((uint32_t)(int32_t)pt) & 63]))->vr) & 63]))->name);
-        }
+        (void)pos;
+        obs_add_symbol(nms, nspv_1, bv, pspv, (uint8_t)1, sbuf);
+        obs_add_ref(nspv_1, nspv_1, sym_intern(nms), (uint8_t)2);
       }
-      if ((fp->vararg != 0) && (pos < 230)) {
-        pos = pos + snprintf(sbuf + pos, (size_t)(250 - pos), "%s...", (nlo > 0) ? (const char *)", " : (const char *)"");
-      }
-      if (pos < 250) {
-        pos = pos + snprintf(sbuf + pos, (size_t)(255 - pos), ")");
-      }
-      int32_t rt = fp->ret_type;
-      if ((rt != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)rt) >> 6].data[((uint32_t)(int32_t)rt) & 63]))->k == N_VAR) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)rt) >> 6].data[((uint32_t)(int32_t)rt) & 63]))->vr != NO_ID) && (pos < 245)) {
-        int _ = snprintf(sbuf + pos, (size_t)(255 - pos), ": %s", (&(L.vars.pages.data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)rt) >> 6].data[((uint32_t)(int32_t)rt) & 63]))->vr) >> 6].data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)rt) >> 6].data[((uint32_t)(int32_t)rt) & 63]))->vr) & 63]))->name);
-        (void)_;
-      }
-      obs_add_symbol((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->name, (&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span, bv, psp, (uint8_t)1, sbuf);
-      obs_add_ref((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span, (&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span, sym_intern((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->name), (uint8_t)2);
     }
+    (void)nspv;
   } else {
     init = parse_expr();
     if (ty != NO_ID) {
@@ -11309,6 +11632,7 @@ static int32_t parse_let(int allow_stmt, int is_var) {
     v_1->sa_fn = NO_ID;
     v_1->ovar = NO_ID;
     v_1->oidx = 0;
+    v_1->shared = 0;
     int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
     uint64_t res = (uint64_t)0;
     if (L.lexing != 0) {
@@ -11366,7 +11690,16 @@ static int32_t parse_let(int allow_stmt, int is_var) {
     uint8_t kv = (uint8_t)((is_var != 0) ? 3 : 2);
     uint64_t bv = (uint64_t)(uint64_t)0;
     if ((obs_active() != 0) && (vv != NO_ID) && ((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span != (uint64_t)0)) {
-      uint64_t psp = ((L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)(int32_t)L.cur) >> 6].data[((uint32_t)(int32_t)L.cur) & 63]))->is_main == 0)) ? (&(L.fns.pages.data[((uint32_t)(int32_t)L.cur) >> 6].data[((uint32_t)(int32_t)L.cur) & 63]))->decl_span : (uint64_t)0;
+      int32_t cur = (int32_t)L.cur;
+      uint64_t res_1 = (uint64_t)0;
+      while ((cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->is_main == 0)) {
+        if (((&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->obs_named != (uint8_t)0) && ((&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->decl_span != (uint64_t)0)) {
+          res_1 = (&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->decl_span;
+          break;
+        }
+        cur = (&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->parent;
+      }
+      uint64_t psp = res_1;
       obs_add_symbol((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->name, (&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span, bv, psp, kv, NULL);
       obs_add_ref((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span, (&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span, sym_intern((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->name), (uint8_t)2);
     }
@@ -11434,6 +11767,7 @@ static int32_t parse_let(int allow_stmt, int is_var) {
   const int32_t n = id;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->vr = v;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->a = init;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->span = nsp;
   return n;
 }
 
@@ -11459,10 +11793,12 @@ static int32_t parse_fn_def(int allow_stmt) {
       s = (&(L.vars.pages.data[((uint32_t)(int32_t)s) >> 6].data[((uint32_t)(int32_t)s) & 63]))->next;
     }
     v = res;
+    (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->obs_named = (uint8_t)1;
   } else {
     f = new_fn(nm);
     (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->decl_span = nsp;
     (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->nparams = -1;
+    (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->obs_named = (uint8_t)1;
     const int32_t vid = L.vars.len;
     Var *v_1 = Vars_alloc(&L.vars);
     snprintf(v_1->name, 48, "%s", (const char *)nm);
@@ -11480,6 +11816,7 @@ static int32_t parse_fn_def(int allow_stmt) {
     v_1->sa_fn = NO_ID;
     v_1->ovar = NO_ID;
     v_1->oidx = 0;
+    v_1->shared = 0;
     int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
     uint64_t res = (uint64_t)0;
     if (L.lexing != 0) {
@@ -11534,41 +11871,115 @@ static int32_t parse_fn_def(int allow_stmt) {
   int32_t vv = (int32_t)v;
   uint64_t nspv = (uint64_t)nsp;
   if ((obs_active() != 0) && (ff != NO_ID) && (vv != NO_ID) && ((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span != (uint64_t)0)) {
-    Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)ff) >> 6].data[((uint32_t)(int32_t)ff) & 63]));
-    uint16_t bl = (fp->body_len > (uint32_t)0) ? ((fp->body_len < (uint32_t)65535) ? (uint16_t)fp->body_len : (uint16_t)65535) : SPAN_LEN((uint64_t)nspv);
-    uint64_t bv = (nspv != (uint64_t)0) ? MK_SPAN((uint16_t)SPAN_FILE((uint64_t)nspv), (uint32_t)SPAN_OFF((uint64_t)nspv), (uint16_t)bl) : (uint64_t)0;
-    int32_t pr = fp->parent;
-    uint64_t psp = ((pr != NO_ID) && ((&(L.fns.pages.data[((uint32_t)(int32_t)pr) >> 6].data[((uint32_t)(int32_t)pr) & 63]))->is_main == 0)) ? (&(L.fns.pages.data[((uint32_t)(int32_t)pr) >> 6].data[((uint32_t)(int32_t)pr) & 63]))->decl_span : (uint64_t)0;
-    char sbuf[256] = {0};
-    int pos = snprintf(sbuf, sizeof(sbuf), "fun %s(", (&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->name);
-    int nlo = (fp->nparams > 0) ? (((&(L.fns.pages.data[((uint32_t)(int32_t)ff) >> 6].data[((uint32_t)(int32_t)ff) & 63]))->overs.len != (int32_t)0) ? (7 + (int)(&(L.fns.pages.data[((uint32_t)(int32_t)ff) >> 6].data[((uint32_t)(int32_t)ff) & 63]))->overs.len) : (&(L.fns.pages.data[((uint32_t)(int32_t)ff) >> 6].data[((uint32_t)(int32_t)ff) & 63]))->nparams) : 0;
-    for (int i = 0; i < nlo; i++) {
-      int32_t pv = (((&(L.fns.pages.data[((uint32_t)(int32_t)ff) >> 6].data[((uint32_t)(int32_t)ff) & 63]))->overs.len != (int32_t)0) && (i >= 7)) ? (&(L.fns.pages.data[((uint32_t)(int32_t)ff) >> 6].data[((uint32_t)(int32_t)ff) & 63]))->overs.data[i - 7] : (&(L.fns.pages.data[((uint32_t)(int32_t)ff) >> 6].data[((uint32_t)(int32_t)ff) & 63]))->params[i];
-      if ((i > 0) && (pos < 230)) {
-        pos = pos + snprintf(sbuf + pos, (size_t)(250 - pos), ", ");
+    int32_t cur = (int32_t)(&(L.fns.pages.data[((uint32_t)(int32_t)ff) >> 6].data[((uint32_t)(int32_t)ff) & 63]))->parent;
+    uint64_t res = (uint64_t)0;
+    while ((cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->is_main == 0)) {
+      if (((&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->obs_named != (uint8_t)0) && ((&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->decl_span != (uint64_t)0)) {
+        res = (&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->decl_span;
+        break;
       }
-      if (pos < 230) {
-        pos = pos + snprintf(sbuf + pos, (size_t)(250 - pos), "%s", (&(L.vars.pages.data[((uint32_t)(int32_t)pv) >> 6].data[((uint32_t)(int32_t)pv) & 63]))->name);
+      cur = (&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->parent;
+    }
+    uint64_t psp = res;
+    int32_t ff_1 = (int32_t)ff;
+    const char *nms = (const char *)(&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->name;
+    uint64_t nspv_1 = (uint64_t)(&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span;
+    uint64_t pspv = (uint64_t)psp;
+    if ((obs_active() != 0) && (ff_1 != NO_ID) && (nms != NULL) && (nspv_1 != (uint64_t)0)) {
+      Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)ff_1) >> 6].data[((uint32_t)(int32_t)ff_1) & 63]));
+      uint16_t bl = (fp->body_len > (uint32_t)0) ? ((fp->body_len < (uint32_t)65535) ? (uint16_t)fp->body_len : (uint16_t)65535) : SPAN_LEN((uint64_t)nspv_1);
+      uint64_t bv = (nspv_1 != (uint64_t)0) ? MK_SPAN((uint16_t)SPAN_FILE((uint64_t)nspv_1), (uint32_t)SPAN_OFF((uint64_t)nspv_1), (uint16_t)bl) : (uint64_t)0;
+      char sbuf[256] = {0};
+      int pos = snprintf(sbuf, sizeof(sbuf), "fun %s", nms);
+      if (fp->curry == NO_ID) {
+        char *sb = (char *)sbuf;
+        int bz = (int)sizeof(sbuf);
+        int p = (int)pos;
+        int32_t cf = (int32_t)ff_1;
+        Fn *fp_1 = (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]));
+        int nlo = (fp_1->nparams > 0) ? (((&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.len != (int32_t)0) ? (7 + (int)(&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.len) : (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->nparams) : 0;
+        if (p < (bz - 10)) {
+          p = p + snprintf(sb + p, (size_t)(bz - p), "(");
+        }
+        for (int i = 0; i < nlo; i++) {
+          int32_t pv = (((&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.len != (int32_t)0) && (i >= 7)) ? (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.data[i - 7] : (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->params[i];
+          if ((i > 0) && (p < (bz - 20))) {
+            p = p + snprintf(sb + p, (size_t)(bz - p), ", ");
+          }
+          if (p < (bz - 20)) {
+            p = p + snprintf(sb + p, (size_t)(bz - p), "%s", (&(L.vars.pages.data[((uint32_t)(int32_t)pv) >> 6].data[((uint32_t)(int32_t)pv) & 63]))->name);
+          }
+          int32_t pt = (&(L.vars.pages.data[((uint32_t)(int32_t)pv) >> 6].data[((uint32_t)(int32_t)pv) & 63]))->type;
+          if ((pt != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)pt) >> 6].data[((uint32_t)(int32_t)pt) & 63]))->k == N_VAR) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)pt) >> 6].data[((uint32_t)(int32_t)pt) & 63]))->vr != NO_ID) && (p < (bz - 20))) {
+            p = p + snprintf(sb + p, (size_t)(bz - p), ": %s", (&(L.vars.pages.data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)pt) >> 6].data[((uint32_t)(int32_t)pt) & 63]))->vr) >> 6].data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)pt) >> 6].data[((uint32_t)(int32_t)pt) & 63]))->vr) & 63]))->name);
+          }
+        }
+        if ((fp_1->vararg != 0) && (p < (bz - 10))) {
+          p = p + snprintf(sb + p, (size_t)(bz - p), "%s...", (nlo > 0) ? (const char *)", " : (const char *)"");
+        }
+        if (p < (bz - 5)) {
+          p = p + snprintf(sb + p, (size_t)(bz - p), ")");
+        }
+        int32_t rt = fp_1->ret_type;
+        if ((rt != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)rt) >> 6].data[((uint32_t)(int32_t)rt) & 63]))->k == N_VAR) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)rt) >> 6].data[((uint32_t)(int32_t)rt) & 63]))->vr != NO_ID) && (p < (bz - 10))) {
+          p = p + snprintf(sb + p, (size_t)(bz - p), ": %s", (&(L.vars.pages.data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)rt) >> 6].data[((uint32_t)(int32_t)rt) & 63]))->vr) >> 6].data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)rt) >> 6].data[((uint32_t)(int32_t)rt) & 63]))->vr) & 63]))->name);
+        }
+        pos = p;
+      } else {
+        int32_t cur_f = ff_1;
+        while (cur_f != NO_ID) {
+          char *sb = (char *)sbuf;
+          int bz = (int)sizeof(sbuf);
+          int p = (int)pos;
+          int32_t cf = (int32_t)cur_f;
+          Fn *fp_1 = (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]));
+          int nlo = (fp_1->nparams > 0) ? (((&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.len != (int32_t)0) ? (7 + (int)(&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.len) : (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->nparams) : 0;
+          bool bare = (nlo == 1) && (fp_1->vararg == 0) && (fp_1->ret_type == NO_ID) && ((&(L.vars.pages.data[((uint32_t)(int32_t)((((&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.len != (int32_t)0) && false) ? (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.data[-7] : (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->params[0])) >> 6].data[((uint32_t)(int32_t)((((&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.len != (int32_t)0) && false) ? (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.data[-7] : (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->params[0])) & 63]))->type == NO_ID);
+          if (bare) {
+            if (p < (bz - 10)) {
+              p = p + snprintf(sb + p, (size_t)(bz - p), " %s", (&(L.vars.pages.data[((uint32_t)(int32_t)((((&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.len != (int32_t)0) && false) ? (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.data[-7] : (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->params[0])) >> 6].data[((uint32_t)(int32_t)((((&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.len != (int32_t)0) && false) ? (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.data[-7] : (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->params[0])) & 63]))->name);
+            }
+          } else {
+            if (p < (bz - 10)) {
+              p = p + snprintf(sb + p, (size_t)(bz - p), " ");
+            }
+            if (p < (bz - 10)) {
+              p = p + snprintf(sb + p, (size_t)(bz - p), "(");
+            }
+            for (int i = 0; i < nlo; i++) {
+              int32_t pv = (((&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.len != (int32_t)0) && (i >= 7)) ? (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.data[i - 7] : (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->params[i];
+              if ((i > 0) && (p < (bz - 20))) {
+                p = p + snprintf(sb + p, (size_t)(bz - p), ", ");
+              }
+              if (p < (bz - 20)) {
+                p = p + snprintf(sb + p, (size_t)(bz - p), "%s", (&(L.vars.pages.data[((uint32_t)(int32_t)pv) >> 6].data[((uint32_t)(int32_t)pv) & 63]))->name);
+              }
+              int32_t pt = (&(L.vars.pages.data[((uint32_t)(int32_t)pv) >> 6].data[((uint32_t)(int32_t)pv) & 63]))->type;
+              if ((pt != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)pt) >> 6].data[((uint32_t)(int32_t)pt) & 63]))->k == N_VAR) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)pt) >> 6].data[((uint32_t)(int32_t)pt) & 63]))->vr != NO_ID) && (p < (bz - 20))) {
+                p = p + snprintf(sb + p, (size_t)(bz - p), ": %s", (&(L.vars.pages.data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)pt) >> 6].data[((uint32_t)(int32_t)pt) & 63]))->vr) >> 6].data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)pt) >> 6].data[((uint32_t)(int32_t)pt) & 63]))->vr) & 63]))->name);
+              }
+            }
+            if ((fp_1->vararg != 0) && (p < (bz - 10))) {
+              p = p + snprintf(sb + p, (size_t)(bz - p), "%s...", (nlo > 0) ? (const char *)", " : (const char *)"");
+            }
+            if (p < (bz - 5)) {
+              p = p + snprintf(sb + p, (size_t)(bz - p), ")");
+            }
+            int32_t rt = fp_1->ret_type;
+            if ((rt != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)rt) >> 6].data[((uint32_t)(int32_t)rt) & 63]))->k == N_VAR) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)rt) >> 6].data[((uint32_t)(int32_t)rt) & 63]))->vr != NO_ID) && (p < (bz - 10))) {
+              p = p + snprintf(sb + p, (size_t)(bz - p), ": %s", (&(L.vars.pages.data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)rt) >> 6].data[((uint32_t)(int32_t)rt) & 63]))->vr) >> 6].data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)rt) >> 6].data[((uint32_t)(int32_t)rt) & 63]))->vr) & 63]))->name);
+            }
+          }
+          pos = p;
+          cur_f = (&(L.fns.pages.data[((uint32_t)(int32_t)cur_f) >> 6].data[((uint32_t)(int32_t)cur_f) & 63]))->curry;
+        }
       }
-      int32_t pt = (&(L.vars.pages.data[((uint32_t)(int32_t)pv) >> 6].data[((uint32_t)(int32_t)pv) & 63]))->type;
-      if ((pt != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)pt) >> 6].data[((uint32_t)(int32_t)pt) & 63]))->k == N_VAR) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)pt) >> 6].data[((uint32_t)(int32_t)pt) & 63]))->vr != NO_ID) && (pos < 230)) {
-        pos = pos + snprintf(sbuf + pos, (size_t)(250 - pos), ": %s", (&(L.vars.pages.data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)pt) >> 6].data[((uint32_t)(int32_t)pt) & 63]))->vr) >> 6].data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)pt) >> 6].data[((uint32_t)(int32_t)pt) & 63]))->vr) & 63]))->name);
-      }
+      (void)pos;
+      obs_add_symbol(nms, nspv_1, bv, pspv, (uint8_t)1, sbuf);
+      obs_add_ref(nspv_1, nspv_1, sym_intern(nms), (uint8_t)2);
     }
-    if ((fp->vararg != 0) && (pos < 230)) {
-      pos = pos + snprintf(sbuf + pos, (size_t)(250 - pos), "%s...", (nlo > 0) ? (const char *)", " : (const char *)"");
-    }
-    if (pos < 250) {
-      pos = pos + snprintf(sbuf + pos, (size_t)(255 - pos), ")");
-    }
-    int32_t rt = fp->ret_type;
-    if ((rt != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)rt) >> 6].data[((uint32_t)(int32_t)rt) & 63]))->k == N_VAR) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)rt) >> 6].data[((uint32_t)(int32_t)rt) & 63]))->vr != NO_ID) && (pos < 245)) {
-      int _ = snprintf(sbuf + pos, (size_t)(255 - pos), ": %s", (&(L.vars.pages.data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)rt) >> 6].data[((uint32_t)(int32_t)rt) & 63]))->vr) >> 6].data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)rt) >> 6].data[((uint32_t)(int32_t)rt) & 63]))->vr) & 63]))->name);
-      (void)_;
-    }
-    obs_add_symbol((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->name, (&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span, bv, psp, (uint8_t)1, sbuf);
-    obs_add_ref((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span, (&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span, sym_intern((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->name), (uint8_t)2);
   }
+  (void)nspv;
   if (iskw("in") != 0) {
     if ((&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->kind == V_GLOBAL) {
       lerr(line, "internal: global binding with in");
@@ -11632,6 +12043,7 @@ static int32_t parse_fn_def(int allow_stmt) {
   const int32_t n = id;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->vr = v;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->a = init;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->span = nsp;
   return n;
 }
 
@@ -11711,6 +12123,7 @@ static int32_t named_head(int32_t head, const char *nm, int line) {
   v->sa_fn = NO_ID;
   v->ovar = NO_ID;
   v->oidx = 0;
+  v->shared = 0;
   int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
   uint64_t res_1 = (uint64_t)0;
   if (L.lexing != 0) {
@@ -12654,6 +13067,7 @@ static int32_t finish_decl(int32_t v, int32_t init, int line, int allow_stmt, co
   const int32_t n = id;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->vr = v;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->a = init;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->span = (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->decl_span;
   return n;
 }
 
@@ -12853,6 +13267,7 @@ static int32_t parse_head_decl(char *nm_out, int bindk, int32_t *out_v, uint64_t
     v->sa_fn = NO_ID;
     v->ovar = NO_ID;
     v->oidx = 0;
+    v->shared = 0;
     int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
     uint64_t res_1 = (uint64_t)0;
     if (L.lexing != 0) {
@@ -12995,6 +13410,17 @@ static int32_t parse_head_decl(char *nm_out, int bindk, int32_t *out_v, uint64_t
 
 static int32_t parse_head_def(int allow_stmt, int bindk) {
   int line = peek()->line;
+  Tok *htok = peek();
+  int skind = (bindk == 2) ? 3 : 2;
+  if (htok->k == TK_ID) {
+    if (strcmp(htok->s, "meta") == 0) {
+      skind = 6;
+    } else {
+      if ((strcmp(htok->s, "type") == 0) || (strcmp(htok->s, "union") == 0) || (strcmp(htok->s, "struct") == 0) || (strcmp(htok->s, "enum") == 0)) {
+        skind = 5;
+      }
+    }
+  }
   char nm[48] = {0};
   int32_t v = NO_ID;
   uint64_t nsp = (uint64_t)0;
@@ -13019,6 +13445,7 @@ static int32_t parse_head_def(int allow_stmt, int bindk) {
     v_1->sa_fn = NO_ID;
     v_1->ovar = NO_ID;
     v_1->oidx = 0;
+    v_1->shared = 0;
     int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
     uint64_t res = (uint64_t)0;
     if (L.lexing != 0) {
@@ -13076,10 +13503,19 @@ static int32_t parse_head_def(int allow_stmt, int bindk) {
     (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->decl_span = nsp;
   }
   int32_t vv = (int32_t)v;
-  uint8_t kv = (uint8_t)((bindk == 2) ? 3 : 2);
+  uint8_t kv = (uint8_t)skind;
   uint64_t bv = (uint64_t)(uint64_t)0;
   if ((obs_active() != 0) && (vv != NO_ID) && ((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span != (uint64_t)0)) {
-    uint64_t psp = ((L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)(int32_t)L.cur) >> 6].data[((uint32_t)(int32_t)L.cur) & 63]))->is_main == 0)) ? (&(L.fns.pages.data[((uint32_t)(int32_t)L.cur) >> 6].data[((uint32_t)(int32_t)L.cur) & 63]))->decl_span : (uint64_t)0;
+    int32_t cur = (int32_t)L.cur;
+    uint64_t res = (uint64_t)0;
+    while ((cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->is_main == 0)) {
+      if (((&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->obs_named != (uint8_t)0) && ((&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->decl_span != (uint64_t)0)) {
+        res = (&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->decl_span;
+        break;
+      }
+      cur = (&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->parent;
+    }
+    uint64_t psp = res;
     obs_add_symbol((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->name, (&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span, bv, psp, kv, NULL);
     obs_add_ref((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span, (&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span, sym_intern((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->name), (uint8_t)2);
   }
@@ -13209,6 +13645,7 @@ static int32_t copy_node(int32_t nid) {
     v->sa_fn = NO_ID;
     v->ovar = NO_ID;
     v->oidx = 0;
+    v->shared = 0;
     int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
     uint64_t res_1 = (uint64_t)0;
     if (L.lexing != 0) {
@@ -13723,6 +14160,7 @@ static int32_t sig_head(int32_t head, int32_t sig, int line) {
   v->sa_fn = NO_ID;
   v->ovar = NO_ID;
   v->oidx = 0;
+  v->shared = 0;
   int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
   uint64_t res = (uint64_t)0;
   if (L.lexing != 0) {
@@ -14700,7 +15138,8 @@ static int32_t parse_decorated(int allow_stmt) {
     int32_t v = NO_ID;
     int32_t init = NO_ID;
     if ((int)(head_def_name(L.pos, 0) > 0) != 0) {
-      init = parse_head_decl(nm, (is_var != 0) ? 2 : 1, &v, NULL);
+      uint64_t nsp = (uint64_t)0;
+      init = parse_head_decl(nm, (is_var != 0) ? 2 : 1, &v, &nsp);
       init = decorate(init, words, nw, nm, line);
       if (v == NO_ID) {
         const char *cs = (const char *)nm;
@@ -14722,6 +15161,7 @@ static int32_t parse_decorated(int allow_stmt) {
         v_1->sa_fn = NO_ID;
         v_1->ovar = NO_ID;
         v_1->oidx = 0;
+        v_1->shared = 0;
         int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
         uint64_t res = (uint64_t)0;
         if (L.lexing != 0) {
@@ -14775,7 +15215,28 @@ static int32_t parse_decorated(int allow_stmt) {
         (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->is_var = is_var;
         (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->worded = 1;
       }
+      if (nsp != (uint64_t)0) {
+        (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->decl_span = nsp;
+      }
+      int32_t vv = (int32_t)v;
+      uint8_t kv = (uint8_t)((is_var != 0) ? 3 : 2);
+      uint64_t bv = (uint64_t)(uint64_t)0;
+      if ((obs_active() != 0) && (vv != NO_ID) && ((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span != (uint64_t)0)) {
+        int32_t cur = (int32_t)L.cur;
+        uint64_t res = (uint64_t)0;
+        while ((cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->is_main == 0)) {
+          if (((&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->obs_named != (uint8_t)0) && ((&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->decl_span != (uint64_t)0)) {
+            res = (&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->decl_span;
+            break;
+          }
+          cur = (&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->parent;
+        }
+        uint64_t psp = res;
+        obs_add_symbol((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->name, (&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span, bv, psp, kv, NULL);
+        obs_add_ref((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span, (&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span, sym_intern((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->name), (uint8_t)2);
+      }
     } else {
+      uint64_t nsp = peek()->span;
       snprintf(nm, 48, "%s", peek()->s);
       L.pos = L.pos + 1;
       int32_t ty = NO_ID;
@@ -14805,6 +15266,7 @@ static int32_t parse_decorated(int allow_stmt) {
         v_1->sa_fn = NO_ID;
         v_1->ovar = NO_ID;
         v_1->oidx = 0;
+        v_1->shared = 0;
         int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
         uint64_t res = (uint64_t)0;
         if (L.lexing != 0) {
@@ -14937,6 +15399,7 @@ static int32_t parse_decorated(int allow_stmt) {
         v_1->sa_fn = NO_ID;
         v_1->ovar = NO_ID;
         v_1->oidx = 0;
+        v_1->shared = 0;
         int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
         uint64_t res = (uint64_t)0;
         if (L.lexing != 0) {
@@ -14989,10 +15452,29 @@ static int32_t parse_decorated(int allow_stmt) {
         v = v_2;
         (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->is_var = is_var;
       }
+      (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->decl_span = nsp;
+      int32_t vv = (int32_t)v;
+      uint8_t kv = (uint8_t)((is_var != 0) ? 3 : 2);
+      uint64_t bv = (uint64_t)(uint64_t)0;
+      if ((obs_active() != 0) && (vv != NO_ID) && ((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span != (uint64_t)0)) {
+        int32_t cur = (int32_t)L.cur;
+        uint64_t res = (uint64_t)0;
+        while ((cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->is_main == 0)) {
+          if (((&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->obs_named != (uint8_t)0) && ((&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->decl_span != (uint64_t)0)) {
+            res = (&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->decl_span;
+            break;
+          }
+          cur = (&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->parent;
+        }
+        uint64_t psp = res;
+        obs_add_symbol((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->name, (&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span, bv, psp, kv, NULL);
+        obs_add_ref((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span, (&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span, sym_intern((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->name), (uint8_t)2);
+      }
     }
     return finish_decl(v, init, line, allow_stmt, nm);
   }
   L.pos = L.pos + 1;
+  uint64_t nsp = peek()->span;
   char nm[48] = {0};
   snprintf(nm, 48, "%s", peek()->s);
   L.pos = L.pos + 1;
@@ -15015,6 +15497,7 @@ static int32_t parse_decorated(int allow_stmt) {
   v->sa_fn = NO_ID;
   v->ovar = NO_ID;
   v->oidx = 0;
+  v->shared = 0;
   int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
   uint64_t res = (uint64_t)0;
   if (L.lexing != 0) {
@@ -15065,10 +15548,126 @@ static int32_t parse_decorated(int allow_stmt) {
     L.gcount = L.gcount + 1;
   }
   (&(L.vars.pages.data[((uint32_t)(int32_t)v_1) >> 6].data[((uint32_t)(int32_t)v_1) & 63]))->selfref = 1;
+  (&(L.vars.pages.data[((uint32_t)(int32_t)v_1) >> 6].data[((uint32_t)(int32_t)v_1) & 63]))->decl_span = nsp;
   int32_t f = new_fn(nm);
   (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->nparams = -1;
+  (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->decl_span = nsp;
+  (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->obs_named = (uint8_t)1;
   L.def_body = 1;
   int32_t fnode = parse_fn(f, line);
+  int32_t ff = (int32_t)f;
+  int32_t vv = (int32_t)v_1;
+  uint64_t nspv = (uint64_t)nsp;
+  if ((obs_active() != 0) && (ff != NO_ID) && (vv != NO_ID) && ((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span != (uint64_t)0)) {
+    int32_t cur = (int32_t)(&(L.fns.pages.data[((uint32_t)(int32_t)ff) >> 6].data[((uint32_t)(int32_t)ff) & 63]))->parent;
+    uint64_t res_1 = (uint64_t)0;
+    while ((cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->is_main == 0)) {
+      if (((&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->obs_named != (uint8_t)0) && ((&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->decl_span != (uint64_t)0)) {
+        res_1 = (&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->decl_span;
+        break;
+      }
+      cur = (&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->parent;
+    }
+    uint64_t psp = res_1;
+    int32_t ff_1 = (int32_t)ff;
+    const char *nms = (const char *)(&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->name;
+    uint64_t nspv_1 = (uint64_t)(&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span;
+    uint64_t pspv = (uint64_t)psp;
+    if ((obs_active() != 0) && (ff_1 != NO_ID) && (nms != NULL) && (nspv_1 != (uint64_t)0)) {
+      Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)ff_1) >> 6].data[((uint32_t)(int32_t)ff_1) & 63]));
+      uint16_t bl = (fp->body_len > (uint32_t)0) ? ((fp->body_len < (uint32_t)65535) ? (uint16_t)fp->body_len : (uint16_t)65535) : SPAN_LEN((uint64_t)nspv_1);
+      uint64_t bv = (nspv_1 != (uint64_t)0) ? MK_SPAN((uint16_t)SPAN_FILE((uint64_t)nspv_1), (uint32_t)SPAN_OFF((uint64_t)nspv_1), (uint16_t)bl) : (uint64_t)0;
+      char sbuf[256] = {0};
+      int pos = snprintf(sbuf, sizeof(sbuf), "fun %s", nms);
+      if (fp->curry == NO_ID) {
+        char *sb = (char *)sbuf;
+        int bz = (int)sizeof(sbuf);
+        int p = (int)pos;
+        int32_t cf = (int32_t)ff_1;
+        Fn *fp_1 = (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]));
+        int nlo = (fp_1->nparams > 0) ? (((&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.len != (int32_t)0) ? (7 + (int)(&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.len) : (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->nparams) : 0;
+        if (p < (bz - 10)) {
+          p = p + snprintf(sb + p, (size_t)(bz - p), "(");
+        }
+        for (int i = 0; i < nlo; i++) {
+          int32_t pv = (((&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.len != (int32_t)0) && (i >= 7)) ? (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.data[i - 7] : (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->params[i];
+          if ((i > 0) && (p < (bz - 20))) {
+            p = p + snprintf(sb + p, (size_t)(bz - p), ", ");
+          }
+          if (p < (bz - 20)) {
+            p = p + snprintf(sb + p, (size_t)(bz - p), "%s", (&(L.vars.pages.data[((uint32_t)(int32_t)pv) >> 6].data[((uint32_t)(int32_t)pv) & 63]))->name);
+          }
+          int32_t pt = (&(L.vars.pages.data[((uint32_t)(int32_t)pv) >> 6].data[((uint32_t)(int32_t)pv) & 63]))->type;
+          if ((pt != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)pt) >> 6].data[((uint32_t)(int32_t)pt) & 63]))->k == N_VAR) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)pt) >> 6].data[((uint32_t)(int32_t)pt) & 63]))->vr != NO_ID) && (p < (bz - 20))) {
+            p = p + snprintf(sb + p, (size_t)(bz - p), ": %s", (&(L.vars.pages.data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)pt) >> 6].data[((uint32_t)(int32_t)pt) & 63]))->vr) >> 6].data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)pt) >> 6].data[((uint32_t)(int32_t)pt) & 63]))->vr) & 63]))->name);
+          }
+        }
+        if ((fp_1->vararg != 0) && (p < (bz - 10))) {
+          p = p + snprintf(sb + p, (size_t)(bz - p), "%s...", (nlo > 0) ? (const char *)", " : (const char *)"");
+        }
+        if (p < (bz - 5)) {
+          p = p + snprintf(sb + p, (size_t)(bz - p), ")");
+        }
+        int32_t rt = fp_1->ret_type;
+        if ((rt != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)rt) >> 6].data[((uint32_t)(int32_t)rt) & 63]))->k == N_VAR) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)rt) >> 6].data[((uint32_t)(int32_t)rt) & 63]))->vr != NO_ID) && (p < (bz - 10))) {
+          p = p + snprintf(sb + p, (size_t)(bz - p), ": %s", (&(L.vars.pages.data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)rt) >> 6].data[((uint32_t)(int32_t)rt) & 63]))->vr) >> 6].data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)rt) >> 6].data[((uint32_t)(int32_t)rt) & 63]))->vr) & 63]))->name);
+        }
+        pos = p;
+      } else {
+        int32_t cur_f = ff_1;
+        while (cur_f != NO_ID) {
+          char *sb = (char *)sbuf;
+          int bz = (int)sizeof(sbuf);
+          int p = (int)pos;
+          int32_t cf = (int32_t)cur_f;
+          Fn *fp_1 = (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]));
+          int nlo = (fp_1->nparams > 0) ? (((&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.len != (int32_t)0) ? (7 + (int)(&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.len) : (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->nparams) : 0;
+          bool bare = (nlo == 1) && (fp_1->vararg == 0) && (fp_1->ret_type == NO_ID) && ((&(L.vars.pages.data[((uint32_t)(int32_t)((((&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.len != (int32_t)0) && false) ? (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.data[-7] : (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->params[0])) >> 6].data[((uint32_t)(int32_t)((((&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.len != (int32_t)0) && false) ? (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.data[-7] : (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->params[0])) & 63]))->type == NO_ID);
+          if (bare) {
+            if (p < (bz - 10)) {
+              p = p + snprintf(sb + p, (size_t)(bz - p), " %s", (&(L.vars.pages.data[((uint32_t)(int32_t)((((&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.len != (int32_t)0) && false) ? (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.data[-7] : (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->params[0])) >> 6].data[((uint32_t)(int32_t)((((&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.len != (int32_t)0) && false) ? (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.data[-7] : (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->params[0])) & 63]))->name);
+            }
+          } else {
+            if (p < (bz - 10)) {
+              p = p + snprintf(sb + p, (size_t)(bz - p), " ");
+            }
+            if (p < (bz - 10)) {
+              p = p + snprintf(sb + p, (size_t)(bz - p), "(");
+            }
+            for (int i = 0; i < nlo; i++) {
+              int32_t pv = (((&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.len != (int32_t)0) && (i >= 7)) ? (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->overs.data[i - 7] : (&(L.fns.pages.data[((uint32_t)(int32_t)cf) >> 6].data[((uint32_t)(int32_t)cf) & 63]))->params[i];
+              if ((i > 0) && (p < (bz - 20))) {
+                p = p + snprintf(sb + p, (size_t)(bz - p), ", ");
+              }
+              if (p < (bz - 20)) {
+                p = p + snprintf(sb + p, (size_t)(bz - p), "%s", (&(L.vars.pages.data[((uint32_t)(int32_t)pv) >> 6].data[((uint32_t)(int32_t)pv) & 63]))->name);
+              }
+              int32_t pt = (&(L.vars.pages.data[((uint32_t)(int32_t)pv) >> 6].data[((uint32_t)(int32_t)pv) & 63]))->type;
+              if ((pt != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)pt) >> 6].data[((uint32_t)(int32_t)pt) & 63]))->k == N_VAR) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)pt) >> 6].data[((uint32_t)(int32_t)pt) & 63]))->vr != NO_ID) && (p < (bz - 20))) {
+                p = p + snprintf(sb + p, (size_t)(bz - p), ": %s", (&(L.vars.pages.data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)pt) >> 6].data[((uint32_t)(int32_t)pt) & 63]))->vr) >> 6].data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)pt) >> 6].data[((uint32_t)(int32_t)pt) & 63]))->vr) & 63]))->name);
+              }
+            }
+            if ((fp_1->vararg != 0) && (p < (bz - 10))) {
+              p = p + snprintf(sb + p, (size_t)(bz - p), "%s...", (nlo > 0) ? (const char *)", " : (const char *)"");
+            }
+            if (p < (bz - 5)) {
+              p = p + snprintf(sb + p, (size_t)(bz - p), ")");
+            }
+            int32_t rt = fp_1->ret_type;
+            if ((rt != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)rt) >> 6].data[((uint32_t)(int32_t)rt) & 63]))->k == N_VAR) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)rt) >> 6].data[((uint32_t)(int32_t)rt) & 63]))->vr != NO_ID) && (p < (bz - 10))) {
+              p = p + snprintf(sb + p, (size_t)(bz - p), ": %s", (&(L.vars.pages.data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)rt) >> 6].data[((uint32_t)(int32_t)rt) & 63]))->vr) >> 6].data[((uint32_t)(int32_t)(&(L.nodes.pages.data[((uint32_t)(int32_t)rt) >> 6].data[((uint32_t)(int32_t)rt) & 63]))->vr) & 63]))->name);
+            }
+          }
+          pos = p;
+          cur_f = (&(L.fns.pages.data[((uint32_t)(int32_t)cur_f) >> 6].data[((uint32_t)(int32_t)cur_f) & 63]))->curry;
+        }
+      }
+      (void)pos;
+      obs_add_symbol(nms, nspv_1, bv, pspv, (uint8_t)1, sbuf);
+      obs_add_ref(nspv_1, nspv_1, sym_intern(nms), (uint8_t)2);
+    }
+  }
+  (void)nspv;
   L.deco_fn = f;
   int32_t init = decorate(fnode, words, nw, nm, line);
   L.deco_fn = NO_ID;
@@ -15103,6 +15702,7 @@ static int32_t parse_def_table(int allow_stmt) {
   v->sa_fn = NO_ID;
   v->ovar = NO_ID;
   v->oidx = 0;
+  v->shared = 0;
   int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
   uint64_t res = (uint64_t)0;
   if (L.lexing != 0) {
@@ -15157,7 +15757,16 @@ static int32_t parse_def_table(int allow_stmt) {
   uint8_t kv = (uint8_t)2;
   uint64_t bv = (uint64_t)(uint64_t)0;
   if ((obs_active() != 0) && (vv != NO_ID) && ((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span != (uint64_t)0)) {
-    uint64_t psp = ((L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)(int32_t)L.cur) >> 6].data[((uint32_t)(int32_t)L.cur) & 63]))->is_main == 0)) ? (&(L.fns.pages.data[((uint32_t)(int32_t)L.cur) >> 6].data[((uint32_t)(int32_t)L.cur) & 63]))->decl_span : (uint64_t)0;
+    int32_t cur = (int32_t)L.cur;
+    uint64_t res_1 = (uint64_t)0;
+    while ((cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->is_main == 0)) {
+      if (((&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->obs_named != (uint8_t)0) && ((&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->decl_span != (uint64_t)0)) {
+        res_1 = (&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->decl_span;
+        break;
+      }
+      cur = (&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->parent;
+    }
+    uint64_t psp = res_1;
     obs_add_symbol((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->name, (&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span, bv, psp, kv, NULL);
     obs_add_ref((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span, (&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span, sym_intern((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->name), (uint8_t)2);
   }
@@ -15224,6 +15833,7 @@ static int32_t parse_def_table(int allow_stmt) {
   const int32_t n = id;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->vr = v_1;
   (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->a = init;
+  (&(L.nodes.pages.data[((uint32_t)(int32_t)n) >> 6].data[((uint32_t)(int32_t)n) & 63]))->span = nsp;
   return n;
 }
 
@@ -15256,6 +15866,7 @@ static int32_t scope_var(int32_t h, const char *nm) {
   v->sa_fn = NO_ID;
   v->ovar = NO_ID;
   v->oidx = 0;
+  v->shared = 0;
   int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
   uint64_t res = (uint64_t)0;
   if (L.lexing != 0) {
@@ -18100,6 +18711,7 @@ static void finish_over(int32_t f, int line) {
   v->sa_fn = NO_ID;
   v->ovar = NO_ID;
   v->oidx = 0;
+  v->shared = 0;
   int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
   uint64_t res = (uint64_t)0;
   if (L.lexing != 0) {
@@ -19404,6 +20016,7 @@ static void parse_param(int32_t f, int line) {
   v->sa_fn = NO_ID;
   v->ovar = NO_ID;
   v->oidx = 0;
+  v->shared = 0;
   int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
   uint64_t res = (uint64_t)0;
   if (L.lexing != 0) {
@@ -19453,7 +20066,16 @@ static void parse_param(int32_t f, int line) {
   uint8_t kv = (uint8_t)4;
   uint64_t bv = (uint64_t)(uint64_t)0;
   if ((obs_active() != 0) && (vv != NO_ID) && ((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span != (uint64_t)0)) {
-    uint64_t psp_1 = ((L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)(int32_t)L.cur) >> 6].data[((uint32_t)(int32_t)L.cur) & 63]))->is_main == 0)) ? (&(L.fns.pages.data[((uint32_t)(int32_t)L.cur) >> 6].data[((uint32_t)(int32_t)L.cur) & 63]))->decl_span : (uint64_t)0;
+    int32_t cur = (int32_t)L.cur;
+    uint64_t res_1 = (uint64_t)0;
+    while ((cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->is_main == 0)) {
+      if (((&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->obs_named != (uint8_t)0) && ((&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->decl_span != (uint64_t)0)) {
+        res_1 = (&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->decl_span;
+        break;
+      }
+      cur = (&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->parent;
+    }
+    uint64_t psp_1 = res_1;
     obs_add_symbol((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->name, (&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span, bv, psp_1, kv, NULL);
     obs_add_ref((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span, (&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span, sym_intern((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->name), (uint8_t)2);
   }
@@ -19527,6 +20149,7 @@ static int32_t parse_fn(int32_t f_in, int line) {
       v->sa_fn = NO_ID;
       v->ovar = NO_ID;
       v->oidx = 0;
+      v->shared = 0;
       int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
       uint64_t res = (uint64_t)0;
       if (L.lexing != 0) {
@@ -19576,7 +20199,16 @@ static int32_t parse_fn(int32_t f_in, int line) {
       uint8_t kv = (uint8_t)4;
       uint64_t bv = (uint64_t)(uint64_t)0;
       if ((obs_active() != 0) && (vv != NO_ID) && ((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span != (uint64_t)0)) {
-        uint64_t psp_1 = ((L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)(int32_t)L.cur) >> 6].data[((uint32_t)(int32_t)L.cur) & 63]))->is_main == 0)) ? (&(L.fns.pages.data[((uint32_t)(int32_t)L.cur) >> 6].data[((uint32_t)(int32_t)L.cur) & 63]))->decl_span : (uint64_t)0;
+        int32_t cur = (int32_t)L.cur;
+        uint64_t res_1 = (uint64_t)0;
+        while ((cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->is_main == 0)) {
+          if (((&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->obs_named != (uint8_t)0) && ((&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->decl_span != (uint64_t)0)) {
+            res_1 = (&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->decl_span;
+            break;
+          }
+          cur = (&(L.fns.pages.data[((uint32_t)(int32_t)cur) >> 6].data[((uint32_t)(int32_t)cur) & 63]))->parent;
+        }
+        uint64_t psp_1 = res_1;
         obs_add_symbol((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->name, (&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span, bv, psp_1, kv, NULL);
         obs_add_ref((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span, (&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->decl_span, sym_intern((&(L.vars.pages.data[((uint32_t)(int32_t)vv) >> 6].data[((uint32_t)(int32_t)vv) & 63]))->name), (uint8_t)2);
       }
@@ -20016,6 +20648,7 @@ static int32_t parse_block(int line) {
   v->sa_fn = NO_ID;
   v->ovar = NO_ID;
   v->oidx = 0;
+  v->shared = 0;
   int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
   uint64_t res = (uint64_t)0;
   if (L.lexing != 0) {
@@ -20137,81 +20770,91 @@ static void prescan(void) {
     if ((depth == 0) && (linestart != 0)) {
       bool is_let_fn = (t->k == TK_KW) && (strcmp(t->s, "let") == 0) && (L.toks.data[i + 1].k == TK_ID) && (L.toks.data[i + 2].k == TK_OP) && (strcmp(L.toks.data[i + 2].s, "=") == 0) && (((L.toks.data[i + 3].k == TK_KW) && (strcmp(L.toks.data[i + 3].s, "fun") == 0) && (fn_has_body(i + 4) != 0)) || (lambda_ahead(i + 3) != 0));
       if (is_let_fn || ((int)((is_fn_def_any(i) != 0) && (L.toks.data[i + 1].k == TK_ID)) != 0)) {
+        int dup = 0;
         int32_t v = L.scope;
         while (v != NO_ID) {
           if (((&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->kind == V_NONE) && ((&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->sfn != NO_ID) && (strcmp((&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->name, L.toks.data[i + 1].s) == 0)) {
+            if (L.recover_mode != 0) {
+              rec_err(L.toks.data[i + 1].span, t->line, DK_SYNTAX, "top-level function '%s' defined twice", (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->name);
+              dup = 1;
+              break;
+            }
             lerr(t->line, "top-level function '%s' defined twice", (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->name);
           }
           v = (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->next;
         }
-        int32_t f = new_fn(L.toks.data[i + 1].s);
-        (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->nparams = -1;
-        (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->file = t->file;
-        (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->line = t->line;
-        (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->decl_span = L.toks.data[i + 1].span;
-        const int32_t vid = L.vars.len;
-        Var *v_1 = Vars_alloc(&L.vars);
-        snprintf(v_1->name, 48, "%s", (const char *)L.toks.data[i + 1].s);
-        v_1->fn = L.cur;
-        v_1->kind = (int)V_NONE;
-        v_1->next = L.scope;
-        L.scope = vid;
-        v_1->vreg = NO_ID;
-        v_1->p_reg = (int8_t)-1;
-        v_1->s_slot = (int16_t)0;
-        v_1->sfn = NO_ID;
-        v_1->type = NO_ID;
-        v_1->pv = NO_ID;
-        v_1->sa_grp = NO_ID;
-        v_1->sa_fn = NO_ID;
-        v_1->ovar = NO_ID;
-        v_1->oidx = 0;
-        int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
-        uint64_t res = (uint64_t)0;
-        if (L.lexing != 0) {
-          uint32_t off = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
-          res = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off, (uint16_t)(uint16_t)1) : (uint64_t)0;
-        } else {
-          if (L.cur_span != (uint64_t)0) {
-            res = L.cur_span;
+        if (dup == 0) {
+          int32_t f = new_fn(L.toks.data[i + 1].s);
+          (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->nparams = -1;
+          (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->obs_named = (uint8_t)1;
+          (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->file = t->file;
+          (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->line = t->line;
+          (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->decl_span = L.toks.data[i + 1].span;
+          const int32_t vid = L.vars.len;
+          Var *v_1 = Vars_alloc(&L.vars);
+          snprintf(v_1->name, 48, "%s", (const char *)L.toks.data[i + 1].s);
+          v_1->fn = L.cur;
+          v_1->kind = (int)V_NONE;
+          v_1->next = L.scope;
+          L.scope = vid;
+          v_1->vreg = NO_ID;
+          v_1->p_reg = (int8_t)-1;
+          v_1->s_slot = (int16_t)0;
+          v_1->sfn = NO_ID;
+          v_1->type = NO_ID;
+          v_1->pv = NO_ID;
+          v_1->sa_grp = NO_ID;
+          v_1->sa_fn = NO_ID;
+          v_1->ovar = NO_ID;
+          v_1->oidx = 0;
+          v_1->shared = 0;
+          int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
+          uint64_t res = (uint64_t)0;
+          if (L.lexing != 0) {
+            uint32_t off = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
+            res = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off, (uint16_t)(uint16_t)1) : (uint64_t)0;
           } else {
-            int ntk = (int)L.toks.len;
-            if (ntk > 0) {
-              int p = L.pos;
-              if ((p >= 0) && (p < ntk) && (L.toks.data[p].line == bline) && (L.toks.data[p].span != (uint64_t)0)) {
-                res = L.toks.data[p].span;
-              } else {
-                if ((p > 0) && ((p - 1) < ntk) && (L.toks.data[p - 1].line == bline) && (L.toks.data[p - 1].span != (uint64_t)0)) {
-                  res = L.toks.data[p - 1].span;
+            if (L.cur_span != (uint64_t)0) {
+              res = L.cur_span;
+            } else {
+              int ntk = (int)L.toks.len;
+              if (ntk > 0) {
+                int p = L.pos;
+                if ((p >= 0) && (p < ntk) && (L.toks.data[p].line == bline) && (L.toks.data[p].span != (uint64_t)0)) {
+                  res = L.toks.data[p].span;
                 } else {
-                  for (int i_1 = 1; i_1 < 17; i_1++) {
-                    if (((p - i_1) >= 0) && ((p - i_1) < ntk) && (L.toks.data[p - i_1].line == bline) && (L.toks.data[p - i_1].span != (uint64_t)0)) {
-                      res = L.toks.data[p - i_1].span;
-                      break;
+                  if ((p > 0) && ((p - 1) < ntk) && (L.toks.data[p - 1].line == bline) && (L.toks.data[p - 1].span != (uint64_t)0)) {
+                    res = L.toks.data[p - 1].span;
+                  } else {
+                    for (int i_1 = 1; i_1 < 17; i_1++) {
+                      if (((p - i_1) >= 0) && ((p - i_1) < ntk) && (L.toks.data[p - i_1].line == bline) && (L.toks.data[p - i_1].span != (uint64_t)0)) {
+                        res = L.toks.data[p - i_1].span;
+                        break;
+                      }
+                      if (((p + i_1) < ntk) && (L.toks.data[p + i_1].line == bline) && (L.toks.data[p + i_1].span != (uint64_t)0)) {
+                        res = L.toks.data[p + i_1].span;
+                        break;
+                      }
                     }
-                    if (((p + i_1) < ntk) && (L.toks.data[p + i_1].line == bline) && (L.toks.data[p + i_1].span != (uint64_t)0)) {
-                      res = L.toks.data[p + i_1].span;
-                      break;
+                    if ((res == (uint64_t)0) && (p >= 0) && (p < ntk) && (L.toks.data[p].span != (uint64_t)0)) {
+                      res = L.toks.data[p].span;
                     }
-                  }
-                  if ((res == (uint64_t)0) && (p >= 0) && (p < ntk) && (L.toks.data[p].span != (uint64_t)0)) {
-                    res = L.toks.data[p].span;
                   }
                 }
               }
-            }
-            if ((res == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
-              res = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
+              if ((res == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
+                res = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
+              }
             }
           }
+          v_1->decl_span = res;
+          L.nbound = L.nbound + 1;
+          v_1->seq = L.nbound;
+          const int32_t v_2 = vid;
+          (&(L.vars.pages.data[((uint32_t)(int32_t)v_2) >> 6].data[((uint32_t)(int32_t)v_2) & 63]))->sfn = (int32_t)f;
+          (&(L.vars.pages.data[((uint32_t)(int32_t)v_2) >> 6].data[((uint32_t)(int32_t)v_2) & 63]))->decl_span = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->decl_span;
+          L.toks.data[i + 1].pre = f;
         }
-        v_1->decl_span = res;
-        L.nbound = L.nbound + 1;
-        v_1->seq = L.nbound;
-        const int32_t v_2 = vid;
-        (&(L.vars.pages.data[((uint32_t)(int32_t)v_2) >> 6].data[((uint32_t)(int32_t)v_2) & 63]))->sfn = (int32_t)f;
-        (&(L.vars.pages.data[((uint32_t)(int32_t)v_2) >> 6].data[((uint32_t)(int32_t)v_2) & 63]))->decl_span = (&(L.fns.pages.data[((uint32_t)(int32_t)f) >> 6].data[((uint32_t)(int32_t)f) & 63]))->decl_span;
-        L.toks.data[i + 1].pre = f;
       }
     }
     linestart = 0;
@@ -20641,13 +21284,9 @@ static void bind_value(int32_t v, int32_t init) {
     }
   }
   Var *vp = (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]));
-  if ((vp->kind == V_GLOBAL) && (vp->top != 2)) {
+  if ((vp->kind == V_GLOBAL) && (vp->top != 2) && (vp->is_var == 0)) {
     vp->top = 2;
-    if (vp->is_var == 0) {
-      asm_global_once(vp->gname);
-    } else {
-      asm_global(vp->gname);
-    }
+    asm_global_once(vp->gname);
   }
 }
 
@@ -20800,6 +21439,7 @@ static void lower_wide_call(int32_t F, int32_t nid) {
       v->sa_fn = NO_ID;
       v->ovar = NO_ID;
       v->oidx = 0;
+      v->shared = 0;
       int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
       uint64_t res = (uint64_t)0;
       if (L.lexing != 0) {
@@ -20934,6 +21574,7 @@ static void lower_wide_call(int32_t F, int32_t nid) {
   v->sa_fn = NO_ID;
   v->ovar = NO_ID;
   v->oidx = 0;
+  v->shared = 0;
   int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
   uint64_t res = (uint64_t)0;
   if (L.lexing != 0) {
@@ -21983,13 +22624,9 @@ static int32_t lower(int32_t F, int32_t nid) {
         int32_t vid = L.vids.data[np->voff + i];
         if (vid != NO_ID) {
           Var *vp = (&(L.vars.pages.data[((uint32_t)(int32_t)vid) >> 6].data[((uint32_t)(int32_t)vid) & 63]));
-          if ((vp->kind == V_GLOBAL) && (vp->top != 2)) {
+          if ((vp->kind == V_GLOBAL) && (vp->top != 2) && (vp->is_var == 0)) {
             vp->top = 2;
-            if (vp->is_var == 0) {
-              asm_global_once(vp->gname);
-            } else {
-              asm_global(vp->gname);
-            }
+            asm_global_once(vp->gname);
           }
         }
       }
@@ -22110,21 +22747,33 @@ static void conv(int32_t F, int32_t nid) {
   switch (np->k) {
     case N_VAR: {
       int32_t v = np->vr;
-      if ((v != NO_ID) && ((&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->kind == V_LOCAL) && ((&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->fn != F)) {
-        if (((&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->is_var != 0) || ((&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->selfref != 0)) {
-          (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->boxed = 1;
+      if ((v != NO_ID) && ((&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->fn != F)) {
+        if ((&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->kind == V_LOCAL) {
+          if (((&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->is_var != 0) || ((&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->selfref != 0)) {
+            (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->boxed = 1;
+          }
+          np->k = N_UPV;
+          np->i = (int64_t)capture_idx(F, v, np->line);
+        } else {
+          if ((&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->kind == V_GLOBAL) {
+            (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->shared = 1;
+          }
         }
-        np->k = N_UPV;
-        np->i = (int64_t)capture_idx(F, v, np->line);
       }
       return;
     }
     case N_ASSIGN: {
       int32_t v = np->vr;
-      if (((&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->kind == V_LOCAL) && ((&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->fn != F)) {
-        (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->boxed = 1;
-        np->op = 1;
-        np->i = (int64_t)capture_idx(F, v, np->line);
+      if ((&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->fn != F) {
+        if ((&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->kind == V_LOCAL) {
+          (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->boxed = 1;
+          np->op = 1;
+          np->i = (int64_t)capture_idx(F, v, np->line);
+        } else {
+          if ((&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->kind == V_GLOBAL) {
+            (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->shared = 1;
+          }
+        }
       }
       break;
     }
@@ -24142,6 +24791,32 @@ static void sa_resolve_scopes(int32_t f) {
     int changed = 0;
     for (int32_t i = (int32_t)0; i < SA.sites.len; i++) {
       SaSite *s = &SA.sites.data[i];
+      if ((&(L.nodes.pages.data[((uint32_t)(int32_t)s->nid) >> 6].data[((uint32_t)(int32_t)s->nid) & 63]))->k == N_CALL) {
+        int32_t dc = sa_dest_callee(s->nid);
+        if ((dc != NO_ID) && ((&(L.fns.pages.data[((uint32_t)(int32_t)dc) >> 6].data[((uint32_t)(int32_t)dc) & 63]))->sa_sum.builds_c != (uint8_t)0)) {
+          int32_t r = grp_find(s->grp);
+          uint8_t st0 = SA.grps.data[r].state;
+          uint8_t sc0 = SA.grps.data[r].sc;
+          int32_t cur = SA.grps.data[r].content;
+          for (int i_1 = 0; i_1 < 16; i_1++) {
+            if (cur == NO_GRP) {
+              break;
+            }
+            int32_t cr = grp_find(cur);
+            if (cr == r) {
+              break;
+            }
+            grp_promote(r, (int)SA.grps.data[cr].state, (int)SA.grps.data[cr].sc);
+            cur = SA.grps.data[cr].content;
+          }
+          if ((SA.grps.data[r].state != st0) || (SA.grps.data[r].sc != sc0)) {
+            changed = 1;
+          }
+        }
+      }
+    }
+    for (int32_t i = (int32_t)0; i < SA.sites.len; i++) {
+      SaSite *s = &SA.sites.data[i];
       int32_t r = grp_find(s->grp);
       if ((SA.grps.data[r].state == (uint8_t)ST_LOCAL) && (SA.grps.data[r].sc != s->site_sc)) {
         int x = (int)s->site_sc;
@@ -24247,7 +24922,9 @@ static void sa_extract_sum(int32_t f, SaSum *out) {
     int32_t r = grp_find(SA.sites.data[i].grp);
     if (SA.grps.data[r].state == (uint8_t)ST_RET) {
       out->builds = (uint8_t)1;
-      break;
+      if (r != gr) {
+        out->builds_c = (uint8_t)1;
+      }
     }
   }
 }
@@ -24314,6 +24991,10 @@ static int sa_merge_sum(SaSum *dst, SaSum *src, int cyclic) {
   }
   if ((dst->ucesc | src->ucesc) != dst->ucesc) {
     dst->ucesc = dst->ucesc | src->ucesc;
+    ch = 1;
+  }
+  if ((dst->builds_c | src->builds_c) != dst->builds_c) {
+    dst->builds_c = dst->builds_c | src->builds_c;
     ch = 1;
   }
   if (cyclic != 0) {
@@ -25863,15 +26544,15 @@ static int ra_assign(int32_t f, int32_t n, int32_t nv, RaWork *w) {
         if ((v == copy_v) && (copy_s >= fp->scope_max) && (slot_first[copy_s] >= si)) {
           sl = copy_s;
         } else {
-          for (int i = fp->scope_max; i < 255; i++) {
+          for (int i = fp->scope_max; i < (int)MAX_LOCALS; i++) {
             if (slot_first[i] > si) {
               sl = i;
               break;
             }
           }
         }
-        if ((sl < 0) || (sl >= 255)) {
-          lerr(0, "function '%s' needs more than 255 locals", fp->name);
+        if ((sl < 0) || (sl >= (int)MAX_LOCALS)) {
+          lerr(0, "function '%s' needs more than %d locals", fp->name, (int)MAX_LOCALS);
         }
         VB.vregs.data[v].spill_slot = (int16_t)sl;
         slot_first[sl] = first[v];
@@ -26051,8 +26732,8 @@ static int scope_push(int32_t f) {
   if (fp->scope_cur > fp->scope_max) {
     fp->scope_max = fp->scope_cur;
   }
-  if (s > 254) {
-    lerr(0, "function '%s' needs more than 255 locals", fp->name);
+  if (s >= (int)MAX_LOCALS) {
+    lerr(0, "function '%s' needs more than %d locals", fp->name, (int)MAX_LOCALS);
   }
   return s;
 }
@@ -29187,7 +29868,13 @@ static void gen_obj(int32_t f, int32_t nid) {
     if (nm[0] != (char)0) {
       emit_dup(f);
       push_kid_or_tmp(f, L.kids.data[np->koff + i], heavy[i]);
+      uint64_t prev_sp = asm_get_span();
+      uint64_t ksp = (&(L.nodes.pages.data[((uint32_t)(int32_t)L.kids.data[np->koff + i]) >> 6].data[((uint32_t)(int32_t)L.kids.data[np->koff + i]) & 63]))->span;
+      if (ksp != (uint64_t)0) {
+        asm_set_span(ksp);
+      }
       emit_setf_s(f, nm);
+      asm_set_span(prev_sp);
     }
   }
 }
@@ -29933,6 +30620,424 @@ static void reach_fn(int32_t f) {
   }
 }
 
+static int has_meta_root_setf(int32_t nid) {
+  if (nid == NO_ID) {
+    return 0;
+  }
+  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
+  if ((np->k == N_SETF) && (np->a != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)np->a) >> 6].data[((uint32_t)(int32_t)np->a) & 63]))->k == N_META_ROOT)) {
+    return 1;
+  }
+  if (np->k == N_FN) {
+    if (has_meta_root_setf((&(L.fns.pages.data[((uint32_t)(int32_t)np->proto) >> 6].data[((uint32_t)(int32_t)np->proto) & 63]))->body) != 0) {
+      return 1;
+    }
+  }
+  if (has_meta_root_setf((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->a) != 0) {
+    return 1;
+  }
+  if (has_meta_root_setf((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->b) != 0) {
+    return 1;
+  }
+  if (has_meta_root_setf((&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->c_) != 0) {
+    return 1;
+  }
+  int kk = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->k;
+  int nn = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->n;
+  if ((nn > 0) && ((((uint64_t)1 << (uint32_t)kk) & ((1ULL << 29) | (1ULL << 17) | (1ULL << 26) | (1ULL << 25) | (1ULL << 34) | (1ULL << 37) | (1ULL << 28))) != (uint64_t)0)) {
+    int32_t koff = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->koff;
+    for (int i = 0; i < nn; i++) {
+      if (has_meta_root_setf(L.kids.data[koff + i]) != 0) {
+        return 1;
+      }
+    }
+  }
+  return 0;
+}
+
+static int eval_static_val(int32_t nid, Val *out_v) {
+  if (nid == NO_ID) {
+    return 0;
+  }
+  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
+  switch (np->k) {
+    case N_NIL: {
+      out_v[0] = V_NIL;
+      return 1;
+    }
+    case N_TRUE: {
+      out_v[0] = V_TRUE;
+      return 1;
+    }
+    case N_FALSE: {
+      out_v[0] = V_FALSE;
+      return 1;
+    }
+    case N_INT: case N_NUM: {
+      out_v[0] = lit_val(nid);
+      return 1;
+    }
+    case N_STR: {
+      gc_immortal_begin();
+      UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_IMMORTAL, .arg = (void *)NULL };
+      t_unwind = &unw;
+      out_v[0] = MKPTR(grow_from_str(np->str, np->slen, NULL));
+      t_unwind = unw.prev;
+      gc_immortal_end();
+      return 1;
+    }
+    case N_META_ROOT: {
+      out_v[0] = g_globals[0];
+      return 1;
+    }
+    case N_FN: {
+      Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)np->proto) >> 6].data[((uint32_t)(int32_t)np->proto) & 63]));
+      if ((fp->upvs.len == (int32_t)0) && (fp->proto != NULL) && (fp->proto->closure != NULL)) {
+        out_v[0] = MKPTR(fp->proto->closure);
+        return 1;
+      }
+      return 0;
+    }
+    case N_VAR: {
+      int32_t v = np->vr;
+      if (v == NO_ID) {
+        return 0;
+      }
+      Var *vp = (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]));
+      if (vp->kind == V_NONE) {
+        if (vp->sfn != NO_ID) {
+          Fn *sp = (&(L.fns.pages.data[((uint32_t)(int32_t)vp->sfn) >> 6].data[((uint32_t)(int32_t)vp->sfn) & 63]));
+          if ((sp->proto != NULL) && (sp->proto->closure != NULL)) {
+            out_v[0] = MKPTR(sp->proto->closure);
+            return 1;
+          }
+          return 0;
+        }
+        out_v[0] = vp->cval;
+        return 1;
+      }
+      if ((vp->kind == V_GLOBAL) && (vp->is_var == 0)) {
+        int gi = asm_find_global(vp->gname);
+        if ((gi >= 0) && (g_prog != NULL) && ((uint32_t)gi < g_prog->nglobals) && (g_prog->gconst[gi] != (uint8_t)0) && (g_globals[gi] != V_NIL)) {
+          out_v[0] = g_globals[gi];
+          return 1;
+        }
+      }
+      return 0;
+    }
+    case N_GETF: {
+      Val bv = V_NIL;
+      if (eval_static_val(np->a, &bv) == 0) {
+        return 0;
+      }
+      if (!(IS_PTR(bv) && (((ObjHeader *)AS_PTR(bv))->type == OBJ_TABLE))) {
+        return 0;
+      }
+      ObjTable *bt = (ObjTable *)AS_PTR(bv);
+      Val type_ns_v = table_get((ObjTable *)AS_PTR(g_globals[0]), sym_intern("type"));
+      int allowed = (int)((bv == g_globals[0]) || (bv == type_ns_v) || ((g_grow_ns != NULL) && (bt == g_grow_ns)) || ((g_meta_type != NULL) && (bt == g_meta_type)) || ((bt->h.flags & (uint8_t)OF_SEALED) != (uint8_t)0));
+      if (allowed == 0) {
+        return 0;
+      }
+      Val fv = table_get(bt, sym_intern(np->name));
+      if (fv == V_NIL) {
+        return 0;
+      }
+      out_v[0] = fv;
+      return 1;
+    }
+    case N_CALL: {
+      if (np->n != 1) {
+        return 0;
+      }
+      Val cv = V_NIL;
+      if (eval_static_val(np->a, &cv) == 0) {
+        return 0;
+      }
+      Val type_ns_v = table_get((ObjTable *)AS_PTR(g_globals[0]), sym_intern("type"));
+      if (!(IS_PTR(type_ns_v) && (((ObjHeader *)AS_PTR(type_ns_v))->type == OBJ_TABLE))) {
+        return 0;
+      }
+      Val opt_fn = table_get((ObjTable *)AS_PTR(type_ns_v), sym_intern("opt"));
+      if (cv != opt_fn) {
+        return 0;
+      }
+      Val iv = V_NIL;
+      if (eval_static_val(L.kids.data[np->koff], &iv) == 0) {
+        return 0;
+      }
+      if (iv == V_NIL) {
+        return 0;
+      }
+      int pid = type_prim_id(iv);
+      if (pid == TY_NIL) {
+        return 0;
+      }
+      if (IS_PTR(iv) && (((ObjHeader *)AS_PTR(iv))->type == OBJ_TABLE) && (g_opt_meta != NULL) && (shape_meta(((ObjTable *)AS_PTR(iv))->h.aux) == g_opt_meta)) {
+        return 0;
+      }
+      int valid_inner = (int)((pid >= 0) || ((g_type_self != NULL) && (iv == MKPTR(g_type_self))) || (IS_PTR(iv) && (((ObjHeader *)AS_PTR(iv))->type == OBJ_TABLE) && (g_meta_type != NULL) && (shape_meta(((ObjTable *)AS_PTR(iv))->h.aux) == g_meta_type)));
+      if (valid_inner == 0) {
+        return 0;
+      }
+      gc_immortal_begin();
+      UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_IMMORTAL, .arg = (void *)NULL };
+      t_unwind = &unw;
+      out_v[0] = MKPTR(type_opt_make(iv, NULL));
+      t_unwind = unw.prev;
+      gc_immortal_end();
+      return 1;
+    }
+    default: {
+      return 0;
+    }
+  }
+  return 0;
+}
+
+static int match_type_callee(int32_t cid, const char **out_name) {
+  out_name[0] = NULL;
+  if (cid == NO_ID) {
+    return 0;
+  }
+  Node *cp = (&(L.nodes.pages.data[((uint32_t)(int32_t)cid) >> 6].data[((uint32_t)(int32_t)cid) & 63]));
+  if ((cp->k == N_GETF) && (cp->a != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)cp->a) >> 6].data[((uint32_t)(int32_t)cp->a) & 63]))->k == N_META_ROOT) && (strcmp(cp->name, "type") == 0)) {
+    return 1;
+  }
+  if ((cp->k == N_LETIN) && (cp->a != NO_ID) && (cp->b != NO_ID)) {
+    Node *ap = (&(L.nodes.pages.data[((uint32_t)(int32_t)cp->a) >> 6].data[((uint32_t)(int32_t)cp->a) & 63]));
+    if ((ap->k != N_GETF) || (ap->a == NO_ID) || ((&(L.nodes.pages.data[((uint32_t)(int32_t)ap->a) >> 6].data[((uint32_t)(int32_t)ap->a) & 63]))->k != N_META_ROOT) || (strcmp(ap->name, "type") != 0)) {
+      return 0;
+    }
+    Node *outer = (&(L.nodes.pages.data[((uint32_t)(int32_t)cp->b) >> 6].data[((uint32_t)(int32_t)cp->b) & 63]));
+    if ((outer->k != N_IF) || (outer->c_ == NO_ID)) {
+      return 0;
+    }
+    Node *inner = (&(L.nodes.pages.data[((uint32_t)(int32_t)outer->c_) >> 6].data[((uint32_t)(int32_t)outer->c_) & 63]));
+    if ((inner->k != N_IF) || (inner->c_ == NO_ID)) {
+      return 0;
+    }
+    Node *call = (&(L.nodes.pages.data[((uint32_t)(int32_t)inner->c_) >> 6].data[((uint32_t)(int32_t)inner->c_) & 63]));
+    if ((call->k != N_CALL) || (call->n != 2) || (call->a == NO_ID)) {
+      return 0;
+    }
+    Node *gh = (&(L.nodes.pages.data[((uint32_t)(int32_t)call->a) >> 6].data[((uint32_t)(int32_t)call->a) & 63]));
+    if ((gh->k != N_GETF) || (strcmp(gh->name, "@named") != 0)) {
+      return 0;
+    }
+    int32_t snode = L.kids.data[call->koff + 1];
+    if ((snode == NO_ID) || ((&(L.nodes.pages.data[((uint32_t)(int32_t)snode) >> 6].data[((uint32_t)(int32_t)snode) & 63]))->k != N_STR)) {
+      return 0;
+    }
+    out_name[0] = (&(L.nodes.pages.data[((uint32_t)(int32_t)snode) >> 6].data[((uint32_t)(int32_t)snode) & 63]))->str;
+    return 1;
+  }
+  return 0;
+}
+
+static void preinit_top_types(int32_t m) {
+  if ((m == NO_ID) || ((&(L.fns.pages.data[((uint32_t)(int32_t)m) >> 6].data[((uint32_t)(int32_t)m) & 63]))->body == NO_ID)) {
+    return;
+  }
+  Node *bp = (&(L.nodes.pages.data[((uint32_t)(int32_t)(&(L.fns.pages.data[((uint32_t)(int32_t)m) >> 6].data[((uint32_t)(int32_t)m) & 63]))->body) >> 6].data[((uint32_t)(int32_t)(&(L.fns.pages.data[((uint32_t)(int32_t)m) >> 6].data[((uint32_t)(int32_t)m) & 63]))->body) & 63]));
+  if (bp->k != N_SEQ) {
+    return;
+  }
+  if (has_meta_root_setf((&(L.fns.pages.data[((uint32_t)(int32_t)m) >> 6].data[((uint32_t)(int32_t)m) & 63]))->body) != 0) {
+    return;
+  }
+  for (int i = 0; i < bp->n; i++) {
+    int32_t st = L.kids.data[bp->koff + i];
+    if ((st == NO_ID) || ((&(L.nodes.pages.data[((uint32_t)(int32_t)st) >> 6].data[((uint32_t)(int32_t)st) & 63]))->k != N_LET)) {
+      continue;
+    }
+    int32_t v = (&(L.nodes.pages.data[((uint32_t)(int32_t)st) >> 6].data[((uint32_t)(int32_t)st) & 63]))->vr;
+    if ((v == NO_ID) || ((&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->kind != V_GLOBAL) || ((&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->is_var != 0) || ((&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->boxed != 0)) {
+      continue;
+    }
+    int32_t init = (&(L.nodes.pages.data[((uint32_t)(int32_t)st) >> 6].data[((uint32_t)(int32_t)st) & 63]))->a;
+    if ((init == NO_ID) || ((&(L.nodes.pages.data[((uint32_t)(int32_t)init) >> 6].data[((uint32_t)(int32_t)init) & 63]))->k != N_CALL) || (((&(L.nodes.pages.data[((uint32_t)(int32_t)init) >> 6].data[((uint32_t)(int32_t)init) & 63]))->n != 1) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)init) >> 6].data[((uint32_t)(int32_t)init) & 63]))->n != 2))) {
+      continue;
+    }
+    const char *tname = NULL;
+    if (match_type_callee((&(L.nodes.pages.data[((uint32_t)(int32_t)init) >> 6].data[((uint32_t)(int32_t)init) & 63]))->a, &tname) == 0) {
+      continue;
+    }
+    int has_fields = (int)((&(L.nodes.pages.data[((uint32_t)(int32_t)init) >> 6].data[((uint32_t)(int32_t)init) & 63]))->n == 2);
+    int32_t fnode = (has_fields != 0) ? L.kids.data[(&(L.nodes.pages.data[((uint32_t)(int32_t)init) >> 6].data[((uint32_t)(int32_t)init) & 63]))->koff] : NO_ID;
+    int32_t bnode = L.kids.data[(&(L.nodes.pages.data[((uint32_t)(int32_t)init) >> 6].data[((uint32_t)(int32_t)init) & 63]))->koff + has_fields];
+    if ((bnode == NO_ID) || ((&(L.nodes.pages.data[((uint32_t)(int32_t)bnode) >> 6].data[((uint32_t)(int32_t)bnode) & 63]))->k != N_OBJ) || ((&(L.nodes.pages.data[((uint32_t)(int32_t)bnode) >> 6].data[((uint32_t)(int32_t)bnode) & 63]))->op != 0) || ((&(L.nodes.pages.data[((uint32_t)(int32_t)bnode) >> 6].data[((uint32_t)(int32_t)bnode) & 63]))->n > 256)) {
+      continue;
+    }
+    if ((has_fields != 0) && ((fnode == NO_ID) || ((&(L.nodes.pages.data[((uint32_t)(int32_t)fnode) >> 6].data[((uint32_t)(int32_t)fnode) & 63]))->k != N_OBJ) || ((&(L.nodes.pages.data[((uint32_t)(int32_t)fnode) >> 6].data[((uint32_t)(int32_t)fnode) & 63]))->op != 0) || ((&(L.nodes.pages.data[((uint32_t)(int32_t)fnode) >> 6].data[((uint32_t)(int32_t)fnode) & 63]))->n <= 0) || ((&(L.nodes.pages.data[((uint32_t)(int32_t)fnode) >> 6].data[((uint32_t)(int32_t)fnode) & 63]))->n > 64))) {
+      continue;
+    }
+    uint32_t fsyms[64] = {0};
+    Val fvals[64] = {0};
+    int nf = 0;
+    int fok = 1;
+    if (has_fields != 0) {
+      Node *fp = (&(L.nodes.pages.data[((uint32_t)(int32_t)fnode) >> 6].data[((uint32_t)(int32_t)fnode) & 63]));
+      nf = fp->n;
+      for (int i_1 = 0; i_1 < nf; i_1++) {
+        const char *fnm = L.names.data[fp->noff + i_1];
+        if ((fnm == NULL) || (fnm[0] == (char)0) || (fnm[0] == '@')) {
+          fok = 0;
+          break;
+        }
+        uint32_t fsym = sym_intern(fnm);
+        for (int i_2 = 0; i_2 < i_1; i_2++) {
+          if (fsyms[i_2] == fsym) {
+            fok = 0;
+            break;
+          }
+        }
+        if (fok == 0) {
+          break;
+        }
+        if (eval_static_val(L.kids.data[fp->koff + i_1], &fvals[i_1]) == 0) {
+          fok = 0;
+          break;
+        }
+        fsyms[i_1] = fsym;
+      }
+    }
+    if (fok == 0) {
+      continue;
+    }
+    Node *bnp = (&(L.nodes.pages.data[((uint32_t)(int32_t)bnode) >> 6].data[((uint32_t)(int32_t)bnode) & 63]));
+    uint32_t bsyms[256] = {0};
+    Val bvals[256] = {0};
+    int nb = bnp->n;
+    int bok = 1;
+    int has_name_in_body = 0;
+    for (int i_1 = 0; i_1 < nb; i_1++) {
+      const char *bnm = L.names.data[bnp->noff + i_1];
+      if ((bnm == NULL) || (bnm[0] == (char)0) || (strcmp(bnm, "@meta") == 0) || (strcmp(bnm, "@fields") == 0)) {
+        bok = 0;
+        break;
+      }
+      if (strcmp(bnm, "@name") == 0) {
+        has_name_in_body = 1;
+      }
+      uint32_t bsym = sym_intern(bnm);
+      if (has_fields != 0) {
+        for (int i_2 = 0; i_2 < nf; i_2++) {
+          if (fsyms[i_2] == bsym) {
+            bok = 0;
+            break;
+          }
+        }
+        if (bok == 0) {
+          break;
+        }
+      }
+      if (eval_static_val(L.kids.data[bnp->koff + i_1], &bvals[i_1]) == 0) {
+        bok = 0;
+        break;
+      }
+      bsyms[i_1] = bsym;
+    }
+    if (bok == 0) {
+      continue;
+    }
+    Val mtv = V_NIL;
+    int ok = 1;
+    gc_immortal_begin();
+    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_IMMORTAL, .arg = (void *)NULL };
+    t_unwind = &unw;
+    Val ftv = V_NIL;
+    if (has_fields != 0) {
+      ObjTable *ftbl = table_new_unrooted();
+      ftv = MKPTR(ftbl);
+      for (int i_1 = 0; i_1 < nf; i_1++) {
+        table_set_raw(&ftv, fsyms[i_1], fvals[i_1], NULL);
+      }
+      if (is_field_spec_table(ftv) == 0) {
+        ok = 0;
+      }
+    }
+    if (ok != 0) {
+      ObjTable *mt = table_new_unrooted();
+      mtv = MKPTR(mt);
+      table_set_raw(&mtv, SYM_META, MKPTR(g_meta_type), NULL);
+      for (int i_1 = 0; i_1 < nb; i_1++) {
+        table_set_raw(&mtv, bsyms[i_1], bvals[i_1], NULL);
+      }
+      if ((tname != NULL) && (has_name_in_body == 0)) {
+        table_set_raw(&mtv, FSYM_AT_NAME, MKPTR(grow_from_str(tname, (uint32_t)strlen(tname), NULL)), NULL);
+      }
+      table_set_raw(&mtv, FSYM_AT_CHECKED, V_TRUE, NULL);
+      if (has_fields != 0) {
+        (void)schema_compile((ObjTable *)AS_PTR(mtv), (ObjTable *)AS_PTR(ftv), NULL);
+      }
+      ((ObjHeader *)AS_PTR(mtv))->flags = ((ObjHeader *)AS_PTR(mtv))->flags | (uint8_t)OF_SEALED;
+      if (g_prog != NULL) {
+        g_prog->has_meta = (uint8_t)1;
+      }
+    }
+    t_unwind = unw.prev;
+    gc_immortal_end();
+    if (ok == 0) {
+      continue;
+    }
+    uint32_t gi = asm_global((&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->gname);
+    asm_global_set_const(gi, mtv);
+    const int32_t id = L.nodes.len;
+    Node *p = Nodes_alloc(&L.nodes);
+    p->k = (int)N_NIL;
+    p->line = (int)(&(L.nodes.pages.data[((uint32_t)(int32_t)st) >> 6].data[((uint32_t)(int32_t)st) & 63]))->line;
+    int lv = (int)(&(L.nodes.pages.data[((uint32_t)(int32_t)st) >> 6].data[((uint32_t)(int32_t)st) & 63]))->line;
+    uint64_t res = (uint64_t)0;
+    if (L.lexing != 0) {
+      uint32_t off = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
+      res = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off, (uint16_t)(uint16_t)1) : (uint64_t)0;
+    } else {
+      if (L.cur_span != (uint64_t)0) {
+        res = L.cur_span;
+      } else {
+        int ntk = (int)L.toks.len;
+        if (ntk > 0) {
+          int p_1 = L.pos;
+          if ((p_1 >= 0) && (p_1 < ntk) && (L.toks.data[p_1].line == lv) && (L.toks.data[p_1].span != (uint64_t)0)) {
+            res = L.toks.data[p_1].span;
+          } else {
+            if ((p_1 > 0) && ((p_1 - 1) < ntk) && (L.toks.data[p_1 - 1].line == lv) && (L.toks.data[p_1 - 1].span != (uint64_t)0)) {
+              res = L.toks.data[p_1 - 1].span;
+            } else {
+              for (int i_1 = 1; i_1 < 17; i_1++) {
+                if (((p_1 - i_1) >= 0) && ((p_1 - i_1) < ntk) && (L.toks.data[p_1 - i_1].line == lv) && (L.toks.data[p_1 - i_1].span != (uint64_t)0)) {
+                  res = L.toks.data[p_1 - i_1].span;
+                  break;
+                }
+                if (((p_1 + i_1) < ntk) && (L.toks.data[p_1 + i_1].line == lv) && (L.toks.data[p_1 + i_1].span != (uint64_t)0)) {
+                  res = L.toks.data[p_1 + i_1].span;
+                  break;
+                }
+              }
+              if ((res == (uint64_t)0) && (p_1 >= 0) && (p_1 < ntk) && (L.toks.data[p_1].span != (uint64_t)0)) {
+                res = L.toks.data[p_1].span;
+              }
+            }
+          }
+        }
+        if ((res == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
+          res = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
+        }
+      }
+    }
+    p->span = res;
+    p->vr = NO_ID;
+    p->proto = NO_ID;
+    p->a = NO_ID;
+    p->b = NO_ID;
+    p->c_ = NO_ID;
+    p->step_var = NO_ID;
+    p->st_var = NO_ID;
+    L.kids.data[bp->koff + i] = id;
+  }
+}
+
 static void assemble_reach(void) {
   for (int32_t i = (int32_t)0; i < L.reach.len; i++) {
     int32_t rf = L.reach.data[i];
@@ -29948,6 +31053,23 @@ static void assemble_reach(void) {
   }
   for (int32_t i = (int32_t)0; i < L.reach.len; i++) {
     int32_t rf = L.reach.data[i];
+    if ((&(L.fns.pages.data[((uint32_t)(int32_t)rf) >> 6].data[((uint32_t)(int32_t)rf) & 63]))->is_main != 0) {
+      continue;
+    }
+    finish_fn(rf);
+    if (L.runtime != 0) {
+      (&(L.fns.pages.data[((uint32_t)(int32_t)rf) >> 6].data[((uint32_t)(int32_t)rf) & 63]))->proto->shape_pure = (uint8_t)0;
+      jit_attach_proto((&(L.fns.pages.data[((uint32_t)(int32_t)rf) >> 6].data[((uint32_t)(int32_t)rf) & 63]))->proto);
+    }
+  }
+  for (int32_t i = (int32_t)0; i < L.reach.len; i++) {
+    int32_t rf = L.reach.data[i];
+    if ((&(L.fns.pages.data[((uint32_t)(int32_t)rf) >> 6].data[((uint32_t)(int32_t)rf) & 63]))->is_main == 0) {
+      continue;
+    }
+    if ((L.runtime == 0) && (L.recover_mode == 0) && (lang_check_mode == 0)) {
+      preinit_top_types(rf);
+    }
     finish_fn(rf);
     if (L.runtime != 0) {
       (&(L.fns.pages.data[((uint32_t)(int32_t)rf) >> 6].data[((uint32_t)(int32_t)rf) & 63]))->proto->shape_pure = (uint8_t)0;
@@ -30072,6 +31194,7 @@ static void bind_env(Val env) {
       v->sa_fn = NO_ID;
       v->ovar = NO_ID;
       v->oidx = 0;
+      v->shared = 0;
       int bline = ((L.pos >= 0) && (L.pos < (int)L.toks.len)) ? L.toks.data[L.pos].line : 0;
       uint64_t res = (uint64_t)0;
       if (L.lexing != 0) {
@@ -30135,6 +31258,7 @@ static ObjClosure *lang_compile_chunk(const char *src, const char *chunk_name, V
   UnwindFnRec urec = { .fn = asm_unlock, .arg = NULL };
   UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_FN, .arg = (void *)&urec };
   t_unwind = &unw;
+  int chunk_p0 = 0;
   int *sp = &L.compiling;
   SavedInt saved = { .slot = sp, .old = sp[0] };
   sp[0] = (int)1;
@@ -30189,6 +31313,17 @@ static ObjClosure *lang_compile_chunk(const char *src, const char *chunk_name, V
       }
     }
   }
+  for (int32_t i = (int32_t)0; i < L.vars.len; i++) {
+    Var *vp = (&(L.vars.pages.data[((uint32_t)(int32_t)i) >> 6].data[((uint32_t)(int32_t)i) & 63]));
+    if ((vp->kind == V_GLOBAL) && (vp->top == 1) && (vp->is_var != 0)) {
+      if (vp->shared == 0) {
+        vp->kind = V_LOCAL;
+      } else {
+        vp->top = 2;
+        asm_global(vp->gname);
+      }
+    }
+  }
   Ids_trunc(&L.reach, (int32_t)(int32_t)0);
   for (int32_t i = (int32_t)0; i < L.fns.len; i++) {
     if ((i != m) && ((&(L.fns.pages.data[((uint32_t)(int32_t)i) >> 6].data[((uint32_t)(int32_t)i) & 63]))->state == 2) && ((&(L.fns.pages.data[((uint32_t)(int32_t)i) >> 6].data[((uint32_t)(int32_t)i) & 63]))->dead == 0)) {
@@ -30196,6 +31331,7 @@ static ObjClosure *lang_compile_chunk(const char *src, const char *chunk_name, V
     }
   }
   reach_fn(m);
+  chunk_p0 = (g_prog != NULL) ? g_prog->nprotos : 0;
   assemble_reach();
   m_proto = (&(L.fns.pages.data[((uint32_t)(int32_t)m) >> 6].data[((uint32_t)(int32_t)m) & 63]))->proto;
   cstk_rewind(1, mark_1);
@@ -30207,7 +31343,7 @@ static ObjClosure *lang_compile_chunk(const char *src, const char *chunk_name, V
   t_unwind = unw_1.prev;
   saved.slot[0] = saved.old;
   if (lang_nope == 0) {
-    sym_run_chunk(m_proto);
+    sym_run_chunk(m_proto, chunk_p0);
   }
   t_unwind = unw.prev;
   asm_unlock(NULL);
@@ -30388,166 +31524,185 @@ Program *lang_load_for_obs(const char *path, uint64_t *out_imp_hash, uint32_t *o
   UnwindNode unw_3 = { .prev = t_unwind, .kind = (uint8_t)UNW_RESTORE_INT, .arg = (void *)&saved_2 };
   t_unwind = &unw_3;
   asm_begin(pv);
-  int *iofr = &io_fail;
-  uint64_t *ihp_1 = (uint64_t *)ihp;
-  uint32_t *nip_1 = (uint32_t *)nip;
-  CStackMark mark = cstk_mark(0);
-  CStackMark mark_1 = cstk_mark(1);
-  reset_compiler(pv);
-  uint16_t root_fid = src_load_disk(pv);
-  if (root_fid == (uint16_t)0) {
-    iofr[0] = 1;
+  CatchFrame cf;
+  vm_catch_enter(&cf);
+  if (setjmp(cf.jb) != 0) {
+    vm_catch_restore(&cf);
+    p = NULL;
   } else {
-    const SrcFile *sf = src_get(root_fid);
-    L.lexing = 1;
-    lex_into_fid(sf->data, pv, root_fid);
-    L.lexing = 0;
-    Tok eof = {0};
-    eof.k = TK_EOF;
-    eof.file = intern_file(pv);
-    eof.pre = NO_ID;
-    eof.span = MK_SPAN((uint16_t)root_fid, (uint32_t)sf->len, (uint16_t)(uint16_t)0);
-    push_tok(eof);
-  }
-  if (iofr[0] == 0) {
-    scan_hooks();
-    int32_t m = new_root_fn("main", intern_file(pv), 1);
-    L.cur = m;
-    L.lines_depth = 0;
-    prescan();
-    (&(L.fns.pages.data[((uint32_t)(int32_t)m) >> 6].data[((uint32_t)(int32_t)m) & 63]))->body = parse_lines(NULL, NULL);
-    (&(L.fns.pages.data[((uint32_t)(int32_t)m) >> 6].data[((uint32_t)(int32_t)m) & 63]))->done = 1;
-    if (peek()->k != TK_EOF) {
-      if (L.recover_mode != 0) {
-        rec_err(peek()->span, peek()->line, DK_SYNTAX, "unexpected '%s'", peek()->s);
-      } else {
-        lerr(peek()->line, "unexpected '%s'", peek()->s);
-      }
+    int *iofr = &io_fail;
+    uint64_t *ihp_1 = (uint64_t *)ihp;
+    uint32_t *nip_1 = (uint32_t *)nip;
+    CStackMark mark = cstk_mark(0);
+    CStackMark mark_1 = cstk_mark(1);
+    reset_compiler(pv);
+    uint16_t root_fid = src_load_disk(pv);
+    if (root_fid == (uint16_t)0) {
+      iofr[0] = 1;
+    } else {
+      const SrcFile *sf = src_get(root_fid);
+      L.lexing = 1;
+      lex_into_fid(sf->data, pv, root_fid);
+      L.lexing = 0;
+      Tok eof = {0};
+      eof.k = TK_EOF;
+      eof.file = intern_file(pv);
+      eof.pre = NO_ID;
+      eof.span = MK_SPAN((uint16_t)root_fid, (uint32_t)sf->len, (uint16_t)(uint16_t)0);
+      push_tok(eof);
     }
-    for (int32_t i = (int32_t)0; i < L.fns.len; i++) {
-      if ((&(L.fns.pages.data[((uint32_t)(int32_t)i) >> 6].data[((uint32_t)(int32_t)i) & 63]))->done == 0) {
+    if (iofr[0] == 0) {
+      scan_hooks();
+      int32_t m = new_root_fn("main", intern_file(pv), 1);
+      L.cur = m;
+      L.lines_depth = 0;
+      prescan();
+      (&(L.fns.pages.data[((uint32_t)(int32_t)m) >> 6].data[((uint32_t)(int32_t)m) & 63]))->body = parse_lines(NULL, NULL);
+      (&(L.fns.pages.data[((uint32_t)(int32_t)m) >> 6].data[((uint32_t)(int32_t)m) & 63]))->done = 1;
+      if (peek()->k != TK_EOF) {
         if (L.recover_mode != 0) {
-          if ((&(L.fns.pages.data[((uint32_t)(int32_t)i) >> 6].data[((uint32_t)(int32_t)i) & 63]))->nparams < 0) {
-            (&(L.fns.pages.data[((uint32_t)(int32_t)i) >> 6].data[((uint32_t)(int32_t)i) & 63]))->nparams = 0;
-          }
-          uint64_t spv = (uint64_t)(&(L.fns.pages.data[((uint32_t)(int32_t)i) >> 6].data[((uint32_t)(int32_t)i) & 63]))->decl_span;
-          const int32_t id = L.nodes.len;
-          Node *p_1 = Nodes_alloc(&L.nodes);
-          p_1->k = (int)N_HOLE;
-          p_1->line = (int)(&(L.fns.pages.data[((uint32_t)(int32_t)i) >> 6].data[((uint32_t)(int32_t)i) & 63]))->line;
-          int lv = (int)(&(L.fns.pages.data[((uint32_t)(int32_t)i) >> 6].data[((uint32_t)(int32_t)i) & 63]))->line;
-          uint64_t res = (uint64_t)0;
-          if (L.lexing != 0) {
-            uint32_t off = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
-            res = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off, (uint16_t)(uint16_t)1) : (uint64_t)0;
-          } else {
-            if (L.cur_span != (uint64_t)0) {
-              res = L.cur_span;
+          rec_err(peek()->span, peek()->line, DK_SYNTAX, "unexpected '%s'", peek()->s);
+        } else {
+          lerr(peek()->line, "unexpected '%s'", peek()->s);
+        }
+      }
+      for (int32_t i = (int32_t)0; i < L.fns.len; i++) {
+        if ((&(L.fns.pages.data[((uint32_t)(int32_t)i) >> 6].data[((uint32_t)(int32_t)i) & 63]))->done == 0) {
+          if (L.recover_mode != 0) {
+            if ((&(L.fns.pages.data[((uint32_t)(int32_t)i) >> 6].data[((uint32_t)(int32_t)i) & 63]))->nparams < 0) {
+              (&(L.fns.pages.data[((uint32_t)(int32_t)i) >> 6].data[((uint32_t)(int32_t)i) & 63]))->nparams = 0;
+            }
+            uint64_t spv = (uint64_t)(&(L.fns.pages.data[((uint32_t)(int32_t)i) >> 6].data[((uint32_t)(int32_t)i) & 63]))->decl_span;
+            const int32_t id = L.nodes.len;
+            Node *p_1 = Nodes_alloc(&L.nodes);
+            p_1->k = (int)N_HOLE;
+            p_1->line = (int)(&(L.fns.pages.data[((uint32_t)(int32_t)i) >> 6].data[((uint32_t)(int32_t)i) & 63]))->line;
+            int lv = (int)(&(L.fns.pages.data[((uint32_t)(int32_t)i) >> 6].data[((uint32_t)(int32_t)i) & 63]))->line;
+            uint64_t res = (uint64_t)0;
+            if (L.lexing != 0) {
+              uint32_t off = ((L.cur_src != NULL) && (L.cur_lex_p != NULL) && (L.cur_lex_p >= L.cur_src)) ? (uint32_t)(L.cur_lex_p - L.cur_src) : (uint32_t)0;
+              res = (L.cur_fid != (uint16_t)0) ? MK_SPAN((uint16_t)L.cur_fid, (uint32_t)off, (uint16_t)(uint16_t)1) : (uint64_t)0;
             } else {
-              int ntk = (int)L.toks.len;
-              if (ntk > 0) {
-                int p_2 = L.pos;
-                if ((p_2 >= 0) && (p_2 < ntk) && (L.toks.data[p_2].line == lv) && (L.toks.data[p_2].span != (uint64_t)0)) {
-                  res = L.toks.data[p_2].span;
-                } else {
-                  if ((p_2 > 0) && ((p_2 - 1) < ntk) && (L.toks.data[p_2 - 1].line == lv) && (L.toks.data[p_2 - 1].span != (uint64_t)0)) {
-                    res = L.toks.data[p_2 - 1].span;
+              if (L.cur_span != (uint64_t)0) {
+                res = L.cur_span;
+              } else {
+                int ntk = (int)L.toks.len;
+                if (ntk > 0) {
+                  int p_2 = L.pos;
+                  if ((p_2 >= 0) && (p_2 < ntk) && (L.toks.data[p_2].line == lv) && (L.toks.data[p_2].span != (uint64_t)0)) {
+                    res = L.toks.data[p_2].span;
                   } else {
-                    for (int i_1 = 1; i_1 < 17; i_1++) {
-                      if (((p_2 - i_1) >= 0) && ((p_2 - i_1) < ntk) && (L.toks.data[p_2 - i_1].line == lv) && (L.toks.data[p_2 - i_1].span != (uint64_t)0)) {
-                        res = L.toks.data[p_2 - i_1].span;
-                        break;
+                    if ((p_2 > 0) && ((p_2 - 1) < ntk) && (L.toks.data[p_2 - 1].line == lv) && (L.toks.data[p_2 - 1].span != (uint64_t)0)) {
+                      res = L.toks.data[p_2 - 1].span;
+                    } else {
+                      for (int i_1 = 1; i_1 < 17; i_1++) {
+                        if (((p_2 - i_1) >= 0) && ((p_2 - i_1) < ntk) && (L.toks.data[p_2 - i_1].line == lv) && (L.toks.data[p_2 - i_1].span != (uint64_t)0)) {
+                          res = L.toks.data[p_2 - i_1].span;
+                          break;
+                        }
+                        if (((p_2 + i_1) < ntk) && (L.toks.data[p_2 + i_1].line == lv) && (L.toks.data[p_2 + i_1].span != (uint64_t)0)) {
+                          res = L.toks.data[p_2 + i_1].span;
+                          break;
+                        }
                       }
-                      if (((p_2 + i_1) < ntk) && (L.toks.data[p_2 + i_1].line == lv) && (L.toks.data[p_2 + i_1].span != (uint64_t)0)) {
-                        res = L.toks.data[p_2 + i_1].span;
-                        break;
+                      if ((res == (uint64_t)0) && (p_2 >= 0) && (p_2 < ntk) && (L.toks.data[p_2].span != (uint64_t)0)) {
+                        res = L.toks.data[p_2].span;
                       }
-                    }
-                    if ((res == (uint64_t)0) && (p_2 >= 0) && (p_2 < ntk) && (L.toks.data[p_2].span != (uint64_t)0)) {
-                      res = L.toks.data[p_2].span;
                     }
                   }
                 }
-              }
-              if ((res == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
-                res = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
+                if ((res == (uint64_t)0) && (L.cur != NO_ID) && ((&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span != (uint64_t)0)) {
+                  res = (&(L.fns.pages.data[((uint32_t)L.cur) >> 6].data[((uint32_t)L.cur) & 63]))->decl_span;
+                }
               }
             }
+            p_1->span = res;
+            p_1->vr = NO_ID;
+            p_1->proto = NO_ID;
+            p_1->a = NO_ID;
+            p_1->b = NO_ID;
+            p_1->c_ = NO_ID;
+            p_1->step_var = NO_ID;
+            p_1->st_var = NO_ID;
+            const int32_t id_1 = id;
+            Node *p_2 = (&(L.nodes.pages.data[((uint32_t)(int32_t)id_1) >> 6].data[((uint32_t)(int32_t)id_1) & 63]));
+            p_2->op = (int)HOLE_ERR;
+            p_2->a = (int32_t)NO_ID;
+            if (spv != (uint64_t)0) {
+              p_2->span = spv;
+            }
+            (&(L.fns.pages.data[((uint32_t)(int32_t)i) >> 6].data[((uint32_t)(int32_t)i) & 63]))->body = id_1;
+            (&(L.fns.pages.data[((uint32_t)(int32_t)i) >> 6].data[((uint32_t)(int32_t)i) & 63]))->done = 1;
+          } else {
+            lerr(0, "internal: function '%s' never defined", (&(L.fns.pages.data[((uint32_t)(int32_t)i) >> 6].data[((uint32_t)(int32_t)i) & 63]))->name);
           }
-          p_1->span = res;
-          p_1->vr = NO_ID;
-          p_1->proto = NO_ID;
-          p_1->a = NO_ID;
-          p_1->b = NO_ID;
-          p_1->c_ = NO_ID;
-          p_1->step_var = NO_ID;
-          p_1->st_var = NO_ID;
-          const int32_t id_1 = id;
-          Node *p_2 = (&(L.nodes.pages.data[((uint32_t)(int32_t)id_1) >> 6].data[((uint32_t)(int32_t)id_1) & 63]));
-          p_2->op = (int)HOLE_ERR;
-          p_2->a = (int32_t)NO_ID;
-          if (spv != (uint64_t)0) {
-            p_2->span = spv;
-          }
-          (&(L.fns.pages.data[((uint32_t)(int32_t)i) >> 6].data[((uint32_t)(int32_t)i) & 63]))->body = id_1;
-          (&(L.fns.pages.data[((uint32_t)(int32_t)i) >> 6].data[((uint32_t)(int32_t)i) & 63]))->done = 1;
-        } else {
-          lerr(0, "internal: function '%s' never defined", (&(L.fns.pages.data[((uint32_t)(int32_t)i) >> 6].data[((uint32_t)(int32_t)i) & 63]))->name);
         }
       }
-    }
-    for (int32_t i = (int32_t)0; i < L.fns.len; i++) {
-      if (i != m) {
-        snap_fn(i);
-      }
-    }
-    lower_fn(m);
-    sa_pass(m);
-    if (L.recover_mode != 0) {
       for (int32_t i = (int32_t)0; i < L.fns.len; i++) {
-        Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)i) >> 6].data[((uint32_t)(int32_t)i) & 63]));
-        if ((i != m) && (fp->dead == 0) && (fp->done != 0) && (fp->state == 0) && (fp->parent == m) && (fp->is_lambda == 0) && (fp->file != NULL) && ((&(L.fns.pages.data[((uint32_t)(int32_t)m) >> 6].data[((uint32_t)(int32_t)m) & 63]))->file != NULL) && (strcmp(fp->file, (&(L.fns.pages.data[((uint32_t)(int32_t)m) >> 6].data[((uint32_t)(int32_t)m) & 63]))->file) == 0)) {
-          lower_fn(i);
-          sa_pass(i);
+        if (i != m) {
+          snap_fn(i);
+        }
+      }
+      lower_fn(m);
+      sa_pass(m);
+      if (L.recover_mode != 0) {
+        for (int32_t i = (int32_t)0; i < L.fns.len; i++) {
+          Fn *fp = (&(L.fns.pages.data[((uint32_t)(int32_t)i) >> 6].data[((uint32_t)(int32_t)i) & 63]));
+          if ((i != m) && (fp->dead == 0) && (fp->done != 0) && (fp->state == 0) && (fp->parent == m) && (fp->is_lambda == 0) && (fp->file != NULL) && ((&(L.fns.pages.data[((uint32_t)(int32_t)m) >> 6].data[((uint32_t)(int32_t)m) & 63]))->file != NULL) && (strcmp(fp->file, (&(L.fns.pages.data[((uint32_t)(int32_t)m) >> 6].data[((uint32_t)(int32_t)m) & 63]))->file) == 0)) {
+            lower_fn(i);
+            sa_pass(i);
+          }
+        }
+      }
+      for (int32_t i = (int32_t)0; i < L.vars.len; i++) {
+        Var *vp = (&(L.vars.pages.data[((uint32_t)(int32_t)i) >> 6].data[((uint32_t)(int32_t)i) & 63]));
+        if ((vp->kind == V_GLOBAL) && (vp->top == 1) && (vp->is_var != 0)) {
+          if (vp->shared == 0) {
+            vp->kind = V_LOCAL;
+          } else {
+            vp->top = 2;
+            asm_global(vp->gname);
+          }
+        }
+      }
+      Ids_trunc(&L.reach, (int32_t)(int32_t)0);
+      for (int32_t i = (int32_t)0; i < L.fns.len; i++) {
+        if ((i != m) && ((&(L.fns.pages.data[((uint32_t)(int32_t)i) >> 6].data[((uint32_t)(int32_t)i) & 63]))->state == 2) && ((&(L.fns.pages.data[((uint32_t)(int32_t)i) >> 6].data[((uint32_t)(int32_t)i) & 63]))->dead == 0)) {
+          reach_fn(i);
+        }
+      }
+      reach_fn(m);
+      assemble_reach();
+      uint64_t *ihp_2 = (uint64_t *)ihp_1;
+      uint32_t *nip_2 = (uint32_t *)nip_1;
+      if ((ihp_2 != NULL) || (nip_2 != NULL)) {
+        uint64_t ih = 14695981039346656037ull;
+        uint32_t ni = (uint32_t)0;
+        for (int32_t i = (int32_t)0; i < L.imported.entries.len; i++) {
+          StrMapEntry *e = &L.imported.entries.data[i];
+          if ((e->state == (uint8_t)1) && (e->key != NULL)) {
+            uint16_t ifid = src_intern_path(e->key);
+            const SrcFile *isf = (ifid != (uint16_t)0) ? src_get(ifid) : NULL;
+            uint64_t ch = (isf != NULL) ? isf->content_hash : (uint64_t)0;
+            ih = (ih ^ ch) * 1099511628211ull;
+            ni = ni + (uint32_t)1;
+          }
+        }
+        if (ihp_2 != NULL) {
+          ihp_2[0] = ih;
+        }
+        if (nip_2 != NULL) {
+          nip_2[0] = ni;
         }
       }
     }
-    Ids_trunc(&L.reach, (int32_t)(int32_t)0);
-    for (int32_t i = (int32_t)0; i < L.fns.len; i++) {
-      if ((i != m) && ((&(L.fns.pages.data[((uint32_t)(int32_t)i) >> 6].data[((uint32_t)(int32_t)i) & 63]))->state == 2) && ((&(L.fns.pages.data[((uint32_t)(int32_t)i) >> 6].data[((uint32_t)(int32_t)i) & 63]))->dead == 0)) {
-        reach_fn(i);
-      }
-    }
-    reach_fn(m);
-    assemble_reach();
-    uint64_t *ihp_2 = (uint64_t *)ihp_1;
-    uint32_t *nip_2 = (uint32_t *)nip_1;
-    if ((ihp_2 != NULL) || (nip_2 != NULL)) {
-      uint64_t ih = 14695981039346656037ull;
-      uint32_t ni = (uint32_t)0;
-      for (int32_t i = (int32_t)0; i < L.imported.entries.len; i++) {
-        StrMapEntry *e = &L.imported.entries.data[i];
-        if ((e->state == (uint8_t)1) && (e->key != NULL)) {
-          uint16_t ifid = src_intern_path(e->key);
-          const SrcFile *isf = (ifid != (uint16_t)0) ? src_get(ifid) : NULL;
-          uint64_t ch = (isf != NULL) ? isf->content_hash : (uint64_t)0;
-          ih = (ih ^ ch) * 1099511628211ull;
-          ni = ni + (uint32_t)1;
-        }
-      }
-      if (ihp_2 != NULL) {
-        ihp_2[0] = ih;
-      }
-      if (nip_2 != NULL) {
-        nip_2[0] = ni;
-      }
+    cstk_rewind(1, mark_1);
+    cstk_rewind(0, mark);
+    if (io_fail == 0) {
+      p = asm_finish("main");
     }
   }
-  cstk_rewind(1, mark_1);
-  cstk_rewind(0, mark);
-  if (io_fail == 0) {
-    p = asm_finish("main");
-  }
+  vm_catch_leave(&cf);
   t_unwind = unw_3.prev;
   saved_2.slot[0] = saved_2.old;
   t_unwind = unw_2.prev;
@@ -30557,6 +31712,14 @@ Program *lang_load_for_obs(const char *path, uint64_t *out_imp_hash, uint32_t *o
   t_unwind = unw.prev;
   asm_unlock(NULL);
   return p;
+}
+
+void lang_init_runtime(void) {
+  obs_set_compiler(lang_load_for_obs);
+  ObjTable *meta_root = (ObjTable *)AS_PTR(g_globals[0]);
+  vm_set_field(meta_root, "loadstring", MKPTR(vm_mk_builtin("@loadstring", 255, (BuiltinFn)lang_loadstring_fn, 0)));
+  vm_set_field(meta_root, "loadfile", MKPTR(vm_mk_builtin("@loadfile", 255, (BuiltinFn)lang_loadfile_fn, 0)));
+  vm_set_field(meta_root, "load", MKPTR(vm_mk_builtin("@load", 255, (BuiltinFn)lang_load_fn, 0)));
 }
 
 Program *lang_load(const char *path, FILE *qasm) {
@@ -30586,10 +31749,7 @@ Program *lang_load(const char *path, FILE *qasm) {
   UnwindNode unw_3 = { .prev = t_unwind, .kind = (uint8_t)UNW_RESTORE_INT, .arg = (void *)&saved_2 };
   t_unwind = &unw_3;
   asm_begin(pv);
-  ObjTable *meta_root = (ObjTable *)AS_PTR(g_globals[0]);
-  vm_set_field(meta_root, "loadstring", MKPTR(vm_mk_builtin("@loadstring", 255, (BuiltinFn)lang_loadstring_fn, 0)));
-  vm_set_field(meta_root, "loadfile", MKPTR(vm_mk_builtin("@loadfile", 255, (BuiltinFn)lang_loadfile_fn, 0)));
-  vm_set_field(meta_root, "load", MKPTR(vm_mk_builtin("@load", 255, (BuiltinFn)lang_load_fn, 0)));
+  lang_init_runtime();
   int *iofr = &io_fail;
   uint64_t *ihp_1 = (uint64_t *)ihp;
   uint32_t *nip_1 = (uint32_t *)nip;
@@ -30712,6 +31872,17 @@ Program *lang_load(const char *path, FILE *qasm) {
         if ((i != m) && (fp->dead == 0) && (fp->done != 0) && (fp->state == 0) && (fp->parent == m) && (fp->is_lambda == 0) && (fp->file != NULL) && ((&(L.fns.pages.data[((uint32_t)(int32_t)m) >> 6].data[((uint32_t)(int32_t)m) & 63]))->file != NULL) && (strcmp(fp->file, (&(L.fns.pages.data[((uint32_t)(int32_t)m) >> 6].data[((uint32_t)(int32_t)m) & 63]))->file) == 0)) {
           lower_fn(i);
           sa_pass(i);
+        }
+      }
+    }
+    for (int32_t i = (int32_t)0; i < L.vars.len; i++) {
+      Var *vp = (&(L.vars.pages.data[((uint32_t)(int32_t)i) >> 6].data[((uint32_t)(int32_t)i) & 63]));
+      if ((vp->kind == V_GLOBAL) && (vp->top == 1) && (vp->is_var != 0)) {
+        if (vp->shared == 0) {
+          vp->kind = V_LOCAL;
+        } else {
+          vp->top = 2;
+          asm_global(vp->gname);
         }
       }
     }

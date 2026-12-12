@@ -1,0 +1,491 @@
+-- five_worlds.qz — One Ordinary Quartz Program, Five Mathematical & Compiled Worlds
+--
+-- Two plain declarative `law` blocks (`barrier_well` and `resonance`) are written ONCE
+-- using `@named` declarations, opened vocabularies, ordinary `+ - * /` arithmetic, and
+-- ordinary `if / else if / and` control flow, then interpreted in five worlds:
+--
+--   1. Concrete (`dbl`)         — direct unboxed IEEE-754 evaluation
+--   2. Autodiff (`Dual`)        — exact gradients across branches + 2D momentum descent
+--   3. Sound Intervals (`Iv`)   — `@if`/`@and`/`@or`/`@not` hull + certified global branch-and-bound
+--   4. Symbolic Algebra (`Sym`) — `@if` piecewise extraction + `Dual(Sym)` symbolic derivatives
+--   5. Staged Live-JIT + Vector — `lib/staged.qz` + `Dual(TM)` -> native & AVX2+FMA batch kernels
+--
+-- Try:
+--   ./quartz check examples/five_worlds.qz
+--   ./quartz --stats --time examples/five_worlds.qz
+--   ./quartz --interp --stats --time examples/five_worlds.qz
+--   ./quartz --no-vec --stats --time examples/five_worlds.qz
+--   ./quartz aot examples/five_worlds.qz -o /tmp/five_worlds.qbin && ./quartz --stats --time /tmp/five_worlds.qbin
+
+import lib.staged
+
+-- ============================================================================
+-- Shared Helpers & Safe Scalar Predicates
+-- ============================================================================
+fun ensure(ok: bool, msg: str) =
+  if ok == false then @error ("five_worlds check failed: " .. msg) end
+end
+
+fun fmin(a: dbl, b: dbl): dbl = if a < b then a else b end
+fun fmax(a: dbl, b: dbl): dbl = if a > b then a else b end
+fun fabs(a: dbl): dbl = if a < 0.0 then -a else a end
+
+-- Always check `meta.of x == nil` before `==` so `TM`/`Sym`/`Iv`/`Dual` hooks never trigger.
+fun is_num x  = meta.of x == nil and (x is dbl or x is int)
+fun is_zero x = is_num x and x == 0.0
+fun is_one x  = is_num x and x == 1.0
+
+-- ============================================================================
+-- The Declarative Law DSL (`@named` word + opened vocabulary blocks)
+-- ============================================================================
+meta Law = def
+  fun @str self = "law " .. self.name
+end
+
+let law = meta [
+  @named = fun (self, name) do
+    fun body do Law [ name = name, body = body ] end
+  end
+] []
+
+law barrier_well = do
+  let well = sq (x * x - 1.0) + 0.25 * x + 0.5 * sq (y - 0.3)
+  if x > 0.5 and y > 0.0 then
+    well + 1.5 * sq (x - 0.5)
+  else if x < -1.2 then
+    well + 3.0 * sq (-1.2 - x)
+  else
+    well
+  end
+end
+
+law resonance = do
+  let t = x * 0.75 - y * 0.25
+  (t * t - 1.5) * t + 0.4 * y + 0.8
+end
+
+-- ============================================================================
+-- World 1: Concrete (`dbl`)
+-- ============================================================================
+fun eval_real(lw, xv: dbl, yv: dbl): dbl =
+  lw.body [ x = xv, y = yv, sq = fun v do v * v end ]
+end
+
+-- ============================================================================
+-- World 2: Polymorphic Forward-Mode Autodiff (`Dual` over `dbl`, `Sym`, `TM`)
+-- ============================================================================
+fun s_add(a, b) = if is_zero a then b else if is_zero b then a else a + b end
+fun s_sub(a, b) = if is_zero b then a else if is_zero a then -b else a - b end
+fun s_mul(a, b) =
+  if is_zero a or is_zero b then 0.0
+  else if is_one a then b
+  else if is_one b then a
+  else a * b end
+end
+fun s_div(a, b) = if is_zero a then 0.0 else if is_one b then a else a / b end
+fun s_neg a = if is_zero a then 0.0 else -a end
+
+type Dual = def
+  fun @add(a, b) =
+    if a is Dual then
+      if b is Dual then Dual [ v = s_add(a.v, b.v), d = s_add(a.d, b.d) ]
+      else Dual [ v = s_add(a.v, b), d = a.d ] end
+    else Dual [ v = s_add(a, b.v), d = b.d ] end
+  end
+  fun @sub(a, b) =
+    if a is Dual then
+      if b is Dual then Dual [ v = s_sub(a.v, b.v), d = s_sub(a.d, b.d) ]
+      else Dual [ v = s_sub(a.v, b), d = a.d ] end
+    else Dual [ v = s_sub(a, b.v), d = s_neg b.d ] end
+  end
+  fun @mul(a, b) =
+    if a is Dual then
+      if b is Dual then Dual [ v = s_mul(a.v, b.v), d = s_add(s_mul(a.d, b.v), s_mul(a.v, b.d)) ]
+      else Dual [ v = s_mul(a.v, b), d = s_mul(a.d, b) ] end
+    else Dual [ v = s_mul(a, b.v), d = s_mul(a, b.d) ] end
+  end
+  fun @div(a, b) =
+    if a is Dual then
+      if b is Dual then
+        Dual [ v = s_div(a.v, b.v), d = s_div(s_sub(s_mul(a.d, b.v), s_mul(a.v, b.d)), s_mul(b.v, b.v)) ]
+      else Dual [ v = s_div(a.v, b), d = s_div(a.d, b) ] end
+    else Dual [ v = s_div(a, b.v), d = s_div(s_neg (s_mul(a, b.d)), s_mul(b.v, b.v)) ] end
+  end
+  fun @neg a = Dual [ v = s_neg a.v, d = s_neg a.d ]
+  fun @lt(a, b) = (if a is Dual then a.v else a end) < (if b is Dual then b.v else b end)
+  fun @le(a, b) = (if a is Dual then a.v else a end) <= (if b is Dual then b.v else b end)
+  fun @gt(a, b) = (if a is Dual then a.v else a end) > (if b is Dual then b.v else b end)
+  fun @ge(a, b) = (if a is Dual then a.v else a end) >= (if b is Dual then b.v else b end)
+end
+
+fun dual(v, d) = Dual [ .v, .d ]
+
+fun grad_real(lw, xv: dbl, yv: dbl) =
+  let rx = lw.body [ x = dual(xv, 1.0), y = dual(yv, 0.0), sq = fun v do v * v end ]
+  let ry = lw.body [ x = dual(xv, 0.0), y = dual(yv, 1.0), sq = fun v do v * v end ]
+  [ v = rx.v, dx = rx.d, dy = ry.d ]
+end
+
+fun descent(lw, x0: dbl, y0: dbl, lr: dbl, beta: dbl, steps: int) =
+  var xv = x0; var yv = y0
+  var vx = 0.0; var vy = 0.0
+  var k = steps
+  for k > 0 do
+    let g = grad_real(lw, xv, yv)
+    vx = beta * vx - lr * g.dx
+    vy = beta * vy - lr * g.dy
+    xv = xv + vx
+    yv = yv + vy
+    k = k - 1
+  end
+  let gf = grad_real(lw, xv, yv)
+  [ x = xv, y = yv, f = gf.v, dx = gf.dx, dy = gf.dy ]
+end
+
+-- ============================================================================
+-- World 3: Sound Interval Arithmetic (`Iv` + `Split` @if) & Global Verifier
+-- ============================================================================
+meta Split = []
+
+type Iv = def
+  fun mk(lo: dbl, hi: dbl) =
+    if lo <= hi then Iv [ .lo, .hi ] else Iv [ lo = hi, hi = lo ] end
+  end
+  fun of v = if v is Iv then v else Iv.mk(dbl v, dbl v) end
+  fun hull(a, b) =
+    let ia = Iv.of a; let ib = Iv.of b
+    Iv.mk(fmin(ia.lo, ib.lo), fmax(ia.hi, ib.hi))
+  end
+  fun sq a =
+    if a.lo <= 0.0 and a.hi >= 0.0 then
+      Iv.mk(0.0, fmax(a.lo * a.lo, a.hi * a.hi))
+    else
+      let p1 = a.lo * a.lo; let p2 = a.hi * a.hi
+      Iv.mk(fmin(p1, p2), fmax(p1, p2))
+    end
+  end
+  fun @add(a, b) =
+    let ia = Iv.of a; let ib = Iv.of b
+    Iv.mk(ia.lo + ib.lo, ia.hi + ib.hi)
+  end
+  fun @sub(a, b) =
+    let ia = Iv.of a; let ib = Iv.of b
+    Iv.mk(ia.lo - ib.hi, ia.hi - ib.lo)
+  end
+  fun @mul(a, b) =
+    let ia = Iv.of a; let ib = Iv.of b
+    let p1 = ia.lo * ib.lo; let p2 = ia.lo * ib.hi
+    let p3 = ia.hi * ib.lo; let p4 = ia.hi * ib.hi
+    Iv.mk(fmin(fmin(p1, p2), fmin(p3, p4)), fmax(fmax(p1, p2), fmax(p3, p4)))
+  end
+  fun @neg a = Iv.mk(-a.hi, -a.lo)
+  fun @lt(a, b) =
+    let ia = Iv.of a; let ib = Iv.of b
+    if ia.hi < ib.lo then true else if ia.lo >= ib.hi then false else Split [ tval = nil ] end
+  end
+  fun @le(a, b) =
+    let ia = Iv.of a; let ib = Iv.of b
+    if ia.hi <= ib.lo then true else if ia.lo > ib.hi then false else Split [ tval = nil ] end
+  end
+  fun @gt(a, b) =
+    let ia = Iv.of a; let ib = Iv.of b
+    if ia.lo > ib.hi then true else if ia.hi <= ib.lo then false else Split [ tval = nil ] end
+  end
+  fun @ge(a, b) =
+    let ia = Iv.of a; let ib = Iv.of b
+    if ia.lo >= ib.hi then true else if ia.hi < ib.lo then false else Split [ tval = nil ] end
+  end
+  fun @str self = "[" .. str (self.lo) .. ", " .. str (self.hi) .. "]"
+end
+
+Split.@not = fun self do Split [ tval = nil ] end
+Split.@and = fun (self, b) do
+  if meta.of b == nil and b == false then false else Split [ tval = nil ] end
+end
+Split.@or = fun (self, b) do
+  if meta.of b == nil and b == true then true else Split [ tval = nil ] end
+end
+Split.@if = fun (self, phase, v) do
+  if phase == 0 then nil
+  else if phase == 1 then self.tval = v; nil
+  else if phase == 2 then Iv.hull(self.tval, v)
+  else v end
+end
+
+fun iv(lo: dbl, hi: dbl): Iv = Iv.mk(lo, hi)
+
+fun eval_iv(lw, xi: Iv, yi: Iv): Iv =
+  lw.body [ x = xi, y = yi, sq = Iv.sq ]
+end
+
+union Cert = def
+  Proved = [ lo = dbl, hi = dbl, x = dbl, y = dbl, boxes = int ]
+  Failed = str
+end
+
+fun prove_min(lw, x0: Iv, y0: Iv, tol: dbl, max_boxes: int): Cert =
+  let work = grow ()
+  let r0 = eval_iv(lw, x0, y0)
+  var best_x = 0.5 * (x0.lo + x0.hi)
+  var best_y = 0.5 * (y0.lo + y0.hi)
+  var best_ub = eval_real(lw, best_x, best_y)
+  work:push [ x = x0, y = y0, lb = r0.lo ]
+  var explored = 1
+  for work.len > 0 do
+    var bi = 0
+    var min_lb = work[0].lb
+    var i = 1
+    for i < work.len do
+      if work[i].lb < min_lb then min_lb = work[i].lb; bi = i end
+      i = i + 1
+    end
+    if best_ub - min_lb <= tol then
+      return Cert.Proved [ lo = min_lb, hi = best_ub, x = best_x, y = best_y, boxes = explored ]
+    end
+    if explored >= max_boxes then
+      return Cert.Failed "budget exceeded"
+    end
+    let box = work[bi]
+    let last = work:pop ()
+    if bi < work.len then work[bi] = last end
+    let wx = box.x.hi - box.x.lo
+    let wy = box.y.hi - box.y.lo
+    var x1 = box.x; var y1 = box.y
+    var x2 = box.x; var y2 = box.y
+    if wx >= wy then
+      let mx = 0.5 * (box.x.lo + box.x.hi)
+      x1 = iv(box.x.lo, mx); x2 = iv(mx, box.x.hi)
+    else
+      let my = 0.5 * (box.y.lo + box.y.hi)
+      y1 = iv(box.y.lo, my); y2 = iv(my, box.y.hi)
+    end
+    let r1 = eval_iv(lw, x1, y1)
+    let m1x = 0.5 * (x1.lo + x1.hi); let m1y = 0.5 * (y1.lo + y1.hi)
+    let u1 = eval_real(lw, m1x, m1y)
+    if u1 < best_ub then best_ub = u1; best_x = m1x; best_y = m1y end
+    if r1.lo <= best_ub then work:push [ x = x1, y = y1, lb = r1.lo ] end
+    let r2 = eval_iv(lw, x2, y2)
+    let m2x = 0.5 * (x2.lo + x2.hi); let m2y = 0.5 * (y2.lo + y2.hi)
+    let u2 = eval_real(lw, m2x, m2y)
+    if u2 < best_ub then best_ub = u2; best_x = m2x; best_y = m2y end
+    if r2.lo <= best_ub then work:push [ x = x2, y = y2, lb = r2.lo ] end
+    explored = explored + 2
+  end
+  Cert.Failed "empty worklist"
+end
+
+-- ============================================================================
+-- World 4: Symbolic Algebra (`Sym` + `Dual(Sym)` Composition)
+-- ============================================================================
+meta Sym = []
+
+fun sym_str x = if x is Sym then x.code else str x end
+fun sym_prec x = if x is Sym then x.prec else 100 end
+fun sym_wrap(x, prec: int) =
+  if sym_prec x < prec then "(" .. sym_str x .. ")" else sym_str x end
+end
+fun sym_wrap_r(x, prec: int) =
+  if sym_prec x <= prec then "(" .. sym_str x .. ")" else sym_str x end
+end
+
+Sym.@add = fun (a, b) do
+  if is_num a and is_num b then a + b
+  else if is_zero a then b
+  else if is_zero b then a
+  else Sym [ code = sym_wrap(a, 75) .. " + " .. sym_wrap(b, 75), prec = 75, tval = nil ] end
+end
+Sym.@sub = fun (a, b) do
+  if is_num a and is_num b then a - b
+  else if is_zero b then a
+  else if is_zero a then Sym [ code = "-" .. sym_wrap(b, 90), prec = 90, tval = nil ]
+  else Sym [ code = sym_wrap(a, 75) .. " - " .. sym_wrap_r(b, 75), prec = 75, tval = nil ] end
+end
+Sym.@mul = fun (a, b) do
+  if is_num a and is_num b then a * b
+  else if is_zero a or is_zero b then 0.0
+  else if is_one a then b
+  else if is_one b then a
+  else Sym [ code = sym_wrap(a, 80) .. " * " .. sym_wrap(b, 80), prec = 80, tval = nil ] end
+end
+Sym.@div = fun (a, b) do
+  if is_num a and is_num b then a / b
+  else if is_zero a then 0.0
+  else if is_one b then a
+  else Sym [ code = sym_wrap(a, 80) .. " / " .. sym_wrap_r(b, 80), prec = 80, tval = nil ] end
+end
+Sym.@neg = fun a do
+  if is_num a then -a
+  else Sym [ code = "-" .. sym_wrap(a, 90), prec = 90, tval = nil ] end
+end
+Sym.@lt  = fun (a, b) do Sym [ code = sym_wrap(a, 40) .. " < " .. sym_wrap(b, 40), prec = 40, tval = nil ] end
+Sym.@le  = fun (a, b) do Sym [ code = sym_wrap(a, 40) .. " <= " .. sym_wrap(b, 40), prec = 40, tval = nil ] end
+Sym.@gt  = fun (a, b) do Sym [ code = sym_wrap(a, 40) .. " > " .. sym_wrap(b, 40), prec = 40, tval = nil ] end
+Sym.@ge  = fun (a, b) do Sym [ code = sym_wrap(a, 40) .. " >= " .. sym_wrap(b, 40), prec = 40, tval = nil ] end
+Sym.@and = fun (a, b) do Sym [ code = sym_wrap(a, 20) .. " and " .. sym_wrap(b, 20), prec = 20, tval = nil ] end
+Sym.@or  = fun (a, b) do Sym [ code = sym_wrap(a, 10) .. " or " .. sym_wrap(b, 10), prec = 10, tval = nil ] end
+Sym.@not = fun a      do Sym [ code = "not " .. sym_wrap(a, 90), prec = 90, tval = nil ] end
+Sym.@if  = fun (self, phase, v) do
+  if phase == 0 then nil
+  else if phase == 1 then self.tval = v; nil
+  else if phase == 2 then
+    Sym [ code = "(" .. self.code .. " ? " .. sym_str(self.tval) .. " : " .. sym_str v .. ")", prec = 5, tval = nil ]
+  else v end
+end
+Sym.@str = fun self do self.code end
+
+fun sym(name: str) = Sym [ code = name, prec = 100, tval = nil ]
+
+-- ============================================================================
+-- Verification & Output: Worlds 1–4
+-- ============================================================================
+print "=== World 1 & 2: Concrete Evaluation, Autodiff & Momentum Descent ==="
+let pts = [ [x = 0.9, y = 0.4], [x = -1.5, y = 0.2], [x = -0.5, y = 0.1] ]
+let h = 1e-6
+for p in pts do
+  let g = grad_real(barrier_well, p.x, p.y)
+  let fx = (eval_real(barrier_well, p.x + h, p.y) - eval_real(barrier_well, p.x - h, p.y)) / (2.0 * h)
+  let fy = (eval_real(barrier_well, p.x, p.y + h) - eval_real(barrier_well, p.x, p.y - h)) / (2.0 * h)
+  ensure(fabs(g.v - eval_real(barrier_well, p.x, p.y)) < 1e-12, "barrier_well value")
+  ensure(fabs(g.dx - fx) < 1e-6, "barrier_well dx")
+  ensure(fabs(g.dy - fy) < 1e-6, "barrier_well dy")
+end
+
+let gr = grad_real(resonance, 0.8, -0.6)
+let rfx = (eval_real(resonance, 0.8 + h, -0.6) - eval_real(resonance, 0.8 - h, -0.6)) / (2.0 * h)
+let rfy = (eval_real(resonance, 0.8, -0.6 + h) - eval_real(resonance, 0.8, -0.6 - h)) / (2.0 * h)
+ensure(fabs(gr.dx - rfx) < 1e-6 and fabs(gr.dy - rfy) < 1e-6, "resonance grad")
+
+let trap_opt   = descent(barrier_well,  1.4, 1.2, 0.02, 0.85, 800)
+let global_opt = descent(barrier_well, -1.6, 1.2, 0.02, 0.85, 800)
+print ("  local trap from ( 1.4, 1.2): x=" .. trap_opt.x .. " y=" .. trap_opt.y .. " f=" .. trap_opt.f)
+print ("  global min from (-1.6, 1.2): x=" .. global_opt.x .. " y=" .. global_opt.y .. " f=" .. global_opt.f)
+ensure(trap_opt.x > 0.5 and trap_opt.f > 0.4, "local trap settles above barrier")
+ensure(fabs(global_opt.dx) < 1e-6 and fabs(global_opt.dy) < 1e-6, "global min gradient vanished")
+ensure(global_opt.f < -0.25 and global_opt.f > -0.26, "global min value near -0.2538")
+
+print "=== World 3: Interval Arithmetic (@if/@and) & Certified Global Min ==="
+let coarse = eval_iv(barrier_well, iv(-2.0, 2.0), iv(-2.0, 2.0))
+print ("  coarse box [-2, 2]^2 enclosure: " .. str coarse)
+for p in pts do
+  let v = eval_real(barrier_well, p.x, p.y)
+  ensure(v >= coarse.lo and v <= coarse.hi, "coarse interval encloses sampled point")
+end
+
+let cert = prove_min(barrier_well, iv(-2.0, 2.0), iv(-2.0, 2.0), 1e-4, 4000)
+let cert_ok = cert def
+  fun Proved r =
+    print ("  PROVED min in [" .. r.lo .. ", " .. r.hi .. "] at (" .. r.x .. ", " .. r.y .. ") in " .. r.boxes .. " boxes")
+    ensure(r.hi - r.lo <= 1e-4, "certified gap within tolerance")
+    ensure(r.lo > -0.3, "certified global lower bound > -0.3")
+    ensure(fabs(r.lo - global_opt.f) < 1e-3, "certified bound matches World 2 descent")
+    true
+  end
+  fun Failed msg =
+    print ("  FAILED: " .. msg)
+    false
+  end
+end
+ensure(cert_ok, "prove_min succeeded")
+
+print "=== World 4: Symbolic Algebra (`Sym` & `Dual(Sym)` Composition) ==="
+let sym_barrier = barrier_well.body [ x = sym "x", y = sym "y", sq = fun v do v * v end ]
+print ("  barrier_well(x, y) = " .. str sym_barrier)
+
+let s_rx = resonance.body [ x = dual(sym "x", 1.0), y = dual(sym "y", 0.0), sq = fun v do v * v end ]
+let s_ry = resonance.body [ x = dual(sym "x", 0.0), y = dual(sym "y", 1.0), sq = fun v do v * v end ]
+print ("  resonance(x, y)    = " .. str (s_rx.v))
+print ("  d/dx resonance     = " .. str (s_rx.d))
+print ("  d/dy resonance     = " .. str (s_ry.d))
+
+-- ============================================================================
+-- World 5: Staged Live-JIT + AVX2+FMA Vectorized Batch Compiler (`lib/staged`)
+-- ============================================================================
+let batch_unit = do
+  staged fun eval_barrier(xs: grow, ys: grow, out: grow, n: int): void =
+    for i in range(0, n) do
+      let xv = xs[i]
+      let yv = ys[i]
+      out[i] = barrier_well.body [ x = xv, y = yv, sq = fun v do v * v end ]
+    end
+  end
+
+  staged fun eval_res(xs: grow, ys: grow, out: grow, n: int): void =
+    for i in range(0, n) do
+      out[i] = resonance.body [ x = xs[i], y = ys[i], sq = fun v do v * v end ]
+    end
+  end
+
+  staged fun dx_res(xs: grow, ys: grow, out: grow, n: int): void =
+    for i in range(0, n) do
+      let r = resonance.body [ x = dual(xs[i], 1.0), y = dual(ys[i], 0.0), sq = fun v do v * v end ]
+      out[i] = r.d
+    end
+  end
+
+  staged fun dy_res(xs: grow, ys: grow, out: grow, n: int): void =
+    for i in range(0, n) do
+      let r = resonance.body [ x = dual(xs[i], 0.0), y = dual(ys[i], 1.0), sq = fun v do v * v end ]
+      out[i] = r.d
+    end
+  end
+end
+
+print "=== World 5: Staged Live-JIT & AVX2+FMA Vectorized Kernels ==="
+print (staged.text batch_unit)
+let K = staged.jit batch_unit
+
+let N = 500000
+let xs     = grow.f64 N
+let ys     = grow.f64 N
+let out_b  = grow.f64 N
+let out_r  = grow.f64 N
+let out_dx = grow.f64 N
+let out_dy = grow.f64 N
+
+var idx = 0
+for idx < N do
+  xs:push (-2.0 + 4.0 * dbl idx / dbl (N - 1))
+  ys:push (-2.0 + 4.0 * dbl ((idx * 97) % N) / dbl (N - 1))
+  out_b:push 0.0
+  out_r:push 0.0
+  out_dx:push 0.0
+  out_dy:push 0.0
+  idx = idx + 1
+end
+
+-- Warm up once, then take best of 3 runs over 500k elements (4 kernels = 2M evals/run)
+K.eval_barrier(xs, ys, out_b, N)
+K.eval_res(xs, ys, out_r, N)
+K.dx_res(xs, ys, out_dx, N)
+K.dy_res(xs, ys, out_dy, N)
+
+var best_dt = 1e9
+var rep = 0
+for rep < 3 do
+  let t0 = @sys.clock ()
+  K.eval_barrier(xs, ys, out_b, N)
+  K.eval_res(xs, ys, out_r, N)
+  K.dx_res(xs, ys, out_dx, N)
+  K.dy_res(xs, ys, out_dy, N)
+  let dt = @sys.clock () - t0
+  if dt < best_dt then best_dt = dt end
+  rep = rep + 1
+end
+
+-- Differential verification against World 1 & World 2 across all regions
+var max_err = 0.0
+var check_i = 0
+for check_i < N do
+  let xv = xs[check_i]; let yv = ys[check_i]
+  let eb = fabs(out_b[check_i] - eval_real(barrier_well, xv, yv))
+  let g  = grad_real(resonance, xv, yv)
+  let er = fabs(out_r[check_i] - g.v)
+  let ex = fabs(out_dx[check_i] - g.dx)
+  let ey = fabs(out_dy[check_i] - g.dy)
+  max_err = fmax(fmax(max_err, eb), fmax(er, fmax(ex, ey)))
+  check_i = check_i + 499
+end
+ensure(max_err < 1e-12, "World 5 staged kernels match Worlds 1 & 2")
+
+let mops = (4.0 * dbl N) / (best_dt * 1e6)
+print ("  500,000 x 4 kernels: " .. (best_dt * 1000.0) .. " ms (" .. mops .. " M evals/sec), max_err=" .. max_err)

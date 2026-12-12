@@ -211,12 +211,20 @@ c.unit value = do
         fprintf(stderr, "%s", select(list[i].pc == u32 1, cstr "  ... (repeated)\n", cstr "  ... (truncated)\n"))
       else
         let p = list[i].proto
+        var usize plen = strlen (p.name)
+        var usize d = plen
+        for d > usize 0 and p.name[d - usize 1] >= char "0" and p.name[d - usize 1] <= char "9" do
+          d = d - usize 1
+        end
+        if d < plen and d >= usize 3 and p.name[d - usize 1] == char "s" and p.name[d - usize 2] == char "_" and p.name[d - usize 3] == char "_" then
+          plen = d - usize 3
+        end
         var u32 ln = u32 0
         let fnm = proto_loc(p, list[i].pc, int (list[i].has_pc), ref ln, null)
         if fnm != null then
-          fprintf(stderr, "  at %s (%s:%u)\n", p.name, fnm, ln)
+          fprintf(stderr, "  at %.*s (%s:%u)\n", int plen, p.name, fnm, ln)
         else
-          fprintf(stderr, "  at %s\n", p.name)
+          fprintf(stderr, "  at %.*s\n", int plen, p.name)
         end
       end
     end
@@ -510,6 +518,12 @@ c.unit value = do
     if (t.h.flags & u8 OF_SEALED) != u8 0 then
       vm_error "cannot mutate sealed type"
     end
+    let sid = shape_schema (t.h.aux)
+    if sid != u32 0 then
+      if sym == SYM_META then vm_error "cannot change @meta of typed instance" end
+      table_set_schema(t, sid, sym, vp[0], roots)
+      return
+    end
     if sym == SYM_META then
       var u32 ns = t.h.aux
       if vp[0] == V_NIL then
@@ -517,6 +531,10 @@ c.unit value = do
       else
         if not (is_obj (vp[0]) OBJ_TABLE) then vm_error "metatable must be a table or nil" end
         let mt = as_ptr ObjTable (vp[0])
+        if (mt.h.flags & u8 OF_SCHEMA) != u8 0 then
+          schema_attach(t, schema_of_meta mt, roots)
+          return
+        end
         if (mt.h.flags & u8 OF_SEALED) != u8 0 then
           let nf = shape_nfields (t.h.aux)
           for i in range(u32 0, nf) do

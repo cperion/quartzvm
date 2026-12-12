@@ -785,11 +785,11 @@ fun emit_lang_regalloc_run () = c.within do
           if v == copy_v and copy_s >= fp.scope_max and slot_first[copy_s] >= si then
             sl = copy_s
           else
-            for s in range(fp.scope_max, 255) do
+            for s in range(fp.scope_max, int MAX_LOCALS) do
               if slot_first[s] > si then sl = s; break () end
             end
           end
-          if sl < 0 or sl >= 255 then lerr(0, "function '%s' needs more than 255 locals", fp.name) end
+          if sl < 0 or sl >= int MAX_LOCALS then lerr(0, "function '%s' needs more than %d locals", fp.name, int MAX_LOCALS) end
           VB.vregs[v].spill_slot = i16 sl
           slot_first[sl] = first[v]
           if sl + 1 > nlocals then nlocals = sl + 1 end

@@ -189,10 +189,8 @@ int main(int argc, char **argv) {
       jit_load(prog);
     }
   }
-  Val result = jit_run(prog);
-  if (result != V_NIL) {
-    vm_print_m(result, NULL, NULL, (uint32_t)0, (uint32_t)0, (uint32_t)0);
-  }
+  Val _ = jit_run(prog);
+  (void)_;
   double t1 = now_s();
   if (show_time != 0) {
     fprintf(stderr, "time: %.3f s\n", t1 - t0);

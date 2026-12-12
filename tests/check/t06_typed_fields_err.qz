@@ -1,0 +1,33 @@
+-- t06_typed_fields_err: static diagnostics for typed table/struct fields
+type Point [x = dbl, y = dbl] = def
+  fun norm2(self: Point): dbl = self.x * self.x + self.y * self.y
+end
+
+fun bad_read(p: Point): dbl =
+  p.typo
+end
+
+fun bad_write_val(p: Point) =
+  p.x = "oops"
+end
+
+fun bad_write_field(p: Point) =
+  p.missing = 1.0
+end
+
+let clear_fn = meta.clear
+fun bad_meta(p: Point) =
+  clear_fn p
+end
+
+fun bad_ctor_missing(): Point =
+  Point [x = 1.0]
+end
+
+fun bad_ctor_extra(): Point =
+  Point [x = 1.0, y = 2.0, z = 3.0]
+end
+
+fun bad_ctor_type(): Point =
+  Point [x = "bad", y = 2.0]
+end

@@ -1,0 +1,481 @@
+-- examples/graphdb.qz — Persistent SoA + CSR Graph Database on `immdb` + Staged DSL Showcase
+--
+-- Demonstrates:
+--   1. `@named` word declarations for lexical schema terms (`Kind`, `Rel`, `Col`)
+--   2. Real persistent `immdb` mmap storage (`graphdb.open` + `g:build:` + `tag` + `branch` + `g:update_col`)
+--   3. Schema-reusable query DSL (`g:compile:` / `g:try_compile:`) compiled via `staged fun` + PE + LBBV
+--   4. Uncompiled `PlanCheck` rejections, differential checks (`compiled == interp == raw`),
+--      time-travel (`g:at "v1"`), zero-CSR-rewrite column updates, and persistence across disk reopen.
+
+import lib.immdb
+import lib.graphdb
+
+fun ensure(ok: bool, msg: str) =
+  if ok == false then @error ("graphdb check failed: " .. msg) end
+end
+
+-- 1. Schema Vocabulary (`@named` word declarations: checked lexically everywhere)
+let ..graphdb
+def Social =
+  Kind Person  = 1
+  Kind Company = 2
+  Kind Topic   = 3
+
+  Rel Knows    = 1
+  Rel WorksAt  = 2
+  Rel Likes    = 3
+
+  Col age   = int
+  Col city  = int
+  Col score = dbl
+end
+let ..Social
+
+-- 2. Graph Construction Activity (~100k nodes, ~935k directed edges persisted into `immdb`)
+fun populate_dataset(g: Graph, nnodes: int, nb_cities: int) =
+  var seed = 1234567
+  fun rnd(lim: int): int =
+    let k = int (dbl seed / 44488.0)
+    seed = 48271 * (seed - k * 44488) - 3399 * k
+    if seed <= 0 then seed = seed + 2147483647 end
+    seed % lim
+  end
+
+  let n_people    = int (dbl nnodes * 0.85)
+  let n_companies = int (dbl nnodes * 0.05)
+  let n_topics    = nnodes - n_people - n_companies
+
+  g:build:
+    var i = 0
+    for i < n_people do
+      let _ = add_node(Person, [ age = 18 + rnd 60, city = rnd nb_cities, score = dbl (10 + rnd 990) * 0.1 ])
+      i = i + 1
+    end
+    i = 0
+    for i < n_companies do
+      let _ = add_node(Company, [ age = 0, city = rnd nb_cities, score = dbl (1 + rnd 100) ])
+      i = i + 1
+    end
+    i = 0
+    for i < n_topics do
+      let _ = add_node(Topic, [ age = 0, city = 0, score = 1.0 ])
+      i = i + 1
+    end
+
+    var u = 0
+    for u < n_people do
+      var k = 0
+      for k < 8 do
+        let v = if rnd 10 < 7 then (u + 1 + rnd 40) % n_people else rnd n_people end
+        if v != u then add_edge(u, Knows, v, 1.0) end
+        k = k + 1
+      end
+      add_edge(u, WorksAt, n_people + rnd n_companies, dbl (1 + rnd 5))
+      var t = 0
+      for t < 2 do
+        add_edge(u, Likes, n_people + n_companies + rnd n_topics, 1.0)
+        t = t + 1
+      end
+      u = u + 1
+    end
+  end
+end
+
+fun approx(a: dbl, b: dbl): bool =
+  let d = a - b
+  (if d < 0.0 then -d else d end) < 1e-6
+end
+
+fun bench3(fn) =
+  let _ = fn ()                            -- warmup
+  var best = 1.0e9
+  var res = nil
+  var k = 0
+  for k < 3 do
+    let t0 = @sys.clock ()
+    res = fn ()
+    let dt = (@sys.clock () - t0) * 1000.0
+    if dt < best then best = dt end
+    k = k + 1
+  end
+  best, res
+end
+
+fun sum_buckets rows =
+  var s = 0.0
+  for r in rows do s = s + r.total end
+  s
+end
+
+let NODES   = if @sys.args.len > 0 then (@sys.args[0]):to_int () else 100000 end
+let CITIES  = 16
+let DB_PATH = "/tmp/quartz_graphdb_" .. str (@sys.pid ()) .. ".immdb"
+let _ = immdb.unlink DB_PATH
+
+fun run_demo () =
+  defer do let _ = immdb.unlink DB_PATH end
+
+  var q1 = nil; var q2 = nil; var q3 = nil; var q4 = nil
+  var v1_dsl = nil; var v4_dsl = nil; var v1_boost = nil
+  var v1_oltp = nil; var v4_oltp = nil
+
+  immdb.nosync:
+  reserve 256:
+  with_store DB_PATH:
+  let g = graphdb.open(store, "social", Social)
+  let tb0 = @sys.clock ()
+  let _ = populate_dataset(g, NODES, CITIES)
+  let tb_ms = (@sys.clock () - tb0) * 1000.0
+  let _ = tag "v1"
+  print("graph: " .. str (g:nnodes) .. " nodes, " .. str (g:nedges) .. " edges (build+commit " .. str tb_ms .. " ms)")
+
+  -- 3. Rejection Tests via `PlanCheck` (no caught exceptions)
+  fun assert_rejected(chk: PlanCheck, needle: str, label: str) =
+    let ok = chk def
+      fun Ok q    = false
+      fun Bad msg = msg:find needle >= 0
+    end
+    ensure(ok, label)
+  end
+
+  assert_rejected(g:try_compile do
+    let a = scan Person
+    where (do(p) a.bogus > 0)
+    agg [ n = count () ]
+  end, "unknown node field", "unknown field rejected")
+
+  assert_rejected(g:try_compile do
+    let a = scan Knows
+    agg [ n = count () ]
+  end, "Kind", "Rel passed to scan rejected")
+
+  assert_rejected(g:try_compile do
+    let a = scan Person
+    let _ = out(a, Person)
+    agg [ n = count () ]
+  end, "Rel", "Kind passed to out rejected")
+
+  assert_rejected(g:try_compile do
+    let a = scan Person
+  end, "agg", "missing agg rejected")
+
+  -- 4. Compile Queries in the DSL (schema-reusable across snapshots & reopens)
+  let tc0 = @sys.clock ()
+
+  -- Q1: Filtered 1-hop Person(age>=min_age) -[:Knows]-> Person(city==target_city)
+  q1 = g:compile:
+    let a = scan Person
+    where (do(p) a.age >= p.min_age)
+    let b = out(a, Knows)
+    where (do(p) b:is_kind Person and b.city == p.target_city)
+    agg [ n = count (), total = sum (b.score), av = avg (b.score) ]
+  end
+
+  -- Q2: 2-hop FoF Person(city==src_city, age>=min_age) -[:Knows]-> b -[:Knows]-> c (a != c)
+  q2 = g:compile:
+    let a = scan Person
+    where (do(p) a.city == p.src_city and a.age >= p.min_age)
+    let b = out(a, Knows)
+    let c = out(b, Knows)
+    where (do() a.id != c.id)
+    agg [ n = count (), total = sum (c.score) ]
+  end
+
+  -- Q3: Person(age>=min_age) -[:WorksAt]-> Company, dense group_by(city)
+  q3 = g:compile:
+    let a = scan Person
+    where (do(p) a.age >= p.min_age)
+    let c = out(a, WorksAt)
+    group_by(c.city, CITIES)
+    agg [ n = count (), total = sum (a.score) ]
+  end
+
+  -- Q4: Triangle count over Knows (u < v < w) via sorted CSR merge-intersection
+  q4 = g:compile:
+    let u = scan_all ()
+    let v = out(u, Knows)
+    where (do() v.id > u.id)
+    let w = intersect_after(u, v, Knows)
+    agg [ tris = count () ]
+  end
+
+  let tc_ms = (@sys.clock () - tc0) * 1000.0
+  let p1 = q1:plan
+  print("dsl compile (4 queries): " .. str tc_ms .. " ms (q1 pruned cols=" .. str p1.cols.len .. ", params=" .. str p1.params.len .. ")")
+  print("--- Q1 generated source ---")
+  print (q1:source)
+
+  -- 5. Handwritten CSR & `for`-iterator baselines over persistent snapshot
+  let sc = g:snap ()
+  let kind = sc.kind
+  let age = sc.age; let city = sc.city; let score = sc.score
+  let o_off = sc.o_off; let o_dst = sc.o_dst; let o_rel = sc.o_rel
+
+  fun q1_raw(min_age: int, target_city: int) =
+    let n = sc.n
+    var cnt = 0; var tot = 0.0
+    var a = 0
+    for a < n do
+      if kind[a] == Person.id and age[a] >= min_age then
+        var e = o_off[a]; let hi = o_off[a + 1]
+        for e < hi do
+          if o_rel[e] == Knows.id then
+            let b = o_dst[e]
+            if kind[b] == Person.id and city[b] == target_city then
+              cnt = cnt + 1; tot = tot + score[b]
+            end
+          end
+          e = e + 1
+        end
+      end
+      a = a + 1
+    end
+    [ n = cnt, total = tot ]
+  end
+
+  fun q1_for(min_age: int, target_city: int) =
+    var cnt = 0; var tot = 0.0
+    for a in g:nodes_of Person do
+      if age[a] >= min_age then
+        for b, _ in g:out_rel(a, Knows) do
+          if kind[b] == Person.id and city[b] == target_city then
+            cnt = cnt + 1; tot = tot + score[b]
+          end
+        end
+      end
+    end
+    [ n = cnt, total = tot ]
+  end
+
+  fun q2_raw(src_city: int, min_age: int) =
+    let n = sc.n
+    var cnt = 0; var tot = 0.0
+    var a = 0
+    for a < n do
+      if kind[a] == Person.id and city[a] == src_city and age[a] >= min_age then
+        var e1 = o_off[a]; let h1 = o_off[a + 1]
+        for e1 < h1 do
+          if o_rel[e1] == Knows.id then
+            let b = o_dst[e1]
+            var e2 = o_off[b]; let h2 = o_off[b + 1]
+            for e2 < h2 do
+              if o_rel[e2] == Knows.id then
+                let c = o_dst[e2]
+                if a != c then cnt = cnt + 1; tot = tot + score[c] end
+              end
+              e2 = e2 + 1
+            end
+          end
+          e1 = e1 + 1
+        end
+      end
+      a = a + 1
+    end
+    [ n = cnt, total = tot ]
+  end
+
+  fun q3_raw(min_age: int, nb: int) =
+    let n = sc.n
+    let sums = grow.f64 nb
+    var a = 0
+    for a < n do
+      if kind[a] == Person.id and age[a] >= min_age then
+        var e = o_off[a]; let hi = o_off[a + 1]
+        for e < hi do
+          if o_rel[e] == WorksAt.id then
+            let k = city[o_dst[e]]
+            sums[k] = sums[k] + score[a]
+          end
+          e = e + 1
+        end
+      end
+      a = a + 1
+    end
+    var tot = 0.0
+    var k = 0; for k < nb do tot = tot + sums[k]; k = k + 1 end
+    tot
+  end
+
+  -- 6. Differential Verification (`compiled == interp == raw`) & Benchmarks
+  let pa1 = [ min_age = 30, target_city = 2 ]
+  let r1_raw, v1_raw = bench3 (fun () do q1_raw(30, 2) end)
+  let r1_for, v1_for = bench3 (fun () do q1_for(30, 2) end)
+  let r1_dsl, v1_r = bench3 (fun () do q1 pa1 end)
+  v1_dsl = v1_r
+  let i1_t0 = @sys.clock ()
+  let v1_int = q1:run_interp pa1
+  let i1_ms = (@sys.clock () - i1_t0) * 1000.0
+  ensure(v1_for.n == v1_raw.n and approx(v1_for.total, v1_raw.total), "Q1 for mismatch")
+  ensure(v1_dsl.n == v1_raw.n and approx(v1_dsl.total, v1_raw.total), "Q1 dsl mismatch")
+  ensure(v1_int.n == v1_raw.n and approx(v1_int.total, v1_raw.total), "Q1 interp mismatch")
+  ensure(approx(v1_dsl.av, v1_raw.total / dbl (v1_raw.n)), "Q1 avg mismatch")
+  print("Q1 1-hop (" .. str v1_dsl.n .. " hits): raw=" .. str r1_raw .. "ms  for=" .. str r1_for .. "ms  dsl=" .. str r1_dsl .. "ms  interp=" .. str i1_ms .. "ms")
+
+  let pa2 = [ src_city = 0, min_age = 55 ]
+  let r2_raw, v2_raw = bench3 (fun () do q2_raw(0, 55) end)
+  let r2_dsl, v2_dsl = bench3 (fun () do q2 pa2 end)
+  let i2_t0 = @sys.clock ()
+  let v2_int = q2:run_interp pa2
+  let i2_ms = (@sys.clock () - i2_t0) * 1000.0
+  ensure(v2_dsl.n == v2_raw.n and approx(v2_dsl.total, v2_raw.total), "Q2 dsl mismatch")
+  ensure(v2_int.n == v2_raw.n and approx(v2_int.total, v2_raw.total), "Q2 interp mismatch")
+  print("Q2 2-hop (" .. str v2_dsl.n .. " hits): raw=" .. str r2_raw .. "ms  dsl=" .. str r2_dsl .. "ms  interp=" .. str i2_ms .. "ms")
+
+  let pa3 = [ min_age = 25 ]
+  let r3_raw, s3_raw = bench3 (fun () do q3_raw(25, CITIES) end)
+  let r3_dsl, v3_dsl = bench3 (fun () do q3 pa3 end)
+  let v3_int = q3:run_interp pa3
+  var bi = 0
+  for bi < CITIES do
+    ensure(v3_dsl[bi].n == v3_int[bi].n and approx(v3_dsl[bi].total, v3_int[bi].total), "Q3 bucket mismatch")
+    bi = bi + 1
+  end
+  ensure(approx(sum_buckets v3_dsl, s3_raw), "Q3 total mismatch")
+  print("Q3 group_by (" .. str CITIES .. " cities): raw=" .. str r3_raw .. "ms  dsl=" .. str r3_dsl .. "ms")
+
+  let r4_raw, v4_raw = bench3 (fun () do g:count_triangles Knows end)
+  let r4_dsl, v4_r = bench3 (fun () do q4 () end)
+  v4_dsl = v4_r
+  let i4_t0 = @sys.clock ()
+  let v4_int = q4:run_interp ()
+  let i4_ms = (@sys.clock () - i4_t0) * 1000.0
+  ensure(v4_dsl.tris == v4_raw, "Q4 dsl mismatch")
+  ensure(v4_int.tris == v4_raw, "Q4 interp mismatch")
+  print("Q4 triangles (" .. str v4_dsl.tris .. " tris): raw=" .. str r4_raw .. "ms  dsl=" .. str r4_dsl .. "ms  interp=" .. str i4_ms .. "ms")
+
+  -- 7. `immdb` Branching, Zero-CSR-Rewrite Column Update & Time-Travel (`g:at "v1"`)
+  let _ = branch "boost"
+  var tu_ms = 0.0
+  on_branch "boost":
+    let boosted = grow.f64 (sc.n)
+    var k = 0
+    for k < sc.n do boosted[k] = score[k] + 10.0; k = k + 1 end
+    let tu0 = @sys.clock ()
+    let _ = g:update_col("score", boosted)
+    tu_ms = (@sys.clock () - tu0) * 1000.0
+  end
+
+  let v1_at_v1 = q1:exec(g:at "v1", pa1)
+  v1_boost = q1:exec(g:at "boost", pa1)
+  ensure(v1_at_v1.n == v1_dsl.n and approx(v1_at_v1.total, v1_dsl.total), "Q1 at v1 mismatch")
+  ensure(v1_boost.n == v1_dsl.n and approx(v1_boost.total, v1_dsl.total + 10.0 * dbl (v1_dsl.n)), "Q1 branch boost mismatch")
+  print("immdb branch update_col=" .. str tu_ms .. "ms  v1=" .. str v1_at_v1.total .. "  boost=" .. str v1_boost.total)
+
+  -- 8. Hybrid OLTP (`mutate` / `try_mutate` / point reads / `diff_edges` / delta OLAP / `compact`)
+  var u0 = -1; var v0 = -1; var u_del = -1; var v_del = -1
+  var su = 0
+  for su < sc.n and u0 < 0 do
+    var e = o_off[su]; let hi = o_off[su + 1]
+    var first_v = -1; var del_v = -1
+    for e < hi do
+      if o_rel[e] == Knows.id then
+        let dv = o_dst[e]
+        if first_v < 0 and dv > su then first_v = dv
+        else if del_v < 0 then del_v = dv end
+      end
+      e = e + 1
+    end
+    if first_v >= 0 and del_v >= 0 then
+      u0 = su; v0 = first_v; u_del = su; v_del = del_v
+    end
+    su = su + 1
+  end
+  ensure(u0 >= 0 and v0 > u0 and v_del >= 0, "found candidate OLTP edges")
+
+  let _ = branch_from("oltp", "v1")
+  var tm_ms = 0.0; var td_ms = 0.0; var tcmp_ms = 0.0
+  on_branch "oltp":
+    -- O(1) S_tx rollback via `try_mutate`
+    let abort_res = g:try_mutate:
+      let _ = add_node(Person, [ age = 99, city = 0, score = 1.0 ])
+      add_edge(0, Knows, 1, 9.0)
+      Tx.Abort "rollback check"
+    end
+    let aborted = abort_res def
+      fun Commit _ = false
+      fun Abort _  = true
+    end
+    ensure(aborted and g:nnodes == NODES and g:delta_count == 0, "try_mutate Abort rolled back cleanly")
+
+    -- Atomic OLTP mutation: add node, update prop, add 2 edges (new triangle), delete 1 edge
+    var u_new = -1
+    let tm0 = @sys.clock ()
+    g:mutate:
+      set_msg "oltp node + triangle + del"
+      u_new = add_node(Person, [ age = 45, city = 2, score = 50.0 ])
+      set_prop(0, Social.score, 123.5)
+      add_edge(u0, Knows, u_new, 1.5)
+      add_edge(v0, Knows, u_new, 2.5)
+      del_edge(u_del, Knows, v_del)
+    end
+    tm_ms = (@sys.clock () - tm0) * 1000.0
+
+    -- Direct O(log N) OLTP point reads (no CSR build!)
+    let nr_new = g:node u_new
+    let nr_0   = g:node 0
+    ensure(nr_new.kind == Person.id and nr_new.age == 45 and approx(nr_new.score, 50.0), "OLTP node(u_new)")
+    ensure(approx(nr_0.score, 123.5), "OLTP set_prop node 0")
+    ensure(approx(g:edge_weight(u0, Knows, u_new), 1.5), "OLTP edge_weight")
+    ensure(g:has_edge(u0, Knows, u_new) and not (g:has_edge(u_del, Knows, v_del)), "OLTP has_edge after add/del")
+    ensure(g:delta_count == 3 and g:nnodes == NODES + 1, "OLTP delta_count & nnodes")
+  end
+
+  -- O(changed) structural-sharing edge diff between `"v1"` and `"oltp"`
+  let td0 = @sys.clock ()
+  let diffs = g:diff_edges("v1", "oltp")
+  td_ms = (@sys.clock () - td0) * 1000.0
+  var d_add = 0; var d_rem = 0
+  for d in diffs do
+    d def
+      fun Added _   = d_add = d_add + 1
+      fun Removed _ = d_rem = d_rem + 1
+      fun Changed _ = nil
+    end
+  end
+  ensure(d_add == 2 and d_rem == 1 and diffs.len == 3, "diff_edges exact count")
+
+  -- OLAP staged queries seamlessly merge pending OLTP delta vs `"v1"`
+  let g_oltp = g:at "oltp"
+  v1_oltp = q1:exec(g_oltp, pa1)
+  let v1_oltp_int = q1:exec_interp(g_oltp, pa1)
+  v4_oltp = q4:exec g_oltp
+  let v4_oltp_int = q4:exec_interp g_oltp
+  ensure(v1_oltp.n == v1_oltp_int.n and approx(v1_oltp.total, v1_oltp_int.total), "Q1 OLTP delta == interp")
+  ensure(v4_oltp.tris == v4_oltp_int.tris, "Q4 OLTP delta == interp")
+  ensure((q4:exec(g:at "v1")).tris == v4_dsl.tris, "v1 snapshot untouched after OLTP branch")
+
+  -- Compact OLTP delta back into persistent CSR vectors (fast-path restored)
+  on_branch "oltp":
+    let tc_cmp0 = @sys.clock ()
+    let _cmp_m = g:compact ()
+    tcmp_ms = (@sys.clock () - tc_cmp0) * 1000.0
+    ensure(g:delta_count == 0, "compact cleared d_out")
+  end
+  let v1_after_cmp = q1:exec(g:at "oltp", pa1)
+  let v4_after_cmp = q4:exec(g:at "oltp")
+  ensure(v1_after_cmp.n == v1_oltp.n and approx(v1_after_cmp.total, v1_oltp.total), "Q1 post-compact match")
+  ensure(v4_after_cmp.tris == v4_oltp.tris, "Q4 post-compact match")
+  print("oltp mutate=" .. str tm_ms .. "ms  diff_edges(3)=" .. str td_ms .. "ms  compact=" .. str tcmp_ms .. "ms  tris(" .. str v4_dsl.tris .. "->" .. str v4_oltp.tris .. ")")
+  end; end; end
+
+  -- 9. Reopen persisted `.immdb` file in a fresh `Store` and re-run schema-reusable queries
+  let pa1 = [ min_age = 30, target_city = 2 ]
+  let tr0 = @sys.clock ()
+  immdb.nosync:
+  with_store DB_PATH:
+    let g2 = graphdb.open(store, "social", Social)
+    let v1_reopen = q1:exec(g2, pa1)
+    let tr_ms = (@sys.clock () - tr0) * 1000.0
+    let v1_reopen_boost = q1:exec(g2:at "boost", pa1)
+    let v1_reopen_oltp  = q1:exec(g2:at "oltp", pa1)
+    let v4_reopen = q4:exec g2
+    let v4_reopen_oltp = q4:exec(g2:at "oltp")
+    ensure(v1_reopen.n == v1_dsl.n and approx(v1_reopen.total, v1_dsl.total), "reopen main Q1 mismatch")
+    ensure(v1_reopen_boost.n == v1_dsl.n and approx(v1_reopen_boost.total, v1_boost.total), "reopen boost Q1 mismatch")
+    ensure(v1_reopen_oltp.n == v1_oltp.n and approx(v1_reopen_oltp.total, v1_oltp.total), "reopen oltp Q1 mismatch")
+    ensure(v4_reopen.tris == v4_dsl.tris and v4_reopen_oltp.tris == v4_oltp.tris, "reopen Q4 mismatch")
+    print("reopen+load+Q1 (" .. str (g2:nnodes) .. " nodes, " .. str (g2:nedges) .. " edges): " .. str tr_ms .. " ms (verified main + boost + oltp + Q4)")
+  end; end
+end
+
+run_demo ()

@@ -18,6 +18,8 @@ import immdb.backing
 
 fun immdb_heap_mod B =
   let BLK_SIZE        = B.BLK_SIZE       -- 32768
+  let SEG_BLOCKS      = B.SEG_BLOCKS     -- 2048 (64 MiB per mmap segment)
+  let SEG_SHIFT       = 11
   let LINE_SIZE       = 128
   let LINES_PER_BLK   = 256
   let MAX_SMALL_BYTES = 32760            -- 32768 - 8
@@ -259,6 +261,83 @@ fun immdb_heap_mod B =
   fun los_obj_blocks(kind, len) =
     let bytes = if kind == K_LOS_BYTES then 16 + len else 16 + len * 8 end
     (bytes + BLK_SIZE - 1) >> 15
+  end
+
+  fun copy_to_committed(h, cr, src_ptr, nbytes) =
+    if nbytes <= 0 then return nil end
+    let dp = committed_ptr(h, cr)
+    let kind = (r_i32(dp, 0) >> 8) & 255
+    let dbase = payload_off kind
+    if (h.back.kind) != "mem" or (kind != K_LOS_BYTES and kind != K_LOS_SLOTS) then
+      memcpy(ptr_add(dp, dbase), src_ptr, nbytes)
+      return nil
+    end
+    var b = cr >> 12
+    var boff = dbase
+    var rem = 0 + nbytes
+    var soff = 0
+    for rem > 0 do
+      let avail = BLK_SIZE - boff
+      let take = if rem < avail then rem else avail end
+      let bp = (h.back.blk_ptr) b
+      memcpy(ptr_add(bp, boff), ptr_add(src_ptr, soff), take)
+      rem = rem - take
+      soff = soff + take
+      b = b + 1
+      boff = 0
+    end
+    nil
+  end
+
+  fun copy_from_committed(h, cr, dst_ptr, nbytes) =
+    if nbytes <= 0 then return nil end
+    let sp = committed_ptr(h, cr)
+    let kind = (r_i32(sp, 0) >> 8) & 255
+    let sbase = payload_off kind
+    if (h.back.kind) != "mem" or (kind != K_LOS_BYTES and kind != K_LOS_SLOTS) then
+      memcpy(dst_ptr, ptr_add(sp, sbase), nbytes)
+      return nil
+    end
+    var b = cr >> 12
+    var boff = sbase
+    var rem = 0 + nbytes
+    var doff = 0
+    for rem > 0 do
+      let avail = BLK_SIZE - boff
+      let take = if rem < avail then rem else avail end
+      let bp = (h.back.blk_ptr) b
+      memcpy(ptr_add(dst_ptr, doff), ptr_add(bp, boff), take)
+      rem = rem - take
+      doff = doff + take
+      b = b + 1
+      boff = 0
+    end
+    nil
+  end
+
+  fun blob_read_at(h, r, byte_off, esz) =
+    if r < 0 or (h.back.kind) != "mem" then
+      let p = obj_payload_ptr(h, r)
+      if esz == 8 then return B.r_f64(p, byte_off)
+      else if esz == 4 then return r_i32(p, byte_off)
+      else return r_u8(p, byte_off) end
+    end
+    let p = committed_ptr(h, r)
+    let kind = (r_i32(p, 0) >> 8) & 255
+    let dbase = payload_off kind
+    if kind != K_LOS_BYTES and kind != K_LOS_SLOTS then
+      let dp = ptr_add(p, dbase)
+      if esz == 8 then return B.r_f64(dp, byte_off)
+      else if esz == 4 then return r_i32(dp, byte_off)
+      else return r_u8(dp, byte_off) end
+    end
+    let abs = 16 + byte_off
+    let b = (r >> 12) + (abs >> 15)
+    let off = abs & 32767
+    let bp = (h.back.blk_ptr) b
+    if esz == 8 then B.r_f64(bp, off)
+    else if esz == 4 then r_i32(bp, off)
+    else r_u8(bp, off) end
   end
 
   -- ── Superblock I/O (Block 0 @ 0 and 4096) ─────────────────────────────────
@@ -618,11 +697,16 @@ fun immdb_heap_mod B =
     let bs = h.bitset
     let lcnt = h.live_cnt
     let has_avoid = avoid_bs != nil
-    -- 1. Scan for `need_blks` consecutive completely free blocks
+    let check_seg = (h.back.kind) != "mem" and need_blks <= SEG_BLOCKS
+    -- 1. Scan for `need_blks` consecutive completely free blocks (within one 64 MiB mmap segment)
     var b = 1
     var run = 0
     var run_start = 1
     for b < h.nblocks do
+      if check_seg and run > 0 and ((run_start >> SEG_SHIFT) != (b >> SEG_SHIFT)) then
+        run = 0
+        run_start = b
+      end
       let blocked = lcnt[b] != 0 or
         (skip_map != nil and b < skip_map.len and skip_map[b] != 0) or
         (has_avoid and ((b + 1) << 5) <= avoid_bs.len and
@@ -645,8 +729,11 @@ fun immdb_heap_mod B =
       end
       b = b + 1
     end
-    -- 2. Grow file at tail
-    let start_b = h.nblocks
+    -- 2. Grow file at tail (keep contiguous within one 64 MiB mmap segment)
+    var start_b = h.nblocks
+    if check_seg and ((start_b >> SEG_SHIFT) != ((start_b + need_blks - 1) >> SEG_SHIFT)) then
+      start_b = ((start_b >> SEG_SHIFT) + 1) << SEG_SHIFT
+    end
     let new_nb = start_b + need_blks
     (h.back.grow_to) new_nb
     h.nblocks = new_nb
@@ -900,17 +987,13 @@ fun immdb_heap_mod B =
     let sbase = payload_off kind
     if kind == K_BYTES or kind == K_LOS_BYTES then
       let cr = commit_alloc_bytes_ex(h, sub, len, nil, nil, spans)
-      let dp = committed_ptr(h, cr)
-      let dbase = payload_off ((r_i32(dp, 0) >> 8) & 255)
-      if len > 0 then memcpy(ptr_add(dp, dbase), ptr_add(sp, sbase), len) end
+      if len > 0 then copy_to_committed(h, cr, ptr_add(sp, sbase), len) end
       w_i32(sp, 0, TX_BIT)
       w_i32(sp, 4, cr)
       return cr
     end
     let cr = commit_alloc_slots_ex(h, sub, len, nil, nil, spans)
-    let dp = committed_ptr(h, cr)
-    let dbase = payload_off ((r_i32(dp, 0) >> 8) & 255)
-    if len > 0 then memcpy(ptr_add(dp, dbase), ptr_add(sp, sbase), len * 8) end
+    if len > 0 then copy_to_committed(h, cr, ptr_add(sp, sbase), len * 8) end
     w_i32(sp, 0, TX_BIT)
     w_i32(sp, 4, cr)
     work:push cr
@@ -1271,9 +1354,25 @@ fun immdb_heap_mod B =
         let sbase = payload_off kind
         let dbase = payload_off ((r_i32(dp, 0) >> 8) & 255)
         if kind == K_BYTES or kind == K_LOS_BYTES then
-          if len > 0 then memcpy(ptr_add(dp, dbase), ptr_add(sp, sbase), len) end
+          if len > 0 then
+            if (h.back.kind) != "mem" or kind == K_BYTES then
+              copy_to_committed(h, nr, ptr_add(sp, sbase), len)
+            else
+              let tmp = B.alloc_raw len
+              copy_from_committed(h, r, tmp, len)
+              copy_to_committed(h, nr, tmp, len)
+            end
+          end
         else
-          if len > 0 then memcpy(ptr_add(dp, dbase), ptr_add(sp, sbase), len * 8) end
+          if len > 0 then
+            if (h.back.kind) != "mem" or kind == K_SLOTS then
+              copy_to_committed(h, nr, ptr_add(sp, sbase), len * 8)
+            else
+              let tmp = B.alloc_raw (len * 8)
+              copy_from_committed(h, r, tmp, len * 8)
+              copy_to_committed(h, nr, tmp, len * 8)
+            end
+          end
           var i = 0
           for i < len do
             let soff = dbase + i * 8
@@ -1547,6 +1646,9 @@ fun immdb_heap_mod B =
     .ref_ptr
     .obj_hdr
     .obj_payload_ptr
+    .copy_to_committed
+    .copy_from_committed
+    .blob_read_at
     .tx_reset
     .tx_alloc_bytes
     .tx_alloc_slots_cap

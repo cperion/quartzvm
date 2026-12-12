@@ -1,0 +1,4 @@
+type Point [x = dbl, y = dbl] = []
+let p = Point [x = 1.0, y = 2.0]
+meta.clear p
+print "unreachable"

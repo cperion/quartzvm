@@ -110,6 +110,10 @@ fun emit_emit () = c.within do
       put_val      = fun (b, n, v) do pk_m(b, n, v) end,
       put_grow_aux = fun (b, n, a) do pk_m(b, n, a) end,
       put_ksh      = fun (b, n, ks) do pk_m(b, n, ks.obj); pk_m(b, n, ks.shape) end,
+      put_kf       = fun (b, n, kf) do
+        pk_b(b, n, kf.reg); pk_b(b, n, kf.idx); pk_b(b, n, kf.tag); pk_b(b, n, kf.dst)
+        pk_m(b, n, kf.shape); pk_m(b, n, kf.aux)
+      end,
       put_vobj_aux = fun (b, n, vc) do pk_m(b, n, vc.aux) end
     ]
     n
@@ -123,7 +127,11 @@ fun emit_emit () = c.within do
       get_proto    = fun (b, n, dst) do up_m(b, n, dst) end,
       get_val      = fun (b, n, dst) do up_m(b, n, dst) end,
       get_grow_aux = fun (b, n, dst) do up_m(b, n, dst) end,
-      get_ksh      = fun (b, n, ks) do up_m(b, n, ks.obj); up_m(b, n, ks.shape) end
+      get_ksh      = fun (b, n, ks) do up_m(b, n, ks.obj); up_m(b, n, ks.shape) end,
+      get_kf       = fun (b, n, kf) do
+        kf.reg = up_b(b, n); kf.idx = up_b(b, n); kf.tag = up_b(b, n); kf.dst = up_b(b, n)
+        up_m(b, n, kf.shape); up_m(b, n, kf.aux)
+      end
     ]
   end
 
@@ -181,6 +189,10 @@ fun emit_emit () = c.within do
       put_val       = fun (b, n, v) do pk_m(b, n, v) end,
       put_grow_aux  = fun (b, n, a) do pk_m(b, n, a) end,
       put_ksh       = fun (b, n, ks) do pk_m(b, n, ks.obj); pk_m(b, n, ks.shape) end,
+      put_kf        = fun (b, n, kf) do
+        ser_put_reg(b, n, k, canon_reg, next_cid, int (kf.reg))
+        pk_b(b, n, kf.idx); pk_b(b, n, kf.tag); pk_m(b, n, kf.shape); pk_m(b, n, kf.aux)
+      end,
       put_reg       = fun (b, n, k, r) do ser_put_reg(b, n, k, canon_reg, next_cid, r) end,
       put_gid       = fun (b, n, g) do ser_put_gid(b, n, canon_gid, next_gid, g) end,
       put_sym_range = fun (b, n, f) do
@@ -256,12 +268,15 @@ fun emit_emit () = c.within do
         put_nop(p, k); p = p + k; pad = pad - k
       end
       pp[0] = p
+      if pp == ref (g_jit.code_cur) then g_jit.tail_valid = u8 0; g_jit.tail_block_start = p end
     end
     nil
   end
 
   static fun vinsert_entry(k: ptr (const JitState), code: ptr u8): ptr VEntry =
     jit_ctx_ensure ()
+    g_jit.tail_valid = u8 0
+    if code > g_jit.tail_block_start then g_jit.tail_block_start = code end
     var usize n = 0; var u64 h = 0
     if k == g_jit.vcache_ptr then
       n = g_jit.vcache_len; h = g_jit.vcache_hash; g_jit.vcache_ptr = null
@@ -495,6 +510,17 @@ fun emit_emit () = c.within do
     int (a.b_stub == b.b_stub and a.b_code == b.b_code)
   end
 
+  inline static fun is_tail_fusible(op: ptr (const PendingOp)): int =
+    let id = op.id
+    if id == UOP_STORE_FP_IMM then return 1 end
+    if id >= UOP_LOAD_FP and id < UOP_LOAD_FP + NREGS then return 1 end
+    if id >= UOP_GET_FIELD and id < UOP_GET_FIELD + NREGS * NREGS then
+      let v = id - UOP_GET_FIELD
+      return int (v / NREGS != v % NREGS)
+    end
+    0
+  end
+
   static fun uop_try_fuse(w: ptr (const PendingOp), n: int, o: ptr PendingOp): int =
     JIT_SPEC.emit_fusion w n o (JIT_SPEC.FUSION)
   end
@@ -530,6 +556,16 @@ fun emit_emit () = c.within do
               else if op[k.stub] != null then stub_site(op[k.stub], s) end
             end
           end
+        end
+      end
+      if g_jit.ecur == ref (g_jit.code_cur) then
+        if op.id == UOP_JMP then
+          if g_jit.tail_valid == u8 0 or g_jit.tail_end != p then g_jit.tail_valid = u8 0 end
+        else if jit_tier == 0 and jit_nosuper == 0 and jit_profile == 0 and g_multithreaded == 0 and qbin_is_recording() == 0 and g_jit.nsites == 0 and p > g_jit.tail_block_start and g_jit.cur_frames_n != u8 0 and is_tail_fusible op != 0 then
+          g_jit.tail_valid = u8 1; g_jit.tail_op = op[0]; g_jit.tail_addr = p; g_jit.tail_end = g_jit.code_cur
+          g_jit.tail_proto = g_jit.cur_frames[0].proto; g_jit.tail_frames_n = g_jit.cur_frames_n
+        else
+          g_jit.tail_valid = u8 0
         end
       end
     end
@@ -592,7 +628,7 @@ fun emit_emit () = c.within do
       record_trace_op (ref op)
       return emit_pending (ref op)
     end
-    if g_jit.unbuf == UBUF_CAP then ubuf_step () end
+    if g_jit.unbuf >= UBUF_CAP then ubuf_step () end
     if g_jit.uhead + g_jit.unbuf >= UBUF_SLOTS then
       if g_jit.unbuf > 0 then memmove(g_jit.ubuf, g_jit.ubuf + g_jit.uhead, usize (g_jit.unbuf) * sizeof PendingOp) end
       g_jit.uhead = 0
@@ -658,7 +694,7 @@ fun emit_emit () = c.within do
   -- ── ONE Universal Cycle-Safe & Fan-Out-Safe Parallel Register Mover ─────────
   -- Shared by `emit_state_transition`, `emit_abi_moves`, `inline.qz`, and `ffi.qz`.
 
-  static fun emit_parallel_xmm(nf: int, fd: ptr int, fs: ptr int, scratch_fp_off: u64): void =
+  static fun emit_parallel_xmm(nf: int, fd: ptr int, fs: ptr int, scratch_fp_off: u64, keep_mask: u32): void =
     var (arr u8 8) done = zero
     var int rem = 0
     for i in range(0, nf) do
@@ -682,7 +718,7 @@ fun emit_emit () = c.within do
         var int c0 = -1
         for i in range(0, nf) do if done[i] == u8 0 then c0 = i; break () end end
         if c0 < 0 then break () end
-        var u32 busy = u32 0
+        var u32 busy = keep_mask
         for i in range(0, nf) do
           if done[i] == u8 0 then busy = busy | (u32 1 << fs[i]) | (u32 1 << fd[i])
           else busy = busy | (u32 1 << fd[i]) end
@@ -719,7 +755,7 @@ fun emit_emit () = c.within do
     end
   end
 
-  static fun emit_parallel_gpr(ng: int, gd: ptr int, gs: ptr int): void =
+  static fun emit_parallel_gpr(ng: int, gd: ptr int, gs: ptr int, keep_mask: u32): void =
     var (arr u8 NREGS) done = zero
     var int rem = 0
     for i in range(0, ng) do
@@ -743,7 +779,7 @@ fun emit_emit () = c.within do
         var int c0 = -1
         for i in range(0, ng) do if done[i] == u8 0 then c0 = i; break () end end
         if c0 < 0 then break () end
-        var u32 busy = u32 0
+        var u32 busy = keep_mask
         for i in range(0, ng) do
           if done[i] == u8 0 then busy = busy | (u32 1 << gs[i]) | (u32 1 << gd[i])
           else busy = busy | (u32 1 << gd[i]) end
@@ -956,18 +992,24 @@ fun emit_edges () = c.within do
       if pure_rename != 0 then
         var (arr int NFREGS) fd = zero; var (arr int NFREGS) fs = zero; var int nf = 0
         var (arr int NREGS)  gd = zero; var (arr int NREGS)  gs = zero; var int ng = 0
+        var u32 keep_f = u32 0; var u32 keep_g = u32 0
         for d in range(0, int NREGS) do
           let s = int (dst_src[d])
-          if s >= 0 and s != d then
-            if dst_isf[d] != u8 0 then
+          if s >= 0 then
+            if s == d then
+              if dst_isf[d] != u8 0 then keep_f = keep_f | (u32 1 << u32 (int (FHOME[d])))
+              else keep_g = keep_g | (u32 1 << u32 d) end
+            else if dst_isf[d] != u8 0 then
               fd[nf] = int (FHOME[d]); fs[nf] = int (FHOME[s]); nf = nf + 1
             else
               gd[ng] = d; gs[ng] = s; ng = ng + 1
             end
           end
         end
-        if nf > 0 then emit_parallel_xmm(nf, fd, fs, lit(u64, "8ull") * u64 (extent cur_js)) end
-        if ng > 0 then emit_parallel_gpr(ng, gd, gs) end
+        let ec = extent cur_js; let ed = extent dst_js
+        let scratch_ext = select(ec > ed, ec, ed)
+        if nf > 0 then emit_parallel_xmm(nf, fd, fs, lit(u64, "8ull") * u64 scratch_ext, keep_f) end
+        if ng > 0 then emit_parallel_gpr(ng, gd, gs, keep_g) end
         return
       end
     end

@@ -1,0 +1,40 @@
+-- Regression test for tail call to a type constructor preserving snrets = 1.
+fun pair x = return x, x + 1
+
+type V = def
+  fun new(cls, x, y) = cls [x = x, y = y]
+end
+
+type C = def
+  fun new cls = cls [k = 0]
+  -- (a) unknown if-branch join with ret_live == 0 before tail call to V:new
+  fun vh1(self, pos) =
+    var x = 2.0 * pos.x
+    if pos.x < 0.0 then x = x - 2.0 end
+    V:new(x, x)
+  end
+  -- (b) 2-return helper call before tail call to V:new
+  fun vh2(self, pos) =
+    let a, b = pair (pos.x)
+    V:new(a, b)
+  end
+  -- (c) non-tail destructuring of V:new after a 2-return helper call
+  fun vh3(self, pos) =
+    let p, q = pair (pos.x)
+    let a, b = V:new(p, q)
+    return a.x, a.y, b
+  end
+end
+
+let c = C:new()
+@.args:push c
+let p = V:new(3.0, 4.0)
+let r1 = c:vh1(p)
+print r1.x
+let r2 = c:vh2(p)
+print r2.x
+print r2.y
+let x3, y3, b3 = c:vh3(p)
+print x3
+print y3
+print b3

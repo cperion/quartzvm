@@ -145,6 +145,19 @@ static void test_shapes(void) {
   uint32_t sh3 = shape_store_v(sh2, 1, MKINT(42));
   assert(shape_field_tag(sh3, 1) == FT_ANY);
 
+  /* Monotone TG_NIL -> concrete tag -> FT_ANY transition */
+  uint32_t nsym = sym_intern("sh_nil");
+  uint32_t shn0 = shape_child_v(0, nsym, V_NIL);
+  assert(shape_field_tag(shn0, 0) == TG_NIL);
+  uint32_t shn1 = shape_store_v(shn0, 0, MKINT(7));
+  assert(shape_field_tag(shn1, 0) == TG_INT);
+  uint32_t shn2 = shape_store(shn0, 0, TG_INT);
+  assert(shn2 == shn1);
+  uint32_t shn3 = shape_store_v(shn1, 0, V_NIL);
+  assert(shape_field_tag(shn3, 0) == FT_ANY);
+  uint32_t shn4 = shape_store(shn1, 0, TG_DBL);
+  assert(shn4 == shn3);
+
   ObjTable* meta = table_new_unrooted();
   uint32_t shm = shape_set_meta(sh3, meta);
   assert(shape_meta(shm) == meta);

@@ -1,0 +1,42 @@
+-- t151: cycle-breaking scratch register in parallel GPR/XMM moves must not clobber unchanged live caller regs
+
+fun swap_f(a: dbl, b: dbl, n: int): dbl =
+  if n == 0 then a else swap_f(b, a + 0.25, n - 1) end
+end
+
+fun caller_f(hx: dbl, hy: dbl, hz: dbl, hw: dbl, k: int): dbl =
+  var acc = 0.0
+  var i = 0
+  for i < k do
+    let x0 = hx + dbl i * 0.1
+    let y0 = hy + dbl i * 0.2
+    let z0 = hz + dbl i * 0.3
+    let w0 = hw + dbl i * 0.4
+    let r = swap_f(x0, y0, 9)
+    acc = acc + r + x0 * 2.0 + y0 * 3.0 + z0 * 5.0 + w0 * 7.0
+    i = i + 1
+  end
+  acc
+end
+
+fun swap_i(a: int, b: int, n: int): int =
+  if n == 0 then a else swap_i(b, a + 1, n - 1) end
+end
+
+fun caller_i(hx: int, hy: int, hz: int, hw: int, k: int): int =
+  var acc = 0
+  var i = 0
+  for i < k do
+    let x0 = hx + i
+    let y0 = hy + i * 2
+    let z0 = hz + i * 3
+    let w0 = hw + i * 4
+    let r = swap_i(x0, y0, 9)
+    acc = acc + r + x0 * 2 + y0 * 3 + z0 * 5 + w0 * 7
+    i = i + 1
+  end
+  acc
+end
+
+print (caller_f(1.5, 2.5, 3.5, 4.5, 10))
+print (caller_i(10, 20, 30, 40, 10))

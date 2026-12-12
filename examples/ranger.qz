@@ -1,0 +1,1893 @@
+-- examples/ranger.qz — Multithreaded 3-Pane Vim File Manager (`lib/tui.qz` + Actors + Patricia Trie)
+--
+-- Features:
+--   * Three-pane ranger layout (parent / current / live preview) in paren-free Quartz TUI DSL
+--   * Full Vim muscle memory: j/k/h/l, gg/G, Ctrl-d/Ctrl-u, H/L history, Space marks, zh/on/os/om/or
+--   * Native OS-thread VM actors:
+--       1. Background recursive tree indexer -> compressed Patricia prefix trie + fuzzy scorer (`f` / `Ctrl-p`)
+--       2. Non-blocking coalesced preview worker (dirs & text/binary files without UI stalls)
+--       3. 4-worker parallel egrep pool (`F` / `Ctrl-g`) with smartcase, `|`, `^`, `$`, `.*`, jump-to-line
+--   * `:mkdir`, `:touch`, `:rename`, `:rm`, `:cd`, `:grep`, `:find`, `$EDITOR` suspend (`app:suspend`), `?` help
+--
+-- Run:
+--   ./quartz examples/ranger.qz [start_dir]
+
+import lib.tui
+import lib.str
+
+let ..tui
+
+extern libc nil = def
+  system = fun (cptr): int
+end
+
+-- ── 1. Top-Level Pure Path, Format & Directory Helpers (0 upvalues for actors) ─
+
+fun has_suffix(s: str, sfx: str): bool =
+  if sfx.len > s.len then return false end
+  s:ends_with sfx
+end
+
+fun path_norm(p: str): str =
+  if p.len == 0 then return "/" end
+  var e = p.len
+  for e > 1 and p[e - 1] == 47 do e = e - 1 end
+  let trimmed = if e == p.len then p else p:sub(0, e) end
+  if trimmed.len > 1 and trimmed[0] == 47 and trimmed[1] == 47 then
+    return trimmed:tail 1
+  end
+  trimmed
+end
+
+fun path_parent(p: str): str =
+  let n = path_norm p
+  if n == "/" then return "/" end
+  var i = n.len - 1
+  for i > 0 and n[i] != 47 do i = i - 1 end
+  if i == 0 then "/" else n:sub(0, i) end
+end
+
+fun path_base(p: str): str =
+  let n = path_norm p
+  if n == "/" then return "/" end
+  var i = n.len - 1
+  for i >= 0 and n[i] != 47 do i = i - 1 end
+  n:tail (i + 1)
+end
+
+fun path_join(a: str, b: str): str =
+  if a == "/" then "/" .. b
+  else if a.len == 0 then b
+  else if a[a.len - 1] == 47 then a .. b
+  else a .. "/" .. b end
+end
+
+fun is_ignored_dir(name: str): bool =
+  name == ".git" or name == "node_modules" or name == "__pycache__" or name == "target"
+end
+
+fun format_size(sz: int): str =
+  if sz < 0 then return "0B" end
+  if sz < 1024 then return str sz .. "B" end
+  if sz < 1048576 then
+    let kb = int ((dbl sz) * 10.0 / 1024.0)
+    let whole = int (kb / 10)
+    let frac = kb - whole * 10
+    return str whole .. "." .. str frac .. "K"
+  end
+  if sz < 1073741824 then
+    let mb = int ((dbl sz) * 10.0 / 1048576.0)
+    let whole = int (mb / 10)
+    let frac = mb - whole * 10
+    return str whole .. "." .. str frac .. "M"
+  end
+  let gb = int ((dbl sz) / 1073741824.0)
+  str gb .. "G"
+end
+
+fun shell_quote(s: str): str =
+  let b = string:new (s.len + 4)
+  b:byte 39
+  var i = 0
+  for i < s.len do
+    let c = s[i]
+    if c == 39 then
+      b:put "'\\''"
+    else
+      b:byte c
+    end
+    i = i + 1
+  end
+  b:byte 39
+  string b
+end
+
+fun c_system(cmd: str): int =
+  let b = string:new (cmd.len + 1)
+  b:put cmd
+  b:byte 0
+  libc.system (cptr b)
+end
+
+fun cmp_str_ci(a: str, b: str): int =
+  let al = a:lower ()
+  let bl = b:lower ()
+  if al < bl then return -1 end
+  if al > bl then return 1 end
+  if a < b then return -1 end
+  if a > b then return 1 end
+  0
+end
+
+fun entry_comes_before(a, b, sort_mode: int, sort_rev: bool): bool =
+  if a.is_dir != b.is_dir then return a.is_dir end
+  var cmp = 0
+  if sort_mode == 1 then
+    if a.size > b.size then cmp = -1
+    else if a.size < b.size then cmp = 1
+    else cmp = cmp_str_ci(a.name, b.name) end
+  else if sort_mode == 2 then
+    if a.mtime > b.mtime then cmp = -1
+    else if a.mtime < b.mtime then cmp = 1
+    else cmp = cmp_str_ci(a.name, b.name) end
+  else
+    cmp = cmp_str_ci(a.name, b.name)
+  end
+  if sort_rev then cmp = -cmp end
+  cmp < 0
+end
+
+fun sort_entries(arr, sort_mode: int, sort_rev: bool) =
+  var i = 1
+  for i < arr.len do
+    let key = arr[i]
+    var j = i - 1
+    for j >= 0 and entry_comes_before(key, arr[j], sort_mode, sort_rev) do
+      arr[j + 1] = arr[j]
+      j = j - 1
+    end
+    arr[j + 1] = key
+    i = i + 1
+  end
+  arr
+end
+
+fun read_dir_entries(dir: str, show_hidden: bool, sort_mode: int, sort_rev: bool) =
+  let out = grow ()
+  let lr = @fs.listdir dir
+  let names = lr def
+    fun Ok xs = xs
+    fun Err _ = grow ()
+  end
+  for nm in names do
+    if show_hidden or nm[0] != 46 then
+      let full = path_join(dir, nm)
+      let sr = @fs.stat full
+      let info = sr def
+        fun Ok s = [ size = int (s.size), is_dir = s.kind == "dir", mtime = dbl (s.mtime) ]
+        fun Err _ = [ size = 0, is_dir = false, mtime = 0.0 ]
+      end
+      out:push [
+        name   = nm,
+        path   = full,
+        is_dir = info.is_dir,
+        size   = info.size,
+        mtime  = info.mtime
+      ]
+    end
+  end
+  sort_entries(out, sort_mode, sort_rev)
+end
+
+fun is_binary_str(s: str): bool =
+  let limit = if s.len < 512 then s.len else 512 end
+  var i = 0
+  for i < limit do
+    if s[i] == 0 then return true end
+    i = i + 1
+  end
+  false
+end
+
+fun sanitize_preview_line(s: str): str =
+  let b = string:new (s.len)
+  var i = 0
+  for i < s.len do
+    let c = s[i]
+    if c == 9 then
+      b:put "  "
+    else if c != 13 then
+      b:byte c
+    end
+    i = i + 1
+  end
+  string b
+end
+
+fun split_preview_lines(raw: str, max_lines: int) =
+  let lines = grow ()
+  var start = 0
+  var i = 0
+  let n = raw.len
+  for i < n and lines.len < max_lines do
+    if raw[i] == 10 then
+      lines:push (sanitize_preview_line (raw:sub(start, i - start)))
+      start = i + 1
+    end
+    i = i + 1
+  end
+  if start <= n and lines.len < max_lines and (start < n or lines.len == 0) then
+    lines:push (sanitize_preview_line (raw:tail start))
+  end
+  lines
+end
+
+-- ── 2. Compressed Patricia / Radix Prefix Trie + Fuzzy Scorer ─────────────────
+
+fun trie_new () =
+  [ edge = "", files = grow (), kids = grow () ]
+end
+
+fun trie_insert(root, key: str, file_idx: int) =
+  var cur = root
+  var pos = 0
+  let klen = key.len
+  for true do
+    if pos >= klen then
+      cur.files:push file_idx
+      return nil
+    end
+    let b = key[pos]
+    let kids = cur.kids
+    var ci = -1
+    var k = 0
+    for k < kids.len do
+      let kd = kids[k]
+      if kd.edge.len > 0 and kd.edge[0] == b then
+        ci = k
+        k = kids.len
+      else
+        k = k + 1
+      end
+    end
+    if ci < 0 then
+      let f0 = grow ()
+      f0:push file_idx
+      let rest0 = key:tail pos
+      let leaf0 = [ edge = rest0, files = f0, kids = grow () ]
+      kids:push leaf0
+      return nil
+    end
+    let child = kids[ci]
+    let elen = child.edge.len
+    let rem = klen - pos
+    let max_m = if elen < rem then elen else rem end
+    var j = 0
+    for j < max_m and child.edge[j] == key[pos + j] do
+      j = j + 1
+    end
+    if j == elen then
+      cur = child
+      pos = pos + j
+    else
+      child.edge = child.edge:tail j
+      let mk = grow ()
+      mk:push child
+      let mf = grow ()
+      let pfx = key:sub(pos, j)
+      let mid = [ edge = pfx, files = mf, kids = mk ]
+      if pos + j == klen then
+        mf:push file_idx
+      else
+        let lf = grow ()
+        lf:push file_idx
+        let rest_e = key:tail (pos + j)
+        let leaf = [ edge = rest_e, files = lf, kids = grow () ]
+        mk:push leaf
+      end
+      kids[ci] = mid
+      return nil
+    end
+  end
+end
+
+fun trie_collect(node, out, limit: int) =
+  let stack = grow ()
+  stack:push node
+  for stack.len > 0 and out.len < limit do
+    let cur = stack[stack.len - 1]
+    stack:pop ()
+    var i = 0
+    for i < cur.files.len and out.len < limit do
+      out:push (cur.files[i])
+      i = i + 1
+    end
+    let kids = cur.kids
+    var k = kids.len - 1
+    for k >= 0 do
+      stack:push (kids[k])
+      k = k - 1
+    end
+  end
+  out
+end
+
+fun trie_prefix_search(root, q_lo: str, limit: int) =
+  let out = grow ()
+  if limit <= 0 then return out end
+  var cur = root
+  var pos = 0
+  let qlen = q_lo.len
+  for pos < qlen do
+    let b = q_lo[pos]
+    let kids = cur.kids
+    var found = nil
+    var k = 0
+    for k < kids.len do
+      let kd = kids[k]
+      if kd.edge.len > 0 and kd.edge[0] == b then
+        found = kd
+        k = kids.len
+      else
+        k = k + 1
+      end
+    end
+    if found == nil then return out end
+    let elen = found.edge.len
+    let rem = qlen - pos
+    let max_m = if elen < rem then elen else rem end
+    var j = 0
+    for j < max_m and found.edge[j] == q_lo[pos + j] do
+      j = j + 1
+    end
+    if j < elen and pos + j < qlen then return out end
+    cur = found
+    pos = pos + j
+  end
+  trie_collect(cur, out, limit)
+end
+
+fun is_boundary(s: str, i: int): bool =
+  if i == 0 then return true end
+  let p = s[i - 1]
+  p == 47 or p == 95 or p == 45 or p == 46
+end
+
+fun fuzzy_score(rel_lo: str, base_lo: str, q_lo: str): int =
+  let qlen = q_lo.len
+  if qlen == 0 then return 100 end
+  var score = 0
+  -- Bonus for basename prefix / substring
+  if base_lo:starts_with q_lo then
+    score = score + 200 - base_lo.len
+  else
+    let bp = base_lo:find q_lo
+    if bp >= 0 then
+      score = score + 130 - bp * 2 - base_lo.len
+    end
+  end
+  -- Subsequence match over rel_lo
+  var qi = 0
+  var ri = 0
+  var consec = 0
+  let rlen = rel_lo.len
+  for qi < qlen and ri < rlen do
+    if rel_lo[ri] == q_lo[qi] then
+      score = score + 10 + consec * 6
+      if is_boundary(rel_lo, ri) then score = score + 14 end
+      consec = consec + 1
+      qi = qi + 1
+    else
+      consec = 0
+    end
+    ri = ri + 1
+  end
+  if qi < qlen then return -1 end
+  score - int (rel_lo.len / 2)
+end
+
+fun sort_scored_hits(hits) =
+  var i = 1
+  for i < hits.len do
+    let key = hits[i]
+    var j = i - 1
+    for j >= 0 and hits[j].score < key.score do
+      hits[j + 1] = hits[j]
+      j = j - 1
+    end
+    hits[j + 1] = key
+    i = i + 1
+  end
+  hits
+end
+
+fun index_search(idx_files, trie_root, query: str, limit: int) =
+  let out = grow ()
+  if idx_files.len == 0 or limit <= 0 then return out end
+  if query.len == 0 then
+    var i = 0
+    for i < idx_files.len and out.len < limit do
+      out:push [ file_idx = i, score = 1000 - i, file = idx_files[i] ]
+      i = i + 1
+    end
+    return out
+  end
+  let q_lo = query:lower ()
+  let seen = grow.i32 (idx_files.len)
+  var zi = 0
+  for zi < idx_files.len do seen[zi] = 0; zi = zi + 1 end
+  -- Stage 1: O(|q|) Patricia radix prefix hits on basenames
+  let pref = trie_prefix_search(trie_root, q_lo, limit)
+  for fidx in pref do
+    if seen[fidx] == 0 then
+      seen[fidx] = 1
+      let f = idx_files[fidx]
+      let h1 = [ file_idx = fidx, score = 1000 + fuzzy_score(f.rel_lo, f.base_lo, q_lo), file = f ]
+      out:push h1
+    end
+  end
+  -- Stage 2: Fuzzy path/basename fill if room remains
+  if out.len < limit then
+    let extra = grow ()
+    var i = 0
+    for i < idx_files.len do
+      if seen[i] == 0 then
+        let f = idx_files[i]
+        let sc = fuzzy_score(f.rel_lo, f.base_lo, q_lo)
+        if sc >= 0 then
+          let h2 = [ file_idx = i, score = sc, file = f ]
+          extra:push h2
+        end
+      end
+      i = i + 1
+    end
+    sort_scored_hits extra
+    var k = 0
+    for k < extra.len and out.len < limit do
+      out:push (extra[k])
+      k = k + 1
+    end
+  end
+  sort_scored_hits out
+  out
+end
+
+-- ── 3. Smartcase Egrep Compiler & Matcher (Top-Level for Actors) ─────────────
+
+fun has_ascii_upper(s: str): bool =
+  var i = 0
+  for i < s.len do
+    let c = s[i]
+    if c >= 65 and c <= 90 then return true end
+    i = i + 1
+  end
+  false
+end
+
+fun split_char(s: str, ch: int) =
+  let out = grow ()
+  var start = 0
+  var i = 0
+  for i < s.len do
+    if s[i] == ch then
+      out:push (s:sub(start, i - start))
+      start = i + 1
+    end
+    i = i + 1
+  end
+  out:push (s:tail start)
+  out
+end
+
+fun compile_branch(raw_br: str) =
+  var s = raw_br
+  var anchor_start = false
+  var anchor_end = false
+  if s.len > 0 and s[0] == 94 then          -- ^
+    anchor_start = true
+    s = s:tail 1
+  end
+  if s.len > 0 and s[s.len - 1] == 36 then -- $
+    anchor_end = true
+    s = s:sub(0, s.len - 1)
+  end
+  -- Split on `.*` wildcard
+  let segs = grow ()
+  var start = 0
+  var i = 0
+  let n = s.len
+  for i < n do
+    if i + 1 < n and s[i] == 46 and s[i + 1] == 42 then
+      if i > start then segs:push (s:sub(start, i - start)) end
+      i = i + 2
+      start = i
+    else
+      i = i + 1
+    end
+  end
+  if start < n then segs:push (s:tail start) end
+  [
+    anchor_start = anchor_start,
+    anchor_end   = anchor_end,
+    segs         = segs
+  ]
+end
+
+fun grep_compile(pat: str) =
+  let sensitive = has_ascii_upper pat
+  let npat = if sensitive then pat else pat:lower () end
+  let branches = grow ()
+  if pat.len > 0 then
+    let parts = split_char(npat, 124) -- '|'
+    for p in parts do
+      if p.len > 0 then
+        branches:push (compile_branch p)
+      end
+    end
+  end
+  [
+    sensitive = sensitive,
+    branches  = branches
+  ]
+end
+
+fun branch_matches_hay(br, hay: str): bool =
+  let segs = br.segs
+  if segs.len == 0 then
+    if br.anchor_start and br.anchor_end then return hay.len == 0 end
+    return true
+  end
+  var pos = 0
+  var si = 0
+  if br.anchor_start then
+    let s0 = segs[0]
+    if not (hay:starts_with s0) then return false end
+    pos = s0.len
+    si = 1
+    if segs.len == 1 then
+      if br.anchor_end then return hay.len == s0.len end
+      return true
+    end
+  end
+  let last_i = segs.len - 1
+  var limit = hay.len
+  if br.anchor_end then
+    let slast = segs[last_i]
+    if not (hay:ends_with slast) then return false end
+    limit = hay.len - slast.len
+    if limit < pos then return false end
+  end
+  let end_loop = if br.anchor_end then last_i else segs.len end
+  for si < end_loop do
+    let seg = segs[si]
+    let f = hay:find(seg, pos)
+    if f < 0 or f + seg.len > limit then return false end
+    pos = f + seg.len
+    si = si + 1
+  end
+  true
+end
+
+fun grep_match_line(comp, line: str): bool =
+  let branches = comp.branches
+  if branches.len == 0 then return false end
+  let hay = if comp.sensitive then line else line:lower () end
+  for br in branches do
+    if branch_matches_hay(br, hay) then return true end
+  end
+  false
+end
+
+-- ── 4. Top-Level OS-Thread Actor Workers (0 upvalues, VM-safe) ────────────────
+
+fun indexer_worker(self: actor) =
+  for true do
+    let msg0 = actor.recv ()
+    if msg0.cmd == "stop" then return 0 end
+    if msg0.cmd == "index" then
+      var req = msg0
+      var active_run = true
+      for active_run do
+        let t0 = @sys.clock ()
+        let stack = grow ()
+        stack:push [ dir = req.root, rel = "" ]
+        var batch = grow ()
+        var total = 0
+        var steps = 0
+        var aborted = false
+        let max_files = 12000
+
+        for stack.len > 0 and total < max_files and not aborted do
+          let top_item = stack[stack.len - 1]
+          stack:pop ()
+          let lr = @fs.listdir (top_item.dir)
+          let names = lr def
+            fun Ok xs = xs
+            fun Err _ = grow ()
+          end
+          for nm in names do
+            if total < max_files and nm[0] != 46 then
+              let full = path_join(top_item.dir, nm)
+              let rel = if top_item.rel.len == 0 then nm else top_item.rel .. "/" .. nm end
+              let sr = @fs.stat full
+              let kind = sr def
+                fun Ok s = s.kind
+                fun Err _ = "other"
+              end
+              if kind == "dir" then
+                if not (is_ignored_dir nm) then
+                  stack:push [ dir = full, rel = rel ]
+                end
+              else
+                let b_lo = nm:lower ()
+                let r_lo = rel:lower ()
+                batch:push [ rel = rel, base = nm, base_lo = b_lo, rel_lo = r_lo, path = full ]
+                total = total + 1
+                if batch.len >= 256 then
+                  actor.send(req.reply, [ kind = "idx_batch", gen = req.gen, files = batch ])
+                  batch = grow ()
+                end
+              end
+            end
+          end
+          steps = steps + 1
+          if (steps & 31) == 0 then
+            let nxt = actor.try_recv ()
+            if nxt != nil then
+              if nxt.cmd == "stop" then return 0 end
+              if nxt.cmd == "index" then
+                req = nxt
+                aborted = true
+              end
+            end
+          end
+        end
+
+        if not aborted then
+          if batch.len > 0 then
+            actor.send(req.reply, [ kind = "idx_batch", gen = req.gen, files = batch ])
+          end
+          let ms = int ((@sys.clock () - t0) * 1000.0)
+          actor.send(req.reply, [ kind = "idx_done", gen = req.gen, total = total, ms = ms ])
+          active_run = false
+        end
+      end
+    end
+  end
+  0
+end
+
+fun preview_worker(self: actor) =
+  for true do
+    var req = actor.recv ()
+    if req.cmd == "stop" then return 0 end
+    -- Coalesce burst preview requests cleanly
+    var draining = true
+    for draining do
+      let nxt = actor.try_recv ()
+      if nxt == nil then
+        draining = false
+      else if nxt.cmd == "stop" then
+        return 0
+      else if nxt.cmd == "preview" then
+        req = nxt
+      end
+    end
+
+    if req.is_dir then
+      let entries = read_dir_entries(req.path, req.show_hidden, 0, false)
+      actor.send(req.reply, [
+        kind      = "preview",
+        gen       = req.gen,
+        path      = req.path,
+        is_dir    = true,
+        entries   = entries,
+        binary    = false,
+        lines     = grow (),
+        truncated = false,
+        size      = 0,
+        err       = nil
+      ])
+    else
+      let sr = @fs.stat (req.path)
+      let fsz = sr def
+        fun Ok s = int (s.size)
+        fun Err _ = 0
+      end
+      let or_res = @io.open (req.path) "rb"
+      let f_h = or_res def
+        fun Ok fh = fh
+        fun Err _ = nil
+      end
+      if f_h == nil then
+        actor.send(req.reply, [
+          kind      = "preview",
+          gen       = req.gen,
+          path      = req.path,
+          is_dir    = false,
+          entries   = grow (),
+          binary    = false,
+          lines     = grow (),
+          truncated = false,
+          size      = fsz,
+          err       = "cannot open file"
+        ])
+      else
+        let rr = f_h:read 16384
+        f_h:close ()
+        let raw = rr def
+          fun Ok s = s
+          fun Err _ = ""
+        end
+        let bin = is_binary_str raw
+        let lines = if bin then grow () else split_preview_lines(raw, 120) end
+        let trunc = (not bin) and (raw.len >= 16384 or lines.len >= 120)
+        actor.send(req.reply, [
+          kind      = "preview",
+          gen       = req.gen,
+          path      = req.path,
+          is_dir    = false,
+          entries   = grow (),
+          binary    = bin,
+          lines     = lines,
+          truncated = trunc,
+          size      = fsz,
+          err       = nil
+        ])
+      end
+    end
+  end
+  0
+end
+
+fun grep_file_into(comp, f, hits, max_hits: int) =
+  let sr = @fs.stat (f.path)
+  let ok_file = sr def
+    fun Ok s = s.kind == "file" and s.size <= 524288
+    fun Err _ = false
+  end
+  if not ok_file then return nil end
+  let or_res = @io.open (f.path) "rb"
+  let fh = or_res def
+    fun Ok h = h
+    fun Err _ = nil
+  end
+  if fh == nil then return nil end
+  let rr = fh:read 524288
+  fh:close ()
+  let raw = rr def
+    fun Ok s = s
+    fun Err _ = ""
+  end
+  if raw.len == 0 or is_binary_str raw then return nil end
+
+  -- Fast whole-buffer skip when pattern is a single literal segment
+  if comp.branches.len == 1 then
+    let br = comp.branches[0]
+    if not br.anchor_start and not br.anchor_end and br.segs.len == 1 then
+      let probe = if comp.sensitive then raw else raw:lower () end
+      if probe:find (br.segs[0]) < 0 then return nil end
+    end
+  end
+
+  var start = 0
+  var ln = 1
+  var i = 0
+  let n = raw.len
+  for i <= n and hits.len < max_hits do
+    if i == n or raw[i] == 10 then
+      if i > start or i < n then
+        let raw_line = if i < n then raw:sub(start, i - start) else raw:tail start end
+        if grep_match_line(comp, raw_line) then
+          let clean = sanitize_preview_line raw_line
+          let disp = if clean.len > 200 then clean:sub(0, 200) else clean end
+          hits:push [ path = f.path, rel = f.rel, line_no = ln, text = disp ]
+        end
+      end
+      start = i + 1
+      ln = ln + 1
+    end
+    i = i + 1
+  end
+end
+
+fun grep_worker(self: actor) =
+  for true do
+    let msg0 = actor.recv ()
+    if msg0.cmd == "stop" then return 0 end
+    if msg0.cmd == "grep" then
+      var req = msg0
+      var running_job = true
+      for running_job do
+        let comp = grep_compile (req.pattern)
+        let files = req.files
+        let hits = grow ()
+        var scanned = 0
+        var idx = 0
+        var aborted = false
+        let max_hits = 250
+
+        for idx < files.len and hits.len < max_hits and not aborted do
+          grep_file_into(comp, files[idx], hits, max_hits)
+          scanned = scanned + 1
+          idx = idx + 1
+          if (idx & 7) == 0 then
+            let nxt = actor.try_recv ()
+            if nxt != nil then
+              if nxt.cmd == "stop" then return 0 end
+              if nxt.cmd == "grep" then
+                req = nxt
+                aborted = true
+              end
+            end
+          end
+        end
+
+        if not aborted then
+          actor.send(req.reply, [ kind = "grep_done", gen = req.gen, hits = hits, scanned = scanned ])
+          running_job = false
+        end
+      end
+    end
+  end
+  0
+end
+
+-- ── 5. Ranger App Factory & Opened `draw = do ... end` UI ─────────────────────
+
+fun sort_label(mode: int, rev_flag: bool): str =
+  let base = if mode == 1 then "size" else if mode == 2 then "mtime" else "name" end
+  if rev_flag then base .. "↑" else base end
+end
+
+fun preview_line_color(line: str, is_target: bool) =
+  if is_target then return 1 end
+  if line:starts_with "# " or line:starts_with "## " then return 2 end
+  let trimmed = strings.trim line
+  if trimmed:starts_with "--" or trimmed:starts_with "//" or trimmed:starts_with "#" then
+    return 3
+  end
+  0
+end
+
+fun Ranger start_dir = fun app do
+  let me = actor.self ()
+  let indexer = actor.spawn indexer_worker
+  let previewer = actor.spawn preview_worker
+  let g_workers = [
+    actor.spawn grep_worker,
+    actor.spawn grep_worker,
+    actor.spawn grep_worker,
+    actor.spawn grep_worker
+  ]
+
+  let abs_start = path_norm (
+    if start_dir.len > 0 and start_dir[0] == 47 then start_dir
+    else
+      let cwd0 = (@sys.cwd ()) def fun Ok d = d; fun Err _ = "." end
+      if start_dir == "." or start_dir.len == 0 then cwd0 else path_join(cwd0, start_dir) end
+    end
+  )
+  let home_env = @sys.env "HOME"
+  let home_dir = if home_env != nil then path_norm home_env else "/" end
+
+  let st = [
+    cwd           = abs_start,
+    parent_dir    = path_parent abs_start,
+    start_dir     = abs_start,
+    home_dir      = home_dir,
+    parent_items  = grow (),
+    parent_cur    = 0,
+    parent_scroll = 0,
+    all_items     = grow (),
+    items         = grow (),
+    cur_idx       = 0,
+    scroll        = 0,
+    marks         = [],
+    dir_mem       = [],
+    history       = [ abs_start ],
+    hist_i        = 0,
+    show_hidden   = false,
+    sort_mode     = 0,
+    sort_rev      = false,
+    filter_pat    = "",
+    preview_gen   = 0,
+    preview_scroll = 0,
+    target_line   = -1,
+    preview       = [ path = "", is_dir = false, entries = grow (), binary = false, lines = grow (), truncated = false, size = 0, err = nil ],
+    right_view    = "preview",
+    mode_tag      = "NORMAL",
+    idx_gen       = 0,
+    idx_files     = grow (),
+    trie          = trie_new (),
+    idx_done      = false,
+    idx_ms        = 0,
+    finder_query  = "",
+    finder_hits   = grow (),
+    finder_sel    = 0,
+    finder_scroll = 0,
+    grep_gen      = 0,
+    grep_query    = "",
+    grep_running  = false,
+    grep_done_n   = 0,
+    grep_scanned  = 0,
+    grep_t0       = 0.0,
+    grep_ms       = 0,
+    grep_hits     = grow (),
+    grep_sel      = 0,
+    grep_scroll   = 0,
+    last_grep_q   = "",
+    status        = "",
+    prompt_lbl    = "",
+    active_inp    = nil,
+    last_vh       = 16
+  ]
+
+  fun request_preview () =
+    if st.items.len == 0 then
+      st.preview = [ path = "", is_dir = false, entries = grow (), binary = false, lines = grow (), truncated = false, size = 0, err = nil ]
+      return nil
+    end
+    let entry = st.items[st.cur_idx]
+    st.preview_gen = st.preview_gen + 1
+    if entry.path != st.preview.path then
+      st.preview_scroll = 0
+      st.target_line = -1
+    end
+    actor.send(previewer, [
+      cmd         = "preview",
+      gen         = st.preview_gen,
+      path        = entry.path,
+      is_dir      = entry.is_dir,
+      show_hidden = st.show_hidden,
+      reply       = me
+    ])
+  end
+
+  fun start_index root_path =
+    st.idx_gen = st.idx_gen + 1
+    st.idx_files = grow ()
+    st.trie = trie_new ()
+    st.idx_done = false
+    st.idx_ms = 0
+    actor.send(indexer, [ cmd = "index", gen = st.idx_gen, root = root_path, reply = me ])
+  end
+
+  fun apply_filter select_name =
+    let fpat = st.filter_pat
+    let f_lo = fpat:lower ()
+    let out = grow ()
+    for ent in st.all_items do
+      if fpat.len == 0 or (ent.name:lower ()):find f_lo >= 0 then
+        out:push ent
+      end
+    end
+    st.items = out
+    var found_i = 0
+    if select_name != nil then
+      var k = 0
+      for k < out.len do
+        if out[k].name == select_name then
+          found_i = k
+          k = out.len
+        else
+          k = k + 1
+        end
+      end
+    end
+    if out.len == 0 then
+      st.cur_idx = 0
+      st.scroll = 0
+    else
+      if found_i >= out.len then found_i = out.len - 1 end
+      st.cur_idx = found_i
+    end
+    request_preview ()
+  end
+
+  fun load_dir(dir: str, select_name, push_hist: bool) =
+    if st.items.len > 0 and st.cwd.len > 0 then
+      st.dir_mem[st.cwd] = st.items[st.cur_idx].name
+    end
+    let norm_d = path_norm dir
+    st.cwd = norm_d
+    st.parent_dir = path_parent norm_d
+    if norm_d != st.parent_dir then
+      st.parent_items = read_dir_entries(st.parent_dir, st.show_hidden, 0, false)
+      let bname = path_base norm_d
+      var pi = 0
+      st.parent_cur = 0
+      for pi < st.parent_items.len do
+        if st.parent_items[pi].name == bname then
+          st.parent_cur = pi
+          pi = st.parent_items.len
+        else
+          pi = pi + 1
+        end
+      end
+    else
+      st.parent_items = grow ()
+      st.parent_cur = 0
+    end
+    st.all_items = read_dir_entries(norm_d, st.show_hidden, st.sort_mode, st.sort_rev)
+    let target_name = if select_name != nil then select_name else st.dir_mem[norm_d] end
+    apply_filter target_name
+    if push_hist then
+      if st.hist_i >= 0 and st.history[st.hist_i] != norm_d then
+        for st.history.len > st.hist_i + 1 do st.history:pop () end
+        st.history:push norm_d
+        st.hist_i = st.history.len - 1
+      end
+    end
+  end
+
+  fun move_cur(delta: int) =
+    if st.items.len == 0 then return nil end
+    var ni = st.cur_idx + delta
+    if ni < 0 then ni = 0 end
+    if ni >= st.items.len then ni = st.items.len - 1 end
+    if ni != st.cur_idx then
+      st.cur_idx = ni
+      st.target_line = -1
+      request_preview ()
+    end
+  end
+
+  fun clamp_scroll(sel: int, cur_scroll: int, total: int, vh: int): int =
+    if total <= 0 or vh <= 0 then return 0 end
+    var sc = cur_scroll
+    if sel < sc then sc = sel end
+    if sel >= sc + vh then sc = sel - vh + 1 end
+    let mx = if total > vh then total - vh else 0 end
+    if sc > mx then sc = mx end
+    if sc < 0 then sc = 0 end
+    sc
+  end
+
+  fun jump_to_file(fpath: str, line_no: int) =
+    let dir = path_parent fpath
+    let base = path_base fpath
+    st.filter_pat = ""
+    if base.len > 0 and base[0] == 46 and not st.show_hidden then
+      st.show_hidden = true
+    end
+    load_dir(dir, base, true)
+    st.right_view = "preview"
+    st.active_inp = nil
+    st.mode_tag = "NORMAL"
+    if line_no > 0 then
+      st.target_line = line_no
+      st.preview_scroll = if line_no > 4 then line_no - 4 else 0 end
+    else
+      st.target_line = -1
+    end
+    st.status = if line_no > 0 then fpath .. ":" .. str line_no else fpath end
+  end
+
+  fun drain_mailbox () =
+    var msg = actor.try_recv ()
+    for msg != nil do
+      let knd = msg.kind
+      if knd == "idx_batch" and msg.gen == st.idx_gen then
+        let trie_root = st.trie
+        let fs = st.idx_files
+        for f in msg.files do
+          let idx = fs.len
+          fs:push f
+          trie_insert(trie_root, f.base_lo, idx)
+        end
+        if st.right_view == "finder" then
+          st.finder_hits = index_search(fs, trie_root, st.finder_query, 200)
+          if st.finder_sel >= st.finder_hits.len then
+            st.finder_sel = if st.finder_hits.len > 0 then st.finder_hits.len - 1 else 0 end
+          end
+        end
+      else if knd == "idx_done" and msg.gen == st.idx_gen then
+        st.idx_done = true
+        st.idx_ms = msg.ms
+        if st.right_view == "finder" then
+          st.finder_hits = index_search(st.idx_files, st.trie, st.finder_query, 200)
+        end
+      else if knd == "preview" and msg.gen == st.preview_gen then
+        st.preview = msg
+      else if knd == "grep_done" and msg.gen == st.grep_gen then
+        st.grep_scanned = st.grep_scanned + msg.scanned
+        for h_item in msg.hits do
+          st.grep_hits:push h_item
+        end
+        st.grep_done_n = st.grep_done_n + 1
+        if st.grep_done_n >= 4 then
+          st.grep_running = false
+          st.grep_ms = int ((@sys.clock () - st.grep_t0) * 1000.0)
+          st.status = "grep: " .. str (st.grep_hits.len) .. " hits / " .. str st.grep_scanned .. " files in " .. str st.grep_ms .. "ms"
+        end
+      end
+      msg = actor.try_recv ()
+    end
+  end
+
+  fun launch_grep(pat: str) =
+    drain_mailbox ()
+    if pat.len == 0 then
+      st.status = "grep: empty pattern"
+      return nil
+    end
+    st.grep_gen = st.grep_gen + 1
+    st.grep_query = pat
+    st.last_grep_q = pat
+    st.grep_hits = grow ()
+    st.grep_sel = 0
+    st.grep_scroll = 0
+    st.grep_done_n = 0
+    st.grep_scanned = 0
+    st.grep_running = true
+    st.grep_t0 = @sys.clock ()
+    st.grep_ms = 0
+    st.right_view = "grep"
+    -- Shard indexed files round-robin across all 4 worker actors
+    let buckets = [ grow (), grow (), grow (), grow () ]
+    var i = 0
+    for i < st.idx_files.len do
+      (buckets[i & 3]):push (st.idx_files[i])
+      i = i + 1
+    end
+    var wi = 0
+    for wi < 4 do
+      actor.send(g_workers[wi], [
+        cmd     = "grep",
+        gen     = st.grep_gen,
+        pattern = pat,
+        files   = buckets[wi],
+        reply   = me
+      ])
+      wi = wi + 1
+    end
+    st.status = "grep 4 actors: " .. pat
+  end
+
+  fun open_in_editor(fpath: str) =
+    let ed_env = @sys.env "EDITOR"
+    let ed = if ed_env != nil and ed_env.len > 0 then ed_env else "vi" end
+    app:suspend fun () do
+      c_system (ed .. " " .. shell_quote fpath)
+    end
+    load_dir(st.cwd, path_base fpath, false)
+    st.status = "closed " .. ed
+  end
+
+  -- ── Continuation Mode Handlers (Modes carry `owner = normal_mode` or active Input) ──
+  var normal_mode = nil
+  var goto_mode   = nil
+  var z_mode      = nil
+  var sort_mode   = nil
+
+  fun close_prompt(next_view: str) =
+    st.active_inp = nil
+    st.right_view = next_view
+    st.mode_tag = "NORMAL"
+    normal_mode
+  end
+
+  fun run_command_str(raw: str) =
+    let cmd = strings.trim raw
+    if cmd.len == 0 then return close_prompt "preview" end
+    if cmd == "q" or cmd == "quit" then
+      app:quit
+      return nil
+    end
+    if cmd:starts_with "cd " then
+      let target = strings.trim (cmd:tail 3)
+      let full = if target.len > 0 and target[0] == 47 then target else path_join(st.cwd, target) end
+      let ok = (@fs.stat full) def fun Ok s = s.kind == "dir"; fun Err _ = false end
+      if ok then
+        load_dir(full, nil, true)
+        st.status = "cd " .. full
+      else
+        st.status = "cd failed: " .. full
+      end
+      return close_prompt "preview"
+    end
+    if cmd:starts_with "mkdir " then
+      let nm = strings.trim (cmd:tail 6)
+      if nm.len > 0 then
+        let full = if nm[0] == 47 then nm else path_join(st.cwd, nm) end
+        let mr = @fs.mkdir full
+        st.status = mr def fun Ok _ = "mkdir " .. nm; fun Err e = "mkdir err: " .. str e end
+        load_dir(st.cwd, path_base full, false)
+      end
+      return close_prompt "preview"
+    end
+    if cmd:starts_with "touch " then
+      let nm = strings.trim (cmd:tail 6)
+      if nm.len > 0 then
+        let full = if nm[0] == 47 then nm else path_join(st.cwd, nm) end
+        let wr = @io.write_file full ""
+        st.status = wr def fun Ok _ = "touch " .. nm; fun Err e = "touch err: " .. str e end
+        load_dir(st.cwd, path_base full, false)
+      end
+      return close_prompt "preview"
+    end
+    if cmd:starts_with "rename " then
+      let nm = strings.trim (cmd:tail 7)
+      if nm.len > 0 and st.items.len > 0 then
+        let src_p = st.items[st.cur_idx].path
+        let dst_p = path_join(st.cwd, nm)
+        let rr = @fs.rename src_p dst_p
+        st.status = rr def fun Ok _ = "renamed -> " .. nm; fun Err e = "rename err: " .. str e end
+        load_dir(st.cwd, nm, false)
+      end
+      return close_prompt "preview"
+    end
+    if cmd == "rm" then
+      if st.items.len > 0 then
+        let target = st.items[st.cur_idx].path
+        let dr = @fs.remove target
+        st.status = dr def fun Ok _ = "removed " .. path_base target; fun Err e = "rm err: " .. str e end
+        load_dir(st.cwd, nil, false)
+      end
+      return close_prompt "preview"
+    end
+    if cmd:starts_with "grep " then
+      let pat = strings.trim (cmd:tail 5)
+      st.active_inp = nil
+      st.mode_tag = "NORMAL"
+      launch_grep pat
+      return normal_mode
+    end
+    if cmd:starts_with "find " then
+      let pat = strings.trim (cmd:tail 5)
+      st.finder_query = pat
+      st.finder_hits = index_search(st.idx_files, st.trie, pat, 200)
+      st.finder_sel = 0
+      st.finder_scroll = 0
+      return close_prompt "finder"
+    end
+    st.status = "unknown :" .. cmd
+    close_prompt "preview"
+  end
+
+  fun enter_filter_mode () =
+    st.prompt_lbl = "/"
+    st.mode_tag = "FILTER"
+    let inp = Input def
+      fun Submit s =
+        st.filter_pat = s
+        apply_filter nil
+        close_prompt "preview"
+      end
+      fun Cancel () =
+        st.filter_pat = ""
+        apply_filter nil
+        close_prompt "preview"
+      end
+      fun Other _ = nil
+    end
+    inp:set (st.filter_pat)
+    st.active_inp = inp
+    def
+      ..Keys.ignore
+      owner = inp
+      fun Char c =
+        let res = (Key.Char c) inp
+        st.filter_pat = inp:text
+        apply_filter nil
+        res
+      end
+      fun Backspace () =
+        let res = (Key.Backspace ()) inp
+        st.filter_pat = inp:text
+        apply_filter nil
+        res
+      end
+      fun Delete () =
+        let res = (Key.Delete ()) inp
+        st.filter_pat = inp:text
+        apply_filter nil
+        res
+      end
+      fun Left ()  = (Key.Left ()) inp
+      fun Right () = (Key.Right ()) inp
+      fun Home ()  = (Key.Home ()) inp
+      fun End ()   = (Key.End ()) inp
+      fun Enter () = (Key.Enter ()) inp
+      fun Esc ()   = (Key.Esc ()) inp
+    end
+  end
+
+  fun enter_finder_mode () =
+    drain_mailbox ()
+    st.prompt_lbl = "find> "
+    st.mode_tag = "FINDER"
+    st.right_view = "finder"
+    st.finder_query = ""
+    st.finder_sel = 0
+    st.finder_scroll = 0
+    st.finder_hits = index_search(st.idx_files, st.trie, "", 200)
+    let inp = Input def
+      fun Submit _ =
+        if st.finder_hits.len > 0 and st.finder_sel < st.finder_hits.len then
+          let hit = st.finder_hits[st.finder_sel]
+          jump_to_file(hit.file.path, -1)
+        else
+          close_prompt "preview"
+        end
+        normal_mode
+      end
+      fun Cancel () = close_prompt "preview"
+      fun Other _ = nil
+    end
+    st.active_inp = inp
+    fun move_f delta =
+      if st.finder_hits.len == 0 then return nil end
+      var ns = st.finder_sel + delta
+      if ns < 0 then ns = 0 end
+      if ns >= st.finder_hits.len then ns = st.finder_hits.len - 1 end
+      st.finder_sel = ns
+      nil
+    end
+    fun sync_f () =
+      drain_mailbox ()
+      let q = inp:text
+      if q != st.finder_query then
+        st.finder_query = q
+        st.finder_hits = index_search(st.idx_files, st.trie, q, 200)
+        st.finder_sel = 0
+        st.finder_scroll = 0
+      end
+      nil
+    end
+    def
+      ..Keys.ignore
+      owner = inp
+      fun Up ()    = move_f -1
+      fun Down ()  = move_f 1
+      fun PgUp ()  = move_f -10
+      fun PgDn ()  = move_f 10
+      fun Ctrl c   =
+        if c == 110 or c == 106 then return move_f 1 end
+        if c == 112 or c == 107 then return move_f -1 end
+        nil
+      end
+      fun Char c =
+        let res = (Key.Char c) inp
+        sync_f ()
+        res
+      end
+      fun Backspace () =
+        let res = (Key.Backspace ()) inp
+        sync_f ()
+        res
+      end
+      fun Delete () =
+        let res = (Key.Delete ()) inp
+        sync_f ()
+        res
+      end
+      fun Left ()  = (Key.Left ()) inp
+      fun Right () = (Key.Right ()) inp
+      fun Home ()  = (Key.Home ()) inp
+      fun End ()   = (Key.End ()) inp
+      fun Enter () = (Key.Enter ()) inp
+      fun Esc ()   = (Key.Esc ()) inp
+    end
+  end
+
+  fun enter_grep_mode () =
+    st.prompt_lbl = "grep> "
+    st.mode_tag = "GREP"
+    st.right_view = "grep"
+    let inp = Input def
+      fun Submit q =
+        drain_mailbox ()
+        if q != st.last_grep_q or (st.grep_hits.len == 0 and not st.grep_running) then
+          launch_grep q
+          return nil
+        end
+        if st.grep_hits.len > 0 and st.grep_sel < st.grep_hits.len then
+          let gh = st.grep_hits[st.grep_sel]
+          jump_to_file(gh.path, gh.line_no)
+          return normal_mode
+        end
+        nil
+      end
+      fun Cancel () = close_prompt "preview"
+      fun Other _ = nil
+    end
+    if st.grep_query.len > 0 then inp:set (st.grep_query) end
+    st.active_inp = inp
+    fun move_g delta =
+      if st.grep_hits.len == 0 then return nil end
+      var ns = st.grep_sel + delta
+      if ns < 0 then ns = 0 end
+      if ns >= st.grep_hits.len then ns = st.grep_hits.len - 1 end
+      st.grep_sel = ns
+      nil
+    end
+    def
+      ..Keys.ignore
+      owner = inp
+      fun Up ()   = move_g -1
+      fun Down () = move_g 1
+      fun PgUp () = move_g -10
+      fun PgDn () = move_g 10
+      fun Ctrl c  =
+        if c == 110 then return move_g 1 end
+        if c == 112 then return move_g -1 end
+        nil
+      end
+      fun Tab () =
+        let q = inp:text
+        if q.len > 0 then launch_grep q end
+        nil
+      end
+      fun Char c     = (Key.Char c) inp
+      fun Backspace () = (Key.Backspace ()) inp
+      fun Delete ()    = (Key.Delete ()) inp
+      fun Left ()    = (Key.Left ()) inp
+      fun Right ()   = (Key.Right ()) inp
+      fun Home ()    = (Key.Home ()) inp
+      fun End ()     = (Key.End ()) inp
+      fun Enter ()   = (Key.Enter ()) inp
+      fun Esc ()     = (Key.Esc ()) inp
+    end
+  end
+
+  fun enter_cmd_mode () =
+    st.prompt_lbl = ":"
+    st.mode_tag = "CMD"
+    let inp = Input def
+      fun Submit s = run_command_str s
+      fun Cancel () = close_prompt "preview"
+      fun Other _ = nil
+    end
+    st.active_inp = inp
+    def
+      ..Keys.ignore
+      owner = inp
+      fun Char c     = (Key.Char c) inp
+      fun Backspace () = (Key.Backspace ()) inp
+      fun Delete ()    = (Key.Delete ()) inp
+      fun Left ()    = (Key.Left ()) inp
+      fun Right ()   = (Key.Right ()) inp
+      fun Home ()    = (Key.Home ()) inp
+      fun End ()     = (Key.End ()) inp
+      fun Enter ()   = (Key.Enter ()) inp
+      fun Esc ()     = (Key.Esc ()) inp
+    end
+  end
+
+  fun open_selected () =
+    if st.items.len == 0 then return nil end
+    let ent = st.items[st.cur_idx]
+    if ent.is_dir then
+      st.filter_pat = ""
+      load_dir(ent.path, nil, true)
+    else
+      open_in_editor (ent.path)
+    end
+    nil
+  end
+
+  fun go_parent () =
+    let p = st.parent_dir
+    if p != st.cwd then
+      let old_base = path_base (st.cwd)
+      st.filter_pat = ""
+      load_dir(p, old_base, true)
+    end
+    nil
+  end
+
+  fun half_page () =
+    if st.last_vh > 2 then int (st.last_vh / 2) else 5 end
+  end
+
+  normal_mode = def
+    ..Keys.ignore
+    Down      = fun () do move_cur 1; nil end
+    Up        = fun () do move_cur -1; nil end
+    PgDn      = fun () do move_cur (half_page ()); nil end
+    PgUp      = fun () do move_cur (0 - half_page ()); nil end
+    Home      = fun () do move_cur -1000000; nil end
+    End       = fun () do move_cur 1000000; nil end
+    fun Left ()  = go_parent ()
+    fun Right () = open_selected ()
+    fun Enter () = open_selected ()
+    fun Backspace () = go_parent ()
+    fun Ctrl c =
+      if c == 100 then move_cur (half_page ()); return nil end   -- Ctrl-d
+      if c == 117 then move_cur (0 - half_page ()); return nil end -- Ctrl-u
+      if c == 112 or c == 102 then return enter_finder_mode () end -- Ctrl-p / Ctrl-f
+      if c == 103 then return enter_grep_mode () end -- Ctrl-g
+      nil
+    end
+    fun Char c =
+      if c == 106 then move_cur 1; return nil end                 -- j
+      if c == 107 then move_cur -1; return nil end                -- k
+      if c == 104 then return go_parent () end                    -- h
+      if c == 108 then return open_selected () end                -- l
+      if c == 71  then move_cur 1000000; return nil end           -- G
+      if c == 72 then                                             -- H (history back)
+        if st.hist_i > 0 then
+          st.hist_i = st.hist_i - 1
+          load_dir(st.history[st.hist_i], nil, false)
+        end
+        return nil
+      end
+      if c == 76 then                                             -- L (history fwd)
+        if st.hist_i + 1 < st.history.len then
+          st.hist_i = st.hist_i + 1
+          load_dir(st.history[st.hist_i], nil, false)
+        end
+        return nil
+      end
+      if c == 32 then                                             -- Space (mark + advance)
+        if st.items.len > 0 then
+          let mp = st.items[st.cur_idx].path
+          if st.marks[mp] != nil then st.marks[mp] = nil else st.marks[mp] = true end
+          move_cur 1
+        end
+        return nil
+      end
+      if c == 118 then                                            -- v (invert marks in dir)
+        for ent in st.items do
+          let mp = ent.path
+          if st.marks[mp] != nil then st.marks[mp] = nil else st.marks[mp] = true end
+        end
+        return nil
+      end
+      if c == 86 then st.marks = []; return nil end               -- V (clear marks)
+      if c == 46 then                                             -- . (toggle hidden)
+        st.show_hidden = not st.show_hidden
+        load_dir(st.cwd, nil, false)
+        return nil
+      end
+      if c == 74 then st.preview_scroll = st.preview_scroll + 5; return nil end -- J
+      if c == 75 then                                             -- K
+        st.preview_scroll = if st.preview_scroll > 5 then st.preview_scroll - 5 else 0 end
+        return nil
+      end
+      if c == 103 then st.mode_tag = "g-"; return goto_mode end    -- g
+      if c == 122 then st.mode_tag = "z-"; return z_mode end       -- z
+      if c == 111 then st.mode_tag = "o-"; return sort_mode end    -- o
+      if c == 47  then return enter_filter_mode () end            -- /
+      if c == 102 then return enter_finder_mode () end            -- f
+      if c == 70  then return enter_grep_mode () end              -- F
+      if c == 58  then return enter_cmd_mode () end               -- :
+      if c == 63  then                                            -- ?
+        st.right_view = if st.right_view == "help" then "preview" else "help" end
+        return nil
+      end
+      if c == 82 then                                             -- R (refresh + reindex)
+        load_dir(st.cwd, nil, false)
+        start_index (st.cwd)
+        st.status = "refreshed"
+        return nil
+      end
+      if c == 113 then app:quit; return nil end                   -- q
+      nil
+    end
+  end
+
+  fun back_to_normal () =
+    st.mode_tag = "NORMAL"
+    normal_mode
+  end
+
+  goto_mode = def
+    ..Keys.ignore
+    owner = normal_mode
+    fun Esc () = back_to_normal ()
+    fun Char c =
+      if c == 103 then move_cur -1000000                          -- gg
+      else if c == 104 then load_dir(st.home_dir, nil, true)      -- gh
+      else if c == 114 then load_dir("/", nil, true)              -- gr
+      else if c == 116 then load_dir("/tmp", nil, true)           -- gt
+      else if c == 99  then load_dir(st.start_dir, nil, true) end -- gc
+      back_to_normal ()
+    end
+  end
+
+  z_mode = def
+    ..Keys.ignore
+    owner = normal_mode
+    fun Esc () = back_to_normal ()
+    fun Char c =
+      if c == 104 then                                            -- zh
+        st.show_hidden = not st.show_hidden
+        load_dir(st.cwd, nil, false)
+      end
+      back_to_normal ()
+    end
+  end
+
+  sort_mode = def
+    ..Keys.ignore
+    owner = normal_mode
+    fun Esc () = back_to_normal ()
+    fun Char c =
+      if c == 110 then st.sort_mode = 0                           -- on
+      else if c == 115 then st.sort_mode = 1                      -- os
+      else if c == 109 then st.sort_mode = 2                      -- om
+      else if c == 114 then st.sort_rev = not st.sort_rev end     -- or
+      load_dir(st.cwd, nil, false)
+      back_to_normal ()
+    end
+  end
+
+  -- Initial load & background indexing
+  load_dir(abs_start, nil, false)
+  start_index abs_start
+
+  def
+    focus    = normal_mode
+    every_ms = 30
+    fun tick () = drain_mailbox ()
+    fun cleanup () =
+      actor.send(indexer, [ cmd = "stop" ])
+      actor.send(previewer, [ cmd = "stop" ])
+      var wi = 0
+      for wi < 4 do
+        actor.send(g_workers[wi], [ cmd = "stop" ])
+        wi = wi + 1
+      end
+      actor.join indexer
+      actor.join previewer
+      wi = 0
+      for wi < 4 do
+        actor.join (g_workers[wi])
+        wi = wi + 1
+      end
+    end
+
+    draw = do
+      let total_w = w
+      let total_h = h
+      let pane_vh = if total_h > 4 then total_h - 4 else 1 end
+      st.last_vh = pane_vh
+      let pw = if total_w >= 80 then 18 else int (total_w / 5) end
+      let cw = if total_w >= 80 then int (total_w * 35 / 100) else int (total_w * 40 / 100) end
+      let sel_name = if st.items.len > 0 then st.items[st.cur_idx].name else "" end
+      let hdr_left = if st.cwd == "/" then "/" .. sel_name else st.cwd .. "/" .. sel_name end
+      let idx_badge = if st.idx_done then
+        "[idx " .. str (st.idx_files.len) .. " " .. str st.idx_ms .. "ms]"
+      else
+        "[indexing " .. str (st.idx_files.len) .. "...]"
+      end
+
+      rows [1, 0, 1]:
+        cols [0, 24]:
+          bold cyan hdr_left
+          if st.idx_done then green idx_badge else dim idx_badge end
+        end
+
+        cols [pw, cw, 0]:
+          -- Left Pane: Parent directory
+          border:
+            let p_items = st.parent_items
+            if p_items.len == 0 or w <= 0 or h <= 0 then
+              dim "(root)"
+            else
+              st.parent_scroll = clamp_scroll(st.parent_cur, st.parent_scroll, p_items.len, h)
+              var ri = 0
+              for ri < h and st.parent_scroll + ri < p_items.len do
+                let idx = st.parent_scroll + ri
+                let pe = p_items[idx]
+                let disp = if pe.is_dir then pe.name .. "/" else pe.name end
+                if idx == st.parent_cur then
+                  style (Style.bold | Style.fg Color.cyan | Style.reverse) do
+                    fill_row ri " "
+                    put 0 ri disp
+                  end
+                else if pe.is_dir then
+                  bold blue do put 0 ri disp end
+                else
+                  dim do put 0 ri disp end
+                end
+                ri = ri + 1
+              end
+            end
+          end
+
+          -- Center Pane: Current directory listing
+          border:
+            let c_items = st.items
+            if c_items.len == 0 then
+              dim (if st.filter_pat.len > 0 then "(no filter matches)" else "(empty)" end)
+            else
+              st.scroll = clamp_scroll(st.cur_idx, st.scroll, c_items.len, h)
+              let inner_w = w
+              var ri = 0
+              for ri < h and st.scroll + ri < c_items.len do
+                let idx = st.scroll + ri
+                let ce = c_items[idx]
+                let marked = st.marks[ce.path] != nil
+                let pfx = if marked then "* " else "  " end
+                let nm = if ce.is_dir then ce.name .. "/" else ce.name end
+                let rtxt = if ce.is_dir then "dir" else format_size (ce.size) end
+                let row_txt = pfx .. nm
+                if idx == st.cur_idx then
+                  let stl = if ce.is_dir then (Style.bold | Style.fg Color.cyan | Style.reverse) else Style.reverse end
+                  style stl do
+                    fill_row ri " "
+                    put 0 ri row_txt
+                    if inner_w > rtxt.len + 2 then
+                      put (inner_w - rtxt.len) ri rtxt
+                    end
+                  end
+                else
+                  if marked then
+                    bold yellow do put 0 ri row_txt end
+                  else if ce.is_dir then
+                    bold blue do put 0 ri row_txt end
+                  else
+                    put 0 ri row_txt
+                  end
+                  if inner_w > rtxt.len + 2 then
+                    dim do put (inner_w - rtxt.len) ri rtxt end
+                  end
+                end
+                ri = ri + 1
+              end
+            end
+          end
+
+          -- Right Pane: Help / Patricia Finder / 4-Actor Egrep / Async Preview
+          border:
+            if st.right_view == "help" then
+              bold cyan do put 0 0 "Ranger Keys (Vim)" end
+              put 0 2  "j/k / Arrows  Move selection"
+              put 0 3  "h/l / Enter   Parent / Open ($EDITOR)"
+              put 0 4  "H / L         History back / forward"
+              put 0 5  "gg / G        Top / Bottom"
+              put 0 6  "Ctrl-d / u    Half-page down / up"
+              put 0 7  "gh/gr/gt/gc   Home / Root / /tmp / Start"
+              put 0 8  "Space / v / V Mark / Invert / Clear"
+              put 0 9  ". or zh       Toggle hidden files"
+              put 0 10 "on/os/om/or   Sort name/size/mtime/rev"
+              put 0 11 "/             Filter current dir"
+              put 0 12 "f / Ctrl-p    Patricia + fuzzy file finder"
+              put 0 13 "F / Ctrl-g    4-actor parallel egrep"
+              put 0 14 ":             Command (:mkdir :touch :rm :cd)"
+              put 0 15 "J / K         Scroll preview   R  Refresh"
+              put 0 16 "? / q         Help / Quit"
+            else if st.right_view == "finder" then
+              let f_hdr = "Patricia Find (" .. str (st.finder_hits.len) .. "/" .. str (st.idx_files.len) .. " files)"
+              bold green do put 0 0 f_hdr end
+              let list_h = if h > 2 then h - 2 else 0 end
+              st.finder_scroll = clamp_scroll(st.finder_sel, st.finder_scroll, st.finder_hits.len, list_h)
+              var ri = 0
+              for ri < list_h and st.finder_scroll + ri < st.finder_hits.len do
+                let idx = st.finder_scroll + ri
+                let fhit = st.finder_hits[idx]
+                if idx == st.finder_sel then
+                  rev do
+                    fill_row (ri + 2) " "
+                    put 0 (ri + 2) (fhit.file.rel)
+                  end
+                else
+                  put 0 (ri + 2) (fhit.file.rel)
+                end
+                ri = ri + 1
+              end
+            else if st.right_view == "grep" then
+              let g_hdr = if st.grep_running then
+                "4-Actor Egrep: " .. st.grep_query .. " [scanning...]"
+              else
+                "Egrep (" .. str (st.grep_hits.len) .. " hits, " .. str st.grep_scanned .. " files, " .. str st.grep_ms .. "ms)"
+              end
+              bold yellow do put 0 0 g_hdr end
+              let list_h = if h > 2 then h - 2 else 0 end
+              st.grep_scroll = clamp_scroll(st.grep_sel, st.grep_scroll, st.grep_hits.len, list_h)
+              var ri = 0
+              for ri < list_h and st.grep_scroll + ri < st.grep_hits.len do
+                let idx = st.grep_scroll + ri
+                let gh = st.grep_hits[idx]
+                let line_str = gh.rel .. ":" .. str gh.line_no .. ": " .. gh.text
+                if idx == st.grep_sel then
+                  rev do
+                    fill_row (ri + 2) " "
+                    put 0 (ri + 2) line_str
+                  end
+                else
+                  cyan do put 0 (ri + 2) (gh.rel .. ":" .. str gh.line_no .. ": ") end
+                  let pfx_w = gh.rel.len + (str gh.line_no).len + 3
+                  if pfx_w < w then
+                    put pfx_w (ri + 2) (gh.text)
+                  end
+                end
+                ri = ri + 1
+              end
+            else
+              let pv = st.preview
+              if st.items.len == 0 then
+                dim "(nothing selected)"
+              else if pv.err != nil then
+                red ("(" .. pv.err .. ")")
+              else if pv.is_dir then
+                let dents = pv.entries
+                if dents.len == 0 then
+                  dim "(empty directory)"
+                else
+                  var ri = 0
+                  for ri < h and ri < dents.len do
+                    let de = dents[ri]
+                    if de.is_dir then
+                      bold blue do put 0 ri (de.name .. "/") end
+                    else
+                      put 0 ri (de.name)
+                    end
+                    ri = ri + 1
+                  end
+                end
+              else if pv.binary then
+                yellow do put 0 0 ("<binary file, " .. format_size (pv.size) .. ">") end
+              else if pv.lines.len == 0 then
+                dim "(empty file)"
+              else
+                let plines = pv.lines
+                let max_ps = if plines.len > h then plines.len - h else 0 end
+                if st.preview_scroll > max_ps then st.preview_scroll = max_ps end
+                var ri = 0
+                for ri < h and st.preview_scroll + ri < plines.len do
+                  let li = st.preview_scroll + ri
+                  let lnum = li + 1
+                  let ln_txt = str lnum
+                  let txt_line = plines[li]
+                  let is_tgt = lnum == st.target_line
+                  let ckind = preview_line_color(txt_line, is_tgt)
+                  if is_tgt then
+                    style (Style.bold | Style.fg Color.yellow | Style.reverse) do
+                      fill_row ri " "
+                      put 0 ri (ln_txt .. " ")
+                      put 5 ri txt_line
+                    end
+                  else
+                    dim do put 0 ri ln_txt end
+                    if ckind == 2 then
+                      bold cyan do put 5 ri txt_line end
+                    else if ckind == 3 then
+                      dim do put 5 ri txt_line end
+                    else
+                      put 5 ri txt_line
+                    end
+                  end
+                  ri = ri + 1
+                end
+              end
+            end
+          end
+        end
+
+        -- Bottom Status / Prompt Bar
+        if st.active_inp != nil then
+          let plen = st.prompt_lbl.len
+          cols [plen, 0]:
+            bold yellow (st.prompt_lbl)
+            show (st.active_inp)
+          end
+        else
+          let meta_s = if st.items.len > 0 then
+            let cur_e = st.items[st.cur_idx]
+            let pos_s = str (st.cur_idx + 1) .. "/" .. str (st.items.len)
+            let sz_s = if cur_e.is_dir then "dir" else format_size (cur_e.size) end
+            pos_s .. "  " .. sz_s .. "  sort:" .. sort_label(st.sort_mode, st.sort_rev)
+          else
+            "0/0  sort:" .. sort_label(st.sort_mode, st.sort_rev)
+          end
+          let filt_s = if st.filter_pat.len > 0 then "  /" .. st.filter_pat else "" end
+          let extra_s = if st.status.len > 0 then "  | " .. st.status else "  | ? help  f find  F egrep  q quit" end
+          cols [10, 0]:
+            bold green ("[" .. st.mode_tag .. "]")
+            dim (meta_s .. filt_s .. extra_s)
+          end
+        end
+      end
+    end
+  end
+end
+
+if @sys.env "RANGER_NO_MAIN" == nil then
+  let start = if @sys.args.len > 0 then @sys.args[0] else ((@sys.cwd ()) def fun Ok d = d; fun Err _ = "." end) end
+  run (Ranger start)
+end

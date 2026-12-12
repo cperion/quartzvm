@@ -1,0 +1,1433 @@
+-- examples/lua55_vm.qz — Pure Quartz Lua 5.5.1 Binary Bytecode VM (Register-Pinned Tailcalls + Futamura PE)
+--
+-- Decodes official Lua 5.5.1 `.luac` binary chunks (produced by Lua 5.5 `string.dump` / `luac`)
+-- and executes Lua 5.5 register bytecode using QuartzVM's register-pinned continuations:
+--   r0..r5: Lua registers R[0..5] pinned directly in QuartzVM GPRs + XMMs (`f0..f4`)
+--   r6    : overflow `grow.val` for Lua registers >= 6 (unused / loop-direct when `maxstack <= 6`)
+--   r7    : upvalues array (or self / `_ENV` directly when `nupvalues == 1`)
+--
+-- Under `--no-pe`: runs as a pure continuation-threaded Lua 5.5.1 interpreter.
+-- Under `--pe-budget=-1`: `@.loadstring` runs Transition-1 PE (`sym_run_chunk`), performing the
+-- First Futamura Projection (`mix(lua55_vm, chunk.luac)`) straight into native x86-64 stencils!
+--
+-- Usage:
+--   /tmp/lua-5.5/lua -e 'io.open("/tmp/prog.luac","wb"):write(string.dump(assert(loadfile("prog.lua"))))'
+--   ./quartz run --no-pe       --time examples/lua55_vm.qz /tmp/prog.luac
+--   ./quartz run --pe-budget=-1 --time examples/lua55_vm.qz /tmp/prog.luac
+
+-- ============================================================================
+-- 1. Lua 5.5.1 Binary Chunk (.luac) Decoder (`lundump.c` / `lopcodes.h`)
+-- ============================================================================
+
+fun read_u8(b, pos) = b[pos], pos + 1
+
+fun align4 pos = (pos + 3) & (~3)
+
+-- Lua 5.5 varint: MSB (0x80) = MORE bytes follow; 0x00..0x7F = final byte.
+-- Accumulates in `int` while < 2^23, promoting seamlessly to `dbl` for up to 64-bit values.
+fun read_varint55(b, pos) =
+  var v = 0
+  var p = pos
+  for true do
+    let c = b[p]
+    p = p + 1
+    let low = c & 127
+    if v is int and v < 8388608 then
+      v = (v << 7) | low
+    else
+      v = dbl v * 128.0 + dbl low
+    end
+    if (c & 128) == 0 then return v, p end
+  end
+  v, p
+end
+
+-- Exact unsigned 32-bit as dbl (handles bit 31 without sign extension)
+fun u32_dbl(b, pos) =
+  let lo = b[pos] + b[pos + 1] * 256 + b[pos + 2] * 65536
+  dbl lo + dbl (b[pos + 3]) * 16777216.0
+end
+
+-- Lua 5.5 ZigZag integer decoding (`loadInteger`), keeping int32 values as unboxed `int`
+fun read_integer55(b, pos) =
+  let ux, p = read_varint55(b, pos)
+  var v = 0
+  if ux is int then
+    let mag = ux >> 1
+    v = if (ux & 1) != 0 then -mag - 1 else mag end
+  else
+    var half = 0.0
+    let odd = ux - 2.0 * dbl (int (ux / 2.0))
+    if odd > 0.5 then
+      half = (ux - 1.0) / 2.0
+      v = -half - 1.0
+    else
+      half = ux / 2.0
+      v = half
+    end
+    if v >= -2147483648.0 and v <= 2147483647.0 then v = int v end
+  end
+  v, p
+end
+
+fun pow2_dbl e =
+  var r = 1.0
+  if e >= 0 then
+    var k = e
+    for k > 0 do r = r * 2.0; k = k - 1 end
+  else
+    var k = -e
+    for k > 0 do r = r * 0.5; k = k - 1 end
+  end
+  r
+end
+
+fun read_f64_le(b, pos) =
+  let lo = u32_dbl(b, pos)
+  let b6 = b[pos + 6]
+  let b7 = b[pos + 7]
+  let sign = (b7 & 128) != 0
+  let exp_raw = ((b7 & 127) << 4) | (b6 >> 4)
+  let mant_hi = b[pos + 4] + b[pos + 5] * 256 + (b6 & 15) * 65536
+  var v = 0.0
+  if exp_raw == 0 then
+    v = (dbl mant_hi * 4294967296.0 + lo) * pow2_dbl (-1074)
+  else
+    v = (1.0 + (dbl mant_hi * 4294967296.0 + lo) / 4503599627370496.0) * pow2_dbl (exp_raw - 1023)
+  end
+  if sign then v = -v end
+  v, pos + 8
+end
+
+-- Lua 5.5 nullable string with shared string reuse table (`strs`)
+fun read_str55(b, pos, strs) =
+  let sz, p1 = read_varint55(b, pos)
+  if sz == 0 then
+    let idx, p2 = read_varint55(b, p1)
+    if idx == 0 then return nil, p2 end
+    return strs[idx - 1], p2
+  end
+  let n = sz - 1
+  let s = string (grow.u8 n)
+  var i = 0
+  for i < n do
+    s[i] = b[p1 + i]
+    i = i + 1
+  end
+  strs:push s
+  s, p1 + n + 1   -- Lua 5.5 writes `size + 1` bytes including trailing '\0'
+end
+
+fun decode_ins55(b, pos) =
+  let b0 = b[pos]
+  let b1 = b[pos + 1]
+  let b2 = b[pos + 2]
+  let b3 = b[pos + 3]
+  let op = b0 & 127
+  let a  = (b0 >> 7) | ((b1 & 127) << 1)
+  let k  = b1 >> 7
+  let rb = b2
+  let rc = b3
+  let vb = rb & 63
+  let vc = (rb >> 6) | (rc << 2)
+  let bx = k | (rb << 1) | (rc << 9)
+  let sbx = bx - 65535
+  let ax = a | (bx << 8)
+  let sj = ax - 16777215
+  [
+    op = op, a = a, k = k, b = rb, c = rc,
+    sb = rb - 127, sc = rc - 127,
+    vb = vb, vc = vc, bx = bx, sbx = sbx, ax = ax, sj = sj
+  ]
+end
+
+fun read_proto55(b, pos, strs) =
+  let _,   p1 = read_varint55(b, pos)   -- linedefined
+  let _,   p2 = read_varint55(b, p1)    -- lastlinedefined
+  let np,  p3 = read_u8(b, p2)          -- numparams
+  let flg, p4 = read_u8(b, p3)          -- flag
+  let ms,  p5 = read_u8(b, p4)          -- maxstacksize
+
+  let ncode, p6 = read_varint55(b, p5)
+  var p = align4 p6
+  let code = grow ()
+  var i = 0
+  for i < ncode do
+    code:push (decode_ins55(b, p))
+    p = p + 4
+    i = i + 1
+  end
+
+  let nk, pk = read_varint55(b, p)
+  p = pk
+  let ks = grow ()
+  i = 0
+  for i < nk do
+    let tag, pt = read_u8(b, p)
+    p = pt
+    if tag == 0 then
+      ks:push nil
+    else if tag == 1 then
+      ks:push false
+    else if tag == 17 then
+      ks:push true
+    else if tag == 3 then
+      let iv, pnext = read_integer55(b, p)
+      ks:push iv
+      p = pnext
+    else if tag == 19 then
+      let fv, pnext = read_f64_le(b, p)
+      ks:push fv
+      p = pnext
+    else if tag == 4 or tag == 20 then
+      let sv, pnext = read_str55(b, p, strs)
+      ks:push sv
+      p = pnext
+    else
+      @.error ("lua55_vm: unknown constant tag " .. str tag)
+    end
+    i = i + 1
+  end
+
+  let nupv, pu = read_varint55(b, p)
+  p = pu
+  let upvs = grow ()
+  i = 0
+  for i < nupv do
+    let instack, p_a = read_u8(b, p)
+    let idx,     p_b = read_u8(b, p_a)
+    let kind,    p_c = read_u8(b, p_b)
+    upvs:push [ instack = instack, idx = idx, kind = kind ]
+    p = p_c
+    i = i + 1
+  end
+
+  let nsub, ps = read_varint55(b, p)
+  p = ps
+  let protos = grow ()
+  i = 0
+  for i < nsub do
+    let sp, pnext = read_proto55(b, p, strs)
+    protos:push sp
+    p = pnext
+    i = i + 1
+  end
+
+  -- Lua 5.5 reads `source` AFTER `protos`, then debug info
+  let _, pd0 = read_str55(b, p, strs)
+  let nline, pd1 = read_varint55(b, pd0)
+  p = pd1 + nline
+  let nabs, pd2 = read_varint55(b, p)
+  p = pd2
+  if nabs > 0 then
+    p = align4 p
+    p = p + nabs * 8
+  end
+  let nloc, pd3 = read_varint55(b, p)
+  p = pd3
+  i = 0
+  for i < nloc do
+    let _, pl1 = read_str55(b, p, strs)
+    let _, pl2 = read_varint55(b, pl1)
+    let _, pl3 = read_varint55(b, pl2)
+    p = pl3
+    i = i + 1
+  end
+  let nupn, pd4 = read_varint55(b, p)
+  p = pd4
+  if nupn != 0 then
+    i = 0
+    for i < nupv do
+      let _, pu2 = read_str55(b, p, strs)
+      p = pu2
+      i = i + 1
+    end
+  end
+
+  [ numparams = np, flag = flg, ms = ms, code = code, ks = ks, upvs = upvs, protos = protos ], p
+end
+
+fun load_luac55 path =
+  let bytes = (@io.read_file path) def
+    fun Ok v = v
+    fun Err msg = @.error ("lua55_vm: cannot read " .. path .. ": " .. str msg)
+  end
+  if bytes.len < 41 then @.error "lua55_vm: truncated chunk" end
+  if bytes[0] != 27 or bytes[1] != 76 or bytes[2] != 117 or bytes[3] != 97 then
+    @.error "lua55_vm: not a Lua binary chunk"
+  end
+  if bytes[4] != 85 then
+    @.error ("lua55_vm: expected Lua 5.5 (0x55), got version " .. str (bytes[4]))
+  end
+  let strs = grow ()
+  -- Header is 40 bytes (sig 4 + ver 1 + fmt 1 + data 6 + int 5 + inst 5 + l_int 9 + l_num 9), byte 40 is nupvalues
+  let proto, _ = read_proto55(bytes, 41, strs)
+  proto
+end
+
+-- ============================================================================
+-- 2. Lua 5.5 Runtime Value & Container Semantics
+-- ============================================================================
+
+fun lua_floor x =
+  if x is int then return x end
+  let q = int x
+  if dbl q > x then q - 1 else q end
+end
+
+fun lua_idiv(a, b) =
+  if a is int and b is int then
+    var q = int (a / b)
+    let r = a - q * b
+    if r != 0 and ((r < 0) != (b < 0)) then q = q - 1 end
+    q
+  else
+    dbl (lua_floor (dbl a / dbl b))
+  end
+end
+
+fun lua_mod(a, b) =
+  if a is int and b is int then
+    let q = lua_idiv(a, b)
+    a - q * b
+  else
+    let fa = dbl a; let fb = dbl b
+    fa - dbl (lua_floor (fa / fb)) * fb
+  end
+end
+
+fun lua_pow(a, b) =
+  let fa = dbl a
+  if b is int and b >= 0 and b <= 64 then
+    var r = 1.0
+    var base = fa
+    var e = b
+    for e > 0 do
+      if (e & 1) != 0 then r = r * base end
+      base = base * base
+      e = e >> 1
+    end
+    return r
+  end
+  @.error "lua55_vm: unsupported non-integer exponent"
+end
+
+fun lua_new_arr n =
+  let g = grow.val (n + 1)
+  var i = 0
+  for i <= n do g:push nil; i = i + 1 end
+  g
+end
+
+fun lua_get(t, k) =
+  if t is grow then
+    if k is int then
+      if k < 0 or k >= t.len then nil else t[k] end
+    else nil end
+  else if t is table then
+    if k is str then t[k] else t[str k] end
+  else nil end
+end
+
+fun lua_set(t, k, v) =
+  if t is grow then
+    if k is int and k >= 0 then
+      for t.len <= k do t:push nil end
+      t[k] = v
+    end
+  else if t is table then
+    if k is str then t[k] = v else t[str k] = v end
+  end
+  nil
+end
+
+fun lua_get_i(t, i: int) =
+  if t is grow then
+    if i < 0 or i >= t.len then nil else t[i] end
+  else t[str i] end
+end
+
+fun lua_set_i(t, i: int, v) =
+  if t is grow then
+    for t.len <= i do t:push nil end
+    t[i] = v
+  else t[str i] = v end
+  nil
+end
+
+fun lua_len x =
+  if x is str then x.len
+  else if x is grow then
+    var n = x.len - 1
+    for n > 0 and x[n] == nil do n = n - 1 end
+    n
+  else if x is table then
+    var n = 1
+    for x[str n] != nil do n = n + 1 end
+    n - 1
+  else 0 end
+end
+
+fun lua_fmt v =
+  if v == nil then "nil"
+  else if v is bool then if v then "true" else "false" end
+  else str v end
+end
+
+-- ============================================================================
+-- 3. Continuation-Threaded Register-Pinned Lua 5.5.1 Bytecode Engine
+-- ============================================================================
+
+fun get_r(i, r0, r1, r2, r3, r4, r5, ex) =
+  if i == 0 then r0
+  else if i == 1 then r1
+  else if i == 2 then r2
+  else if i == 3 then r3
+  else if i == 4 then r4
+  else if i == 5 then r5
+  else ex[i - 6] end
+end
+
+fun make_getter i =
+  if i == 0 then fun (r0, r1, r2, r3, r4, r5, ex) do r0 end
+  else if i == 1 then fun (r0, r1, r2, r3, r4, r5, ex) do r1 end
+  else if i == 2 then fun (r0, r1, r2, r3, r4, r5, ex) do r2 end
+  else if i == 3 then fun (r0, r1, r2, r3, r4, r5, ex) do r3 end
+  else if i == 4 then fun (r0, r1, r2, r3, r4, r5, ex) do r4 end
+  else if i == 5 then fun (r0, r1, r2, r3, r4, r5, ex) do r5 end
+  else
+    let off = i - 6
+    fun (r0, r1, r2, r3, r4, r5, ex) do ex[off] end
+  end
+end
+
+fun make_set(a, nxt, eval_v) =
+  if a == 0 then
+    fun (r0, r1, r2, r3, r4, r5, ex, upvs) do
+      let v = eval_v(r0, r1, r2, r3, r4, r5, ex, upvs)
+      nxt(v, r1, r2, r3, r4, r5, ex, upvs)
+    end
+  else if a == 1 then
+    fun (r0, r1, r2, r3, r4, r5, ex, upvs) do
+      let v = eval_v(r0, r1, r2, r3, r4, r5, ex, upvs)
+      nxt(r0, v, r2, r3, r4, r5, ex, upvs)
+    end
+  else if a == 2 then
+    fun (r0, r1, r2, r3, r4, r5, ex, upvs) do
+      let v = eval_v(r0, r1, r2, r3, r4, r5, ex, upvs)
+      nxt(r0, r1, v, r3, r4, r5, ex, upvs)
+    end
+  else if a == 3 then
+    fun (r0, r1, r2, r3, r4, r5, ex, upvs) do
+      let v = eval_v(r0, r1, r2, r3, r4, r5, ex, upvs)
+      nxt(r0, r1, r2, v, r4, r5, ex, upvs)
+    end
+  else if a == 4 then
+    fun (r0, r1, r2, r3, r4, r5, ex, upvs) do
+      let v = eval_v(r0, r1, r2, r3, r4, r5, ex, upvs)
+      nxt(r0, r1, r2, r3, v, r5, ex, upvs)
+    end
+  else if a == 5 then
+    fun (r0, r1, r2, r3, r4, r5, ex, upvs) do
+      let v = eval_v(r0, r1, r2, r3, r4, r5, ex, upvs)
+      nxt(r0, r1, r2, r3, r4, v, ex, upvs)
+    end
+  else
+    let off = a - 6
+    fun (r0, r1, r2, r3, r4, r5, ex, upvs) do
+      ex[off] = eval_v(r0, r1, r2, r3, r4, r5, ex, upvs)
+      nxt(r0, r1, r2, r3, r4, r5, ex, upvs)
+    end
+  end
+end
+
+fun make_set_val(a, v, nxt) =
+  if a == 0 then fun (r0, r1, r2, r3, r4, r5, ex, upvs) do nxt(v, r1, r2, r3, r4, r5, ex, upvs) end
+  else if a == 1 then fun (r0, r1, r2, r3, r4, r5, ex, upvs) do nxt(r0, v, r2, r3, r4, r5, ex, upvs) end
+  else if a == 2 then fun (r0, r1, r2, r3, r4, r5, ex, upvs) do nxt(r0, r1, v, r3, r4, r5, ex, upvs) end
+  else if a == 3 then fun (r0, r1, r2, r3, r4, r5, ex, upvs) do nxt(r0, r1, r2, v, r4, r5, ex, upvs) end
+  else if a == 4 then fun (r0, r1, r2, r3, r4, r5, ex, upvs) do nxt(r0, r1, r2, r3, v, r5, ex, upvs) end
+  else if a == 5 then fun (r0, r1, r2, r3, r4, r5, ex, upvs) do nxt(r0, r1, r2, r3, r4, v, ex, upvs) end
+  else
+    let off = a - 6
+    fun (r0, r1, r2, r3, r4, r5, ex, upvs) do ex[off] = v; nxt(r0, r1, r2, r3, r4, r5, ex, upvs) end
+  end
+end
+
+fun set_reg_mut(a, v, r0, r1, r2, r3, r4, r5, ex) =
+  if a == 0 then v, r1, r2, r3, r4, r5
+  else if a == 1 then r0, v, r2, r3, r4, r5
+  else if a == 2 then r0, r1, v, r3, r4, r5
+  else if a == 3 then r0, r1, r2, v, r4, r5
+  else if a == 4 then r0, r1, r2, r3, v, r5
+  else if a == 5 then r0, r1, r2, r3, r4, v
+  else ex[a - 6] = v; r0, r1, r2, r3, r4, r5 end
+end
+
+fun make_branch(t_fn, f_fn, k, cmp_fn) =
+  let want = (k != 0)
+  fun (r0, r1, r2, r3, r4, r5, ex, upvs) do
+    if cmp_fn(r0, r1, r2, r3, r4, r5, ex) != want then
+      t_fn(r0, r1, r2, r3, r4, r5, ex, upvs)
+    else
+      f_fn(r0, r1, r2, r3, r4, r5, ex, upvs)
+    end
+  end
+end
+
+-- General / nested tagged loop wrapper using a native `for true do` loop:
+-- Under Transition-1 PE (`--pe`), `body_fn` inlines straight into the `for` loop body,
+-- `tag == hid` folds away statically, and the loop header generalizes `q0..q5` cleanly!
+fun make_loop_back hid =
+  fun (r0, r1, r2, r3, r4, r5, ex, upvs) do hid, r0, r1, r2, r3, r4, r5 end
+end
+
+var _pe_unknown = false
+
+fun make_loop_tagged(hid, outer_hdr, body_fn, mut_mask) =
+  let m0 = (mut_mask & 1) != 0
+  let m1 = (mut_mask & 2) != 0
+  let m2 = (mut_mask & 4) != 0
+  let m3 = (mut_mask & 8) != 0
+  let m4 = (mut_mask & 16) != 0
+  let m5 = (mut_mask & 32) != 0
+  if outer_hdr == 0 then
+    fun (c0, c1, c2, c3, c4, c5, ex, upvs) do
+      fun loop(r0, r1, r2, r3, r4, r5) =
+        let a0 = if m0 then r0 else c0 end
+        let a1 = if m1 then r1 else c1 end
+        let a2 = if m2 then r2 else c2 end
+        let a3 = if m3 then r3 else c3 end
+        let a4 = if m4 then r4 else c4 end
+        let a5 = if m5 then r5 else c5 end
+        let tag, n0, n1, n2, n3, n4, n5 = body_fn(a0, a1, a2, a3, a4, a5, ex, upvs)
+        if tag == hid then
+          loop(if m0 then n0 else nil end, if m1 then n1 else nil end, if m2 then n2 else nil end, if m3 then n3 else nil end, if m4 then n4 else nil end, if m5 then n5 else nil end)
+        else
+          n0
+        end
+      end
+      var q0 = if m0 then c0 else nil end
+      var q1 = if m1 then c1 else nil end
+      var q2 = if m2 then c2 else nil end
+      var q3 = if m3 then c3 else nil end
+      var q4 = if m4 then c4 else nil end
+      var q5 = if m5 then c5 else nil end
+      if _pe_unknown then
+        if m0 then q0 = nil end
+        if m1 then q1 = nil end
+        if m2 then q2 = nil end
+        if m3 then q3 = nil end
+        if m4 then q4 = nil end
+        if m5 then q5 = nil end
+        if ex != nil then
+          var wi = 0
+          for wi < ex.len do ex[wi] = nil; wi = wi + 1 end
+        end
+      end
+      let r = loop(q0, q1, q2, q3, q4, q5)
+      r
+    end
+  else
+    fun (c0, c1, c2, c3, c4, c5, ex, upvs) do
+      fun loop(r0, r1, r2, r3, r4, r5) =
+        let a0 = if m0 then r0 else c0 end
+        let a1 = if m1 then r1 else c1 end
+        let a2 = if m2 then r2 else c2 end
+        let a3 = if m3 then r3 else c3 end
+        let a4 = if m4 then r4 else c4 end
+        let a5 = if m5 then r5 else c5 end
+        let tag, n0, n1, n2, n3, n4, n5 = body_fn(a0, a1, a2, a3, a4, a5, ex, upvs)
+        if tag == hid then
+          loop(if m0 then n0 else nil end, if m1 then n1 else nil end, if m2 then n2 else nil end, if m3 then n3 else nil end, if m4 then n4 else nil end, if m5 then n5 else nil end)
+        else
+          tag, n0, n1, n2, n3, n4, n5
+        end
+      end
+      var q0 = if m0 then c0 else nil end
+      var q1 = if m1 then c1 else nil end
+      var q2 = if m2 then c2 else nil end
+      var q3 = if m3 then c3 else nil end
+      var q4 = if m4 then c4 else nil end
+      var q5 = if m5 then c5 else nil end
+      if _pe_unknown then
+        if m0 then q0 = nil end
+        if m1 then q1 = nil end
+        if m2 then q2 = nil end
+        if m3 then q3 = nil end
+        if m4 then q4 = nil end
+        if m5 then q5 = nil end
+        if ex != nil then
+          var wi = 0
+          for wi < ex.len do ex[wi] = nil; wi = wi + 1 end
+        end
+      end
+      let t, b0, b1, b2, b3, b4, b5 = loop(q0, q1, q2, q3, q4, q5)
+      t, b0, b1, b2, b3, b4, b5
+    end
+  end
+end
+
+fun make_call_eval(a, nargs) =
+  let gf = make_getter a
+  if nargs == 0 then
+    fun (r0, r1, r2, r3, r4, r5, ex, upvs) do gf(r0, r1, r2, r3, r4, r5, ex) () end
+  else if nargs == 1 then
+    let g1 = make_getter (a + 1)
+    fun (r0, r1, r2, r3, r4, r5, ex, upvs) do
+      gf(r0, r1, r2, r3, r4, r5, ex) (g1(r0, r1, r2, r3, r4, r5, ex))
+    end
+  else if nargs == 2 then
+    let g1 = make_getter (a + 1); let g2 = make_getter (a + 2)
+    fun (r0, r1, r2, r3, r4, r5, ex, upvs) do
+      gf(r0, r1, r2, r3, r4, r5, ex)(g1(r0, r1, r2, r3, r4, r5, ex), g2(r0, r1, r2, r3, r4, r5, ex))
+    end
+  else if nargs == 3 then
+    let g1 = make_getter (a + 1); let g2 = make_getter (a + 2); let g3 = make_getter (a + 3)
+    fun (r0, r1, r2, r3, r4, r5, ex, upvs) do
+      gf(r0, r1, r2, r3, r4, r5, ex)(g1(r0, r1, r2, r3, r4, r5, ex), g2(r0, r1, r2, r3, r4, r5, ex), g3(r0, r1, r2, r3, r4, r5, ex))
+    end
+  else if nargs == 4 then
+    let g1 = make_getter (a + 1); let g2 = make_getter (a + 2); let g3 = make_getter (a + 3); let g4 = make_getter (a + 4)
+    fun (r0, r1, r2, r3, r4, r5, ex, upvs) do
+      gf(r0, r1, r2, r3, r4, r5, ex)(g1(r0, r1, r2, r3, r4, r5, ex), g2(r0, r1, r2, r3, r4, r5, ex), g3(r0, r1, r2, r3, r4, r5, ex), g4(r0, r1, r2, r3, r4, r5, ex))
+    end
+  else if nargs == 5 then
+    let g1 = make_getter (a + 1); let g2 = make_getter (a + 2); let g3 = make_getter (a + 3); let g4 = make_getter (a + 4); let g5 = make_getter (a + 5)
+    fun (r0, r1, r2, r3, r4, r5, ex, upvs) do
+      gf(r0, r1, r2, r3, r4, r5, ex)(g1(r0, r1, r2, r3, r4, r5, ex), g2(r0, r1, r2, r3, r4, r5, ex), g3(r0, r1, r2, r3, r4, r5, ex), g4(r0, r1, r2, r3, r4, r5, ex), g5(r0, r1, r2, r3, r4, r5, ex))
+    end
+  else if nargs == 6 then
+    let g1 = make_getter (a + 1); let g2 = make_getter (a + 2); let g3 = make_getter (a + 3)
+    let g4 = make_getter (a + 4); let g5 = make_getter (a + 5); let g6 = make_getter (a + 6)
+    fun (r0, r1, r2, r3, r4, r5, ex, upvs) do
+      gf(r0, r1, r2, r3, r4, r5, ex)(g1(r0, r1, r2, r3, r4, r5, ex), g2(r0, r1, r2, r3, r4, r5, ex), g3(r0, r1, r2, r3, r4, r5, ex), g4(r0, r1, r2, r3, r4, r5, ex), g5(r0, r1, r2, r3, r4, r5, ex), g6(r0, r1, r2, r3, r4, r5, ex))
+    end
+  else if nargs == 7 then
+    let g1 = make_getter (a + 1); let g2 = make_getter (a + 2); let g3 = make_getter (a + 3)
+    let g4 = make_getter (a + 4); let g5 = make_getter (a + 5); let g6 = make_getter (a + 6); let g7 = make_getter (a + 7)
+    fun (r0, r1, r2, r3, r4, r5, ex, upvs) do
+      gf(r0, r1, r2, r3, r4, r5, ex)(g1(r0, r1, r2, r3, r4, r5, ex), g2(r0, r1, r2, r3, r4, r5, ex), g3(r0, r1, r2, r3, r4, r5, ex), g4(r0, r1, r2, r3, r4, r5, ex), g5(r0, r1, r2, r3, r4, r5, ex), g6(r0, r1, r2, r3, r4, r5, ex), g7(r0, r1, r2, r3, r4, r5, ex))
+    end
+  else
+    @.error ("lua55_vm: unsupported call arity " .. str nargs)
+  end
+end
+
+fun wrap_lua_fn(sub_entry, numparams, need_ex, ex_sz, child_upvs) =
+  if numparams <= 1 then
+    fun (a0) do
+      let cex = if need_ex then grow.val ex_sz else nil end
+      sub_entry(a0, nil, nil, nil, nil, nil, cex, child_upvs)
+    end
+  else if numparams == 2 then
+    fun (a0, a1) do
+      let cex = if need_ex then grow.val ex_sz else nil end
+      sub_entry(a0, a1, nil, nil, nil, nil, cex, child_upvs)
+    end
+  else if numparams == 3 then
+    fun (a0, a1, a2) do
+      let cex = if need_ex then grow.val ex_sz else nil end
+      sub_entry(a0, a1, a2, nil, nil, nil, cex, child_upvs)
+    end
+  else if numparams == 4 then
+    fun (a0, a1, a2, a3) do
+      let cex = if need_ex then grow.val ex_sz else nil end
+      sub_entry(a0, a1, a2, a3, nil, nil, cex, child_upvs)
+    end
+  else
+    fun (a0, a1, a2, a3, a4) do
+      let cex = if need_ex then grow.val ex_sz else nil end
+      sub_entry(a0, a1, a2, a3, a4, nil, cex, child_upvs)
+    end
+  end
+end
+
+fun compile_proto proto =
+  let code = proto.code
+  let ks   = proto.ks
+  let nc   = code.len
+  let sub_fns = grow.val 0
+  var i = 0
+  for i < proto.protos.len do
+    sub_fns:push (compile_proto (proto.protos[i]))
+    i = i + 1
+  end
+
+  -- Mark all backward jump / FORLOOP targets as loop headers (`1, 2, ...`)
+  let hdr_id = grow.i32 nc
+  let hdr_end = grow.i32 nc
+  var nhdr = 0
+  i = 0
+  for i < nc do
+    let ins = code[i]
+    var tgt = -1
+    if ins.op == 56 and ins.sj < 0 then tgt = i + 1 + ins.sj
+    else if ins.op == 73 then tgt = i + 1 - ins.bx end
+    if tgt >= 0 and tgt < nc then
+      if hdr_id[tgt] == 0 then
+        nhdr = nhdr + 1
+        hdr_id[tgt] = nhdr
+      end
+      if i > hdr_end[tgt] then hdr_end[tgt] = i end
+    end
+    i = i + 1
+  end
+
+  fun mark_reg(mask, r) = if r >= 0 and r < 6 then mask | (1 << r) else mask end
+
+  fun loop_mut_mask hdr_pc =
+    var mask = 0
+    var p = hdr_pc
+    let e = hdr_end[hdr_pc]
+    for p <= e do
+      let ins = code[p]
+      let op = ins.op
+      let a  = ins.a
+      if op == 8 then
+        var j = 0
+        for j <= ins.b do
+          mask = mark_reg(mask, a + j)
+          j = j + 1
+        end
+      else if op == 20 then
+        mask = mark_reg(mask, a)
+        mask = mark_reg(mask, a + 1)
+      else if op == 73 then
+        mask = mark_reg(mask, a)
+        mask = mark_reg(mask, a + 2)
+      else if op == 74 then
+        mask = mark_reg(mask, a)
+        mask = mark_reg(mask, a + 1)
+        mask = mark_reg(mask, a + 2)
+      else if op == 68 then
+        if ins.c != 1 then mask = mark_reg(mask, a) end
+      else if op <= 7 or op == 9 or (op >= 11 and op <= 14) or op == 19 or (op >= 21 and op <= 45) or (op >= 49 and op <= 53) or op == 67 or op == 79 or op == 80 then
+        mask = mark_reg(mask, a)
+      end
+      p = p + 1
+    end
+    mask
+  end
+
+  fun wrap_ret(eval_v, cur_hdr) =
+    if cur_hdr > 0 then
+      fun (r0, r1, r2, r3, r4, r5, ex, upvs) do
+        -1, eval_v(r0, r1, r2, r3, r4, r5, ex, upvs), nil, nil, nil, nil, nil
+      end
+    else
+      eval_v
+    end
+  end
+
+  var cur_exit_pc = -1
+  var cur_exit_hid = 0
+
+  fun build(pc, cur_hdr, active_mask, is_entry) =
+    if is_entry == 0 and pc == cur_exit_pc then
+      return make_loop_back (-2 - cur_exit_hid)
+    end
+    if is_entry == 0 and hdr_id[pc] != 0 then
+      let hid = hdr_id[pc]
+      if (active_mask & (1 << hid)) != 0 then
+        return make_loop_back hid
+      end
+      let body = build(pc, hid, active_mask | (1 << hid), 1)
+      let mm = loop_mut_mask pc
+      return make_loop_tagged(hid, cur_hdr, body, mm)
+    end
+
+    let ins = code[pc]
+    let op  = ins.op
+    let a   = ins.a
+    let k   = ins.k
+    let b   = ins.b
+    let c   = ins.c
+    let sb  = ins.sb
+    let sc  = ins.sc
+    let vb  = ins.vb
+    let vc  = ins.vc
+    let bx  = ins.bx
+    let sbx = ins.sbx
+    let sj  = ins.sj
+    let next_pc = pc + 1
+
+    -- No-op / skipped annotations: MMBIN(46), MMBINI(47), MMBINK(48), CLOSE(54), TBC(55), VARARGPREP(83), EXTRAARG(84)
+    if op == 46 or op == 47 or op == 48 or op == 54 or op == 55 or op == 83 or op == 84 then
+      return build(next_pc, cur_hdr, active_mask, 0)
+    end
+
+    -- 56: OP_JMP sJ
+    if op == 56 then
+      return build(next_pc + sj, cur_hdr, active_mask, 0)
+    end
+
+    -- 0..8: Moves & Loads
+    if op == 0 then
+      let gb = make_getter b
+      return make_set(a, build(next_pc, cur_hdr, active_mask, 0), fun (r0, r1, r2, r3, r4, r5, ex, upvs) do gb(r0, r1, r2, r3, r4, r5, ex) end)
+    end
+    if op == 1 then
+      return make_set_val(a, sbx, build(next_pc, cur_hdr, active_mask, 0))
+    end
+    if op == 2 then
+      return make_set_val(a, dbl sbx, build(next_pc, cur_hdr, active_mask, 0))
+    end
+    if op == 3 then
+      return make_set_val(a, ks[bx], build(next_pc, cur_hdr, active_mask, 0))
+    end
+    if op == 4 then
+      let kv = ks[code[next_pc].ax]
+      return make_set_val(a, kv, build(pc + 2, cur_hdr, active_mask, 0))
+    end
+    if op == 5 then
+      return make_set_val(a, false, build(next_pc, cur_hdr, active_mask, 0))
+    end
+    if op == 6 then
+      return make_set_val(a, false, build(pc + 2, cur_hdr, active_mask, 0))
+    end
+    if op == 7 then
+      return make_set_val(a, true, build(next_pc, cur_hdr, active_mask, 0))
+    end
+    if op == 8 then
+      let nxt = build(next_pc, cur_hdr, active_mask, 0)
+      return fun (r0, r1, r2, r3, r4, r5, ex, upvs) do
+        var q0 = r0; var q1 = r1; var q2 = r2; var q3 = r3; var q4 = r4; var q5 = r5
+        var j = 0
+        for j <= b do
+          q0, q1, q2, q3, q4, q5 = set_reg_mut(a + j, nil, q0, q1, q2, q3, q4, q5, ex)
+          j = j + 1
+        end
+        nxt(q0, q1, q2, q3, q4, q5, ex, upvs)
+      end
+    end
+
+    -- 9..10: Upvalues
+    if op == 9 then
+      if proto.upvs.len == 1 and b == 0 then
+        return make_set(a, build(next_pc, cur_hdr, active_mask, 0), fun (r0, r1, r2, r3, r4, r5, ex, upvs) do upvs end)
+      end
+      return make_set(a, build(next_pc, cur_hdr, active_mask, 0), fun (r0, r1, r2, r3, r4, r5, ex, upvs) do upvs[b] end)
+    end
+    if op == 10 then
+      let ga = make_getter a
+      let nxt = build(next_pc, cur_hdr, active_mask, 0)
+      return fun (r0, r1, r2, r3, r4, r5, ex, upvs) do
+        upvs[b] = ga(r0, r1, r2, r3, r4, r5, ex)
+        nxt(r0, r1, r2, r3, r4, r5, ex, upvs)
+      end
+    end
+
+    -- 11..18: Table & Global Gets / Sets
+    if op == 11 then
+      let key = ks[c]
+      if proto.upvs.len == 1 and b == 0 then
+        return make_set(a, build(next_pc, cur_hdr, active_mask, 0), fun (r0, r1, r2, r3, r4, r5, ex, upvs) do upvs[key] end)
+      end
+      return make_set(a, build(next_pc, cur_hdr, active_mask, 0), fun (r0, r1, r2, r3, r4, r5, ex, upvs) do upvs[b][key] end)
+    end
+    if op == 12 then
+      let gb = make_getter b; let gc = make_getter c
+      return make_set(a, build(next_pc, cur_hdr, active_mask, 0), fun (r0, r1, r2, r3, r4, r5, ex, upvs) do
+        lua_get(gb(r0, r1, r2, r3, r4, r5, ex), gc(r0, r1, r2, r3, r4, r5, ex))
+      end)
+    end
+    if op == 13 then
+      let gb = make_getter b
+      return make_set(a, build(next_pc, cur_hdr, active_mask, 0), fun (r0, r1, r2, r3, r4, r5, ex, upvs) do
+        lua_get_i(gb(r0, r1, r2, r3, r4, r5, ex), c)
+      end)
+    end
+    if op == 14 then
+      let gb = make_getter b; let key = ks[c]
+      return make_set(a, build(next_pc, cur_hdr, active_mask, 0), fun (r0, r1, r2, r3, r4, r5, ex, upvs) do gb(r0, r1, r2, r3, r4, r5, ex)[key] end)
+    end
+    if op == 15 then
+      let key = ks[b]
+      let nxt = build(next_pc, cur_hdr, active_mask, 0)
+      if k != 0 then
+        let kv = ks[c]
+        if proto.upvs.len == 1 and a == 0 then
+          return fun (r0, r1, r2, r3, r4, r5, ex, upvs) do upvs[key] = kv; nxt(r0, r1, r2, r3, r4, r5, ex, upvs) end
+        end
+        return fun (r0, r1, r2, r3, r4, r5, ex, upvs) do upvs[a][key] = kv; nxt(r0, r1, r2, r3, r4, r5, ex, upvs) end
+      else
+        let gc = make_getter c
+        if proto.upvs.len == 1 and a == 0 then
+          return fun (r0, r1, r2, r3, r4, r5, ex, upvs) do upvs[key] = gc(r0, r1, r2, r3, r4, r5, ex); nxt(r0, r1, r2, r3, r4, r5, ex, upvs) end
+        end
+        return fun (r0, r1, r2, r3, r4, r5, ex, upvs) do upvs[a][key] = gc(r0, r1, r2, r3, r4, r5, ex); nxt(r0, r1, r2, r3, r4, r5, ex, upvs) end
+      end
+    end
+    if op == 16 then
+      let ga = make_getter a; let gb = make_getter b
+      let nxt = build(next_pc, cur_hdr, active_mask, 0)
+      if k != 0 then
+        let kv = ks[c]
+        return fun (r0, r1, r2, r3, r4, r5, ex, upvs) do
+          lua_set(ga(r0, r1, r2, r3, r4, r5, ex), gb(r0, r1, r2, r3, r4, r5, ex), kv)
+          nxt(r0, r1, r2, r3, r4, r5, ex, upvs)
+        end
+      else
+        let gc = make_getter c
+        return fun (r0, r1, r2, r3, r4, r5, ex, upvs) do
+          lua_set(ga(r0, r1, r2, r3, r4, r5, ex), gb(r0, r1, r2, r3, r4, r5, ex), gc(r0, r1, r2, r3, r4, r5, ex))
+          nxt(r0, r1, r2, r3, r4, r5, ex, upvs)
+        end
+      end
+    end
+    if op == 17 then
+      let ga = make_getter a
+      let nxt = build(next_pc, cur_hdr, active_mask, 0)
+      if k != 0 then
+        let kv = ks[c]
+        return fun (r0, r1, r2, r3, r4, r5, ex, upvs) do
+          lua_set_i(ga(r0, r1, r2, r3, r4, r5, ex), b, kv)
+          nxt(r0, r1, r2, r3, r4, r5, ex, upvs)
+        end
+      else
+        let gc = make_getter c
+        return fun (r0, r1, r2, r3, r4, r5, ex, upvs) do
+          lua_set_i(ga(r0, r1, r2, r3, r4, r5, ex), b, gc(r0, r1, r2, r3, r4, r5, ex))
+          nxt(r0, r1, r2, r3, r4, r5, ex, upvs)
+        end
+      end
+    end
+    if op == 18 then
+      let ga = make_getter a; let key = ks[b]
+      let nxt = build(next_pc, cur_hdr, active_mask, 0)
+      if k != 0 then
+        let kv = ks[c]
+        return fun (r0, r1, r2, r3, r4, r5, ex, upvs) do
+          ga(r0, r1, r2, r3, r4, r5, ex)[key] = kv
+          nxt(r0, r1, r2, r3, r4, r5, ex, upvs)
+        end
+      else
+        let gc = make_getter c
+        return fun (r0, r1, r2, r3, r4, r5, ex, upvs) do
+          ga(r0, r1, r2, r3, r4, r5, ex)[key] = gc(r0, r1, r2, r3, r4, r5, ex)
+          nxt(r0, r1, r2, r3, r4, r5, ex, upvs)
+        end
+      end
+    end
+
+    -- 19: OP_NEWTABLE A vB vC k (always followed by EXTRAARG at pc+1)
+    if op == 19 then
+      var arr_sz = vc
+      if k != 0 then arr_sz = arr_sz + (code[next_pc].ax << 10) end
+      let nxt = build(pc + 2, cur_hdr, active_mask, 0)
+      if arr_sz > 0 and vb == 0 then
+        return make_set(a, nxt, fun (r0, r1, r2, r3, r4, r5, ex, upvs) do lua_new_arr arr_sz end)
+      end
+      return make_set(a, nxt, fun (r0, r1, r2, r3, r4, r5, ex, upvs) do [] end)
+    end
+
+    -- 20: OP_SELF A B C -> R[A+1] := R[B]; R[A] := R[B][K[C]]
+    if op == 20 then
+      let gb = make_getter b; let key = ks[c]
+      let nxt = build(next_pc, cur_hdr, active_mask, 0)
+      return fun (r0, r1, r2, r3, r4, r5, ex, upvs) do
+        let obj = gb(r0, r1, r2, r3, r4, r5, ex)
+        let fn  = obj[key]
+        var q0 = r0; var q1 = r1; var q2 = r2; var q3 = r3; var q4 = r4; var q5 = r5
+        q0, q1, q2, q3, q4, q5 = set_reg_mut(a + 1, obj, q0, q1, q2, q3, q4, q5, ex)
+        q0, q1, q2, q3, q4, q5 = set_reg_mut(a, fn, q0, q1, q2, q3, q4, q5, ex)
+        nxt(q0, q1, q2, q3, q4, q5, ex, upvs)
+      end
+    end
+
+    -- 21..33: Immediate & Constant Arithmetic / Bitwise
+    if op == 21 then
+      let gb = make_getter b
+      return make_set(a, build(next_pc, cur_hdr, active_mask, 0), fun (r0, r1, r2, r3, r4, r5, ex, upvs) do gb(r0, r1, r2, r3, r4, r5, ex) + sc end)
+    end
+    if op == 22 then
+      let gb = make_getter b; let kv = ks[c]
+      return make_set(a, build(next_pc, cur_hdr, active_mask, 0), fun (r0, r1, r2, r3, r4, r5, ex, upvs) do gb(r0, r1, r2, r3, r4, r5, ex) + kv end)
+    end
+    if op == 23 then
+      let gb = make_getter b; let kv = ks[c]
+      return make_set(a, build(next_pc, cur_hdr, active_mask, 0), fun (r0, r1, r2, r3, r4, r5, ex, upvs) do gb(r0, r1, r2, r3, r4, r5, ex) - kv end)
+    end
+    if op == 24 then
+      let gb = make_getter b; let kv = ks[c]
+      return make_set(a, build(next_pc, cur_hdr, active_mask, 0), fun (r0, r1, r2, r3, r4, r5, ex, upvs) do gb(r0, r1, r2, r3, r4, r5, ex) * kv end)
+    end
+    if op == 25 then
+      let gb = make_getter b; let kv = ks[c]
+      return make_set(a, build(next_pc, cur_hdr, active_mask, 0), fun (r0, r1, r2, r3, r4, r5, ex, upvs) do lua_mod(gb(r0, r1, r2, r3, r4, r5, ex), kv) end)
+    end
+    if op == 26 then
+      let gb = make_getter b; let kv = ks[c]
+      return make_set(a, build(next_pc, cur_hdr, active_mask, 0), fun (r0, r1, r2, r3, r4, r5, ex, upvs) do lua_pow(gb(r0, r1, r2, r3, r4, r5, ex), kv) end)
+    end
+    if op == 27 then
+      let gb = make_getter b; let kv = ks[c]
+      return make_set(a, build(next_pc, cur_hdr, active_mask, 0), fun (r0, r1, r2, r3, r4, r5, ex, upvs) do gb(r0, r1, r2, r3, r4, r5, ex) / kv end)
+    end
+    if op == 28 then
+      let gb = make_getter b; let kv = ks[c]
+      return make_set(a, build(next_pc, cur_hdr, active_mask, 0), fun (r0, r1, r2, r3, r4, r5, ex, upvs) do lua_idiv(gb(r0, r1, r2, r3, r4, r5, ex), kv) end)
+    end
+    if op == 29 then
+      let gb = make_getter b; let kv = ks[c]
+      return make_set(a, build(next_pc, cur_hdr, active_mask, 0), fun (r0, r1, r2, r3, r4, r5, ex, upvs) do gb(r0, r1, r2, r3, r4, r5, ex) & kv end)
+    end
+    if op == 30 then
+      let gb = make_getter b; let kv = ks[c]
+      return make_set(a, build(next_pc, cur_hdr, active_mask, 0), fun (r0, r1, r2, r3, r4, r5, ex, upvs) do gb(r0, r1, r2, r3, r4, r5, ex) | kv end)
+    end
+    if op == 31 then
+      let gb = make_getter b; let kv = ks[c]
+      return make_set(a, build(next_pc, cur_hdr, active_mask, 0), fun (r0, r1, r2, r3, r4, r5, ex, upvs) do gb(r0, r1, r2, r3, r4, r5, ex) ^ kv end)
+    end
+    if op == 32 then
+      let gb = make_getter b
+      return make_set(a, build(next_pc, cur_hdr, active_mask, 0), fun (r0, r1, r2, r3, r4, r5, ex, upvs) do sc << gb(r0, r1, r2, r3, r4, r5, ex) end)
+    end
+    if op == 33 then
+      let gb = make_getter b
+      return make_set(a, build(next_pc, cur_hdr, active_mask, 0), fun (r0, r1, r2, r3, r4, r5, ex, upvs) do gb(r0, r1, r2, r3, r4, r5, ex) >> sc end)
+    end
+
+    -- 34..45: Register-Register Arithmetic & Bitwise
+    if op == 34 then
+      let gb = make_getter b; let gc = make_getter c
+      return make_set(a, build(next_pc, cur_hdr, active_mask, 0), fun (r0, r1, r2, r3, r4, r5, ex, upvs) do gb(r0, r1, r2, r3, r4, r5, ex) + gc(r0, r1, r2, r3, r4, r5, ex) end)
+    end
+    if op == 35 then
+      let gb = make_getter b; let gc = make_getter c
+      return make_set(a, build(next_pc, cur_hdr, active_mask, 0), fun (r0, r1, r2, r3, r4, r5, ex, upvs) do gb(r0, r1, r2, r3, r4, r5, ex) - gc(r0, r1, r2, r3, r4, r5, ex) end)
+    end
+    if op == 36 then
+      let gb = make_getter b; let gc = make_getter c
+      return make_set(a, build(next_pc, cur_hdr, active_mask, 0), fun (r0, r1, r2, r3, r4, r5, ex, upvs) do gb(r0, r1, r2, r3, r4, r5, ex) * gc(r0, r1, r2, r3, r4, r5, ex) end)
+    end
+    if op == 37 then
+      let gb = make_getter b; let gc = make_getter c
+      return make_set(a, build(next_pc, cur_hdr, active_mask, 0), fun (r0, r1, r2, r3, r4, r5, ex, upvs) do lua_mod(gb(r0, r1, r2, r3, r4, r5, ex), gc(r0, r1, r2, r3, r4, r5, ex)) end)
+    end
+    if op == 38 then
+      let gb = make_getter b; let gc = make_getter c
+      return make_set(a, build(next_pc, cur_hdr, active_mask, 0), fun (r0, r1, r2, r3, r4, r5, ex, upvs) do lua_pow(gb(r0, r1, r2, r3, r4, r5, ex), gc(r0, r1, r2, r3, r4, r5, ex)) end)
+    end
+    if op == 39 then
+      let gb = make_getter b; let gc = make_getter c
+      return make_set(a, build(next_pc, cur_hdr, active_mask, 0), fun (r0, r1, r2, r3, r4, r5, ex, upvs) do gb(r0, r1, r2, r3, r4, r5, ex) / gc(r0, r1, r2, r3, r4, r5, ex) end)
+    end
+    if op == 40 then
+      let gb = make_getter b; let gc = make_getter c
+      return make_set(a, build(next_pc, cur_hdr, active_mask, 0), fun (r0, r1, r2, r3, r4, r5, ex, upvs) do lua_idiv(gb(r0, r1, r2, r3, r4, r5, ex), gc(r0, r1, r2, r3, r4, r5, ex)) end)
+    end
+    if op == 41 then
+      let gb = make_getter b; let gc = make_getter c
+      return make_set(a, build(next_pc, cur_hdr, active_mask, 0), fun (r0, r1, r2, r3, r4, r5, ex, upvs) do gb(r0, r1, r2, r3, r4, r5, ex) & gc(r0, r1, r2, r3, r4, r5, ex) end)
+    end
+    if op == 42 then
+      let gb = make_getter b; let gc = make_getter c
+      return make_set(a, build(next_pc, cur_hdr, active_mask, 0), fun (r0, r1, r2, r3, r4, r5, ex, upvs) do gb(r0, r1, r2, r3, r4, r5, ex) | gc(r0, r1, r2, r3, r4, r5, ex) end)
+    end
+    if op == 43 then
+      let gb = make_getter b; let gc = make_getter c
+      return make_set(a, build(next_pc, cur_hdr, active_mask, 0), fun (r0, r1, r2, r3, r4, r5, ex, upvs) do gb(r0, r1, r2, r3, r4, r5, ex) ^ gc(r0, r1, r2, r3, r4, r5, ex) end)
+    end
+    if op == 44 then
+      let gb = make_getter b; let gc = make_getter c
+      return make_set(a, build(next_pc, cur_hdr, active_mask, 0), fun (r0, r1, r2, r3, r4, r5, ex, upvs) do gb(r0, r1, r2, r3, r4, r5, ex) << gc(r0, r1, r2, r3, r4, r5, ex) end)
+    end
+    if op == 45 then
+      let gb = make_getter b; let gc = make_getter c
+      return make_set(a, build(next_pc, cur_hdr, active_mask, 0), fun (r0, r1, r2, r3, r4, r5, ex, upvs) do gb(r0, r1, r2, r3, r4, r5, ex) >> gc(r0, r1, r2, r3, r4, r5, ex) end)
+    end
+
+    -- 49..53: Unary, Len, Concat
+    if op == 49 then
+      let gb = make_getter b
+      return make_set(a, build(next_pc, cur_hdr, active_mask, 0), fun (r0, r1, r2, r3, r4, r5, ex, upvs) do -gb(r0, r1, r2, r3, r4, r5, ex) end)
+    end
+    if op == 50 then
+      let gb = make_getter b
+      return make_set(a, build(next_pc, cur_hdr, active_mask, 0), fun (r0, r1, r2, r3, r4, r5, ex, upvs) do ~(gb(r0, r1, r2, r3, r4, r5, ex)) end)
+    end
+    if op == 51 then
+      let gb = make_getter b
+      return make_set(a, build(next_pc, cur_hdr, active_mask, 0), fun (r0, r1, r2, r3, r4, r5, ex, upvs) do not gb(r0, r1, r2, r3, r4, r5, ex) end)
+    end
+    if op == 52 then
+      let gb = make_getter b
+      return make_set(a, build(next_pc, cur_hdr, active_mask, 0), fun (r0, r1, r2, r3, r4, r5, ex, upvs) do lua_len (gb(r0, r1, r2, r3, r4, r5, ex)) end)
+    end
+    if op == 53 then
+      return make_set(a, build(next_pc, cur_hdr, active_mask, 0), fun (r0, r1, r2, r3, r4, r5, ex, upvs) do
+        let out = string:new 32
+        var j = 0
+        for j < b do
+          out:put (str (get_r(a + j, r0, r1, r2, r3, r4, r5, ex)))
+          j = j + 1
+        end
+        out
+      end)
+    end
+
+    -- 57..67: Comparisons & Tests (if (cond ~= k) then pc++ — remember branch(true_target = pc+2, false_target = pc+1))
+    if op == 57 then
+      let ga = make_getter a; let gb = make_getter b
+      return make_branch(build(pc + 2, cur_hdr, active_mask, 0), build(next_pc, cur_hdr, active_mask, 0), k,
+        fun (r0, r1, r2, r3, r4, r5, ex) do ga(r0, r1, r2, r3, r4, r5, ex) == gb(r0, r1, r2, r3, r4, r5, ex) end)
+    end
+    if op == 58 then
+      let ga = make_getter a; let gb = make_getter b
+      return make_branch(build(pc + 2, cur_hdr, active_mask, 0), build(next_pc, cur_hdr, active_mask, 0), k,
+        fun (r0, r1, r2, r3, r4, r5, ex) do ga(r0, r1, r2, r3, r4, r5, ex) < gb(r0, r1, r2, r3, r4, r5, ex) end)
+    end
+    if op == 59 then
+      let ga = make_getter a; let gb = make_getter b
+      return make_branch(build(pc + 2, cur_hdr, active_mask, 0), build(next_pc, cur_hdr, active_mask, 0), k,
+        fun (r0, r1, r2, r3, r4, r5, ex) do ga(r0, r1, r2, r3, r4, r5, ex) <= gb(r0, r1, r2, r3, r4, r5, ex) end)
+    end
+    if op == 60 then
+      let ga = make_getter a; let kv = ks[b]
+      return make_branch(build(pc + 2, cur_hdr, active_mask, 0), build(next_pc, cur_hdr, active_mask, 0), k,
+        fun (r0, r1, r2, r3, r4, r5, ex) do ga(r0, r1, r2, r3, r4, r5, ex) == kv end)
+    end
+    if op == 61 then
+      let ga = make_getter a
+      return make_branch(build(pc + 2, cur_hdr, active_mask, 0), build(next_pc, cur_hdr, active_mask, 0), k,
+        fun (r0, r1, r2, r3, r4, r5, ex) do ga(r0, r1, r2, r3, r4, r5, ex) == sb end)
+    end
+    if op == 62 then
+      let ga = make_getter a
+      return make_branch(build(pc + 2, cur_hdr, active_mask, 0), build(next_pc, cur_hdr, active_mask, 0), k,
+        fun (r0, r1, r2, r3, r4, r5, ex) do ga(r0, r1, r2, r3, r4, r5, ex) < sb end)
+    end
+    if op == 63 then
+      let ga = make_getter a
+      return make_branch(build(pc + 2, cur_hdr, active_mask, 0), build(next_pc, cur_hdr, active_mask, 0), k,
+        fun (r0, r1, r2, r3, r4, r5, ex) do ga(r0, r1, r2, r3, r4, r5, ex) <= sb end)
+    end
+    if op == 64 then
+      let ga = make_getter a
+      return make_branch(build(pc + 2, cur_hdr, active_mask, 0), build(next_pc, cur_hdr, active_mask, 0), k,
+        fun (r0, r1, r2, r3, r4, r5, ex) do ga(r0, r1, r2, r3, r4, r5, ex) > sb end)
+    end
+    if op == 65 then
+      let ga = make_getter a
+      return make_branch(build(pc + 2, cur_hdr, active_mask, 0), build(next_pc, cur_hdr, active_mask, 0), k,
+        fun (r0, r1, r2, r3, r4, r5, ex) do ga(r0, r1, r2, r3, r4, r5, ex) >= sb end)
+    end
+    if op == 66 then
+      let ga = make_getter a
+      return make_branch(build(pc + 2, cur_hdr, active_mask, 0), build(next_pc, cur_hdr, active_mask, 0), k,
+        fun (r0, r1, r2, r3, r4, r5, ex) do if ga(r0, r1, r2, r3, r4, r5, ex) then true else false end end)
+    end
+    if op == 67 then
+      let gb = make_getter b
+      let want = (k != 0)
+      let t_fn = make_set(a, build(pc + 2, cur_hdr, active_mask, 0), fun (r0, r1, r2, r3, r4, r5, ex, upvs) do gb(r0, r1, r2, r3, r4, r5, ex) end)
+      let f_fn = build(next_pc, cur_hdr, active_mask, 0)
+      return fun (r0, r1, r2, r3, r4, r5, ex, upvs) do
+        let bv = if gb(r0, r1, r2, r3, r4, r5, ex) then true else false end
+        if bv == want then
+          t_fn(r0, r1, r2, r3, r4, r5, ex, upvs)
+        else
+          f_fn(r0, r1, r2, r3, r4, r5, ex, upvs)
+        end
+      end
+    end
+
+    -- 68..72: Calls & Returns
+    if op == 68 then
+      let nargs = if b == 0 then 1 else b - 1 end
+      let do_call = make_call_eval(a, nargs)
+      let nxt = build(next_pc, cur_hdr, active_mask, 0)
+      if c == 1 then
+        return fun (r0, r1, r2, r3, r4, r5, ex, upvs) do
+          let _ = do_call(r0, r1, r2, r3, r4, r5, ex, upvs)
+          nxt(r0, r1, r2, r3, r4, r5, ex, upvs)
+        end
+      else
+        return make_set(a, nxt, do_call)
+      end
+    end
+    if op == 69 then
+      let nargs = if b == 0 then 1 else b - 1 end
+      return wrap_ret(make_call_eval(a, nargs), cur_hdr)
+    end
+    if op == 70 then
+      if b == 1 then
+        return wrap_ret(fun (r0, r1, r2, r3, r4, r5, ex, upvs) do nil end, cur_hdr)
+      else
+        let ga = make_getter a
+        return wrap_ret(fun (r0, r1, r2, r3, r4, r5, ex, upvs) do ga(r0, r1, r2, r3, r4, r5, ex) end, cur_hdr)
+      end
+    end
+    if op == 71 then return wrap_ret(fun (r0, r1, r2, r3, r4, r5, ex, upvs) do nil end, cur_hdr) end
+    if op == 72 then
+      let ga = make_getter a
+      return wrap_ret(fun (r0, r1, r2, r3, r4, r5, ex, upvs) do ga(r0, r1, r2, r3, r4, r5, ex) end, cur_hdr)
+    end
+
+    -- 74: OP_FORPREP A Bx (skip target = pc + 1 + bx + 1; body = pc + 1)
+    if op == 74 then
+      let after_pc = next_pc + bx + 1
+      let g_init = make_getter a; let g_lim = make_getter (a + 1); let g_step = make_getter (a + 2)
+      if hdr_id[next_pc] != 0 then
+        let hid = hdr_id[next_pc]
+        let exit_tag = -2 - hid
+        let prev_epc = cur_exit_pc; let prev_ehid = cur_exit_hid
+        cur_exit_pc = after_pc; cur_exit_hid = hid
+        let body = build(next_pc, hid, active_mask | (1 << hid), 1)
+        cur_exit_pc = prev_epc; cur_exit_hid = prev_ehid
+        let run_loop = make_loop_tagged(hid, 1, body, loop_mut_mask next_pc)
+        let after_fn = build(after_pc, cur_hdr, active_mask, 0)
+        return fun (r0, r1, r2, r3, r4, r5, ex, upvs) do
+          let iv = g_init(r0, r1, r2, r3, r4, r5, ex)
+          let lv = g_lim(r0, r1, r2, r3, r4, r5, ex)
+          let sv = g_step(r0, r1, r2, r3, r4, r5, ex)
+          var skip = false
+          var va = nil; var va1 = nil; var va2 = nil
+          if iv is int and sv is int then
+            if sv == 0 then @.error "lua55_vm: 'for' step is zero" end
+            if (sv > 0 and dbl lv < dbl iv) or (sv < 0 and dbl lv > dbl iv) then
+              skip = true
+            else
+              let lim_i = lua_floor lv
+              let cnt = if sv > 0 then (lim_i - iv) / sv else (iv - lim_i) / (-sv) end
+              va = int cnt; va1 = sv; va2 = iv
+            end
+          else
+            let fi = dbl iv; let fl = dbl lv; let fs = dbl sv
+            if fs == 0.0 then @.error "lua55_vm: 'for' step is zero" end
+            if (fs > 0.0 and fl < fi) or (fs < 0.0 and fi < fl) then
+              skip = true
+            else
+              va = fl; va1 = fs; va2 = fi
+            end
+          end
+          var q0 = r0; var q1 = r1; var q2 = r2; var q3 = r3; var q4 = r4; var q5 = r5
+          if not skip then
+            q0, q1, q2, q3, q4, q5 = set_reg_mut(a, va, q0, q1, q2, q3, q4, q5, ex)
+            q0, q1, q2, q3, q4, q5 = set_reg_mut(a + 1, va1, q0, q1, q2, q3, q4, q5, ex)
+            q0, q1, q2, q3, q4, q5 = set_reg_mut(a + 2, va2, q0, q1, q2, q3, q4, q5, ex)
+            let tag, b0, b1, b2, b3, b4, b5 = run_loop(q0, q1, q2, q3, q4, q5, ex, upvs)
+            if tag != exit_tag then
+              if cur_hdr == 0 then return b0 else return tag, b0, b1, b2, b3, b4, b5 end
+            end
+            q0 = b0; q1 = b1; q2 = b2; q3 = b3; q4 = b4; q5 = b5
+          end
+          after_fn(q0, q1, q2, q3, q4, q5, ex, upvs)
+        end
+      else
+        let body_fn = build(next_pc, cur_hdr, active_mask, 0)
+        let skip_fn = build(after_pc, cur_hdr, active_mask, 0)
+        return fun (r0, r1, r2, r3, r4, r5, ex, upvs) do
+          let iv = g_init(r0, r1, r2, r3, r4, r5, ex)
+          let lv = g_lim(r0, r1, r2, r3, r4, r5, ex)
+          let sv = g_step(r0, r1, r2, r3, r4, r5, ex)
+          var skip = false
+          var va = nil; var va1 = nil; var va2 = nil
+          if iv is int and sv is int then
+            if sv == 0 then @.error "lua55_vm: 'for' step is zero" end
+            if (sv > 0 and dbl lv < dbl iv) or (sv < 0 and dbl lv > dbl iv) then
+              skip = true
+            else
+              let lim_i = lua_floor lv
+              let cnt = if sv > 0 then (lim_i - iv) / sv else (iv - lim_i) / (-sv) end
+              va = int cnt; va1 = sv; va2 = iv
+            end
+          else
+            let fi = dbl iv; let fl = dbl lv; let fs = dbl sv
+            if fs == 0.0 then @.error "lua55_vm: 'for' step is zero" end
+            if (fs > 0.0 and fl < fi) or (fs < 0.0 and fi < fl) then
+              skip = true
+            else
+              va = fl; va1 = fs; va2 = fi
+            end
+          end
+          if skip then
+            skip_fn(r0, r1, r2, r3, r4, r5, ex, upvs)
+          else
+            var q0 = r0; var q1 = r1; var q2 = r2; var q3 = r3; var q4 = r4; var q5 = r5
+            q0, q1, q2, q3, q4, q5 = set_reg_mut(a, va, q0, q1, q2, q3, q4, q5, ex)
+            q0, q1, q2, q3, q4, q5 = set_reg_mut(a + 1, va1, q0, q1, q2, q3, q4, q5, ex)
+            q0, q1, q2, q3, q4, q5 = set_reg_mut(a + 2, va2, q0, q1, q2, q3, q4, q5, ex)
+            body_fn(q0, q1, q2, q3, q4, q5, ex, upvs)
+          end
+        end
+      end
+    end
+
+    -- 73: OP_FORLOOP A Bx (back target = pc + 1 - bx; exit = pc + 1)
+    if op == 73 then
+      let back_fn = build(next_pc - bx, cur_hdr, active_mask, 0)
+      let exit_fn = build(next_pc, cur_hdr, active_mask, 0)
+      let g_cnt = make_getter a; let g_step = make_getter (a + 1); let g_idx = make_getter (a + 2)
+      return fun (r0, r1, r2, r3, r4, r5, ex, upvs) do
+        let st = g_step(r0, r1, r2, r3, r4, r5, ex)
+        var cont = false; var upd_a = false; var na = nil; var nidx = nil
+        if st is int then
+          let cnt = g_cnt(r0, r1, r2, r3, r4, r5, ex)
+          if cnt > 0 then
+            cont = true; upd_a = true; na = cnt - 1
+            nidx = g_idx(r0, r1, r2, r3, r4, r5, ex) + st
+          end
+        else
+          let lim = g_cnt(r0, r1, r2, r3, r4, r5, ex)
+          let nx = g_idx(r0, r1, r2, r3, r4, r5, ex) + st
+          if (st > 0.0 and nx <= lim) or (st <= 0.0 and lim <= nx) then
+            cont = true; nidx = nx
+          end
+        end
+        if cont then
+          var q0 = r0; var q1 = r1; var q2 = r2; var q3 = r3; var q4 = r4; var q5 = r5
+          if upd_a then q0, q1, q2, q3, q4, q5 = set_reg_mut(a, na, q0, q1, q2, q3, q4, q5, ex) end
+          q0, q1, q2, q3, q4, q5 = set_reg_mut(a + 2, nidx, q0, q1, q2, q3, q4, q5, ex)
+          back_fn(q0, q1, q2, q3, q4, q5, ex, upvs)
+        else
+          exit_fn(r0, r1, r2, r3, r4, r5, ex, upvs)
+        end
+      end
+    end
+
+    -- 78: OP_SETLIST A vB vC k (if k != 0 then EXTRAARG follows at pc+1)
+    if op == 78 then
+      var last = vc
+      var aft = next_pc
+      if k != 0 then
+        last = last + (code[next_pc].ax << 10)
+        aft = pc + 2
+      end
+      let ga = make_getter a
+      let nxt = build(aft, cur_hdr, active_mask, 0)
+      return fun (r0, r1, r2, r3, r4, r5, ex, upvs) do
+        let tbl = ga(r0, r1, r2, r3, r4, r5, ex)
+        var j = 1
+        for j <= vb do
+          lua_set_i(tbl, last + j, get_r(a + j, r0, r1, r2, r3, r4, r5, ex))
+          j = j + 1
+        end
+        nxt(r0, r1, r2, r3, r4, r5, ex, upvs)
+      end
+    end
+
+    -- 79: OP_CLOSURE A Bx
+    if op == 79 then
+      let sub_proto = proto.protos[bx]
+      let sub_entry = sub_fns[bx]
+      let need_ex = sub_proto.ms > 6
+      let ex_sz = sub_proto.ms - 6
+      let np = sub_proto.numparams
+      let nxt = build(next_pc, cur_hdr, active_mask, 0)
+      if np <= 1 and sub_proto.upvs.len == 1 and sub_proto.upvs[0].instack != 0 and sub_proto.upvs[0].idx == a then
+        fun self(a0) =
+          let cex = if need_ex then grow.val ex_sz else nil end
+          let r = sub_entry(a0, nil, nil, nil, nil, nil, cex, self)
+          r
+        end
+        fun entry_self(a0) =
+          var x0 = a0
+          if _pe_unknown then x0 = nil end
+          self x0
+        end
+        return make_set_val(a, entry_self, nxt)
+      end
+      if sub_proto.upvs.len == 0 then
+        let fn = wrap_lua_fn(sub_entry, np, need_ex, ex_sz, nil)
+        return make_set_val(a, fn, nxt)
+      end
+      return make_set(a, nxt, fun (r0, r1, r2, r3, r4, r5, ex, upvs) do
+        let child_upvs = grow.val (sub_proto.upvs.len)
+        let fn = wrap_lua_fn(sub_entry, np, need_ex, ex_sz, child_upvs)
+        var u = 0
+        for u < sub_proto.upvs.len do
+          let ud = sub_proto.upvs[u]
+          if ud.instack != 0 then
+            if ud.idx == a then child_upvs:push fn
+            else child_upvs:push (get_r(ud.idx, r0, r1, r2, r3, r4, r5, ex)) end
+          else
+            child_upvs:push (upvs[ud.idx])
+          end
+          u = u + 1
+        end
+        fn
+      end)
+    end
+
+    -- 82: OP_ERRNNIL A Bx (Lua 5.5 `global` declaration guard)
+    if op == 82 then
+      let ga = make_getter a
+      let gname = if bx > 0 then ks[bx - 1] else "?" end
+      let nxt = build(next_pc, cur_hdr, active_mask, 0)
+      return fun (r0, r1, r2, r3, r4, r5, ex, upvs) do
+        if ga(r0, r1, r2, r3, r4, r5, ex) != nil then
+          @.error ("global '" .. str gname .. "' already defined")
+        end
+        nxt(r0, r1, r2, r3, r4, r5, ex, upvs)
+      end
+    end
+
+    @.error ("lua55_vm: unsupported opcode " .. str op)
+  end
+
+  build(0, 0, 0, 0)
+end
+
+-- ============================================================================
+-- 4. Standard Environment & Execution Entry Point
+-- ============================================================================
+
+fun make_lua_env () =
+  let env = []
+  env["print"] = fun (args...) do
+    var s = ""
+    var i = 0
+    for i < args.len do
+      if i > 0 then s = s .. "\t" end
+      s = s .. lua_fmt (args[i])
+      i = i + 1
+    end
+    print s
+    nil
+  end
+  env["tostring"] = fun v do lua_fmt v end
+  env["tonumber"] = fun v do
+    if v is int or v is dbl then v
+    else if v is str then v:to_int ()
+    else nil end
+  end
+  env["type"] = fun v do
+    if v == nil then "nil"
+    else if v is bool then "boolean"
+    else if v is int or v is dbl then "number"
+    else if v is str then "string"
+    else if v is table or v is grow then "table"
+    else "function" end
+  end
+  env["math"] = [
+    abs   = fun x do if x < 0 then -x else x end end,
+    floor = lua_floor,
+    ceil  = fun x do
+      if x is int then x else let q = int x; if dbl q < x then q + 1 else q end end
+    end,
+    min   = fun (a, b) do if a < b then a else b end end,
+    max   = fun (a, b) do if a > b then a else b end end
+  ]
+  env
+end
+
+fun run_luac55(name, path) =
+  let proto = load_luac55 path
+  let entry = compile_proto proto
+  let env = make_lua_env ()
+  let upvs = if proto.upvs.len == 1 then env else [ env ] end
+  let ex = if proto.ms > 6 then grow.val (proto.ms - 6) else nil end
+  let run_fn = fun () do entry(nil, nil, nil, nil, nil, nil, ex, upvs) end
+  let compiled = @.loadstring("_run ()", "lua55:" .. name, [_run = run_fn])
+  compiled ()
+end
+
+if @.args.len >= 1 then
+  run_luac55("chunk", @.args[0])
+else
+  print "usage: ./quartz run --pe-budget=-1 examples/lua55_vm.qz <chunk.luac>"
+end

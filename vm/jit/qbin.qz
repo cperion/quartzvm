@@ -47,7 +47,7 @@ fun emit_qbin () = c.within do
   raw.decl "extern const uint8_t qz_prelude_qbin_end[];"
 
   define QBIN_MAGIC          = lit(u32, "0x4E494251u")
-  define QBIN_VERSION        = 1
+  define QBIN_VERSION        = 2
   define QBIN_HYBRID         = 1
   define QBIN_STRICT         = 2
   define QBIN_FEAT_AVX2_FMA  = 4
@@ -78,6 +78,9 @@ fun emit_qbin () = c.within do
   define QC_GROW        = 7  -- gk, aux_idx, len, items/bytes_off
   define QC_CLOSURE     = 8  -- pidx, items (upv_off, nupv)
   define QC_OBJ_META    = 9  -- shape_meta / grow_meta of parent_const (aux)
+  define QC_OPT_META    = 10 -- g_opt_meta
+  define QC_TYPE_SELF   = 11 -- g_type_self
+  define QC_FIELDS_META = 12 -- g_type_fields_meta
 
   -- QProtoKind
   define QP_USER         = 0
@@ -527,6 +530,7 @@ fun emit_qbin () = c.within do
   raw.decl "static uint32_t qbin_intern_const_obj(ObjHeader *oh);"
   raw.decl "static QVal qbin_intern_val(Val v);"
   raw.decl "static uint32_t qbin_intern_proto(Proto *q);"
+  raw.decl "static void qbin_widen_proto_bc(Proto *q, uint32_t nglobals, int preserve_orig);"
 
   static fun qbin_intern_val(v: Val): QVal =
     var QVal qv = zero
@@ -624,6 +628,8 @@ fun emit_qbin () = c.within do
       pr.base_idx = u32 (q.id)
       return idx
     end
+    raw.stmt ("qbin_widen_proto_bc(" .. q._c .. ", g_prog ? g_prog->nglobals : 0u, 0);")
+    g_qbin.protos.data[idx].ncode = q.ncode
     let q0 = u32 (g_qbin.qvals.len)
     if q.nconsts > u32 0 then
       let base = g_qbin.qvals.len
@@ -697,7 +703,7 @@ fun emit_qbin () = c.within do
 
     let idx = u32 (g_qbin.consts.len)
     g_qbin.consts:push (QConstRec [
-      kind = u8 QC_SCALAR, sub_kind = u8 0, obj_flags = oh.flags & u8 OF_SEALED, _pad = u8 0,
+      kind = u8 QC_SCALAR, sub_kind = u8 0, obj_flags = oh.flags & u8 (OF_SEALED | OF_SCHEMA), _pad = u8 0,
       aux = u32 0, sym = u32 0, off = u32 0, len = u32 0, sval = V_NIL
     ])
     g_qbin.const_map:put(key, idx)
@@ -708,6 +714,18 @@ fun emit_qbin () = c.within do
     end
     if g_string_meta != null and oh == ref (g_string_meta.h) then
       g_qbin.consts.data[idx].kind = u8 QC_STRING_META
+      return idx
+    end
+    if g_opt_meta != null and oh == ref (g_opt_meta.h) then
+      g_qbin.consts.data[idx].kind = u8 QC_OPT_META
+      return idx
+    end
+    if g_type_self != null and oh == ref (g_type_self.h) then
+      g_qbin.consts.data[idx].kind = u8 QC_TYPE_SELF
+      return idx
+    end
+    if g_type_fields_meta != null and oh == ref (g_type_fields_meta.h) then
+      g_qbin.consts.data[idx].kind = u8 QC_FIELDS_META
       return idx
     end
     let mp = g_qbin.meta_map:get_ptr key
@@ -881,6 +899,14 @@ fun emit_qbin () = c.within do
         var u32 ksh = qbin_intern_shape (ks.shape)
         qp_m(b, n, kobj); qp_m(b, n, ksh)
       end,
+      put_kf       = fun (b, n, kf) do
+        qp_b(b, n, kf.reg); qp_b(b, n, kf.idx); qp_b(b, n, kf.tag); qp_b(b, n, kf.dst)
+        var u32 ksh = qbin_intern_shape (kf.shape)
+        var u32 kaux = u32 0
+        if kf.tag == u8 TG_GROW then kaux = qbin_intern_grow_aux (kf.aux)
+        else if kf.tag != u8 0 then kaux = qbin_intern_shape (kf.aux) end
+        qp_m(b, n, ksh); qp_m(b, n, kaux)
+      end,
       put_vobj_aux = fun (b, n, vc) do
         var u32 vaux = vc.aux
         if vc.kind == u8 VK_OBJ then
@@ -968,11 +994,11 @@ fun emit_qbin () = c.within do
       if is_site hsym then continue () end
 
       let v = hv[hsym]
-      if hsym == H_A and raw.expr(int, uop_range_expr("id", ["LOAD_GLOBAL", "LOAD_GLOBAL_MUT", "STORE_GLOBAL", "STORE_GLOBAL_K", "LOAD_GLOBAL_JMP"])) != 0 then
+      if hsym == H_A and raw.expr(int, uop_range_expr("id", ["LOAD_GLOBAL", "LOAD_GLOBAL_MUT", "STORE_GLOBAL", "STORE_GLOBAL_K"])) != 0 then
         let gp = (ptr Val) (uintptr v)
         let gi = u32 (gp - ref (g_globals[0]))
         qbin_add_hole_reloc(dst, h, QR_GLOBAL, qbin_intern_global gi)
-      else if hsym == H_K64 and raw.expr(int, uop_range_expr("id", ["ALLOC_CLOSURE", "ALLOC_CLOSURE_S0", "ALLOC_CLOSURE_S1", "GUARD_PROTO", "GUARD_PROTO_P", "GUARD_CLOSURE_PROTO"])) != 0 then
+      else if hsym == H_K64 and raw.expr(int, uop_range_expr("id", ["ALLOC_CLOSURE", "ALLOC_CLOSURE_S0", "ALLOC_CLOSURE_S1", "GUARD_PROTO", "GUARD_PROTO_P"])) != 0 then
         let qp = (ptr Proto) (uintptr v)
         qbin_add_hole_reloc(dst, h, QR_PROTO, qbin_intern_proto qp)
       else if hsym == H_K64B and raw.expr(int, uop_range_expr("id", ["CALL_STATIC", "TAILCALL_STATIC"])) != 0 then
@@ -1008,10 +1034,15 @@ fun emit_qbin () = c.within do
         else
           qbin_add_hole_reloc(dst, h, QR_SHAPE, qbin_intern_shape (u32 v))
         end
-      else if (hsym == H_A and raw.expr(int, uop_range_expr("id", ["SET_SHAPE", "GUARD_TABLE_SHAPE"])) != 0) or
-              (hsym == H_B and raw.expr(int, uop_range_expr("id", ["SET_FIELD_ADD", "BOX_INT_SET_FIELD_ADD", "BOX_PTR_SET_FIELD_ADD", "MOV_IMM_SET_FIELD_ADD"])) != 0) then
+      else if (hsym == H_A and raw.expr(int, uop_range_expr("id", ["SET_SHAPE"])) != 0) or
+              (hsym == H_B and raw.expr(int, uop_range_expr("id", ["SET_FIELD_ADD"])) != 0) then
         qbin_add_hole_reloc(dst, h, QR_SHAPE, qbin_intern_shape (u32 v))
-      else if hsym == H_A and raw.expr(int, uop_range_expr("id", ["GUARD_SHAPE", "GUARD_SHAPE_P"])) != 0 then
+      else if hsym == H_A and raw.expr(int, uop_range_expr("id", [
+        "GUARD_SHAPE", "GUARD_SHAPE_P", "GUARD_TABLE_SHAPE", "GUARD_TABLE_SHAPE_UNBOX",
+        "GUARD_GROW_SHAPE", "GUARD_GROW_SHAPE_UNBOX", "GUARD_SHAPE_UNBOX", "GUARD_SHAPE_UNBOX_GROW_GET_U8",
+        "LOAD_FP_GUARD_SHAPE_UNBOX", "GET_FIELD_GUARD_GROW_SHAPE_UNBOX",
+        "GET_FIELD_GUARD_TABLE_SHAPE_UNBOX", "GET_FIELD_GUARD_SHAPE_UNBOX"
+      ])) != 0 then
         if qhint == u8 QH_GROW_AUX then
           qbin_add_hole_reloc(dst, h, QR_GROW_AUX, qbin_intern_grow_aux (u32 v))
         else if qhint == u8 QH_DEFAULT then
@@ -1040,7 +1071,7 @@ fun emit_qbin () = c.within do
       else if (hsym == H_K64 and raw.expr(int, uop_range_expr("id", [
                 "STORE_FP_IMM", "STORE_FP_IMM2", "STORE_GLOBAL_K", "STORE_RET_K",
                 "SET_FIELD_K", "GROW_SET_VAL_K", "GROW_SET_VAL_K_NB", "GROW_PUSH_VAL_K",
-                "GENERIC2_K", "MOV_IMM_SET_FIELD_ADD", "GUARD_ACTOR_K"
+                "GENERIC2_K", "GUARD_ACTOR_K"
               ])) != 0) or
               (hsym == H_K64B and raw.expr(int, uop_range_expr("id", ["STORE_FP_IMM2"])) != 0) then
         if is_ptr v then
@@ -1442,19 +1473,22 @@ fun emit_qbin () = c.within do
     free entry_offs
     if active_mask != null then free active_mask end
 
-    -- Concatenate `[main_bytes | adap_bytes]` and resolve internal fixups + region offsets
-    let total_code_len = main_len + adap_len
+    -- Concatenate `[main_bytes | 16B gap | adap_bytes]` so the first adapter address never
+    -- collides with the inclusive `hi` of the last `main` code span during stack unwinding.
+    let adap_off = select(adap_len > u32 0, (main_len + u32 16 + u32 15) & ~(u32 15), main_len)
+    let total_code_len = adap_off + adap_len
     var (ptr u8) code_buf = null
     if total_code_len > u32 0 then
       code_buf = (ptr u8) (malloc (usize total_code_len))
       oom_check code_buf
       if main_len > u32 0 then memcpy(code_buf, g_sbbv.main_base, usize main_len) end
-      if adap_len > u32 0 then memcpy(code_buf + main_len, g_sbbv.adap_base, usize adap_len) end
+      if adap_off > main_len then memset(code_buf + main_len, 204, usize (adap_off - main_len)) end
+      if adap_len > u32 0 then memcpy(code_buf + adap_off, g_sbbv.adap_base, usize adap_len) end
     end
     for i in range(i32 0, g_qbin.fixups.len) do
       let fx = ref (g_qbin.fixups.data[i])
-      let po = select(fx.patch_in_adap != u8 0, main_len + fx.patch_off, fx.patch_off)
-      let to = select(fx.target_in_adap != u8 0, main_len + fx.target_off, fx.target_off)
+      let po = select(fx.patch_in_adap != u8 0, adap_off + fx.patch_off, fx.patch_off)
+      let to = select(fx.target_in_adap != u8 0, adap_off + fx.target_off, fx.target_off)
       let P = code_buf + po
       let S = u64 (uintptr (code_buf + to))
       write_reloc(P, int (fx.rkind), S, i64 (fx.add))
@@ -1465,12 +1499,26 @@ fun emit_qbin () = c.within do
       let in_adap = (rl.rkind & u8 128) != u8 0
       let targ_in_adap = (rl.rkind & u8 64) != u8 0
       rl.rkind = raw_rk
-      if in_adap then rl.code_off = main_len + rl.code_off; rl.insn_off = main_len + rl.insn_off end
-      if rl.target_kind == u8 QR_CODE_OFF and targ_in_adap then rl.idx = main_len + rl.idx end
+      if in_adap then rl.code_off = adap_off + rl.code_off; rl.insn_off = adap_off + rl.insn_off end
+      if rl.target_kind == u8 QR_CODE_OFF and targ_in_adap then rl.idx = adap_off + rl.idx end
     end
     for i in range(i32 0, g_qbin.spans.len) do
       let sp = ref (g_qbin.spans.data[i])
-      if sp.region != u8 0 then sp.lo_off = main_len + sp.lo_off; sp.hi_off = main_len + sp.hi_off end
+      if sp.region != u8 0 then sp.lo_off = adap_off + sp.lo_off; sp.hi_off = adap_off + sp.hi_off end
+    end
+    -- Keep `spans` sorted by address: all `region == 0` (main) spans, then `region != 0` (adap).
+    if g_qbin.spans.len > i32 1 then
+      let tmp = (ptr QSpanRec) (malloc (usize (g_qbin.spans.len) * sizeof QSpanRec))
+      oom_check tmp
+      var i32 k = i32 0
+      for i in range(i32 0, g_qbin.spans.len) do
+        if g_qbin.spans.data[i].region == u8 0 then tmp[k] = g_qbin.spans.data[i]; k = k + i32 1 end
+      end
+      for i in range(i32 0, g_qbin.spans.len) do
+        if g_qbin.spans.data[i].region != u8 0 then tmp[k] = g_qbin.spans.data[i]; k = k + i32 1 end
+      end
+      memcpy(g_qbin.spans.data, tmp, usize (g_qbin.spans.len) * sizeof QSpanRec)
+      free tmp
     end
 
     if g_qbin.reloc_err != 0 then
@@ -1622,6 +1670,22 @@ fun emit_qbin () = c.within do
         if ci >= lt.nconsts or si >= lt.nshapes then return 0 end
         ks.obj = u64 (uintptr (as_hdr (lt.consts[ci])))
         ks.shape = lt.shapes[si]
+      end,
+      get_kf = fun (b, n, kf) do
+        kf.reg = qu_b(b, n); kf.idx = qu_b(b, n); kf.tag = qu_b(b, n); kf.dst = qu_b(b, n)
+        var u32 ksh = u32 0; var u32 kaux = u32 0
+        qu_m(b, n, ksh); qu_m(b, n, kaux)
+        if ksh >= lt.nshapes then return 0 end
+        kf.shape = lt.shapes[ksh]
+        if kf.tag == u8 0 then
+          kf.aux = u32 0
+        else if kf.tag == u8 TG_GROW then
+          if kaux >= lt.ngrow_aux then return 0 end
+          kf.aux = lt.grow_auxs[kaux]
+        else
+          if kaux >= lt.nshapes then return 0 end
+          kf.aux = lt.shapes[kaux]
+        end
       end,
       unswizzle_fact = fun (fp) do
         if qbin_unswizzle_fact(fp, 0, lt) == 0 then return 0 end
@@ -1782,6 +1846,9 @@ fun emit_qbin () = c.within do
           case(QC_SCALAR) do l_consts[i] = cr.sval end
           case(QC_GLOBAL_META) do l_consts[i] = g_globals[0] end
           case(QC_STRING_META) do l_consts[i] = select(g_string_meta != null, mk_ptr g_string_meta, V_NIL) end
+          case(QC_OPT_META)    do l_consts[i] = select(g_opt_meta != null, mk_ptr g_opt_meta, V_NIL) end
+          case(QC_TYPE_SELF)   do l_consts[i] = select(g_type_self != null, mk_ptr g_type_self, V_NIL) end
+          case(QC_FIELDS_META) do l_consts[i] = select(g_type_fields_meta != null, mk_ptr g_type_fields_meta, V_NIL) end
           case(QC_META_FIELD) do
             if cr.aux < i and cr.sym < hdr.nsyms and is_obj (l_consts[cr.aux]) OBJ_TABLE then
               l_consts[i] = table_get(as_ptr ObjTable (l_consts[cr.aux]), l_syms[cr.sym])
@@ -1939,6 +2006,18 @@ fun emit_qbin () = c.within do
           t.h.flags = t.h.flags | cr.obj_flags
         end
       end
+      for i in range(u32 0, hdr.nconsts) do
+        let cr = ref (const_sec[i])
+        if cr.kind == u8 QC_TABLE and (cr.obj_flags & u8 OF_SCHEMA) != u8 0 then
+          void (schema_rebuild_pass1 (as_ptr ObjTable (l_consts[i])))
+        end
+      end
+      for i in range(u32 0, hdr.nconsts) do
+        let cr = ref (const_sec[i])
+        if cr.kind == u8 QC_TABLE and (cr.obj_flags & u8 OF_SCHEMA) != u8 0 then
+          schema_rebuild_pass2 (as_ptr ObjTable (l_consts[i]))
+        end
+      end
 
       -- Populate globals & user proto `consts[]` + bytecode + debug metadata + verify
       for i in range(u32 1, hdr.nglobal_rec) do
@@ -2016,10 +2095,24 @@ fun emit_qbin () = c.within do
     if hdr.has_vararg != u8 0 then g_prog.has_vararg = u8 1 end
     g_prog.nsyms = sym_count ()
 
-    -- Non-x86/Tier-1/SVM fallback: attach user protos to interpreter/stack VM and skip native code[]
+    -- Non-x86/Tier-1/SVM fallback: attach user, base/prelude, and builtin protos and skip native code[]
     if jit_tier != 0 or svm_on != 0 then
       for i in range(u32 0, hdr.nprotos) do
-        if proto_sec[i].kind == u8 QP_USER then jit_attach_proto (l_protos[i]) end
+        let q = l_protos[i]
+        if proto_sec[i].kind == u8 QP_USER or (q != null and q.entry == null) then
+          jit_attach_proto q
+        end
+      end
+      if g_prog != null then
+        for i in range(0, g_prog.nprotos) do
+          let q = g_prog.protos[i]
+          if q != null and q.entry == null then jit_attach_proto q end
+        end
+      end
+      var int nb_fb = 0
+      let bps_fb = vm_builtin_protos (ref nb_fb)
+      for bi in range(0, nb_fb) do
+        if bps_fb[bi] != null and bps_fb[bi].entry == null then jit_attach_proto (bps_fb[bi]) end
       end
       var (ptr ObjClosure) ec = null
       if is_pre != 0 then

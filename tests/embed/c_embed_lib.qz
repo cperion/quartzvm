@@ -1,4 +1,4 @@
--- tests/c_embed_lib.qz — the Quartz side of tests/c_embed_host.c: plain functions, and at the end the table a
+-- tests/embed/c_embed_lib.qz — the Quartz side of tests/c_embed_host.c: plain functions, and at the end the table a
 -- C host calls them through (src/quartz.h: a program's API is the value of its top level).
 import examples.json2csv
 

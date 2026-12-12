@@ -5,11 +5,13 @@
 #   X.emit       one check per line on the residue (`quartz emit X.qz`): a line must appear as a substring;
 #                a line starting with `!` must not appear
 #   X.roundtrip  (empty marker) `qvm` on the emitted .qasm must print X.expect too
+#   X.emitflags  extra arguments for `quartz emit` (e.g. `--pe-budget=-1` to test full compile-time execution)
 # Every (file, mode) pair is a parallel job (JOBS, default: all cores); pass file names to run a subset.
 cd "$(dirname "$0")/.."
 D=$(mktemp -d); trap 'rm -rf "$D"' EXIT
 MODES=("" "--no-facts" "--gc-audit" "--interp" "--interp --no-facts" "--interp --gc-audit"
        "--tier=stack" "--tier=stack --gc-audit" "--sbbv")
+PE_MODES=("--no-pe" "--pe-budget=0")
 # collecting at every allocation is slow: opt in with GC_STRESS=1 (`make test-gc`)
 if [ -n "$GC_STRESS" ]; then
   MODES+=("--gc-stress" "--no-facts --gc-stress" "--gc-audit --gc-stress" "--interp --gc-stress"
@@ -29,7 +31,8 @@ residue() {                      # the .emit and .roundtrip checks of one .qz fi
   t=$1; k=$2; b=${t%.*}
   [[ "$t" == *.qz ]] || return
   [ -f "$b.emit" ] || [ -f "$b.roundtrip" ] || return
-  ./quartz emit "$t" > "$D/$k.qasm" 2>&1
+  ef=(); [ -f "$b.emitflags" ] && read -ra ef < "$b.emitflags"
+  ./quartz emit "${ef[@]}" "$t" > "$D/$k.qasm" 2>&1
   : > "$D/$k.r"
   if [ -f "$b.emit" ]; then
     while IFS= read -r line; do
@@ -107,8 +110,12 @@ J=${JOBS:-$(nproc)}
 if [ ${#files[@]} -gt 0 ]; then
   for i in "${!files[@]}"; do printf '%s\0%s\0' "${files[$i]}" "$i"; done | xargs -0 -n2 -P "$J" bash -c 'residue "$1" "$2"' _
   for i in "${!files[@]}"; do printf '%s\0%s\0' "${files[$i]}" "$i"; done | xargs -0 -n2 -P "$J" bash -c 'qbin_roundtrip "$1" "$2"' _
-  for i in "${!files[@]}"; do for j in "${!MODES[@]}"; do printf '%s\0%s\0%s\0%s\0' "${files[$i]}" "$i" "${MODES[$j]}" "$j"; done; done |
-    xargs -0 -n4 -P "$J" bash -c 'mode "$1" "$2" "$3" "$4"' _
+  for i in "${!files[@]}"; do
+    for j in "${!MODES[@]}"; do printf '%s\0%s\0%s\0%s\0' "${files[$i]}" "$i" "${MODES[$j]}" "$j"; done
+    if [[ "${files[$i]}" == *.qz ]]; then
+      for j in "${!PE_MODES[@]}"; do printf '%s\0%s\0%s\0%s\0' "${files[$i]}" "$i" "${PE_MODES[$j]}" "pe$j"; done
+    fi
+  done | xargs -0 -n4 -P "$J" bash -c 'mode "$1" "$2" "$3" "$4"' _
 fi
 if [ ${#chk_files[@]} -gt 0 ]; then
   for i in "${!chk_files[@]}"; do printf '%s\0%s\0' "${chk_files[$i]}" "$i"; done | xargs -0 -n2 -P "$J" bash -c 'check_test "$1" "$2"' _

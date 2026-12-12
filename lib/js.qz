@@ -1,0 +1,3415 @@
+-- lib/js.qz — Partial-Evaluating JavaScript -> Quartz (`.qz`) Frontend
+--
+-- Walks the parsed JS AST with an online 3-state Partial Evaluator (`Known | Virtual | Residual`):
+--   - Evaluates known constants, `Math.*` calls, `typeof`, constant branches (`if (DEBUG)`),
+--     pure known functions, unescaped virtual objects/arrays (`{ a: x, b: 42 }.b -> 42`),
+--     and bounded pure loops at compile time.
+--   - Emits clean, type-directed residual Quartz (`.qz`) directly for `@.loadstring(..., js_make_env ())`
+--     or standalone `.qz` (`import lib.js_rt`) ready for `quartz aot` (SBBV -> `.qbin`).
+
+import lib.js_rt
+
+let js = (fun () do
+
+  -- ==========================================================================
+  -- 1. Lexer
+  -- ==========================================================================
+  fun is_alpha c = (c >= "a"[0] and c <= "z"[0]) or (c >= "A"[0] and c <= "Z"[0]) or c == "_"[0] or c == "$"[0]
+  fun is_digit c = c >= "0"[0] and c <= "9"[0]
+  fun is_alnum c = is_alpha c or is_digit c
+  fun is_hex c   = is_digit c or (c >= "a"[0] and c <= "f"[0]) or (c >= "A"[0] and c <= "F"[0])
+
+  fun hex_v c =
+    if c >= "0"[0] and c <= "9"[0] then c - "0"[0]
+    else if c >= "a"[0] and c <= "f"[0] then 10 + (c - "a"[0])
+    else 10 + (c - "A"[0]) end
+  end
+
+  fun push_utf8(b, cp) =
+    if cp < 128 then b:byte cp
+    else if cp < 2048 then
+      b:byte (192 | (cp >> 6))
+      b:byte (128 | (cp & 63))
+    else if cp < 65536 then
+      b:byte (224 | (cp >> 12))
+      b:byte (128 | ((cp >> 6) & 63))
+      b:byte (128 | (cp & 63))
+    else
+      b:byte (240 | (cp >> 18))
+      b:byte (128 | ((cp >> 12) & 63))
+      b:byte (128 | ((cp >> 6) & 63))
+      b:byte (128 | (cp & 63))
+    end
+  end
+
+  let JS_KWS = [
+    "let", "const", "var", "function", "return", "if", "else", "for", "while",
+    "do", "break", "continue", "switch", "case", "default", "class", "extends",
+    "new", "this", "true", "false", "null", "undefined", "typeof", "void",
+    "try", "catch", "finally", "throw", "of", "in", "instanceof"
+  ]
+
+  fun is_js_kw s =
+    for kw in JS_KWS do if s == kw then return true end end
+    false
+  end
+
+  let MULTI_OPS = [
+    ">>>=", ">>>", "===", "!==", "<<=", ">>=", "**=", "&&=", "||=", "??=",
+    "...", "<=", ">=", "==", "!=", "&&", "||", "??", "**", "<<", ">>",
+    "++", "--", "=>", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^="
+  ]
+
+  fun lex_str_body(src, start_pos, quote) =
+    let n = src.len
+    var i = start_pos
+    let b = string:new ()
+    var done = false
+    for i < n and not done do
+      let ch = src[i]
+      if ch == quote then
+        i = i + 1; done = true
+      else if ch == "\\"[0] and i + 1 < n then
+        let e = src[i + 1]
+        i = i + 2
+        if e == "n"[0] then b:byte 10
+        else if e == "r"[0] then b:byte 13
+        else if e == "t"[0] then b:byte 9
+        else if e == "0"[0] then b:byte 0
+        else if e == "\\"[0] then b:byte 92
+        else if e == "\""[0] then b:byte 34
+        else if e == "'"[0] then b:byte 39
+        else if e == "`"[0] then b:byte 96
+        else if e == "x"[0] and i + 2 <= n and is_hex (src[i]) and is_hex (src[i + 1]) then
+          b:byte ((hex_v (src[i]) << 4) | hex_v (src[i + 1]))
+          i = i + 2
+        else if e == "u"[0] and i + 4 <= n and is_hex (src[i]) and is_hex (src[i + 1]) and is_hex (src[i + 2]) and is_hex (src[i + 3]) then
+          let cp = (hex_v (src[i]) << 12) | (hex_v (src[i + 1]) << 8) | (hex_v (src[i + 2]) << 4) | hex_v (src[i + 3])
+          push_utf8(b, cp)
+          i = i + 4
+        else
+          b:byte e
+        end
+      else
+        b:byte ch
+        i = i + 1
+      end
+    end
+    if not done then @.error "js: unterminated string literal" end
+    [ val = string b, next = i ]
+  end
+
+  fun lex_js src =
+    let toks = grow ()
+    let n = src.len
+    var i = 0
+    var line = 1
+    var saw_nl = false
+
+    for i < n do
+      let ch = src[i]
+      if ch == 32 or ch == 9 or ch == 13 then
+        i = i + 1
+      else if ch == 10 then
+        line = line + 1; saw_nl = true; i = i + 1
+      else if ch == "/"[0] and i + 1 < n and src[i + 1] == "/"[0] then
+        i = i + 2
+        for i < n and src[i] != 10 do i = i + 1 end
+      else if ch == "/"[0] and i + 1 < n and src[i + 1] == "*"[0] then
+        i = i + 2
+        var closed = false
+        for i < n and not closed do
+          if src[i] == 10 then line = line + 1; saw_nl = true end
+          if src[i] == "*"[0] and i + 1 < n and src[i + 1] == "/"[0] then
+            i = i + 2; closed = true
+          else
+            i = i + 1
+          end
+        end
+      else if ch == "\""[0] or ch == "'"[0] then
+        let r = lex_str_body(src, i + 1, ch)
+        toks:push [ k = "str", v = r.val, line = line, nl = saw_nl ]
+        saw_nl = false; i = r.next
+      else if ch == "`"[0] then
+        -- Template literal: emit parts and raw expression source strings as a `tpl` token
+        let parts = grow ()
+        let expr_srcs = grow ()
+        var cur_b = string:new ()
+        i = i + 1
+        var done = false
+        for i < n and not done do
+          let tc = src[i]
+          if tc == "`"[0] then
+            parts:push (string cur_b)
+            i = i + 1; done = true
+          else if tc == "$"[0] and i + 1 < n and src[i + 1] == "{"[0] then
+            parts:push (string cur_b)
+            cur_b = string:new ()
+            i = i + 2
+            let es = i
+            var depth = 1
+            for i < n and depth > 0 do
+              if src[i] == "{"[0] then depth = depth + 1
+              else if src[i] == "}"[0] then depth = depth - 1
+              else if src[i] == 10 then line = line + 1
+              else if src[i] == "\""[0] or src[i] == "'"[0] then
+                let sr = lex_str_body(src, i + 1, src[i])
+                i = sr.next - 1
+              end
+              if depth > 0 then i = i + 1 end
+            end
+            expr_srcs:push (src:sub(es, i - es))
+            if i < n and src[i] == "}"[0] then i = i + 1 end
+          else if tc == "\\"[0] and i + 1 < n then
+            let e = src[i + 1]; i = i + 2
+            if e == "n"[0] then cur_b:byte 10
+            else if e == "r"[0] then cur_b:byte 13
+            else if e == "t"[0] then cur_b:byte 9
+            else if e == "0"[0] then cur_b:byte 0
+            else cur_b:byte e end
+          else
+            if tc == 10 then line = line + 1 end
+            cur_b:byte tc
+            i = i + 1
+          end
+        end
+        if not done then @.error "js: unterminated template literal" end
+        toks:push [ k = "tpl", parts = parts, expr_srcs = expr_srcs, line = line, nl = saw_nl ]
+        saw_nl = false
+      else if is_digit ch or (ch == "."[0] and i + 1 < n and is_digit (src[i + 1])) then
+        let s0 = i
+        var is_flt = false
+        var is_hex_num = false
+        if ch == "0"[0] and i + 1 < n and (src[i + 1] == "x"[0] or src[i + 1] == "X"[0]) then
+          is_hex_num = true; i = i + 2
+          for i < n and (is_hex (src[i]) or src[i] == "_"[0]) do i = i + 1 end
+        else
+          for i < n and (is_digit (src[i]) or src[i] == "_"[0]) do i = i + 1 end
+          if i < n and src[i] == "."[0] then
+            is_flt = true; i = i + 1
+            for i < n and (is_digit (src[i]) or src[i] == "_"[0]) do i = i + 1 end
+          end
+          if i < n and (src[i] == "e"[0] or src[i] == "E"[0]) then
+            is_flt = true; i = i + 1
+            if i < n and (src[i] == "+"[0] or src[i] == "-"[0]) then i = i + 1 end
+            for i < n and is_digit (src[i]) do i = i + 1 end
+          end
+        end
+        let raw = (src:sub(s0, i - s0)):replace "_" ""
+        if is_flt then
+          toks:push [ k = "num", v = __js_parse_float_str raw, raw = raw, line = line, nl = saw_nl ]
+        else if is_hex_num then
+          let iv = raw:to_int ()
+          if iv != nil then
+            toks:push [ k = "int", v = iv, line = line, nl = saw_nl ]
+          else
+            toks:push [ k = "num", v = dbl (__js_parse_int(raw, 16)), raw = raw, line = line, nl = saw_nl ]
+          end
+        else
+          let dv = __js_parse_float_str raw
+          if dv is int then
+            toks:push [ k = "int", v = dv, line = line, nl = saw_nl ]
+          else
+            toks:push [ k = "num", v = dbl dv, raw = raw, line = line, nl = saw_nl ]
+          end
+        end
+        saw_nl = false
+      else if is_alpha ch then
+        let s0 = i
+        for i < n and is_alnum (src[i]) do i = i + 1 end
+        let id = src:sub(s0, i - s0)
+        let k = if is_js_kw id then "kw" else "id" end
+        toks:push [ k = k, v = id, line = line, nl = saw_nl ]
+        saw_nl = false
+      else
+        var matched = nil
+        for op in MULTI_OPS do
+          if matched == nil and i + op.len <= n and src:sub(i, op.len) == op then
+            matched = op
+          end
+        end
+        if matched == nil then
+          matched = src:sub(i, 1)
+        end
+        toks:push [ k = "op", v = matched, line = line, nl = saw_nl ]
+        saw_nl = false
+        i = i + matched.len
+      end
+    end
+    toks:push [ k = "eof", v = "", line = line, nl = true ]
+    toks
+  end
+
+  -- ==========================================================================
+  -- 2. Recursive-Descent JS AST Parser
+  -- ==========================================================================
+  fun p_new toks = [ toks = toks, pos = 0, n = toks.len ]
+  fun p_peek(p, off...) =
+    let idx = p.pos + (if off.len > 0 then off[0] else 0 end)
+    if idx >= p.n then p.toks[p.n - 1] else p.toks[idx] end
+  end
+  fun p_at(p, k, v) =
+    let t = p_peek p
+    t.k == k and t.v == v
+  end
+  fun p_eat p =
+    let t = p_peek p
+    if p.pos < p.n - 1 then p.pos = p.pos + 1 end
+    t
+  end
+  fun p_expect(p, k, v) =
+    let t = p_peek p
+    if t.k != k or t.v != v then
+      @.error ("js parse line " .. str (t.line) .. ": expected '" .. v .. "', got '" .. str (t.v) .. "'")
+    end
+    p_eat p
+  end
+  fun p_semi p =
+    let t = p_peek p
+    if t.k == "op" and t.v == ";" then p_eat p; return true end
+    if t.nl or t.k == "eof" or (t.k == "op" and t.v == "}") then return true end
+    false
+  end
+  fun p_eat_semi p =
+    let t = p_peek p
+    if t.k == "op" and t.v == ";" then p_eat p; return nil end
+    if t.nl or t.k == "eof" or (t.k == "op" and t.v == "}") then return nil end
+    @.error ("js parse line " .. str (t.line) .. ": expected ';' after statement, got '" .. str (t.v) .. "'")
+  end
+
+  var parse_expr = nil
+  var parse_assign = nil
+  var parse_stmt = nil
+  var parse_block = nil
+
+  fun skip_ts_type p =
+    -- Skip `: TypeExpr` (supports `number`, `string`, `Foo<A, B>`, `T[]`, `A | B`, `(a: T) => R`)
+    if not (p_at(p, "op", ":")) then return nil end
+    p_eat p
+    var tname = nil
+    let t0 = p_peek p
+    if t0.k == "id" or t0.k == "kw" then
+      tname = t0.v
+    end
+    var depth = 0
+    var running = true
+    for running do
+      let t = p_peek p
+      if t.k == "eof" then
+        running = false
+      else if depth == 0 and (
+        (t.k == "op" and (t.v == "=" or t.v == "," or t.v == ")" or t.v == ";" or t.v == "{" or t.v == "]" or t.v == "}")) or
+        t.nl
+      ) then
+        running = false
+      else
+        if t.k == "op" and (t.v == "(" or t.v == "[" or t.v == "<" or t.v == "{") then
+          depth = depth + 1
+        else if t.k == "op" and (t.v == ")" or t.v == "]" or t.v == ">" or t.v == "}") then
+          if depth > 0 then depth = depth - 1 else running = false end
+        end
+        if running then p_eat p end
+      end
+    end
+    tname
+  end
+
+  fun parse_param_list p =
+    p_expect(p, "op", "(")
+    let params = grow ()
+    var rest_name = nil
+    for not (p_at(p, "op", ")")) do
+      if (p_peek p).k == "eof" then @.error "js parse: unterminated parameter list" end
+      var is_rest = false
+      if p_at(p, "op", "...") then p_eat p; is_rest = true end
+      let id = p_eat p
+      if id.k != "id" and id.k != "kw" then
+        @.error ("js parse line " .. str (id.line) .. ": expected parameter name")
+      end
+      let ann = skip_ts_type p
+      var def_expr = nil
+      if p_at(p, "op", "=") then
+        p_eat p
+        def_expr = parse_assign p
+      end
+      if is_rest then
+        rest_name = id.v
+      else
+        params:push [ name = id.v, ann = ann, def_val = def_expr ]
+      end
+      if p_at(p, "op", ",") then p_eat p end
+    end
+    p_expect(p, "op", ")")
+    let ret_ann = skip_ts_type p
+    [ params = params, rest = rest_name, ret_ann = ret_ann ]
+  end
+
+  fun is_arrow_ahead p =
+    let t = p_peek p
+    if t.k == "id" and (p_peek(p, 1)).k == "op" and (p_peek(p, 1)).v == "=>" then return true end
+    if t.k == "op" and t.v == "(" then
+      var i = 1
+      var d = 1
+      for p.pos + i < p.n and d > 0 do
+        let x = p_peek(p, i)
+        if x.k == "op" and x.v == "(" then d = d + 1
+        else if x.k == "op" and x.v == ")" then d = d - 1 end
+        i = i + 1
+      end
+      if d == 0 then
+        var nx = p_peek(p, i)
+        if nx.k == "op" and nx.v == ":" then
+          -- Skip simple return type `: Type` before `=>`
+          i = i + 1
+          for p.pos + i < p.n do
+            let tx = p_peek(p, i)
+            if tx.k == "op" and tx.v == "=>" then return true end
+            if tx.k == "op" and (tx.v == ";" or tx.v == "{" or tx.v == "}") then return false end
+            i = i + 1
+          end
+        end
+        return nx.k == "op" and nx.v == "=>"
+      end
+    end
+    false
+  end
+
+  fun parse_arrow p =
+    var plist = nil
+    if (p_peek p).k == "id" then
+      let id = p_eat p
+      plist = [ params = [ [ name = id.v, ann = nil, def_val = nil ] ], rest = nil, ret_ann = nil ]
+    else
+      plist = parse_param_list p
+    end
+    p_expect(p, "op", "=>")
+    var body = nil
+    if p_at(p, "op", "{") then
+      body = parse_block p
+    else
+      let e = parse_assign p
+      body = [ k = "Block", stmts = [ [ k = "Return", expr = e, line = (p_peek p).line ] ] ]
+    end
+    [ k = "Fn", name = nil, params = plist.params, rest = plist.rest, ret_ann = plist.ret_ann, body = body ]
+  end
+
+  fun parse_primary p =
+    if is_arrow_ahead p then return parse_arrow p end
+    let t = p_peek p
+    if t.k == "int" then p_eat p; return [ k = "Lit", ty = "int", v = t.v, line = t.line ] end
+    if t.k == "num" then p_eat p; return [ k = "Lit", ty = "dbl", v = t.v, line = t.line ] end
+    if t.k == "str" then p_eat p; return [ k = "Lit", ty = "str", v = t.v, line = t.line ] end
+    if t.k == "tpl" then
+      p_eat p
+      let exprs = grow ()
+      for es in t.expr_srcs do
+        let ep = p_new (lex_js es)
+        exprs:push (parse_expr ep)
+      end
+      return [ k = "Template", parts = t.parts, exprs = exprs, line = t.line ]
+    end
+    if t.k == "kw" then
+      if t.v == "true" then p_eat p; return [ k = "Lit", ty = "bool", v = true, line = t.line ] end
+      if t.v == "false" then p_eat p; return [ k = "Lit", ty = "bool", v = false, line = t.line ] end
+      if t.v == "null" then p_eat p; return [ k = "Lit", ty = "null", v = __js_null, line = t.line ] end
+      if t.v == "undefined" then p_eat p; return [ k = "Lit", ty = "undef", v = nil, line = t.line ] end
+      if t.v == "this" then p_eat p; return [ k = "This", line = t.line ] end
+      if t.v == "function" then
+        p_eat p
+        var nm = nil
+        if (p_peek p).k == "id" then nm = (p_eat p).v end
+        let plist = parse_param_list p
+        let body = parse_block p
+        return [ k = "Fn", name = nm, params = plist.params, rest = plist.rest, ret_ann = plist.ret_ann, body = body, line = t.line ]
+      end
+      if t.v == "new" then
+        p_eat p
+        var callee = parse_primary p
+        for p_at(p, "op", ".") or p_at(p, "op", "[") do
+          if p_at(p, "op", ".") then
+            p_eat p
+            let prop = p_eat p
+            callee = [ k = "Member", obj = callee, prop = prop.v, computed = false, line = prop.line ]
+          else
+            p_eat p
+            let idx = parse_expr p
+            p_expect(p, "op", "]")
+            callee = [ k = "Member", obj = callee, prop = idx, computed = true, line = (p_peek p).line ]
+          end
+        end
+        let args = grow ()
+        if p_at(p, "op", "(") then
+          p_eat p
+          for not (p_at(p, "op", ")")) do
+            if p_at(p, "op", "...") then
+              p_eat p
+              args:push [ k = "Spread", expr = parse_assign p ]
+            else
+              args:push (parse_assign p)
+            end
+            if p_at(p, "op", ",") then p_eat p end
+          end
+          p_expect(p, "op", ")")
+        end
+        return [ k = "New", callee = callee, args = args, line = t.line ]
+      end
+    end
+    if t.k == "id" then
+      p_eat p
+      return [ k = "Id", name = t.v, line = t.line ]
+    end
+    if p_at(p, "op", "(") then
+      p_eat p
+      let e = parse_expr p
+      p_expect(p, "op", ")")
+      return e
+    end
+    if p_at(p, "op", "[") then
+      p_eat p
+      let elems = grow ()
+      for not (p_at(p, "op", "]")) do
+        if (p_peek p).k == "eof" then @.error "js parse: unterminated array literal" end
+        if p_at(p, "op", "...") then
+          p_eat p
+          elems:push [ k = "Spread", expr = parse_assign p ]
+        else
+          elems:push (parse_assign p)
+        end
+        if p_at(p, "op", ",") then p_eat p end
+      end
+      p_expect(p, "op", "]")
+      return [ k = "Array", elems = elems, line = t.line ]
+    end
+    if p_at(p, "op", "{") then
+      p_eat p
+      let props = grow ()
+      for not (p_at(p, "op", "}")) do
+        if (p_peek p).k == "eof" then @.error "js parse: unterminated object literal" end
+        if p_at(p, "op", "...") then
+          p_eat p
+          props:push [ k = "Spread", expr = parse_assign p ]
+        else
+          let kt = p_eat p
+          var key_name = nil
+          if kt.k == "id" or kt.k == "kw" or kt.k == "str" or kt.k == "int" then
+            key_name = str (kt.v)
+          else
+            @.error ("js parse line " .. str (kt.line) .. ": expected object property key")
+          end
+          if p_at(p, "op", ":") then
+            p_eat p
+            props:push [ k = "Prop", key = key_name, val = parse_assign p ]
+          else if p_at(p, "op", "(") then
+            let plist = parse_param_list p
+            let body = parse_block p
+            props:push [ k = "Prop", key = key_name, val = [ k = "Fn", name = key_name, params = plist.params, rest = plist.rest, ret_ann = plist.ret_ann, body = body ] ]
+          else
+            props:push [ k = "Prop", key = key_name, val = [ k = "Id", name = key_name, line = kt.line ] ]
+          end
+        end
+        if p_at(p, "op", ",") then p_eat p end
+      end
+      p_expect(p, "op", "}")
+      return [ k = "Object", props = props, line = t.line ]
+    end
+    @.error ("js parse line " .. str (t.line) .. ": unexpected token '" .. str (t.v) .. "'")
+  end
+
+  fun parse_postfix p =
+    var e = parse_primary p
+    var running = true
+    for running do
+      if p_at(p, "op", ".") then
+        p_eat p
+        let prop = p_eat p
+        if prop.k != "id" and prop.k != "kw" then
+          @.error ("js parse line " .. str (prop.line) .. ": expected property name after '.'")
+        end
+        e = [ k = "Member", obj = e, prop = prop.v, computed = false, line = prop.line ]
+      else if p_at(p, "op", "[") then
+        let ln = (p_peek p).line
+        p_eat p
+        let idx = parse_expr p
+        p_expect(p, "op", "]")
+        e = [ k = "Member", obj = e, prop = idx, computed = true, line = ln ]
+      else if p_at(p, "op", "(") then
+        let ln = (p_peek p).line
+        p_eat p
+        let args = grow ()
+        for not (p_at(p, "op", ")")) do
+          if (p_peek p).k == "eof" then @.error "js parse: unterminated call arguments" end
+          if p_at(p, "op", "...") then
+            p_eat p
+            args:push [ k = "Spread", expr = parse_assign p ]
+          else
+            args:push (parse_assign p)
+          end
+          if p_at(p, "op", ",") then p_eat p end
+        end
+        p_expect(p, "op", ")")
+        e = [ k = "Call", callee = e, args = args, line = ln ]
+      else if (p_at(p, "op", "++") or p_at(p, "op", "--")) and not ((p_peek p).nl) then
+        let op = p_eat p
+        e = [ k = "Update", op = op.v, arg = e, prefix = false, line = op.line ]
+      else
+        running = false
+      end
+    end
+    e
+  end
+
+  fun parse_unary p =
+    let t = p_peek p
+    if (t.k == "op" and (t.v == "!" or t.v == "-" or t.v == "+" or t.v == "~" or t.v == "++" or t.v == "--")) or
+       (t.k == "kw" and (t.v == "typeof" or t.v == "void")) then
+      p_eat p
+      let arg = parse_unary p
+      if t.v == "++" or t.v == "--" then
+        return [ k = "Update", op = t.v, arg = arg, prefix = true, line = t.line ]
+      end
+      return [ k = "Unary", op = t.v, arg = arg, line = t.line ]
+    end
+    parse_postfix p
+  end
+
+  fun parse_pow p =
+    let e = parse_unary p
+    if p_at(p, "op", "**") then
+      let op = p_eat p
+      return [ k = "Binary", op = "**", l = e, r = parse_pow p, line = op.line ]
+    end
+    e
+  end
+
+  fun parse_bin(p, ops, next_fn) =
+    var e = next_fn p
+    var running = true
+    for running do
+      let t = p_peek p
+      var hit = false
+      if t.k == "op" or t.k == "kw" then
+        for o in ops do if t.v == o then hit = true end end
+      end
+      if hit then
+        p_eat p
+        e = [ k = "Binary", op = t.v, l = e, r = next_fn p, line = t.line ]
+      else
+        running = false
+      end
+    end
+    e
+  end
+
+  fun parse_mul p   = parse_bin(p, ["*", "/", "%"], parse_pow)
+  fun parse_add p   = parse_bin(p, ["+", "-"], parse_mul)
+  fun parse_shift p = parse_bin(p, ["<<", ">>", ">>>"], parse_add)
+  fun parse_rel p   = parse_bin(p, ["<", "<=", ">", ">=", "instanceof", "in"], parse_shift)
+  fun parse_eq p    = parse_bin(p, ["===", "!==", "==", "!="], parse_rel)
+  fun parse_band p  = parse_bin(p, ["&"], parse_eq)
+  fun parse_bxor p  = parse_bin(p, ["^"], parse_band)
+  fun parse_bor p   = parse_bin(p, ["|"], parse_bxor)
+
+  fun parse_log_and p =
+    var e = parse_bor p
+    for p_at(p, "op", "&&") do
+      let op = p_eat p
+      e = [ k = "Logical", op = "&&", l = e, r = parse_bor p, line = op.line ]
+    end
+    e
+  end
+
+  fun parse_log_or p =
+    var e = parse_log_and p
+    for p_at(p, "op", "||") or p_at(p, "op", "??") do
+      let op = p_eat p
+      e = [ k = "Logical", op = op.v, l = e, r = parse_log_and p, line = op.line ]
+    end
+    e
+  end
+
+  fun parse_cond p =
+    let e = parse_log_or p
+    if p_at(p, "op", "?") then
+      let ln = (p_eat p).line
+      let t = parse_assign p
+      p_expect(p, "op", ":")
+      let f = parse_assign p
+      return [ k = "Cond", c = e, t = t, f = f, line = ln ]
+    end
+    e
+  end
+
+  let ASSIGN_OPS = ["=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", ">>>=", "**=", "&&=", "||=", "??="]
+
+  parse_assign = fun p do
+    let lhs = parse_cond p
+    let t = p_peek p
+    if t.k == "op" then
+      for o in ASSIGN_OPS do
+        if t.v == o then
+          p_eat p
+          return [ k = "Assign", op = o, l = lhs, r = parse_assign p, line = t.line ]
+        end
+      end
+    end
+    lhs
+  end
+
+  parse_expr = fun p do
+    var e = parse_assign p
+    if p_at(p, "op", ",") then
+      let seq = [ e ]
+      for p_at(p, "op", ",") do p_eat p; seq:push (parse_assign p) end
+      return [ k = "Seq", exprs = seq, line = e.line ]
+    end
+    e
+  end
+
+  fun parse_var_decl(p, eat_semi) =
+    let kw = p_eat p
+    let decls = grow ()
+    var running = true
+    for running do
+      var pat = nil
+      if p_at(p, "op", "{") then
+        p_eat p
+        let ks = grow ()
+        for not (p_at(p, "op", "}")) do
+          let k = p_eat p
+          var bind_nm = k.v
+          if p_at(p, "op", ":") then p_eat p; bind_nm = (p_eat p).v end
+          ks:push [ prop = k.v, name = bind_nm ]
+          if p_at(p, "op", ",") then p_eat p end
+        end
+        p_expect(p, "op", "}")
+        pat = [ k = "ObjPat", fields = ks ]
+      else if p_at(p, "op", "[") then
+        p_eat p
+        let es = grow ()
+        for not (p_at(p, "op", "]")) do
+          if p_at(p, "op", ",") then es:push nil; p_eat p
+          else
+            es:push (p_eat p).v
+            if p_at(p, "op", ",") then p_eat p end
+          end
+        end
+        p_expect(p, "op", "]")
+        pat = [ k = "ArrPat", elems = es ]
+      else
+        let id = p_eat p
+        if id.k != "id" and id.k != "kw" then
+          @.error ("js parse line " .. str (id.line) .. ": expected variable name")
+        end
+        let ann = skip_ts_type p
+        pat = [ k = "IdPat", name = id.v, ann = ann ]
+      end
+      var init = nil
+      if p_at(p, "op", "=") then
+        p_eat p
+        init = parse_assign p
+      end
+      decls:push [ pat = pat, init = init ]
+      if p_at(p, "op", ",") then p_eat p else running = false end
+    end
+    if eat_semi then p_eat_semi p end
+    [ k = "VarDecl", kind = kw.v, decls = decls, line = kw.line ]
+  end
+
+  parse_block = fun p do
+    let ln = (p_peek p).line
+    p_expect(p, "op", "{")
+    let stmts = grow ()
+    for not (p_at(p, "op", "}")) do
+      if (p_peek p).k == "eof" then @.error ("js parse line " .. str ln .. ": unterminated '{'") end
+      let s = parse_stmt p
+      if s.k != "Empty" then stmts:push s end
+    end
+    p_expect(p, "op", "}")
+    [ k = "Block", stmts = stmts, line = ln ]
+  end
+
+  fun parse_class p =
+    let ln = (p_eat p).line
+    let nm = (p_eat p).v
+    var sup = nil
+    if p_at(p, "kw", "extends") then
+      p_eat p
+      sup = (p_eat p).v
+    end
+    p_expect(p, "op", "{")
+    var ctor = nil
+    let methods = grow ()
+    for not (p_at(p, "op", "}")) do
+      if p_at(p, "op", ";") then p_eat p
+      else
+        let mt = p_eat p
+        let plist = parse_param_list p
+        let body = parse_block p
+        let fn_node = [ k = "Fn", name = mt.v, params = plist.params, rest = plist.rest, ret_ann = plist.ret_ann, body = body, line = mt.line ]
+        if mt.v == "constructor" then
+          ctor = fn_node
+        else
+          methods:push [ name = mt.v, fn = fn_node ]
+        end
+      end
+    end
+    p_expect(p, "op", "}")
+    [ k = "ClassDecl", name = nm, sup = sup, ctor = ctor, methods = methods, line = ln ]
+  end
+
+  parse_stmt = fun p do
+    let t = p_peek p
+    if t.k == "op" and t.v == ";" then p_eat p; return [ k = "Empty", line = t.line ] end
+    if t.k == "op" and t.v == "{" then return parse_block p end
+    if t.k == "kw" then
+      if t.v == "let" or t.v == "const" or t.v == "var" then
+        return parse_var_decl(p, true)
+      end
+      if t.v == "function" then
+        p_eat p
+        let id = p_eat p
+        let plist = parse_param_list p
+        let body = parse_block p
+        return [ k = "FnDecl", name = id.v, params = plist.params, rest = plist.rest, ret_ann = plist.ret_ann, body = body, line = t.line ]
+      end
+      if t.v == "class" then
+        return parse_class p
+      end
+      if t.v == "if" then
+        p_eat p
+        p_expect(p, "op", "(")
+        let cond = parse_expr p
+        p_expect(p, "op", ")")
+        let then_b = parse_stmt p
+        var else_b = nil
+        if p_at(p, "kw", "else") then p_eat p; else_b = parse_stmt p end
+        return [ k = "If", cond = cond, then_b = then_b, else_b = else_b, line = t.line ]
+      end
+      if t.v == "while" then
+        p_eat p
+        p_expect(p, "op", "(")
+        let cond = parse_expr p
+        p_expect(p, "op", ")")
+        return [ k = "While", cond = cond, body = parse_stmt p, line = t.line ]
+      end
+      if t.v == "do" then
+        p_eat p
+        let body = parse_stmt p
+        p_expect(p, "kw", "while")
+        p_expect(p, "op", "(")
+        let cond = parse_expr p
+        p_expect(p, "op", ")")
+        p_eat_semi p
+        return [ k = "DoWhile", body = body, cond = cond, line = t.line ]
+      end
+      if t.v == "for" then
+        p_eat p
+        p_expect(p, "op", "(")
+        -- Check `for (const/let/var x of iter)`
+        if (p_at(p, "kw", "const") or p_at(p, "kw", "let") or p_at(p, "kw", "var")) and
+           (p_peek(p, 2)).k == "kw" and (p_peek(p, 2)).v == "of" then
+          let dk = (p_eat p).v
+          let vname = (p_eat p).v
+          p_expect(p, "kw", "of")
+          let iter = parse_expr p
+          p_expect(p, "op", ")")
+          return [ k = "ForOf", kind = dk, name = vname, iter = iter, body = parse_stmt p, line = t.line ]
+        end
+        var init = nil
+        if not (p_at(p, "op", ";")) then
+          if p_at(p, "kw", "let") or p_at(p, "kw", "const") or p_at(p, "kw", "var") then
+            init = parse_var_decl(p, false)
+          else
+            init = parse_expr p
+          end
+        end
+        p_expect(p, "op", ";")
+        var cond = nil
+        if not (p_at(p, "op", ";")) then cond = parse_expr p end
+        p_expect(p, "op", ";")
+        var step = nil
+        if not (p_at(p, "op", ")")) then step = parse_expr p end
+        p_expect(p, "op", ")")
+        return [ k = "For", init = init, cond = cond, step = step, body = parse_stmt p, line = t.line ]
+      end
+      if t.v == "return" then
+        p_eat p
+        var expr = nil
+        if not (p_semi p) then expr = parse_expr p end
+        p_eat_semi p
+        return [ k = "Return", expr = expr, line = t.line ]
+      end
+      if t.v == "break" then
+        p_eat p; p_eat_semi p
+        return [ k = "Break", line = t.line ]
+      end
+      if t.v == "continue" then
+        p_eat p; p_eat_semi p
+        return [ k = "Continue", line = t.line ]
+      end
+      if t.v == "throw" then
+        p_eat p
+        let expr = parse_expr p
+        p_eat_semi p
+        return [ k = "Throw", expr = expr, line = t.line ]
+      end
+      if t.v == "try" then
+        p_eat p
+        let try_b = parse_block p
+        var catch_v = nil
+        var catch_b = nil
+        var fin_b = nil
+        if p_at(p, "kw", "catch") then
+          p_eat p
+          if p_at(p, "op", "(") then
+            p_eat p
+            catch_v = (p_eat p).v
+            p_expect(p, "op", ")")
+          end
+          catch_b = parse_block p
+        end
+        if p_at(p, "kw", "finally") then
+          p_eat p
+          fin_b = parse_block p
+        end
+        return [ k = "Try", try_b = try_b, catch_v = catch_v, catch_b = catch_b, fin_b = fin_b, line = t.line ]
+      end
+      if t.v == "switch" then
+        p_eat p
+        p_expect(p, "op", "(")
+        let disc = parse_expr p
+        p_expect(p, "op", ")")
+        p_expect(p, "op", "{")
+        let cases = grow ()
+        for not (p_at(p, "op", "}")) do
+          if (p_peek p).k == "eof" then @.error "js parse: unterminated switch" end
+          var test = nil
+          if p_at(p, "kw", "case") then
+            p_eat p; test = parse_expr p; p_expect(p, "op", ":")
+          else if p_at(p, "kw", "default") then
+            p_eat p; p_expect(p, "op", ":")
+          else
+            @.error ("js parse line " .. str (p_peek p).line .. ": expected 'case' or 'default'")
+          end
+          let cstmts = grow ()
+          for not (p_at(p, "kw", "case") or p_at(p, "kw", "default") or p_at(p, "op", "}")) do
+            let cs = parse_stmt p
+            if cs.k != "Empty" then cstmts:push cs end
+          end
+          cases:push [ test = test, stmts = cstmts ]
+        end
+        p_expect(p, "op", "}")
+        return [ k = "Switch", disc = disc, cases = cases, line = t.line ]
+      end
+    end
+    let e = parse_expr p
+    p_eat_semi p
+    [ k = "ExprStmt", expr = e, line = t.line ]
+  end
+
+  fun parse_js src =
+    let p = p_new (lex_js src)
+    let stmts = grow ()
+    for (p_peek p).k != "eof" do
+      let s = parse_stmt p
+      if s.k != "Empty" then stmts:push s end
+    end
+    [ k = "Program", stmts = stmts ]
+  end
+
+  -- ==========================================================================
+  -- 3. AST Static Scanners (Mutations, Loop Control, Pure-Loop Check)
+  -- ==========================================================================
+  fun note_lvalue_mut(e, out) =
+    if e == nil then return nil end
+    if e.k == "Id" then out.vars[e.name] = true
+    else if e.k == "Member" then
+      var root = e.obj
+      for root != nil and root.k == "Member" do root = root.obj end
+      if root != nil and root.k == "Id" then out.mut_objs[root.name] = true end
+    end
+  end
+
+  fun scan_expr_mut(e, out) =
+    if e == nil then return nil end
+    let k = e.k
+    if k == "Assign" then
+      note_lvalue_mut(e.l, out)
+      scan_expr_mut(e.l, out); scan_expr_mut(e.r, out)
+    else if k == "Update" then
+      note_lvalue_mut(e.arg, out)
+      scan_expr_mut(e.arg, out)
+    else if k == "Call" then
+      scan_expr_mut(e.callee, out)
+      for a in e.args do scan_expr_mut(a, out) end
+      if e.callee.k == "Member" and not e.callee.computed and
+         (e.callee.prop == "push" or e.callee.prop == "pop" or e.callee.prop == "fill" or e.callee.prop == "reverse") then
+        var root = e.callee.obj
+        for root != nil and root.k == "Member" do root = root.obj end
+        if root != nil and root.k == "Id" then out.mut_objs[root.name] = true end
+      end
+      out.has_call = true
+    else if k == "New" then
+      scan_expr_mut(e.callee, out)
+      for a in e.args do scan_expr_mut(a, out) end
+      out.has_call = true
+    else if k == "Binary" or k == "Logical" then
+      scan_expr_mut(e.l, out); scan_expr_mut(e.r, out)
+    else if k == "Unary" or k == "Spread" then
+      scan_expr_mut(if k == "Spread" then e.expr else e.arg end, out)
+    else if k == "Cond" then
+      scan_expr_mut(e.c, out); scan_expr_mut(e.t, out); scan_expr_mut(e.f, out)
+    else if k == "Member" then
+      scan_expr_mut(e.obj, out)
+      if e.computed then scan_expr_mut(e.prop, out) end
+    else if k == "Array" then
+      for el in e.elems do scan_expr_mut(el, out) end
+    else if k == "Object" then
+      for pr in e.props do
+        if pr.k == "Spread" then scan_expr_mut(pr.expr, out) else scan_expr_mut(pr.val, out) end
+      end
+    else if k == "Template" then
+      for ex in e.exprs do scan_expr_mut(ex, out) end
+    else if k == "Seq" then
+      for ex in e.exprs do scan_expr_mut(ex, out) end
+    end
+  end
+
+  fun scan_stmt_mut(s, out) =
+    if s == nil then return nil end
+    let k = s.k
+    if k == "Block" then
+      for st in s.stmts do scan_stmt_mut(st, out) end
+    else if k == "VarDecl" then
+      for d in s.decls do
+        if d.pat.k == "IdPat" then out.decls[d.pat.name] = true end
+        scan_expr_mut(d.init, out)
+      end
+    else if k == "If" then
+      scan_expr_mut(s.cond, out); scan_stmt_mut(s.then_b, out); scan_stmt_mut(s.else_b, out)
+    else if k == "While" or k == "DoWhile" then
+      scan_expr_mut(s.cond, out); scan_stmt_mut(s.body, out)
+    else if k == "For" then
+      if s.init != nil then
+        if s.init.k == "VarDecl" then scan_stmt_mut(s.init, out) else scan_expr_mut(s.init, out) end
+      end
+      scan_expr_mut(s.cond, out); scan_expr_mut(s.step, out); scan_stmt_mut(s.body, out)
+    else if k == "ForOf" then
+      out.decls[s.name] = true
+      scan_expr_mut(s.iter, out); scan_stmt_mut(s.body, out)
+    else if k == "Switch" then
+      scan_expr_mut(s.disc, out)
+      for cs in s.cases do
+        scan_expr_mut(cs.test, out)
+        for st in cs.stmts do scan_stmt_mut(st, out) end
+      end
+    else if k == "Try" then
+      scan_stmt_mut(s.try_b, out); scan_stmt_mut(s.catch_b, out); scan_stmt_mut(s.fin_b, out)
+    else if k == "Return" or k == "Throw" then
+      scan_expr_mut(s.expr, out)
+    else if k == "ExprStmt" then
+      scan_expr_mut(s.expr, out)
+    end
+  end
+
+  fun scan_mut s =
+    let out = [ vars = [], decls = [], mut_objs = [], has_call = false ]
+    scan_stmt_mut(s, out)
+    out
+  end
+
+  fun scan_ctrl(s, info) =
+    if s == nil then return nil end
+    let k = s.k
+    if k == "Break" then info.has_brk = true
+    else if k == "Continue" then info.has_cont = true
+    else if k == "Return" then info.has_ret = true
+    else if k == "Block" then for st in s.stmts do scan_ctrl(st, info) end
+    else if k == "If" then scan_ctrl(s.then_b, info); scan_ctrl(s.else_b, info)
+    else if k == "Try" then scan_ctrl(s.try_b, info); scan_ctrl(s.catch_b, info); scan_ctrl(s.fin_b, info)
+    else if k == "Switch" then
+      -- break inside switch targets switch, not outer loop; continue/return still propagate
+      let sub = [ has_brk = false, has_cont = false, has_ret = false ]
+      for cs in s.cases do
+        for st in cs.stmts do scan_ctrl(st, sub) end
+      end
+      if sub.has_cont then info.has_cont = true end
+      if sub.has_ret then info.has_ret = true end
+    end
+    -- Stop at nested loops & functions
+  end
+
+  fun scan_loop_ctrl s =
+    let info = [ has_brk = false, has_cont = false, has_ret = false ]
+    scan_ctrl(s, info)
+    info
+  end
+
+  fun scan_has_ret s =
+    if s == nil then return false end
+    let k = s.k
+    if k == "Return" then return true end
+    if k == "Block" then for st in s.stmts do if scan_has_ret st then return true end end
+    else if k == "If" then return scan_has_ret (s.then_b) or scan_has_ret (s.else_b)
+    else if k == "While" or k == "DoWhile" or k == "For" or k == "ForOf" then return scan_has_ret (s.body)
+    else if k == "Try" then return scan_has_ret (s.try_b) or scan_has_ret (s.catch_b) or scan_has_ret (s.fin_b)
+    else if k == "Switch" then
+      for cs in s.cases do for st in cs.stmts do if scan_has_ret st then return true end end end
+    end
+    false
+  end
+
+  fun needs_fn_ret_scope s =
+    if s == nil then return false end
+    let k = s.k
+    if k == "Block" then
+      for st in s.stmts do if needs_fn_ret_scope st then return true end end
+      return false
+    end
+    if k == "If" then return needs_fn_ret_scope (s.then_b) or needs_fn_ret_scope (s.else_b) end
+    if k == "Try" then return scan_has_ret (s.try_b) or scan_has_ret (s.catch_b) or scan_has_ret (s.fin_b) end
+    if k == "Switch" then
+      for cs in s.cases do for st in cs.stmts do if scan_has_ret st then return true end end end
+      return false
+    end
+    if k == "While" or k == "DoWhile" or k == "For" or k == "ForOf" then
+      let lc = scan_loop_ctrl (s.body)
+      if (lc.has_brk or lc.has_cont) and scan_has_ret (s.body) then return true end
+      return needs_fn_ret_scope (s.body)
+    end
+    false
+  end
+
+  -- ==========================================================================
+  -- 4. Online AST Partial Evaluator & Direct Quartz Emitter
+  -- ==========================================================================
+  let QZ_KWS = [
+    "let", "var", "in", "do", "end", "endall", "def", "fun",
+    "if", "then", "else", "for", "is", "and", "or", "not",
+    "nil", "true", "false", "print", "return", "defer",
+    "grow", "string", "table", "int", "dbl", "bool", "str", "meta", "type"
+  ]
+
+  fun is_qz_kw s =
+    for kw in QZ_KWS do if s == kw then return true end end
+    false
+  end
+
+  fun is_qz_ident_key s =
+    if not (s is string) or s.len == 0 or s.len > 32 then return false end
+    let c0 = s[0]
+    if not ((c0 >= "a"[0] and c0 <= "z"[0]) or (c0 >= "A"[0] and c0 <= "Z"[0]) or c0 == "_"[0]) then return false end
+    var i = 1
+    for i < s.len do
+      let c = s[i]
+      if not ((c >= "a"[0] and c <= "z"[0]) or (c >= "A"[0] and c <= "Z"[0]) or (c >= "0"[0] and c <= "9"[0]) or c == "_"[0]) then
+        return false
+      end
+      i = i + 1
+    end
+    not (is_qz_kw s)
+  end
+
+  fun emit_qz_str s =
+    let b = string:new ()
+    b:byte 34
+    var i = 0
+    let n = s.len
+    for i < n do
+      let ch = s[i]
+      if ch == 34 then b:put "\\\""
+      else if ch == 92 then b:put "\\\\"
+      else if ch == 10 then b:put "\\n"
+      else if ch == 13 then b:put "\\r"
+      else if ch == 9 then b:put "\\t"
+      else if ch == 0 then b:put "\\0"
+      else b:byte ch end
+      i = i + 1
+    end
+    b:byte 34
+    string b
+  end
+
+  fun safe_short s =
+    let b = string:new ()
+    var i = 0
+    let lim = if s.len > 14 then 14 else s.len end
+    for i < lim do
+      let c = s[i]
+      if (c >= "a"[0] and c <= "z"[0]) or (c >= "A"[0] and c <= "Z"[0]) or (c >= "0"[0] and c <= "9"[0]) or c == "_"[0] then
+        b:byte c
+      else
+        b:byte ("_"[0])
+      end
+      i = i + 1
+    end
+    string b
+  end
+
+  fun pe_new opts =
+    let use_pe = if opts != nil and opts.pe == false then false else true end
+    let top = [ vars = [], parent = nil ]
+    -- Seed static globals in top scope
+    let env = js_make_env ()
+    for f in @.fields env do
+      top.vars[f.name] = [ k = "R", code = f.name, ty = if f.name == "Math" then "math" else "any" end, prec = 100 ]
+    end
+    top.vars["undefined"] = [ k = "K", v = nil, ty = "undef" ]
+    top.vars["null"]      = [ k = "K", v = __js_null, ty = "null" ]
+    top.vars["Infinity"]  = [ k = "K", v = __js_inf, ty = "dbl" ]
+    top.vars["NaN"]       = [ k = "K", v = __js_nan, ty = "dbl" ]
+    top.vars["Math"]      = [ k = "K", v = Math, ty = "math_ns" ]
+    [
+      pe           = use_pe,
+      nid          = 0,
+      hoist        = string:new (),
+      out          = string:new (),
+      ind          = "",
+      env          = top,
+      in_res_cf    = 0,
+      cur_class    = nil,
+      cur_this     = nil,
+      brk_tok      = nil,
+      cont_tok     = nil,
+      ret_tok      = nil,
+      ret_used     = false,
+      brk_used     = false,
+      cont_used    = false,
+      dry_run      = false,
+      dry_emitted  = false,
+      discard_expr = false,
+      top_r_count  = 0,
+      pe_steps     = 0,
+      pe_step_max  = 4000,
+      pe_loop_max  = 128,
+      pe_depth     = 0,
+      stats        = [
+        folded_exprs    = 0,
+        folded_branches = 0,
+        folded_loops    = 0,
+        folded_calls    = 0,
+        virtual_hits    = 0
+      ]
+    ]
+  end
+
+  fun fresh_id(st, hint) =
+    let id = st.nid; st.nid = st.nid + 1
+    "_j" .. str id .. "_" .. safe_short hint
+  end
+
+  fun emit_line(st, line) =
+    if st.dry_run then st.dry_emitted = true; return nil end
+    if st.env.parent == nil and (line:starts_with "let " or line:starts_with "var ") then
+      st.top_r_count = st.top_r_count + 1
+    end
+    st.out:put (st.ind)
+    st.out:put line
+    st.out:byte 10
+  end
+
+  fun scope_push(st, outer) =
+    [ vars = [], parent = outer ]
+  end
+
+  fun env_find_cell(env, name) =
+    var cur = env
+    for cur != nil do
+      let c = cur.vars[name]
+      if c != nil then return [ cell = c, scope = cur ] end
+      cur = cur.parent
+    end
+    nil
+  end
+
+  fun env_get(st, name) =
+    let hit = env_find_cell(st.env, name)
+    if hit != nil then return hit.cell end
+    nil
+  end
+
+  fun env_set_existing(st, name, av) =
+    let hit = env_find_cell(st.env, name)
+    if hit != nil then
+      hit.scope.vars[name] = av
+      return true
+    end
+    false
+  end
+
+  fun wrap_prec(r, min_p) =
+    if r.prec < min_p then "(" .. r.code .. ")" else r.code end
+  end
+
+  fun is_num_ty ty = ty == "int" or ty == "dbl" or ty == "num"
+
+  fun widen_ty(t1, t2) =
+    if t1 == t2 then return t1 end
+    if is_num_ty t1 and is_num_ty t2 then return "num" end
+    "any"
+  end
+
+  fun ann_to_ty ann =
+    if ann == "int" then return "int" end
+    if ann == "dbl" then return "dbl" end
+    if ann == "number" then return "num" end
+    if ann == "string" or ann == "str" then return "str" end
+    if ann == "boolean" or ann == "bool" then return "bool" end
+    "any"
+  end
+
+  fun ty_to_qz_ann ty =
+    if ty == "int" then return ": int" end
+    if ty == "dbl" then return ": dbl" end
+    if ty == "str" then return ": string" end
+    if ty == "bool" then return ": bool" end
+    ""
+  end
+
+  fun abs_ty av =
+    if av.k == "K" then return av.ty end
+    if av.k == "V" then return if av.vkind == "arr" then "arr" else "obj" end end
+    av.ty
+  end
+
+  fun k_to_qz av =
+    let t = av.ty
+    if t == "undef" then return [ k = "R", code = "nil", ty = "undef", prec = 100 ] end
+    if t == "null" then return [ k = "R", code = "__js_null", ty = "null", prec = 100 ] end
+    if t == "bool" then return [ k = "R", code = if av.v then "true" else "false" end, ty = "bool", prec = 100 ] end
+    if t == "int" then
+      let s = str (av.v)
+      return [ k = "R", code = s, ty = "int", prec = if av.v < 0 then 95 else 100 end ]
+    end
+    if t == "dbl" then
+      if av.v != av.v then return [ k = "R", code = "__js_nan", ty = "dbl", prec = 100 ] end
+      if av.v == __js_inf then return [ k = "R", code = "__js_inf", ty = "dbl", prec = 100 ] end
+      if av.v == -__js_inf then return [ k = "R", code = "(-__js_inf)", ty = "dbl", prec = 100 ] end
+      var s = str (av.v)
+      if s:find "." < 0 and s:find "e" < 0 and s:find "E" < 0 then s = s .. ".0" end
+      return [ k = "R", code = s, ty = "dbl", prec = if av.v < 0.0 then 95 else 100 end ]
+    end
+    if t == "str" then return [ k = "R", code = emit_qz_str (av.v), ty = "str", prec = 100 ] end
+    if t == "math_ns" then return [ k = "R", code = "Math", ty = "obj", prec = 100 ] end
+    if t == "math_fn" then return [ k = "R", code = "Math." .. av.v.name, ty = "fn", prec = 100 ] end
+    [ k = "R", code = "nil", ty = "any", prec = 100 ]
+  end
+
+  var emit_fn_closure = nil
+  var pe_eval_expr = nil
+  var pe_exec_stmt = nil
+  var pe_exec_block = nil
+
+  fun to_res(st, av) =
+    if av.k == "R" then return av end
+    if av.k == "K" then
+      if av.ty == "fn" then
+        let qn = emit_fn_closure(st, av.v)
+        return [ k = "R", code = qn, ty = "fn", prec = 100 ]
+      end
+      return k_to_qz av
+    end
+    -- Virtual container materializes lazily on escape
+    if av.escaped then
+      return [ k = "R", code = av.qz_name, ty = if av.vkind == "arr" then "arr" else "obj" end, prec = 100 ]
+    end
+    let qn = fresh_id(st, av.vkind)
+    av.escaped = true
+    av.qz_name = qn
+    if av.vkind == "arr" then
+      if av.elems.len == 0 then
+        emit_line(st, "let " .. qn .. " = grow ()")
+      else
+        let parts = grow ()
+        for el in av.elems do
+          parts:push ((to_res(st, el)).code)
+        end
+        emit_line(st, "let " .. qn .. " = [ " .. strings.join parts ", " .. " ]")
+      end
+      return [ k = "R", code = qn, ty = "arr", prec = 100 ]
+    end
+    let qfields = grow ()
+    let dyn_sets = grow ()
+    for f in @.fields (av.fields) do
+      let rv = to_res(st, f.val)
+      if is_qz_ident_key (f.name) then
+        qfields:push (f.name .. " = " .. rv.code)
+      else
+        dyn_sets:push [ k = f.name, v = rv.code ]
+      end
+    end
+    if qfields.len == 0 then
+      emit_line(st, "let " .. qn .. " = []")
+    else
+      emit_line(st, "let " .. qn .. " = [ " .. strings.join qfields ", " .. " ]")
+    end
+    for ds in dyn_sets do
+      emit_line(st, qn .. "[" .. emit_qz_str (ds.k) .. "] = " .. ds.v)
+    end
+    [ k = "R", code = qn, ty = "obj", prec = 100 ]
+  end
+
+  fun clone_abs av =
+    if av == nil then return nil end
+    if av.k == "K" or av.k == "R" then return av end
+    -- Clone virtual container if not escaped
+    if av.escaped then return av end
+    let nf = []
+    for f in @.fields (av.fields) do nf[f.name] = clone_abs (f.val) end
+    let ne = grow ()
+    for el in av.elems do ne:push (clone_abs el) end
+    [ k = "V", vkind = av.vkind, fields = nf, elems = ne, escaped = false, qz_name = nil, mutated = av.mutated, cf_depth = av.cf_depth ]
+  end
+
+  fun clone_env env =
+    if env == nil then return nil end
+    let nv = []
+    for f in @.fields (env.vars) do nv[f.name] = clone_abs (f.val) end
+    [ vars = nv, parent = clone_env (env.parent) ]
+  end
+
+  fun v_uses_var(av, qcode) =
+    if av == nil then return false end
+    if av.k == "R" then return av.code:find qcode >= 0 end
+    if av.k == "V" and not (av.escaped) then
+      for f in @.fields (av.fields) do if v_uses_var(f.val, qcode) then return true end end
+      for el in av.elems do if v_uses_var(el, qcode) then return true end end
+    end
+    false
+  end
+
+  fun demote_v_using_var(st, qcode) =
+    if not (st.pe) or qcode == nil then return nil end
+    var cur = st.env
+    for cur != nil do
+      for f in @.fields (cur.vars) do
+        if f.val.k == "V" and not (f.val.escaped) and v_uses_var(f.val, qcode) then
+          cur.vars[f.name] = to_res(st, f.val)
+        end
+      end
+      cur = cur.parent
+    end
+  end
+
+  fun demote_mutated(st, mut_info) =
+    if not (st.pe) then return nil end
+    -- Demote any K/V variable assigned inside residual control flow to a Quartz `var`
+    for f in @.fields (mut_info.vars) do
+      let name = f.name
+      if not (mut_info.decls[name] == true) then
+        let hit = env_find_cell(st.env, name)
+        if hit != nil then
+          let av = hit.cell
+          if av.k == "K" and av.ty != "fn" and av.ty != "math_ns" and av.ty != "math_fn" then
+            let rv = k_to_qz av
+            let qn = fresh_id(st, name)
+            emit_line(st, "var " .. qn .. " = " .. rv.code)
+            let wty = if is_num_ty (rv.ty) then "num" else "any" end
+            hit.scope.vars[name] = [ k = "R", code = qn, ty = wty, prec = 100, is_var = true ]
+          else if av.k == "V" then
+            let rv = to_res(st, av)
+            let qn = fresh_id(st, name)
+            emit_line(st, "var " .. qn .. " = " .. rv.code)
+            hit.scope.vars[name] = [ k = "R", code = qn, ty = rv.ty, prec = 100, is_var = true ]
+          else if av.k == "R" and av.is_var != true and av.ty != "fn" and av.ty != "math" then
+            -- If it was emitted as `let` (e.g. parameter or const), bind a mutable `var` shadow
+            let qn = fresh_id(st, name)
+            emit_line(st, "var " .. qn .. " = " .. av.code)
+            hit.scope.vars[name] = [ k = "R", code = qn, ty = av.ty, prec = 100, is_var = true ]
+          end
+        end
+      end
+    end
+    -- Materialize any Virtual object/array whose properties/elements are mutated inside residual CF
+    for f in @.fields (mut_info.mut_objs) do
+      let hit = env_find_cell(st.env, f.name)
+      if hit != nil and hit.cell.k == "V" and not (hit.cell.escaped) then
+        let _ = to_res(st, hit.cell)
+      end
+    end
+    -- If residual CF contains calls, materialize any outer Virtuals that could be aliased
+    if mut_info.has_call then
+      var cur = st.env
+      for cur != nil do
+        for f in @.fields (cur.vars) do
+          if f.val.k == "V" and not (f.val.escaped) then
+            let _ = to_res(st, f.val)
+          end
+        end
+        cur = cur.parent
+      end
+    end
+  end
+
+  fun ensure_var_binding(st, name, r_init) =
+    let qn = fresh_id(st, name)
+    emit_line(st, "var " .. qn .. " = " .. r_init.code)
+    [ k = "R", code = qn, ty = r_init.ty, prec = 100, is_var = true ]
+  end
+
+  fun bind_var(st, name, av, is_const) =
+    if av.k == "R" then
+      if av.is_const == true and is_const then
+        st.env.vars[name] = av
+        return av
+      end
+      let qn = fresh_id(st, name)
+      let kw = if is_const then "let " else "var " end
+      emit_line(st, kw .. qn .. " = " .. av.code)
+      let bound = [ k = "R", code = qn, ty = av.ty, prec = 100, is_var = not is_const ]
+      st.env.vars[name] = bound
+      return bound
+    end
+    -- K or V stays symbolic/virtual in env while `st.pe` is enabled and not inside residual CF
+    if st.pe then
+      st.env.vars[name] = av
+      return av
+    end
+    let rv = to_res(st, av)
+    let qn = fresh_id(st, name)
+    let kw = if is_const then "let " else "var " end
+    emit_line(st, kw .. qn .. " = " .. rv.code)
+    let bound = [ k = "R", code = qn, ty = rv.ty, prec = 100, is_var = not is_const ]
+    st.env.vars[name] = bound
+    bound
+  end
+
+  -- ── Known Expression Evaluation ───────────────────────────────────────────
+  fun eval_k_unary(op, k) =
+    let v = k.v
+    if op == "typeof" then return [ k = "K", v = __js_typeof v, ty = "str" ] end
+    if op == "void" then return [ k = "K", v = nil, ty = "undef" ] end
+    if op == "!" then return [ k = "K", v = not (__js_truthy v), ty = "bool" ] end
+    if op == "~" then return [ k = "K", v = ~(__js_bit32 v), ty = "int" ] end
+    if op == "-" then
+      let n = __js_num v
+      return [ k = "K", v = -n, ty = if n is int then "int" else "dbl" end ]
+    end
+    if op == "+" then
+      let n = __js_num v
+      return [ k = "K", v = n, ty = if n is int then "int" else "dbl" end ]
+    end
+    nil
+  end
+
+  fun eval_k_binary(op, kl, kr) =
+    let a = kl.v; let b = kr.v
+    if op == "+" then
+      let res = __js_add(a, b)
+      let ty = if res is string then "str" else if res is int then "int" else "dbl" end
+      return [ k = "K", v = res, ty = ty ]
+    end
+    if op == "===" then return [ k = "K", v = (a == b), ty = "bool" ] end
+    if op == "!==" then return [ k = "K", v = (a != b), ty = "bool" ] end
+    if op == "==" then return [ k = "K", v = __js_eq(a, b), ty = "bool" ] end
+    if op == "!=" then return [ k = "K", v = not (__js_eq(a, b)), ty = "bool" ] end
+    if op == "-" then
+      let r = __js_num a - __js_num b
+      return [ k = "K", v = r, ty = if r is int then "int" else "dbl" end ]
+    end
+    if op == "*" then
+      let r = __js_num a * __js_num b
+      return [ k = "K", v = r, ty = if r is int then "int" else "dbl" end ]
+    end
+    if op == "/" then
+      let na = dbl (__js_num a); let nb = dbl (__js_num b)
+      return [ k = "K", v = na / nb, ty = "dbl" ]
+    end
+    if op == "%" then
+      let na = __js_num a; let nb = __js_num b
+      if na is int and nb is int and nb != 0 then
+        return [ k = "K", v = na % nb, ty = "int" ]
+      end
+      let r = JS_LIBM.fmod(dbl na, dbl nb)
+      return [ k = "K", v = r, ty = "dbl" ]
+    end
+    if op == "**" then
+      let r = __js_pow(a, b)
+      return [ k = "K", v = r, ty = if r is int then "int" else "dbl" end ]
+    end
+    if op == "<" then return [ k = "K", v = (__js_num a < __js_num b), ty = "bool" ] end
+    if op == "<=" then return [ k = "K", v = (__js_num a <= __js_num b), ty = "bool" ] end
+    if op == ">" then return [ k = "K", v = (__js_num a > __js_num b), ty = "bool" ] end
+    if op == ">=" then return [ k = "K", v = (__js_num a >= __js_num b), ty = "bool" ] end
+    if op == "&" then return [ k = "K", v = __js_bit32 a & __js_bit32 b, ty = "int" ] end
+    if op == "|" then return [ k = "K", v = __js_bit32 a | __js_bit32 b, ty = "int" ] end
+    if op == "^" then return [ k = "K", v = __js_bit32 a ^ __js_bit32 b, ty = "int" ] end
+    if op == "<<" then return [ k = "K", v = __js_bit32 a << (__js_bit32 b & 31), ty = "int" ] end
+    if op == ">>" then return [ k = "K", v = __js_bit32 a >> (__js_bit32 b & 31), ty = "int" ] end
+    if op == ">>>" then
+      let r = __js_ushr(a, b)
+      return [ k = "K", v = r, ty = if r is int then "int" else "dbl" end ]
+    end
+    nil
+  end
+
+  -- ── Residual Expression Codegen ───────────────────────────────────────────
+  fun emit_res_truthy(st, r) =
+    if r.ty == "bool" then return r end
+    if r.ty == "int" then return [ k = "R", code = "(" .. wrap_prec(r, 30) .. " != 0)", ty = "bool", prec = 30 ] end
+    if r.ty == "str" then return [ k = "R", code = "(" .. wrap_prec(r, 100) .. ".len != 0)", ty = "bool", prec = 30 ] end
+    if r.ty == "arr" or r.ty == "obj" then return [ k = "R", code = "true", ty = "bool", prec = 100 ] end
+    [ k = "R", code = "__js_truthy (" .. r.code .. ")", ty = "bool", prec = 100 ]
+  end
+
+  fun emit_res_unary(st, op, r) =
+    if op == "!" then
+      let b = emit_res_truthy(st, r)
+      return [ k = "R", code = "not (" .. b.code .. ")", ty = "bool", prec = 95 ]
+    end
+    if op == "-" then
+      if is_num_ty (r.ty) then
+        return [ k = "R", code = "-" .. wrap_prec(r, 95), ty = r.ty, prec = 95 ]
+      end
+      return [ k = "R", code = "-(__js_num (" .. r.code .. "))", ty = "num", prec = 95 ]
+    end
+    if op == "+" then
+      if is_num_ty (r.ty) then return r end
+      return [ k = "R", code = "__js_num (" .. r.code .. ")", ty = "num", prec = 100 ]
+    end
+    if op == "~" then
+      if r.ty == "int" then
+        return [ k = "R", code = "~" .. wrap_prec(r, 95), ty = "int", prec = 95 ]
+      end
+      return [ k = "R", code = "~(__js_bit32 (" .. r.code .. "))", ty = "int", prec = 95 ]
+    end
+    if op == "typeof" then
+      if is_num_ty (r.ty) then return [ k = "R", code = "\"number\"", ty = "str", prec = 100 ] end
+      if r.ty == "bool" then return [ k = "R", code = "\"boolean\"", ty = "str", prec = 100 ] end
+      if r.ty == "str" then return [ k = "R", code = "\"string\"", ty = "str", prec = 100 ] end
+      return [ k = "R", code = "__js_typeof (" .. r.code .. ")", ty = "str", prec = 100 ]
+    end
+    if op == "void" then
+      if r.code != "nil" then emit_line(st, "let _ = " .. r.code) end
+      return [ k = "R", code = "nil", ty = "undef", prec = 100 ]
+    end
+    [ k = "R", code = "nil", ty = "any", prec = 100 ]
+  end
+
+  fun emit_res_binary(st, op, l, r) =
+    if op == "+" then
+      if is_num_ty (l.ty) and is_num_ty (r.ty) then
+        let ty = if l.ty == "dbl" or r.ty == "dbl" then "dbl" else if l.ty == "int" and r.ty == "int" then "int" else "num" end
+        return [ k = "R", code = wrap_prec(l, 80) .. " + " .. wrap_prec(r, 81), ty = ty, prec = 80 ]
+      end
+      if l.ty == "str" and r.ty == "str" then
+        return [ k = "R", code = wrap_prec(l, 80) .. " .. " .. wrap_prec(r, 81), ty = "str", prec = 80 ]
+      end
+      if l.ty == "str" or r.ty == "str" then
+        let lc = if l.ty == "str" then wrap_prec(l, 80) else "__js_str (" .. l.code .. ")" end
+        let rc = if r.ty == "str" then wrap_prec(r, 81) else "__js_str (" .. r.code .. ")" end
+        return [ k = "R", code = lc .. " .. " .. rc, ty = "str", prec = 80 ]
+      end
+      return [ k = "R", code = "__js_add(" .. l.code .. ", " .. r.code .. ")", ty = "any", prec = 100 ]
+    end
+    if op == "-" or op == "*" then
+      let lc = if is_num_ty (l.ty) then wrap_prec(l, if op == "*" then 90 else 80 end) else "__js_num (" .. l.code .. ")" end
+      let rc = if is_num_ty (r.ty) then wrap_prec(r, if op == "*" then 91 else 81 end) else "__js_num (" .. r.code .. ")" end
+      let ty = if l.ty == "dbl" or r.ty == "dbl" then "dbl" else if l.ty == "int" and r.ty == "int" then "int" else "num" end
+      let p = if op == "*" then 90 else 80 end
+      return [ k = "R", code = lc .. " " .. op .. " " .. rc, ty = ty, prec = p ]
+    end
+    if op == "/" then
+      let lc = if l.ty == "dbl" then wrap_prec(l, 90) else "dbl (" .. (if is_num_ty (l.ty) then l.code else "__js_num (" .. l.code .. ")" end) .. ")" end
+      let rc = if r.ty == "dbl" then wrap_prec(r, 91) else "dbl (" .. (if is_num_ty (r.ty) then r.code else "__js_num (" .. r.code .. ")" end) .. ")" end
+      return [ k = "R", code = lc .. " / " .. rc, ty = "dbl", prec = 90 ]
+    end
+    if op == "%" then
+      if l.ty == "int" and r.ty == "int" then
+        return [ k = "R", code = wrap_prec(l, 90) .. " % " .. wrap_prec(r, 91), ty = "int", prec = 90 ]
+      end
+      let lc = if is_num_ty (l.ty) then l.code else "__js_num (" .. l.code .. ")" end
+      let rc = if is_num_ty (r.ty) then r.code else "__js_num (" .. r.code .. ")" end
+      return [ k = "R", code = "JS_LIBM.fmod(dbl (" .. lc .. "), dbl (" .. rc .. "))", ty = "dbl", prec = 100 ]
+    end
+    if op == "**" then
+      return [ k = "R", code = "__js_pow(" .. l.code .. ", " .. r.code .. ")", ty = "num", prec = 100 ]
+    end
+    if op == "===" or op == "!==" then
+      let qop = if op == "===" then "==" else "!=" end
+      return [ k = "R", code = wrap_prec(l, 30) .. " " .. qop .. " " .. wrap_prec(r, 31), ty = "bool", prec = 30 ]
+    end
+    if op == "==" or op == "!=" then
+      if (l.ty == r.ty and (is_num_ty (l.ty) or l.ty == "bool" or l.ty == "str")) or (is_num_ty (l.ty) and is_num_ty (r.ty)) then
+        return [ k = "R", code = wrap_prec(l, 30) .. " " .. op .. " " .. wrap_prec(r, 31), ty = "bool", prec = 30 ]
+      end
+      let call = "__js_eq(" .. l.code .. ", " .. r.code .. ")"
+      return [ k = "R", code = if op == "==" then call else "not (" .. call .. ")" end, ty = "bool", prec = if op == "==" then 100 else 95 end ]
+    end
+    if op == "<" or op == "<=" or op == ">" or op == ">=" then
+      let lc = if is_num_ty (l.ty) or l.ty == "str" then wrap_prec(l, 30) else "__js_num (" .. l.code .. ")" end
+      let rc = if is_num_ty (r.ty) or r.ty == "str" then wrap_prec(r, 31) else "__js_num (" .. r.code .. ")" end
+      return [ k = "R", code = lc .. " " .. op .. " " .. rc, ty = "bool", prec = 30 ]
+    end
+    if op == "&" or op == "|" or op == "^" or op == "<<" or op == ">>" then
+      let p = if op == "|" then 40 else if op == "^" then 50 else if op == "&" then 60 else 70 end
+      let lc = if l.ty == "int" then wrap_prec(l, p) else "__js_bit32 (" .. l.code .. ")" end
+      let rc0 = if r.ty == "int" then wrap_prec(r, p + 1) else "__js_bit32 (" .. r.code .. ")" end
+      let rc = if op == "<<" or op == ">>" then "(" .. rc0 .. " & 31)" else rc0 end
+      return [ k = "R", code = lc .. " " .. op .. " " .. rc, ty = "int", prec = p ]
+    end
+    if op == ">>>" then
+      return [ k = "R", code = "__js_ushr(" .. l.code .. ", " .. r.code .. ")", ty = "num", prec = 100 ]
+    end
+    [ k = "R", code = "nil", ty = "any", prec = 100 ]
+  end
+
+  -- ── Pure Function Compile-Time Evaluation ─────────────────────────────────
+  fun try_eval_fn_call(st, fn_val, arg_avs) =
+    if not (st.pe) or st.pe_depth >= 12 or st.pe_steps >= st.pe_step_max then
+      return nil
+    end
+    let fn_info = fn_val.v
+    let fnode = fn_info.node
+    if fnode.rest != nil or fnode.params.len != arg_avs.len then return nil end
+    for a in arg_avs do if a.k != "K" then return nil end end
+    let m = scan_mut (fnode.body)
+    if m.has_call then return nil end
+    -- Check no external mutation outside function
+    for vf in @.fields (m.vars) do
+      if m.decls[vf.name] != true then
+        var is_p = false
+        for pr in fnode.params do if pr.name == vf.name then is_p = true end end
+        if not is_p then return nil end
+      end
+    end
+    for mo in @.fields (m.mut_objs) do
+      if m.decls[mo.name] != true then return nil end
+    end
+
+    let saved_env = st.env
+    let saved_dry = st.dry_run
+    let saved_de  = st.dry_emitted
+    let saved_cf  = st.in_res_cf
+    let saved_out = st.out
+    st.env = scope_push(st, clone_env (fn_info.env))
+    st.dry_run = true
+    st.dry_emitted = false
+    st.in_res_cf = 0
+    st.out = string:new ()
+    st.pe_depth = st.pe_depth + 1
+    var ok = true
+    var pi = 0
+    for pi < fnode.params.len do
+      st.env.vars[fnode.params[pi].name] = arg_avs[pi]
+      pi = pi + 1
+    end
+    var ret_val = [ k = "K", v = nil, ty = "undef" ]
+    var i = 0
+    let stmts = fnode.body.stmts
+    var done = false
+    for i < stmts.len and not done and ok do
+      st.pe_steps = st.pe_steps + 1
+      if st.pe_steps > st.pe_step_max then ok = false
+      else
+        let s = stmts[i]
+        if s.k == "Return" then
+          if s.expr != nil then
+            let rv = pe_eval_expr(st, s.expr)
+            if rv.k != "K" then ok = false else ret_val = rv end
+          end
+          done = true
+        else
+          let res = pe_exec_stmt(st, s)
+          if res != nil and res.k == "Return" then
+            if res.val.k != "K" then ok = false else ret_val = res.val end
+            done = true
+          else if st.dry_emitted or st.out.len > 0 or st.in_res_cf > 0 then
+            ok = false
+          end
+        end
+      end
+      i = i + 1
+    end
+    st.pe_depth = st.pe_depth - 1
+    st.env = saved_env
+    st.dry_run = saved_dry
+    st.dry_emitted = saved_de
+    st.in_res_cf = saved_cf
+    st.out = saved_out
+    if ok then
+      st.stats.folded_calls = st.stats.folded_calls + 1
+      return ret_val
+    end
+    nil
+  end
+
+  -- ── Lazy Quartz Function Closure Emission ─────────────────────────────────
+  emit_fn_closure = fun (st, fn_info) do
+    if fn_info.qz_name != nil then return fn_info.qz_name end
+    let fnode = fn_info.node
+    let qn = fresh_id(st, if fnode.name != nil then fnode.name else "fn" end)
+    fn_info.qz_name = qn
+
+    let saved_env  = st.env
+    let saved_out  = st.out
+    let saved_ind  = st.ind
+    let saved_cf   = st.in_res_cf
+    let saved_dry  = st.dry_run
+    let saved_cls  = st.cur_class
+    let saved_this = st.cur_this
+    let saved_brk  = st.brk_tok
+    let saved_cnt  = st.cont_tok
+    let saved_rt   = st.ret_tok
+    let saved_ru   = st.ret_used
+
+    let is_hoisted = fn_info.is_method == true or (fn_info.env.parent == nil and st.top_r_count == 0)
+    let base_ind = if is_hoisted then "  "
+                   else if fn_info.blk_fwd != nil then fn_info.blk_ind
+                   else saved_ind end
+
+    st.out = string:new ()
+    st.ind = base_ind .. "  "
+    st.dry_run = false
+    st.in_res_cf = 0
+    st.cur_class = fn_info.cls
+    st.cur_this  = nil
+    st.brk_tok   = nil
+    st.cont_tok  = nil
+    st.ret_tok   = nil
+    st.ret_used  = false
+
+    -- Build function scope using captured env with all outer K/V still visible as read-only
+    -- (outer mutable R vars remain in parent env; any outer K/V mutated in body gets demoted)
+    st.env = scope_push(st, fn_info.env)
+
+    let pnames = grow ()
+    let p_vars = grow ()
+    var has_def = false
+    for pr in fnode.params do
+      if pr.def_val != nil then has_def = true end
+    end
+    if fn_info.is_method then
+      pnames:push "self"
+      st.cur_this = "self"
+    end
+    let bmut = scan_mut (fnode.body)
+    if has_def then
+      let args_nm = fresh_id(st, "args")
+      pnames:push (args_nm .. "...")
+      var pi = 0
+      for pr in fnode.params do
+        let mn = fresh_id(st, pr.name)
+        let pty = ann_to_ty (pr.ann)
+        emit_line(st, "var " .. mn .. " = if " .. args_nm .. ".len > " .. str pi .. " then " .. args_nm .. "[" .. str pi .. "] else nil end")
+        if pr.def_val != nil then
+          let dv = to_res(st, pe_eval_expr(st, pr.def_val))
+          emit_line(st, "if " .. mn .. " == nil then " .. mn .. " = " .. dv.code .. " end")
+        end
+        st.env.vars[pr.name] = [ k = "R", code = mn, ty = pty, prec = 100, is_var = true ]
+        pi = pi + 1
+      end
+      if fnode.rest != nil then
+        let rn = fresh_id(st, fnode.rest)
+        let ri = fresh_id(st, "ri")
+        emit_line(st, "let " .. rn .. " = grow ()")
+        emit_line(st, "var " .. ri .. " = " .. str (fnode.params.len))
+        emit_line(st, "for " .. ri .. " < " .. args_nm .. ".len do " .. rn .. ":push (" .. args_nm .. "[" .. ri .. "]); " .. ri .. " = " .. ri .. " + 1 end")
+        st.env.vars[fnode.rest] = [ k = "R", code = rn, ty = "arr", prec = 100, is_var = false ]
+      end
+    else
+      for pr in fnode.params do
+        let pn = fresh_id(st, pr.name)
+        let pty = ann_to_ty (pr.ann)
+        pnames:push (pn .. ty_to_qz_ann pty)
+        let pav = [ k = "R", code = pn, ty = pty, prec = 100, is_var = false ]
+        st.env.vars[pr.name] = pav
+        p_vars:push [ orig = pr.name, qn = pn, def_val = nil, ty = pty ]
+      end
+      if fnode.rest != nil then
+        let rn = fresh_id(st, fnode.rest)
+        pnames:push (rn .. "...")
+        st.env.vars[fnode.rest] = [ k = "R", code = rn, ty = "arr", prec = 100, is_var = false ]
+      end
+      -- Check if body assigns to parameters
+      for pv in p_vars do
+        if bmut.vars[pv.orig] == true then
+          let mn = fresh_id(st, pv.orig)
+          emit_line(st, "var " .. mn .. " = " .. pv.qn)
+          st.env.vars[pv.orig] = [ k = "R", code = mn, ty = pv.ty, prec = 100, is_var = true ]
+        end
+      end
+    end
+
+    -- If body has returns inside scoped constructs (try/switch/loops with break or continue), wrap body in `@.scope`
+    let needs_ret_scope = needs_fn_ret_scope (fnode.body)
+    if needs_ret_scope then
+      let rtok = fresh_id(st, "rtok")
+      st.ret_tok = rtok
+      emit_line(st, "let " .. rtok .. " = []")
+      emit_line(st, "@.scope(" .. rtok .. ", nil, fun () do")
+      st.ind = st.ind .. "  "
+    end
+
+    pe_exec_block(st, fnode.body, false)
+
+    if needs_ret_scope then
+      st.ind = base_ind .. "  "
+      emit_line(st, "end)")
+    end
+
+    let body_str = string (st.out)
+    if is_hoisted then
+      let hdr = if pnames.len == 0 then "fun " .. qn .. " () ="
+                else if pnames.len == 1 and not has_def and fnode.rest == nil and fnode.params.len == 1 and fnode.params[0].ann == nil then
+                  "fun " .. qn .. " " .. pnames[0] .. " ="
+                else
+                  "fun " .. qn .. "(" .. strings.join pnames ", " .. ")" .. ty_to_qz_ann (ann_to_ty (fnode.ret_ann)) .. " ="
+                end
+      st.hoist:put (hdr .. "\n")
+      st.hoist:put body_str
+      st.hoist:put "end\n"
+    else
+      let hdr = if pnames.len == 0 then "fun () do"
+                else if pnames.len == 1 and not has_def and fnode.rest == nil and fnode.params.len == 1 and fnode.params[0].ann == nil then
+                  "fun " .. pnames[0] .. " do"
+                else
+                  "fun (" .. strings.join pnames ", " .. ")" .. ty_to_qz_ann (ann_to_ty (fnode.ret_ann)) .. " do"
+                end
+      if fn_info.blk_fwd != nil then
+        fn_info.blk_fwd:put (base_ind .. "var " .. qn .. " = nil\n")
+        fn_info.blk_out:put (base_ind .. qn .. " = " .. hdr .. "\n" .. body_str .. base_ind .. "end\n")
+      else
+        saved_out:put (base_ind .. "let " .. qn .. " = " .. hdr .. "\n" .. body_str .. base_ind .. "end\n")
+      end
+    end
+
+    st.env       = saved_env
+    st.out       = saved_out
+    st.ind       = saved_ind
+    st.in_res_cf = saved_cf
+    st.dry_run   = saved_dry
+    st.cur_class = saved_cls
+    st.cur_this  = saved_this
+    st.brk_tok   = saved_brk
+    st.cont_tok  = saved_cnt
+    st.ret_tok   = saved_rt
+    st.ret_used  = saved_ru
+    qn
+  end
+
+  -- ── Property / Method Dispatch ────────────────────────────────────────────
+  let PURE_MATH_1 = [ "sqrt", "floor", "ceil", "trunc", "round", "abs", "sin", "cos", "tan", "asin", "acos", "atan", "exp", "log" ]
+
+  fun eval_math_call(name, args) =
+    for mn in PURE_MATH_1 do
+      if name == mn and args.len == 1 and args[0].k == "K" then
+        let f = Math[name]
+        let v = f (__js_num (args[0].v))
+        return [ k = "K", v = v, ty = if v is int then "int" else "dbl" end ]
+      end
+    end
+    if name == "pow" and args.len == 2 and args[0].k == "K" and args[1].k == "K" then
+      let v = __js_pow(args[0].v, args[1].v)
+      return [ k = "K", v = v, ty = if v is int then "int" else "dbl" end ]
+    end
+    if name == "atan2" and args.len == 2 and args[0].k == "K" and args[1].k == "K" then
+      return [ k = "K", v = Math.atan2(__js_num (args[0].v), __js_num (args[1].v)), ty = "dbl" ]
+    end
+    if (name == "min" or name == "max") and args.len >= 1 then
+      var all_k = true
+      for a in args do if a.k != "K" then all_k = false end end
+      if all_k then
+        var best = __js_num (args[0].v)
+        var i = 1
+        for i < args.len do
+          let c = __js_num (args[i].v)
+          if (name == "min" and c < best) or (name == "max" and c > best) then best = c end
+          i = i + 1
+        end
+        return [ k = "K", v = best, ty = if best is int then "int" else "dbl" end ]
+      end
+    end
+    nil
+  end
+
+  fun emit_member_get(st, obj_av, prop_node, computed) =
+    if not computed then
+      let pname = prop_node
+      if obj_av.k == "V" and not (obj_av.escaped) then
+        if obj_av.vkind == "obj" then
+          let fv = obj_av.fields[pname]
+          st.stats.virtual_hits = st.stats.virtual_hits + 1
+          return if fv != nil then fv else [ k = "K", v = nil, ty = "undef" ] end
+        else if obj_av.vkind == "arr" and pname == "length" then
+          st.stats.virtual_hits = st.stats.virtual_hits + 1
+          return [ k = "K", v = obj_av.elems.len, ty = "int" ]
+        end
+      end
+      if obj_av.k == "K" then
+        if obj_av.ty == "str" and pname == "length" then
+          st.stats.folded_exprs = st.stats.folded_exprs + 1
+          return [ k = "K", v = obj_av.v.len, ty = "int" ]
+        end
+        if obj_av.ty == "math_ns" then
+          let mv = Math[pname]
+          if mv != nil then
+            if mv is int or mv is dbl then
+              return [ k = "K", v = mv, ty = if mv is int then "int" else "dbl" end ]
+            end
+            return [ k = "K", v = [ name = pname ], ty = "math_fn" ]
+          end
+        end
+      end
+      let ro = to_res(st, obj_av)
+      if pname == "length" then
+        if ro.ty == "arr" or ro.ty == "str" then
+          return [ k = "R", code = wrap_prec(ro, 100) .. ".len", ty = "int", prec = 100 ]
+        end
+        return [ k = "R", code = "__js_len (" .. ro.code .. ")", ty = "any", prec = 100 ]
+      end
+      if is_qz_ident_key pname or is_qz_kw pname then
+        return [ k = "R", code = wrap_prec(ro, 100) .. "." .. pname, ty = "any", prec = 100 ]
+      end
+      return [ k = "R", code = wrap_prec(ro, 100) .. "[" .. emit_qz_str pname .. "]", ty = "any", prec = 100 ]
+    end
+    -- Computed `obj[idx]`
+    let idx_av = pe_eval_expr(st, prop_node)
+    if obj_av.k == "V" and not (obj_av.escaped) then
+      if obj_av.vkind == "arr" and idx_av.k == "K" and idx_av.ty == "int" then
+        let ii = idx_av.v
+        if ii >= 0 and ii < obj_av.elems.len then
+          st.stats.virtual_hits = st.stats.virtual_hits + 1
+          return obj_av.elems[ii]
+        end
+      end
+      if obj_av.vkind == "obj" and idx_av.k == "K" and idx_av.ty == "str" then
+        let fv = obj_av.fields[idx_av.v]
+        st.stats.virtual_hits = st.stats.virtual_hits + 1
+        return if fv != nil then fv else [ k = "K", v = nil, ty = "undef" ] end
+      end
+    end
+    if obj_av.k == "K" and obj_av.ty == "str" and idx_av.k == "K" and idx_av.ty == "int" then
+      let ii = idx_av.v
+      if ii >= 0 and ii < obj_av.v.len then
+        st.stats.folded_exprs = st.stats.folded_exprs + 1
+        return [ k = "K", v = obj_av.v:sub(ii, 1), ty = "str" ]
+      end
+    end
+    let ro = to_res(st, obj_av)
+    let ri = to_res(st, idx_av)
+    if ro.ty == "str" then
+      return [ k = "R", code = wrap_prec(ro, 100) .. ":sub(" .. ri.code .. ", 1)", ty = "str", prec = 100 ]
+    end
+    [ k = "R", code = wrap_prec(ro, 100) .. "[" .. ri.code .. "]", ty = "any", prec = 100 ]
+  end
+
+  fun emit_method_call(st, obj_av, mname, arg_avs) =
+    -- `Math.*`
+    if obj_av.k == "K" and obj_av.ty == "math_ns" then
+      if st.pe then
+        let folded = eval_math_call(mname, arg_avs)
+        if folded != nil then
+          st.stats.folded_calls = st.stats.folded_calls + 1
+          return folded
+        end
+      end
+      let rargs = grow ()
+      for a in arg_avs do rargs:push ((to_res(st, a)).code) end
+      let rty = if mname == "floor" or mname == "ceil" or mname == "trunc" or mname == "round" then "num" else "dbl" end
+      return [ k = "R", code = "Math." .. mname .. "(" .. strings.join rargs ", " .. ")", ty = rty, prec = 100 ]
+    end
+    let ro = to_res(st, obj_av)
+    let rargs = grow ()
+    for a in arg_avs do rargs:push ((to_res(st, a)).code) end
+    let astr = strings.join rargs ", "
+    let all_args = if astr.len == 0 then ro.code else ro.code .. ", " .. astr end
+
+    -- Array fast methods
+    if ro.ty == "arr" then
+      if mname == "push" and arg_avs.len == 1 then
+        emit_line(st, wrap_prec(ro, 100) .. ":push (" .. rargs[0] .. ")")
+        return [ k = "R", code = wrap_prec(ro, 100) .. ".len", ty = "int", prec = 100, emitted = true ]
+      end
+      if mname == "pop" and arg_avs.len == 0 then
+        return [ k = "R", code = wrap_prec(ro, 100) .. ":pop ()", ty = "any", prec = 100 ]
+      end
+      if mname == "slice" or mname == "map" or mname == "filter" or mname == "reduce" or
+         mname == "forEach" or mname == "join" or mname == "fill" or mname == "indexOf" or
+         mname == "includes" or mname == "concat" or mname == "reverse" then
+        let rty = if mname == "join" then "str" else if mname == "indexOf" then "int" else if mname == "includes" then "bool" else if mname == "reduce" then "any" else "arr" end
+        return [ k = "R", code = "__js_arr_" .. mname .. "(" .. all_args .. ")", ty = rty, prec = 100 ]
+      end
+    end
+    -- String fast methods
+    if ro.ty == "str" then
+      if mname == "toUpperCase" then return [ k = "R", code = wrap_prec(ro, 100) .. ":upper ()", ty = "str", prec = 100 ] end
+      if mname == "toLowerCase" then return [ k = "R", code = wrap_prec(ro, 100) .. ":lower ()", ty = "str", prec = 100 ] end
+      if mname == "startsWith" and arg_avs.len >= 1 then
+        return [ k = "R", code = wrap_prec(ro, 100) .. ":starts_with (" .. rargs[0] .. ")", ty = "bool", prec = 100 ]
+      end
+      if mname == "endsWith" and arg_avs.len >= 1 then
+        return [ k = "R", code = wrap_prec(ro, 100) .. ":ends_with (" .. rargs[0] .. ")", ty = "bool", prec = 100 ]
+      end
+      if mname == "slice" or mname == "substring" or mname == "charCodeAt" or mname == "charAt" or
+         mname == "indexOf" or mname == "split" or mname == "trim" or mname == "repeat" or mname == "replace" then
+        let rty = if mname == "charCodeAt" then "num" else if mname == "indexOf" then "int" else if mname == "split" then "arr" else "str" end
+        return [ k = "R", code = "__js_str_" .. mname .. "(" .. all_args .. ")", ty = rty, prec = 100 ]
+      end
+    end
+    -- Console / Object / Number / JSON / performance
+    if ro.code == "console" or ro.code == "Object" or ro.code == "Array" or ro.code == "Number" or ro.code == "JSON" or ro.code == "performance" then
+      let call_s = if astr.len == 0 then ro.code .. "." .. mname .. " ()" else ro.code .. "." .. mname .. "(" .. astr .. ")" end
+      let rty = if ro.code == "JSON" and mname == "stringify" then "str" else if ro.code == "performance" then "dbl" else "any" end
+      return [ k = "R", code = call_s, ty = rty, prec = 100 ]
+    end
+    -- Dynamic `any`-typed built-in Array / String method fallback via `__js_mcall`
+    if ro.ty == "any" then
+      if mname == "push" or mname == "pop" or mname == "slice" or mname == "map" or mname == "filter" or
+         mname == "reduce" or mname == "forEach" or mname == "join" or mname == "fill" or mname == "indexOf" or
+         mname == "includes" or mname == "concat" or mname == "reverse" or
+         mname == "toUpperCase" or mname == "toLowerCase" or mname == "startsWith" or mname == "endsWith" or
+         mname == "substring" or mname == "charCodeAt" or mname == "charAt" or mname == "split" or
+         mname == "trim" or mname == "repeat" or mname == "replace" then
+        let mcall_args = if astr.len == 0 then ro.code .. ", " .. emit_qz_str mname
+                         else ro.code .. ", " .. emit_qz_str mname .. ", " .. astr end
+        let rty = if mname == "join" or mname == "toUpperCase" or mname == "toLowerCase" or mname == "substring" or mname == "charAt" or mname == "trim" or mname == "repeat" or mname == "replace" then "str"
+                  else if mname == "indexOf" or mname == "push" then "int"
+                  else if mname == "includes" or mname == "startsWith" or mname == "endsWith" then "bool"
+                  else if mname == "split" then "arr"
+                  else "any" end
+        return [ k = "R", code = "__js_mcall(" .. mcall_args .. ")", ty = rty, prec = 100 ]
+      end
+    end
+    -- Generic JS method call `obj:method(args...)` (passes `obj` as `self`)
+    let mcall = if astr.len == 0 then wrap_prec(ro, 100) .. ":" .. mname .. " ()"
+                else wrap_prec(ro, 100) .. ":" .. mname .. "(" .. astr .. ")" end
+    [ k = "R", code = mcall, ty = "any", prec = 100 ]
+  end
+
+  -- ── Expression Partial Evaluation ─────────────────────────────────────────
+  pe_eval_expr = fun (st, e) do
+    if e == nil then return [ k = "K", v = nil, ty = "undef" ] end
+    let k = e.k
+
+    if k == "Lit" then
+      return [ k = "K", v = e.v, ty = e.ty ]
+    end
+
+    if k == "This" then
+      if st.cur_this != nil then
+        return [ k = "R", code = st.cur_this, ty = "obj", prec = 100 ]
+      end
+      return [ k = "K", v = nil, ty = "undef" ]
+    end
+
+    if k == "Id" then
+      let av = env_get(st, e.name)
+      if av == nil then return [ k = "R", code = e.name, ty = "any", prec = 100 ] end
+      if av.k == "V" and not (av.escaped) and st.in_res_cf > av.cf_depth then
+        return to_res(st, av)
+      end
+      return av
+    end
+
+    if k == "Template" then
+      var all_k = true
+      let vals = grow ()
+      for ex in e.exprs do
+        let av = pe_eval_expr(st, ex)
+        if av.k != "K" then all_k = false end
+        vals:push av
+      end
+      if st.pe and all_k then
+        let b = string:new ()
+        var i = 0
+        for i < e.parts.len do
+          b:put (e.parts[i])
+          if i < vals.len then b:put (__js_str (vals[i].v)) end
+          i = i + 1
+        end
+        st.stats.folded_exprs = st.stats.folded_exprs + 1
+        return [ k = "K", v = string b, ty = "str" ]
+      end
+      let pieces = grow ()
+      var i = 0
+      for i < e.parts.len do
+        if (e.parts[i]).len > 0 then pieces:push (emit_qz_str (e.parts[i])) end
+        if i < vals.len then
+          let rv = to_res(st, vals[i])
+          if rv.ty == "str" then pieces:push (wrap_prec(rv, 80))
+          else pieces:push ("__js_str (" .. rv.code .. ")") end
+        end
+        i = i + 1
+      end
+      if pieces.len == 0 then return [ k = "K", v = "", ty = "str" ] end
+      return [ k = "R", code = strings.join pieces " .. ", ty = "str", prec = 80 ]
+    end
+
+    if k == "Array" then
+      var has_spread = false
+      for el in e.elems do if el.k == "Spread" then has_spread = true end end
+      if st.pe and not has_spread then
+        let v_elems = grow ()
+        for el in e.elems do v_elems:push (pe_eval_expr(st, el)) end
+        return [ k = "V", vkind = "arr", fields = [], elems = v_elems, escaped = false, qz_name = nil, mutated = false, cf_depth = st.in_res_cf ]
+      end
+      if not has_spread then
+        if e.elems.len == 0 then return [ k = "R", code = "grow ()", ty = "arr", prec = 100 ] end
+        let parts = grow ()
+        for el in e.elems do parts:push ((to_res(st, pe_eval_expr(st, el))).code) end
+        return [ k = "R", code = "[ " .. strings.join parts ", " .. " ]", ty = "arr", prec = 100 ]
+      end
+      let g = fresh_id(st, "arr")
+      emit_line(st, "let " .. g .. " = grow ()")
+      for el in e.elems do
+        if el.k == "Spread" then
+          let sr = to_res(st, pe_eval_expr(st, el.expr))
+          let itv = fresh_id(st, "el")
+          emit_line(st, "for " .. itv .. " in " .. sr.code .. " do " .. g .. ":push " .. itv .. " end")
+        else
+          let er = to_res(st, pe_eval_expr(st, el))
+          emit_line(st, g .. ":push (" .. er.code .. ")")
+        end
+      end
+      return [ k = "R", code = g, ty = "arr", prec = 100 ]
+    end
+
+    if k == "Object" then
+      var has_spread = false
+      for pr in e.props do if pr.k == "Spread" then has_spread = true end end
+      if st.pe and not has_spread then
+        let flds = []
+        for pr in e.props do
+          flds[pr.key] = pe_eval_expr(st, pr.val)
+        end
+        return [ k = "V", vkind = "obj", fields = flds, elems = grow (), escaped = false, qz_name = nil, mutated = false, cf_depth = st.in_res_cf ]
+      end
+      if not has_spread then
+        let qf = grow ()
+        let ds = grow ()
+        for pr in e.props do
+          let vr = to_res(st, pe_eval_expr(st, pr.val))
+          if is_qz_ident_key (pr.key) then qf:push (pr.key .. " = " .. vr.code)
+          else ds:push [ k = pr.key, v = vr.code ] end
+        end
+        if ds.len == 0 then
+          if qf.len == 0 then return [ k = "R", code = "[]", ty = "obj", prec = 100 ] end
+          return [ k = "R", code = "[ " .. strings.join qf ", " .. " ]", ty = "obj", prec = 100 ]
+        end
+        let onm = fresh_id(st, "obj")
+        if qf.len == 0 then emit_line(st, "let " .. onm .. " = []")
+        else emit_line(st, "let " .. onm .. " = [ " .. strings.join qf ", " .. " ]") end
+        for d in ds do emit_line(st, onm .. "[" .. emit_qz_str (d.k) .. "] = " .. d.v) end
+        return [ k = "R", code = onm, ty = "obj", prec = 100 ]
+      end
+      let onm = fresh_id(st, "obj")
+      emit_line(st, "let " .. onm .. " = []")
+      for pr in e.props do
+        if pr.k == "Spread" then
+          let sr = to_res(st, pe_eval_expr(st, pr.expr))
+          let sf = fresh_id(st, "f")
+          emit_line(st, "for " .. sf .. " in @.fields (" .. sr.code .. ") do " .. onm .. "[" .. sf .. ".name] = " .. sf .. ".val end")
+        else
+          let vr = to_res(st, pe_eval_expr(st, pr.val))
+          if is_qz_ident_key (pr.key) then emit_line(st, onm .. "." .. pr.key .. " = " .. vr.code)
+          else emit_line(st, onm .. "[" .. emit_qz_str (pr.key) .. "] = " .. vr.code) end
+        end
+      end
+      return [ k = "R", code = onm, ty = "obj", prec = 100 ]
+    end
+
+    if k == "Fn" then
+      let fn_info = [ node = e, env = st.env, qz_name = nil, is_method = false, cls = st.cur_class ]
+      let av = [ k = "K", v = fn_info, ty = "fn" ]
+      if not (st.pe) then
+        let qn = emit_fn_closure(st, fn_info)
+        return [ k = "R", code = qn, ty = "fn", prec = 100 ]
+      end
+      return av
+    end
+
+    if k == "Unary" then
+      let av = pe_eval_expr(st, e.arg)
+      if st.pe and av.k == "K" and av.ty != "fn" then
+        let folded = eval_k_unary(e.op, av)
+        if folded != nil then
+          st.stats.folded_exprs = st.stats.folded_exprs + 1
+          return folded
+        end
+      end
+      if e.op == "typeof" and av.k == "V" then
+        st.stats.folded_exprs = st.stats.folded_exprs + 1
+        return [ k = "K", v = "object", ty = "str" ]
+      end
+      if e.op == "typeof" and av.k == "K" and av.ty == "fn" then
+        st.stats.folded_exprs = st.stats.folded_exprs + 1
+        return [ k = "K", v = "function", ty = "str" ]
+      end
+      return emit_res_unary(st, e.op, to_res(st, av))
+    end
+
+    if k == "Binary" then
+      let lv = pe_eval_expr(st, e.l)
+      let rv = pe_eval_expr(st, e.r)
+      if st.pe and lv.k == "K" and rv.k == "K" and lv.ty != "fn" and rv.ty != "fn" and lv.ty != "math_ns" and rv.ty != "math_ns" then
+        let folded = eval_k_binary(e.op, lv, rv)
+        if folded != nil then
+          st.stats.folded_exprs = st.stats.folded_exprs + 1
+          return folded
+        end
+      end
+      return emit_res_binary(st, e.op, to_res(st, lv), to_res(st, rv))
+    end
+
+    if k == "Logical" then
+      let lv = pe_eval_expr(st, e.l)
+      if st.pe and lv.k == "K" then
+        if e.op == "&&" then
+          if not (__js_truthy (lv.v)) then
+            st.stats.folded_branches = st.stats.folded_branches + 1
+            return lv
+          end
+          st.stats.folded_branches = st.stats.folded_branches + 1
+          return pe_eval_expr(st, e.r)
+        else if e.op == "||" then
+          if __js_truthy (lv.v) then
+            st.stats.folded_branches = st.stats.folded_branches + 1
+            return lv
+          end
+          st.stats.folded_branches = st.stats.folded_branches + 1
+          return pe_eval_expr(st, e.r)
+        else if e.op == "??" then
+          if lv.ty != "undef" and lv.ty != "null" then
+            st.stats.folded_branches = st.stats.folded_branches + 1
+            return lv
+          end
+          st.stats.folded_branches = st.stats.folded_branches + 1
+          return pe_eval_expr(st, e.r)
+        end
+      end
+      let lr = to_res(st, lv)
+      -- Short-circuiting residual `&&` / `||` / `??` preserving JS value semantics
+      let rm = scan_mut (e.r)
+      demote_mutated(st, rm)
+      let tmp_l = fresh_id(st, "lg")
+      emit_line(st, "let " .. tmp_l .. " = " .. lr.code)
+      let cnd_expr = if e.op == "&&" then
+        (emit_res_truthy(st, [ k = "R", code = tmp_l, ty = lr.ty, prec = 100 ])).code
+      else if e.op == "||" then
+        "not (" .. (emit_res_truthy(st, [ k = "R", code = tmp_l, ty = lr.ty, prec = 100 ])).code .. ")"
+      else
+        "(" .. tmp_l .. " == nil or " .. tmp_l .. " == __js_null)"
+      end
+      let tmp_res = fresh_id(st, "lgr")
+      emit_line(st, "var " .. tmp_res .. " = " .. tmp_l)
+      emit_line(st, "if " .. cnd_expr .. " then")
+      let si = st.ind; st.ind = st.ind .. "  "
+      st.in_res_cf = st.in_res_cf + 1
+      let rr = to_res(st, pe_eval_expr(st, e.r))
+      emit_line(st, tmp_res .. " = " .. rr.code)
+      st.in_res_cf = st.in_res_cf - 1
+      st.ind = si
+      emit_line(st, "end")
+      return [ k = "R", code = tmp_res, ty = widen_ty(lr.ty, rr.ty), prec = 100 ]
+    end
+
+    if k == "Cond" then
+      let cv = pe_eval_expr(st, e.c)
+      if st.pe and cv.k == "K" then
+        st.stats.folded_branches = st.stats.folded_branches + 1
+        return if __js_truthy (cv.v) then pe_eval_expr(st, e.t) else pe_eval_expr(st, e.f) end
+      end
+      let cm = scan_mut (e.t)
+      let fm = scan_mut (e.f)
+      demote_mutated(st, cm)
+      demote_mutated(st, fm)
+      let cr = emit_res_truthy(st, to_res(st, cv))
+      let res_nm = fresh_id(st, "cnd")
+      emit_line(st, "var " .. res_nm .. " = nil")
+      emit_line(st, "if " .. cr.code .. " then")
+      let si = st.ind; st.ind = st.ind .. "  "
+      st.in_res_cf = st.in_res_cf + 1
+      let tr = to_res(st, pe_eval_expr(st, e.t))
+      emit_line(st, res_nm .. " = " .. tr.code)
+      st.ind = si
+      emit_line(st, "else")
+      st.ind = st.ind .. "  "
+      let fr = to_res(st, pe_eval_expr(st, e.f))
+      emit_line(st, res_nm .. " = " .. fr.code)
+      st.in_res_cf = st.in_res_cf - 1
+      st.ind = si
+      emit_line(st, "end")
+      return [ k = "R", code = res_nm, ty = widen_ty(tr.ty, fr.ty), prec = 100 ]
+    end
+
+    if k == "Member" then
+      let ov = pe_eval_expr(st, e.obj)
+      return emit_member_get(st, ov, e.prop, e.computed)
+    end
+
+    if k == "Assign" then
+      let op = e.op
+      let base_op = if op.len > 1 then op:sub(0, op.len - 1) else "=" end
+      if e.l.k == "Id" then
+        let nm = e.l.name
+        let cur_av = env_get(st, nm)
+        var new_av = nil
+        if op == "=" then
+          new_av = pe_eval_expr(st, e.r)
+        else
+          let rhs_av = pe_eval_expr(st, e.r)
+          let lhs_av = if cur_av != nil then cur_av else [ k = "K", v = nil, ty = "undef" ] end
+          if st.pe and lhs_av.k == "K" and rhs_av.k == "K" and lhs_av.ty != "fn" and rhs_av.ty != "fn" then
+            let folded = eval_k_binary(base_op, lhs_av, rhs_av)
+            if folded != nil then
+              st.stats.folded_exprs = st.stats.folded_exprs + 1
+              new_av = folded
+            end
+          end
+          if new_av == nil then
+            new_av = emit_res_binary(st, base_op, to_res(st, lhs_av), to_res(st, rhs_av))
+          end
+        end
+        -- Inside residual CF, never keep a K/V update pure; emit assignment to demoted var!
+        if st.in_res_cf > 0 or not (st.pe) then
+          let rv = to_res(st, new_av)
+          if cur_av != nil and cur_av.k == "R" and cur_av.is_var == true then
+            demote_v_using_var(st, cur_av.code)
+            emit_line(st, cur_av.code .. " = " .. rv.code)
+            return [ k = "R", code = cur_av.code, ty = widen_ty(cur_av.ty, rv.ty), prec = 100 ]
+          end
+          let bound = ensure_var_binding(st, nm, rv)
+          env_set_existing(st, nm, bound)
+          return bound
+        end
+        if new_av.k == "K" or new_av.k == "V" then
+          if not (env_set_existing(st, nm, new_av)) then
+            st.env.vars[nm] = new_av
+          end
+          return new_av
+        end
+        let rv = to_res(st, new_av)
+        if cur_av != nil and cur_av.k == "R" and cur_av.is_var == true then
+          demote_v_using_var(st, cur_av.code)
+          emit_line(st, cur_av.code .. " = " .. rv.code)
+          let updated = [ k = "R", code = cur_av.code, ty = widen_ty(cur_av.ty, rv.ty), prec = 100, is_var = true ]
+          env_set_existing(st, nm, updated)
+          return updated
+        end
+        let qn = fresh_id(st, nm)
+        emit_line(st, "var " .. qn .. " = " .. rv.code)
+        let bound = [ k = "R", code = qn, ty = rv.ty, prec = 100, is_var = true ]
+        if not (env_set_existing(st, nm, bound)) then st.env.vars[nm] = bound end
+        return bound
+      end
+      if e.l.k == "Member" then
+        let ov = pe_eval_expr(st, e.l.obj)
+        var prop_k = nil
+        var idx_av = nil
+        if e.l.computed then
+          idx_av = pe_eval_expr(st, e.l.prop)
+          if idx_av.k == "K" and idx_av.ty == "str" then prop_k = idx_av.v end
+        else
+          prop_k = e.l.prop
+        end
+        var rhs_av = nil
+        if op == "=" then
+          rhs_av = pe_eval_expr(st, e.r)
+        else
+          let old_v = emit_member_get(st, ov, e.l.prop, e.l.computed)
+          let r_av = pe_eval_expr(st, e.r)
+          if st.pe and old_v.k == "K" and r_av.k == "K" then
+            rhs_av = eval_k_binary(base_op, old_v, r_av)
+            if rhs_av != nil then st.stats.folded_exprs = st.stats.folded_exprs + 1 end
+          end
+          if rhs_av == nil then
+            rhs_av = emit_res_binary(st, base_op, to_res(st, old_v), to_res(st, r_av))
+          end
+        end
+        if ov.k == "V" and not (ov.escaped) and st.in_res_cf == ov.cf_depth then
+          if ov.vkind == "obj" and prop_k != nil then
+            ov.fields[prop_k] = rhs_av
+            return rhs_av
+          end
+          if ov.vkind == "arr" and e.l.computed and idx_av.k == "K" and idx_av.ty == "int" then
+            let ii = idx_av.v
+            if ii >= 0 and ii < ov.elems.len then
+              ov.elems[ii] = rhs_av
+              return rhs_av
+            end
+          end
+        end
+        let ro = to_res(st, ov)
+        let rr = to_res(st, rhs_av)
+        if not (e.l.computed) then
+          if is_qz_ident_key (e.l.prop) or is_qz_kw (e.l.prop) then
+            emit_line(st, wrap_prec(ro, 100) .. "." .. e.l.prop .. " = " .. rr.code)
+          else
+            emit_line(st, wrap_prec(ro, 100) .. "[" .. emit_qz_str (e.l.prop) .. "] = " .. rr.code)
+          end
+        else
+          let ri = to_res(st, idx_av)
+          emit_line(st, wrap_prec(ro, 100) .. "[" .. ri.code .. "] = " .. rr.code)
+        end
+        return rr
+      end
+      @.error "js: unsupported assignment target"
+    end
+
+    if k == "Update" then
+      let delta = if e.op == "++" then 1 else -1 end
+      if e.arg.k == "Id" then
+        let nm = e.arg.name
+        let cur_av = env_get(st, nm)
+        if st.pe and st.in_res_cf == 0 and cur_av != nil and cur_av.k == "K" and is_num_ty (cur_av.ty) then
+          let nv = [ k = "K", v = cur_av.v + delta, ty = cur_av.ty ]
+          env_set_existing(st, nm, nv)
+          st.stats.folded_exprs = st.stats.folded_exprs + 1
+          return if e.prefix then nv else cur_av end
+        end
+        var qv = cur_av
+        if qv == nil or qv.k != "R" or qv.is_var != true then
+          let rv = to_res(st, if qv != nil then qv else [ k = "K", v = 0, ty = "int" ] end)
+          qv = ensure_var_binding(st, nm, rv)
+          env_set_existing(st, nm, qv)
+        end
+        let inc_s = if is_num_ty (qv.ty) then qv.code .. " + " .. str delta else "__js_num (" .. qv.code .. ") + " .. str delta end
+        demote_v_using_var(st, qv.code)
+        if e.prefix or st.discard_expr then
+          emit_line(st, qv.code .. " = " .. inc_s)
+          return [ k = "R", code = qv.code, ty = qv.ty, prec = 100 ]
+        end
+        let old_nm = fresh_id(st, "pre")
+        emit_line(st, "let " .. old_nm .. " = " .. qv.code)
+        emit_line(st, qv.code .. " = " .. inc_s)
+        return [ k = "R", code = old_nm, ty = qv.ty, prec = 100 ]
+      end
+      if e.arg.k == "Member" then
+        let ov = to_res(st, pe_eval_expr(st, e.arg.obj))
+        let lhs_s = if e.arg.computed then
+          let ri = to_res(st, pe_eval_expr(st, e.arg.prop))
+          wrap_prec(ov, 100) .. "[" .. ri.code .. "]"
+        else
+          wrap_prec(ov, 100) .. "." .. e.arg.prop
+        end
+        if e.prefix or st.discard_expr then
+          emit_line(st, lhs_s .. " = " .. lhs_s .. " + " .. str delta)
+          return [ k = "R", code = lhs_s, ty = "num", prec = 100 ]
+        end
+        let old_nm = fresh_id(st, "pre")
+        emit_line(st, "let " .. old_nm .. " = " .. lhs_s)
+        emit_line(st, lhs_s .. " = " .. lhs_s .. " + " .. str delta)
+        return [ k = "R", code = old_nm, ty = "num", prec = 100 ]
+      end
+    end
+
+    if k == "Call" then
+      let arg_avs = grow ()
+      var has_spread = false
+      for a in e.args do
+        if a.k == "Spread" then has_spread = true; arg_avs:push (pe_eval_expr(st, a.expr))
+        else arg_avs:push (pe_eval_expr(st, a)) end
+      end
+      if e.callee.k == "Id" and e.callee.name == "super" and st.cur_class != nil and st.cur_class.sup_info != nil then
+        let rargs = grow ()
+        rargs:push (st.cur_this)
+        for a in arg_avs do rargs:push ((to_res(st, a)).code) end
+        return [ k = "R", code = st.cur_class.sup_info.init_name .. "(" .. strings.join rargs ", " .. ")", ty = "any", prec = 100 ]
+      end
+      if e.callee.k == "Member" and not (e.callee.computed) and e.callee.obj.k == "Id" and e.callee.obj.name == "super" and
+         st.cur_class != nil and st.cur_class.sup_info != nil and not has_spread then
+        let rargs = grow ()
+        rargs:push (st.cur_this)
+        for a in arg_avs do rargs:push ((to_res(st, a)).code) end
+        return [ k = "R", code = st.cur_class.sup_info.meta_name .. "." .. e.callee.prop .. "(" .. strings.join rargs ", " .. ")", ty = "any", prec = 100 ]
+      end
+      if e.callee.k == "Member" and not (e.callee.computed) and not has_spread then
+        let recv_av = pe_eval_expr(st, e.callee.obj)
+        return emit_method_call(st, recv_av, e.callee.prop, arg_avs)
+      end
+      let cal_av = pe_eval_expr(st, e.callee)
+      if cal_av.k == "K" and cal_av.ty == "fn" and not has_spread then
+        let folded = try_eval_fn_call(st, cal_av, arg_avs)
+        if folded != nil then return folded end
+      end
+      if cal_av.k == "K" and cal_av.ty == "math_fn" and not has_spread then
+        let folded = eval_math_call(cal_av.v.name, arg_avs)
+        if folded != nil then
+          st.stats.folded_calls = st.stats.folded_calls + 1
+          return folded
+        end
+      end
+      -- Top-level pure builtin folding (`parseInt`, `parseFloat`, `isNaN`, `isFinite`, `Number`)
+      if st.pe and e.callee.k == "Id" and not has_spread and arg_avs.len >= 1 and arg_avs[0].k == "K" then
+        let cname = e.callee.name
+        if cname == "parseInt" and (arg_avs.len == 1 or arg_avs[1].k == "K") then
+          let pv = if arg_avs.len == 1 then __js_parse_int (arg_avs[0].v) else __js_parse_int(arg_avs[0].v, arg_avs[1].v) end
+          st.stats.folded_calls = st.stats.folded_calls + 1
+          return [ k = "K", v = pv, ty = if pv is int then "int" else "dbl" end ]
+        end
+        if cname == "parseFloat" then
+          let pv = __js_parse_float (arg_avs[0].v)
+          st.stats.folded_calls = st.stats.folded_calls + 1
+          return [ k = "K", v = pv, ty = if pv is int then "int" else "dbl" end ]
+        end
+        if cname == "isNaN" then
+          st.stats.folded_calls = st.stats.folded_calls + 1
+          return [ k = "K", v = __js_is_nan (arg_avs[0].v), ty = "bool" ]
+        end
+        if cname == "isFinite" then
+          st.stats.folded_calls = st.stats.folded_calls + 1
+          return [ k = "K", v = __js_is_finite (arg_avs[0].v), ty = "bool" ]
+        end
+      end
+      let rc = to_res(st, cal_av)
+      let rargs = grow ()
+      if has_spread then
+        var i = 0
+        for i < e.args.len do
+          let ar = to_res(st, arg_avs[i])
+          if e.args[i].k == "Spread" then rargs:push (ar.code .. "...")
+          else rargs:push (ar.code) end
+          i = i + 1
+        end
+      else
+        for a in arg_avs do rargs:push ((to_res(st, a)).code) end
+        -- Pad nil for missing args when calling known-arity JS function
+        if cal_av.k == "K" and cal_av.ty == "fn" and cal_av.v.node.rest == nil then
+          let np = cal_av.v.node.params.len
+          for rargs.len < np do rargs:push "nil" end
+          for rargs.len > np do rargs:pop () end
+        end
+      end
+      let cs = if rargs.len == 0 then wrap_prec(rc, 100) .. " ()"
+               else wrap_prec(rc, 100) .. "(" .. strings.join rargs ", " .. ")" end
+      var ret_ty = "any"
+      if cal_av.k == "K" and cal_av.ty == "fn" then
+        ret_ty = ann_to_ty (cal_av.v.node.ret_ann)
+      end
+      return [ k = "R", code = cs, ty = ret_ty, prec = 100 ]
+    end
+
+    if k == "New" then
+      let arg_avs = grow ()
+      for a in e.args do
+        arg_avs:push (to_res(st, pe_eval_expr(st, if a.k == "Spread" then a.expr else a end)))
+      end
+      if e.callee.k == "Id" then
+        let cname = e.callee.name
+        let cav = env_get(st, cname)
+        if cav != nil and cav.k == "K" and cav.ty == "class" then
+          let rargs = grow ()
+          for ar in arg_avs do rargs:push (ar.code) end
+          let ctor_nm = cav.v.ctor_name
+          let call_s = if rargs.len == 0 then ctor_nm .. " ()" else ctor_nm .. "(" .. strings.join rargs ", " .. ")" end
+          return [ k = "R", code = call_s, ty = "obj", prec = 100 ]
+        end
+        if cname == "Array" then
+          if arg_avs.len == 1 and is_num_ty (arg_avs[0].ty) then
+            return [ k = "R", code = "__js_arr_new (" .. arg_avs[0].code .. ")", ty = "arr", prec = 100 ]
+          end
+          let rargs = grow ()
+          for ar in arg_avs do rargs:push (ar.code) end
+          return [ k = "R", code = "[ " .. strings.join rargs ", " .. " ]", ty = "arr", prec = 100 ]
+        end
+      end
+      let rc = to_res(st, pe_eval_expr(st, e.callee))
+      let rargs = grow ()
+      for ar in arg_avs do rargs:push (ar.code) end
+      let call_s = if rargs.len == 0 then wrap_prec(rc, 100) .. " ()" else wrap_prec(rc, 100) .. "(" .. strings.join rargs ", " .. ")" end
+      return [ k = "R", code = call_s, ty = "obj", prec = 100 ]
+    end
+
+    if k == "Seq" then
+      var i = 0
+      var last = [ k = "K", v = nil, ty = "undef" ]
+      for i < e.exprs.len do
+        let av = pe_eval_expr(st, e.exprs[i])
+        if i < e.exprs.len - 1 and av.k == "R" then emit_line(st, "let _ = " .. av.code) end
+        last = av
+        i = i + 1
+      end
+      return last
+    end
+
+    [ k = "K", v = nil, ty = "undef" ]
+  end
+
+  -- ── Bounded Pure Loop Partial Evaluation ──────────────────────────────────
+  fun try_pe_loop(st, s) =
+    if not (st.pe) or st.in_res_cf > 0 or st.pe_steps >= st.pe_step_max then return false end
+    let m = scan_mut s
+    if m.has_call then return false end
+    let lc = scan_loop_ctrl (s.body)
+    if lc.has_brk or lc.has_cont or lc.has_ret then return false end
+
+    let saved_env = st.env
+    let saved_dry = st.dry_run
+    let saved_de  = st.dry_emitted
+    let saved_out = st.out
+    st.env = scope_push(st, clone_env saved_env)
+    st.dry_run = true
+    st.dry_emitted = false
+    st.out = string:new ()
+
+    var ok = true
+    if s.init != nil then
+      if s.init.k == "VarDecl" then pe_exec_stmt(st, s.init)
+      else
+        let ir = pe_eval_expr(st, s.init)
+        if ir.k == "R" then ok = false end
+      end
+      if st.dry_emitted or st.out.len > 0 then ok = false end
+    end
+
+    var iters = 0
+    var done = false
+    for ok and not done do
+      if s.cond != nil then
+        let cv = pe_eval_expr(st, s.cond)
+        if cv.k != "K" then ok = false
+        else if not (__js_truthy (cv.v)) then done = true end
+      end
+      if ok and not done then
+        iters = iters + 1
+        st.pe_steps = st.pe_steps + 1
+        if iters > st.pe_loop_max or st.pe_steps > st.pe_step_max then
+          ok = false
+        else
+          pe_exec_stmt(st, s.body)
+          if st.dry_emitted or st.out.len > 0 or st.in_res_cf > 0 then ok = false end
+          if ok and s.step != nil then
+            let sr = pe_eval_expr(st, s.step)
+            if sr.k == "R" or st.dry_emitted or st.out.len > 0 then ok = false end
+          end
+        end
+      end
+    end
+
+    if ok then
+      -- Commit cloned parent env updates back into saved_env (excluding loop-local var decls)
+      var d_env = saved_env
+      var s_env = st.env.parent
+      for d_env != nil and s_env != nil do
+        for f in @.fields (s_env.vars) do
+          if d_env.vars[f.name] != nil then d_env.vars[f.name] = f.val end
+        end
+        d_env = d_env.parent
+        s_env = s_env.parent
+      end
+      st.env = saved_env
+      st.dry_run = saved_dry
+      st.dry_emitted = saved_de
+      st.out = saved_out
+      st.stats.folded_loops = st.stats.folded_loops + 1
+      return true
+    end
+    st.env = saved_env
+    st.dry_run = saved_dry
+    st.dry_emitted = saved_de
+    st.out = saved_out
+    false
+  end
+
+  -- ── Statements & Control Flow ─────────────────────────────────────────────
+  fun emit_class(st, s) =
+    let cname = fresh_id(st, s.name)
+    var sup_meta = nil
+    var sup_info = nil
+    if s.sup != nil then
+      let sav = env_get(st, s.sup)
+      if sav != nil and sav.k == "K" and sav.ty == "class" then
+        sup_info = sav.v
+        sup_meta = sup_info.meta_name
+      end
+    end
+    let m_entries = grow ()
+    if sup_meta != nil then m_entries:push ("  .. " .. sup_meta) end
+
+    let class_info = [ name = s.name, meta_name = cname, init_name = cname .. "_init", ctor_name = cname .. "_new", sup_info = sup_info ]
+    st.env.vars[s.name] = [ k = "K", v = class_info, ty = "class" ]
+
+    for mt in s.methods do
+      let fn_info = [ node = mt.fn, env = st.env, qz_name = nil, is_method = true, cls = class_info ]
+      let qfn = emit_fn_closure(st, fn_info)
+      m_entries:push ("  " .. mt.name .. " = " .. qfn)
+    end
+    st.hoist:put ("meta " .. cname .. " = [\n" .. strings.join m_entries ",\n" .. "\n]\n")
+
+    -- Emit `<cname>_init(self, ...)` + `<cname>_new(...)` so `super(...)` works
+    let saved_env = st.env
+    let saved_out = st.out
+    let saved_ind = st.ind
+    let saved_cf  = st.in_res_cf
+    let saved_cls = st.cur_class
+    let saved_this = st.cur_this
+    st.out = string:new ()
+    st.ind = "  "
+    st.in_res_cf = 0
+    st.env = scope_push(st, saved_env)
+    let self_nm = fresh_id(st, "self")
+    st.cur_class = class_info
+    st.cur_this = self_nm
+
+    let init_pnames = grow ()
+    init_pnames:push self_nm
+    let new_pnames = grow ()
+    let new_args = grow ()
+    new_args:push "self"
+    if s.ctor != nil then
+      for pr in s.ctor.params do
+        let pn = fresh_id(st, pr.name)
+        let pty = ann_to_ty (pr.ann)
+        init_pnames:push (pn .. ty_to_qz_ann pty)
+        new_pnames:push (pn .. ty_to_qz_ann pty)
+        new_args:push pn
+        st.env.vars[pr.name] = [ k = "R", code = pn, ty = pty, prec = 100, is_var = false ]
+      end
+      pe_exec_block(st, s.ctor.body, false)
+    end
+    emit_line(st, "nil")
+
+    let init_hdr = "fun " .. cname .. "_init(" .. strings.join init_pnames ", " .. ") ="
+    st.hoist:put (init_hdr .. "\n" .. string (st.out) .. "end\n")
+    let new_hdr = if new_pnames.len == 0 then "fun " .. cname .. "_new () ="
+                  else "fun " .. cname .. "_new(" .. strings.join new_pnames ", " .. ") =" end
+    st.hoist:put (new_hdr .. "\n  let self = " .. cname .. " []\n  " .. cname .. "_init(" .. strings.join new_args ", " .. ")\n  self\nend\n")
+    st.env = saved_env; st.out = saved_out; st.ind = saved_ind; st.in_res_cf = saved_cf; st.cur_class = saved_cls; st.cur_this = saved_this
+    nil
+  end
+
+  pe_exec_block = fun (st, blk, new_scope) do
+    let saved_env = st.env
+    if new_scope then st.env = scope_push(st, saved_env) end
+    var has_nested_fn = false
+    if st.env.parent != nil then
+      for s in blk.stmts do
+        if s.k == "FnDecl" then has_nested_fn = true end
+      end
+    end
+    var blk_fwd = nil
+    var blk_body = nil
+    var parent_out = nil
+    if has_nested_fn then
+      parent_out = st.out
+      blk_fwd = string:new ()
+      blk_body = string:new ()
+    end
+    -- Hoist FunctionDeclarations inside this block
+    for s in blk.stmts do
+      if s.k == "FnDecl" then
+        let fn_info = [ node = s, env = st.env, qz_name = nil, is_method = false, cls = st.cur_class,
+                        blk_fwd = blk_fwd, blk_out = blk_body, blk_ind = st.ind ]
+        let av = [ k = "K", v = fn_info, ty = "fn" ]
+        st.env.vars[s.name] = av
+      end
+    end
+    var last = nil
+    for s in blk.stmts do
+      if has_nested_fn then st.out = string:new () end
+      if s.k != "FnDecl" then
+        last = pe_exec_stmt(st, s)
+      else if not (st.pe) then
+        let av = st.env.vars[s.name]
+        if av != nil and av.k == "K" and av.ty == "fn" then
+          let _ = emit_fn_closure(st, av.v)
+        end
+      end
+      if has_nested_fn then blk_body:put (string (st.out)) end
+    end
+    if has_nested_fn then
+      parent_out:put (string blk_fwd .. string blk_body)
+      st.out = parent_out
+    end
+    if new_scope then st.env = saved_env end
+    last
+  end
+
+  pe_exec_stmt = fun (st, s) do
+    if s == nil then return nil end
+    let k = s.k
+
+    if k == "Empty" then return nil end
+
+    if k == "Block" then
+      return pe_exec_block(st, s, true)
+    end
+
+    if k == "FnDecl" then
+      let fn_info = [ node = s, env = st.env, qz_name = nil, is_method = false, cls = st.cur_class ]
+      let av = [ k = "K", v = fn_info, ty = "fn" ]
+      st.env.vars[s.name] = av
+      if not (st.pe) then let _ = emit_fn_closure(st, fn_info) end
+      return nil
+    end
+
+    if k == "ClassDecl" then
+      emit_class(st, s)
+      return nil
+    end
+
+    if k == "VarDecl" then
+      let is_c = s.kind == "const"
+      for d in s.decls do
+        let iv = if d.init != nil then pe_eval_expr(st, d.init) else [ k = "K", v = nil, ty = "undef" ] end
+        if d.pat.k == "IdPat" then
+          var final_iv = iv
+          if d.pat.ann != nil and iv.k == "R" then
+            final_iv = [ k = "R", code = iv.code, ty = ann_to_ty (d.pat.ann), prec = iv.prec ]
+          end
+          if st.in_res_cf > 0 and not is_c and (final_iv.k == "K" or final_iv.k == "V") then
+            final_iv = to_res(st, final_iv)
+          end
+          let _ = bind_var(st, d.pat.name, final_iv, is_c)
+        else if d.pat.k == "ObjPat" then
+          for f in d.pat.fields do
+            let fv = emit_member_get(st, iv, f.prop, false)
+            let _ = bind_var(st, f.name, fv, is_c)
+          end
+        else if d.pat.k == "ArrPat" then
+          var idx = 0
+          for nm in d.pat.elems do
+            if nm != nil then
+              let ev = emit_member_get(st, iv, [ k = "Lit", ty = "int", v = idx ], true)
+              let _ = bind_var(st, nm, ev, is_c)
+            end
+            idx = idx + 1
+          end
+        end
+      end
+      return nil
+    end
+
+    if k == "If" then
+      let cv = pe_eval_expr(st, s.cond)
+      if st.pe and cv.k == "K" then
+        st.stats.folded_branches = st.stats.folded_branches + 1
+        if __js_truthy (cv.v) then
+          return pe_exec_stmt(st, s.then_b)
+        else if s.else_b != nil then
+          return pe_exec_stmt(st, s.else_b)
+        end
+        return nil
+      end
+      let tm = scan_mut (s.then_b)
+      let em = scan_mut (s.else_b)
+      demote_mutated(st, tm)
+      demote_mutated(st, em)
+      let cr = emit_res_truthy(st, to_res(st, cv))
+      emit_line(st, "if " .. cr.code .. " then")
+      let si = st.ind; st.ind = st.ind .. "  "
+      st.in_res_cf = st.in_res_cf + 1
+      pe_exec_stmt(st, s.then_b)
+      st.ind = si
+      if s.else_b != nil then
+        emit_line(st, "else")
+        st.ind = st.ind .. "  "
+        pe_exec_stmt(st, s.else_b)
+        st.ind = si
+      end
+      st.in_res_cf = st.in_res_cf - 1
+      emit_line(st, "end")
+      return nil
+    end
+
+    if k == "While" then
+      if try_pe_loop(st, [ init = nil, cond = s.cond, step = nil, body = s.body ]) then
+        return nil
+      end
+      let lm = scan_mut (s.body)
+      demote_mutated(st, lm)
+      let cr = emit_res_truthy(st, to_res(st, pe_eval_expr(st, s.cond)))
+      let lc = scan_loop_ctrl (s.body)
+      if lc.has_brk then
+        let btok = fresh_id(st, "brk")
+        let prev_brk = st.brk_tok; st.brk_tok = btok
+        emit_line(st, "let " .. btok .. " = []")
+        emit_line(st, "@.scope(" .. btok .. ", nil, fun () do")
+        let si0 = st.ind; st.ind = st.ind .. "  "
+        emit_line(st, "for " .. cr.code .. " do")
+        let si1 = st.ind; st.ind = st.ind .. "  "
+        st.in_res_cf = st.in_res_cf + 1
+        if lc.has_cont then
+          let ctok = fresh_id(st, "cnt")
+          let prev_cnt = st.cont_tok; st.cont_tok = ctok
+          emit_line(st, "let " .. ctok .. " = []")
+          emit_line(st, "@.scope(" .. ctok .. ", nil, fun () do")
+          st.ind = st.ind .. "  "
+          pe_exec_stmt(st, s.body)
+          st.ind = si1 .. "  "
+          emit_line(st, "end)")
+          st.cont_tok = prev_cnt
+        else
+          pe_exec_stmt(st, s.body)
+        end
+        st.in_res_cf = st.in_res_cf - 1
+        st.ind = si1
+        emit_line(st, "end")
+        st.ind = si0
+        emit_line(st, "end)")
+        st.brk_tok = prev_brk
+        return nil
+      end
+      emit_line(st, "for " .. cr.code .. " do")
+      let si = st.ind; st.ind = st.ind .. "  "
+      st.in_res_cf = st.in_res_cf + 1
+      if lc.has_cont then
+        let ctok = fresh_id(st, "cnt")
+        let prev_cnt = st.cont_tok; st.cont_tok = ctok
+        emit_line(st, "let " .. ctok .. " = []")
+        emit_line(st, "@.scope(" .. ctok .. ", nil, fun () do")
+        st.ind = st.ind .. "  "
+        pe_exec_stmt(st, s.body)
+        st.ind = si .. "  "
+        emit_line(st, "end)")
+        st.cont_tok = prev_cnt
+      else
+        pe_exec_stmt(st, s.body)
+      end
+      st.in_res_cf = st.in_res_cf - 1
+      st.ind = si
+      emit_line(st, "end")
+      return nil
+    end
+
+    if k == "DoWhile" then
+      let lm = scan_mut (s.body)
+      demote_mutated(st, lm)
+      let lc = scan_loop_ctrl (s.body)
+      let flag = fresh_id(st, "dw")
+      emit_line(st, "var " .. flag .. " = true")
+      if lc.has_brk then
+        let btok = fresh_id(st, "brk")
+        let prev_brk = st.brk_tok; st.brk_tok = btok
+        emit_line(st, "let " .. btok .. " = []")
+        emit_line(st, "@.scope(" .. btok .. ", nil, fun () do")
+        let si0 = st.ind; st.ind = st.ind .. "  "
+        emit_line(st, "for " .. flag .. " do")
+        let si1 = st.ind; st.ind = st.ind .. "  "
+        st.in_res_cf = st.in_res_cf + 1
+        if lc.has_cont then
+          let ctok = fresh_id(st, "cnt")
+          let prev_cnt = st.cont_tok; st.cont_tok = ctok
+          emit_line(st, "let " .. ctok .. " = []")
+          emit_line(st, "@.scope(" .. ctok .. ", nil, fun () do")
+          st.ind = st.ind .. "  "
+          pe_exec_stmt(st, s.body)
+          st.ind = si1 .. "  "
+          emit_line(st, "end)")
+          st.cont_tok = prev_cnt
+        else
+          pe_exec_stmt(st, s.body)
+        end
+        let cr = emit_res_truthy(st, to_res(st, pe_eval_expr(st, s.cond)))
+        emit_line(st, flag .. " = " .. cr.code)
+        st.in_res_cf = st.in_res_cf - 1
+        st.ind = si1
+        emit_line(st, "end")
+        st.ind = si0
+        emit_line(st, "end)")
+        st.brk_tok = prev_brk
+        return nil
+      end
+      emit_line(st, "for " .. flag .. " do")
+      let si = st.ind; st.ind = st.ind .. "  "
+      st.in_res_cf = st.in_res_cf + 1
+      if lc.has_cont then
+        let ctok = fresh_id(st, "cnt")
+        let prev_cnt = st.cont_tok; st.cont_tok = ctok
+        emit_line(st, "let " .. ctok .. " = []")
+        emit_line(st, "@.scope(" .. ctok .. ", nil, fun () do")
+        st.ind = st.ind .. "  "
+        pe_exec_stmt(st, s.body)
+        st.ind = si .. "  "
+        emit_line(st, "end)")
+        st.cont_tok = prev_cnt
+      else
+        pe_exec_stmt(st, s.body)
+      end
+      let cr = emit_res_truthy(st, to_res(st, pe_eval_expr(st, s.cond)))
+      emit_line(st, flag .. " = " .. cr.code)
+      st.in_res_cf = st.in_res_cf - 1
+      st.ind = si
+      emit_line(st, "end")
+      return nil
+    end
+
+    if k == "For" then
+      if try_pe_loop(st, s) then return nil end
+      let saved_env = st.env
+      st.env = scope_push(st, saved_env)
+      -- Run `init` (if VarDecl, force residual `var` if loop-mutated!)
+      if s.init != nil then
+        if s.init.k == "VarDecl" then
+          for d in s.init.decls do
+            let iv = if d.init != nil then pe_eval_expr(st, d.init) else [ k = "K", v = nil, ty = "undef" ] end
+            let rv = to_res(st, iv)
+            let is_c = s.init.kind == "const"
+            if is_c then
+              let _ = bind_var(st, d.pat.name, rv, true)
+            else
+              let qn = fresh_id(st, d.pat.name)
+              emit_line(st, "var " .. qn .. " = " .. rv.code)
+              st.env.vars[d.pat.name] = [ k = "R", code = qn, ty = rv.ty, prec = 100, is_var = true ]
+            end
+          end
+        else
+          let ir = pe_eval_expr(st, s.init)
+          if ir.k == "R" and ir.code != "nil" and not (ir.code:starts_with "_j") then
+            emit_line(st, "let _ = " .. ir.code)
+          end
+        end
+      end
+      let bm = scan_mut (s.body)
+      let sm = scan_mut (s.step)
+      demote_mutated(st, bm)
+      demote_mutated(st, sm)
+      let lc = scan_loop_ctrl (s.body)
+      var hoisted_lim = nil
+      var hoisted_op = nil
+      if s.cond != nil and s.cond.k == "Binary" and
+         (s.cond.op == "<" or s.cond.op == "<=" or s.cond.op == ">" or s.cond.op == ">=") and
+         s.cond.r.k == "Id" then
+        let rav = env_get(st, s.cond.r.name)
+        if rav != nil and rav.k == "R" and rav.ty == "any" and rav.is_var != true and
+           bm.vars[s.cond.r.name] != true and sm.vars[s.cond.r.name] != true then
+          let lim_id = fresh_id(st, "lim")
+          emit_line(st, "let " .. lim_id .. " = __js_num (" .. rav.code .. ")")
+          hoisted_lim = [ k = "R", code = lim_id, ty = "num", prec = 100 ]
+          hoisted_op = s.cond.op
+        end
+      end
+      let cond_code = if hoisted_lim != nil then
+        (emit_res_binary(st, hoisted_op, to_res(st, pe_eval_expr(st, s.cond.l)), hoisted_lim)).code
+      else if s.cond != nil then
+        (emit_res_truthy(st, to_res(st, pe_eval_expr(st, s.cond)))).code
+      else
+        "true"
+      end
+      if lc.has_brk then
+        let btok = fresh_id(st, "brk")
+        let prev_brk = st.brk_tok; st.brk_tok = btok
+        emit_line(st, "let " .. btok .. " = []")
+        emit_line(st, "@.scope(" .. btok .. ", nil, fun () do")
+        let si0 = st.ind; st.ind = st.ind .. "  "
+        emit_line(st, "for " .. cond_code .. " do")
+        let si1 = st.ind; st.ind = st.ind .. "  "
+        st.in_res_cf = st.in_res_cf + 1
+        if lc.has_cont then
+          let ctok = fresh_id(st, "cnt")
+          let prev_cnt = st.cont_tok; st.cont_tok = ctok
+          emit_line(st, "let " .. ctok .. " = []")
+          emit_line(st, "@.scope(" .. ctok .. ", nil, fun () do")
+          st.ind = st.ind .. "  "
+          pe_exec_stmt(st, s.body)
+          st.ind = si1 .. "  "
+          emit_line(st, "end)")
+          st.cont_tok = prev_cnt
+        else
+          pe_exec_stmt(st, s.body)
+        end
+        if s.step != nil then
+          let sd = st.discard_expr; st.discard_expr = true
+          let _ = pe_eval_expr(st, s.step)
+          st.discard_expr = sd
+        end
+        st.in_res_cf = st.in_res_cf - 1
+        st.ind = si1
+        emit_line(st, "end")
+        st.ind = si0
+        emit_line(st, "end)")
+        st.brk_tok = prev_brk
+        st.env = saved_env
+        return nil
+      end
+      emit_line(st, "for " .. cond_code .. " do")
+      let si = st.ind; st.ind = st.ind .. "  "
+      st.in_res_cf = st.in_res_cf + 1
+      if lc.has_cont then
+        let ctok = fresh_id(st, "cnt")
+        let prev_cnt = st.cont_tok; st.cont_tok = ctok
+        emit_line(st, "let " .. ctok .. " = []")
+        emit_line(st, "@.scope(" .. ctok .. ", nil, fun () do")
+        st.ind = st.ind .. "  "
+        pe_exec_stmt(st, s.body)
+        st.ind = si .. "  "
+        emit_line(st, "end)")
+        st.cont_tok = prev_cnt
+      else
+        pe_exec_stmt(st, s.body)
+      end
+      if s.step != nil then
+        let sd = st.discard_expr; st.discard_expr = true
+        let _ = pe_eval_expr(st, s.step)
+        st.discard_expr = sd
+      end
+      st.in_res_cf = st.in_res_cf - 1
+      st.ind = si
+      emit_line(st, "end")
+      st.env = saved_env
+      return nil
+    end
+
+    if k == "ForOf" then
+      let lm = scan_mut (s.body)
+      demote_mutated(st, lm)
+      let lc = scan_loop_ctrl (s.body)
+      let ir = to_res(st, pe_eval_expr(st, s.iter))
+      let saved_env = st.env
+      st.env = scope_push(st, saved_env)
+      let iv = fresh_id(st, s.name)
+      st.env.vars[s.name] = [ k = "R", code = iv, ty = "any", prec = 100, is_var = s.kind != "const" ]
+      if lc.has_brk then
+        let btok = fresh_id(st, "brk")
+        let prev_brk = st.brk_tok; st.brk_tok = btok
+        emit_line(st, "let " .. btok .. " = []")
+        emit_line(st, "@.scope(" .. btok .. ", nil, fun () do")
+        let si0 = st.ind; st.ind = st.ind .. "  "
+        emit_line(st, "for " .. iv .. " in " .. ir.code .. " do")
+        let si1 = st.ind; st.ind = st.ind .. "  "
+        st.in_res_cf = st.in_res_cf + 1
+        if lc.has_cont then
+          let ctok = fresh_id(st, "cnt")
+          let prev_cnt = st.cont_tok; st.cont_tok = ctok
+          emit_line(st, "let " .. ctok .. " = []")
+          emit_line(st, "@.scope(" .. ctok .. ", nil, fun () do")
+          st.ind = st.ind .. "  "
+          pe_exec_stmt(st, s.body)
+          st.ind = si1 .. "  "
+          emit_line(st, "end)")
+          st.cont_tok = prev_cnt
+        else
+          pe_exec_stmt(st, s.body)
+        end
+        st.in_res_cf = st.in_res_cf - 1
+        st.ind = si1
+        emit_line(st, "end")
+        st.ind = si0
+        emit_line(st, "end)")
+        st.brk_tok = prev_brk
+        st.env = saved_env
+        return nil
+      end
+      emit_line(st, "for " .. iv .. " in " .. ir.code .. " do")
+      let si = st.ind; st.ind = st.ind .. "  "
+      st.in_res_cf = st.in_res_cf + 1
+      if lc.has_cont then
+        let ctok = fresh_id(st, "cnt")
+        let prev_cnt = st.cont_tok; st.cont_tok = ctok
+        emit_line(st, "let " .. ctok .. " = []")
+        emit_line(st, "@.scope(" .. ctok .. ", nil, fun () do")
+        st.ind = st.ind .. "  "
+        pe_exec_stmt(st, s.body)
+        st.ind = si .. "  "
+        emit_line(st, "end)")
+        st.cont_tok = prev_cnt
+      else
+        pe_exec_stmt(st, s.body)
+      end
+      st.in_res_cf = st.in_res_cf - 1
+      st.ind = si
+      emit_line(st, "end")
+      st.env = saved_env
+      return nil
+    end
+
+    if k == "Return" then
+      let rv = if s.expr != nil then to_res(st, pe_eval_expr(st, s.expr)) else [ k = "R", code = "nil", ty = "undef", prec = 100 ] end
+      if st.ret_tok != nil then
+        emit_line(st, "@.return_to(" .. st.ret_tok .. ", " .. rv.code .. ")")
+      else
+        emit_line(st, "return " .. rv.code)
+      end
+      return [ k = "Return", val = rv ]
+    end
+
+    if k == "Break" then
+      if st.brk_tok == nil then @.error ("js line " .. str (s.line) .. ": 'break' outside loop/switch") end
+      emit_line(st, "@.return_to(" .. st.brk_tok .. ", nil)")
+      return nil
+    end
+
+    if k == "Continue" then
+      if st.cont_tok == nil then @.error ("js line " .. str (s.line) .. ": 'continue' outside loop") end
+      emit_line(st, "@.return_to(" .. st.cont_tok .. ", nil)")
+      return nil
+    end
+
+    if k == "Throw" then
+      let rv = to_res(st, pe_eval_expr(st, s.expr))
+      emit_line(st, "__js_throw (" .. rv.code .. ")")
+      return nil
+    end
+
+    if k == "Try" then
+      let tm = scan_mut (s.try_b)
+      let cm = scan_mut (s.catch_b)
+      let fm = scan_mut (s.fin_b)
+      demote_mutated(st, tm); demote_mutated(st, cm); demote_mutated(st, fm)
+      st.in_res_cf = st.in_res_cf + 1
+      emit_line(st, "__js_try(fun () do")
+      let si = st.ind; st.ind = st.ind .. "  "
+      pe_exec_block(st, s.try_b, true)
+      emit_line(st, "nil")
+      st.ind = si
+      if s.catch_b != nil then
+        let saved_env = st.env
+        st.env = scope_push(st, saved_env)
+        let ev = if s.catch_v != nil then fresh_id(st, s.catch_v) else "_" end
+        if s.catch_v != nil then
+          st.env.vars[s.catch_v] = [ k = "R", code = ev, ty = "any", prec = 100, is_var = true ]
+        end
+        emit_line(st, "end, fun " .. ev .. " do")
+        st.ind = st.ind .. "  "
+        pe_exec_block(st, s.catch_b, false)
+        st.env = saved_env
+        emit_line(st, "nil")
+        st.ind = si
+        if s.fin_b != nil then
+          emit_line(st, "end, fun () do")
+        else
+          emit_line(st, "end, nil)")
+        end
+      else
+        if s.fin_b != nil then
+          emit_line(st, "end, nil, fun () do")
+        else
+          emit_line(st, "end, nil, nil)")
+        end
+      end
+      if s.fin_b != nil then
+        st.ind = st.ind .. "  "
+        pe_exec_block(st, s.fin_b, true)
+        emit_line(st, "nil")
+        st.ind = si
+        emit_line(st, "end)")
+      end
+      st.in_res_cf = st.in_res_cf - 1
+      return nil
+    end
+
+    if k == "Switch" then
+      let dv = pe_eval_expr(st, s.disc)
+      for cs in s.cases do demote_mutated(st, scan_mut [ k = "Block", stmts = cs.stmts ]) end
+      let dr = to_res(st, dv)
+      let swv = fresh_id(st, "sw")
+      emit_line(st, "let " .. swv .. " = " .. dr.code)
+      let btok = fresh_id(st, "swb")
+      let prev_brk = st.brk_tok; st.brk_tok = btok
+      let go = fresh_id(st, "swg")
+      emit_line(st, "let " .. btok .. " = []")
+      emit_line(st, "@.scope(" .. btok .. ", nil, fun () do")
+      let si = st.ind; st.ind = st.ind .. "  "
+      emit_line(st, "var " .. go .. " = false")
+      st.in_res_cf = st.in_res_cf + 1
+      var def_case = nil
+      for cs in s.cases do
+        if cs.test == nil then
+          def_case = cs
+        else
+          let tr = to_res(st, pe_eval_expr(st, cs.test))
+          emit_line(st, "if " .. go .. " or " .. swv .. " == " .. tr.code .. " then")
+          st.ind = st.ind .. "  "
+          emit_line(st, go .. " = true")
+          for st_item in cs.stmts do pe_exec_stmt(st, st_item) end
+          st.ind = si .. "  "
+          emit_line(st, "end")
+        end
+      end
+      if def_case != nil then
+        emit_line(st, "if true then")
+        st.ind = st.ind .. "  "
+        for st_item in def_case.stmts do pe_exec_stmt(st, st_item) end
+        st.ind = si .. "  "
+        emit_line(st, "end")
+      end
+      st.in_res_cf = st.in_res_cf - 1
+      st.ind = si
+      emit_line(st, "end)")
+      st.brk_tok = prev_brk
+      return nil
+    end
+
+    if k == "ExprStmt" then
+      let sd = st.discard_expr
+      if st.env.parent != nil and s.expr.k == "Update" then st.discard_expr = true end
+      let av = pe_eval_expr(st, s.expr)
+      st.discard_expr = sd
+      if av.k == "R" then
+        -- Emit standalone expression if it wasn't just a bare variable lookup or already emitted
+        if s.expr.k == "Call" or s.expr.k == "New" or s.expr.k == "Seq" or s.expr.k == "Cond" or s.expr.k == "Logical" then
+          if av.emitted != true then
+            emit_line(st, av.code)
+            return [ ..av, bare_emitted = true ]
+          end
+        end
+      end
+      return av
+    end
+
+    nil
+  end
+
+  fun emit_js(src, opts) =
+    let prog = parse_js src
+    let st = pe_new opts
+    let top_fwd = string:new ()
+    let top_body = string:new ()
+    -- Hoist top-level FunctionDeclarations
+    for s in prog.stmts do
+      if s.k == "FnDecl" then
+        let fn_info = [ node = s, env = st.env, qz_name = nil, is_method = false, cls = nil,
+                        blk_fwd = top_fwd, blk_out = top_body, blk_ind = "" ]
+        st.env.vars[s.name] = [ k = "K", v = fn_info, ty = "fn" ]
+      end
+    end
+    var last = nil
+    for s in prog.stmts do
+      st.out = string:new ()
+      if s.k != "FnDecl" then
+        last = pe_exec_stmt(st, s)
+      else if not (st.pe) then
+        let av = st.env.vars[s.name]
+        if av != nil and av.k == "K" and av.ty == "fn" then
+          let _ = emit_fn_closure(st, av.v)
+        end
+      end
+      top_body:put (string (st.out))
+    end
+    -- Emit the final script value (if ExprStmt and not already emitted as bare call) or nil
+    st.out = string:new ()
+    if last != nil and prog.stmts.len > 0 and prog.stmts[prog.stmts.len - 1].k == "ExprStmt" then
+      if last.bare_emitted != true then
+        let lr = to_res(st, last)
+        emit_line(st, lr.code)
+      end
+    else
+      emit_line(st, "nil")
+    end
+    top_body:put (string (st.out))
+    let full = string (st.hoist) .. string top_fwd .. string top_body
+    [ code = full, stats = st.stats ]
+  end
+
+  fun emit_standalone(src, opts) =
+    let r = emit_js(src, opts)
+    [ code = "import lib.js_rt\n\n" .. r.code, stats = r.stats ]
+  end
+
+  fun compile_js(src, opts) =
+    let name = if opts != nil and opts.name != nil then opts.name else "<js>" end
+    let r = emit_js(src, opts)
+    @.loadstring(r.code, name, js_make_env ())
+  end
+
+  fun eval_js(src, opts) =
+    let chunk = compile_js(src, opts)
+    chunk ()
+  end
+
+  fun run_file(path, opts) =
+    let src = (@io.read_file path):unwrap
+    let o = if opts != nil then [ ..opts, name = path ] else [ name = path ] end
+    eval_js(src, o)
+  end
+
+  [
+    parse           = parse_js,
+    emit            = emit_js,
+    emit_standalone = emit_standalone,
+    compile         = compile_js,
+    eval            = eval_js,
+    run_file        = run_file
+  ]
+end) ()

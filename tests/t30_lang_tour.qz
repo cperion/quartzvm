@@ -25,4 +25,4 @@ print twice 40 inc                      -- 42
 print twice 1.5 (fun x do x * 2 end)     -- 6.0
 let half = let h = 7 / 2 in h * 2 end
 print half                              -- 7.0
-fib 25                                  -- the program's value: 75025
+print(fib 25)                           -- 75025

@@ -1,0 +1,11 @@
+tests/check/t06_typed_fields_err.qz:7:5: error: type 'Point' has no field or method 'typo'
+  note: constrained by type annotation here (tests/check/t06_typed_fields_err.qz:6:22)
+tests/check/t06_typed_fields_err.qz:11:9: error: type 'Point': invalid value for field 'x'
+  note: constrained by type annotation here (tests/check/t06_typed_fields_err.qz:10:27)
+tests/check/t06_typed_fields_err.qz:15:15: error: type 'Point' has no field 'missing'
+  note: constrained by type annotation here (tests/check/t06_typed_fields_err.qz:14:29)
+tests/check/t06_typed_fields_err.qz:20:12: error: cannot change @meta of typed instance
+  note: constrained by type annotation here (tests/check/t06_typed_fields_err.qz:19:22)
+tests/check/t06_typed_fields_err.qz:24:9: error: type 'Point': missing field 'y'
+tests/check/t06_typed_fields_err.qz:28:9: error: type 'Point': unexpected field 'z'
+tests/check/t06_typed_fields_err.qz:32:9: error: type 'Point': field 'x' does not match expected type

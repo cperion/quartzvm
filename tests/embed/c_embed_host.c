@@ -1,4 +1,4 @@
-/* c_embed_host.c — a C program hosting Quartz through src/quartz.h (`make test-embed`). */
+/* tests/embed/c_embed_host.c — a C program hosting Quartz through src/quartz.h (`make test-embed`). */
 #include "quartz.h"
 #include <stdio.h>
 #include <stdlib.h>

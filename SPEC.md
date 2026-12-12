@@ -192,7 +192,7 @@ Every invocation uses a compact `16`-byte `CallFrame` entry (`{ Val *fp; ObjClos
 
 ## 7. Transition 1: Scope Allocation & Symbolic Stack VM Partial Evaluation
 
-Transition 1 executes in [`vm/lang/`](vm/lang/unit.qz) (`sa_pass` in [`vm/lang/scope_alloc.qz`](vm/lang/scope_alloc.qz)) followed by [`vm/sym/`](vm/sym/unit.qz) (`sym_run` / `sym_run_chunk` / `sym_check`) when `quartz emit` runs (unless `--no-pe` is passed), when `quartz check` runs (`sym_check` by default unless `--no-pe`), or when `quartz run` is invoked with `--pe` (or `--pe-budget` / `--pe-rec`).
+Transition 1 executes in [`vm/lang/`](vm/lang/unit.qz) (`sa_pass` in [`vm/lang/scope_alloc.qz`](vm/lang/scope_alloc.qz)) followed by [`vm/sym/`](vm/sym/unit.qz) (`sym_run` / `sym_run_chunk` / `sym_check`) when `quartz emit` runs (unless `--no-pe` is passed), when `quartz check` runs (`sym_check` by default unless `--no-pe`), when `quartz run` or `quartz aot` runs (PE is on by default; `--no-pe` skips it).
 
 ### 7.1 AST Scope Allocation Analysis & Specialization (`sa_pass` in `vm/lang/scope_alloc.qz`)
 
@@ -468,13 +468,12 @@ QuartzVM pairs a per-actor **Immix mark-region collector** ([`vm/rt/gc.qz`](vm/r
 Runs verified `.qasm` assembly directly in Transition 2.
 
 ### `quartz [run|emit|check|lsp] [options] <file.qz>`
-- **`run` (default):** Compiles `.qz` (plain lowering by default for immediate Tier 0 LBBV JIT execution; pass `--pe` to run Transition 1 symbolic partial evaluation first) and executes on QuartzVM.
+- **`run` (default):** Compiles `.qz`, runs one layer of Transition 1 symbolic partial evaluation (`--pe-budget=8` unless set; `--no-pe` for the plain lowering), and executes on QuartzVM through Tier 0 LBBV JIT.
 - **`emit`:** Runs Transition 1 partial evaluation by default and emits portable residual `.qasm` to stdout or `-o`/`--output FILE` (`--emit-bc` / `--qasm` are shorthand flags for `emit`; pass `--no-pe` for the plain lowering).
 - **`check`:** Parses with `BC_HOLE` multi-error recovery, lowers, verifies bytecode, and runs **`sym_check`** by default (pass `--no-pe` to skip symbolic checking); incremental analysis in `quartz lsp` / `@.obs.check` is powered by `vm/rt/obs.qz`.
 - **`lsp`:** Launches the built-in Language Server Protocol server ([`lib/lsp.qz`](lib/lsp.qz)) over stdio using `vm/rt/obs.qz` and [`lib/rpc.qz`](lib/rpc.qz).
 - **`--pe` / `--no-pe`:** Explicitly enable or disable Transition 1 symbolic VM partial evaluation.
-- **`--pe-budget=N`:** Maximum PE loop/recursion unroll steps per function trace before generalizing (implies `--pe` unless `--no-pe` was set; `-1` = unlimited, default `-1`).
-- **`--pe-rec=N`:** Maximum active same-`Proto` recursive inline depth during PE before generalizing (implies `--pe` unless `--no-pe` was set; `-1` = unlimited, default `8`).
+- **`--pe-budget=N`:** Maximum PE loop/recursion unroll steps per function trace before generalizing (implies `--pe` unless `--no-pe` was set; `-1` = unlimited; default `8` for `run`, `aot` and `emit`). Inlining depth is bounded by a native stack guard, not a flag.
 
 ### Shared Runtime Flags (both `qvm` and `quartz`)
 
@@ -503,7 +502,7 @@ Runs verified `.qasm` assembly directly in Transition 2.
 
 | Suite | Coverage | Location |
 | :--- | :--- | :--- |
-| **VM & Language** | `31` `.qasm` VM tests + `113` `tests/t*.qz` language/library/actor/FFI/scope-stack/IO/stream/obs/varargs/vectorization/query/range-bounds tests (`912` checks across `8` default modes; `GC_STRESS=1` runs `14` modes) + `3` `tests/check/*.qz` tests + `tests/lsp/test_lsp.sh` + `make test-embed` (`c_embed_host` / `c_embed_lib.qz`) | [`tests/run.sh`](tests/run.sh) |
+| **VM & Language** | `31` `.qasm` VM tests + `113` `tests/t*.qz` language/library/actor/FFI/scope-stack/IO/stream/obs/varargs/vectorization/query/range-bounds tests (`912` checks across `8` default modes; `GC_STRESS=1` runs `14` modes) + `3` `tests/check/*.qz` tests + `tests/lsp/test_lsp.sh` + `tests/embed/run.sh` (`c_embed_host` / `c_embed_lib.qz`) + `tests/sdl3/run.sh` | [`tests/run.sh`](tests/run.sh) |
 | **Symbolic PE Acceptance (`tests/pe/run.sh`)** | `9` focused partial-evaluation acceptance suites (`p01_alloc_loop_runs` through `p09_known_objects_in_qasm`) validating `.expect`, `.emit`, and `.roundtrip` invariants | [`tests/pe/run.sh`](tests/pe/run.sh) |
 | **Microbenchmarks & AWFY** | Native comparisons against LuaJIT (`alloc`, `dbl`, `fib`, `field`, `inline`, `loop`, `nbody`, `quicksort`, `sieve`, `spectral`, `trees`, `closures`, `dispatch`, `matmul`, plus 14 Are-We-Fast-Yet benchmarks in `bench/awfy/`) | [`bench/run.sh`](bench/run.sh) |
 

@@ -1,8 +1,7 @@
--- vm/sym/merge.qz — State Merging, Stubbing, Fits Checks & Loop Header Widening
+-- vm/sym/merge.qz — Parallel Persistent-Trie State Merging, Two-Pass Stubbing, Fits Checks & Loop Headers
 --
--- Fat-Quartz merge/header module: keeps only 4 `static fun`s (`merge`, `stub`,
--- `back_edge`, and mutually-recursive `next_path`). All field/global/fit queries,
--- path joins, header entry helpers, `at_leader`, and `sym_fork` are plain curried Quartz `fun`s.
+-- Keeps only 4 `static fun`s (`merge`, `stub`, `back_edge`, and mutually-recursive `next_path`)
+-- plus leaf/diff callbacks for `pm_merge_{val,rec}` and `pm_diff2`.
 
 import lib.c
 import lib.c_arena
@@ -14,41 +13,58 @@ fun emit_sym_merge () = c.within do
   fun call_frame_done () = c.raw.expr(ptr (const u64), "frame_done()")
 
   -- ==========================================================================
-  -- Joins & loop headers (PE.md §6, §7)
+  -- Joins & loop headers (PE.md §6, §7; PE_STATE.md §3.4)
   -- ==========================================================================
-  fun field_in s id real key = c.within do
-    let sp = s; let tid = id; let rl = (ptr ObjHeader) real; let kk = key
+  fun real_field_val real key = c.within do
+    let rl = (ptr ObjHeader) real; let kk = u32 key
     var Val res = V_NIL
-    var int found = 0
-    let ri = rec_index sp tid
-    if ri >= 0 then
-      let r = ref (sp.recs[ri])
-      if r.escaped != 0 then
-        res = mk_u LOC_HEAP; found = 1
+    if kk == u32 SYM_META then
+      let mt = val_meta_of (mk_ptr rl)
+      if mt != null then res = mk_ptr mt end
+    else if rl.type == OBJ_TABLE then
+      res = table_get((ptr ObjTable) rl, kk)
+    end
+    res
+  end
+
+  fun field_in s id real key = c.within do
+    let sp = s; let tid = u32 id; let rl = (ptr ObjHeader) real; let kk = u32 key
+    let r = select(rl != null, rrec_get_in sp tid, vrec_get_in sp tid)
+    var Val res = V_NIL
+    var int done = 0
+    if r != null then
+      if r.escaped != u8 0 and r.kind != u8 RK_CLO then
+        res = mk_u LOC_HEAP
+        done = 1
       else
-        for j in range(0, int (r.f.len)) do
-          if r.f[j].key == kk then res = r.f[j].w; found = 1; break () end
+        let fp = fld_get r kk
+        if fp != null then
+          res = fp[0]
+          done = 1
         end
       end
     end
-    if found == 0 and rl != null then res = table_get((ptr ObjTable) rl, kk) end
+    if done == 0 and rl != null then
+      res = real_field_val rl kk
+    end
     res
   end
 
   fun glob_word s a = c.within do
-    let sp = s; let ka = a
+    let sp = s; let ka = u32 a
     var Val res = V_NIL
-    var int found = 0
     if g_prog.gconst[ka] != 0 then
-      res = g_globals[ka]; found = 1
+      res = g_globals[ka]
     else if g_sym.check_mode != 0 and (rf ()).kind != RF_MAIN and g_prog.gonce[ka] != 0 and g_globals[ka] != V_NIL then
-      res = g_globals[ka]; found = 1
+      res = g_globals[ka]
     else
-      for i in range(0, int (sp.gw.len)) do
-        if sp.gw[i].key == ka then res = sp.gw[i].w; found = 1; break () end
+      let gp = gw_get_in sp ka
+      if gp != null then
+        res = gp[0]
+      else
+        res = select((rf ()).kind == RF_MAIN, g_globals[ka], mk_u LOC_HEAP)
       end
     end
-    if found == 0 then res = select((rf ()).kind == RF_MAIN, g_globals[ka], mk_u LOC_HEAP) end
     res
   end
 
@@ -82,19 +98,257 @@ fun emit_sym_merge () = c.within do
   fun klive k = c.within do int ((g_sym.klive >> k) & 1) end
   fun llive s = c.within do let ss = s; select(ss < 64, int ((g_sym.llive >> u64 ss) & u64 1), 1) end
 
-  fun add_key keys key = c.within do
-    let kp = keys; let kv = key
-    var int has = 0
-    for i in range(0, int (kp.len)) do if kp.data[i] == kv then has = 1; break () end end
-    if has == 0 then kp:push kv end
+  struct MergeCtx = [
+    xs = ptr St,
+    ws = ptr Val
+  ]
+
+  struct MergeRFldCtx = [
+    ws    = ptr Val,
+    real  = ptr ObjHeader,
+    kind  = u8,
+    r_esc = ptr u8
+  ]
+
+  static fun merge_vfld_cb(key: u32, vals: ptr u64, pres: ptr u8, n: int, ctx: ptr void, keep: ptr int): u64 =
+    raw.stmt ("(void)" .. key._c .. ";")
+    let mc = (ptr MergeCtx) ctx
+    let ws = mc.ws
+    var int any_heap = 0
+    for i in range(0, n) do
+      let wi = select(pres[i] != u8 0, Val (vals[i]), V_NIL)
+      ws[i] = wi
+      if is_u wi and payload wi == LOC_HEAP then any_heap = 1 end
+    end
+    keep[0] = 1
+    if any_heap != 0 then return u64 (mk_u LOC_HEAP) end
+    u64 (mword ws n 1)
+  end
+
+  static fun merge_ord(mf: ptr PmHdr, vals: ptr u64, pres: ptr u8, n: int): ptr (const OrdNode) =
+    if mf == null then return (ptr (const OrdNode)) null end
+    var (ptr (const RecNode)) first = null
+    var int all_same = 1
+    for i in range(0, n) do
+      if pres == null or pres[i] != u8 0 then
+        let ri = (ptr (const RecNode)) (uintptr (vals[i]))
+        if first == null then first = ri
+        else if ri.ord != first.ord then all_same = 0 end
+      end
+    end
+    if first == null then return (ptr (const OrdNode)) null end
+    if all_same != 0 then return first.ord end
+    var (ptr (const OrdNode)) out = null
+    scoped S0:
+      let seen = grow_on S0 U32Vec 16
+      let stk  = grow_on S0 U32Vec 16
+      for i in range(0, n) do
+        if pres != null and pres[i] == u8 0 then continue () end
+        let ri = (ptr (const RecNode)) (uintptr (vals[i]))
+        stk.len = u32 0
+        var (ptr (const OrdNode)) p = ri.ord
+        for p != null do
+          stk:push (p.key)
+          p = p.prev
+        end
+        for j in down(int (stk.len), 0) do
+          let k = stk[j]
+          if pm_get(mf, k) != null then
+            var int dup = 0
+            for s in range(0, int (seen.len)) do
+              if seen[s] == k then dup = 1; break () end
+            end
+            if dup == 0 then
+              seen:push k
+              out = mk_ord_node out k
+            end
+          end
+        end
+      end
+    end
+    out
+  end
+
+  static fun merge_vrec_cb(id: u32, vals: ptr u64, pres: ptr u8, n: int, ctx: ptr void, keep: ptr int): u64 =
+    raw.stmt ("(void)" .. pres._c .. ";")
+    let mc = (ptr MergeCtx) ctx
+    let ws = mc.ws
+    let r0 = (ptr (const RecNode)) (uintptr (vals[0]))
+    var int all_eq = 1
+    for i in range(1, n) do
+      if vals[i] != vals[0] then all_eq = 0; break () end
+    end
+    if all_eq != 0 then
+      if r0.escaped != u8 0 and r0.res >= 0 then use_local (r0.res) end
+      keep[0] = 1
+      return vals[0]
+    end
+    var u8 esc = u8 0
+    var i32 res = i32 (-1)
+    for i in range(0, n) do
+      let ri = (ptr (const RecNode)) (uintptr (vals[i]))
+      if ri.escaped != u8 0 and esc == u8 0 then
+        esc = u8 1; res = ri.res
+        if res >= 0 then use_local res end
+      end
+    end
+    keep[0] = 1
+    if esc != u8 0 and r0.kind != u8 RK_CLO then
+      let nr = mk_rec_node id (r0.kind) null 1 res (r0.sop) (r0.scid) (r0.gkind) (r0.proto) 0 V_NIL null (u32 0) null
+      return u64 (uintptr nr)
+    end
+    var u8 any_meta = u8 0
+    for i in range(0, n) do
+      let ri = (ptr (const RecNode)) (uintptr (vals[i]))
+      if ri.has_meta != u8 0 then any_meta = u8 1 end
+      ws[i] = select(ri.has_meta != u8 0, ri.meta, V_NIL)
+    end
+    var Val m_meta = V_NIL
+    if any_meta != u8 0 then
+      var int m_heap = 0
+      for i in range(0, n) do if is_u (ws[i]) and payload (ws[i]) == LOC_HEAP then m_heap = 1 end end
+      m_meta = select(m_heap != 0, mk_u LOC_HEAP, mword ws n 1)
+    end
+    var (arr (ptr PmHdr) 8) s_froots = undef
+    scoped S0:
+      var (ptr (ptr PmHdr)) froots = s_froots
+      if n > 8 then froots = (ptr (ptr PmHdr)) (cstk_alloc(0, usize n * sizeof (ptr PmHdr))) end
+      for i in range(0, n) do
+        let ri = (ptr (const RecNode)) (uintptr (vals[i]))
+        froots[i] = ri.fields
+      end
+      let mf = pm_merge_val(ref (g_sym.arena), froots, n, 0, merge_vfld_cb, ctx)
+      var (ptr (const OrdNode)) mord = null
+      if r0.kind == u8 RK_TABLE then mord = merge_ord(mf, vals, null, n) end
+      let nr = mk_rec_node id (r0.kind) null (int esc) res (r0.sop) (r0.scid) (r0.gkind) (r0.proto) (int any_meta) m_meta mf (pm_count mf) mord
+      return u64 (uintptr nr)
+    end
+    u64 0
+  end
+
+  static fun merge_rfld_cb(key: u32, vals: ptr u64, pres: ptr u8, n: int, ctx: ptr void, keep: ptr int): u64 =
+    let rc = (ptr MergeRFldCtx) ctx
+    let ws = rc.ws
+    var int any_heap = 0
+    for i in range(0, n) do
+      var Val wi = V_NIL
+      if rc.r_esc[i] != u8 0 then
+        wi = mk_u LOC_HEAP
+      else if pres[i] != u8 0 then
+        wi = Val (vals[i])
+      else
+        wi = real_field_val (rc.real) key
+      end
+      ws[i] = wi
+      if is_u wi and payload wi == LOC_HEAP then any_heap = 1 end
+    end
+    keep[0] = 1
+    if any_heap != 0 then return u64 (mk_u LOC_HEAP) end
+    u64 (mword ws n 1)
+  end
+
+  static fun merge_rrec_cb(id: u32, vals: ptr u64, pres: ptr u8, n: int, ctx: ptr void, keep: ptr int): u64 =
+    let mc = (ptr MergeCtx) ctx
+    let ws = mc.ws
+    var int all_eq = int (pres[0] != u8 0)
+    var (ptr (const RecNode)) first = null
+    for i in range(0, n) do
+      if pres[i] != u8 0 then
+        if first == null then first = (ptr (const RecNode)) (uintptr (vals[i])) end
+        if vals[i] != vals[0] then all_eq = 0 end
+      else
+        all_eq = 0
+      end
+    end
+    if all_eq != 0 then
+      keep[0] = 1
+      return vals[0]
+    end
+    let real = first.real
+    let kind = first.kind
+    var u8 esc = u8 0
+    for i in range(0, n) do
+      if pres[i] != u8 0 then
+        let ri = (ptr (const RecNode)) (uintptr (vals[i]))
+        if ri.escaped != u8 0 then esc = u8 1 end
+      end
+    end
+    keep[0] = 1
+    if esc != u8 0 and kind != u8 RK_CLO then
+      let nr = mk_rec_node id kind real 1 (-1) (-1) 0 0 null 0 V_NIL null (u32 0) null
+      return u64 (uintptr nr)
+    end
+    var u8 any_meta = u8 0
+    for i in range(0, n) do
+      if pres[i] != u8 0 then
+        let ri = (ptr (const RecNode)) (uintptr (vals[i]))
+        if ri.has_meta != u8 0 then any_meta = u8 1 end
+      end
+    end
+    var Val m_meta = V_NIL
+    if any_meta != u8 0 then
+      var int m_heap = 0
+      for i in range(0, n) do
+        var Val wi = V_NIL
+        if pres[i] != u8 0 then
+          let ri = (ptr (const RecNode)) (uintptr (vals[i]))
+          if ri.escaped != u8 0 then wi = mk_u LOC_HEAP
+          else if ri.has_meta != u8 0 then wi = ri.meta
+          else wi = real_field_val real (u32 SYM_META) end
+        else
+          wi = real_field_val real (u32 SYM_META)
+        end
+        ws[i] = wi
+        if is_u wi and payload wi == LOC_HEAP then m_heap = 1 end
+      end
+      m_meta = select(m_heap != 0, mk_u LOC_HEAP, mword ws n 1)
+    end
+    var (arr (ptr PmHdr) 8) s_froots = undef
+    var (arr u8 8) s_resc = undef
+    scoped S0:
+      var (ptr (ptr PmHdr)) froots = s_froots
+      var (ptr u8) resc = s_resc
+      if n > 8 then
+        froots = (ptr (ptr PmHdr)) (cstk_alloc(0, usize n * sizeof (ptr PmHdr)))
+        resc   = (ptr u8) (cstk_alloc(0, usize n * sizeof u8))
+      end
+      for i in range(0, n) do
+        if pres[i] != u8 0 then
+          let ri = (ptr (const RecNode)) (uintptr (vals[i]))
+          froots[i] = ri.fields
+          resc[i]   = u8 (select(ri.escaped != u8 0 and kind != u8 RK_CLO, 1, 0))
+        else
+          froots[i] = (ptr PmHdr) null
+          resc[i]   = u8 0
+        end
+      end
+      var MergeRFldCtx rfctx = [ ws = ws, real = real, kind = kind, r_esc = resc ]
+      let mf = pm_merge_val(ref (g_sym.arena), froots, n, 0, merge_rfld_cb, ref rfctx)
+      var (ptr (const OrdNode)) mord = null
+      if kind == u8 RK_TABLE then mord = merge_ord(mf, vals, pres, n) end
+      let nr = mk_rec_node id kind real (int esc) (-1) (-1) 0 0 null (int any_meta) m_meta mf (pm_count mf) mord
+      return u64 (uintptr nr)
+    end
+    u64 0
+  end
+
+  static fun merge_gw_cb(gkey: u32, vals: ptr u64, pres: ptr u8, n: int, ctx: ptr void, keep: ptr int): u64 =
+    let mc = (ptr MergeCtx) ctx
+    let ws = mc.ws
+    let xs = mc.xs
+    for i in range(0, n) do
+      ws[i] = select(pres[i] != u8 0, Val (vals[i]), glob_word (ref (xs[i])) gkey)
+    end
+    var int same = 1
+    for i in range(1, n) do if ws[i] != ws[0] then same = 0 end end
+    keep[0] = 1
+    u64 (select(same != 0, ws[0], mk_u LOC_HEAP))
   end
 
   static fun merge(m: ptr St, xs: ptr St, n: int, d: int, full: int): void =
     memset(m, 0, sizeof St)
-    m.slots = grow_on HEAP ValVec 0
-    m.recs  = grow_on HEAP RecVec 0
-    m.gw    = grow_on HEAP GwVec 0
     g_sym.merge = m; g_sym.mxs = xs; g_sym.mnxs = n
+    loc_gc ()
     scoped S0:
       var ws = grow_on S0 ValVec n
       ws:resize_zero (i32 n)
@@ -109,16 +363,20 @@ fun emit_sym_merge () = c.within do
           for i in range(0, n) do ws[i] = xs[i].regs[REG_T0 + j] end
           m.regs[REG_T0 + j] = mword (ws.data) n 0
         end
-        let nslot = int (xs[0].slots.len)
-        m.slots:resize_zero (i32 nslot)
-        for s in range(0, nslot) do
-          for i in range(0, n) do ws[i] = xs[i].slots[s] end
-          if llive s != 0 then m.slots[s] = mword (ws.data) n 1 else m.slots[s] = V_NIL end
+        let nslot = int (xs[0].nslot)
+        m.nslot = i32 nslot
+        if nslot > 0 then
+          m.slots = (ptr Val) (arena_alloc (ref (g_sym.arena)) (usize nslot * sizeof Val))
+          for s in range(0, nslot) do
+            for i in range(0, n) do ws[i] = xs[i].slots[s] end
+            if llive s != 0 then m.slots[s] = mword (ws.data) n 1 else m.slots[s] = V_NIL end
+          end
         end
         m.nsc = xs[0].nsc
         for i in range(0, m.nsc) do
           m.sc_id[i] = xs[0].sc_id[i]
           m.sc_sk[i] = xs[0].sc_sk[i]
+          m.sc_sl[i] = xs[0].sc_sl[i]
         end
       end
       m.oid = xs[0].oid; m.once = 0; m.epoch = 0
@@ -126,69 +384,21 @@ fun emit_sym_merge () = c.within do
         if xs[i].epoch > m.epoch then m.epoch = xs[i].epoch end
         if xs[i].oid != m.oid then vm_error "internal: different once-ancestors meet" end
       end
-      var keys = grow_on S0 U32Vec 32
-      var ix   = grow_on S0 IntVec n
-      ix:resize_zero (i32 n)
-      -- uniform record merge (PE.md §7.2): virtual records present on every path, and all real records
-      for src in range(0, n) do
-        for e in range(0, int (xs[src].recs.len)) do
-          let srec = ref (xs[src].recs[e])
-          let id = srec.id
-          if srec.kind == 0 or rec_index m id >= 0 then continue () end
-          let real = srec.real
-          var int all = 1
-          for i in range(0, n) do
-            ix[i] = rec_index (ref (xs[i])) id
-            if ix[i] < 0 then all = 0 end
-          end
-          if real == null and all == 0 then continue () end
-          var Rec nr_ent = srec[0]
-          nr_ent.escaped = 0; nr_ent.res = -1
-          nr_ent.f = grow_on HEAP FldVec 8
-          m.recs:push nr_ent
-          let r = ref (m.recs:last)
-          for i in range(0, n) do
-            if ix[i] >= 0 and xs[i].recs[ix[i]].escaped != 0 and r.escaped == 0 then
-              r.escaped = 1; r.res = xs[i].recs[ix[i]].res
-              if r.res >= 0 then use_local (r.res) end
-            end
-          end
-          if r.escaped != 0 then continue () end
-          keys:clear ()
-          for i in range(0, n) do
-            if ix[i] >= 0 then
-              let xf = ref (xs[i].recs[ix[i]].f)
-              for j in range(0, int (xf.len)) do add_key (ref keys) (xf.data[j].key) end
-            end
-          end
-          for kk in range(0, int (keys.len)) do
-            let key = keys[kk]
-            for i in range(0, n) do ws[i] = field_in (ref (xs[i])) id real key end
-            var int any_heap = 0
-            for i in range(0, n) do if is_u (ws[i]) and payload (ws[i]) == LOC_HEAP then any_heap = 1 end end
-            if any_heap != 0 then
-              fld_set r key (mk_u LOC_HEAP)
-            else
-              fld_set r key (mword (ws.data) n 1)
-            end
-          end
-        end
-      end
-      -- globals
-      var gk = grow_on S0 U32Vec 32
-      for i in range(0, n) do
-        for j in range(0, int (xs[i].gw.len)) do add_key (ref gk) (xs[i].gw[j].key) end
-      end
-      if gk.len > i32 0 then
-        m.gw:reserve (gk.len)
-        for kk in range(0, int (gk.len)) do
-          let gkey = gk[kk]
-          for i in range(0, n) do ws[i] = glob_word (ref (xs[i])) gkey end
-          var int same = 1
-          for i in range(1, n) do if ws[i] != ws[0] then same = 0 end end
-          m.gw:push (GwEntry [ key = gkey, w = select(same != 0, ws[0], mk_u LOC_HEAP) ])
-        end
-      end
+
+      var MergeCtx mctx = [ xs = xs, ws = ws.data ]
+      var (arr (ptr PmHdr) 8) s_roots = undef
+      var (ptr (ptr PmHdr)) roots = s_roots
+      if n > 8 then roots = (ptr (ptr PmHdr)) (cstk_alloc(0, usize n * sizeof (ptr PmHdr))) end
+
+      for i in range(0, n) do roots[i] = xs[i].vrecs end
+      m.vrecs = pm_merge_rec(ref (g_sym.arena), roots, n, 1, merge_vrec_cb, ref mctx)
+
+      for i in range(0, n) do roots[i] = xs[i].rrecs end
+      m.rrecs = pm_merge_rec(ref (g_sym.arena), roots, n, 0, merge_rrec_cb, ref mctx)
+
+      for i in range(0, n) do roots[i] = xs[i].gw end
+      m.gw = pm_merge_val(ref (g_sym.arena), roots, n, 0, merge_gw_cb, ref mctx)
+
       for k in range(1, 8) do
         for i in range(0, n) do ws[i] = xs[i].srets[k] end
         if rlive k != 0 then m.srets[k] = mword (ws.data) n 1 else m.srets[k] = V_NIL end
@@ -199,7 +409,7 @@ fun emit_sym_merge () = c.within do
     g_sym.merge = null; g_sym.mxs = null; g_sym.mnxs = 0
   end
 
-  -- emit the stub that transitions the live path into state m
+  -- emit the two-pass stub that transitions the live path into state m
   static fun stub(m: ptr St, d: int, full: int): void =
     let regs = g_sym.regs
     let fr = g_sym.fr
@@ -216,56 +426,119 @@ fun emit_sym_merge () = c.within do
     scoped S0:
       var dsts = grow_on S0 IntVec 32
       var srcs = grow_on S0 ValVec 32
-      for mi in range(0, int (m.recs.len)) do
-        let mr = ref (m.recs[mi])
-        if mr.kind == 0 then continue () end
-        if mr.escaped != 0 then
-          if mr.real != null then escape_real (mr.real)
-          else
-            let res = mat_rec (u32 (mr.id))
-            if res != mr.res then e_op BC_PUSH_L (i32 res); e_op BC_POP_L (i32 (mr.res)) end
-          end
-          continue ()
-        end
-        for j in range(0, int (mr.f.len)) do
-          let w = mr.f[j].w
-          let key = mr.f[j].key
-          if is_u w and payload w == LOC_HEAP and mr.real != null then
-            let li = rec_index (ref (g_sym.L)) (mr.id)
-            var int fi = -1
-            if li >= 0 then fi = fld_find (ref (g_sym.L.recs[li])) key end
-            if fi >= 0 then
-              let cur = g_sym.L.recs[li].f[fi].w
-              if not (is_u cur and payload cur == LOC_HEAP) then
-                e_push_val (mk_ptr (mr.real)); e_push_word cur; e_op BC_SETF (i32 key)
-              end
-            end
-          else if is_u w and payload w != U_HERE and payload w < SYM_RETS then
-            let dl = int (payload w) - 1
-            let sv = field_in (ref (g_sym.L)) (mr.id) (mr.real) key
-            if not (is_u sv and payload sv == u32 dl + u32 1) then
-              dsts:push dl; srcs:push sv
+
+      -- Pass 1: escapes (may transitively update `g_sym.L.vrecs` / `g_sym.L.rrecs`)
+      pm_diff2 (m.vrecs) (g_sym.L.vrecs) [
+        both = fun (id, va, vb) do
+          let mr = (ptr (const RecNode)) (uintptr va)
+          if mr.escaped != u8 0 then
+            let cur = vrec_get_in (ref (g_sym.L)) id
+            if cur != null then
+              let res = mat_rec id
+              if res != mr.res then e_op BC_PUSH_L (i32 res); e_op BC_POP_L (i32 (mr.res)) end
             end
           end
+          0
         end
-      end
-      for j in range(0, int (m.gw.len)) do
-        let mw = m.gw[j].w
-        let gk = m.gw[j].key
-        if is_u mw and payload mw == LOC_HEAP then
-          let gi = gw_find gk
-          if gi >= 0 then
-            let w = g_sym.L.gw[gi].w
-            if not (is_u w and payload w == LOC_HEAP) then e_push_word w; e_op BC_SETG (i32 gk) end
+      ]
+
+      pm_diff2 (m.rrecs) (g_sym.L.rrecs) [
+        both = fun (id, va, vb) do
+          let mr = (ptr (const RecNode)) (uintptr va)
+          if mr.escaped != u8 0 then escape_real (mr.real) end
+          0
+        end,
+        only_a = fun (id, va) do
+          let mr = (ptr (const RecNode)) (uintptr va)
+          if mr.escaped != u8 0 then escape_real (mr.real) end
+          0
+        end
+      ]
+
+      -- Pass 2: field flushes & local moves against updated `g_sym.L.{vrecs,rrecs,gw}`
+      let emit_stub_fld = fun (key, mw, has_cur, cur_w, real_obj) do
+        if is_u mw and payload mw == LOC_HEAP and real_obj != null then
+          if has_cur != 0 and not (is_u cur_w and payload cur_w == LOC_HEAP) then
+            e_push_val (mk_ptr real_obj); e_push_word cur_w; e_op BC_SETF (i32 key)
           end
         else if is_u mw and payload mw != U_HERE and payload mw < SYM_RETS then
           let dl = int (payload mw) - 1
-          let sv = glob_word (ref (g_sym.L)) gk
+          let sv = select(has_cur != 0, cur_w, select(real_obj != null, real_field_val real_obj key, V_NIL))
           if not (is_u sv and payload sv == u32 dl + u32 1) then
             dsts:push dl; srcs:push sv
           end
         end
+        nil
       end
+
+      pm_diff2 (m.vrecs) (g_sym.L.vrecs) [
+        both = fun (id, va, vb) do
+          let mr = (ptr (const RecNode)) (uintptr va)
+          let lr = (ptr (const RecNode)) (uintptr vb)
+          if mr.escaped == u8 0 or mr.kind == u8 RK_CLO then
+            if mr.has_meta != u8 0 then
+              emit_stub_fld(u32 SYM_META, mr.meta, int (lr.has_meta), lr.meta, null)
+            end
+            pm_diff2 (mr.fields) (lr.fields) [
+              both   = fun (k, mfv, lfv) do emit_stub_fld(k, Val mfv, 1, Val lfv, null); 0 end,
+              only_a = fun (k, mfv) do emit_stub_fld(k, Val mfv, 0, V_NIL, null); 0 end
+            ]
+          end
+          0
+        end
+      ]
+
+      pm_diff2 (m.rrecs) (g_sym.L.rrecs) [
+        both = fun (id, va, vb) do
+          let mr = (ptr (const RecNode)) (uintptr va)
+          let lr = (ptr (const RecNode)) (uintptr vb)
+          if mr.escaped == u8 0 or mr.kind == u8 RK_CLO then
+            if mr.has_meta != u8 0 then
+              emit_stub_fld(u32 SYM_META, mr.meta, int (lr.has_meta), lr.meta, mr.real)
+            end
+            pm_diff2 (mr.fields) (lr.fields) [
+              both   = fun (k, mfv, lfv) do emit_stub_fld(k, Val mfv, 1, Val lfv, mr.real); 0 end,
+              only_a = fun (k, mfv) do emit_stub_fld(k, Val mfv, 0, V_NIL, mr.real); 0 end
+            ]
+          end
+          0
+        end,
+        only_a = fun (id, va) do
+          let mr = (ptr (const RecNode)) (uintptr va)
+          if mr.escaped == u8 0 or mr.kind == u8 RK_CLO then
+            if mr.has_meta != u8 0 then
+              emit_stub_fld(u32 SYM_META, mr.meta, 0, V_NIL, mr.real)
+            end
+            pm_iter (mr.fields) (fun (k, mfv) do
+              emit_stub_fld(k, Val mfv, 0, V_NIL, mr.real)
+            end)
+          end
+          0
+        end
+      ]
+
+      pm_diff2 (m.gw) (g_sym.L.gw) [
+        both = fun (gk, mgw, lgw) do
+          let mw = Val mgw; let lw = Val lgw
+          if is_u mw and payload mw == LOC_HEAP then
+            if not (is_u lw and payload lw == LOC_HEAP) then e_push_word lw; e_op BC_SETG (i32 gk) end
+          else if is_u mw and payload mw != U_HERE and payload mw < SYM_RETS then
+            let dl = int (payload mw) - 1
+            if not (is_u lw and payload lw == u32 dl + u32 1) then dsts:push dl; srcs:push lw end
+          end
+          0
+        end,
+        only_a = fun (gk, mgw) do
+          let mw = Val mgw
+          if is_u mw and payload mw != U_HERE and payload mw < SYM_RETS then
+            let dl = int (payload mw) - 1
+            let sv = glob_word (ref (g_sym.L)) gk
+            if not (is_u sv and payload sv == u32 dl + u32 1) then dsts:push dl; srcs:push sv end
+          end
+          0
+        end
+      ]
+
       for k in range(1, 8) do
         if rlive k != 0 and is_u (m.srets[k]) and payload (m.srets[k]) != U_HERE and payload (m.srets[k]) < SYM_RETS then
           let dl = int (payload (m.srets[k])) - 1
@@ -290,7 +563,7 @@ fun emit_sym_merge () = c.within do
         end
       end
       if full != 0 then
-        for s in range(0, int (m.slots.len)) do
+        for s in range(0, int (m.nslot)) do
           let mw = m.slots[s]
           if is_u mw and payload mw != U_HERE and payload mw < SYM_RETS then
             let dl = int (payload mw) - 1
@@ -379,7 +652,7 @@ fun emit_sym_merge () = c.within do
       end
     end
     if ok != 0 then
-      for s in range(0, int (gp.slots.len)) do
+      for s in range(0, int (gp.nslot)) do
         if llive s == 0 then continue () end
         let gs = gp.slots[s]; let cs = fr.fp[s]
         if not (is_u gs) and gs != cs then ok = 0; break () end
@@ -392,42 +665,80 @@ fun emit_sym_merge () = c.within do
       end
     end
     if ok != 0 then
-      for gi in range(0, int (gp.recs.len)) do
-        let gr = ref (gp.recs[gi])
-        if gr.kind == 0 then continue () end
-        let li = rec_index (ref (g_sym.L)) (gr.id)
-        if gr.real == null and li < 0 then continue () end
-        if gr.escaped == 0 and li >= 0 and g_sym.L.recs[li].escaped != 0 then ok = 0; break () end
-        if gr.escaped != 0 then continue () end
-        for j in range(0, int (gr.f.len)) do
-          let gw = gr.f[j].w
-          let lw = field_in (ref (g_sym.L)) (gr.id) (gr.real) (gr.f[j].key)
-          if fit_word_ok gw lw == 0 then ok = 0; break () end
+      pm_diff2 (gp.vrecs) (g_sym.L.vrecs) [
+        both = fun (id, va, vb) do
+          let gr = (ptr (const RecNode)) (uintptr va)
+          let lr = (ptr (const RecNode)) (uintptr vb)
+          if gr.escaped == u8 0 and lr.escaped != u8 0 then
+            ok = 0
+          else if gr.escaped == u8 0 or gr.kind == u8 RK_CLO then
+            if gr.has_meta != u8 0 then
+              let lw = select(lr.has_meta != u8 0, lr.meta, V_NIL)
+              if fit_word_ok (gr.meta) lw == 0 then ok = 0 end
+            end
+            if ok != 0 then
+              pm_diff2 (gr.fields) (lr.fields) [
+                both   = fun (k, gfv, lfv) do if fit_word_ok (Val gfv) (Val lfv) == 0 then ok = 0 end; select(ok == 0, 1, 0) end,
+                only_a = fun (k, gfv) do if fit_word_ok (Val gfv) V_NIL == 0 then ok = 0 end; select(ok == 0, 1, 0) end
+              ]
+            end
+          end
+          select(ok == 0, 1, 0)
         end
-        if ok == 0 then break () end
-      end
+      ]
     end
     if ok != 0 then
-      for li in range(0, int (g_sym.L.recs.len)) do
-        let lr = ref (g_sym.L.recs[li])
-        if lr.kind == 0 or lr.real == null then continue () end
-        if rec_index gp (lr.id) >= 0 then continue () end
-        if lr.escaped != 0 or lr.f.len != i32 0 then ok = 0; break () end
-      end
+      pm_diff2 (gp.rrecs) (g_sym.L.rrecs) [
+        both = fun (id, va, vb) do
+          let gr = (ptr (const RecNode)) (uintptr va)
+          let lr = (ptr (const RecNode)) (uintptr vb)
+          if gr.escaped == u8 0 and lr.escaped != u8 0 then
+            ok = 0
+          else if gr.escaped == u8 0 or gr.kind == u8 RK_CLO then
+            if gr.has_meta != u8 0 then
+              let lw = select(lr.escaped != u8 0 and lr.kind != u8 RK_CLO, mk_u LOC_HEAP, select(lr.has_meta != u8 0, lr.meta, real_field_val (gr.real) (u32 SYM_META)))
+              if fit_word_ok (gr.meta) lw == 0 then ok = 0 end
+            end
+            if ok != 0 then
+              pm_diff2 (gr.fields) (lr.fields) [
+                both   = fun (k, gfv, lfv) do if fit_word_ok (Val gfv) (Val lfv) == 0 then ok = 0 end; select(ok == 0, 1, 0) end,
+                only_a = fun (k, gfv) do
+                  let lw = select(lr.escaped != u8 0 and lr.kind != u8 RK_CLO, mk_u LOC_HEAP, real_field_val (gr.real) k)
+                  if fit_word_ok (Val gfv) lw == 0 then ok = 0 end
+                  select(ok == 0, 1, 0)
+                end
+              ]
+            end
+          end
+          select(ok == 0, 1, 0)
+        end,
+        only_a = fun (id, va) do
+          let gr = (ptr (const RecNode)) (uintptr va)
+          if gr.escaped == u8 0 or gr.kind == u8 RK_CLO then
+            if gr.has_meta != u8 0 then
+              if fit_word_ok (gr.meta) (real_field_val (gr.real) (u32 SYM_META)) == 0 then ok = 0 end
+            end
+            if ok != 0 then
+              pm_iter (gr.fields) (fun (k, gfv) do
+                if ok != 0 and fit_word_ok (Val gfv) (real_field_val (gr.real) k) == 0 then ok = 0 end
+              end)
+            end
+          end
+          select(ok == 0, 1, 0)
+        end,
+        only_b = fun (id, vb) do
+          let lr = (ptr (const RecNode)) (uintptr vb)
+          if rec_is_clean lr == 0 then ok = 0 end
+          select(ok == 0, 1, 0)
+        end
+      ]
     end
     if ok != 0 then
-      for j in range(0, int (gp.gw.len)) do
-        let lw = glob_word (ref (g_sym.L)) (gp.gw[j].key)
-        if fit_word_ok (gp.gw[j].w) lw == 0 then ok = 0; break () end
-      end
-    end
-    if ok != 0 then
-      for j in range(0, int (g_sym.L.gw.len)) do
-        let lkey = g_sym.L.gw[j].key
-        var int has = 0
-        for k in range(0, int (gp.gw.len)) do if gp.gw[k].key == lkey then has = 1; break () end end
-        if has == 0 and g_sym.L.gw[j].w != g_globals[lkey] then ok = 0; break () end
-      end
+      pm_diff2 (gp.gw) (g_sym.L.gw) [
+        both   = fun (k, gv, lv) do if fit_word_ok (Val gv) (Val lv) == 0 then ok = 0 end; select(ok == 0, 1, 0) end,
+        only_a = fun (k, gv) do if fit_word_ok (Val gv) (glob_word (ref (g_sym.L)) k) == 0 then ok = 0 end; select(ok == 0, 1, 0) end,
+        only_b = fun (k, lv) do if Val lv != g_globals[k] then ok = 0 end; select(ok == 0, 1, 0) end
+      ]
     end
     if ok != 0 then
       for k in range(1, 8) do
@@ -469,7 +780,7 @@ fun emit_sym_merge () = c.within do
     let n = kv + wl
     if n == 1 and wl == 0 then
       e_bind (tk[0].lbl)
-      st_apply (ref (tk[0].st)) regs; st_free (ref (tk[0].st))
+      st_apply (ref (tk[0].st)) regs
       g_sym.rd = rd_of regs d
       g_sym.L.once = once_at_join (g_sym.L.oid)
     else
@@ -492,8 +803,6 @@ fun emit_sym_merge () = c.within do
         st_apply (ref m) regs
         g_sym.rd = rd_of regs d
         g_sym.L.once = once_at_join (g_sym.L.oid)
-        for i in range(0, n) do st_free (ref (xs[i])) end
-        st_free (ref m)
       end
       loc_gc ()
     end
@@ -501,9 +810,6 @@ fun emit_sym_merge () = c.within do
 
   fun hdr_free h = c.within do
     let hp = h
-    st_free (ref (hp.snap))
-    st_free (ref (hp.g))
-    for i in range(0, int (hp.pend.len)) do st_free (ref (hp.pend[i].st)) end
     hp.pend:free ()
   end
 
@@ -583,7 +889,6 @@ fun emit_sym_merge () = c.within do
     two[0] = h.g; two[1] = a
     for i in range(hi + 1, int (fr.hdr.len)) do hdr_free (ref (fr.hdr[i])) end
     fr.hdr:trunc (i32 (hi + 1))
-    for i in range(0, int (fr.pend.len)) do st_free (ref (fr.pend[i].st)) end
     fr.pend:clear ()
     for i in range(0, int (h.pend.len)) do
       var Pend np = zero
@@ -600,10 +905,9 @@ fun emit_sym_merge () = c.within do
     var St g = zero
     merge(ref g, two, 2, d, 1)
     g.once = 0
-    st_free (ref a)
     stub(ref g, d, 1)
     h.lbl = new_lbl (); e_bind (h.lbl)
-    st_free (ref (h.g)); h.g = g; h.resid = 1
+    h.g = g; h.resid = 1
     st_apply (ref (h.g)) regs
     g_sym.L.once = 0; g_sym.rd = rd_of regs d
     loc_gc ()
@@ -624,7 +928,7 @@ fun emit_sym_merge () = c.within do
         fr.pend[i] = fr.pend[int (fr.pend.len) - 1]
         fr.pend.len = fr.pend.len - i32 1
         e_bind (p.lbl)
-        st_apply (ref (p.st)) (g_sym.regs); st_free (ref (p.st))
+        st_apply (ref (p.st)) (g_sym.regs)
         g_sym.rd = rd_of (g_sym.regs) (int (fr.proto.depth[lo]))
         return back_edge lo
       end
@@ -700,13 +1004,13 @@ fun emit_sym_merge () = c.within do
   end
 
   use [
+    real_field_val = real_field_val,
     field_in       = field_in,
     glob_word      = glob_word,
     mword          = mword,
     rlive          = rlive,
     klive          = klive,
     llive          = llive,
-    add_key        = add_key,
     fits           = fits,
     ip_at          = ip_at,
     ip_instr       = ip_instr,

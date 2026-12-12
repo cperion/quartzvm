@@ -1,4 +1,4 @@
--- vm/sym/ctx.qz — Symbolic PE Types, Unified `SymCtx`, Dual-Stack / Pool Containers & Curried Helpers
+-- vm/sym/ctx.qz — Symbolic PE Types, Unified `SymCtx`, Persistent State & Curried Helpers
 --
 -- Pure Fat-Quartz context module (0 `static fun`s): all symbolic word predicates,
 -- context initialization, `RealIdMap`, `OidVec`, and scope queries are plain curried Quartz `fun`s.
@@ -14,6 +14,12 @@ fun emit_sym_ctx () = c.within do
   include std.stdlib
   include std.string
   include std.setjmp
+  include std.sys.resource
+
+  -- Native stack guard: PE evaluates a call by recursing in C, so deep inlining consumes the compiler's own stack.
+  -- At each PE run's start the floor is set a bounded slice below the current frame (a quarter of RLIMIT_STACK,
+  -- clamped to [256 KiB, 2 MiB]); `stack_low` turns further inlining into residual calls.
+  raw.decl "static uintptr_t sym_stack_floor_calc(void) { struct rlimit rl; size_t lim = (size_t)8 << 20; if (getrlimit(RLIMIT_STACK, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY) lim = (size_t)rl.rlim_cur; size_t allow = lim / 4; if (allow > ((size_t)2 << 20)) allow = (size_t)2 << 20; if (allow < ((size_t)256 << 10)) allow = (size_t)256 << 10; return (uintptr_t)__builtin_frame_address(0) - allow; }"
 
   let vm_error_stack   = c.ext_fn("vm_error_stack", fun (): c.void)
   let g_gc_extra_roots = c.raw.lval(ptr (fun (ptr (fun (Val): void)): void), "g_gc_extra_roots")
@@ -41,33 +47,51 @@ fun emit_sym_ctx () = c.within do
   define NREGS_SYM = 11
 
   export var int sym_pe_budget = -1          -- max cumulative loop/tail/rec steps per RFn trace (-1 = unlimited)
-  export var int sym_pe_rec    = 8           -- max active same-Proto recursive inline depth (-1 = unlimited)
 
   enum RecKind = [ RK_TABLE = 1, RK_GROW = 2, RK_CLO = 3 ]
   enum RfKind  = [ RF_MAIN = 1, RF_GENERIC = 2, RF_SPEC = 3 ]
   enum EndKind = [ END_LEFT = 1, END_LOOP = 2 ]
 
-  -- ---- evaluator state (PE.md §6, §7) backed by `grow_vec` & `stable_pool` ----
-  struct Fld = [ key = u32, w = Val ]
-  grow_vec FldVec = Fld
-
-  struct Rec = [
-    id = int, kind = int, real = ptr ObjHeader, escaped = int, res = int,
-    sop = int, scid = int, gkind = int, proto = ptr Proto,
-    f = FldVec
+  -- ---- evaluator state (PE_STATE.md §3) backed by `PmHdr` & `SymArena` ----
+  struct OrdNode = forward
+  complete OrdNode [
+    prev = ptr (const OrdNode),
+    key  = u32
   ]
-  grow_vec RecVec = Rec
 
-  struct GwEntry = [ key = u32, w = Val ]
-  grow_vec GwVec  = GwEntry
-  grow_vec ValVec = Val
+  struct RecNode = [
+    gc_epoch = u32,
+    id       = u32,
+    kind     = u8,
+    escaped  = u8,
+    has_meta = u8,
+    gkind    = u8,
+    sop      = i8,
+    res      = i32,
+    scid     = i32,
+    nfields  = u32,
+    real     = ptr ObjHeader,
+    proto    = ptr Proto,
+    meta     = Val,
+    fields   = ptr PmHdr,
+    ord      = ptr (const OrdNode),
+    loc_mask = arr u64 4
+  ]
 
   struct St = [
-    regs = arr Val 11, slots = ValVec,
-    once = int, oid = int, epoch = u32,
-    recs = RecVec, gw = GwVec,
-    nsc = int, sc_id = arr int 32, sc_sk = arr u8 32,
-    srets = arr Val 8, snrets = Val
+    regs   = arr Val 11,
+    slots  = ptr Val,
+    nslot  = i32,
+    once   = int,
+    oid    = int,
+    epoch  = u32,
+    vrecs  = ptr PmHdr,
+    rrecs  = ptr PmHdr,
+    gw     = ptr PmHdr,
+    nsc    = int,
+    sc_id  = arr int 32, sc_sk = arr u8 32, sc_sl = arr u16 32,
+    srets  = arr Val 8,
+    snrets = Val
   ]
 
   struct Pend = [ pc = u32, lbl = int, st = St ]
@@ -83,8 +107,10 @@ fun emit_sym_ctx () = c.within do
   grow_vec IntVec  = int
   grow_vec U32Vec  = u32
   grow_vec U8Vec   = u8
+  grow_vec ValVec  = Val
   grow_vec CharVec = char
   grow_vec StVec   = St
+  grow_vec HdrPtrVec = ptr ObjHeader
 
   struct OidEntry = [ alive = int, left = int, once0 = int ]
   grow_vec OidVec = OidEntry
@@ -107,9 +133,10 @@ fun emit_sym_ctx () = c.within do
 
   complete RFn [
     fid = int, max_loc = int, nlbl = int, proto = ptr Proto, orig = ptr Proto, kind = int,
-    nE = int, E = arr Val 8, clo = Val, done = int, walked = int, next = ptr RFn,
+    nE = int, E = arr Val 8, clo = Val, done = int, walked = int, skip = int, next = ptr RFn,
     jb = jmp_buf, loc_used = arr u64 4,
-    entry_unw = ptr UnwindNode, cstk0 = CStackMark, cstk1 = CStackMark
+    entry_unw = ptr UnwindNode, cstk0 = CStackMark, cstk1 = CStackMark,
+    cx0 = ptr Catch, err0 = ptr jmp_buf, err_unw0 = ptr UnwindNode
   ]
   stable_pool RFnPool = RFn
 
@@ -130,12 +157,13 @@ fun emit_sym_ctx () = c.within do
   complete Catch [
     cf_err = CatchFrame, snap = St, mark = int, rd = int, nrsv = int, epoch = u32, nl = ptr void,
     fr = ptr Frame, cf = ptr CallFrame, alive = int, left = int, once = int, need_val = int,
+    spec0 = int, spec = int,
     cx0 = ptr Catch, quiet0 = int, need0 = int, regs = ptr Val
   ]
 
   hash_map RealIdMap = [
     key  = ptr ObjHeader,
-    val  = int,
+    val  = u32,
     hash = fun k do hash_int64 (uintptr k) end,
     eq   = fun a b do a == b end
   ]
@@ -149,6 +177,8 @@ fun emit_sym_ctx () = c.within do
 
   struct SymCtx = [
     inited = int,
+    stack_floor = uintptr,
+    arena = SymArena,
     L = St,
     fr = ptr Frame,
     regs = ptr Val,
@@ -159,7 +189,10 @@ fun emit_sym_ctx () = c.within do
     nrfn = int,
     nspec = int,
     epoch = u32,
-    nrecid = int,
+    gc_epoch = u32,
+    nvrecid = u32,
+    nrrecid = u32,
+    vrec_count = int,
     nsid = int,
     oids = OidVec,
     real_ids = RealIdMap,
@@ -170,6 +203,7 @@ fun emit_sym_ctx () = c.within do
     trapped = int,
     check_mode = int,
     obs_on = int,
+    chunk_min_pid = u16,
     cf_base = ptr CallFrame,
     hook_need_val = int,
     base = ptr Val,
@@ -184,6 +218,7 @@ fun emit_sym_ctx () = c.within do
     noreturn = int,
     rf_steps = int,
     real_mut = int,
+    spec_depth = int,
     t_src = arr i16 3,
     empty_str = Val,
     ufacts = UFactVec,
@@ -205,9 +240,7 @@ fun emit_sym_ctx () = c.within do
   fun sym_ctx_ensure () = c.within do
     if g_sym.inited == 0 then
       g_sym.inited         = 1
-      g_sym.L.slots        = grow_on HEAP ValVec 0
-      g_sym.L.recs         = grow_on HEAP RecVec 0
-      g_sym.L.gw           = grow_on HEAP GwVec 0
+      g_sym.stack_floor    = c.raw.expr(uintptr, "sym_stack_floor_calc()")
       g_sym.rfns           = pool_on HEAP RFnPool
       g_sym.frames         = pool_on HEAP FramePool
       g_sym.free_fr        = null
@@ -230,6 +263,7 @@ fun emit_sym_ctx () = c.within do
   end
 
   fun budget_hit () = c.within do int (sym_pe_budget >= 0 and g_sym.rf_steps >= sym_pe_budget) end
+  fun stack_low () = c.within do int (c.raw.expr(uintptr, "((uintptr_t)__builtin_frame_address(0))") < g_sym.stack_floor) end
 
   fun budget_trip () = c.within do
     g_sym.L.once = 0
@@ -242,9 +276,16 @@ fun emit_sym_ctx () = c.within do
     let hh = h
     sym_ctx_ensure ()
     var bool added = false
-    let vp = g_sym.real_ids:get_or_put(hh, g_sym.nrecid, ref added)
-    if added then g_sym.nrecid = g_sym.nrecid + 1 end
+    let vp = g_sym.real_ids:get_or_put(hh, g_sym.nrrecid, ref added)
+    if added then g_sym.nrrecid = g_sym.nrrecid + u32 1 end
     vp[0]
+  end
+
+  fun real_id_find h out_id = c.within do
+    let hh = h
+    let vp = g_sym.real_ids:get_ptr hh
+    if vp != null then out_id[0] = vp[0] end
+    int (vp != null)
   end
 
   fun new_oid once0 = c.within do
@@ -306,7 +347,8 @@ fun emit_sym_ctx () = c.within do
     let qp = q
     var int fid = -1
     if g_sym.check_mode == 0 then
-      fid = asm_fn_reopen qp
+      if g_sym.chunk_min_pid != u16 0 and qp.id < g_sym.chunk_min_pid then fid = -1
+      else fid = asm_fn_reopen qp end
     else
       var (arr char 64) nm = zero
       g_sym.nspec = g_sym.nspec + 1
@@ -353,6 +395,10 @@ fun emit_sym_ctx () = c.within do
             let tt = as_ptr ObjTable tyv
             if g_meta_type != null and shape_meta (tt.h.aux) == g_meta_type then
               uf.meta = tt
+              if (tt.h.flags & u8 OF_SCHEMA) != u8 0 then
+                uf.tag = u8 TG_TABLE
+                uf.shape = schema_base_shape(schema_of_meta tt)
+              end
             else if shape_meta (tt.h.aux) == null and shape_find(tt.h.aux, SYM_AT_CHECK) < 0 then
               uf.tag = u8 TG_TABLE
               uf.shape = type_table_to_shape tt
@@ -383,8 +429,10 @@ fun emit_sym_ctx () = c.within do
     slot_of          = slot_of,
     sym_ctx_ensure   = sym_ctx_ensure,
     budget_hit       = budget_hit,
+    stack_low        = stack_low,
     budget_trip      = budget_trip,
     real_id          = real_id,
+    real_id_find     = real_id_find,
     new_oid          = new_oid,
     once_at_join     = once_at_join,
     active_scope     = active_scope,

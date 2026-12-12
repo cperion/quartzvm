@@ -277,6 +277,7 @@ fun immdb_store_mod(T, VC) =
     fun nchunks self = VC.nchunks(self._h, self._root)
     fun chunk_ptr(self, cidx: int) = VC.chunk_ptr(self._h, self._root, cidx)
     fun chunk_grow(self, cidx: int) = VC.chunk_grow(self._h, self._root, cidx)
+    fun to_grow self = VC.to_grow(self._h, self._root)
     fun collect self =
       let out = grow ()
       for x in self do out:push x end
@@ -328,6 +329,10 @@ fun immdb_store_mod(T, VC) =
       self:_check
       VC.chunk_grow(self._h, self._root, cidx)
     end
+    fun to_grow self =
+      self:_check
+      VC.to_grow(self._h, self._root)
+    end
 
     fun push(self, v) =
       self:_check
@@ -374,6 +379,14 @@ fun immdb_store_mod(T, VC) =
       end
       nil
     end
+
+    fun extend_raw(self, buf) =
+      self:_check
+      if self._ek == VC.EK_VAL then @.error "immdb.Vec: extend_raw requires a typed vector (f64/i32/u8)" end
+      self._root = VC.extend_raw(self._h, self._root, self._ek, buf)
+      self._dirty = true
+      nil
+    end
   end
 
   -- ── Snapshot / Read Activity Context (`read:`, `at target:`) ──────────────
@@ -383,6 +396,15 @@ fun immdb_store_mod(T, VC) =
     fun get_root_ref name =
       let ok, r = T.get_ref(h, roots_ref, name)
       if ok then r else 0 end
+    end
+
+    fun get_grow_typed(name: str, esz: int) =
+      let r = get_root_ref name
+      if r == 0 then @.error ("immdb: missing blob root '" .. name .. "'") end
+      let nbytes = r_i32(H.ref_ptr(h, r), 4)
+      let out = if esz == 8 then grow.f64 (nbytes >> 3) else if esz == 4 then grow.i32 (nbytes >> 2) else grow.u8 nbytes end
+      if nbytes > 0 then H.copy_from_committed(h, r, cptr out, nbytes) end
+      out
     end
 
     def
@@ -413,6 +435,16 @@ fun immdb_store_mod(T, VC) =
       end
       fun bytes_ptr(r: int) = H.obj_payload_ptr(h, r)
       fun obj_len(r: int): int = r_i32(H.ref_ptr(h, r), 4)
+      fun blob_len(name: str): int =
+        let r = get_root_ref name
+        if r == 0 then 0 else r_i32(H.ref_ptr(h, r), 4) end
+      end
+      fun get_grow_u8(name: str) = get_grow_typed(name, 1)
+      fun get_grow_i32(name: str) = get_grow_typed(name, 4)
+      fun get_grow_f64(name: str) = get_grow_typed(name, 8)
+      fun blob_r_i32(r: int, idx: int): int = H.blob_read_at(h, r, idx * 4, 4)
+      fun blob_r_u8(r: int, idx: int): int = H.blob_read_at(h, r, idx, 1)
+      fun blob_r_f64(r: int, idx: int): dbl = H.blob_read_at(h, r, idx * 8, 8)
       fun diff_tree(name: str, other_target) =
         let other_c = resolve_target(h, cat_ref, other_target)
         let other_roots, _, _, _, _ = commit_parts(h, other_c)
@@ -558,6 +590,20 @@ fun immdb_store_mod(T, VC) =
       fun root(name: str): int = get_raw_root name
       fun set_root(name: str, r: int) =
         if not tx_st.active then @.error "immdb: transaction is no longer active" end
+        let cached = handles[name]
+        if cached != nil then cached._root = r; cached._dirty = true
+        else
+          let nr, _ = T.put_ref(h, tx_st.roots_ref, name, r)
+          tx_st.roots_ref = nr
+        end
+        nil
+      end
+      fun put_bytes_grow(name: str, buf, esz: int) =
+        if not tx_st.active then @.error "immdb: transaction is no longer active" end
+        let nbytes = buf.len * esz
+        let sub = if esz == 8 then V.SUB_F64 else if esz == 4 then V.SUB_I32 else V.SUB_U8 end
+        let r = H.tx_alloc_bytes(h, sub, nbytes)
+        if nbytes > 0 then B.memcpy(H.obj_payload_ptr(h, r), cptr buf, nbytes) end
         let cached = handles[name]
         if cached != nil then cached._root = r; cached._dirty = true
         else
@@ -921,6 +967,12 @@ fun immdb_store_mod(T, VC) =
     VecTx = VecTx,
     Cursor = T.Cursor,
     Seq = T.Seq,
-    wrap_backing = wrap_backing
+    wrap_backing = wrap_backing,
+    copy_grow_slice = fun (dst, dst_off: int, src, src_off: int, count: int, esz: int) do
+      if count > 0 then
+        B.memcpy(B.ptr_add(cptr dst, dst_off * esz), B.ptr_add(cptr src, src_off * esz), count * esz)
+      end
+      nil
+    end
   ]
 end

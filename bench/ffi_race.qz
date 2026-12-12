@@ -1,0 +1,195 @@
+-- bench/ffi_race.qz — Quartz (`GK_CARRAY` C-struct AoS + `staged.jit` AVX2+FMA SoA) vs C (-O2 / -O3)
+--
+-- Races identical 200,000-particle x 50-step physics simulations (10,000,000 particle-steps):
+--   1. AoS over a native 40-byte C struct (`ffi.struct Particle` + `ffi.array`) via `LOC_VVIEW`
+--   2. SoA over `grow.f64` arrays via `lib/staged.qz` (`staged.jit`) -> AVX2+FMA vectorized loops
+
+import lib.ffi
+import lib.staged
+
+fun ensure(ok: bool, msg: str) =
+  if not ok then @error ("ffi_race check failed: " .. msg) end
+end
+
+ffi.struct Particle = [
+  x  = ffi.f64,
+  y  = ffi.f64,
+  vx = ffi.f64,
+  vy = ffi.f64,
+  m  = ffi.f64
+]
+
+ensure(ffi.sizeof Particle == 40, "sizeof Particle == 40")
+ensure(ffi.offsetof(Particle, "m") == 32, "offsetof m == 32")
+
+let N     = 200000
+let STEPS = 50
+let DT    = 0.005
+
+-- ============================================================================
+-- Workload A: C-Struct AoS (`GK_CARRAY` via `ffi.array` + `LOC_VVIEW`)
+-- ============================================================================
+fun init_aos(ps: grow, n: int): void =
+  var i = 0
+  for i < n do
+    let f = dbl i / dbl n
+    let x = -1.8 + 3.6 * f
+    let y = -1.5 + 3.0 * (dbl ((i * 97) % n) / dbl n)
+    let p = ps[i]
+    p.x  = x
+    p.y  = y
+    p.vx = 0.4 * y
+    p.vy = -0.4 * x
+    p.m  = 1.0 + 0.5 * f
+    i = i + 1
+  end
+end
+
+fun step_aos(ps: grow, dt: dbl): void =
+  var i = 0
+  for i < ps.len do
+    let p = ps[i]
+    var x = p.x; var y = p.y; var vx = p.vx; var vy = p.vy
+    let r2 = x * x + y * y + 0.25
+    let inv = 1.0 / r2
+    vx = vx + ((-1.5 * x - 0.8 * y) * inv - 0.02 * vx) * dt
+    vy = vy + ((-1.5 * y + 0.8 * x) * inv - 0.02 * vy) * dt
+    x = x + vx * dt
+    y = y + vy * dt
+    if x > 2.0 then x = 2.0; vx = -0.9 * vx
+    else if x < -2.0 then x = -2.0; vx = -0.9 * vx end
+    if y > 2.0 then y = 2.0; vy = -0.9 * vy
+    else if y < -2.0 then y = -2.0; vy = -0.9 * vy end
+    p.x = x; p.y = y; p.vx = vx; p.vy = vy
+    i = i + 1
+  end
+end
+
+fun checksum_aos(ps: grow): dbl =
+  var s = 0.0
+  var i = 0
+  for i < ps.len do
+    let p = ps[i]
+    s = s + (p.x + p.y + 0.5 * p.m * (p.vx * p.vx + p.vy * p.vy))
+    i = i + 1
+  end
+  s
+end
+
+let ps = ffi.array(Particle, N)
+ensure(ps.len == N, "carray len == N")
+
+-- Warmup
+init_aos(ps, N)
+var w = 0
+for w < STEPS do step_aos(ps, DT); w = w + 1 end
+let chk_aos_w = checksum_aos ps
+
+var best_aos = 1e9
+var chk_aos = 0.0
+var rep = 0
+for rep < 3 do
+  init_aos(ps, N)
+  let t0 = @sys.clock ()
+  var s = 0
+  for s < STEPS do
+    step_aos(ps, DT)
+    s = s + 1
+  end
+  let dt = @sys.clock () - t0
+  if dt < best_aos then best_aos = dt end
+  chk_aos = checksum_aos ps
+  rep = rep + 1
+end
+ensure(chk_aos == chk_aos_w, "AoS deterministic checksum")
+
+-- ============================================================================
+-- Workload B: Staged SoA (`grow.f64` + `staged.jit` -> AVX2+FMA)
+-- ============================================================================
+let soa_kernels = staged.jit:
+  staged fun step_vx(vxs: grow, xs: grow, ys: grow, dt: dbl, n: int): void =
+    for i in staged.range(0, n) do
+      vxs[i] = vxs[i] + (-1.5 * xs[i] - 0.8 * ys[i] - 0.02 * vxs[i]) * dt
+    end
+  end
+
+  staged fun step_vy(vys: grow, xs: grow, ys: grow, dt: dbl, n: int): void =
+    for i in staged.range(0, n) do
+      vys[i] = vys[i] + (-1.5 * ys[i] + 0.8 * xs[i] - 0.02 * vys[i]) * dt
+    end
+  end
+
+  staged fun step_pos(pos: grow, vel: grow, dt: dbl, n: int): void =
+    for i in staged.range(0, n) do
+      pos[i] = pos[i] + vel[i] * dt
+    end
+  end
+
+  staged fun checksum_soa(xs: grow, ys: grow, vxs: grow, vys: grow, ms: grow, n: int): dbl =
+    var dbl s = 0.0
+    for i in staged.range(0, n) do
+      s = s + (xs[i] + ys[i] + 0.5 * ms[i] * (vxs[i] * vxs[i] + vys[i] * vys[i]))
+    end
+    s
+  end
+end
+
+fun init_soa(xs: grow, ys: grow, vxs: grow, vys: grow, ms: grow, n: int): void =
+  var i = 0
+  for i < n do
+    let f = dbl i / dbl n
+    let x = -1.8 + 3.6 * f
+    let y = -1.5 + 3.0 * (dbl ((i * 97) % n) / dbl n)
+    xs[i]  = x
+    ys[i]  = y
+    vxs[i] = 0.4 * y
+    vys[i] = -0.4 * x
+    ms[i]  = 1.0 + 0.5 * f
+    i = i + 1
+  end
+end
+
+let xs  = grow.f64 N
+let ys  = grow.f64 N
+let vxs = grow.f64 N
+let vys = grow.f64 N
+let ms  = grow.f64 N
+var k = 0
+for k < N do xs:push 0.0; ys:push 0.0; vxs:push 0.0; vys:push 0.0; ms:push 0.0; k = k + 1 end
+
+-- Warmup
+init_soa(xs, ys, vxs, vys, ms, N)
+w = 0
+for w < STEPS do
+  soa_kernels.step_vx(vxs, xs, ys, DT, N)
+  soa_kernels.step_vy(vys, xs, ys, DT, N)
+  soa_kernels.step_pos(xs, vxs, DT, N)
+  soa_kernels.step_pos(ys, vys, DT, N)
+  w = w + 1
+end
+let chk_soa_w = soa_kernels.checksum_soa(xs, ys, vxs, vys, ms, N)
+
+var best_soa = 1e9
+var chk_soa = 0.0
+rep = 0
+for rep < 3 do
+  init_soa(xs, ys, vxs, vys, ms, N)
+  let t0 = @sys.clock ()
+  var s = 0
+  for s < STEPS do
+    soa_kernels.step_vx(vxs, xs, ys, DT, N)
+    soa_kernels.step_vy(vys, xs, ys, DT, N)
+    soa_kernels.step_pos(xs, vxs, DT, N)
+    soa_kernels.step_pos(ys, vys, DT, N)
+    s = s + 1
+  end
+  let dt = @sys.clock () - t0
+  if dt < best_soa then best_soa = dt end
+  chk_soa = soa_kernels.checksum_soa(xs, ys, vxs, vys, ms, N)
+  rep = rep + 1
+end
+ensure(chk_soa == chk_soa_w, "SoA deterministic checksum")
+
+let total_psteps = dbl N * dbl STEPS
+print ("AoS (C-struct GK_CARRAY): " .. (best_aos * 1000.0) .. " ms (" .. (total_psteps / (best_aos * 1e6)) .. " M psteps/s) chk=" .. chk_aos)
+print ("SoA (staged grow.f64)   : " .. (best_soa * 1000.0) .. " ms (" .. (total_psteps / (best_soa * 1e6)) .. " M psteps/s) chk=" .. chk_soa)

@@ -52,9 +52,18 @@ c.unit bc_build = do
 
   var Program   P = zero
   var ProtosP   g_protos    = [ data = null, len = 0, cap = 0, stk = i32 (-1) ]
-  var CStrs     g_gnames    = [ data = null, len = 0, cap = 0, stk = i32 (-1) ]
-  var U8Vec     g_gconst    = [ data = null, len = 0, cap = 0, stk = i32 (-1) ]
-  var U8Vec     g_gonce     = [ data = null, len = 0, cap = 0, stk = i32 (-1) ]
+  -- The assembler's globals: name and flags per global id, and a name -> id index (the first global with a name
+  -- wins, as `asm_alloc_global` allows unnamed and repeated names). One value, so every site that saves,
+  -- restores, truncates, or frees the globals handles all four together.
+  hash_map GlobalIndex = [
+    key  = cstr,
+    val  = u32,
+    hash = fnv1a_cstr,
+    eq   = fun a b do strcmp(a, b) == 0 end
+  ]
+  struct Globals = [ names = CStrs, gconst = U8Vec, gonce = U8Vec, index = GlobalIndex ]
+  var Globals   g_gl = [ names = [ data = null, len = 0, cap = 0, stk = i32 (-1) ], gconst = [ data = null, len = 0, cap = 0, stk = i32 (-1) ], gonce = [ data = null, len = 0, cap = 0, stk = i32 (-1) ],
+                         index = [ entries = [ data = null, len = 0, cap = 0, stk = i32 (-1) ], used = u32 0 ] ]
   var FnSrcs    g_fns       = [ data = null, len = 0, cap = 0, stk = i32 (-1) ]
   var MetaObjs  g_meta_objs = [ data = null, len = 0, cap = 0, stk = i32 (-1) ]
   var ProtoPool g_proto_pool = [ pages = [ data = null, len = 0, cap = 0, stk = i32 (-1) ], len = 0, stk = -1 ]
@@ -76,9 +85,7 @@ c.unit bc_build = do
   struct SavedBcUnit = [
     p = Program,
     protos = ProtosP,
-    gnames = CStrs,
-    gconst = U8Vec,
-    gonce  = U8Vec,
+    globals = Globals,
     fns    = FnSrcs,
     path   = cstr,
     file_id = u16,
@@ -95,10 +102,10 @@ c.unit bc_build = do
   fun sync_prog () = c.within do
     P.protos   = g_protos.data
     P.nprotos  = int (g_protos.len)
-    P.gnames   = g_gnames.data
-    P.gconst   = g_gconst.data
-    P.gonce    = g_gonce.data
-    P.nglobals = u32 (g_gnames.len)
+    P.gnames   = g_gl.names.data
+    P.gconst   = g_gl.gconst.data
+    P.gonce    = g_gl.gonce.data
+    P.nglobals = u32 (g_gl.names.len)
     nil
   end
 
@@ -194,25 +201,60 @@ c.unit bc_build = do
 
   -- ── Globals ─────────────────────────────────────────────────────────────────
 
-  export fun asm_find_global(s: cstr): int =
-    for i in range(i32 0, g_gnames.len) do
-      if g_gnames.data[i][0] == s[0] and strcmp(g_gnames.data[i], s) == 0 then return int i end
+  -- record a global's name and flags (its value in `g_globals` is the caller's business)
+  fun gl_push(name, isconst, isonce) = c.within do
+    let nm = strdup name
+    oom_check nm
+    let id = u32 (g_gl.names.len)
+    g_gl.names:push nm
+    g_gl.gconst:push (u8 isconst)
+    g_gl.gonce:push (u8 isonce)
+    var bool added = false
+    g_gl.index:get_or_put(nm, id, ref added)
+    id
+  end
+
+  -- a new global with value nil
+  fun gl_add(name, isconst, isonce) = c.within do
+    let id = gl_push(name, isconst, isonce)
+    g_globals[id] = V_NIL
+    sync_prog ()
+    id
+  end
+
+  -- a fresh set holding only `__meta` (global 0, whose value is shared by every unit)
+  fun gl_fresh () = c.within do
+    g_gl = Globals [ names = grow_on HEAP CStrs 32, gconst = grow_on HEAP U8Vec 32, gonce = grow_on HEAP U8Vec 32,
+                     index = GlobalIndex [ entries = grow_on HEAP GlobalIndexEntries 0, used = u32 0 ] ]
+    let m = gl_push("__meta", 1, 0)
+    raw.stmt ("(void)" .. m._c .. ";")
+  end
+
+  -- drop every global but `__meta`
+  fun gl_trunc_to_meta () = c.within do
+    for g in range(i32 1, g_gl.names.len) do free (g_gl.names.data[g]) end
+    g_gl.names:trunc (i32 1); g_gl.gconst:trunc (i32 1); g_gl.gonce:trunc (i32 1)
+    g_gl.index:clear ()
+    var bool added = false
+    g_gl.index:get_or_put(g_gl.names.data[0], u32 0, ref added)
+  end
+
+  fun gl_free () = c.within do
+    for g in range(i32 0, g_gl.names.len) do
+      if g_gl.names.data[g] != null then free (g_gl.names.data[g]) end
     end
-    -1
+    g_gl.names:free (); g_gl.gconst:free (); g_gl.gonce:free (); g_gl.index:free ()
+  end
+
+  export fun asm_find_global(s: cstr): int =
+    let vp = g_gl.index:get_ptr s
+    select(vp != null, int (vp[0]), -1)
   end
 
   export fun asm_add_global(s: cstr, isconst: int): u32 =
     if asm_find_global s >= 0 then die("global '%s' redeclared", s) end
-    if u32 (g_gnames.len) >= MAX_GLOBALS then die "too many globals" end
-    let nm = strdup s
-    oom_check nm
-    let id = u32 (g_gnames.len)
-    g_gnames:push nm
-    g_gconst:push (u8 isconst)
-    g_gonce:push (u8 0)
-    g_globals[id] = V_NIL
-    sync_prog ()
-    id
+    if u32 (g_gl.names.len) >= MAX_GLOBALS then die "too many globals" end
+    gl_add(s, isconst, 0)
   end
 
   export fun asm_global(name: cstr): u32 =
@@ -222,8 +264,16 @@ c.unit bc_build = do
 
   export fun asm_global_once(name: cstr): u32 =
     let g = asm_global name
-    g_gonce.data[g] = u8 1
+    g_gl.gonce.data[g] = u8 1
     g
+  end
+
+  export fun asm_global_set_const(g: u32, v: Val): void =
+    if g < u32 (g_gl.gconst.len) then
+      g_gl.gconst.data[g] = u8 1
+      g_gl.gonce.data[g] = u8 0
+      g_globals[g] = v
+    end
   end
 
   -- ── Functions & Constants ───────────────────────────────────────────────────
@@ -590,7 +640,7 @@ c.unit bc_build = do
     if bp != null then return mk_ptr (bp.closure) end
     let g = asm_find_global nm
     if g < 0 then die("unknown name '%s'", nm) end
-    if g_gconst.data[g] == u8 0 then die("'%s' is a mutable global; only const globals can be constants", nm) end
+    if g_gl.gconst.data[g] == u8 0 then die("'%s' is a mutable global; only const globals can be constants", nm) end
     g_globals[g]
   end
 
@@ -723,13 +773,8 @@ c.unit bc_build = do
       if f.loc_dbg != null then free (f.loc_dbg); f.loc_dbg = null end
     end
     g_fns:clear ()
-    for g in range(i32 1, g_gnames.len) do
-      free (g_gnames.data[g])
-      g_globals[g] = V_NIL
-    end
-    g_gnames:trunc (i32 1)
-    g_gconst:trunc (i32 1)
-    g_gonce:trunc (i32 1)
+    for g in range(i32 1, g_gl.names.len) do g_globals[g] = V_NIL end
+    gl_trunc_to_meta ()
     nil
   end
 
@@ -797,6 +842,11 @@ c.unit bc_build = do
     P.nsyms = sym_count ()
     sync_prog ()
     g_prog = ref P
+    let _gp = grow_iter_proto ()
+    raw.stmt ("(void)" .. _gp._c .. ";")
+    drop_unit_names ()
+    g_base_nprotos = g_protos.len
+    sync_prog ()
 
     -- The runtime prelude (vm/prelude/prelude.qz): its closures land in the metas and its protos join the
     -- base layer; its assembler names are dropped so they cannot collide with the program's own
@@ -823,11 +873,10 @@ c.unit bc_build = do
     if g_begun == 0 then asm_begin null end
     let su = ref (g_saved_units[g_nsaved_units])
     memset(su, 0, sizeof SavedBcUnit)
-    su.p = P; su.protos = g_protos; su.gnames = g_gnames
-    su.gconst = g_gconst; su.gonce = g_gonce; su.fns = g_fns
+    su.p = P; su.protos = g_protos; su.globals = g_gl; su.fns = g_fns
     su.path = g_path; su.file_id = g_file_id; su.line = g_line
     su.span = g_span; su.gen_span = g_gen_span; su.begun = g_begun
-    let ng = u32 (g_gnames.len)
+    let ng = u32 (g_gl.names.len)
     su.saved_nglobals = ng
     if ng > u32 1 then
       let buf = (ptr Val) (malloc (usize (ng - u32 1) * sizeof Val))
@@ -843,9 +892,7 @@ c.unit bc_build = do
     memset(ref P, 0, sizeof Program)
     g_protos = grow_on HEAP ProtosP (select(g_base_nprotos > i32 0, g_base_nprotos, i32 32))
     for i in range(i32 0, g_base_nprotos) do g_protos:push (su.protos.data[i]) end
-    g_gnames = grow_on HEAP CStrs 32; g_gnames:push (strdup "__meta")
-    g_gconst = grow_on HEAP U8Vec 32; g_gconst:push (u8 1)
-    g_gonce  = grow_on HEAP U8Vec 32; g_gonce:push (u8 0)
+    gl_fresh ()
     g_fns    = grow_on HEAP FnSrcs 32
     g_path = null; g_file_id = u16 0; g_line = 0; g_span = u64 0; g_gen_span = u64 0
     g_begun = 1
@@ -863,16 +910,12 @@ c.unit bc_build = do
       if f.loc_dbg != null then free (f.loc_dbg); f.loc_dbg = null end
     end
     g_fns:free (); g_protos:free ()
-    for g in range(i32 0, g_gnames.len) do
-      if g_gnames.data[g] != null then free (g_gnames.data[g]) end
-    end
-    for g in range(i32 1, g_gnames.len) do g_globals[g] = V_NIL end
-    g_gnames:free (); g_gconst:free (); g_gonce:free ()
+    for g in range(i32 1, g_gl.names.len) do g_globals[g] = V_NIL end
+    gl_free ()
 
     g_nsaved_units = g_nsaved_units - 1
     let su = ref (g_saved_units[g_nsaved_units])
-    P = su.p; g_protos = su.protos; g_gnames = su.gnames
-    g_gconst = su.gconst; g_gonce = su.gonce; g_fns = su.fns
+    P = su.p; g_protos = su.protos; g_gl = su.globals; g_fns = su.fns
     g_path = su.path; g_file_id = su.file_id; g_line = su.line
     g_span = su.span; g_gen_span = su.gen_span; g_begun = su.begun
     if su.saved_globals != null then
@@ -975,7 +1018,7 @@ c.unit bc_build = do
   end
 
   export fun asm_fn_set_nlocals(fid: int, nlocals: int): void =
-    if nlocals > 255 then die "locals > 255" end
+    if nlocals > int MAX_LOCALS then die("a function needs %d locals; the limit is %d (frame slots the JIT can spill into)", nlocals, int MAX_LOCALS) end
     if nlocals > g_fns.data[fid].nlocals then g_fns.data[fid].nlocals = nlocals end
   end
 
@@ -1011,13 +1054,12 @@ c.unit bc_build = do
     select(g_fns.data[fid].lits.data[i].kind == 0, g_fns.data[fid].lits.data[i].v, V_NIL)
   end
 
-  export fun asm_fn_uses_global(fid: int, g: u32): int =
-    let f = ref (g_fns.data[fid])
-    for i in range(i32 0, f.items.len) do
-      let op = f.items.data[i].op
-      if (op == BC_GETG or op == BC_SETG) and u32 (f.items.data[i].a) == g then return 1 end
-    end
-    0
+  export fun asm_fn_nitems(fid: int): int = int (g_fns.data[fid].items.len)
+
+  -- the global item i of an open function reads or writes, or -1
+  export fun asm_fn_item_global(fid: int, i: int): int =
+    let it = ref (g_fns.data[fid].items.data[i])
+    select(it.op == BC_GETG or it.op == BC_SETG, int (it.a), -1)
   end
 
   export fun asm_drop_proto(p: ptr Proto): void =
@@ -1203,13 +1245,8 @@ c.unit bc_build = do
 
   export fun asm_alloc_global(name: cstr, is_const: int, is_once: int): u32 =
     asm_lock ()
-    if u32 (g_gnames.len) >= MAX_GLOBALS then asm_unlock null; die "too many globals" end
-    let id = u32 (g_gnames.len)
-    g_gnames:push (strdup (select(name != null, name, "")))
-    g_gconst:push (u8 (select(is_const != 0, 1, 0)))
-    g_gonce:push (u8 (select(is_once != 0, 1, 0)))
-    g_globals[id] = V_NIL
-    sync_prog ()
+    if u32 (g_gl.names.len) >= MAX_GLOBALS then asm_unlock null; die "too many globals" end
+    let id = gl_add(select(name != null, name, cstr ""), select(is_const != 0, 1, 0), select(is_once != 0, 1, 0))
     asm_unlock null
     id
   end

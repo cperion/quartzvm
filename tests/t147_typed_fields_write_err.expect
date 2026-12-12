@@ -1,0 +1,2 @@
+error: type 'Point': invalid value for field 'x'
+  at main (tests/t147_typed_fields_write_err.qz:3)
