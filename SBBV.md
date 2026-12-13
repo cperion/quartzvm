@@ -9,7 +9,7 @@ QuartzVM already compiles wordcode to native x86-64 in one pass via Lazy Basic-B
 ## 1. Why SBBV Over QuartzVM UOPs
 
 ### Elimination of Cold-Start Compilation Cost
-- QuartzVM's steady-state Tier-0 JIT code is already competitive with or faster than LuaJIT (`1.23×` geomean on AWFY at standard sizes, `2.42×` in steady state; with `quartz aot` the standard-size geomean rises to `1.48×`, see [README](README.md#benchmarks-are-we-fast-yet--all-14-benchmarks-vs-luajit-and-node)), yet startup-heavy workloads pay LBBV compilation time on every run (`deltablue`: `26 ms` compile overhead on `17,620` bytecode words; runtime PEG grammar compilation in [DESIGN.md §11.2](DESIGN.md#112-the-plain-way-is-the-fast-way): `235 ms` cold).
+- QuartzVM's steady-state Tier-0 JIT code is already competitive with or faster than LuaJIT (`1.29×` geomean on AWFY at standard sizes, `2.23×` in steady state; with `quartz aot` the standard-size geomean rises to `1.44×`, see [README](README.md#benchmarks-are-we-fast-yet--all-14-benchmarks-vs-luajit-and-node)), yet startup-heavy workloads pay LBBV compilation time on every run (`deltablue`: `26 ms` compile overhead on `17,620` bytecode words; runtime PEG grammar compilation in [DESIGN.md §11.2](DESIGN.md#112-the-plain-way-is-the-fast-way): `235 ms` cold).
 - Running SBBV ahead of time pre-compiles hot libraries, user-defined [`lbbv.peg`](lbbv/peg.qz) parsers, standalone `.qasm` prototypes, and Quartz's own resident [`vm/prelude/prelude.qz`](vm/prelude/prelude.qz) directly into native x86-64 machine code serialized as `.qbin`.
 
 ### Zero ABI / Runtime Impedance Mismatch
@@ -250,7 +250,7 @@ With `VERSION_LIMIT = 2` (paper default) or `4` (at loop headers), this pairs e.
 1. **Entry Context Discovery (`ENTRY_LIMIT = 4`):**
    - Every reachable `Proto` gets one universal polymorphic entry `(q, pc=0, all args FK_ANY)` bound to `q.entry` so dynamic callers (`CALL_S`, external JIT code) can always enter safely.
    - Whenever a static call site (`CALL_STATIC`/`TAILCALL_STATIC`) is not inlined and passes known arg facts (e.g., `pos: TG_INT`, `s: TG_STR`), SBBV registers a typed internal entry `(q, pc=0, arg_facts)` (up to `ENTRY_LIMIT = 4` per `Proto`) so `CALL_STATIC` jumps straight past entry checks.
-2. **Zero-Copy Inlining:** Reuses `can_inline_args` (`INLINE_TINY_WORDS = 32`, `INLINE_PATH_WORDS = 512`, `MAX_INLINE_DEPTH = 8`, `MAX_SELF_INLINE = 4`) inside Phase 1. Helper wrappers (`Result` methods, `@check` hooks, `lbbv.peg` combinator helpers) inline and simplify *before* version limits apply.
+2. **Zero-Copy Inlining:** Reuses `can_inline_args_spec` (`size × occurrences × Fib(d) ≤ INLINE_BUDGET = 256`, with `occurrences` the version's ordinal at its pc; `MAX_INLINE_DEPTH = 6`, `MAX_SELF_INLINE = 2`) inside Phase 1. Helper wrappers (`Result` methods, `@check` hooks, `lbbv.peg` combinator helpers) inline and simplify *before* version limits apply.
 3. **Static AVX2+FMA Loop Vectorization ([`vm/jit/vec.qz`](vm/jit/vec.qz)):**
    - For natural loop headers (`proto.leader[pc] == 2`) whose SBBV Phase-1 subgraph forms a clean counted loop over `GK_F64`/`GK_I32`/`GK_U8` grows, Phase 2 records `VHead` + `TraceOp` steps during block lowering and calls `vec_try_emit` statically.
    - Emits `[preheader -> AVX2+FMA vector loop -> scalar epilogue]` directly into `.qbin` (setting `QBIN_FEAT_AVX2_FMA` in the image header so non-AVX2 hosts transparently reject or fall back to JIT!).

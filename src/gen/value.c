@@ -63,6 +63,7 @@ Val vm_call_meta(uint32_t nargs, Val callee, Val *regs, Val *fp, uint32_t ext, u
 static void table_set_impl(Val *op, uint32_t sym, Val *vp, GcRoots *roots, int raw_set);
 void table_set_slot(Val *op, uint32_t sym, Val v, Val *regs, Val *fp, uint32_t ext, uint32_t mask);
 void table_set_raw(Val *op, uint32_t sym, Val v, GcRoots *roots);
+void table_set_rooted(Val *op, uint32_t sym, Val v, GcRoots *roots);
 void vm_setf(uint32_t sym, Val *regs, uint32_t oi, uint32_t si, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask);
 void vm_setu(uint32_t idx, Val clo, Val v);
 ObjClosure *closure_new(Proto *p);
@@ -349,7 +350,6 @@ const char *vm_last_error(void) {
 }
 
 __attribute__((format(printf, 1, 2))) __attribute__((noreturn)) void vm_error(const char *fmt, ...) {
-  uintptr_t sp_anchor = 0;
   va_list ap;
   va_start(ap, fmt);
   vsnprintf(t_last_err, sizeof(t_last_err), fmt, ap);
@@ -361,10 +361,10 @@ __attribute__((format(printf, 1, 2))) __attribute__((noreturn)) void vm_error(co
     }
     exit(1);
   }
-  FrameLoc list[40];
+  FrameLoc list[40] = {0};
   uint64_t top_span = (uint64_t)0;
   uint64_t top_gen = (uint64_t)0;
-  uintptr_t *spp = &sp_anchor;
+  const void *spp = __builtin_frame_address(0);
   FrameLoc *lp = list;
   uint64_t *otsp = &top_span;
   uint64_t *otgp = &top_gen;
@@ -375,7 +375,7 @@ __attribute__((format(printf, 1, 2))) __attribute__((noreturn)) void vm_error(co
   const Proto *prev_p = NULL;
   uint64_t top_span_1 = (uint64_t)0;
   uint64_t top_gen_1 = (uint64_t)0;
-  FrameLoc sym_fr[32];
+  FrameLoc sym_fr[32] = {0};
   int nsym = sym_active_trace(sym_fr, 32);
   if (nsym > 0) {
     for (int i = 0; i < nsym; i++) {
@@ -490,7 +490,7 @@ __attribute__((format(printf, 1, 2))) __attribute__((noreturn)) void vm_error(co
             }
           } else {
             uintptr_t w = ((jit_tier != 0) && (g_vm.frame_ips != NULL) && (g_vm.cf_base != NULL)) ? (uintptr_t)g_vm.frame_ips[cur_cf - g_vm.cf_base] : (uintptr_t)0;
-            FrameLoc sub[9];
+            FrameLoc sub[9] = {0};
             int nsub = jit_resolve_frame(spp, &cursor, w, p, sub, 9);
             if (nsub > 0) {
               for (int i = 0; i < nsub; i++) {
@@ -1922,6 +1922,11 @@ void table_set_raw(Val *op, uint32_t sym, Val v, GcRoots *roots) {
   table_set_impl(op, sym, &vv, roots, 1);
 }
 
+void table_set_rooted(Val *op, uint32_t sym, Val v, GcRoots *roots) {
+  Val vv = v;
+  table_set_impl(op, sym, &vv, roots, 0);
+}
+
 void vm_setf(uint32_t sym, Val *regs, uint32_t oi, uint32_t si, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask) {
   uint32_t bits = ((uint32_t)1 << oi) | ((uint32_t)1 << si);
   GcRoots r = { .regs = regs, .mask = mask | bits, .fp = fp, .extent = ext, .rawmask = rawmask & ~bits, .prev = NULL };
@@ -1967,6 +1972,9 @@ ObjTable *table_new_unrooted(void) {
 }
 
 int shape_is_sealed(uint32_t sh) {
+  if (shape_has_sealed(sh) != 0) {
+    return 1;
+  }
   if (g_meta_type == NULL) {
     return 0;
   }

@@ -47,7 +47,7 @@ fun emit_qbin () = c.within do
   raw.decl "extern const uint8_t qz_prelude_qbin_end[];"
 
   define QBIN_MAGIC          = lit(u32, "0x4E494251u")
-  define QBIN_VERSION        = 2
+  define QBIN_VERSION        = 3
   define QBIN_HYBRID         = 1
   define QBIN_STRICT         = 2
   define QBIN_FEAT_AVX2_FMA  = 4
@@ -107,7 +107,8 @@ fun emit_qbin () = c.within do
   struct QGrowAuxRec = [
     gk         = u8,
     has_meta   = u8,
-    _pad       = u16,
+    sealed     = u8,
+    _pad       = u8,
     meta_const = u32
   ]
 
@@ -121,7 +122,7 @@ fun emit_qbin () = c.within do
 
   struct QShapeRec = [
     has_meta   = u8,
-    _p0        = u8,
+    sealed     = u8,
     _p1        = u16,
     meta_const = u32,
     field0     = u32,
@@ -547,7 +548,7 @@ fun emit_qbin () = c.within do
   static fun qbin_intern_grow_aux(aux: u32): u32 =
     let p = g_qbin.gaux_map:get_ptr aux
     if p != null then return p[0] end
-    let cid = aux >> 8
+    let cid = (aux & lit(u32, "0x7fffffffu")) >> 8
     var u32 mc = UINT32_MAX
     var u8 hm = u8 0
     if cid != u32 0 then
@@ -558,7 +559,8 @@ fun emit_qbin () = c.within do
       end
     end
     let idx = u32 (g_qbin.grow_auxs.len)
-    g_qbin.grow_auxs:push (QGrowAuxRec [ gk = u8 (aux & u32 255), has_meta = hm, _pad = u16 0, meta_const = mc ])
+    let is_sealed = u8 ((aux & GROW_AUX_SEALED) != u32 0)
+    g_qbin.grow_auxs:push (QGrowAuxRec [ gk = u8 (aux & u32 255), has_meta = hm, sealed = is_sealed, _pad = u8 0, meta_const = mc ])
     g_qbin.gaux_map:put(aux, idx)
     idx
   end
@@ -591,8 +593,9 @@ fun emit_qbin () = c.within do
       end
     end
     let idx = u32 (g_qbin.shapes.len)
+    let is_sealed = u8 (shape_has_sealed sh != 0)
     g_qbin.shapes:push (QShapeRec [
-      has_meta = hm, _p0 = u8 0, _p1 = u16 0, meta_const = mc,
+      has_meta = hm, sealed = is_sealed, _p1 = u16 0, meta_const = mc,
       field0 = f0, nfields = nf
     ])
     g_qbin.shape_map:put(sh, idx)
@@ -1965,6 +1968,7 @@ fun emit_qbin () = c.within do
           let cid = select(mt == g_string_meta, g_string_class, class_of_meta mt)
           full = full | (cid << 8)
         end
+        if ga.sealed != u8 0 then full = full | GROW_AUX_SEALED end
         l_gaux[i] = full
       end
       for i in range(u32 0, hdr.nconsts) do
@@ -1976,6 +1980,7 @@ fun emit_qbin () = c.within do
             g.meta = as_ptr ObjTable (l_consts[ga.meta_const])
           end
           g.h.aux = l_gaux[cr.aux]
+          g.h.flags = g.h.flags | cr.obj_flags
         end
       end
 
@@ -1996,6 +2001,7 @@ fun emit_qbin () = c.within do
             sh = shape_child(sh, fsym, int (f.tag))
           end
         end
+        if sr.sealed != u8 0 then sh = shape_freeze sh end
         l_shapes[i] = sh
       end
       for i in range(u32 0, hdr.nconsts) do

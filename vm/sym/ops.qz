@@ -493,6 +493,30 @@ fun emit_sym_frames () = c.within do
     ok
   end
 
+  static fun proto_has_jit_merge(q: ptr (const Proto)): int =
+    if q == null then return 0 end
+    let sym_jm = sym_intern "jit_merge"
+    if q.code != null and q.ncode > u32 0 then
+      var int prev_getg0 = 0
+      var u32 pc = u32 0
+      for pc < q.ncode do
+        let ins = bc_decode(q.code, pc)
+        if prev_getg0 != 0 and ins.op == BC_GETF and u32 (ins.a) == sym_jm then return 1 end
+        prev_getg0 = int (ins.op == BC_GETG and ins.a == i32 0)
+        pc = pc + u32 (ins.len)
+      end
+    end
+    if q.consts != null and q.nconsts > u32 0 and is_obj (g_globals[0]) OBJ_TABLE then
+      let jm_val = table_get(as_ptr ObjTable (g_globals[0]), sym_jm)
+      if jm_val != V_NIL then
+        for i in range(u32 0, q.nconsts) do
+          if q.consts[i] == jm_val then return 1 end
+        end
+      end
+    end
+    0
+  end
+
   use [
     run_tier1          = run_tier1,
     new_frame          = new_frame,
@@ -506,6 +530,7 @@ fun emit_sym_frames () = c.within do
     rfn_of             = rfn_of,
     find_spec          = find_spec,
     proto_has_loop     = proto_has_loop,
+    proto_has_jit_merge = proto_has_jit_merge,
     should_spec        = should_spec,
     new_spec           = new_spec,
     merge_words        = merge_words,
@@ -616,7 +641,7 @@ fun emit_sym_call () = c.within do
     var Val res = 0
     var int done = 0
     if qp.nupv == u8 0 and is_obj cwv OBJ_CLOSURE then
-      if qp.vararg == u8 0 then
+      if qp.vararg == u8 0 and proto_has_jit_merge qp == 0 then
         var (arr Val 8) e = undef
         if ba != null then merge_words ba ap e nn
         else for i in range(0, nn) do e[i] = mk_u U_HERE end end
@@ -722,6 +747,19 @@ fun emit_sym_call () = c.within do
     end
     if sym_pe_budget == 0 and g_sym.L.once != 0 then
       if proto_has_loop q != 0 then budget_trip () end
+    end
+    if proto_has_jit_merge q != 0 then
+      let tt = int (tail != 0 and hook == 0 and (caller.top != 0 or caller.top_tail != 0))
+      var (ptr RFn) g = rfn_code q
+      if g == null then
+        let fid = open_rfn_fid q
+        if fid >= 0 then g = new_rfn RF_GENERIC q fid q end
+      end
+      if q.nupv == u8 0 and g != null and g.kind == RF_GENERIC then
+        return call_emit(mk_ptr (g.proto.closure), 1, args, n, tt, hook)
+      end
+      let static_k = select(is_obj cw OBJ_CLOSURE and (as_ptr ObjClosure cw).h.aux == 0, i32 1, i32 (-1))
+      return call_emit(cw, static_k, args, n, tt, hook)
     end
     if nothing_known q cw args n != 0 then
       var (ptr RFn) g = rfn_code q
@@ -1484,7 +1522,7 @@ fun emit_sym_ret () = c.within do
     end
     if tail != 0 and g_sym.fr.pend.len == i32 0 and g_sym.fr.top == 0 and tq != null and (is_obj cw OBJ_CLOSURE or is_v (g_sym.fr.clo) or g_sym.fr.top_tail != 0) then
       if tq.cfunc == null and int (tq.nargs) == n and tq.vararg == u8 0 then
-        if nothing_known tq cw args n == 0 then
+        if nothing_known tq cw args n == 0 and proto_has_jit_merge tq == 0 then
           let ta = active tq cw
           if ta == null or g_sym.L.epoch == ta.entry_epoch then
             if budget_hit () != 0 then

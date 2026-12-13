@@ -1,0 +1,2 @@
+-- t155: Metatraced Lua 5.5.1 Bytecode VM (`examples/lua55_meta.qz`)
+import examples.lua55_meta

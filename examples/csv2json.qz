@@ -1,66 +1,112 @@
--- CSV -> JSON, in plain Quartz: a reader that hands each field to a closure.
+-- examples/csv2json.qz — CSV -> JSON compiled from the JIT hooks outward (@.freeze + @.jit_merge)
 --
 -- Input: RFC 4180 CSV — comma-separated, LF or CRLF line ends, a quoted field may hold commas and line
--- breaks, and `""` inside quotes is a quote. The first row is the header. Output: a JSON array with one
--- object per row (keys from the header), one object per line. Values: an empty field is null; `true` and
--- `false` are booleans; a field that is a JSON number is that number; anything else is a string.
---
--- The reader knows nothing about JSON: it calls `on_field(start, stop, quoted)` for each field (the byte
--- range of its text) and `on_row ()` at the end of each row. The converter's two closures write JSON
--- straight from the source bytes, so a field is never copied into a string of its own.
+-- breaks, and `""` inside quotes is a quote. The first row is compiled once into a frozen 4-opcode
+-- bytecode program (`OP_PUTK`, `OP_COMMA`, `OP_EOL`, `OP_PUTK_JMP`), and `run_csv_vm` executes data rows
+-- over just two loop variables: a green `pc` (`@.jit_merge(p, pc)`) and the byte cursor `i`.
+-- Output: a JSON array with one object per row (keys from the header), one object per line. Values: an
+-- empty field is null; `true` and `false` are booleans; a JSON number is that number; else a string.
+
+let OP_PUTK     = 0
+let OP_COMMA    = 1
+let OP_EOL      = 2
+let OP_PUTK_JMP = 3
+
+let HEX = "0123456789abcdef"
 
 fun fail(what: str, i: int) = @error ("csv2json: " .. what .. " at byte " .. str i)
 
--- ── The reader ──────────────────────────────────────────────────────────────
-fun scan_csv(s: str, on_field, on_row) =
-  let n = s.len
-  var i = 0
-  for i < n do
-    -- a field: quoted (its text is between the quotes) or plain (up to a comma or a line end)
-    if s[i] == 34 then
-      var j = i + 1
-      var go = true
-      for go do
-        if j >= n then fail("unterminated quoted field", i) end
-        if s[j] == 34 then
-          if j + 1 < n and s[j + 1] == 34 then j = j + 2 else go = false end
-        else
-          j = j + 1
-        end
-      end
-      on_field(i + 1, j, true)
-      i = j + 1
-    else
-      var j = i
-      for j < n and s[j] != 44 and s[j] != 10 and s[j] != 13 do j = j + 1 end
-      on_field(i, j, false)
-      i = j
+fun count_line(s: str, pos: int): int =
+  var line = 1
+  var p = 0
+  let lim = if pos < s.len then pos else s.len end
+  for p < lim do
+    let c = s[p]
+    if c == 13 then
+      line = line + 1
+      if p + 1 < lim and s[p + 1] == 10 then p = p + 1 end
+    else if c == 10 then
+      line = line + 1
     end
-    -- what follows it: another field, the end of the row, or the end of the input
-    if i >= n then on_row ()
-    else
-      let c = s[i]
-      if c == 44 then
-        i = i + 1
-        if i == n then
-          on_field(i, i, false)                 -- a trailing comma: the last field is empty
-          on_row ()
-        end
-      else if c == 10 or c == 13 then
-        if c == 13 then i = i + 1 end
-        if i < n and s[i] == 10 then i = i + 1 end
-        on_row ()
-      else
-        fail("unexpected byte after a quoted field", i)
-      end
-    end
+    p = p + 1
+  end
+  line
+end
+
+fun fail_expect_comma(s: str, i: int, n: int, got_cols: int, ncols: int) =
+  if i >= n or s[i] == 10 or s[i] == 13 then
+    let line = count_line(s, i)
+    @error ("csv2json: row " .. str line .. " has " .. str got_cols .. " fields, the header " .. str ncols .. " at byte 0")
+  else
+    fail("unexpected byte after a quoted field", i)
   end
 end
 
--- ── JSON output ─────────────────────────────────────────────────────────────
-let HEX = "0123456789abcdef"
+fun fail_more_fields(s: str, i: int) =
+  let line = count_line(s, i)
+  @error ("csv2json: row " .. str line .. " has more fields than the header at byte " .. str i)
+end
 
--- the field's text as a JSON string; inside quotes, `""` is one quote
+-- ── Frozen 256-byte character class tables ───────────────────────────────────
+fun make_safe_plain() =
+  let t = grow.u8 256
+  var b = 0
+  for b < 256 do
+    if b == 44 or b == 10 or b == 13 then
+      t[b] = 1
+    else if b < 32 or b == 34 or b == 92 then
+      t[b] = 2
+    else
+      t[b] = 0
+    end
+    b = b + 1
+  end
+  @.freeze t
+end
+
+-- First-byte field classifier: 0=plain str, 1=delimiter(null), 2=quote, 3=digit/'-', 4='t', 5='f'
+fun make_first_cls() =
+  let t = grow.u8 256
+  var b = 0
+  for b < 256 do
+    if b == 44 or b == 10 or b == 13 then
+      t[b] = 1
+    else if b == 34 then
+      t[b] = 2
+    else if (b >= 48 and b <= 57) or b == 45 then
+      t[b] = 3
+    else if b == 116 then
+      t[b] = 4
+    else if b == 102 then
+      t[b] = 5
+    else
+      t[b] = 0
+    end
+    b = b + 1
+  end
+  @.freeze t
+end
+
+let SAFE_PLAIN = make_safe_plain ()
+let FIRST_CLS  = make_first_cls ()
+
+-- ── JSON value emitters ──────────────────────────────────────────────────────
+fun put_escaped(out, c: int) =
+  if c == 34 then out:put "\\\""
+  else if c == 92 then out:put "\\\\"
+  else if c == 10 then out:put "\\n"
+  else if c == 13 then out:put "\\r"
+  else if c == 9 then out:put "\\t"
+  else if c == 8 then out:put "\\b"
+  else if c == 12 then out:put "\\f"
+  else
+    out:put "\\u00"
+    out:byte (HEX[c >> 4])
+    out:byte (HEX[c & 15])
+  end
+end
+
+-- The field's text as a JSON string; inside quotes, `""` is one quote.
 fun put_string(out, s: str, a: int, b: int, quoted: bool) =
   out:byte 34
   var j = a
@@ -69,24 +115,62 @@ fun put_string(out, s: str, a: int, b: int, quoted: bool) =
     if c == 34 then
       out:put "\\\""
       if quoted then j = j + 1 end              -- skip the second quote of `""`
-    else if c == 92 then out:put "\\\\"
-    else if c >= 32 then out:byte c
-    else if c == 10 then out:put "\\n"
-    else if c == 13 then out:put "\\r"
-    else if c == 9 then out:put "\\t"
-    else if c == 8 then out:put "\\b"
-    else if c == 12 then out:put "\\f"
+    else if c >= 32 and c != 92 then
+      out:byte c
     else
-      out:put "\\u00"
-      out:byte (HEX[c >> 4])
-      out:byte (HEX[c & 15])
+      put_escaped(out, c)
     end
     j = j + 1
   end
   out:byte 34
 end
 
+fun emit_plain_str(out, s: str, start: int, n: int): int =
+  out:byte 34
+  var j = start
+  var done = false
+  for j < n and not done do
+    let c = s[j]
+    let cls = SAFE_PLAIN[c]
+    if cls == 0 then
+      out:byte c
+      j = j + 1
+    else if cls == 1 then
+      done = true
+    else
+      put_escaped(out, c)
+      j = j + 1
+    end
+  end
+  out:byte 34
+  j
+end
+
 fun is_digit c = c >= 48 and c <= 57
+
+fun scan_number_end(s: str, i: int, n: int): int =
+  var j = i
+  if j < n and s[j] == 45 then j = j + 1 end
+  if j >= n or not is_digit (s[j]) then return -1 end
+  if s[j] == 48 then j = j + 1
+  else
+    for j < n and is_digit (s[j]) do j = j + 1 end
+  end
+  if j < n and s[j] == 46 then
+    j = j + 1
+    if j >= n or not is_digit (s[j]) then return -1 end
+    for j < n and is_digit (s[j]) do j = j + 1 end
+  end
+  if j < n and (s[j] == 101 or s[j] == 69) then
+    j = j + 1
+    if j < n and (s[j] == 43 or s[j] == 45) then j = j + 1 end
+    if j >= n or not is_digit (s[j]) then return -1 end
+    for j < n and is_digit (s[j]) do j = j + 1 end
+  end
+  if j == n then return j end
+  let c = s[j]
+  if c == 44 or c == 10 or c == 13 then j else -1 end
+end
 
 -- does s[a, b) follow the JSON number grammar: -?(0|[1-9][0-9]*)(.[0-9]+)?([eE][+-]?[0-9]+)?
 fun is_number(s: str, a: int, b: int): bool =
@@ -136,48 +220,228 @@ fun put_value(out, s: str, a: int, b: int, quoted: bool) =
   else put_string(out, s, a, b, quoted) end
 end
 
--- ── The converter ───────────────────────────────────────────────────────────
-fun csv_to_json(s: str): str =
-  let out = string:new (s.len * 2 + 16)
-  let keys = grow ()                            -- each header field, ready as `"name": `
-  let st = [ col = 0, header = true, rows = 0, line = 1 ]
-
-  fun on_field(a: int, b: int, quoted: bool) =
-    if st.header then
-      let k = string:new (b - a + 8)
-      put_string(k, s, a, b, quoted)
-      k:put ": "
-      keys:push k
-    else
-      if st.col >= keys.len then fail("row " .. str (st.line) .. " has more fields than the header", a) end
-      if st.col == 0 then out:put (if st.rows == 0 then "[\n  {" else ",\n  {" end) else out:put ", " end
-      out:put (keys[st.col])
-      put_value(out, s, a, b, quoted)
-    end
-    st.col = st.col + 1
+fun emit_field(out, s: str, i: int, n: int): int =
+  if i >= n then
+    out:put "null"
+    return i
   end
-
-  fun on_row () =
-    if st.header then
-      st.header = false
-    else
-      if st.col != keys.len then
-        fail("row " .. str (st.line) .. " has " .. str (st.col) .. " fields, the header " .. str (keys.len), 0)
+  let cls = FIRST_CLS[s[i]]
+  if cls == 0 then
+    return emit_plain_str(out, s, i, n)
+  else if cls == 1 then
+    out:put "null"
+    return i
+  else if cls == 2 then
+    var j = i + 1
+    var go = true
+    for go do
+      if j >= n then fail("unterminated quoted field", i) end
+      if s[j] == 34 then
+        if j + 1 < n and s[j + 1] == 34 then j = j + 2 else go = false end
+      else
+        j = j + 1
       end
-      out:byte 125
-      st.rows = st.rows + 1
     end
-    st.col = 0
-    st.line = st.line + 1
+    put_value(out, s, i + 1, j, true)
+    return j + 1
+  else if cls == 3 then
+    let j = scan_number_end(s, i, n)
+    if j >= 0 then
+      put_bytes(out, s, i, j)
+      return j
+    else
+      return emit_plain_str(out, s, i, n)
+    end
+  else if cls == 4 then
+    if i + 4 <= n and s[i + 1] == 114 and s[i + 2] == 117 and s[i + 3] == 101 and
+       (i + 4 == n or s[i + 4] == 44 or s[i + 4] == 10 or s[i + 4] == 13) then
+      out:put "true"
+      return i + 4
+    end
+    return emit_plain_str(out, s, i, n)
+  else
+    if i + 5 <= n and s[i + 1] == 97 and s[i + 2] == 108 and s[i + 3] == 115 and s[i + 4] == 101 and
+       (i + 5 == n or s[i + 5] == 44 or s[i + 5] == 10 or s[i + 5] == 13) then
+      out:put "false"
+      return i + 5
+    end
+    return emit_plain_str(out, s, i, n)
+  end
+end
+
+-- ── Header compiler (row 1 -> frozen bytecode program) ───────────────────────
+fun compile_header(s: str) =
+  let n = s.len
+  let raw_k = grow ()
+  var i = 0
+  var done = false
+  for i < n and not done do
+    var a = 0
+    var b = 0
+    var quoted = false
+    if s[i] == 34 then
+      var j = i + 1
+      var go = true
+      for go do
+        if j >= n then fail("unterminated quoted field", i) end
+        if s[j] == 34 then
+          if j + 1 < n and s[j + 1] == 34 then j = j + 2 else go = false end
+        else
+          j = j + 1
+        end
+      end
+      a = i + 1
+      b = j
+      quoted = true
+      i = j + 1
+    else
+      var j = i
+      for j < n and s[j] != 44 and s[j] != 10 and s[j] != 13 do j = j + 1 end
+      a = i
+      b = j
+      i = j
+    end
+
+    let k = string:new (b - a + 4)
+    put_string(k, s, a, b, quoted)
+    k:put ": "
+    raw_k:push (@.freeze k)
+
+    if i >= n then
+      done = true
+    else
+      let c = s[i]
+      if c == 44 then
+        i = i + 1
+        if i == n then
+          raw_k:push (@.freeze "\"\": ")
+          done = true
+        end
+      else if c == 10 or c == 13 then
+        if c == 13 then i = i + 1 end
+        if i < n and s[i] == 10 then i = i + 1 end
+        done = true
+      else
+        fail("unexpected byte after a quoted field", i)
+      end
+    end
   end
 
-  scan_csv(s, on_field, on_row)
-  out:put (if st.rows == 0 then "[]\n" else "\n]\n" end)
+  let ncols = raw_k.len
+  if ncols == 0 then return n, nil end
+
+  -- Layout for N columns:
+  --   pc = 0       : OP_PUTK     ("[\n  {" + k_0)        [row 0 start]
+  --   pc = 1..2N-1 : OP_COMMA/OP_PUTK pairs, ending with OP_EOL (arg = 2N)
+  --   pc = 2N      : OP_PUTK_JMP ("},\n  {" + k_0) -> pc = 1
+  let plen = ncols * 2 + 1
+  let ops  = grow.i32 plen
+  let arg  = grow.i32 plen
+  let ks   = grow.val plen
+
+  let k0_first = string:new ((raw_k[0]).len + 6)
+  k0_first:put "[\n  {"
+  k0_first:put (raw_k[0])
+  ops[0] = OP_PUTK
+  ks[0]  = @.freeze k0_first
+
+  var c = 0
+  for c < ncols do
+    let fpc = c * 2 + 1
+    if c > 0 then
+      let kpc = c * 2
+      let kc = string:new ((raw_k[c]).len + 2)
+      kc:put ", "
+      kc:put (raw_k[c])
+      ops[kpc] = OP_PUTK
+      ks[kpc]  = @.freeze kc
+    end
+    if c + 1 < ncols then
+      ops[fpc] = OP_COMMA
+      arg[fpc] = c + 1
+    else
+      ops[fpc] = OP_EOL
+      arg[fpc] = plen - 1
+    end
+    c = c + 1
+  end
+
+  let loop_pc = plen - 1
+  let k0_next = string:new ((raw_k[0]).len + 6)
+  k0_next:put "},\n  {"
+  k0_next:put (raw_k[0])
+  ops[loop_pc] = OP_PUTK_JMP
+  ks[loop_pc]  = @.freeze k0_next
+
+  let prog = @.freeze [
+    ops   = @.freeze ops,
+    arg   = @.freeze arg,
+    ks    = @.freeze ks,
+    ncols = ncols
+  ]
+  i, prog
+end
+
+-- ── Pure-PE CSV VM: green (p, pc) + dynamic byte cursor i ────────────────────
+fun run_csv_vm(prog_in, s: str, start: int, n: int, out) =
+  let p = @.jit_merge prog_in
+  var pc = @.jit_merge 0
+  var i = start
+  for true do
+    pc = @.jit_merge(p, pc)
+    let op = p.ops[pc]
+    if op == OP_PUTK then
+      out:put (p.ks[pc])
+      pc = pc + 1
+    else if op == OP_PUTK_JMP then
+      out:put (p.ks[pc])
+      pc = @.jit_merge 1
+    else if op == OP_COMMA then
+      i = emit_field(out, s, i, n)
+      if i < n and s[i] == 44 then
+        i = i + 1
+        pc = pc + 1
+      else
+        fail_expect_comma(s, i, n, p.arg[pc], p.ncols)
+      end
+    else                                      -- OP_EOL
+      i = emit_field(out, s, i, n)
+      if i >= n then return nil end
+      let c = s[i]
+      if c == 13 then
+        i = i + 1
+        if i < n and s[i] == 10 then i = i + 1 end
+        if i >= n then return nil end
+        pc = @.jit_merge (p.arg[pc])
+      else if c == 10 then
+        i = i + 1
+        if i >= n then return nil end
+        pc = @.jit_merge (p.arg[pc])
+      else if c == 44 then
+        fail_more_fields(s, i)
+      else
+        fail("unexpected byte after a quoted field", i)
+      end
+    end
+  end
+  nil
+end
+
+-- ── Converter API ────────────────────────────────────────────────────────────
+fun csv_to_json(s: str): str =
+  let n = s.len
+  let out = string:new (n * 3 + 16)
+  let start, prog = compile_header s
+  if prog == nil or start >= n then
+    out:put "[]\n"
+    return out
+  end
+  run_csv_vm(prog, s, start, n, out)
+  out:put "}\n]\n"
   out
 end
 
 -- ── Command line: `./quartz examples/csv2json.qz in.csv out.json` ─────────────
--- With no arguments (embedded in a C host, src/quartz.h), the program's value is its API.
 if @sys.args.len >= 2 then
   let src = (@io.read_file (@sys.args[0])) def
     fun Ok s = s

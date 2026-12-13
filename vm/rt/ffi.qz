@@ -116,14 +116,15 @@ c.unit ffi = do
   end
 
   export fun cstruct_by_aux(aux: u32): ptr CStructMeta =
-    let id = aux >> 8
+    let id = (aux & lit(u32, "0x7fffffffu")) >> 8
     let n = atomic.load_acq g_ncstructs
     select(id > 0 and id < n and g_cstructs[id].layout != 0, ref (g_cstructs[id]), (ptr CStructMeta) null)
   end
 
   export fun class_meta(cls: u32): ptr ObjTable =
+    let c = cls & lit(u32, "0x7fffffu")
     let n = atomic.load_acq g_ncstructs
-    select(cls > 0 and cls < n, g_cstructs[cls].meta, (ptr ObjTable) null)
+    select(c > 0 and c < n, g_cstructs[c].meta, (ptr ObjTable) null)
   end
 
   -- The class of a grow with metatable `meta` and no C layout: found, or registered on first use

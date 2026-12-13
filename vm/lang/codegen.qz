@@ -933,6 +933,9 @@ fun emit_lang_codegen () = c.within do
         exit 3
       end
       let np = nd nid
+      if obs_active () != 0 and np.k == N_VAR and np.vr != NO_ID and vr(np.vr).kind == V_NONE and vr(np.vr).sfn == NO_ID then
+        obs_record_const(np.span, vr(np.vr).cval)
+      end
       if dst.kind == D_VREG then
         var int ipk = 0
         if in_place(nid, dst.reg, ref ipk) != 0 then
@@ -946,6 +949,15 @@ fun emit_lang_codegen () = c.within do
         end
         if np.k == N_CONST then
           emit_vreg(BC_MOVK_R, dst.reg, i32 (asm_fn_const_val(fid_of f, np.val)))
+          return
+        end
+        if np.k == N_VAR and np.vr != NO_ID and vr(np.vr).kind == V_NONE and vr(np.vr).sfn == NO_ID then
+          let cv = vr(np.vr).cval
+          if is_int cv and as_int cv >= i32 (-128) and as_int cv <= i32 127 then
+            emit_vreg(BC_MOVI_R, dst.reg, as_int cv)
+          else
+            emit_vreg(BC_MOVK_R, dst.reg, i32 (asm_fn_const_val(fid_of f, cv)))
+          end
           return
         end
         if np.k == N_VAR and np.vr != NO_ID and vr(np.vr).kind == V_LOCAL and vr(np.vr).boxed == 0 then

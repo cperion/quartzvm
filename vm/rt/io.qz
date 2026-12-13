@@ -238,6 +238,7 @@ c.unit io_mod = do
   export fun io_append_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
     raw.stmt "(void)n;"
     let dst = as_u8_grow(a[0], "string:put", r)
+    grow_check_mut dst
     let src = as_u8_grow(a[1], "string:put", r)
     if src.len > 0 then
       grow_reserve(dst, dst.len + src.len, r)
@@ -251,6 +252,7 @@ c.unit io_mod = do
   export fun io_append_byte_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
     raw.stmt "(void)n;"
     let dst = as_u8_grow(a[0], "string:byte", r)
+    grow_check_mut dst
     if not (is_int (a[1])) then vm_error "string:byte: expected int" end
     grow_reserve(dst, dst.len + 1, r)
     ((ptr u8) (dst.data))[dst.len] = u8 (as_int (a[1]))
@@ -262,6 +264,7 @@ c.unit io_mod = do
   static fun string_slice_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
     raw.stmt "(void)n;"
     let dst = as_u8_grow(a[0], "string:slice", r)
+    grow_check_mut dst
     let src = as_u8_grow(a[1], "string:slice", r)
     let off = as_i64_arg (a[2]); let len = as_i64_arg (a[3])
     if off < 0 or len < 0 or u64 (off + len) > u64 (src.len) then vm_error "string:slice: out of bounds" end
@@ -277,6 +280,7 @@ c.unit io_mod = do
   export fun string_clear_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
     raw.stmt "(void)n;"
     let dst = as_u8_grow(a[0], "string:clear", r)
+    grow_check_mut dst
     dst.len = 0
     if dst.data != null then ((ptr u8) (dst.data))[0] = 0 end
     a[0]

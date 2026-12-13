@@ -1,0 +1,3 @@
+error: cannot freeze raw/carray grow
+  at @.freeze
+  at main (tests/t158_freeze_raw_err.qz:4)

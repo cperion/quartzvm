@@ -1,0 +1,2 @@
+error: cannot mutate frozen grow
+  at main (tests/t155_freeze_grow_err.qz:6)

@@ -171,7 +171,7 @@ The VM and the Quartz front end are written in staged Quartz in `vm/` (using `li
 | `--pe-budget=N` | Cap PE loop/rec unroll steps (default `8` for `run`, `aot` and `emit`; `-1` = unlimited); implies `--pe`. Inlining depth is bounded by a native stack guard |
 | `--no-facts`, `--no-super`, `--no-vec` | Disable Tier-2 LBBV tile removal, peephole superinstruction fusion, or AVX2+FMA loop vectorization |
 | `--cap=N` | Max versions per bytecode position before generic fallback (`1..255`, default `255`) |
-| `--self-inline=N`, `--gc-stress[=N]`, `--gc-audit` | Set recursive self-inline cap (default `4`), force GC every `N` allocs (default `13`; `1` = every alloc), or poison freed scope-stack memory + enable `verify_js` |
+| `--self-inline=N`, `--gc-stress[=N]`, `--gc-audit` | Set recursive self-inline cap (default `2`), force GC every `N` allocs (default `13`; `1` = every alloc), or poison freed scope-stack memory + enable `verify_js` |
 | `--uops`, `--profile-uops`, `--stats`, `--time`, `--dump FILE` | Inspection, profiling, and compiled code-arena dump |
 | `--pretty-errors`, `--no-pretty-errors`, `-V` / `--version` | Control caret-underlined error snippets (auto on TTY) or print version (`0.2.0`) |
 
@@ -211,53 +211,70 @@ end
 
 ## Benchmarks (Are We Fast Yet — All 14 Benchmarks vs LuaJIT and Node)
 
-Measured with `luajit bench/awfy/run.lua 5` (best of 5 full process runs; higher ratio = Quartz faster). LuaJIT is 2.1, Node is v22 (V8).
-The runner expects the AWFY harnesses in `/tmp/awfy` (`git clone https://github.com/smarr/are-we-fast-yet /tmp/awfy`).
-**AOT** is `quartz aot` (PE + SBBV to a `.qbin`, built once and not timed); its time is loading the `.qbin` plus running it.
+Measured with `luajit bench/awfy/run.lua 5` (best of up to 5 full process runs per cell, each cell stopping after
+1 s of runs; higher ratio = Quartz faster) on 2026-12-12, in the laptop's low-power profile. LuaJIT is 2.1, Node is
+v22 (V8). The runner expects the AWFY reference harnesses in `bench/awfy/ref` (git-ignored; `git clone --depth 1
+https://github.com/smarr/are-we-fast-yet bench/awfy/ref`, or set `AWFY_REF`) and stops if they, `luajit`, or `node`
+are missing. **AOT** is `quartz aot` (PE + SBBV to a `.qbin`, built once and not timed); its time is loading the
+`.qbin` plus running it. Raw results: [`bench/awfy/results_2026-12-12d.txt`](bench/awfy/results_2026-12-12d.txt).
 
 | Benchmark | Quartz Tier-1 | LuaJIT `-joff` | **Tier-1 / LJ-off** | Quartz JIT | Quartz AOT | LuaJIT JIT | **JIT / LuaJIT** | **AOT / LuaJIT** |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `bounce` | 15.8 ms | 29.9 ms | **1.89×** | 5.9 ms | 4.2 ms | 5.8 ms | 0.98× | **1.38×** |
-| `list` | 26.1 ms | 22.3 ms | 0.85× | 14.3 ms | 12.2 ms | 11.2 ms | 0.78× | 0.92× |
-| `mandelbrot` | 56.2 ms | 145.6 ms | **2.59×** | 35.1 ms | 33.7 ms | 31.8 ms | 0.91× | 0.94× |
-| `nbody` | 213.1 ms | 290.6 ms | **1.36×** | 32.1 ms | 30.0 ms | 29.3 ms | 0.91× | 0.98× |
-| `permute` | 15.5 ms | 37.0 ms | **2.39×** | 5.9 ms | 5.3 ms | 6.8 ms | **1.15×** | **1.28×** |
-| `queens` | 18.6 ms | 24.2 ms | **1.30×** | 7.1 ms | 6.3 ms | 7.7 ms | **1.08×** | **1.22×** |
-| `sieve` | 15.5 ms | 25.9 ms | **1.67×** | 6.8 ms | 6.4 ms | 7.3 ms | **1.07×** | **1.14×** |
-| `storage` | 20.4 ms | 67.4 ms | **3.30×** | 9.4 ms | 9.3 ms | 42.7 ms | **4.54×** | **4.59×** |
-| `towers` | 43.1 ms | 64.8 ms | **1.50×** | 18.9 ms | 15.4 ms | 15.3 ms | 0.81× | 0.99× |
-| `richards` | 22.1 ms | 33.8 ms | **1.53×** | 10.5 ms | 9.4 ms | 16.1 ms | **1.53×** | **1.71×** |
-| `deltablue` | 31.9 ms | 11.8 ms | 0.37× | 28.3 ms | 16.7 ms | 11.4 ms | 0.40× | 0.68× |
-| `json` | 26.5 ms | 21.9 ms | 0.83× | 24.2 ms | 15.3 ms | 15.5 ms | 0.64× | **1.01×** |
-| `cd` | 188.5 ms | 368.8 ms | **1.96×** | 88.4 ms | 56.2 ms | 212.1 ms | **2.40×** | **3.77×** |
-| `havlak` | 786.1 ms | 4023.5 ms | **5.12×** | 432.8 ms | 442.5 ms | 2589.6 ms | **5.98×** | **5.85×** |
-| **Geomean** | — | — | **1.59×** | — | — | — | **1.23×** | **1.48×** |
+| `bounce` | 28.2 ms | 43.3 ms | **1.54×** | 10.0 ms | 10.1 ms | 8.0 ms | 0.80× | 0.79× |
+| `list` | 34.3 ms | 35.4 ms | **1.03×** | 16.7 ms | 15.8 ms | 17.1 ms | **1.02×** | **1.08×** |
+| `mandelbrot` | 75.4 ms | 214.4 ms | **2.84×** | 49.8 ms | 48.8 ms | 46.5 ms | 0.93× | 0.95× |
+| `nbody` | 281.5 ms | 427.8 ms | **1.52×** | 44.3 ms | 43.3 ms | 43.1 ms | 0.97× | 1.00× |
+| `permute` | 22.2 ms | 52.7 ms | **2.37×** | 8.4 ms | 8.1 ms | 9.2 ms | **1.10×** | **1.14×** |
+| `queens` | 23.5 ms | 33.9 ms | **1.44×** | 8.8 ms | 7.1 ms | 10.5 ms | **1.19×** | **1.48×** |
+| `sieve` | 26.3 ms | 39.3 ms | **1.49×** | 11.6 ms | 9.5 ms | 10.5 ms | 0.91× | **1.11×** |
+| `storage` | 24.4 ms | 97.7 ms | **4.00×** | 13.1 ms | 11.6 ms | 63.4 ms | **4.84×** | **5.47×** |
+| `towers` | 51.5 ms | 95.4 ms | **1.85×** | 15.5 ms | 14.3 ms | 21.2 ms | **1.37×** | **1.48×** |
+| `richards` | 27.6 ms | 49.3 ms | **1.79×** | 14.5 ms | 12.4 ms | 21.5 ms | **1.48×** | **1.73×** |
+| `deltablue` | 43.3 ms | 16.9 ms | 0.39× | 36.9 ms | 27.4 ms | 16.0 ms | 0.43× | 0.58× |
+| `json` | 27.7 ms | 29.5 ms | **1.06×** | 21.4 ms | 17.7 ms | 22.4 ms | **1.05×** | **1.27×** |
+| `cd` | 239.3 ms | 428.5 ms | **1.79×** | 99.9 ms | 88.0 ms | 241.3 ms | **2.42×** | **2.74×** |
+| `havlak` | 1067.2 ms | 2773.5 ms | **2.60×** | 603.7 ms | 549.7 ms | 2212.0 ms | **3.66×** | **4.02×** |
+| **Geomean** | — | — | **1.63×** | — | — | — | **1.29×** | **1.44×** |
 
-At the standard sizes Node never finishes under ~77 ms, its startup alone, so Quartz is **4.60×** (JIT) and **5.56×** (AOT) faster than Node by geomean; `havlak` is the only benchmark Node wins at this size.
+At the standard sizes Node never finishes under ~107 ms (its startup alone, in this power profile), so Quartz is
+**5.08×** (JIT) and **5.70×** (AOT) faster than Node by geomean; `havlak` is the only benchmark Node wins at this size.
 
 ### Steady State (After Compilation)
 
-The standard AWFY sizes run for 5–40 ms, so they mostly measure startup and warm-up: in `deltablue`, most of the JIT's 28 ms is LBBV compiling, which AOT removes (17 ms). Running every benchmark 10× longer (`luajit bench/awfy/run.lua 5 10`) and comparing only the extra time isolates compiled-code speed:
+The standard AWFY sizes run for 7–60 ms, so they mostly measure startup and warm-up: in `deltablue`, most of the
+JIT's 37 ms is LBBV compiling, which AOT cuts to 27 ms. Running every benchmark 10× longer (`luajit
+bench/awfy/run.lua 5 10`) and comparing only the extra time isolates compiled-code speed:
 
 | Benchmark | JIT / LuaJIT | AOT / LuaJIT | JIT / Node | AOT / Node |
 |---|---:|---:|---:|---:|
-| `bounce` | **2.30×** | **2.27×** | 0.82× | 0.82× |
-| `list` | **1.36×** | **1.35×** | 0.45× | 0.45× |
-| `mandelbrot` | 0.97× | 0.98× | 0.93× | 0.93× |
-| `nbody` | **1.08×** | **1.06×** | 0.64× | 0.63× |
-| `permute` | 0.65× | 0.65× | **1.31×** | **1.31×** |
-| `queens` | **1.42×** | **1.33×** | **1.01×** | 0.95× |
-| `sieve` | **1.34×** | **1.44×** | **1.21×** | **1.31×** |
-| `storage` | **6.90×** | **6.87×** | **1.49×** | **1.48×** |
-| `towers` | **1.56×** | **1.57×** | 0.80× | 0.81× |
-| `richards` | **2.78×** | **2.74×** | 0.41× | 0.41× |
-| `deltablue` | **7.00×** | **7.96×** | **2.41×** | **2.74×** |
-| `json` | **6.83×** | **6.19×** | **3.37×** | **3.06×** |
-| `cd` | **6.91×** | **7.10×** | 0.73× | 0.75× |
-| `havlak` | **6.06×** | **5.74×** | 0.26× | 0.25× |
-| **Geomean** | **2.42×** | **2.42×** | **0.91×** | **0.91×** |
+| `bounce` | **1.20×** | **1.27×** | 0.51× | 0.54× |
+| `list` | **1.57×** | **1.56×** | 0.37× | 0.37× |
+| `mandelbrot` | 0.99× | 0.98× | 0.93× | 0.93× |
+| `nbody` | **1.05×** | **1.06×** | 0.60× | 0.61× |
+| `permute` | 0.55× | 0.56× | 0.93× | 0.94× |
+| `queens` | **1.86×** | **1.90×** | 0.97× | 0.98× |
+| `sieve` | **1.30×** | **1.29×** | 0.90× | 0.89× |
+| `storage` | **7.19×** | **7.05×** | **1.23×** | **1.21×** |
+| `towers` | **2.01×** | **2.04×** | 0.92× | 0.93× |
+| `richards` | **3.31×** | **3.39×** | 0.40× | 0.41× |
+| `deltablue` | **6.84×** | **6.26×** | **1.05×** | 0.96× |
+| `json` | **3.74×** | **3.78×** | **1.54×** | **1.56×** |
+| `cd` | **5.10×** | **5.06×** | 0.70× | 0.69× |
+| `havlak` | **4.62×** | **4.53×** | 0.30× | 0.29× |
+| **Geomean** | **2.23×** | **2.23×** | **0.73×** | **0.73×** |
 
-Against LuaJIT, steady-state Quartz is ahead on 12 of 14 benchmarks. Against V8 it is slightly behind overall (**0.91×**): well ahead on `deltablue`, `json`, `storage`, `permute`, and `sieve`, behind on `havlak` (~4×), `richards`, `list`, and `nbody`. AOT matches the JIT once compiled; its advantage is startup.
+Against LuaJIT, steady-state Quartz is ahead on 12 of 14 benchmarks (behind on `permute` and even on `mandelbrot`).
+Against V8's compiled code it is behind overall (**0.73×**): ahead on `json`, `storage`, and `deltablue`, behind most
+on `havlak` (~3×), `list`, `richards`, `bounce`, and `nbody`. AOT matches the JIT once compiled; its advantage is
+startup.
+
+### One Core
+
+V8 compiles and collects garbage on background threads, so on an idle multi-core machine part of its work is free.
+Pinned to one core (`taskset -c 0 luajit bench/awfy/run.lua 5 1`, 2026-12-12, before the Fibonacci inliner),
+Quartz and LuaJIT stay the same while Node slows down by up to 2× (`havlak` 336 → 629 ms, `cd` 182 → 303 ms):
+Quartz is then **6.22×** (JIT) and **6.93×** (AOT) faster than Node by geomean at the standard sizes, and
+`havlak` narrows to 0.90×. Raw results: [`bench/awfy/results_2026-12-12_1core.txt`](bench/awfy/results_2026-12-12_1core.txt).
 
 ### Predictability
 
@@ -271,21 +288,66 @@ Quartz AOT:   16M  16M    16M   16M   16M   16M  16M   16M   17M  16M
 
 The tables report best-of-N, which shows LuaJIT's fastest runs; its median `permute` run here is ~228M cycles, ~12× Quartz.
 
-### A Real Workload: CSV → JSON
+### Real Workloads
 
-[`examples/csv2json.qz`](examples/csv2json.qz) is a plain-Quartz RFC 4180 reader that hands each field to a closure and writes JSON straight from the source bytes. [`bench/csv2json.lua`](bench/csv2json.lua) is the same converter written idiomatically for LuaJIT; both produce byte-identical output. Input: 300,000 rows, 16.4 MB, from [`bench/gen_csv.lua`](bench/gen_csv.lua) (CRLF rows, quoted fields with commas, doubled quotes and embedded line breaks, empty fields, booleans, numbers, non-ASCII text). Each side times the best of 5 conversions in one process (startup and file I/O excluded), best over 5 runs:
+Every program below is plain Quartz, compared with the same program written idiomatically for each runtime; every
+pair produces the same output. Raw results: [`bench/races_2026-12-11.txt`](bench/races_2026-12-11.txt) and
+[`bench/rails/results_2026-12-12.txt`](bench/rails/results_2026-12-12.txt).
 
-| | Time | Throughput | **vs LuaJIT** |
+**A web framework.** [`examples/quartz_rails.qz`](examples/quartz_rails.qz) is a single-file HTTP/1.1 framework:
+incremental parsing, keep-alive, `SO_REUSEPORT` epoll workers as actors, streaming views, and
+[`lib/immdb.qz`](lib/immdb.qz), a pure-Quartz B+tree database the workers share through `mmap`.
+[`bench/rails/run_http.sh`](bench/rails/run_http.sh) serves the same app from Node (`node:http` + SQLite), measured
+with `ab -k -n 40000 -c 32` over loopback (2026-12-12, low-power profile), 0 failed requests on every run:
+
+| Requests per second | Quartz | Node | **Quartz / Node** |
 |---|---:|---:|---:|
-| LuaJIT 2.1 | 1006.5 ms | 16.4 MB/s | — |
-| Quartz JIT | 174.7 ms | 94.3 MB/s | **5.76×** |
-| Quartz AOT | 175.3 ms | 93.9 MB/s | **5.74×** |
+| `GET /posts` (cached HTML), 1 worker | 87,372 | 26,805 | **3.26×** |
+| `GET /posts`, 4 workers | 106,675 | 64,176 | **1.66×** |
+| `GET /api/posts/2` (database read + JSON), 1 worker | 46,448 | 21,675 | **2.14×** |
+| `GET /api/posts/2`, 4 workers | 112,227 | 52,840 | **2.12×** |
+
+In JavaScript the fast embedded database is SQLite, written in C; Quartz's is a B+tree written in Quartz. `ab` is a
+single-threaded client and is likely the limit at ~110k req/s. (The script also runs Bun, whose numbers did not
+scale from 1 to 4 workers in this setup; they are left out until that is understood.)
+
+**Strings and objects: CSV → JSON.** [`examples/csv2json.qz`](examples/csv2json.qz) is an RFC 4180 reader that compiles
+the header row into a frozen 4-opcode schema bytecode VM (`@.freeze` + `@.jit_merge`) and writes JSON straight from the source bytes, against
+[`bench/csv2json.lua`](bench/csv2json.lua) and [`bench/csv2json.js`](bench/csv2json.js). Input: 300,000 rows, 16.4 MB
+from [`bench/gen_csv.lua`](bench/gen_csv.lua) (quoted fields with commas, doubled quotes and line breaks, empty fields,
+non-ASCII text); best of 5 conversions in one process, byte-identical output (2026-12-11, performance profile):
+
+| | Time | **vs Quartz JIT** |
+|---|---:|---:|
+| Quartz AOT | 121.2 ms | — |
+| Quartz JIT | 122.7 ms | — |
+| Node | 651.0 ms | **5.3× slower** |
+| LuaJIT 2.1 | 712.7 ms | **5.8× slower** |
+
+**Actors.** Quartz actors are OS threads with their own heaps; Node's equivalent is `worker_threads`
+(2026-12-11, performance profile):
+
+| | Quartz | Node | **Quartz / Node** |
+|---|---:|---:|---:|
+| Log pipeline: 1M lines, split → parser actor → aggregator actor ([`bench/actors_pipeline.qz`](bench/actors_pipeline.qz)) | 284 ms | 412 ms | **1.45×** |
+| Ping-pong round trip of a small record ([`bench/actors_race.qz`](bench/actors_race.qz)) | 6.76 µs | 10.06 µs | **1.49×** |
+
+**FFI.** 10M calls to libm `hypot` through `extern` take 45.1 ms, against 40.9 ms for LuaJIT's `ffi` and 41.3 ms
+for C ([`bench/ffi_calls.qz`](bench/ffi_calls.qz)). On a 200,000-particle simulation
+([`bench/ffi_race.qz`](bench/ffi_race.qz)), plain `grow.f64` arrays run in 12.2 ms (C 8.0, LuaJIT 18.9, Node 34.6);
+the same physics over an array of C structs takes 110 ms, against 30 ms for LuaJIT and C. Struct access itself
+compiles to direct loads (a flat `grow.f64` with the same layout is no faster); the weak spot is float-heavy loop
+bodies with more live values than the JIT's eight pinned XMM registers, which spill intermediates to the frame and
+rebuild float constants at each use.
 
 ```bash
+./bench/rails/run_http.sh                                   # HTTP: Quartz vs Node (and Bun)
 luajit bench/gen_csv.lua > /tmp/bench.csv
-luajit bench/csv2json.lua /tmp/bench.csv /tmp/out.json     # LuaJIT
-./quartz bench/csv2json.qz /tmp/bench.csv                  # Quartz JIT
-./quartz aot bench/csv2json.qz -o /tmp/csv2json.qbin && ./quartz /tmp/csv2json.qbin /tmp/bench.csv
+./quartz bench/csv2json.qz /tmp/bench.csv                   # Quartz JIT
+node bench/csv2json.js /tmp/bench.csv /tmp/out.json         # Node
+luajit bench/csv2json.lua /tmp/bench.csv /tmp/out.json      # LuaJIT
+luajit bench/gen_log.lua > /tmp/access.log
+./quartz bench/actors_pipeline.qz /tmp/access.log           # actors; node bench/actors_pipeline.js for Node
 ```
 
 ---
@@ -294,7 +356,8 @@ luajit bench/csv2json.lua /tmp/bench.csv /tmp/out.json     # LuaJIT
 
 ```bash
 ./quartz examples/tour.qz          # Quartz language tour
-./quartz examples/lbbv.qz          # complete lbbv/ toolkit tour (8 chapters + `show`)
+./quartz examples/metatrace.qz     # metatracing guide: 5 VMs with @.freeze/@.jit_merge/@.promote
+./quartz examples/qpeg.qz          # LPeg-style PEG VM built on metatracing (lib/qpeg.qz)
 ./quartz examples/turtle.qz        # Logo / fractal geometry DSL
 ./quartz examples/raymarch.qz      # 3D SDF CSG & raymarcher DSL
 ./quartz examples/pipeline.qz      # push-based stream / query transducers
@@ -310,6 +373,7 @@ luajit bench/csv2json.lua /tmp/bench.csv /tmp/out.json     # LuaJIT
 ./quartz examples/forth.qz         # Forth interpreter with register-pinned tailcall dispatch + PE
 ./quartz examples/forth_direct.qz  # direct-threaded Forth variant
 ./quartz examples/lua_vm.qz        # Lua 5.4.8 bytecode VM (+ examples/lua2qz.qz transpiler)
+./quartz --no-pe examples/lua55_meta.qz # Lua 5.5.1 .luac bytecode VM (@.freeze/@.jit_merge/@.promote)
 ./quartz examples/quartz_rails.qz  # epoll-actor web framework + pull streams + ImmDB
 ./quartz examples/onebrc.qz        # Pure-Quartz 1BRC actor + tail-call parser
 ./quartz examples/futamura_staged.qz # staged Futamura projection walkthrough
@@ -321,7 +385,7 @@ luajit bench/csv2json.lua /tmp/bench.csv /tmp/out.json     # LuaJIT
 ./tests/pe/run.sh                  # 9 PE acceptance tests (.expect / .emit / .roundtrip)
 luajit tests/fuzz_lang.lua 300     # Quartz front-end fuzzer vs a reference evaluator
 bench/run.sh                       # microbenchmarks vs Lua 5.4 & C -O2 (last run: bench/results.txt)
-luajit bench/awfy/run.lua 5        # all 14 AWFY benchmarks: interp, JIT, AOT vs LuaJIT and Node (needs /tmp/awfy)
+luajit bench/awfy/run.lua 5        # all 14 AWFY benchmarks: interp, JIT, AOT vs LuaJIT and Node (needs bench/awfy/ref)
 ```
 
 ---
@@ -333,8 +397,8 @@ luajit bench/awfy/run.lua 5        # all 14 AWFY benchmarks: interp, JIT, AOT vs
 - **[SPEC.md](SPEC.md)** — Normative QuartzVM & Quartz architecture specification (including Transition-1 symbolic PE, scope-stack GC, and §15 departures from the paper).
 - **[PE.md](PE.md)** — Design & conceptual walkthrough of Transition-1 symbolic stack-VM partial evaluation.
 - **[GC.md](GC.md)** — Design & proof notes for the `S0`/`S1` scope-stack escape analysis and destination specialization.
-- **[lbbv/GUIDE.md](lbbv/GUIDE.md)** — Complete `lbbv/` course (8 hands-on lessons), exhaustive feature & API atlas across all 8 submodules, layer-selection cookbook, and staging golden rules (runnable companion: [examples/lbbv.qz](examples/lbbv.qz)).
-- **[lbbv/LBBV.md](lbbv/LBBV.md)** — Architecture handbook for writing self-specializing VMs, DSLs, reactive object graphs, and typed SoA arenas with [`lbbv/`](lbbv/lbbv.qz).
+- **[VM_GUIDE.md](VM_GUIDE.md)** — Practical guide ("Everything Is a VM with a `pc`") to turning interpreters, parsers, pipelines, and state machines into compiled loops with `@.freeze`, `@.jit_merge`, and `@.promote` (runnable companion: [examples/metatrace.qz](examples/metatrace.qz)).
+- **[METATRACE.md](METATRACE.md)** — Internal LBBV design for the unified `Region` engine (`vm/jit/region.qz`), Trie-Leaf multi-path SCC Version Cycles, Wave-2 `LOC_REG` & `RegGSlot` promotion, adaptive Pure-PE stepping, straight-line cycle AVX2 vectorization, `GuardTree(GT_VAL)`, and green state specialization.
 - **[immdb/IMMDB.md](immdb/IMMDB.md)** — Internals & persistence layout of the pure-Quartz Immix-on-mmap KV database ([`immdb/`](immdb/immdb.qz)).
 - **[vm/prelude/BOUNDARY.md](vm/prelude/BOUNDARY.md)** — C / Quartz runtime boundary (L0 `@core` leaves, L1 PE-staged resident prelude, `core_spec.qz`, and `VK_OBJ` virtual tables).
 
@@ -360,7 +424,7 @@ luajit bench/awfy/run.lua 5        # all 14 AWFY benchmarks: interp, JIT, AOT vs
 | `vm/main/{quartz,qvm}.qz` | The **Quartz (`quartz`)** CLI (`run` / `emit` / `check` / `lsp`, tier & PE/JIT options, embedded QuartzVM) and standalone **QuartzVM (`quartzvm` / `qvm`)** CLI (no front end linked) |
 | `vm/lang/*.qz` | Modular frontend (`ctx`, `lex`, `parse`, `inst`, `lower`, `scope_alloc`, `regalloc`, `cg_emit`, `cg_stage`, `codegen`, `cg_fn`, `load`, `unit`): flat `grow_vec` compiler on `S0`/`S1`, `BC_HOLE` recovery, `sa_*` escape proof & destination specialization, Option-A pure-op DCE + backward linear-scan register allocator, destination-driven codegen, `@load*` compiler -> `lang.c` |
 | `vm/sym/*.qz` | Transition-1 Symbolic Stack VM (`ctx`, `state`, `ops`, `merge`, `emit`, `unit`): `SYM_TAG_U`/`SYM_U_FAC`/`SYM_TAG_V` words, `once`/`oid`, `RF_SPEC`/`RF_GENERIC`, loop generalization, `.qasm` `data`/`set.*` materialization, `sym_check` -> `sym.c` |
-| `vm/jit/*.qz` | Transition-2 LBBV compiler (`ctx`, `state`, `emit`, `vec`, `inline`, `ops`, `ffi`, `rt`, `unit`): orthogonal `(Fact, VVal, PhysReg)` over `js.v[0..10]` with `O(1)` exact refcounts & `verify_js` (`--gc-audit`), `FK_RANGE` symbolic length intervals (unchecked `_NB` grow indexing, overflow-free `i32` arithmetic, edge coarsening & backedge widening), Patricia guard trees (`SK_GTREE`/`TEST_SHAPE_BIT`), unified `VObj` (`VK_CLO`, `VK_LIST`, & `VK_OBJ` virtual tables) with flat bottom-up cycle-safe materialization, constant-folded `meta.of`/`@.arity` & `@check` inlining, `LOC_VVIEW` C-struct views + inline `carray:push`, sized-grow & `string:clear` intrinsics, unified `LogicalKey -> VEntry` continuations, ONE universal parallel mover (`emit_abi_moves`), zero-copy inlining (separate self-tail loop & tiny/virtual/path-budget rule), `KShape`, shape-epoch preservation, `F2I`/`I2F` tiling, superinstruction fusion, typed `TraceOp` AVX2+FMA loop vectorization, SysV FFI erasure, lazy stubs, `CodeSpan`/`SK_ERR_*` traces, Tier-0 & Tier-1 emitters -> `jit.c` |
+| `vm/jit/*.qz` | Transition-2 LBBV compiler (`ctx`, `state`, `emit`, `vec`, `inline`, `ops`, `ffi`, `region`, `sbbv`, `rt`, `unit`): orthogonal `(Fact, VVal, PhysReg)` over `js.v[0..10]` with `O(1)` exact refcounts & `verify_js` (`--gc-audit`), unified `Region` engine (`CompileMode` + `RegionKind` + single `js_join` shared by `RK_UNIT` SBBV and `RK_SCC` Version Cycles), `FK_RANGE` symbolic length intervals (unchecked `_NB` grow indexing, overflow-free `i32` arithmetic, edge coarsening & backedge widening), Patricia guard trees (`SK_GTREE`/`TEST_SHAPE_BIT`/`TEST_VAL_BIT`), unified `VObj` (`VK_CLO`, `VK_LIST`, & `VK_OBJ` virtual tables) with flat bottom-up cycle-safe materialization, constant-folded `meta.of`/`@.arity` & `@check` inlining, `LOC_VVIEW` C-struct views + inline `carray:push`, sized-grow & `string:clear` intrinsics, unified `LogicalKey -> VEntry` continuations, ONE universal parallel mover (`emit_abi_moves`), zero-copy inlining (separate self-tail loop & tiny/virtual/path-budget rule), `KShape`, shape-epoch preservation, `F2I`/`I2F` tiling, superinstruction fusion, typed `TraceOp` AVX2+FMA loop vectorization (including straight-line `RK_SCC` metatraced cycles), Trie-Leaf multi-path SCC Version Cycles (Wave-2 `LOC_REG` + automatic `RegGSlot` `grow[k]` promotion & adaptive Pure-PE stepping), SysV FFI erasure, lazy stubs, `CodeSpan`/`SK_ERR_*` traces, Tier-0 & Tier-1 emitters -> `jit.c` |
 | `vm/bc/*.qz` | Unified bytecode builder (`build.qz`), static verifier & liveness (`verify.qz`), `.qasm` arena parser/serializer (`qasm.qz`), and `@micro` Proto builder (`micro.qz`) |
 | `vm/exec/{runtime,svm}.qz` | `runtime.qz` (TLS VM globals `g_vm`, `g_globals`, `g_r7`, `g_vsave` and `preserve_none` asm trampolines `vm_dispatch`, `vm_tailcall_dyn`, `vm_sym_jmp`, `vm_resolve_tramp`, `vm_prof_tramp`) and `svm.qz` (`svm_thread`, `svm_pc_of_ip`, `svm_thread_sym`, `svm_load`) |
 | `vm/rt/*.qz` | Focused runtime subsystems: `gc.qz` (Immix + `S0`/`S1` scope stacks), `shape.qz`, `symtab.qz`, `diag.qz` (`SrcFile`/`Span`/`Diag` structured diagnostics), `obs.qz` (Salsa-style incremental observation engine), `value.qz` + `proto_lookup.qz`, `grow.qz`, `types.qz`, `control.qz` (`NlRec`/`defer`), `io.qz` (L0 `@core.{string,io,fs,sys,File}.*` leaves, raw `VmFile` handles, `@.iter`/`@.iter_next`, direct `string` intrinsics/methods; `Result` and curried/streaming surfaces live in `vm/prelude/prelude.qz`), `actor.qz`, and `ffi.qz` |

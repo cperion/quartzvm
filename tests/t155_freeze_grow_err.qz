@@ -1,0 +1,9 @@
+let g = grow.i32 4
+g[0] = 1
+@.freeze g
+var i = 0
+for i < 20 do
+  if i == 19 then g[0] = 99 end
+  i = i + 1
+end
+print "unreachable"

@@ -388,6 +388,7 @@ fun emit_sym_state () = c.within do
       let h = as_hdr vv
       if is_str vv then res = 0
       else if h.type == OBJ_TABLE and (type_prim_id vv >= 0 or (h.flags & u8 OF_SEALED) != u8 0 or (g_meta_type != null and as_ptr ObjTable vv == g_meta_type)) then res = 0
+      else if h.type == OBJ_GROW and (h.flags & u8 OF_SEALED) != u8 0 then res = 0
       else if h.type == OBJ_CLOSURE then res = int (h.aux != 0)
       else if h.type == OBJ_ACTOR and (h.aux & u32 255) != u32 ACT_VM then res = 0
       else res = 1 end

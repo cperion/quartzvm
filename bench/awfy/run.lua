@@ -6,6 +6,8 @@
 --   - node (V8) on the AWFY JavaScript harness, vs Quartz JIT and AOT
 -- usage: luajit bench/awfy/run.lua [runs] [scale]
 --   runs (default 3) is a maximum: each measurement stops repeating after AWFY_BUDGET_MS (default 1000) ms
+--   The interpreter columns (Quartz --tier=interp, luajit -joff) run at scale 1 only: they compare interpreters
+--   at startup sizes, and at scale 10 a single LuaJIT -joff havlak run takes ~30 s.
 --   scale (default 1) multiplies every benchmark's iterations on both sides, so steady state outweighs
 --   process startup and compilation
 -- The reference harnesses come from a clone of the AWFY repository, in bench/awfy/ref (git-ignored) or $AWFY_REF:
@@ -82,6 +84,7 @@ local function bench_cmd(argv, cwd, runs, expect_true)
 end
 
 local function gmean(xs)
+  if #xs == 0 then return 0 / 0 end   -- a column not run at this scale prints nan
   local p = 1
   for _, x in ipairs(xs) do p = p * x end
   return p ^ (1 / #xs)
@@ -139,21 +142,24 @@ for _, b in ipairs(BENCHMARKS) do
   local name, lclass, lnum, linner = b[1], b[2], b[3], b[4]
   local qz = AWFY_QZ .. "/" .. name .. ".qz"
   local sc = tostring(scale)
-  local in_ = bench_cmd({ QUARTZ, "--tier=interp", "--no-super", qz, sc }, nil, runs, true)
-  local is_ = bench_cmd({ QUARTZ, "--tier=interp", qz, sc }, nil, runs, true)
+  local interp = scale == 1
+  local in_ = interp and bench_cmd({ QUARTZ, "--tier=interp", "--no-super", qz, sc }, nil, runs, true) or 0/0
+  local is_ = interp and bench_cmd({ QUARTZ, "--tier=interp", qz, sc }, nil, runs, true) or 0/0
   local jn = bench_cmd({ QUARTZ, "--no-super", qz, sc }, nil, runs, true)
   local js = bench_cmd({ QUARTZ, qz, sc }, nil, runs, true)
   local qb = aot_build(name, qz)
   local as = bench_cmd({ QUARTZ, qb, sc }, nil, runs, true)
   os.remove(qb)
   local ig, jg = in_ / is_, jn / js
-  int_sups[#int_sups + 1] = ig; jit_sups[#jit_sups + 1] = jg
+  if interp then int_sups[#int_sups + 1] = ig end
+  jit_sups[#jit_sups + 1] = jg
   local ln = tostring(lnum * scale)
-  local ljo = bench_cmd({ "luajit", "-joff", "harness.lua", lclass, ln, tostring(linner) }, AWFY_LUA, runs)
+  local ljo = interp and bench_cmd({ "luajit", "-joff", "harness.lua", lclass, ln, tostring(linner) }, AWFY_LUA, runs) or 0/0
   local lj = bench_cmd({ "luajit", "harness.lua", lclass, ln, tostring(linner) }, AWFY_LUA, runs)
   local nd = bench_cmd({ "node", "harness.js", lclass, ln, tostring(linner) }, AWFY_JS, runs)
   local ri, rj, ra, rjn, ran = ljo / is_, lj / js, lj / as, nd / js, nd / as
-  int_ljo[#int_ljo + 1] = ri; jit_lj[#jit_lj + 1] = rj; aot_lj[#aot_lj + 1] = ra
+  if interp then int_ljo[#int_ljo + 1] = ri end
+  jit_lj[#jit_lj + 1] = rj; aot_lj[#aot_lj + 1] = ra
   jit_nd[#jit_nd + 1] = rjn; aot_nd[#aot_nd + 1] = ran
   print(("%-11s | %6.1fm %6.1fm %4.2fx | %6.1fm %6.2fx || %6.1fm %6.1fm %4.2fx | %6.1fm %6.2fx || %6.1fm %6.2fx || %6.1fm %6.2fx %6.2fx"):format(
     name, in_, is_, ig, ljo, ri, jn, js, jg, lj, rj, as, ra, nd, rjn, ran))

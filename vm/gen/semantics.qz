@@ -370,6 +370,8 @@ tpl("GUARD_META_P",   "d",     "if (g_shape_metas[((ObjHeader*)(uintptr_t)$D)->a
 tpl("GUARD_ACTOR_K",  "d",     "if ($D != K64()) BAIL(); NEXT();")
 -- a boxed value specialized on: the register still holds exactly this constant
 tpl("GUARD_EQ_K",     "d",     "if ($D != K64()) BAIL(); NEXT();")
+tpl("TEST_VAL_BIT",   "d",     "if (($D & K64()) != 0ull) BAIL(); NEXT();")
+tpl("LOOP_TICK",      "",      "uint16_t* _c = (uint16_t*)K64(); uint16_t _v = *_c; if (__builtin_expect(_v >= (uint16_t)AU, 0)) BAIL(); *_c = (uint16_t)(_v + 1u); NEXT();")
 
 -- Universal zero-spill SysV x86-64 C ABI call templates (r3..t0 = rdi,rsi,rdx,rcx,r8,r9; f0..f7 = xmm0..xmm7; r0..r2 preserved in r13..r15)
 tpl2("CALL_SYSV_I", "",

@@ -248,6 +248,14 @@ fun emit_range () = c.within do
     end)
   end
 
+  static fun downgrade_all_gids_exact(js: ptr JitState): void =
+    each_vval js (fun (vp) do
+      if vp.fact.kind == u8 FK_RANGE and range_hi_kind (vp.fact) == RHI_SYM_EQ then
+        vp.fact = fk_range_sym(i64 (range_lo (vp.fact)), range_sym_gid (vp.fact), range_sym_off (vp.fact), 0)
+      end
+    end)
+  end
+
   static fun invalidate_all_gids(js: ptr JitState): void =
     each_vval js (fun (vp) do
       vp.flags = vp.flags & u8 (~VF_GID_MASK)
@@ -649,6 +657,22 @@ fun emit_state () = c.within do
     end
   end
 
+  static fun kfield_sweep(js: ptr JitState, drop_pending: int): void =
+    if js.nkf == u8 0 then return end
+    var int w = 0
+    for i in range(0, int (js.nkf)) do
+      let k = ref (js.kf[i])
+      let reg_ok = int (int (k.reg) < int NREGS and js.phys[int (k.reg)].refs > u8 0)
+      let pend_ok = int (k.tag != u8 0 or (drop_pending == 0 and int (k.dst) < int NREGS and js.phys[int (k.dst)].refs > u8 0))
+      if reg_ok != 0 and pend_ok != 0 then
+        if w != i then js.kf[w] = k[0] end
+        w = w + 1
+      end
+    end
+    js.nkf = u8 w
+    kfield_sort js
+  end
+
   static fun kfield_drop_reg(js: ptr JitState, r: int): void =
     if js.nkf == u8 0 then return end
     var int w = 0
@@ -673,22 +697,6 @@ fun emit_state () = c.within do
       end
     end
     js.nkf = u8 w
-  end
-
-  static fun kfield_sweep(js: ptr JitState, drop_pending: int): void =
-    if js.nkf == u8 0 then return end
-    var int w = 0
-    for i in range(0, int (js.nkf)) do
-      let k = ref (js.kf[i])
-      let reg_ok = int (int (k.reg) < int NREGS and js.phys[int (k.reg)].refs > u8 0)
-      let pend_ok = int (k.tag != u8 0 or (drop_pending == 0 and int (k.dst) < int NREGS and js.phys[int (k.dst)].refs > u8 0))
-      if reg_ok != 0 and pend_ok != 0 then
-        if w != i then js.kf[w] = k[0] end
-        w = w + 1
-      end
-    end
-    js.nkf = u8 w
-    kfield_sort js
   end
 
   static fun kfield_find(js: ptr (const JitState), reg: int, idx: int, shape: u32, out_f: ptr Fact): int =
@@ -814,6 +822,14 @@ fun emit_state () = c.within do
         fprintf(stderr, "verify_js(%s): bank slot %d holds temp reg %u\n", where, b, u32 (js.v[b].reg)); exit 3
       end
     end
+    for l in range(0, js_nloc js) do
+      if js.loc[l].loc == u8 LOC_REG and int (js.loc[l].reg) >= NBANK then
+        fprintf(stderr, "verify_js(%s): local %d holds temp reg %u\n", where, l, u32 (js.loc[l].reg)); exit 3
+      end
+      if js.loc[l].loc == u8 LOC_FP and u32 (js.loc[l].fp_slot) != u32 (js.bias) + u32 l then
+        fprintf(stderr, "verify_js(%s): local %d fp_slot=%u != home=%u\n", where, l, u32 (js.loc[l].fp_slot), u32 (js.bias) + u32 l); exit 3
+      end
+    end
     var (arr u8 NREGS) cnt = zero
     var u8 live_vobj_cnt = u8 0
     for v in range(0, MAX_VOBJS) do
@@ -871,6 +887,9 @@ fun emit_state () = c.within do
     if js.nkf > u8 MAX_KFIELDS then
       fprintf(stderr, "verify_js(%s): nkf=%u > MAX_KFIELDS\n", where, u32 (js.nkf)); exit 3
     end
+    if js.ngs > u8 MAX_GSLOTS then
+      fprintf(stderr, "verify_js(%s): ngs=%u > MAX_GSLOTS\n", where, u32 (js.ngs)); exit 3
+    end
     for i in range(0, int (js.nkf)) do
       let kf = ref (js.kf[i])
       if int (kf.reg) >= int NREGS or js.phys[int (kf.reg)].refs == u8 0 then
@@ -903,16 +922,28 @@ fun emit_state () = c.within do
   end
 
   inline static fun jit_may_trust_obj(h: ptr (const ObjHeader)): int =
-    int (sbbv_phase() == CM_LBBV or jit_aot_strict == 0 or (h.flags & u8 OF_SEALED) != u8 0)
+    int (is_unit_region() == 0 or jit_aot_strict == 0 or (h.flags & u8 OF_SEALED) != u8 0)
   end
 
   inline static fun jit_may_fold(): int =
     int (jit_nofacts == 0)
   end
 
+  static fun has_any_green(js: ptr (const JitState)): int =
+    let vlim = int REG_T0 + int (js.depth)
+    for i in range(0, vlim) do
+      if js.v[i].loc == u8 LOC_CONST and (js.v[i].flags & u8 VF_GREEN) != u8 0 then return 1 end
+    end
+    let nloc = js_nloc js
+    for l in range(0, nloc) do
+      if js.loc[l].loc == u8 LOC_CONST and (js.loc[l].flags & u8 VF_GREEN) != u8 0 then return 1 end
+    end
+    0
+  end
+
   inline static fun jit_may_speculate(cx: ptr (const Ctx)): int =
-    int (cx.force_generic == 0 and jit_nofacts == 0 and not (sbbv_phase() != CM_LBBV and jit_aot_strict != 0) and
-         int ((vcount(cx.js, cx.js.pc))[0]) < jit_cap)
+    int (cx.force_generic == 0 and jit_nofacts == 0 and not (is_unit_region() != 0 and jit_aot_strict != 0) and
+         (has_any_green (cx.js) != 0 or int ((vcount(cx.js, cx.js.pc))[0]) < jit_cap))
   end
 
   inline static fun obj_hdr_to_tag(h: ptr (const ObjHeader)): int =
@@ -1092,13 +1123,41 @@ fun emit_state () = c.within do
     tAK UOP_STORE_FP_IMM (lit(u64, "8ull") * u64 s) kv
   end
 
+  -- Flush any `LOC_REG(p)` local slots straight to their home `fp[bias + l]` (never allocating a temp spill slot).
+  static fun flush_loc_reg_to_home(cx: ptr Ctx, p: int): void =
+    let js = cx.js
+    for l in range(0, js_nloc js) do
+      if js.loc[l].loc == u8 LOC_REG and int (js.loc[l].reg) == p then
+        let sl = u8 (u32 (js.bias) + u32 l)
+        store_fp_slot cx p (u32 sl)
+        var VVal nv = v_fp(sl, select(jit_nofacts != 0, fk_any (), js.loc[l].fact))
+        if jit_nofacts == 0 then nv = v_with_gid(nv, js.loc[l].flags) end
+        vval_set(js, ref (js.loc[l]), nv)
+      end
+    end
+    for fi in range(0, int (js.idepth)) do
+      let fr = ref (js.istack[fi])
+      let fnl = proto_nloc(fr.proto, INLOC)
+      for l in range(0, fnl) do
+        if fr.loc[l].loc == u8 LOC_REG and int (fr.loc[l].reg) == p then
+          let sl = u8 (u32 (fr.bias) + u32 l)
+          store_fp_slot cx p (u32 sl)
+          var VVal nv = v_fp(sl, select(jit_nofacts != 0, fk_any (), fr.loc[l].fact))
+          if jit_nofacts == 0 then nv = v_with_gid(nv, fr.loc[l].flags) end
+          vval_set(js, ref (fr.loc[l]), nv)
+        end
+      end
+    end
+  end
+
   use [
     clear_sloc = clear_sloc, init_frame_locals = init_frame_locals,
     vfact = vfact, vtag = vtag, clear_fresh = clear_fresh,
     clear_vrets = clear_vrets, scrub_vrets = scrub_vrets,
     livemask = livemask, rawmask = rawmask, fbusy = fbusy, live_stk_mask = live_stk_mask,
     extent = extent, fpoff = fpoff, push_slot = push_slot, pop_slot = pop_slot,
-    store_fp_slot = store_fp_slot, store_fp_imm_slot = store_fp_imm_slot
+    store_fp_slot = store_fp_slot, store_fp_imm_slot = store_fp_imm_slot,
+    flush_loc_reg_to_home = flush_loc_reg_to_home
   ]
 
   static fun spill_used_mask_from(js: ptr JitState, min_slot: u32, out_max: ptr int): u64 =
@@ -1245,7 +1304,10 @@ fun emit_state () = c.within do
     if v.fact.kind != u8 FK_RANGE then v.fact.rinfo = u16 0 end
     switch (int (v.loc)):
       case(LOC_DEAD)  do v[0] = v_dead () end
-      case(LOC_CONST) do v[0] = v_const (v.kval) end
+      case(LOC_CONST) do
+        let fl = v.flags & u8 VF_GREEN
+        v[0] = v_const (v.kval); v.flags = fl
+      end
       case(LOC_VOBJ)  do v[0] = v_vobj(u32 (v.reg), int (v.fact.tag)) end
       case(LOC_REG)   do
         let fl = v.flags & u8 (VF_FRESH | VF_GID_MASK)
@@ -1364,6 +1426,8 @@ fun emit_state () = c.within do
       end
       if js.phys[p].refs == u8 0 then return end
     end
+    flush_loc_reg_to_home(cx, p)
+    if js.phys[p].refs == u8 0 then return end
     materialize_view_reg(cx, p)
     let sl = alloc_spill_slot js
     store_fp_slot cx p (u32 sl)
@@ -2151,7 +2215,11 @@ fun emit_state () = c.within do
 
   static fun load_vval(cx: ptr Ctx, dst_idx: int, u: VVal): void =
     let js = cx.js
-    if u.loc == u8 LOC_CONST then set_vconst(cx, dst_idx, u.kval); return end
+    if u.loc == u8 LOC_CONST then
+      set_vconst(cx, dst_idx, u.kval)
+      if jit_nofacts == 0 then js.v[dst_idx].flags = js.v[dst_idx].flags | (u.flags & u8 VF_GREEN) end
+      return
+    end
     if u.loc == u8 LOC_VOBJ then
       vval_set(js, ref (js.v[dst_idx]), u)
       if jit_nofacts != 0 then
@@ -2186,12 +2254,57 @@ fun emit_state () = c.within do
     set_vconst(cx, dst_idx, V_NIL)
   end
 
+  static fun flush_vval_to_fp(cx: ptr Ctx, vp: ptr VVal, home: u8, widen: int): void =
+    let js = cx.js
+    let v = vp[0]
+    if v.loc == u8 LOC_DEAD then return end
+    if v.loc == u8 LOC_VVIEW then
+      if widen != 0 then vval_set(js, vp, v_fp(home, fk_any ())) end
+      return
+    end
+    if v.loc == u8 LOC_VOBJ then
+      materialize_vobj_tree(cx, u32 (v.reg), -1, u32 0)
+    end
+    let cur = vp[0]
+    if cur.loc == u8 LOC_CONST then
+      store_fp_imm_slot cx (u32 home) (cur.kval)
+      var Fact nf = select(widen != 0 or jit_nofacts != 0, fk_any (), fact_of_val (cur.kval))
+      var VVal nv = v_fp(home, nf)
+      if widen == 0 and jit_nofacts == 0 then nv.flags = cur.flags & u8 VF_GREEN end
+      vval_set(js, vp, nv)
+    else if cur.loc == u8 LOC_REG then
+      store_fp_slot cx (int (cur.reg)) (u32 home)
+      var Fact nf = select(widen != 0 or jit_nofacts != 0, fk_any (), cur.fact)
+      var VVal nv = v_fp(home, nf)
+      if widen == 0 and jit_nofacts == 0 then nv = v_with_gid(nv, cur.flags) end
+      vval_set(js, vp, nv)
+    else if widen != 0 then
+      vval_set(js, vp, v_fp(home, fk_any ()))
+    end
+  end
+
+  fun flush_local_to_home(cx, l) = c.within do
+    let js = cx.js
+    if l >= 0 and l < js_nloc js then
+      flush_vval_to_fp(cx, ref (js.loc[l]), u8 (u32 (js.bias) + u32 l), 0)
+    end
+    nil
+  end
+
   static fun load_local(cx: ptr Ctx, dst_idx: int, loc_idx: u32): void =
     let js = cx.js
     if jit_nofacts == 0 and loc_idx < u32 NLOC then
       let l = js.loc[loc_idx]
       if l.loc == u8 LOC_VOBJ then vval_set(js, ref (js.v[dst_idx]), l); return end
-      if l.loc == u8 LOC_CONST then set_vconst(cx, dst_idx, l.kval); return end
+      if l.loc == u8 LOC_CONST then
+        set_vconst(cx, dst_idx, l.kval)
+        js.v[dst_idx].flags = js.v[dst_idx].flags | (l.flags & u8 VF_GREEN)
+        return
+      end
+      if l.loc == u8 LOC_REG then
+        vval_set(js, ref (js.v[dst_idx]), l)
+        return
+      end
       if l.loc == u8 LOC_VVIEW then
         let d = alloc_for_slot(cx, dst_idx, 0, u32 0)
         touch_state cx
@@ -2212,7 +2325,11 @@ fun emit_state () = c.within do
       end
       let f = l.fact
       let want_f = int (f.kind == u8 FK_TYPED and f.tag == u8 TG_DBL)
-      let d = alloc_for_slot(cx, dst_idx, want_f, u32 0)
+      var int d = -1
+      if is_scc_region() != 0 and dst_idx >= 8 then
+        d = pick_free_bank_gpr(js, -1, want_f, u32 0)
+      end
+      if d < 0 then d = alloc_for_slot(cx, dst_idx, want_f, u32 0) end
       touch_state cx
       kfield_drop_reg(js, d)
       if want_f != 0 and FHOME[d] >= i8 0 then
@@ -2222,8 +2339,12 @@ fun emit_state () = c.within do
       else
         tA (U1 UOP_LOAD_FP d) (fpoff(js, loc_idx))
         js.phys[d].rep = u8 REP_BOX
-        js.phys[d].sloc = select(f.kind != u8 FK_SHAPE and f.kind != u8 FK_CLOSURE, u8 (loc_idx + u32 1), u8 0)
+        js.phys[d].sloc = select(is_scc_region() == 0 and f.kind != u8 FK_SHAPE and f.kind != u8 FK_CLOSURE, u8 (loc_idx + u32 1), u8 0)
         vval_set(js, ref (js.v[dst_idx]), v_with_gid(v_reg(d, f), l.flags))
+      end
+      if is_scc_region() != 0 and d < 8 then
+        vval_set(js, ref (js.loc[loc_idx]), js.v[dst_idx])
+        js.phys[d].sloc = u8 0
       end
       return
     end
@@ -2245,20 +2366,51 @@ fun emit_state () = c.within do
     end
     let sv = js.v[src_idx]
     if jit_nofacts == 0 and sv.loc == u8 LOC_VOBJ and loc_idx < NLOC then
-      store_fp_imm_slot cx (u32 (js.bias) + u32 loc_idx) V_NIL
+      if js.loc[loc_idx].loc == u8 LOC_FP or js.loc[loc_idx].loc == u8 LOC_VVIEW then
+        store_fp_imm_slot cx (u32 (js.bias) + u32 loc_idx) V_NIL
+      end
       vval_set(js, ref (js.loc[loc_idx]), sv)
       if do_pop != 0 then pop_slot js end
       return
     end
     if sv.loc == u8 LOC_CONST then
       let kv = sv.kval
-      store_fp_imm_slot cx (u32 (js.bias) + u32 loc_idx) kv
-      if loc_idx < NLOC then
-        let sl = u8 (u32 (js.bias) + u32 loc_idx)
-        vval_set(js, ref (js.loc[loc_idx]), select(jit_nofacts == 0, v_const kv, v_fp(sl, fk_any ())))
+      if jit_nofacts == 0 and loc_idx < NLOC then
+        var VVal nv = v_const kv
+        nv.flags = sv.flags & u8 VF_GREEN
+        vval_set(js, ref (js.loc[loc_idx]), nv)
+      else
+        store_fp_imm_slot cx (u32 (js.bias) + u32 loc_idx) kv
+        if loc_idx < NLOC then
+          let sl = u8 (u32 (js.bias) + u32 loc_idx)
+          vval_set(js, ref (js.loc[loc_idx]), v_fp(sl, fk_any ()))
+        end
       end
       if do_pop != 0 then pop_slot js end
       return
+    end
+    if is_scc_region() != 0 and jit_nofacts == 0 and loc_idx < NLOC and sv.loc == u8 LOC_REG then
+      let sr = int (sv.reg)
+      if sr < 8 then
+        vval_set(js, ref (js.loc[loc_idx]), v_with_gid(v_reg(sr, sv.fact), sv.flags & u8 (~VF_FRESH)))
+        if do_pop != 0 then pop_slot js end
+        return
+      end
+      let want_f = int (js.phys[sr].rep == u8 REP_F)
+      let pref = select(js.loc[loc_idx].loc == u8 LOC_REG, int (js.loc[loc_idx].reg), -1)
+      var int bd = -1
+      if pref >= 0 and pref < 8 and js.phys[pref].refs == u8 1 and (want_f == 0 or FHOME[pref] >= i8 0) then
+        bd = pref
+      else
+        bd = pick_free_bank_gpr(js, -1, want_f, u32 1 << sr)
+      end
+      if bd >= 0 then
+        vval_set(js, ref (js.loc[loc_idx]), v_dead ())
+        copy_phys_reg(cx, bd, sr)
+        vval_set(js, ref (js.loc[loc_idx]), v_with_gid(v_reg(bd, sv.fact), sv.flags & u8 (~VF_FRESH)))
+        if do_pop != 0 then pop_slot js end
+        return
+      end
     end
     if sv.loc == u8 LOC_VOBJ then materialize_vobj_tree(cx, u32 (sv.reg), src_idx, u32 0) end
     if js.v[src_idx].loc == u8 LOC_VVIEW and (jit_nofacts != 0 or loc_idx >= NLOC) then
@@ -2334,10 +2486,14 @@ fun emit_state () = c.within do
     widen_saved js
     invalidate_all_gids js
     for fi in range(0, int (js.idepth)) do
+      let fr = ref (js.istack[fi])
       for k in range(0, 8) do
-        if vval_uses_reg (ref (js.istack[fi].saved[k])) != 0 then
-          spill_reg_to_fp(cx, int (js.istack[fi].saved[k].reg))
+        if vval_uses_reg (ref (fr.saved[k])) != 0 then
+          spill_reg_to_fp(cx, int (fr.saved[k].reg))
         end
+      end
+      for l in range(0, proto_nloc(fr.proto, INLOC)) do
+        flush_vval_to_fp(cx, ref (fr.loc[l]), u8 (u32 (fr.bias) + u32 l), 1)
       end
     end
     let vlim = int REG_T0 + int (js.depth)
@@ -2348,9 +2504,7 @@ fun emit_state () = c.within do
       end
     end
     for l in range(0, js_nloc js) do
-      if js.loc[l].loc != u8 LOC_DEAD then
-        vval_set(js, ref (js.loc[l]), v_fp(u8 (u32 (js.bias) + u32 l), fk_any ()))
-      end
+      flush_vval_to_fp(cx, ref (js.loc[l]), u8 (u32 (js.bias) + u32 l), 1)
     end
     clear_sloc js
   end
@@ -2358,7 +2512,7 @@ fun emit_state () = c.within do
   fun generic_here cx = c.within do
     var int res = 0
     if jit_may_speculate cx == 0 then
-      if cx.force_generic == 0 and jit_nofacts == 0 and not (sbbv_phase() != CM_LBBV and jit_aot_strict != 0) then
+      if cx.force_generic == 0 and jit_nofacts == 0 and not (is_unit_region() != 0 and jit_aot_strict != 0) then
         g_jit.st.capped = g_jit.st.capped + u64 1
       end
       res = 1
@@ -2369,20 +2523,25 @@ fun emit_state () = c.within do
   fun bail_stub cx = c.within do
     if cx.bail == null then
       cx.bail = new_stub(SK_PEEK, cx.js)
-      if cx.bail != null then cx.bail.aux = u8 (cx.force_dbl) end
+      if cx.bail != null then cx.bail.aux = u8 (cx.force_dbl); cx.bail.src_ve = (ptr void) (g_jit.cur_ve) end
     end
     cx.bail
   end
 
-  fun ovf_stub cx = c.within do new_stub(SK_OVERFLOW, cx.js) end
+  fun ovf_stub cx = c.within do
+    let si = new_stub(SK_OVERFLOW, cx.js)
+    if si != null then si.src_ve = (ptr void) (g_jit.cur_ve) end
+    si
+  end
 
   fun defer_compile cx = c.within do
-    if sbbv_phase() == CM_SBBV_ANALYZE then
+    if is_analyze() != 0 then
+      if is_scc_region() != 0 then g_reg.failed = 1 end
       cx.ended = 1
     else
       let si = new_stub(SK_PEEK, cx.js)
       if si != null then
-        si.aux = u8 (cx.force_dbl)
+        si.aux = u8 (cx.force_dbl); si.src_ve = (ptr void) (g_jit.cur_ve)
         if g_jit.vrec_active != 0 and g_jit.vrec_ok != 0 then
           g_jit.vrec_wait_stub = si; g_jit.vrec_active = 0
         end
@@ -2436,12 +2595,21 @@ fun emit_state () = c.within do
     let t0_ = vtag(js, idx)
     if t0_ != 0 then return t0_ end
     if cx.force_generic != 0 then return -1 end
-    if sbbv_phase() != 0 and cx.peek == null then return sbbv_want_tag(cx, idx, pin_mask) end
+    if is_unit_region() != 0 and cx.peek == null then return sbbv_want_tag(cx, idx, pin_mask) end
     if generic_here cx != 0 then return -1 end
+    var int t = 0
     var Val pv = u64 0; var int is_p = 0
-    if peek_slot_val(cx, idx, ref pv, ref is_p) == 0 then defer_compile cx; return 0 end
-    let pt0 = peek_val_tag(pv, is_p)
-    let t = select(is_p != 0 and pt0 == 0, TG_TABLE, pt0)
+    if peek_slot_val(cx, idx, ref pv, ref is_p) != 0 then
+      let pt0 = peek_val_tag(pv, is_p)
+      t = select(is_p != 0 and pt0 == 0, TG_TABLE, pt0)
+      ve_record_peek(js, idx, PK_TAG, t, u64 0)
+    else if is_scc_region() != 0 then
+      let obs = cycle_find_peek(js, idx, PK_TAG)
+      if obs == null or obs.tag == u8 0 then defer_compile cx; return 0 end
+      t = int (obs.tag)
+    else
+      defer_compile cx; return 0
+    end
     let r = ensure_gpr(cx, idx, 0, pin_mask)
     let t1_ = vtag(js, idx)
     if t1_ != 0 then return t1_ end
@@ -2452,7 +2620,7 @@ fun emit_state () = c.within do
 
   static fun guard_shape_k(cx: ptr Ctx, obj: ptr void, sh: u32): void =
     let js = cx.js; let a = u64 (uintptr obj)
-    if sbbv_phase() != CM_LBBV and jit_aot_strict != 0 and (((ptr ObjHeader) obj).flags & u8 OF_SEALED) != u8 0 and ((ptr ObjHeader) obj).aux == sh then return end
+    if is_unit_region() != 0 and jit_aot_strict != 0 and (((ptr ObjHeader) obj).flags & u8 OF_SEALED) != u8 0 and ((ptr ObjHeader) obj).aux == sh then return end
     if jit_may_fold () != 0 then
       for i in range(u8 0, js.nksh) do
         if js.ksh[i].obj == a and js.ksh[i].shape == sh then return end
@@ -2472,21 +2640,95 @@ fun emit_state () = c.within do
     end
   end
 
+  static fun peek_val_boxed(cx: ptr (const Ctx), idx: int, out_v: ptr Val): int =
+    let js = cx.js; let v = js.v[idx]
+    if v.loc == u8 LOC_CONST then out_v[0] = v.kval; return 1 end
+    if v.loc == u8 LOC_VOBJ or v.loc == u8 LOC_VVIEW or v.loc == u8 LOC_DEAD then return -1 end
+    if cx.peek == null then return 0 end
+    if v.loc == u8 LOC_REG then
+      let r = int (v.reg); let rep = js.phys[r].rep
+      if rep == u8 REP_PTR then
+        out_v[0] = mk_ptr ((ptr void) (uintptr (cx.peek[r]))); return 1
+      else if rep == u8 REP_INT then
+        out_v[0] = mk_int (i32 (u32 (cx.peek[r]))); return 1
+      else if rep == u8 REP_F then
+        if cx.peek_fregs == null or FHOME[r] < i8 0 then return 0 end
+        out_v[0] = val_mkdbl (cx.peek_fregs[int (FHOME[r])]); return 1
+      else
+        out_v[0] = cx.peek[r]; return 1
+      end
+    end
+    if v.loc == u8 LOC_FP then
+      if cx.peek_fp == null then return 0 end
+      out_v[0] = cx.peek_fp[v.fp_slot]; return 1
+    end
+    -1
+  end
+
+  static fun promote_reg_const(js: ptr JitState, r: int, val: Val, is_green: int): void =
+    var VVal cv = v_const val
+    if is_green != 0 and jit_may_pin_val val != 0 then cv.flags = u8 VF_GREEN end
+    let sl = js.phys[r].sloc
+    each_vval js (fun (vp) do
+      if vp.loc == u8 LOC_REG and int (vp.reg) == r then vval_set(js, vp, cv) end
+    end)
+    if sl != u8 0 then
+      let li = int sl - 1
+      if li >= 0 and li < js_nloc js and js.loc[li].loc == u8 LOC_FP then
+        vval_set(js, ref (js.loc[li]), cv)
+      end
+      js.phys[r].sloc = u8 0
+    end
+    kfield_drop_reg(js, r)
+  end
+
+  static fun promote_fp_const(js: ptr JitState, fp_sl: u8, val: Val, is_green: int): void =
+    var VVal cv = v_const val
+    if is_green != 0 and jit_may_pin_val val != 0 then cv.flags = u8 VF_GREEN end
+    each_vval js (fun (vp) do
+      if vp.loc == u8 LOC_FP and vp.fp_slot == fp_sl then vval_set(js, vp, cv) end
+    end)
+  end
+
   static fun emit_shape_guard(cx: ptr Ctx, r: int, tag_const: int, sh: u32): void =
     let js = cx.js
     let is_p = int (js.phys[r].rep == u8 REP_PTR)
     tA_h (U1 (select(is_p != 0, UOP_GUARD_SHAPE_P, UOP_GUARD_SHAPE)) r) (u64 sh) (u8 (select(tag_const == TG_GROW, QH_GROW_AUX, QH_DEFAULT)))
-    if jit_tier == 0 and jit_nofacts == 0 and jit_profile == 0 and g_jit.vrec_active == 0 then
+    if jit_nofacts == 0 and jit_profile == 0 and g_jit.vrec_active == 0 and
+       is_unit_region() == 0 and qbin_is_recording() == 0 and
+       not (is_scc_region() != 0 and js.ngs != u8 0 and js.gs_dirty != u8 0) then
       let si = new_stub(SK_GTREE, js)
       if si != null then
-        si.aux  = u8 (cx.force_dbl)
+        si.aux  = u8 (cx.force_dbl & 1)
         si.aux2 = u8 ((r & 15) | ((is_p & 1) << 4) | (int (tag_const == TG_GROW) << 5))
+        si.src_ve = (ptr void) (g_jit.cur_ve)
         bind_stub BAIL si
       end
     else
       bind_stub BAIL (bail_stub cx)
     end
     refine_reg_fact(js, r, fk_shape(tag_const, sh))
+  end
+
+  static fun emit_val_guard(cx: ptr Ctx, slot: int, r: int, val: Val, green: int): void =
+    let js = cx.js
+    tK_h (U1 UOP_GUARD_EQ_K r) val (u8 QH_DEFAULT)
+    if jit_nofacts == 0 and jit_profile == 0 and g_jit.vrec_active == 0 and
+       is_unit_region() == 0 and qbin_is_recording() == 0 and
+       not (is_scc_region() != 0 and js.ngs != u8 0 and js.gs_dirty != u8 0) then
+      let si = new_stub(SK_GTREE, js)
+      if si != null then
+        si.aux = u8 ((cx.force_dbl & 1) | ((green & 1) << 1) | 4)
+        si.aux2 = u8 (r & 15)
+        si.aux_val = u64 slot
+        si.src_ve = (ptr void) (g_jit.cur_ve)
+        bind_stub BAIL si
+      end
+    else
+      bind_stub BAIL (bail_stub cx)
+    end
+    promote_reg_const(js, r, val, green)
+    g_jit.st.promotes = g_jit.st.promotes + u64 1
   end
 
   static fun emit_want_aux(cx: ptr Ctx, idx: int, out_aux: ptr u32, tag_const: int, pin_mask: u32): int =
@@ -2505,14 +2747,22 @@ fun emit_state () = c.within do
       return 1
     end
     if generic_here cx != 0 then return -1 end
-    if sbbv_phase() != 0 and cx.peek == null then
+    if is_unit_region() != 0 and cx.peek == null then
       if jit_aot_strict != 0 then return -1 end
       defer_compile cx; return 0
     end
     var Val pv = u64 0; var int is_p = 0
-    if peek_slot_val(cx, idx, ref pv, ref is_p) == 0 then defer_compile cx; return 0 end
-    let o = select(is_p != 0, (ptr ObjHeader) (uintptr pv), as_hdr pv)
-    out_aux[0] = o.aux
+    if peek_slot_val(cx, idx, ref pv, ref is_p) != 0 then
+      let o = select(is_p != 0, (ptr ObjHeader) (uintptr pv), as_hdr pv)
+      out_aux[0] = o.aux
+      ve_record_peek(js, idx, PK_AUX, tag_const, u64 (out_aux[0]))
+    else if is_scc_region() != 0 then
+      let obs = cycle_find_peek(js, idx, PK_AUX)
+      if obs == null or int (obs.tag) != tag_const then defer_compile cx; return 0 end
+      out_aux[0] = u32 (obs.val)
+    else
+      defer_compile cx; return 0
+    end
     let r = ensure_gpr(cx, idx, 0, pin_mask)
     if js.v[idx].fact.kind == u8 FK_SHAPE and int (js.v[idx].fact.tag) == tag_const then
       out_aux[0] = js.v[idx].fact.aux; return 1
@@ -2669,8 +2919,11 @@ fun emit_state () = c.within do
     generic_here = generic_here, bail_stub = bail_stub, ovf_stub = ovf_stub, defer_compile = defer_compile,
     emit_shape_guard = emit_shape_guard,
     want_shape = want_shape, want_gkind = want_gkind, pick_scratch = pick_scratch,
-    kfield_find = kfield_find, kfield_add_pending = kfield_add_pending,
+    kfield_find = kfield_find,
+    kfield_add_pending = kfield_add_pending, kfield_promote = kfield_promote,
     kfield_on_store = kfield_on_store, kfield_drop_reg = kfield_drop_reg,
+    kfield_sweep = kfield_sweep,
+    flush_local_to_home = flush_local_to_home,
     clear_phys_reg = clear_phys_reg
   ]
 end

@@ -1,0 +1,136 @@
+-- t153: Write-through KField / KSlot value & fact caching (JIT, interp, cycles, GC & aliasing)
+
+type Vec2 [x = dbl, y = dbl] = def
+  fun add_step(self: Vec2, dx: dbl, dy: dbl): dbl =
+    self.x = self.x + dx
+    self.y = self.y + dy
+    self.x + self.y
+  end
+end
+
+fun box_escape x =
+  let g = grow ()
+  var i = 0
+  for i < 9 do g:push x; i = i + 1 end
+  g[0]
+end
+
+-- 1. Real heap table write-through + repeated reads inside loop (and Version Cycle)
+fun table_field_loop(n: int): int =
+  let st = box_escape [ pos = 0, acc = 0 ]
+  var i = 0
+  for i < n do
+    st.pos = st.pos + 1
+    if (st.pos & 1) == 0 then
+      st.acc = st.acc + st.pos * 2
+    else
+      st.acc = st.acc + st.pos
+    end
+    i = i + 1
+  end
+  st.pos + st.acc
+end
+
+-- 2. Polymorphic (FT_ANY) field switching between nil and int + alias invalidation
+fun poly_and_alias(): int =
+  let a = box_escape [ v = 1, x = 10 ]
+  a.v = nil
+  let b = a
+  var sum = 0
+  if a.v == nil then sum = sum + 1 end
+  a.v = 20
+  sum = sum + a.v + a.v
+  b.x = 99
+  sum = sum + a.x
+  a.v = nil
+  if a.v == nil then sum = sum + 5 end
+  sum
+end
+
+-- 3. Self-referential and doubly-linked cache ref cycles + GC stress
+fun ref_cycles(n: int): int =
+  var acc = 0
+  var i = 0
+  for i < n do
+    let a = [ val = i, self = nil, next = nil ]
+    let b = [ val = i + 1, prev = a ]
+    a.self = a
+    a.next = b
+    acc = acc + a.self.val + a.self.val + a.next.prev.val + a.next.val
+    i = i + 1
+  end
+  acc
+end
+
+-- 4. Schema struct float fields across loop
+fun schema_float_loop(n: int): dbl =
+  let p = box_escape (Vec2 [x = 0.0, y = 0.0])
+  var acc = 0.0
+  var i = 0
+  for i < n do
+    let d = if (i & 1) == 0 then 0.5 else 1.5 end
+    acc = acc + p:add_step(d, 0.25) + p.x
+    i = i + 1
+  end
+  acc
+end
+
+-- 5. KSlot: GK_VAL, GK_I32, GK_F64 (incl int->f64), GK_U8 (truncation + clear), aliasing & dynamic seti
+fun kslot_kinds(): int =
+  let gv = grow ()
+  var j = 0
+  for j < 10 do gv:push (j + 1); j = j + 1 end
+  let gv2 = gv
+  gv[0] = 40
+  let s1 = gv[0] + gv[0] + gv2[0]
+  var k = 0
+  gv[k] = 5
+  let s2 = gv[0]
+
+  let gi = grow.i32 3
+  gi[0] = 100; gi[1] = 200
+  let s3 = gi[0] + gi[1] + gi[0]
+
+  let gf = grow.f64 2
+  gf[0] = 3
+  let fd1 = gf[0] + gf[0]
+  gf[1] = 2.5
+  let fd2 = gf[1] + 1.5
+
+  let gu = grow.u8 3
+  gu[0] = 300
+  let u1 = gu[0]
+  let gs = string.new ()
+  gs:put "A"
+  let s0 = gs[0]
+  gs:clear ()
+  gs:byte 7
+  let u2 = gs[0]
+
+  s1 + s2 + s3 + int fd1 + int fd2 + u1 + s0 + u2
+end
+
+-- 6. KSlot Version Cycle loop on constant-indexed guest regs (regs[0..3])
+fun kslot_cycle_loop(n: int): int =
+  let regs = grow.i32 4
+  regs[0] = 0
+  regs[1] = 1
+  var i = 0
+  for i < n do
+    if (i & 3) == 0 then
+      regs[0] = regs[0] + regs[1]
+    else
+      regs[0] = regs[0] + 2
+      regs[1] = regs[1] + 1
+    end
+    i = i + 1
+  end
+  regs[0] + regs[1]
+end
+
+print (table_field_loop 100)
+print (poly_and_alias ())
+print (ref_cycles 80)
+print (schema_float_loop 100)
+print (kslot_kinds ())
+print (kslot_cycle_loop 120)

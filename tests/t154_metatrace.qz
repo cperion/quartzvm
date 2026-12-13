@@ -1,0 +1,210 @@
+-- t154: Guest-VM Metatracing (@.freeze, @.promote, @.jit_merge, GuardTree(GT_VAL), VF_GREEN, Version Cycles)
+
+fun helper_step(x: int, d: int): int =
+  if (x & 1) == 0 then x + d * 2 else x + d end
+end
+
+fun box_freeze x =
+  let g = grow ()
+  var i = 0
+  for i < 5 do g:push x; i = i + 1 end
+  @.freeze (g[0])
+end
+
+-- 1. Frozen grows & tables: read & fold cleanly (both cold and JIT)
+fun test_frozen_reads(): int =
+  let gi = grow.i32 4
+  gi[0] = 10; gi[1] = 20; gi[2] = 30; gi[3] = 40
+  let fgi = @.freeze gi
+
+  let gu = grow.u8 3
+  gu[0] = 65; gu[1] = 66; gu[2] = 67
+  let fgu = @.freeze gu
+
+  let gs = string.new 16
+  gs:put "hi!"
+  let fgs = @.freeze gs
+
+  let gt = box_freeze [ a = 7, b = 9 ]
+
+  var acc = 0
+  var i = 0
+  for i < 100 do
+    acc = acc + fgi[i & 3] + fgu[0] + fgs.len + gt.a + gt.b
+    i = i + 1
+  end
+  acc
+end
+
+-- 2. @.promote on scalars, bool, nil, dbl, frozen ptrs, and >128 chained promotions (no cap)
+fun prom_poly(k, x: int): int =
+  let pk = @.promote k
+  if pk == nil then x + 1000
+  else if pk == true then x + 2000
+  else if pk == false then x + 3000
+  else pk + x end
+end
+
+fun prom_dbl(d: dbl, x: dbl): dbl =
+  (@.promote d) + x
+end
+
+fun prom_cap_test(n: int): int =
+  var s = 0
+  var i = 0
+  for i < n do
+    s = s + @.promote i
+    i = i + 1
+  end
+  s
+end
+
+-- 3. Flat-pc Guest Bytecode VM (1-arg @.jit_merge pc and 2-arg @.jit_merge(code, pc))
+-- Instruction encoding (4 ints per insn): [op, a, b, c]
+let OP_LOADI  = 1
+let OP_ADD    = 2
+let OP_SUB    = 3
+let OP_ADDI   = 4
+let OP_LT_JMP = 5
+let OP_HELPER = 6
+let OP_HALT   = 7
+
+fun vm_run_1arg(raw_code, n: int): int =
+  let code = @.promote (@.freeze raw_code)
+  let r = grow.i32 4
+  r[0] = 0
+  r[1] = n
+  r[2] = 0
+  r[3] = 0
+  var pc = 0
+  for true do
+    pc = @.jit_merge pc
+    let op = code[pc]
+    let a  = code[pc + 1]
+    let b  = code[pc + 2]
+    let c  = code[pc + 3]
+    if op == OP_LOADI then
+      r[a] = b
+      pc = pc + 4
+    else if op == OP_ADD then
+      r[a] = r[b] + r[c]
+      pc = pc + 4
+    else if op == OP_SUB then
+      r[a] = r[b] - r[c]
+      pc = pc + 4
+    else if op == OP_ADDI then
+      r[a] = r[b] + c
+      pc = pc + 4
+    else if op == OP_LT_JMP then
+      if r[a] < r[b] then pc = c else pc = pc + 4 end
+    else if op == OP_HELPER then
+      r[a] = helper_step(r[b], c)
+      pc = pc + 4
+    else if op == OP_HALT then
+      return r[a]
+    else
+      return -1
+    end
+  end
+  0
+end
+
+fun vm_run_2arg(code, n: int): int =
+  let r = grow.i32 4
+  r[0] = n
+  r[1] = 0
+  r[2] = 0
+  r[3] = 0
+  var pc = 0
+  for true do
+    pc = @.jit_merge(code, pc)
+    let op = code[pc]
+    let a  = code[pc + 1]
+    let b  = code[pc + 2]
+    let c  = code[pc + 3]
+    if op == OP_ADD then
+      r[a] = r[b] + r[c]
+      pc = pc + 4
+    else if op == OP_ADDI then
+      r[a] = r[b] + c
+      pc = pc + 4
+    else if op == OP_LT_JMP then
+      if r[a] < r[b] then pc = c else pc = pc + 4 end
+    else if op == OP_HALT then
+      return r[a]
+    else
+      return -1
+    end
+  end
+  0
+end
+
+fun mk_i32_prog(xs): grow.i32 =
+  let g = grow.i32 (xs.len)
+  var i = 0
+  for i < xs.len do g[i] = xs[i]; i = i + 1 end
+  @.freeze g
+end
+
+-- Guest program 1: acc += helper_step(i, 3); i += 1; while i < n
+let p1 = mk_i32_prog [
+  OP_LOADI, 2, 0, 0,       -- pc 0: r2 (i) = 0
+  OP_LOADI, 0, 0, 0,       -- pc 4: r0 (acc) = 0
+  OP_HELPER, 3, 2, 3,      -- pc 8: r3 = helper_step(r2, 3)
+  OP_ADD, 0, 0, 3,         -- pc 12: r0 = r0 + r3
+  OP_ADDI, 2, 2, 1,        -- pc 16: r2 = r2 + 1
+  OP_LT_JMP, 2, 1, 8,      -- pc 20: if r2 < r1 then goto 8
+  OP_HALT, 0, 0, 0         -- pc 24: halt r0
+]
+
+-- Two distinct guest programs sharing vm_run_2arg via @.jit_merge(code, pc)
+let p2a_ok = mk_i32_prog [
+  OP_ADDI, 1, 1, 10,       -- pc 0: r1 += 10
+  OP_ADDI, 2, 2, 1,        -- pc 4: r2 += 1
+  OP_LT_JMP, 2, 0, 0,      -- pc 8: if r2 < r0 then goto 0
+  OP_HALT, 1, 0, 0         -- pc 12: halt r1
+]
+
+let p2b_ok = mk_i32_prog [
+  OP_ADDI, 1, 1, 7,        -- pc 0: r1 += 7
+  OP_ADDI, 1, 1, 3,        -- pc 4: r1 += 3
+  OP_ADDI, 2, 2, 1,        -- pc 8: r2 += 1
+  OP_LT_JMP, 2, 0, 0,      -- pc 12: if r2 < r0 then goto 0
+  OP_HALT, 1, 0, 0         -- pc 16: halt r1
+]
+
+fun mk_big_prog(k: int) =
+  let xs = grow ()
+  var i = 0
+  for i < k do
+    xs:push OP_ADDI; xs:push 1; xs:push 1; xs:push 1
+    i = i + 1
+  end
+  xs:push OP_ADDI; xs:push 2; xs:push 2; xs:push 1
+  xs:push OP_LT_JMP; xs:push 2; xs:push 0; xs:push 0
+  xs:push OP_HALT; xs:push 1; xs:push 0; xs:push 0
+  mk_i32_prog xs
+end
+
+let p_big = mk_big_prog 158
+
+print (test_frozen_reads ())
+var pt = 0
+var pi = 0
+for pi < 20 do
+  pt = pt + prom_poly(10, 1) + prom_poly(-5, 2) + prom_poly(nil, 3) + prom_poly(true, 4) + prom_poly(false, 5)
+  pi = pi + 1
+end
+print pt
+var pd = 0.0
+pi = 0
+for pi < 20 do
+  pd = pd + prom_dbl(1.5, 2.0) + prom_dbl(-0.5, 3.0)
+  pi = pi + 1
+end
+print pd
+print (prom_cap_test 140)
+print (vm_run_1arg(p1, 100))
+print (vm_run_2arg(p2a_ok, 100))
+print (vm_run_2arg(p2b_ok, 100))
+print (vm_run_2arg(p_big, 5))

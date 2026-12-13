@@ -927,6 +927,8 @@ static int32_t inst_owner(ICtx *x, int32_t f);
 static int32_t inst_var(ICtx *x, int32_t v);
 static int32_t inst_fn(ICtx *x, int32_t n);
 static int32_t inst_node(ICtx *x, int32_t nid);
+static int scalar_lit_val(int32_t nid, Val *out);
+static void obs_record_const(uint64_t sp, Val cv);
 static void bind_value(int32_t v, int32_t init);
 static int capture_idx(int32_t f, int32_t v, int line);
 static int capture_self_idx(int32_t f, int32_t target, int32_t v, int line);
@@ -21270,6 +21272,71 @@ static int32_t inst_node(ICtx *x, int32_t nid) {
   return cid;
 }
 
+static int scalar_lit_val(int32_t nid, Val *out) {
+  if (nid == NO_ID) {
+    return 0;
+  }
+  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
+  switch (np->k) {
+    case N_INT: {
+      out[0] = ((np->i >= (int64_t)INT32_MIN) && (np->i <= (int64_t)INT32_MAX)) ? MKINT((int32_t)(int32_t)np->i) : val_mkdbl((double)np->i);
+      return 1;
+    }
+    case N_NUM: {
+      out[0] = val_mkdbl(np->d);
+      return 1;
+    }
+    case N_NIL: {
+      out[0] = V_NIL;
+      return 1;
+    }
+    case N_TRUE: {
+      out[0] = V_TRUE;
+      return 1;
+    }
+    case N_FALSE: {
+      out[0] = V_FALSE;
+      return 1;
+    }
+    default: {
+      return 0;
+    }
+  }
+  return 0;
+}
+
+static void obs_record_const(uint64_t sp, Val cv) {
+  if ((obs_active() == 0) || (sp == (uint64_t)0)) {
+    return;
+  }
+  char vb[64] = {0};
+  const char *tb = NULL;
+  if (IS_INT(cv)) {
+    tb = "int";
+    snprintf(vb, sizeof(vb), "%d", (int)AS_INT(cv));
+  } else {
+    if ((cv == V_TRUE) || (cv == V_FALSE)) {
+      tb = "bool";
+      snprintf(vb, sizeof(vb), "%s", (cv == V_TRUE) ? (const char *)"true" : (const char *)"false");
+    } else {
+      if (cv == V_NIL) {
+        tb = "nil";
+      } else {
+        if (IS_DBL(cv)) {
+          double dv = 0.0;
+          Val tmpv = cv;
+          memcpy(&dv, &tmpv, (size_t)8);
+          tb = "dbl";
+          snprintf(vb, sizeof(vb), "%g", dv);
+        } else {
+          return;
+        }
+      }
+    }
+  }
+  obs_add_fact(sp, (uint8_t)val_tag(cv), (uint8_t)0, (uint32_t)0, (vb[0] != (char)0) ? vb : NULL, tb);
+}
+
 static void bind_value(int32_t v, int32_t init) {
   if (v == NO_ID) {
     return;
@@ -21282,6 +21349,14 @@ static void bind_value(int32_t v, int32_t init) {
       (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->sfn = inp->proto;
       return;
     }
+  }
+  Val cv = V_NIL;
+  if (((&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->is_var == 0) && ((&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->boxed == 0) && ((&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->selfref == 0) && ((&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->type == NO_ID) && ((&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->kind != V_NONE) && (scalar_lit_val(init, &cv) != 0)) {
+    (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->kind = V_NONE;
+    (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->sfn = NO_ID;
+    (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->cval = cv;
+    obs_record_const((&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]))->decl_span, cv);
+    return;
   }
   Var *vp = (&(L.vars.pages.data[((uint32_t)(int32_t)v) >> 6].data[((uint32_t)(int32_t)v) & 63]));
   if ((vp->kind == V_GLOBAL) && (vp->top != 2) && (vp->is_var == 0)) {
@@ -23241,8 +23316,14 @@ static int sa_is_scalar_expr(int32_t nid) {
       return (int)(np->op != B_CONCAT);
     }
     case N_VAR: {
-      if ((np->vr != NO_ID) && ((&(L.vars.pages.data[((uint32_t)(int32_t)np->vr) >> 6].data[((uint32_t)(int32_t)np->vr) & 63]))->kind == V_LOCAL) && ((&(L.vars.pages.data[((uint32_t)(int32_t)np->vr) >> 6].data[((uint32_t)(int32_t)np->vr) & 63]))->sa_gen == (&(L.fns.pages.data[((uint32_t)(int32_t)L.sa_f) >> 6].data[((uint32_t)(int32_t)L.sa_f) & 63]))->sa_gen)) {
-        return (int)((&(L.vars.pages.data[((uint32_t)(int32_t)np->vr) >> 6].data[((uint32_t)(int32_t)np->vr) & 63]))->sa_ty == (int16_t)5);
+      if (np->vr != NO_ID) {
+        Var *vp = (&(L.vars.pages.data[((uint32_t)(int32_t)np->vr) >> 6].data[((uint32_t)(int32_t)np->vr) & 63]));
+        if ((vp->kind == V_NONE) && (vp->sfn == NO_ID) && !IS_PTR(vp->cval)) {
+          return 1;
+        }
+        if ((vp->kind == V_LOCAL) && (vp->sa_gen == (&(L.fns.pages.data[((uint32_t)(int32_t)L.sa_f) >> 6].data[((uint32_t)(int32_t)L.sa_f) & 63]))->sa_gen)) {
+          return (int)(vp->sa_ty == (int16_t)5);
+        }
       }
       return 0;
     }
@@ -23256,7 +23337,12 @@ static int sa_scalar_lit(int32_t nid) {
   if (nid == NO_ID) {
     return 0;
   }
-  int nk = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]))->k;
+  Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
+  int nk = np->k;
+  if ((nk == N_VAR) && (np->vr != NO_ID)) {
+    Var *vp = (&(L.vars.pages.data[((uint32_t)(int32_t)np->vr) >> 6].data[((uint32_t)(int32_t)np->vr) & 63]));
+    return (int)((vp->kind == V_NONE) && (vp->sfn == NO_ID) && !IS_PTR(vp->cval));
+  }
   return (int)((nk == N_INT) || (nk == N_NUM) || (nk == N_NIL) || (nk == N_TRUE) || (nk == N_FALSE) || (nk == N_STR));
 }
 
@@ -27045,7 +27131,26 @@ static void load_cell(int32_t f, int32_t v) {
       if (vp->sfn != NO_ID) {
         emit_push_fn(f, (&(L.fns.pages.data[((uint32_t)(int32_t)vp->sfn) >> 6].data[((uint32_t)(int32_t)vp->sfn) & 63]))->name);
       } else {
-        emit_push_k(f, vp->cval);
+        if (vp->cval == V_NIL) {
+          emit_push_nil(f);
+        } else {
+          if (vp->cval == V_TRUE) {
+            emit_op(BC_PUSH_TRUE);
+            sd_push(f);
+          } else {
+            if (vp->cval == V_FALSE) {
+              emit_op(BC_PUSH_FALSE);
+              sd_push(f);
+            } else {
+              if (IS_INT(vp->cval) && (AS_INT(vp->cval) >= (int32_t)-128) && (AS_INT(vp->cval) <= (int32_t)127)) {
+                emit_opa(BC_PUSH_I, AS_INT(vp->cval));
+                sd_push(f);
+              } else {
+                emit_push_k(f, vp->cval);
+              }
+            }
+          }
+        }
       }
       return;
     }
@@ -30074,6 +30179,9 @@ static void gen_expr(int32_t f, int32_t nid, Dest dst) {
     exit(3);
   }
   Node *np = (&(L.nodes.pages.data[((uint32_t)(int32_t)nid) >> 6].data[((uint32_t)(int32_t)nid) & 63]));
+  if ((obs_active() != 0) && (np->k == N_VAR) && (np->vr != NO_ID) && ((&(L.vars.pages.data[((uint32_t)(int32_t)np->vr) >> 6].data[((uint32_t)(int32_t)np->vr) & 63]))->kind == V_NONE) && ((&(L.vars.pages.data[((uint32_t)(int32_t)np->vr) >> 6].data[((uint32_t)(int32_t)np->vr) & 63]))->sfn == NO_ID)) {
+    obs_record_const(np->span, (&(L.vars.pages.data[((uint32_t)(int32_t)np->vr) >> 6].data[((uint32_t)(int32_t)np->vr) & 63]))->cval);
+  }
   if (dst.kind == D_VREG) {
     int ipk = 0;
     if (in_place(nid, dst.reg, &ipk) != 0) {
@@ -30094,6 +30202,16 @@ static void gen_expr(int32_t f, int32_t nid, Dest dst) {
     }
     if (np->k == N_CONST) {
       emit_vreg(BC_MOVK_R, dst.reg, (int32_t)asm_fn_const_val(fid_of(f), np->val));
+      asm_set_span(prev);
+      return;
+    }
+    if ((np->k == N_VAR) && (np->vr != NO_ID) && ((&(L.vars.pages.data[((uint32_t)(int32_t)np->vr) >> 6].data[((uint32_t)(int32_t)np->vr) & 63]))->kind == V_NONE) && ((&(L.vars.pages.data[((uint32_t)(int32_t)np->vr) >> 6].data[((uint32_t)(int32_t)np->vr) & 63]))->sfn == NO_ID)) {
+      Val cv = (&(L.vars.pages.data[((uint32_t)(int32_t)np->vr) >> 6].data[((uint32_t)(int32_t)np->vr) & 63]))->cval;
+      if (IS_INT(cv) && (AS_INT(cv) >= (int32_t)-128) && (AS_INT(cv) <= (int32_t)127)) {
+        emit_vreg(BC_MOVI_R, dst.reg, AS_INT(cv));
+      } else {
+        emit_vreg(BC_MOVK_R, dst.reg, (int32_t)asm_fn_const_val(fid_of(f), cv));
+      }
       asm_set_span(prev);
       return;
     }

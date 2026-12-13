@@ -1,10 +1,10 @@
--- examples/qpeg.qz — LPeg-style PEG VM on LBBV (`lib/qpeg.qz`) Showcase & Benchmarks
+-- examples/qpeg.qz — LPeg-style PEG VM (`lib/qpeg.qz`) Showcase & Benchmarks
 --
 -- Three runnable grammars built with Quartz's declaration sugar (`rule`, `forward`) and
--- subject-first combinators, executed by both `qpeg.interpret` (bytecode oracle) and
--- `qpeg.compile` (8-register LBBV JIT):
+-- subject-first combinators, executed by both `qpeg.interpret` (reference interpreter) and
+-- `qpeg.compile` (flat-bytecode VM metatraced via `@.freeze` + `@.jit_merge`):
 --
---   1. Recursive JSON parser      — `qpeg.interpret` vs `qpeg.compile` (LBBV) vs hand-written `lib/json.qz`
+--   1. Recursive JSON parser      — `qpeg.interpret` vs `qpeg.compile` (metatraced) vs hand-written `lib/json.qz`
 --   2. Recursive arithmetic calc  — precedence grammar + `:group` + `:fold` left-associative eval
 --   3. Structured log parser      — reusable `Tokens` vocabulary (`let ..Tokens`), `Span` + `TestChar`
 --
@@ -222,12 +222,9 @@ let ok_match = r_interp.service == r_warm.service and
 print ("=== 1. JSON Parser (" .. str payload.len .. " bytes, 120 objects) ===")
 print ("  verified vs lib/json.qz: " .. str ok_match .. " (items=" .. str (r_warm.items.len) .. ")")
 print ("  qpeg.interpret           " .. fmt_ms dt_interp)
-print ("  qpeg.compile (cold)      " .. fmt_ms dt_cold .. "   (compiled " .. str (json_jit.stats.versions) .. " LBBV versions)")
+print ("  qpeg.compile (cold)      " .. fmt_ms dt_cold .. "   (ops=" .. str (json_prog.code.len) .. ")")
 print ("  qpeg.compile (warm)      " .. fmt_ms dt_warm .. "   (" .. fmt_speedup(dt_interp, dt_warm) .. " interpreter)")
 print ("  hand-written lib/json    " .. fmt_ms dt_hand)
-print ("  stats: ops=" .. str (json_prog.code.len) .. " | versions=" .. str (json_jit.stats.versions) ..
-       " | self_loops=" .. str (json_jit.stats.self_loops) .. " | stamps=" .. str (json_jit.stats.stamps) ..
-       " | patches=" .. str (json_jit.stats.patches))
 
 -- Pure JSON validator (zero captures — measures raw LBBV matching throughput)
 let json_val_grammar = qpeg.grammar:
@@ -328,7 +325,7 @@ let sample_log =
   "[ERROR] db host=pg1 retries=3 code=503\n"
 
 let rows = unwrap_ok(log_jit:parse sample_log, "log jit")
-print ("\n=== 3. Structured Log Scanner (" .. str rows.len .. " lines, " .. str (log_jit.stats.versions) .. " LBBV versions) ===")
+print ("\n=== 3. Structured Log Scanner (" .. str rows.len .. " lines) ===")
 for row in rows:
   print ("  level=" .. row[0] .. " service=" .. row[1] .. " keys=" .. str ((@.fields (row[2])).len))
 end

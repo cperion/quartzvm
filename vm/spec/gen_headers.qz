@@ -167,6 +167,7 @@ c.header objs = do
   raw.types (emit_enum_seq  (ABI.FFI_KINDS))
   raw.types (emit_ct_enum   (ABI.CT_INFO))
   raw.types (emit_enum_vals (ABI.OBJ_FLAGS))
+  raw.types "#define GROW_AUX_SEALED 0x80000000u"
 
   raw.types (c.struct_text ABI.T_ObjHeader)
   raw.types "#define OBJ_INIT(hp, ty, ax) (*(uint64_t*)(hp) = (uint64_t)(ty) | ((uint64_t)(hp)->flags << 16) | ((uint64_t)(uint32_t)(ax) << 32))"

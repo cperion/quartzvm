@@ -14,6 +14,7 @@ import vm.jit.vec
 import vm.jit.inline
 import vm.jit.ffi
 import vm.jit.ops
+import vm.jit.region
 import vm.jit.sbbv
 import vm.jit.qbin
 import vm.jit.rt
@@ -34,6 +35,7 @@ c.unit jit = do
   emit_ops_helpers ()
   emit_ops_calls ()
   emit_ops ()
+  emit_region ()
   emit_sbbv ()
   emit_qbin ()
   emit_rt_gtree ()

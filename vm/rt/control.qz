@@ -371,6 +371,38 @@ c.unit control = do
     V_NIL
   end
 
+  export fun vm_freeze_builtin(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)r;"
+    let v = a[0]
+    if is_obj v OBJ_GROW then
+      let g = as_ptr ObjGrow v
+      let ek = g.h.aux & u32 255
+      if ek == u32 GK_RAW or ek == u32 GK_CARRAY then
+        vm_error "cannot freeze raw/carray grow"
+      end
+      g.h.flags = g.h.flags | u8 OF_SEALED
+      g.h.aux = g.h.aux | GROW_AUX_SEALED
+      g_vm.shape_epoch = g_vm.shape_epoch + u32 1
+    else if is_obj v OBJ_TABLE then
+      let t = as_ptr ObjTable v
+      t.h.flags = t.h.flags | u8 OF_SEALED
+      t.h.aux = shape_freeze (t.h.aux)
+      g_vm.shape_epoch = g_vm.shape_epoch + u32 1
+    end
+    v
+  end
+
+  export fun vm_jit_merge_builtin(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)r;"
+    if n < 1 or n > 2 then vm_error "@.jit_merge expects 1 or 2 arguments" end
+    a[n - 1]
+  end
+
+  export fun vm_promote_builtin(a: ptr Val, n: int, r: ptr GcRoots): Val =
+    raw.stmt "(void)n; (void)r;"
+    a[0]
+  end
+
   export fun control_init(dot: ptr ObjTable): void =
     reg_builtins dot "@." [
       [ name = "same",        nargs = 2,   fn = vm_same_fn ],
@@ -384,6 +416,11 @@ c.unit control = do
       [ name = "return_to",   nargs = 2,   fn = vm_return_to_builtin ],
       [ name = "trap_return", nargs = 2,   fn = vm_trap_return_builtin ],
       [ name = "apply",       nargs = 255, fn = vm_apply_builtin ]
+    ]
+    reg_builtins dot "@." [
+      [ name = "freeze",      nargs = 1,   fn = vm_freeze_builtin,    world = true ],
+      [ name = "jit_merge",   nargs = 255, fn = vm_jit_merge_builtin, world = true ],
+      [ name = "promote",     nargs = 1,   fn = vm_promote_builtin,   world = true ]
     ]
   end
 end

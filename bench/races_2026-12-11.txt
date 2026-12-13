@@ -27,3 +27,5 @@ Quartz       45.1 ms       1.10x LuaJIT (Node: no built-in FFI)
 ## FFI data: particle sim, 200,000 particles x 50 steps (bench/ffi_race.*)
 arrays (SoA):   C 8.0 ms | Quartz 12.2 ms | LuaJIT 18.9 ms | Node 34.6 ms
 C structs (AoS): C 30.5 ms | LuaJIT 29.9 ms | Node 48.7 ms (Float64Array) | Quartz 110 ms   <- Quartz's gap
+  cause (2026-12-12): not struct access (direct loads; a flat grow.f64 is no faster) but float-heavy code:
+  spills past 8 pinned XMM registers, constants rebuilt per use, and lib.c's @if hook blocking compare+branch fusion

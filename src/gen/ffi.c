@@ -207,14 +207,15 @@ ObjActor *actor_by_aux(uint32_t aux) {
 }
 
 CStructMeta *cstruct_by_aux(uint32_t aux) {
-  uint32_t id = aux >> 8;
+  uint32_t id = (aux & 0x7fffffffu) >> 8;
   uint32_t n = __atomic_load_n(&g_ncstructs, __ATOMIC_ACQUIRE);
   return ((id > 0) && (id < n) && (g_cstructs[id].layout != 0)) ? &g_cstructs[id] : (CStructMeta *)NULL;
 }
 
 ObjTable *class_meta(uint32_t cls) {
+  uint32_t c = cls & 0x7fffffu;
   uint32_t n = __atomic_load_n(&g_ncstructs, __ATOMIC_ACQUIRE);
-  return ((cls > 0) && (cls < n)) ? g_cstructs[cls].meta : (ObjTable *)NULL;
+  return ((c > 0) && (c < n)) ? g_cstructs[c].meta : (ObjTable *)NULL;
 }
 
 uint32_t class_of_meta(ObjTable *meta) {

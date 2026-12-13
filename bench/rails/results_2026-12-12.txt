@@ -1,0 +1,18 @@
+# bench/rails/run_http.sh, 2026-12-12, power profile low-power; ab -k -n 40000 -c 32 over loopback, after 4000 warmup requests
+# Quartz: examples/quartz_rails.qz serve (lib/immdb.qz, pure Quartz B+tree); Node/Bun: bench/rails/rails_bench.mjs (SQLite)
+=== Live HTTP/1.1 Loopback (ab -k -n 40000 -c 32) ===
+--- Endpoint: GET /posts (cached HTML + PRAGMA data_version) ---
+Quartz  1 worker  /posts             87371.92 req/s  (p50=0ms, failed=0)
+Bun     1 worker  /posts             14729.62 req/s  (p50=2ms, failed=0)
+Node    1 worker  /posts             26804.69 req/s  (p50=1ms, failed=0)
+Quartz  4 workers /posts            106675.20 req/s  (p50=0ms, failed=0)
+Bun     4 workers /posts             13940.67 req/s  (p50=2ms, failed=0)
+Node    4 workers /posts             64176.10 req/s  (p50=0ms, failed=0)
+
+--- Endpoint: GET /api/posts/2 (uncached SQLite SELECT + JSON) ---
+Quartz  1 worker  /api/posts/2       46448.22 req/s  (p50=1ms, failed=0)
+Bun     1 worker  /api/posts/2       14486.27 req/s  (p50=2ms, failed=0)
+Node    1 worker  /api/posts/2       21675.38 req/s  (p50=1ms, failed=0)
+Quartz  4 workers /api/posts/2      112227.46 req/s  (p50=0ms, failed=0)
+Bun     4 workers /api/posts/2       13839.00 req/s  (p50=2ms, failed=0)
+Node    4 workers /api/posts/2       52840.44 req/s  (p50=0ms, failed=0)

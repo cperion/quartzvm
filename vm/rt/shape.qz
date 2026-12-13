@@ -30,12 +30,14 @@ c.unit shape = do
     isc = u8
   ]
   struct ShapeDesc = [
-    field_off  = u32,
-    nfields    = u32,
-    meta       = ptr ObjTable,
-    meta_actor = u8,
-    schema_id  = u16,
-    cnext      = u32             -- next constant sibling for the same (parent, field, tag); 0 = none
+    field_off    = u32,
+    nfields      = u32,
+    meta         = ptr ObjTable,
+    meta_actor   = u8,
+    sealed       = u8,
+    schema_id    = u16,
+    cnext        = u32,            -- next constant sibling for the same (parent, field, tag); 0 = none
+    freeze_child = u32             -- cached sealed copy of this shape; 0 = none
   ]
   struct MetaKey = [
     shape = u32,
@@ -100,8 +102,10 @@ c.unit shape = do
       shapes[0].nfields    = 0
       shapes[0].meta       = null
       g_shape_metas[0]     = null
-      shapes[0].meta_actor = 0
-      shapes[0].schema_id  = u16 0
+      shapes[0].meta_actor   = 0
+      shapes[0].sealed       = u8 0
+      shapes[0].schema_id    = u16 0
+      shapes[0].freeze_child = u32 0
       ttab = map_on HEAP TransMap 256
       ctab = map_on HEAP TransMap 64
       mtab = map_on HEAP MetaMap 64
@@ -139,9 +143,11 @@ c.unit shape = do
     s.nfields    = n + u32 1
     s.meta       = par.meta
     g_shape_metas[id] = par.meta
-    s.meta_actor = par.meta_actor
-    s.schema_id  = u16 0
-    s.cnext      = u32 0
+    s.meta_actor   = par.meta_actor
+    s.sealed       = u8 0
+    s.schema_id    = u16 0
+    s.cnext        = u32 0
+    s.freeze_child = u32 0
     atomic.store_rel(nshapes, id + u32 1)
     id
   end
@@ -217,6 +223,49 @@ c.unit shape = do
     end
     sfind_cache[slot].key = k
     sfind_cache[slot].idx = i32 res
+    res
+  end
+
+  export fun shape_has_sealed(sh: u32): int =
+    ensure_root ()
+    let ns = atomic.load_acq nshapes
+    int (sh < ns and shapes[sh].sealed != u8 0)
+  end
+
+  export fun shape_freeze(sh: u32): u32 =
+    var u32 res = sh
+    with_lock (ref shape_mu):
+      ensure_root_locked ()
+      if sh < nshapes then
+        if shapes[sh].sealed != u8 0 then
+          res = sh
+        else if shapes[sh].freeze_child != u32 0 then
+          res = shapes[sh].freeze_child
+        else
+          if nshapes >= MAX_SHAPES then fprintf(stderr, "too many shapes\n"); exit 3 end
+          let par = ref (shapes[sh])
+          let n = par.nfields
+          let off = alloc_fields_slice n
+          if n != u32 0 then
+            memcpy(ref (shape_fields[off]), ref (shape_fields[par.field_off]), sizeof ShapeField * usize n)
+          end
+          let id = nshapes
+          let s = ref (shapes[id])
+          s.field_off    = off
+          s.nfields      = n
+          s.meta         = par.meta
+          g_shape_metas[id] = par.meta
+          s.meta_actor   = par.meta_actor
+          s.sealed       = u8 1
+          s.schema_id    = par.schema_id
+          s.cnext        = u32 0
+          s.freeze_child = id
+          atomic.store_rel(nshapes, id + u32 1)
+          shapes[sh].freeze_child = id
+          res = id
+        end
+      end
+    end
     res
   end
 
@@ -306,8 +355,11 @@ c.unit shape = do
         s.nfields    = n
         s.meta       = mv
         g_shape_metas[id] = mv
-        s.meta_actor = u8 (select(mv != null and gc_is_thread_local (ref (mv.h)) != 0, 1, 0))
-        s.schema_id  = u16 0
+        s.meta_actor   = u8 (select(mv != null and gc_is_thread_local (ref (mv.h)) != 0, 1, 0))
+        s.sealed       = u8 0
+        s.schema_id    = u16 0
+        s.cnext        = u32 0
+        s.freeze_child = u32 0
         atomic.store_rel(nshapes, id + u32 1)
         mtab:put(mk, id)
         res = id

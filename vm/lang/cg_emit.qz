@@ -352,6 +352,11 @@ fun emit_lang_cg_emit () = c.within do
       case(V_GLOBAL) do emit_opa(BC_GETG, i32 (asm_global (vp.gname))); sd_push f; return end
       case(V_NONE):
         if vp.sfn != NO_ID then emit_push_fn(f, fn_of(vp.sfn).name)
+        else if vp.cval == V_NIL then emit_push_nil f
+        else if vp.cval == V_TRUE then emit_op BC_PUSH_TRUE; sd_push f
+        else if vp.cval == V_FALSE then emit_op BC_PUSH_FALSE; sd_push f
+        else if is_int (vp.cval) and as_int (vp.cval) >= i32 (-128) and as_int (vp.cval) <= i32 127 then
+          emit_opa(BC_PUSH_I, as_int (vp.cval)); sd_push f
         else emit_push_k(f, vp.cval) end
         return
       end

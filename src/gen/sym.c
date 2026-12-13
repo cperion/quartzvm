@@ -511,6 +511,7 @@ static void merge(St *m, St *xs, int n, int d, int full);
 static void stub(St *m, int d, int full);
 static const uint64_t *back_edge(uint32_t target);
 static const uint64_t *next_path(void);
+static int proto_has_jit_merge(const Proto *q);
 static Val call_emit(Val cw, int32_t k, Val *args, int n, int tail, int hook);
 static Val enter(Proto *q, Val cw, Val *args, int n, int tail, int hook);
 void *sym_nl_save(void);
@@ -526,6 +527,7 @@ static const uint64_t *op_getf(Val *regs, int d, uint32_t sym, const uint64_t *n
 static const uint64_t *op_setf(Val *regs, int d, uint32_t sym, const uint64_t *nxt);
 int sym_active_trace(FrameLoc *out, int cap);
 const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip);
+static int proto_count_ops(const Proto *q);
 static void eval_rf(RFn *r);
 static void walk(Val v);
 void sym_run(Program *prog);
@@ -7139,13 +7141,17 @@ static void escape_real(ObjHeader *h) {
       if ((h_1->type == OBJ_TABLE) && ((type_prim_id(v) >= 0) || ((h_1->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(v) == g_meta_type)))) {
         res = 0;
       } else {
-        if (h_1->type == OBJ_CLOSURE) {
-          res = (int)(h_1->aux != 0);
+        if ((h_1->type == OBJ_GROW) && ((h_1->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+          res = 0;
         } else {
-          if ((h_1->type == OBJ_ACTOR) && ((h_1->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-            res = 0;
+          if (h_1->type == OBJ_CLOSURE) {
+            res = (int)(h_1->aux != 0);
           } else {
-            res = 1;
+            if ((h_1->type == OBJ_ACTOR) && ((h_1->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+              res = 0;
+            } else {
+              res = 1;
+            }
           }
         }
       }
@@ -35718,6 +35724,36 @@ static const uint64_t *next_path(void) {
   return ((fr->sc->rev[w] & SYMC_LEADER) != (uint32_t)0) ? (const uint64_t *)(fr->sc->code + w + (uint32_t)1) : (const uint64_t *)(fr->sc->code + w);
 }
 
+static int proto_has_jit_merge(const Proto *q) {
+  if (q == NULL) {
+    return 0;
+  }
+  uint32_t sym_jm = sym_intern("jit_merge");
+  if ((q->code != NULL) && (q->ncode > (uint32_t)0)) {
+    int prev_getg0 = 0;
+    uint32_t pc = (uint32_t)0;
+    while (pc < q->ncode) {
+      Ins ins = bc_decode(q->code, pc);
+      if ((prev_getg0 != 0) && (ins.op == BC_GETF) && ((uint32_t)ins.a == sym_jm)) {
+        return 1;
+      }
+      prev_getg0 = (int)((ins.op == BC_GETG) && (ins.a == (int32_t)0));
+      pc = pc + (uint32_t)ins.len;
+    }
+  }
+  if ((q->consts != NULL) && (q->nconsts > (uint32_t)0) && IS_PTR(g_globals[0]) && (((ObjHeader *)AS_PTR(g_globals[0]))->type == OBJ_TABLE)) {
+    Val jm_val = table_get((ObjTable *)AS_PTR(g_globals[0]), sym_jm);
+    if (jm_val != V_NIL) {
+      for (uint32_t i = (uint32_t)0; i < q->nconsts; i++) {
+        if (q->consts[i] == jm_val) {
+          return 1;
+        }
+      }
+    }
+  }
+  return 0;
+}
+
 static Val call_emit(Val cw, int32_t k, Val *args, int n, int tail, int hook) {
   Val *regs = g_sym.regs;
   for (int i = 0; i < 8; i++) {
@@ -38881,7 +38917,7 @@ static Val enter(Proto *q, Val cw, Val *args, int n, int tail, int hook) {
     Val res_1 = 0;
     int done = 0;
     if ((qp_3->nupv == (uint8_t)0) && IS_PTR(cwv_2) && (((ObjHeader *)AS_PTR(cwv_2))->type == OBJ_CLOSURE)) {
-      if (qp_3->vararg == (uint8_t)0) {
+      if ((qp_3->vararg == (uint8_t)0) && (proto_has_jit_merge(qp_3) == 0)) {
         Val e[8];
         if (ba_1 != NULL) {
           Val *op = e;
@@ -39072,6 +39108,81 @@ static Val enter(Proto *q, Val cw, Val *args, int n, int tail, int hook) {
       }
     }
   }
+  if (proto_has_jit_merge(q) != 0) {
+    int tt = (int)((tail != 0) && (hook == 0) && ((caller->top != 0) || (caller->top_tail != 0)));
+    Proto *qp_2 = q;
+    RFn *res_1 = NULL;
+    RFn *r = g_sym.rfn_head;
+    while (r != NULL) {
+      if (r->proto == qp_2) {
+        res_1 = r;
+        break;
+      }
+      r = r->next;
+    }
+    RFn *g = res_1;
+    if (g == NULL) {
+      Proto *qp_3 = q;
+      int fid = -1;
+      if (g_sym.check_mode == 0) {
+        if ((g_sym.chunk_min_pid != (uint16_t)0) && (qp_3->id < g_sym.chunk_min_pid)) {
+          fid = -1;
+        } else {
+          fid = asm_fn_reopen(qp_3);
+        }
+      } else {
+        char nm[64] = {0};
+        g_sym.nspec = g_sym.nspec + 1;
+        snprintf(nm, 64, "__chk_%d", g_sym.nspec);
+        fid = asm_fn_open(nm, (int)qp_3->nargs, (int)qp_3->nupv, (int)qp_3->vararg, (int)qp_3->over);
+      }
+      int fid_1 = fid;
+      if (fid_1 >= 0) {
+        if (g_sym.inited == 0) {
+          g_sym.inited = 1;
+          g_sym.stack_floor = sym_stack_floor_calc();
+          g_sym.rfns = RFnPool_new(-1);
+          g_sym.frames = FramePool_new(-1);
+          g_sym.free_fr = NULL;
+          g_sym.oids = OidVec_new(-1, 64);
+          g_sym.ufacts = UFactVec_new(-1, 16);
+          UFact zf = {0};
+          UFactVec_push(&g_sym.ufacts, zf);
+          UFactVec_push(&g_sym.ufacts, zf);
+          g_sym.real_ids = RealIdMap_new(-1, (int32_t)64);
+          g_sym.seen = SeenMap_new(-1, (int32_t)64);
+          g_sym.rlive = 255;
+          g_sym.klive = 255;
+          g_sym.llive = ~0ULL;
+          g_sym.after_live = 255;
+          g_sym.after_reg_live = 255;
+          g_sym.gc_at = 64;
+          for (int i = 0; i < 3; i++) {
+            g_sym.tmp[i] = -1;
+            g_sym.stub_tmp[i] = -1;
+          }
+          for (int i = 0; i < 8; i++) {
+            g_sym.call_sv[i] = -1;
+            g_sym.atmp[i] = -1;
+          }
+        }
+        RFn *r_1 = RFnPool_alloc(&g_sym.rfns);
+        r_1->kind = (int)RF_GENERIC;
+        r_1->orig = q;
+        r_1->fid = fid_1;
+        r_1->proto = q;
+        r_1->next = g_sym.rfn_head;
+        g_sym.rfn_head = r_1;
+        g_sym.nrfn = g_sym.nrfn + 1;
+        g = r_1;
+      }
+    }
+    if ((q->nupv == (uint8_t)0) && (g != NULL) && (g->kind == RF_GENERIC)) {
+      return call_emit(MKPTR(g->proto->closure), 1, args, n, tt, hook);
+    }
+    int32_t static_k = (IS_PTR(cw) && (((ObjHeader *)AS_PTR(cw))->type == OBJ_CLOSURE) && (((ObjClosure *)AS_PTR(cw))->h.aux == 0)) ? (int32_t)1 : (int32_t)-1;
+    return call_emit(cw, static_k, args, n, tt, hook);
+  }
   Proto *qp_2 = q;
   Val cwv_1 = cw;
   Val *ap = args;
@@ -39192,7 +39303,7 @@ static Val enter(Proto *q, Val cw, Val *args, int n, int tail, int hook) {
         Val res_1 = 0;
         int done = 0;
         if ((qp_3->nupv == (uint8_t)0) && IS_PTR(cwv_2) && (((ObjHeader *)AS_PTR(cwv_2))->type == OBJ_CLOSURE)) {
-          if (qp_3->vararg == (uint8_t)0) {
+          if ((qp_3->vararg == (uint8_t)0) && (proto_has_jit_merge(qp_3) == 0)) {
             Val e[8];
             if (ba != NULL) {
               Val *op = e;
@@ -40395,13 +40506,17 @@ static int sym_val_fits_type(Val v, Val ty, int depth) {
             if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
               res_1 = 0;
             } else {
-              if (h->type == OBJ_CLOSURE) {
-                res_1 = (int)(h->aux != 0);
+              if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                res_1 = 0;
               } else {
-                if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                  res_1 = 0;
+                if (h->type == OBJ_CLOSURE) {
+                  res_1 = (int)(h->aux != 0);
                 } else {
-                  res_1 = 1;
+                  if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                    res_1 = 0;
+                  } else {
+                    res_1 = 1;
+                  }
                 }
               }
             }
@@ -40458,13 +40573,17 @@ static int sym_val_fits_type(Val v, Val ty, int depth) {
                 if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                   res_4 = 0;
                 } else {
-                  if (h->type == OBJ_CLOSURE) {
-                    res_4 = (int)(h->aux != 0);
+                  if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                    res_4 = 0;
                   } else {
-                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                      res_4 = 0;
+                    if (h->type == OBJ_CLOSURE) {
+                      res_4 = (int)(h->aux != 0);
                     } else {
-                      res_4 = 1;
+                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                        res_4 = 0;
+                      } else {
+                        res_4 = 1;
+                      }
                     }
                   }
                 }
@@ -40518,13 +40637,17 @@ static int sym_val_fits_type(Val v, Val ty, int depth) {
                 if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_2) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_2) == g_meta_type)))) {
                   res_6 = 0;
                 } else {
-                  if (h->type == OBJ_CLOSURE) {
-                    res_6 = (int)(h->aux != 0);
+                  if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                    res_6 = 0;
                   } else {
-                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                      res_6 = 0;
+                    if (h->type == OBJ_CLOSURE) {
+                      res_6 = (int)(h->aux != 0);
                     } else {
-                      res_6 = 1;
+                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                        res_6 = 0;
+                      } else {
+                        res_6 = 1;
+                      }
                     }
                   }
                 }
@@ -40594,13 +40717,17 @@ static int sym_val_fits_type(Val v, Val ty, int depth) {
           if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
             res_1 = 0;
           } else {
-            if (h->type == OBJ_CLOSURE) {
-              res_1 = (int)(h->aux != 0);
+            if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+              res_1 = 0;
             } else {
-              if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                res_1 = 0;
+              if (h->type == OBJ_CLOSURE) {
+                res_1 = (int)(h->aux != 0);
               } else {
-                res_1 = 1;
+                if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                  res_1 = 0;
+                } else {
+                  res_1 = 1;
+                }
               }
             }
           }
@@ -40657,13 +40784,17 @@ static int sym_val_fits_type(Val v, Val ty, int depth) {
           if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
             res_1 = 0;
           } else {
-            if (h->type == OBJ_CLOSURE) {
-              res_1 = (int)(h->aux != 0);
+            if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+              res_1 = 0;
             } else {
-              if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                res_1 = 0;
+              if (h->type == OBJ_CLOSURE) {
+                res_1 = (int)(h->aux != 0);
               } else {
-                res_1 = 1;
+                if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                  res_1 = 0;
+                } else {
+                  res_1 = 1;
+                }
               }
             }
           }
@@ -40852,13 +40983,17 @@ static int sym_val_fits_type(Val v, Val ty, int depth) {
           if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
             res_2 = 0;
           } else {
-            if (h->type == OBJ_CLOSURE) {
-              res_2 = (int)(h->aux != 0);
+            if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+              res_2 = 0;
             } else {
-              if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                res_2 = 0;
+              if (h->type == OBJ_CLOSURE) {
+                res_2 = (int)(h->aux != 0);
               } else {
-                res_2 = 1;
+                if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                  res_2 = 0;
+                } else {
+                  res_2 = 1;
+                }
               }
             }
           }
@@ -40915,13 +41050,17 @@ static int sym_val_fits_type(Val v, Val ty, int depth) {
               if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                 res_5 = 0;
               } else {
-                if (h->type == OBJ_CLOSURE) {
-                  res_5 = (int)(h->aux != 0);
+                if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                  res_5 = 0;
                 } else {
-                  if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                    res_5 = 0;
+                  if (h->type == OBJ_CLOSURE) {
+                    res_5 = (int)(h->aux != 0);
                   } else {
-                    res_5 = 1;
+                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                      res_5 = 0;
+                    } else {
+                      res_5 = 1;
+                    }
                   }
                 }
               }
@@ -40975,13 +41114,17 @@ static int sym_val_fits_type(Val v, Val ty, int depth) {
               if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_2) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_2) == g_meta_type)))) {
                 res_7 = 0;
               } else {
-                if (h->type == OBJ_CLOSURE) {
-                  res_7 = (int)(h->aux != 0);
+                if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                  res_7 = 0;
                 } else {
-                  if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                    res_7 = 0;
+                  if (h->type == OBJ_CLOSURE) {
+                    res_7 = (int)(h->aux != 0);
                   } else {
-                    res_7 = 1;
+                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                      res_7 = 0;
+                    } else {
+                      res_7 = 1;
+                    }
                   }
                 }
               }
@@ -41053,13 +41196,17 @@ static int sym_val_fits_type(Val v, Val ty, int depth) {
           if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
             res_2 = 0;
           } else {
-            if (h->type == OBJ_CLOSURE) {
-              res_2 = (int)(h->aux != 0);
+            if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+              res_2 = 0;
             } else {
-              if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                res_2 = 0;
+              if (h->type == OBJ_CLOSURE) {
+                res_2 = (int)(h->aux != 0);
               } else {
-                res_2 = 1;
+                if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                  res_2 = 0;
+                } else {
+                  res_2 = 1;
+                }
               }
             }
           }
@@ -41116,13 +41263,17 @@ static int sym_val_fits_type(Val v, Val ty, int depth) {
               if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_2) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_2) == g_meta_type)))) {
                 res_5 = 0;
               } else {
-                if (h->type == OBJ_CLOSURE) {
-                  res_5 = (int)(h->aux != 0);
+                if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                  res_5 = 0;
                 } else {
-                  if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                    res_5 = 0;
+                  if (h->type == OBJ_CLOSURE) {
+                    res_5 = (int)(h->aux != 0);
                   } else {
-                    res_5 = 1;
+                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                      res_5 = 0;
+                    } else {
+                      res_5 = 1;
+                    }
                   }
                 }
               }
@@ -41176,13 +41327,17 @@ static int sym_val_fits_type(Val v, Val ty, int depth) {
               if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_3) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_3) == g_meta_type)))) {
                 res_7 = 0;
               } else {
-                if (h->type == OBJ_CLOSURE) {
-                  res_7 = (int)(h->aux != 0);
+                if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                  res_7 = 0;
                 } else {
-                  if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                    res_7 = 0;
+                  if (h->type == OBJ_CLOSURE) {
+                    res_7 = (int)(h->aux != 0);
                   } else {
-                    res_7 = 1;
+                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                      res_7 = 0;
+                    } else {
+                      res_7 = 1;
+                    }
                   }
                 }
               }
@@ -41297,13 +41452,17 @@ static Val sym_hook(ObjClosure *clo, const Val *args, int nargs, Val *fp, uint32
               if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                 res_1 = 0;
               } else {
-                if (h->type == OBJ_CLOSURE) {
-                  res_1 = (int)(h->aux != 0);
+                if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                  res_1 = 0;
                 } else {
-                  if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                    res_1 = 0;
+                  if (h->type == OBJ_CLOSURE) {
+                    res_1 = (int)(h->aux != 0);
                   } else {
-                    res_1 = 1;
+                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                      res_1 = 0;
+                    } else {
+                      res_1 = 1;
+                    }
                   }
                 }
               }
@@ -41447,13 +41606,17 @@ static Val sym_hook(ObjClosure *clo, const Val *args, int nargs, Val *fp, uint32
                   if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                     res = 0;
                   } else {
-                    if (h->type == OBJ_CLOSURE) {
-                      res = (int)(h->aux != 0);
+                    if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                      res = 0;
                     } else {
-                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                        res = 0;
+                      if (h->type == OBJ_CLOSURE) {
+                        res = (int)(h->aux != 0);
                       } else {
-                        res = 1;
+                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                          res = 0;
+                        } else {
+                          res = 1;
+                        }
                       }
                     }
                   }
@@ -42319,7 +42482,7 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
           }
         }
       }
-      if (ok == 0) {
+      if ((ok == 0) && (proto_has_jit_merge(tq) == 0)) {
         Proto *qp_1 = tq;
         Val cwv_1 = cw;
         Frame *res = NULL;
@@ -42769,7 +42932,7 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
             Val res_1 = 0;
             int done = 0;
             if ((qp_2->nupv == (uint8_t)0) && IS_PTR(cwv_2) && (((ObjHeader *)AS_PTR(cwv_2))->type == OBJ_CLOSURE)) {
-              if (qp_2->vararg == (uint8_t)0) {
+              if ((qp_2->vararg == (uint8_t)0) && (proto_has_jit_merge(qp_2) == 0)) {
                 Val e[8];
                 if (ba != NULL) {
                   Val *op = e;
@@ -47162,13 +47325,17 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
             if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
               res_1 = 0;
             } else {
-              if (h->type == OBJ_CLOSURE) {
-                res_1 = (int)(h->aux != 0);
+              if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                res_1 = 0;
               } else {
-                if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                  res_1 = 0;
+                if (h->type == OBJ_CLOSURE) {
+                  res_1 = (int)(h->aux != 0);
                 } else {
-                  res_1 = 1;
+                  if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                    res_1 = 0;
+                  } else {
+                    res_1 = 1;
+                  }
                 }
               }
             }
@@ -47225,13 +47392,17 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                 if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                   res_4 = 0;
                 } else {
-                  if (h->type == OBJ_CLOSURE) {
-                    res_4 = (int)(h->aux != 0);
+                  if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                    res_4 = 0;
                   } else {
-                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                      res_4 = 0;
+                    if (h->type == OBJ_CLOSURE) {
+                      res_4 = (int)(h->aux != 0);
                     } else {
-                      res_4 = 1;
+                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                        res_4 = 0;
+                      } else {
+                        res_4 = 1;
+                      }
                     }
                   }
                 }
@@ -47285,13 +47456,17 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                 if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_2) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_2) == g_meta_type)))) {
                   res_6 = 0;
                 } else {
-                  if (h->type == OBJ_CLOSURE) {
-                    res_6 = (int)(h->aux != 0);
+                  if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                    res_6 = 0;
                   } else {
-                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                      res_6 = 0;
+                    if (h->type == OBJ_CLOSURE) {
+                      res_6 = (int)(h->aux != 0);
                     } else {
-                      res_6 = 1;
+                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                        res_6 = 0;
+                      } else {
+                        res_6 = 1;
+                      }
                     }
                   }
                 }
@@ -47450,13 +47625,17 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
               if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                 res_1 = 0;
               } else {
-                if (h->type == OBJ_CLOSURE) {
-                  res_1 = (int)(h->aux != 0);
+                if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                  res_1 = 0;
                 } else {
-                  if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                    res_1 = 0;
+                  if (h->type == OBJ_CLOSURE) {
+                    res_1 = (int)(h->aux != 0);
                   } else {
-                    res_1 = 1;
+                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                      res_1 = 0;
+                    } else {
+                      res_1 = 1;
+                    }
                   }
                 }
               }
@@ -47513,13 +47692,17 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                   if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                     res_4 = 0;
                   } else {
-                    if (h->type == OBJ_CLOSURE) {
-                      res_4 = (int)(h->aux != 0);
+                    if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                      res_4 = 0;
                     } else {
-                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                        res_4 = 0;
+                      if (h->type == OBJ_CLOSURE) {
+                        res_4 = (int)(h->aux != 0);
                       } else {
-                        res_4 = 1;
+                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                          res_4 = 0;
+                        } else {
+                          res_4 = 1;
+                        }
                       }
                     }
                   }
@@ -47573,13 +47756,17 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                   if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_2) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_2) == g_meta_type)))) {
                     res_6 = 0;
                   } else {
-                    if (h->type == OBJ_CLOSURE) {
-                      res_6 = (int)(h->aux != 0);
+                    if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                      res_6 = 0;
                     } else {
-                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                        res_6 = 0;
+                      if (h->type == OBJ_CLOSURE) {
+                        res_6 = (int)(h->aux != 0);
                       } else {
-                        res_6 = 1;
+                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                          res_6 = 0;
+                        } else {
+                          res_6 = 1;
+                        }
                       }
                     }
                   }
@@ -48045,13 +48232,17 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                   if ((h->type == OBJ_TABLE) && ((type_prim_id(sw) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(sw) == g_meta_type)))) {
                     res_1 = 0;
                   } else {
-                    if (h->type == OBJ_CLOSURE) {
-                      res_1 = (int)(h->aux != 0);
+                    if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                      res_1 = 0;
                     } else {
-                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                        res_1 = 0;
+                      if (h->type == OBJ_CLOSURE) {
+                        res_1 = (int)(h->aux != 0);
                       } else {
-                        res_1 = 1;
+                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                          res_1 = 0;
+                        } else {
+                          res_1 = 1;
+                        }
                       }
                     }
                   }
@@ -48639,13 +48830,17 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                 if ((h->type == OBJ_TABLE) && ((type_prim_id(dw) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(dw) == g_meta_type)))) {
                   res_1 = 0;
                 } else {
-                  if (h->type == OBJ_CLOSURE) {
-                    res_1 = (int)(h->aux != 0);
+                  if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                    res_1 = 0;
                   } else {
-                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                      res_1 = 0;
+                    if (h->type == OBJ_CLOSURE) {
+                      res_1 = (int)(h->aux != 0);
                     } else {
-                      res_1 = 1;
+                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                        res_1 = 0;
+                      } else {
+                        res_1 = 1;
+                      }
                     }
                   }
                 }
@@ -48680,13 +48875,17 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                 if ((h->type == OBJ_TABLE) && ((type_prim_id(sw) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(sw) == g_meta_type)))) {
                   res_3 = 0;
                 } else {
-                  if (h->type == OBJ_CLOSURE) {
-                    res_3 = (int)(h->aux != 0);
+                  if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                    res_3 = 0;
                   } else {
-                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                      res_3 = 0;
+                    if (h->type == OBJ_CLOSURE) {
+                      res_3 = (int)(h->aux != 0);
                     } else {
-                      res_3 = 1;
+                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                        res_3 = 0;
+                      } else {
+                        res_3 = 1;
+                      }
                     }
                   }
                 }
@@ -48721,13 +48920,17 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                 if ((h->type == OBJ_TABLE) && ((type_prim_id(sw) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(sw) == g_meta_type)))) {
                   res_5 = 0;
                 } else {
-                  if (h->type == OBJ_CLOSURE) {
-                    res_5 = (int)(h->aux != 0);
+                  if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                    res_5 = 0;
                   } else {
-                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                      res_5 = 0;
+                    if (h->type == OBJ_CLOSURE) {
+                      res_5 = (int)(h->aux != 0);
                     } else {
-                      res_5 = 1;
+                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                        res_5 = 0;
+                      } else {
+                        res_5 = 1;
+                      }
                     }
                   }
                 }
@@ -48854,13 +49057,17 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                       if ((h->type == OBJ_TABLE) && ((type_prim_id(xv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(xv) == g_meta_type)))) {
                         res_1 = 0;
                       } else {
-                        if (h->type == OBJ_CLOSURE) {
-                          res_1 = (int)(h->aux != 0);
+                        if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                          res_1 = 0;
                         } else {
-                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                            res_1 = 0;
+                          if (h->type == OBJ_CLOSURE) {
+                            res_1 = (int)(h->aux != 0);
                           } else {
-                            res_1 = 1;
+                            if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                              res_1 = 0;
+                            } else {
+                              res_1 = 1;
+                            }
                           }
                         }
                       }
@@ -48940,13 +49147,17 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                       if ((h->type == OBJ_TABLE) && ((type_prim_id(xv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(xv) == g_meta_type)))) {
                         res_1 = 0;
                       } else {
-                        if (h->type == OBJ_CLOSURE) {
-                          res_1 = (int)(h->aux != 0);
+                        if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                          res_1 = 0;
                         } else {
-                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                            res_1 = 0;
+                          if (h->type == OBJ_CLOSURE) {
+                            res_1 = (int)(h->aux != 0);
                           } else {
-                            res_1 = 1;
+                            if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                              res_1 = 0;
+                            } else {
+                              res_1 = 1;
+                            }
                           }
                         }
                       }
@@ -49348,13 +49559,17 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                     if ((h->type == OBJ_TABLE) && ((type_prim_id(tg) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(tg) == g_meta_type)))) {
                       res_1 = 0;
                     } else {
-                      if (h->type == OBJ_CLOSURE) {
-                        res_1 = (int)(h->aux != 0);
+                      if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                        res_1 = 0;
                       } else {
-                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                          res_1 = 0;
+                        if (h->type == OBJ_CLOSURE) {
+                          res_1 = (int)(h->aux != 0);
                         } else {
-                          res_1 = 1;
+                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                            res_1 = 0;
+                          } else {
+                            res_1 = 1;
+                          }
                         }
                       }
                     }
@@ -49475,13 +49690,17 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                   if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                     res_1 = 0;
                   } else {
-                    if (h->type == OBJ_CLOSURE) {
-                      res_1 = (int)(h->aux != 0);
+                    if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                      res_1 = 0;
                     } else {
-                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                        res_1 = 0;
+                      if (h->type == OBJ_CLOSURE) {
+                        res_1 = (int)(h->aux != 0);
                       } else {
-                        res_1 = 1;
+                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                          res_1 = 0;
+                        } else {
+                          res_1 = 1;
+                        }
                       }
                     }
                   }
@@ -49625,13 +49844,17 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                       if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                         res = 0;
                       } else {
-                        if (h->type == OBJ_CLOSURE) {
-                          res = (int)(h->aux != 0);
+                        if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                          res = 0;
                         } else {
-                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                            res = 0;
+                          if (h->type == OBJ_CLOSURE) {
+                            res = (int)(h->aux != 0);
                           } else {
-                            res = 1;
+                            if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                              res = 0;
+                            } else {
+                              res = 1;
+                            }
                           }
                         }
                       }
@@ -51254,13 +51477,17 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                     if ((h->type == OBJ_TABLE) && ((type_prim_id(tg) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(tg) == g_meta_type)))) {
                       res_4 = 0;
                     } else {
-                      if (h->type == OBJ_CLOSURE) {
-                        res_4 = (int)(h->aux != 0);
+                      if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                        res_4 = 0;
                       } else {
-                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                          res_4 = 0;
+                        if (h->type == OBJ_CLOSURE) {
+                          res_4 = (int)(h->aux != 0);
                         } else {
-                          res_4 = 1;
+                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                            res_4 = 0;
+                          } else {
+                            res_4 = 1;
+                          }
                         }
                       }
                     }
@@ -51581,13 +51808,17 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                     if ((h->type == OBJ_TABLE) && ((type_prim_id(tg_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(tg_1) == g_meta_type)))) {
                       res_3 = 0;
                     } else {
-                      if (h->type == OBJ_CLOSURE) {
-                        res_3 = (int)(h->aux != 0);
+                      if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                        res_3 = 0;
                       } else {
-                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                          res_3 = 0;
+                        if (h->type == OBJ_CLOSURE) {
+                          res_3 = (int)(h->aux != 0);
                         } else {
-                          res_3 = 1;
+                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                            res_3 = 0;
+                          } else {
+                            res_3 = 1;
+                          }
                         }
                       }
                     }
@@ -51725,13 +51956,17 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
               if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                 res_1 = 0;
               } else {
-                if (h->type == OBJ_CLOSURE) {
-                  res_1 = (int)(h->aux != 0);
+                if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                  res_1 = 0;
                 } else {
-                  if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                    res_1 = 0;
+                  if (h->type == OBJ_CLOSURE) {
+                    res_1 = (int)(h->aux != 0);
                   } else {
-                    res_1 = 1;
+                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                      res_1 = 0;
+                    } else {
+                      res_1 = 1;
+                    }
                   }
                 }
               }
@@ -51788,13 +52023,17 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                   if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                     res_4 = 0;
                   } else {
-                    if (h->type == OBJ_CLOSURE) {
-                      res_4 = (int)(h->aux != 0);
+                    if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                      res_4 = 0;
                     } else {
-                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                        res_4 = 0;
+                      if (h->type == OBJ_CLOSURE) {
+                        res_4 = (int)(h->aux != 0);
                       } else {
-                        res_4 = 1;
+                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                          res_4 = 0;
+                        } else {
+                          res_4 = 1;
+                        }
                       }
                     }
                   }
@@ -51848,13 +52087,17 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                   if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_2) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_2) == g_meta_type)))) {
                     res_6 = 0;
                   } else {
-                    if (h->type == OBJ_CLOSURE) {
-                      res_6 = (int)(h->aux != 0);
+                    if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                      res_6 = 0;
                     } else {
-                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                        res_6 = 0;
+                      if (h->type == OBJ_CLOSURE) {
+                        res_6 = (int)(h->aux != 0);
                       } else {
-                        res_6 = 1;
+                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                          res_6 = 0;
+                        } else {
+                          res_6 = 1;
+                        }
                       }
                     }
                   }
@@ -52256,13 +52499,17 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                                 if ((h->type == OBJ_TABLE) && ((type_prim_id(tg) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(tg) == g_meta_type)))) {
                                   res_4 = 0;
                                 } else {
-                                  if (h->type == OBJ_CLOSURE) {
-                                    res_4 = (int)(h->aux != 0);
+                                  if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                                    res_4 = 0;
                                   } else {
-                                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                                      res_4 = 0;
+                                    if (h->type == OBJ_CLOSURE) {
+                                      res_4 = (int)(h->aux != 0);
                                     } else {
-                                      res_4 = 1;
+                                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                        res_4 = 0;
+                                      } else {
+                                        res_4 = 1;
+                                      }
                                     }
                                   }
                                 }
@@ -52514,13 +52761,17 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                           if ((h->type == OBJ_TABLE) && ((type_prim_id(tg) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(tg) == g_meta_type)))) {
                             res_4 = 0;
                           } else {
-                            if (h->type == OBJ_CLOSURE) {
-                              res_4 = (int)(h->aux != 0);
+                            if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                              res_4 = 0;
                             } else {
-                              if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                                res_4 = 0;
+                              if (h->type == OBJ_CLOSURE) {
+                                res_4 = (int)(h->aux != 0);
                               } else {
-                                res_4 = 1;
+                                if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                  res_4 = 0;
+                                } else {
+                                  res_4 = 1;
+                                }
                               }
                             }
                           }
@@ -52562,13 +52813,17 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                     if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_2) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_2) == g_meta_type)))) {
                       res_3 = 0;
                     } else {
-                      if (h->type == OBJ_CLOSURE) {
-                        res_3 = (int)(h->aux != 0);
+                      if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                        res_3 = 0;
                       } else {
-                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                          res_3 = 0;
+                        if (h->type == OBJ_CLOSURE) {
+                          res_3 = (int)(h->aux != 0);
                         } else {
-                          res_3 = 1;
+                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                            res_3 = 0;
+                          } else {
+                            res_3 = 1;
+                          }
                         }
                       }
                     }
@@ -52842,13 +53097,17 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                         if ((h->type == OBJ_TABLE) && ((type_prim_id(tg) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(tg) == g_meta_type)))) {
                           res_4 = 0;
                         } else {
-                          if (h->type == OBJ_CLOSURE) {
-                            res_4 = (int)(h->aux != 0);
+                          if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                            res_4 = 0;
                           } else {
-                            if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                              res_4 = 0;
+                            if (h->type == OBJ_CLOSURE) {
+                              res_4 = (int)(h->aux != 0);
                             } else {
-                              res_4 = 1;
+                              if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                res_4 = 0;
+                              } else {
+                                res_4 = 1;
+                              }
                             }
                           }
                         }
@@ -53169,13 +53428,17 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                         if ((h->type == OBJ_TABLE) && ((type_prim_id(tg_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(tg_1) == g_meta_type)))) {
                           res_3 = 0;
                         } else {
-                          if (h->type == OBJ_CLOSURE) {
-                            res_3 = (int)(h->aux != 0);
+                          if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                            res_3 = 0;
                           } else {
-                            if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                              res_3 = 0;
+                            if (h->type == OBJ_CLOSURE) {
+                              res_3 = (int)(h->aux != 0);
                             } else {
-                              res_3 = 1;
+                              if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                res_3 = 0;
+                              } else {
+                                res_3 = 1;
+                              }
                             }
                           }
                         }
@@ -53559,13 +53822,17 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                       if ((h->type == OBJ_TABLE) && ((type_prim_id(tg) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(tg) == g_meta_type)))) {
                         res_2 = 0;
                       } else {
-                        if (h->type == OBJ_CLOSURE) {
-                          res_2 = (int)(h->aux != 0);
+                        if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                          res_2 = 0;
                         } else {
-                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                            res_2 = 0;
+                          if (h->type == OBJ_CLOSURE) {
+                            res_2 = (int)(h->aux != 0);
                           } else {
-                            res_2 = 1;
+                            if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                              res_2 = 0;
+                            } else {
+                              res_2 = 1;
+                            }
                           }
                         }
                       }
@@ -53670,13 +53937,17 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                     if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_2) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_2) == g_meta_type)))) {
                       res_2 = 0;
                     } else {
-                      if (h->type == OBJ_CLOSURE) {
-                        res_2 = (int)(h->aux != 0);
+                      if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                        res_2 = 0;
                       } else {
-                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                          res_2 = 0;
+                        if (h->type == OBJ_CLOSURE) {
+                          res_2 = (int)(h->aux != 0);
                         } else {
-                          res_2 = 1;
+                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                            res_2 = 0;
+                          } else {
+                            res_2 = 1;
+                          }
                         }
                       }
                     }
@@ -54131,13 +54402,17 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                           if ((h->type == OBJ_TABLE) && ((type_prim_id(tg) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(tg) == g_meta_type)))) {
                             res_4 = 0;
                           } else {
-                            if (h->type == OBJ_CLOSURE) {
-                              res_4 = (int)(h->aux != 0);
+                            if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                              res_4 = 0;
                             } else {
-                              if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                                res_4 = 0;
+                              if (h->type == OBJ_CLOSURE) {
+                                res_4 = (int)(h->aux != 0);
                               } else {
-                                res_4 = 1;
+                                if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                  res_4 = 0;
+                                } else {
+                                  res_4 = 1;
+                                }
                               }
                             }
                           }
@@ -54244,13 +54519,17 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                       if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_2) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_2) == g_meta_type)))) {
                         res_2 = 0;
                       } else {
-                        if (h->type == OBJ_CLOSURE) {
-                          res_2 = (int)(h->aux != 0);
+                        if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                          res_2 = 0;
                         } else {
-                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                            res_2 = 0;
+                          if (h->type == OBJ_CLOSURE) {
+                            res_2 = (int)(h->aux != 0);
                           } else {
-                            res_2 = 1;
+                            if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                              res_2 = 0;
+                            } else {
+                              res_2 = 1;
+                            }
                           }
                         }
                       }
@@ -54289,13 +54568,17 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                         if ((h->type == OBJ_TABLE) && ((type_prim_id(flds) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(flds) == g_meta_type)))) {
                           res_4 = 0;
                         } else {
-                          if (h->type == OBJ_CLOSURE) {
-                            res_4 = (int)(h->aux != 0);
+                          if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                            res_4 = 0;
                           } else {
-                            if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                              res_4 = 0;
+                            if (h->type == OBJ_CLOSURE) {
+                              res_4 = (int)(h->aux != 0);
                             } else {
-                              res_4 = 1;
+                              if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                res_4 = 0;
+                              } else {
+                                res_4 = 1;
+                              }
                             }
                           }
                         }
@@ -54465,13 +54748,17 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                         if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_2) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_2) == g_meta_type)))) {
                           res_2 = 0;
                         } else {
-                          if (h->type == OBJ_CLOSURE) {
-                            res_2 = (int)(h->aux != 0);
+                          if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                            res_2 = 0;
                           } else {
-                            if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                              res_2 = 0;
+                            if (h->type == OBJ_CLOSURE) {
+                              res_2 = (int)(h->aux != 0);
                             } else {
-                              res_2 = 1;
+                              if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                res_2 = 0;
+                              } else {
+                                res_2 = 1;
+                              }
                             }
                           }
                         }
@@ -54507,13 +54794,17 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                         if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_3) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_3) == g_meta_type)))) {
                           res_4 = 0;
                         } else {
-                          if (h->type == OBJ_CLOSURE) {
-                            res_4 = (int)(h->aux != 0);
+                          if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                            res_4 = 0;
                           } else {
-                            if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                              res_4 = 0;
+                            if (h->type == OBJ_CLOSURE) {
+                              res_4 = (int)(h->aux != 0);
                             } else {
-                              res_4 = 1;
+                              if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                res_4 = 0;
+                              } else {
+                                res_4 = 1;
+                              }
                             }
                           }
                         }
@@ -54967,13 +55258,17 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                                       if ((h_1->type == OBJ_TABLE) && ((type_prim_id(tg) >= 0) || ((h_1->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(tg) == g_meta_type)))) {
                                         res_2 = 0;
                                       } else {
-                                        if (h_1->type == OBJ_CLOSURE) {
-                                          res_2 = (int)(h_1->aux != 0);
+                                        if ((h_1->type == OBJ_GROW) && ((h_1->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                                          res_2 = 0;
                                         } else {
-                                          if ((h_1->type == OBJ_ACTOR) && ((h_1->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                                            res_2 = 0;
+                                          if (h_1->type == OBJ_CLOSURE) {
+                                            res_2 = (int)(h_1->aux != 0);
                                           } else {
-                                            res_2 = 1;
+                                            if ((h_1->type == OBJ_ACTOR) && ((h_1->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                              res_2 = 0;
+                                            } else {
+                                              res_2 = 1;
+                                            }
                                           }
                                         }
                                       }
@@ -55079,13 +55374,17 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                                   if ((h_1->type == OBJ_TABLE) && ((type_prim_id(vv_2) >= 0) || ((h_1->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_2) == g_meta_type)))) {
                                     res_2 = 0;
                                   } else {
-                                    if (h_1->type == OBJ_CLOSURE) {
-                                      res_2 = (int)(h_1->aux != 0);
+                                    if ((h_1->type == OBJ_GROW) && ((h_1->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                                      res_2 = 0;
                                     } else {
-                                      if ((h_1->type == OBJ_ACTOR) && ((h_1->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                                        res_2 = 0;
+                                      if (h_1->type == OBJ_CLOSURE) {
+                                        res_2 = (int)(h_1->aux != 0);
                                       } else {
-                                        res_2 = 1;
+                                        if ((h_1->type == OBJ_ACTOR) && ((h_1->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                          res_2 = 0;
+                                        } else {
+                                          res_2 = 1;
+                                        }
                                       }
                                     }
                                   }
@@ -55535,13 +55834,17 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                                         if ((h_1->type == OBJ_TABLE) && ((type_prim_id(tg) >= 0) || ((h_1->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(tg) == g_meta_type)))) {
                                           res_4 = 0;
                                         } else {
-                                          if (h_1->type == OBJ_CLOSURE) {
-                                            res_4 = (int)(h_1->aux != 0);
+                                          if ((h_1->type == OBJ_GROW) && ((h_1->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                                            res_4 = 0;
                                           } else {
-                                            if ((h_1->type == OBJ_ACTOR) && ((h_1->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                                              res_4 = 0;
+                                            if (h_1->type == OBJ_CLOSURE) {
+                                              res_4 = (int)(h_1->aux != 0);
                                             } else {
-                                              res_4 = 1;
+                                              if ((h_1->type == OBJ_ACTOR) && ((h_1->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                                res_4 = 0;
+                                              } else {
+                                                res_4 = 1;
+                                              }
                                             }
                                           }
                                         }
@@ -55649,13 +55952,17 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                                     if ((h_1->type == OBJ_TABLE) && ((type_prim_id(vv_2) >= 0) || ((h_1->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_2) == g_meta_type)))) {
                                       res_2 = 0;
                                     } else {
-                                      if (h_1->type == OBJ_CLOSURE) {
-                                        res_2 = (int)(h_1->aux != 0);
+                                      if ((h_1->type == OBJ_GROW) && ((h_1->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                                        res_2 = 0;
                                       } else {
-                                        if ((h_1->type == OBJ_ACTOR) && ((h_1->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                                          res_2 = 0;
+                                        if (h_1->type == OBJ_CLOSURE) {
+                                          res_2 = (int)(h_1->aux != 0);
                                         } else {
-                                          res_2 = 1;
+                                          if ((h_1->type == OBJ_ACTOR) && ((h_1->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                            res_2 = 0;
+                                          } else {
+                                            res_2 = 1;
+                                          }
                                         }
                                       }
                                     }
@@ -55691,13 +55998,17 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                                     if ((h_1->type == OBJ_TABLE) && ((type_prim_id(vv_3) >= 0) || ((h_1->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_3) == g_meta_type)))) {
                                       res_4 = 0;
                                     } else {
-                                      if (h_1->type == OBJ_CLOSURE) {
-                                        res_4 = (int)(h_1->aux != 0);
+                                      if ((h_1->type == OBJ_GROW) && ((h_1->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                                        res_4 = 0;
                                       } else {
-                                        if ((h_1->type == OBJ_ACTOR) && ((h_1->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                                          res_4 = 0;
+                                        if (h_1->type == OBJ_CLOSURE) {
+                                          res_4 = (int)(h_1->aux != 0);
                                         } else {
-                                          res_4 = 1;
+                                          if ((h_1->type == OBJ_ACTOR) && ((h_1->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                            res_4 = 0;
+                                          } else {
+                                            res_4 = 1;
+                                          }
                                         }
                                       }
                                     }
@@ -55882,13 +56193,17 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                                       if ((h_1->type == OBJ_TABLE) && ((type_prim_id(vv_2) >= 0) || ((h_1->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_2) == g_meta_type)))) {
                                         res_2 = 0;
                                       } else {
-                                        if (h_1->type == OBJ_CLOSURE) {
-                                          res_2 = (int)(h_1->aux != 0);
+                                        if ((h_1->type == OBJ_GROW) && ((h_1->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                                          res_2 = 0;
                                         } else {
-                                          if ((h_1->type == OBJ_ACTOR) && ((h_1->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                                            res_2 = 0;
+                                          if (h_1->type == OBJ_CLOSURE) {
+                                            res_2 = (int)(h_1->aux != 0);
                                           } else {
-                                            res_2 = 1;
+                                            if ((h_1->type == OBJ_ACTOR) && ((h_1->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                              res_2 = 0;
+                                            } else {
+                                              res_2 = 1;
+                                            }
                                           }
                                         }
                                       }
@@ -56032,13 +56347,17 @@ static const uint64_t *do_call(Val *regs, Val cw, int n, int tail, int32_t stati
                                           if ((h_1->type == OBJ_TABLE) && ((type_prim_id(vv_2) >= 0) || ((h_1->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_2) == g_meta_type)))) {
                                             res_1 = 0;
                                           } else {
-                                            if (h_1->type == OBJ_CLOSURE) {
-                                              res_1 = (int)(h_1->aux != 0);
+                                            if ((h_1->type == OBJ_GROW) && ((h_1->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                                              res_1 = 0;
                                             } else {
-                                              if ((h_1->type == OBJ_ACTOR) && ((h_1->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                                                res_1 = 0;
+                                              if (h_1->type == OBJ_CLOSURE) {
+                                                res_1 = (int)(h_1->aux != 0);
                                               } else {
-                                                res_1 = 1;
+                                                if ((h_1->type == OBJ_ACTOR) && ((h_1->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                                  res_1 = 0;
+                                                } else {
+                                                  res_1 = 1;
+                                                }
                                               }
                                             }
                                           }
@@ -61867,13 +62186,17 @@ static const uint64_t *op_getf_core(Val *regs, int d, uint32_t sym, const uint64
           if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
             res_1 = 0;
           } else {
-            if (h->type == OBJ_CLOSURE) {
-              res_1 = (int)(h->aux != 0);
+            if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+              res_1 = 0;
             } else {
-              if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                res_1 = 0;
+              if (h->type == OBJ_CLOSURE) {
+                res_1 = (int)(h->aux != 0);
               } else {
-                res_1 = 1;
+                if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                  res_1 = 0;
+                } else {
+                  res_1 = 1;
+                }
               }
             }
           }
@@ -62799,13 +63122,17 @@ static const uint64_t *op_getf_core(Val *regs, int d, uint32_t sym, const uint64
                 if ((h->type == OBJ_TABLE) && ((type_prim_id(mw) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(mw) == g_meta_type)))) {
                   res_3 = 0;
                 } else {
-                  if (h->type == OBJ_CLOSURE) {
-                    res_3 = (int)(h->aux != 0);
+                  if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                    res_3 = 0;
                   } else {
-                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                      res_3 = 0;
+                    if (h->type == OBJ_CLOSURE) {
+                      res_3 = (int)(h->aux != 0);
                     } else {
-                      res_3 = 1;
+                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                        res_3 = 0;
+                      } else {
+                        res_3 = 1;
+                      }
                     }
                   }
                 }
@@ -62862,13 +63189,17 @@ static const uint64_t *op_getf_core(Val *regs, int d, uint32_t sym, const uint64
                     if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                       res_6 = 0;
                     } else {
-                      if (h->type == OBJ_CLOSURE) {
-                        res_6 = (int)(h->aux != 0);
+                      if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                        res_6 = 0;
                       } else {
-                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                          res_6 = 0;
+                        if (h->type == OBJ_CLOSURE) {
+                          res_6 = (int)(h->aux != 0);
                         } else {
-                          res_6 = 1;
+                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                            res_6 = 0;
+                          } else {
+                            res_6 = 1;
+                          }
                         }
                       }
                     }
@@ -62922,13 +63253,17 @@ static const uint64_t *op_getf_core(Val *regs, int d, uint32_t sym, const uint64
                     if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                       res_8 = 0;
                     } else {
-                      if (h->type == OBJ_CLOSURE) {
-                        res_8 = (int)(h->aux != 0);
+                      if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                        res_8 = 0;
                       } else {
-                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                          res_8 = 0;
+                        if (h->type == OBJ_CLOSURE) {
+                          res_8 = (int)(h->aux != 0);
                         } else {
-                          res_8 = 1;
+                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                            res_8 = 0;
+                          } else {
+                            res_8 = 1;
+                          }
                         }
                       }
                     }
@@ -64187,13 +64522,17 @@ static const uint64_t *op_getf_core(Val *regs, int d, uint32_t sym, const uint64
                 if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                   res_1 = 0;
                 } else {
-                  if (h->type == OBJ_CLOSURE) {
-                    res_1 = (int)(h->aux != 0);
+                  if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                    res_1 = 0;
                   } else {
-                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                      res_1 = 0;
+                    if (h->type == OBJ_CLOSURE) {
+                      res_1 = (int)(h->aux != 0);
                     } else {
-                      res_1 = 1;
+                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                        res_1 = 0;
+                      } else {
+                        res_1 = 1;
+                      }
                     }
                   }
                 }
@@ -66104,13 +66443,17 @@ static const uint64_t *op_getf_core(Val *regs, int d, uint32_t sym, const uint64
           if ((h->type == OBJ_TABLE) && ((type_prim_id(o) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(o) == g_meta_type)))) {
             res_2 = 0;
           } else {
-            if (h->type == OBJ_CLOSURE) {
-              res_2 = (int)(h->aux != 0);
+            if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+              res_2 = 0;
             } else {
-              if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                res_2 = 0;
+              if (h->type == OBJ_CLOSURE) {
+                res_2 = (int)(h->aux != 0);
               } else {
-                res_2 = 1;
+                if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                  res_2 = 0;
+                } else {
+                  res_2 = 1;
+                }
               }
             }
           }
@@ -66163,13 +66506,17 @@ static const uint64_t *op_getf_core(Val *regs, int d, uint32_t sym, const uint64
           if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
             res_1 = 0;
           } else {
-            if (h->type == OBJ_CLOSURE) {
-              res_1 = (int)(h->aux != 0);
+            if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+              res_1 = 0;
             } else {
-              if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                res_1 = 0;
+              if (h->type == OBJ_CLOSURE) {
+                res_1 = (int)(h->aux != 0);
               } else {
-                res_1 = 1;
+                if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                  res_1 = 0;
+                } else {
+                  res_1 = 1;
+                }
               }
             }
           }
@@ -66207,13 +66554,17 @@ static const uint64_t *op_getf_core(Val *regs, int d, uint32_t sym, const uint64
           if ((h->type == OBJ_TABLE) && ((type_prim_id(o) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(o) == g_meta_type)))) {
             res_1 = 0;
           } else {
-            if (h->type == OBJ_CLOSURE) {
-              res_1 = (int)(h->aux != 0);
+            if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+              res_1 = 0;
             } else {
-              if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                res_1 = 0;
+              if (h->type == OBJ_CLOSURE) {
+                res_1 = (int)(h->aux != 0);
               } else {
-                res_1 = 1;
+                if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                  res_1 = 0;
+                } else {
+                  res_1 = 1;
+                }
               }
             }
           }
@@ -66251,13 +66602,17 @@ static const uint64_t *op_getf_core(Val *regs, int d, uint32_t sym, const uint64
               if ((h->type == OBJ_TABLE) && ((type_prim_id(o) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(o) == g_meta_type)))) {
                 res_3 = 0;
               } else {
-                if (h->type == OBJ_CLOSURE) {
-                  res_3 = (int)(h->aux != 0);
+                if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                  res_3 = 0;
                 } else {
-                  if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                    res_3 = 0;
+                  if (h->type == OBJ_CLOSURE) {
+                    res_3 = (int)(h->aux != 0);
                   } else {
-                    res_3 = 1;
+                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                      res_3 = 0;
+                    } else {
+                      res_3 = 1;
+                    }
                   }
                 }
               }
@@ -66314,13 +66669,17 @@ static const uint64_t *op_getf_core(Val *regs, int d, uint32_t sym, const uint64
                   if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                     res_6 = 0;
                   } else {
-                    if (h->type == OBJ_CLOSURE) {
-                      res_6 = (int)(h->aux != 0);
+                    if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                      res_6 = 0;
                     } else {
-                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                        res_6 = 0;
+                      if (h->type == OBJ_CLOSURE) {
+                        res_6 = (int)(h->aux != 0);
                       } else {
-                        res_6 = 1;
+                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                          res_6 = 0;
+                        } else {
+                          res_6 = 1;
+                        }
                       }
                     }
                   }
@@ -66374,13 +66733,17 @@ static const uint64_t *op_getf_core(Val *regs, int d, uint32_t sym, const uint64
                   if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                     res_8 = 0;
                   } else {
-                    if (h->type == OBJ_CLOSURE) {
-                      res_8 = (int)(h->aux != 0);
+                    if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                      res_8 = 0;
                     } else {
-                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                        res_8 = 0;
+                      if (h->type == OBJ_CLOSURE) {
+                        res_8 = (int)(h->aux != 0);
                       } else {
-                        res_8 = 1;
+                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                          res_8 = 0;
+                        } else {
+                          res_8 = 1;
+                        }
                       }
                     }
                   }
@@ -67849,13 +68212,17 @@ static const uint64_t *op_getf(Val *regs, int d, uint32_t sym, const uint64_t *n
                   if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                     res_5 = 0;
                   } else {
-                    if (h->type == OBJ_CLOSURE) {
-                      res_5 = (int)(h->aux != 0);
+                    if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                      res_5 = 0;
                     } else {
-                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                        res_5 = 0;
+                      if (h->type == OBJ_CLOSURE) {
+                        res_5 = (int)(h->aux != 0);
                       } else {
-                        res_5 = 1;
+                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                          res_5 = 0;
+                        } else {
+                          res_5 = 1;
+                        }
                       }
                     }
                   }
@@ -68459,13 +68826,17 @@ static const uint64_t *op_getf(Val *regs, int d, uint32_t sym, const uint64_t *n
                       if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                         res_5 = 0;
                       } else {
-                        if (h->type == OBJ_CLOSURE) {
-                          res_5 = (int)(h->aux != 0);
+                        if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                          res_5 = 0;
                         } else {
-                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                            res_5 = 0;
+                          if (h->type == OBJ_CLOSURE) {
+                            res_5 = (int)(h->aux != 0);
                           } else {
-                            res_5 = 1;
+                            if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                              res_5 = 0;
+                            } else {
+                              res_5 = 1;
+                            }
                           }
                         }
                       }
@@ -68653,13 +69024,17 @@ static const uint64_t *op_getf(Val *regs, int d, uint32_t sym, const uint64_t *n
                         if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                           res_5 = 0;
                         } else {
-                          if (h->type == OBJ_CLOSURE) {
-                            res_5 = (int)(h->aux != 0);
+                          if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                            res_5 = 0;
                           } else {
-                            if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                              res_5 = 0;
+                            if (h->type == OBJ_CLOSURE) {
+                              res_5 = (int)(h->aux != 0);
                             } else {
-                              res_5 = 1;
+                              if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                res_5 = 0;
+                              } else {
+                                res_5 = 1;
+                              }
                             }
                           }
                         }
@@ -68842,13 +69217,17 @@ static const uint64_t *op_getf(Val *regs, int d, uint32_t sym, const uint64_t *n
                         if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                           res_5 = 0;
                         } else {
-                          if (h->type == OBJ_CLOSURE) {
-                            res_5 = (int)(h->aux != 0);
+                          if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                            res_5 = 0;
                           } else {
-                            if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                              res_5 = 0;
+                            if (h->type == OBJ_CLOSURE) {
+                              res_5 = (int)(h->aux != 0);
                             } else {
-                              res_5 = 1;
+                              if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                res_5 = 0;
+                              } else {
+                                res_5 = 1;
+                              }
                             }
                           }
                         }
@@ -69470,13 +69849,17 @@ static const uint64_t *op_getf(Val *regs, int d, uint32_t sym, const uint64_t *n
                               if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                                 res_7 = 0;
                               } else {
-                                if (h->type == OBJ_CLOSURE) {
-                                  res_7 = (int)(h->aux != 0);
+                                if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                                  res_7 = 0;
                                 } else {
-                                  if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                                    res_7 = 0;
+                                  if (h->type == OBJ_CLOSURE) {
+                                    res_7 = (int)(h->aux != 0);
                                   } else {
-                                    res_7 = 1;
+                                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                      res_7 = 0;
+                                    } else {
+                                      res_7 = 1;
+                                    }
                                   }
                                 }
                               }
@@ -69663,13 +70046,17 @@ static const uint64_t *op_getf(Val *regs, int d, uint32_t sym, const uint64_t *n
                                 if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                                   res_6 = 0;
                                 } else {
-                                  if (h->type == OBJ_CLOSURE) {
-                                    res_6 = (int)(h->aux != 0);
+                                  if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                                    res_6 = 0;
                                   } else {
-                                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                                      res_6 = 0;
+                                    if (h->type == OBJ_CLOSURE) {
+                                      res_6 = (int)(h->aux != 0);
                                     } else {
-                                      res_6 = 1;
+                                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                        res_6 = 0;
+                                      } else {
+                                        res_6 = 1;
+                                      }
                                     }
                                   }
                                 }
@@ -69862,13 +70249,17 @@ static const uint64_t *op_getf(Val *regs, int d, uint32_t sym, const uint64_t *n
                                 if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                                   res_5 = 0;
                                 } else {
-                                  if (h->type == OBJ_CLOSURE) {
-                                    res_5 = (int)(h->aux != 0);
+                                  if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                                    res_5 = 0;
                                   } else {
-                                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                                      res_5 = 0;
+                                    if (h->type == OBJ_CLOSURE) {
+                                      res_5 = (int)(h->aux != 0);
                                     } else {
-                                      res_5 = 1;
+                                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                        res_5 = 0;
+                                      } else {
+                                        res_5 = 1;
+                                      }
                                     }
                                   }
                                 }
@@ -70052,13 +70443,17 @@ static const uint64_t *op_getf(Val *regs, int d, uint32_t sym, const uint64_t *n
                                 if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                                   res_5 = 0;
                                 } else {
-                                  if (h->type == OBJ_CLOSURE) {
-                                    res_5 = (int)(h->aux != 0);
+                                  if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                                    res_5 = 0;
                                   } else {
-                                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                                      res_5 = 0;
+                                    if (h->type == OBJ_CLOSURE) {
+                                      res_5 = (int)(h->aux != 0);
                                     } else {
-                                      res_5 = 1;
+                                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                        res_5 = 0;
+                                      } else {
+                                        res_5 = 1;
+                                      }
                                     }
                                   }
                                 }
@@ -71016,13 +71411,17 @@ static const uint64_t *op_setf(Val *regs, int d, uint32_t sym, const uint64_t *n
                 if ((h->type == OBJ_TABLE) && ((type_prim_id(mw) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(mw) == g_meta_type)))) {
                   res_2 = 0;
                 } else {
-                  if (h->type == OBJ_CLOSURE) {
-                    res_2 = (int)(h->aux != 0);
+                  if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                    res_2 = 0;
                   } else {
-                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                      res_2 = 0;
+                    if (h->type == OBJ_CLOSURE) {
+                      res_2 = (int)(h->aux != 0);
                     } else {
-                      res_2 = 1;
+                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                        res_2 = 0;
+                      } else {
+                        res_2 = 1;
+                      }
                     }
                   }
                 }
@@ -71477,13 +71876,17 @@ static const uint64_t *op_setf(Val *regs, int d, uint32_t sym, const uint64_t *n
         if ((h->type == OBJ_TABLE) && ((type_prim_id(o) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(o) == g_meta_type)))) {
           res_1 = 0;
         } else {
-          if (h->type == OBJ_CLOSURE) {
-            res_1 = (int)(h->aux != 0);
+          if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+            res_1 = 0;
           } else {
-            if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-              res_1 = 0;
+            if (h->type == OBJ_CLOSURE) {
+              res_1 = (int)(h->aux != 0);
             } else {
-              res_1 = 1;
+              if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                res_1 = 0;
+              } else {
+                res_1 = 1;
+              }
             }
           }
         }
@@ -71554,13 +71957,17 @@ static const uint64_t *op_setf(Val *regs, int d, uint32_t sym, const uint64_t *n
               if ((h->type == OBJ_TABLE) && ((type_prim_id(o) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(o) == g_meta_type)))) {
                 res_4 = 0;
               } else {
-                if (h->type == OBJ_CLOSURE) {
-                  res_4 = (int)(h->aux != 0);
+                if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                  res_4 = 0;
                 } else {
-                  if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                    res_4 = 0;
+                  if (h->type == OBJ_CLOSURE) {
+                    res_4 = (int)(h->aux != 0);
                   } else {
-                    res_4 = 1;
+                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                      res_4 = 0;
+                    } else {
+                      res_4 = 1;
+                    }
                   }
                 }
               }
@@ -71617,13 +72024,17 @@ static const uint64_t *op_setf(Val *regs, int d, uint32_t sym, const uint64_t *n
                   if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                     res_7 = 0;
                   } else {
-                    if (h->type == OBJ_CLOSURE) {
-                      res_7 = (int)(h->aux != 0);
+                    if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                      res_7 = 0;
                     } else {
-                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                        res_7 = 0;
+                      if (h->type == OBJ_CLOSURE) {
+                        res_7 = (int)(h->aux != 0);
                       } else {
-                        res_7 = 1;
+                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                          res_7 = 0;
+                        } else {
+                          res_7 = 1;
+                        }
                       }
                     }
                   }
@@ -71677,13 +72088,17 @@ static const uint64_t *op_setf(Val *regs, int d, uint32_t sym, const uint64_t *n
                   if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                     res_9 = 0;
                   } else {
-                    if (h->type == OBJ_CLOSURE) {
-                      res_9 = (int)(h->aux != 0);
+                    if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                      res_9 = 0;
                     } else {
-                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                        res_9 = 0;
+                      if (h->type == OBJ_CLOSURE) {
+                        res_9 = (int)(h->aux != 0);
                       } else {
-                        res_9 = 1;
+                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                          res_9 = 0;
+                        } else {
+                          res_9 = 1;
+                        }
                       }
                     }
                   }
@@ -71875,13 +72290,17 @@ static const uint64_t *op_setf(Val *regs, int d, uint32_t sym, const uint64_t *n
               if ((h->type == OBJ_TABLE) && ((type_prim_id(o) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(o) == g_meta_type)))) {
                 res_4 = 0;
               } else {
-                if (h->type == OBJ_CLOSURE) {
-                  res_4 = (int)(h->aux != 0);
+                if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                  res_4 = 0;
                 } else {
-                  if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                    res_4 = 0;
+                  if (h->type == OBJ_CLOSURE) {
+                    res_4 = (int)(h->aux != 0);
                   } else {
-                    res_4 = 1;
+                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                      res_4 = 0;
+                    } else {
+                      res_4 = 1;
+                    }
                   }
                 }
               }
@@ -71938,13 +72357,17 @@ static const uint64_t *op_setf(Val *regs, int d, uint32_t sym, const uint64_t *n
                   if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                     res_7 = 0;
                   } else {
-                    if (h->type == OBJ_CLOSURE) {
-                      res_7 = (int)(h->aux != 0);
+                    if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                      res_7 = 0;
                     } else {
-                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                        res_7 = 0;
+                      if (h->type == OBJ_CLOSURE) {
+                        res_7 = (int)(h->aux != 0);
                       } else {
-                        res_7 = 1;
+                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                          res_7 = 0;
+                        } else {
+                          res_7 = 1;
+                        }
                       }
                     }
                   }
@@ -71998,13 +72421,17 @@ static const uint64_t *op_setf(Val *regs, int d, uint32_t sym, const uint64_t *n
                   if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                     res_9 = 0;
                   } else {
-                    if (h->type == OBJ_CLOSURE) {
-                      res_9 = (int)(h->aux != 0);
+                    if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                      res_9 = 0;
                     } else {
-                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                        res_9 = 0;
+                      if (h->type == OBJ_CLOSURE) {
+                        res_9 = (int)(h->aux != 0);
                       } else {
-                        res_9 = 1;
+                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                          res_9 = 0;
+                        } else {
+                          res_9 = 1;
+                        }
                       }
                     }
                   }
@@ -72261,13 +72688,17 @@ static const uint64_t *op_setf(Val *regs, int d, uint32_t sym, const uint64_t *n
               if ((h->type == OBJ_TABLE) && ((type_prim_id(o) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(o) == g_meta_type)))) {
                 res_4 = 0;
               } else {
-                if (h->type == OBJ_CLOSURE) {
-                  res_4 = (int)(h->aux != 0);
+                if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                  res_4 = 0;
                 } else {
-                  if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                    res_4 = 0;
+                  if (h->type == OBJ_CLOSURE) {
+                    res_4 = (int)(h->aux != 0);
                   } else {
-                    res_4 = 1;
+                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                      res_4 = 0;
+                    } else {
+                      res_4 = 1;
+                    }
                   }
                 }
               }
@@ -72324,13 +72755,17 @@ static const uint64_t *op_setf(Val *regs, int d, uint32_t sym, const uint64_t *n
                   if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                     res_7 = 0;
                   } else {
-                    if (h->type == OBJ_CLOSURE) {
-                      res_7 = (int)(h->aux != 0);
+                    if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                      res_7 = 0;
                     } else {
-                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                        res_7 = 0;
+                      if (h->type == OBJ_CLOSURE) {
+                        res_7 = (int)(h->aux != 0);
                       } else {
-                        res_7 = 1;
+                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                          res_7 = 0;
+                        } else {
+                          res_7 = 1;
+                        }
                       }
                     }
                   }
@@ -72384,13 +72819,17 @@ static const uint64_t *op_setf(Val *regs, int d, uint32_t sym, const uint64_t *n
                   if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                     res_9 = 0;
                   } else {
-                    if (h->type == OBJ_CLOSURE) {
-                      res_9 = (int)(h->aux != 0);
+                    if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                      res_9 = 0;
                     } else {
-                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                        res_9 = 0;
+                      if (h->type == OBJ_CLOSURE) {
+                        res_9 = (int)(h->aux != 0);
                       } else {
-                        res_9 = 1;
+                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                          res_9 = 0;
+                        } else {
+                          res_9 = 1;
+                        }
                       }
                     }
                   }
@@ -72973,13 +73412,17 @@ static const uint64_t *op_setf(Val *regs, int d, uint32_t sym, const uint64_t *n
         if ((h->type == OBJ_TABLE) && ((type_prim_id(o) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(o) == g_meta_type)))) {
           res_1 = 0;
         } else {
-          if (h->type == OBJ_CLOSURE) {
-            res_1 = (int)(h->aux != 0);
+          if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+            res_1 = 0;
           } else {
-            if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-              res_1 = 0;
+            if (h->type == OBJ_CLOSURE) {
+              res_1 = (int)(h->aux != 0);
             } else {
-              res_1 = 1;
+              if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                res_1 = 0;
+              } else {
+                res_1 = 1;
+              }
             }
           }
         }
@@ -74818,13 +75261,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                 if ((h->type == OBJ_TABLE) && ((type_prim_id(av) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(av) == g_meta_type)))) {
                   res_2 = 0;
                 } else {
-                  if (h->type == OBJ_CLOSURE) {
-                    res_2 = (int)(h->aux != 0);
+                  if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                    res_2 = 0;
                   } else {
-                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                      res_2 = 0;
+                    if (h->type == OBJ_CLOSURE) {
+                      res_2 = (int)(h->aux != 0);
                     } else {
-                      res_2 = 1;
+                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                        res_2 = 0;
+                      } else {
+                        res_2 = 1;
+                      }
                     }
                   }
                 }
@@ -74881,13 +75328,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                     if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                       res_5 = 0;
                     } else {
-                      if (h->type == OBJ_CLOSURE) {
-                        res_5 = (int)(h->aux != 0);
+                      if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                        res_5 = 0;
                       } else {
-                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                          res_5 = 0;
+                        if (h->type == OBJ_CLOSURE) {
+                          res_5 = (int)(h->aux != 0);
                         } else {
-                          res_5 = 1;
+                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                            res_5 = 0;
+                          } else {
+                            res_5 = 1;
+                          }
                         }
                       }
                     }
@@ -74941,13 +75392,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                     if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                       res_7 = 0;
                     } else {
-                      if (h->type == OBJ_CLOSURE) {
-                        res_7 = (int)(h->aux != 0);
+                      if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                        res_7 = 0;
                       } else {
-                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                          res_7 = 0;
+                        if (h->type == OBJ_CLOSURE) {
+                          res_7 = (int)(h->aux != 0);
                         } else {
-                          res_7 = 1;
+                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                            res_7 = 0;
+                          } else {
+                            res_7 = 1;
+                          }
                         }
                       }
                     }
@@ -75018,13 +75473,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                 if ((h->type == OBJ_TABLE) && ((type_prim_id(bv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(bv) == g_meta_type)))) {
                   res_2 = 0;
                 } else {
-                  if (h->type == OBJ_CLOSURE) {
-                    res_2 = (int)(h->aux != 0);
+                  if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                    res_2 = 0;
                   } else {
-                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                      res_2 = 0;
+                    if (h->type == OBJ_CLOSURE) {
+                      res_2 = (int)(h->aux != 0);
                     } else {
-                      res_2 = 1;
+                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                        res_2 = 0;
+                      } else {
+                        res_2 = 1;
+                      }
                     }
                   }
                 }
@@ -75081,13 +75540,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                     if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                       res_5 = 0;
                     } else {
-                      if (h->type == OBJ_CLOSURE) {
-                        res_5 = (int)(h->aux != 0);
+                      if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                        res_5 = 0;
                       } else {
-                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                          res_5 = 0;
+                        if (h->type == OBJ_CLOSURE) {
+                          res_5 = (int)(h->aux != 0);
                         } else {
-                          res_5 = 1;
+                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                            res_5 = 0;
+                          } else {
+                            res_5 = 1;
+                          }
                         }
                       }
                     }
@@ -75141,13 +75604,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                     if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                       res_7 = 0;
                     } else {
-                      if (h->type == OBJ_CLOSURE) {
-                        res_7 = (int)(h->aux != 0);
+                      if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                        res_7 = 0;
                       } else {
-                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                          res_7 = 0;
+                        if (h->type == OBJ_CLOSURE) {
+                          res_7 = (int)(h->aux != 0);
                         } else {
-                          res_7 = 1;
+                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                            res_7 = 0;
+                          } else {
+                            res_7 = 1;
+                          }
                         }
                       }
                     }
@@ -75344,13 +75811,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                 if ((h->type == OBJ_TABLE) && ((type_prim_id(av) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(av) == g_meta_type)))) {
                   res_2 = 0;
                 } else {
-                  if (h->type == OBJ_CLOSURE) {
-                    res_2 = (int)(h->aux != 0);
+                  if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                    res_2 = 0;
                   } else {
-                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                      res_2 = 0;
+                    if (h->type == OBJ_CLOSURE) {
+                      res_2 = (int)(h->aux != 0);
                     } else {
-                      res_2 = 1;
+                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                        res_2 = 0;
+                      } else {
+                        res_2 = 1;
+                      }
                     }
                   }
                 }
@@ -75407,13 +75878,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                     if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                       res_5 = 0;
                     } else {
-                      if (h->type == OBJ_CLOSURE) {
-                        res_5 = (int)(h->aux != 0);
+                      if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                        res_5 = 0;
                       } else {
-                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                          res_5 = 0;
+                        if (h->type == OBJ_CLOSURE) {
+                          res_5 = (int)(h->aux != 0);
                         } else {
-                          res_5 = 1;
+                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                            res_5 = 0;
+                          } else {
+                            res_5 = 1;
+                          }
                         }
                       }
                     }
@@ -75467,13 +75942,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                     if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                       res_7 = 0;
                     } else {
-                      if (h->type == OBJ_CLOSURE) {
-                        res_7 = (int)(h->aux != 0);
+                      if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                        res_7 = 0;
                       } else {
-                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                          res_7 = 0;
+                        if (h->type == OBJ_CLOSURE) {
+                          res_7 = (int)(h->aux != 0);
                         } else {
-                          res_7 = 1;
+                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                            res_7 = 0;
+                          } else {
+                            res_7 = 1;
+                          }
                         }
                       }
                     }
@@ -75549,13 +76028,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                   if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                     res_2 = 0;
                   } else {
-                    if (h->type == OBJ_CLOSURE) {
-                      res_2 = (int)(h->aux != 0);
+                    if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                      res_2 = 0;
                     } else {
-                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                        res_2 = 0;
+                      if (h->type == OBJ_CLOSURE) {
+                        res_2 = (int)(h->aux != 0);
                       } else {
-                        res_2 = 1;
+                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                          res_2 = 0;
+                        } else {
+                          res_2 = 1;
+                        }
                       }
                     }
                   }
@@ -75612,13 +76095,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                       if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                         res_5 = 0;
                       } else {
-                        if (h->type == OBJ_CLOSURE) {
-                          res_5 = (int)(h->aux != 0);
+                        if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                          res_5 = 0;
                         } else {
-                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                            res_5 = 0;
+                          if (h->type == OBJ_CLOSURE) {
+                            res_5 = (int)(h->aux != 0);
                           } else {
-                            res_5 = 1;
+                            if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                              res_5 = 0;
+                            } else {
+                              res_5 = 1;
+                            }
                           }
                         }
                       }
@@ -75672,13 +76159,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                       if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_2) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_2) == g_meta_type)))) {
                         res_7 = 0;
                       } else {
-                        if (h->type == OBJ_CLOSURE) {
-                          res_7 = (int)(h->aux != 0);
+                        if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                          res_7 = 0;
                         } else {
-                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                            res_7 = 0;
+                          if (h->type == OBJ_CLOSURE) {
+                            res_7 = (int)(h->aux != 0);
                           } else {
-                            res_7 = 1;
+                            if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                              res_7 = 0;
+                            } else {
+                              res_7 = 1;
+                            }
                           }
                         }
                       }
@@ -75754,13 +76245,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                 if ((h->type == OBJ_TABLE) && ((type_prim_id(bv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(bv) == g_meta_type)))) {
                   res_2 = 0;
                 } else {
-                  if (h->type == OBJ_CLOSURE) {
-                    res_2 = (int)(h->aux != 0);
+                  if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                    res_2 = 0;
                   } else {
-                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                      res_2 = 0;
+                    if (h->type == OBJ_CLOSURE) {
+                      res_2 = (int)(h->aux != 0);
                     } else {
-                      res_2 = 1;
+                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                        res_2 = 0;
+                      } else {
+                        res_2 = 1;
+                      }
                     }
                   }
                 }
@@ -75817,13 +76312,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                     if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                       res_5 = 0;
                     } else {
-                      if (h->type == OBJ_CLOSURE) {
-                        res_5 = (int)(h->aux != 0);
+                      if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                        res_5 = 0;
                       } else {
-                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                          res_5 = 0;
+                        if (h->type == OBJ_CLOSURE) {
+                          res_5 = (int)(h->aux != 0);
                         } else {
-                          res_5 = 1;
+                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                            res_5 = 0;
+                          } else {
+                            res_5 = 1;
+                          }
                         }
                       }
                     }
@@ -75877,13 +76376,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                     if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                       res_7 = 0;
                     } else {
-                      if (h->type == OBJ_CLOSURE) {
-                        res_7 = (int)(h->aux != 0);
+                      if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                        res_7 = 0;
                       } else {
-                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                          res_7 = 0;
+                        if (h->type == OBJ_CLOSURE) {
+                          res_7 = (int)(h->aux != 0);
                         } else {
-                          res_7 = 1;
+                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                            res_7 = 0;
+                          } else {
+                            res_7 = 1;
+                          }
                         }
                       }
                     }
@@ -75959,13 +76462,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                   if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                     res_2 = 0;
                   } else {
-                    if (h->type == OBJ_CLOSURE) {
-                      res_2 = (int)(h->aux != 0);
+                    if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                      res_2 = 0;
                     } else {
-                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                        res_2 = 0;
+                      if (h->type == OBJ_CLOSURE) {
+                        res_2 = (int)(h->aux != 0);
                       } else {
-                        res_2 = 1;
+                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                          res_2 = 0;
+                        } else {
+                          res_2 = 1;
+                        }
                       }
                     }
                   }
@@ -76022,13 +76529,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                       if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                         res_5 = 0;
                       } else {
-                        if (h->type == OBJ_CLOSURE) {
-                          res_5 = (int)(h->aux != 0);
+                        if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                          res_5 = 0;
                         } else {
-                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                            res_5 = 0;
+                          if (h->type == OBJ_CLOSURE) {
+                            res_5 = (int)(h->aux != 0);
                           } else {
-                            res_5 = 1;
+                            if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                              res_5 = 0;
+                            } else {
+                              res_5 = 1;
+                            }
                           }
                         }
                       }
@@ -76082,13 +76593,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                       if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_2) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_2) == g_meta_type)))) {
                         res_7 = 0;
                       } else {
-                        if (h->type == OBJ_CLOSURE) {
-                          res_7 = (int)(h->aux != 0);
+                        if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                          res_7 = 0;
                         } else {
-                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                            res_7 = 0;
+                          if (h->type == OBJ_CLOSURE) {
+                            res_7 = (int)(h->aux != 0);
                           } else {
-                            res_7 = 1;
+                            if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                              res_7 = 0;
+                            } else {
+                              res_7 = 1;
+                            }
                           }
                         }
                       }
@@ -76983,13 +77498,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                 if ((h->type == OBJ_TABLE) && ((type_prim_id(av) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(av) == g_meta_type)))) {
                   res_2 = 0;
                 } else {
-                  if (h->type == OBJ_CLOSURE) {
-                    res_2 = (int)(h->aux != 0);
+                  if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                    res_2 = 0;
                   } else {
-                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                      res_2 = 0;
+                    if (h->type == OBJ_CLOSURE) {
+                      res_2 = (int)(h->aux != 0);
                     } else {
-                      res_2 = 1;
+                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                        res_2 = 0;
+                      } else {
+                        res_2 = 1;
+                      }
                     }
                   }
                 }
@@ -77046,13 +77565,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                     if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                       res_5 = 0;
                     } else {
-                      if (h->type == OBJ_CLOSURE) {
-                        res_5 = (int)(h->aux != 0);
+                      if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                        res_5 = 0;
                       } else {
-                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                          res_5 = 0;
+                        if (h->type == OBJ_CLOSURE) {
+                          res_5 = (int)(h->aux != 0);
                         } else {
-                          res_5 = 1;
+                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                            res_5 = 0;
+                          } else {
+                            res_5 = 1;
+                          }
                         }
                       }
                     }
@@ -77106,13 +77629,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                     if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                       res_7 = 0;
                     } else {
-                      if (h->type == OBJ_CLOSURE) {
-                        res_7 = (int)(h->aux != 0);
+                      if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                        res_7 = 0;
                       } else {
-                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                          res_7 = 0;
+                        if (h->type == OBJ_CLOSURE) {
+                          res_7 = (int)(h->aux != 0);
                         } else {
-                          res_7 = 1;
+                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                            res_7 = 0;
+                          } else {
+                            res_7 = 1;
+                          }
                         }
                       }
                     }
@@ -77183,13 +77710,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                 if ((h->type == OBJ_TABLE) && ((type_prim_id(bv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(bv) == g_meta_type)))) {
                   res_2 = 0;
                 } else {
-                  if (h->type == OBJ_CLOSURE) {
-                    res_2 = (int)(h->aux != 0);
+                  if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                    res_2 = 0;
                   } else {
-                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                      res_2 = 0;
+                    if (h->type == OBJ_CLOSURE) {
+                      res_2 = (int)(h->aux != 0);
                     } else {
-                      res_2 = 1;
+                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                        res_2 = 0;
+                      } else {
+                        res_2 = 1;
+                      }
                     }
                   }
                 }
@@ -77246,13 +77777,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                     if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                       res_5 = 0;
                     } else {
-                      if (h->type == OBJ_CLOSURE) {
-                        res_5 = (int)(h->aux != 0);
+                      if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                        res_5 = 0;
                       } else {
-                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                          res_5 = 0;
+                        if (h->type == OBJ_CLOSURE) {
+                          res_5 = (int)(h->aux != 0);
                         } else {
-                          res_5 = 1;
+                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                            res_5 = 0;
+                          } else {
+                            res_5 = 1;
+                          }
                         }
                       }
                     }
@@ -77306,13 +77841,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                     if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                       res_7 = 0;
                     } else {
-                      if (h->type == OBJ_CLOSURE) {
-                        res_7 = (int)(h->aux != 0);
+                      if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                        res_7 = 0;
                       } else {
-                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                          res_7 = 0;
+                        if (h->type == OBJ_CLOSURE) {
+                          res_7 = (int)(h->aux != 0);
                         } else {
-                          res_7 = 1;
+                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                            res_7 = 0;
+                          } else {
+                            res_7 = 1;
+                          }
                         }
                       }
                     }
@@ -77509,13 +78048,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                 if ((h->type == OBJ_TABLE) && ((type_prim_id(av) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(av) == g_meta_type)))) {
                   res_2 = 0;
                 } else {
-                  if (h->type == OBJ_CLOSURE) {
-                    res_2 = (int)(h->aux != 0);
+                  if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                    res_2 = 0;
                   } else {
-                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                      res_2 = 0;
+                    if (h->type == OBJ_CLOSURE) {
+                      res_2 = (int)(h->aux != 0);
                     } else {
-                      res_2 = 1;
+                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                        res_2 = 0;
+                      } else {
+                        res_2 = 1;
+                      }
                     }
                   }
                 }
@@ -77572,13 +78115,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                     if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                       res_5 = 0;
                     } else {
-                      if (h->type == OBJ_CLOSURE) {
-                        res_5 = (int)(h->aux != 0);
+                      if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                        res_5 = 0;
                       } else {
-                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                          res_5 = 0;
+                        if (h->type == OBJ_CLOSURE) {
+                          res_5 = (int)(h->aux != 0);
                         } else {
-                          res_5 = 1;
+                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                            res_5 = 0;
+                          } else {
+                            res_5 = 1;
+                          }
                         }
                       }
                     }
@@ -77632,13 +78179,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                     if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                       res_7 = 0;
                     } else {
-                      if (h->type == OBJ_CLOSURE) {
-                        res_7 = (int)(h->aux != 0);
+                      if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                        res_7 = 0;
                       } else {
-                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                          res_7 = 0;
+                        if (h->type == OBJ_CLOSURE) {
+                          res_7 = (int)(h->aux != 0);
                         } else {
-                          res_7 = 1;
+                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                            res_7 = 0;
+                          } else {
+                            res_7 = 1;
+                          }
                         }
                       }
                     }
@@ -77714,13 +78265,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                   if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                     res_2 = 0;
                   } else {
-                    if (h->type == OBJ_CLOSURE) {
-                      res_2 = (int)(h->aux != 0);
+                    if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                      res_2 = 0;
                     } else {
-                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                        res_2 = 0;
+                      if (h->type == OBJ_CLOSURE) {
+                        res_2 = (int)(h->aux != 0);
                       } else {
-                        res_2 = 1;
+                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                          res_2 = 0;
+                        } else {
+                          res_2 = 1;
+                        }
                       }
                     }
                   }
@@ -77777,13 +78332,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                       if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                         res_5 = 0;
                       } else {
-                        if (h->type == OBJ_CLOSURE) {
-                          res_5 = (int)(h->aux != 0);
+                        if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                          res_5 = 0;
                         } else {
-                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                            res_5 = 0;
+                          if (h->type == OBJ_CLOSURE) {
+                            res_5 = (int)(h->aux != 0);
                           } else {
-                            res_5 = 1;
+                            if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                              res_5 = 0;
+                            } else {
+                              res_5 = 1;
+                            }
                           }
                         }
                       }
@@ -77837,13 +78396,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                       if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_2) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_2) == g_meta_type)))) {
                         res_7 = 0;
                       } else {
-                        if (h->type == OBJ_CLOSURE) {
-                          res_7 = (int)(h->aux != 0);
+                        if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                          res_7 = 0;
                         } else {
-                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                            res_7 = 0;
+                          if (h->type == OBJ_CLOSURE) {
+                            res_7 = (int)(h->aux != 0);
                           } else {
-                            res_7 = 1;
+                            if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                              res_7 = 0;
+                            } else {
+                              res_7 = 1;
+                            }
                           }
                         }
                       }
@@ -77919,13 +78482,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                 if ((h->type == OBJ_TABLE) && ((type_prim_id(bv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(bv) == g_meta_type)))) {
                   res_2 = 0;
                 } else {
-                  if (h->type == OBJ_CLOSURE) {
-                    res_2 = (int)(h->aux != 0);
+                  if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                    res_2 = 0;
                   } else {
-                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                      res_2 = 0;
+                    if (h->type == OBJ_CLOSURE) {
+                      res_2 = (int)(h->aux != 0);
                     } else {
-                      res_2 = 1;
+                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                        res_2 = 0;
+                      } else {
+                        res_2 = 1;
+                      }
                     }
                   }
                 }
@@ -77982,13 +78549,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                     if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                       res_5 = 0;
                     } else {
-                      if (h->type == OBJ_CLOSURE) {
-                        res_5 = (int)(h->aux != 0);
+                      if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                        res_5 = 0;
                       } else {
-                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                          res_5 = 0;
+                        if (h->type == OBJ_CLOSURE) {
+                          res_5 = (int)(h->aux != 0);
                         } else {
-                          res_5 = 1;
+                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                            res_5 = 0;
+                          } else {
+                            res_5 = 1;
+                          }
                         }
                       }
                     }
@@ -78042,13 +78613,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                     if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                       res_7 = 0;
                     } else {
-                      if (h->type == OBJ_CLOSURE) {
-                        res_7 = (int)(h->aux != 0);
+                      if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                        res_7 = 0;
                       } else {
-                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                          res_7 = 0;
+                        if (h->type == OBJ_CLOSURE) {
+                          res_7 = (int)(h->aux != 0);
                         } else {
-                          res_7 = 1;
+                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                            res_7 = 0;
+                          } else {
+                            res_7 = 1;
+                          }
                         }
                       }
                     }
@@ -78124,13 +78699,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                   if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                     res_2 = 0;
                   } else {
-                    if (h->type == OBJ_CLOSURE) {
-                      res_2 = (int)(h->aux != 0);
+                    if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                      res_2 = 0;
                     } else {
-                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                        res_2 = 0;
+                      if (h->type == OBJ_CLOSURE) {
+                        res_2 = (int)(h->aux != 0);
                       } else {
-                        res_2 = 1;
+                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                          res_2 = 0;
+                        } else {
+                          res_2 = 1;
+                        }
                       }
                     }
                   }
@@ -78187,13 +78766,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                       if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                         res_5 = 0;
                       } else {
-                        if (h->type == OBJ_CLOSURE) {
-                          res_5 = (int)(h->aux != 0);
+                        if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                          res_5 = 0;
                         } else {
-                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                            res_5 = 0;
+                          if (h->type == OBJ_CLOSURE) {
+                            res_5 = (int)(h->aux != 0);
                           } else {
-                            res_5 = 1;
+                            if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                              res_5 = 0;
+                            } else {
+                              res_5 = 1;
+                            }
                           }
                         }
                       }
@@ -78247,13 +78830,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                       if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_2) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_2) == g_meta_type)))) {
                         res_7 = 0;
                       } else {
-                        if (h->type == OBJ_CLOSURE) {
-                          res_7 = (int)(h->aux != 0);
+                        if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                          res_7 = 0;
                         } else {
-                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                            res_7 = 0;
+                          if (h->type == OBJ_CLOSURE) {
+                            res_7 = (int)(h->aux != 0);
                           } else {
-                            res_7 = 1;
+                            if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                              res_7 = 0;
+                            } else {
+                              res_7 = 1;
+                            }
                           }
                         }
                       }
@@ -79392,13 +79979,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                 if ((h->type == OBJ_TABLE) && ((type_prim_id(av) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(av) == g_meta_type)))) {
                   res_2 = 0;
                 } else {
-                  if (h->type == OBJ_CLOSURE) {
-                    res_2 = (int)(h->aux != 0);
+                  if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                    res_2 = 0;
                   } else {
-                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                      res_2 = 0;
+                    if (h->type == OBJ_CLOSURE) {
+                      res_2 = (int)(h->aux != 0);
                     } else {
-                      res_2 = 1;
+                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                        res_2 = 0;
+                      } else {
+                        res_2 = 1;
+                      }
                     }
                   }
                 }
@@ -79455,13 +80046,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                     if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                       res_5 = 0;
                     } else {
-                      if (h->type == OBJ_CLOSURE) {
-                        res_5 = (int)(h->aux != 0);
+                      if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                        res_5 = 0;
                       } else {
-                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                          res_5 = 0;
+                        if (h->type == OBJ_CLOSURE) {
+                          res_5 = (int)(h->aux != 0);
                         } else {
-                          res_5 = 1;
+                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                            res_5 = 0;
+                          } else {
+                            res_5 = 1;
+                          }
                         }
                       }
                     }
@@ -79515,13 +80110,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                     if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                       res_7 = 0;
                     } else {
-                      if (h->type == OBJ_CLOSURE) {
-                        res_7 = (int)(h->aux != 0);
+                      if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                        res_7 = 0;
                       } else {
-                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                          res_7 = 0;
+                        if (h->type == OBJ_CLOSURE) {
+                          res_7 = (int)(h->aux != 0);
                         } else {
-                          res_7 = 1;
+                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                            res_7 = 0;
+                          } else {
+                            res_7 = 1;
+                          }
                         }
                       }
                     }
@@ -79592,13 +80191,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                 if ((h->type == OBJ_TABLE) && ((type_prim_id(bv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(bv) == g_meta_type)))) {
                   res_2 = 0;
                 } else {
-                  if (h->type == OBJ_CLOSURE) {
-                    res_2 = (int)(h->aux != 0);
+                  if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                    res_2 = 0;
                   } else {
-                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                      res_2 = 0;
+                    if (h->type == OBJ_CLOSURE) {
+                      res_2 = (int)(h->aux != 0);
                     } else {
-                      res_2 = 1;
+                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                        res_2 = 0;
+                      } else {
+                        res_2 = 1;
+                      }
                     }
                   }
                 }
@@ -79655,13 +80258,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                     if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                       res_5 = 0;
                     } else {
-                      if (h->type == OBJ_CLOSURE) {
-                        res_5 = (int)(h->aux != 0);
+                      if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                        res_5 = 0;
                       } else {
-                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                          res_5 = 0;
+                        if (h->type == OBJ_CLOSURE) {
+                          res_5 = (int)(h->aux != 0);
                         } else {
-                          res_5 = 1;
+                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                            res_5 = 0;
+                          } else {
+                            res_5 = 1;
+                          }
                         }
                       }
                     }
@@ -79715,13 +80322,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                     if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                       res_7 = 0;
                     } else {
-                      if (h->type == OBJ_CLOSURE) {
-                        res_7 = (int)(h->aux != 0);
+                      if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                        res_7 = 0;
                       } else {
-                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                          res_7 = 0;
+                        if (h->type == OBJ_CLOSURE) {
+                          res_7 = (int)(h->aux != 0);
                         } else {
-                          res_7 = 1;
+                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                            res_7 = 0;
+                          } else {
+                            res_7 = 1;
+                          }
                         }
                       }
                     }
@@ -79918,13 +80529,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                 if ((h->type == OBJ_TABLE) && ((type_prim_id(av) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(av) == g_meta_type)))) {
                   res_2 = 0;
                 } else {
-                  if (h->type == OBJ_CLOSURE) {
-                    res_2 = (int)(h->aux != 0);
+                  if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                    res_2 = 0;
                   } else {
-                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                      res_2 = 0;
+                    if (h->type == OBJ_CLOSURE) {
+                      res_2 = (int)(h->aux != 0);
                     } else {
-                      res_2 = 1;
+                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                        res_2 = 0;
+                      } else {
+                        res_2 = 1;
+                      }
                     }
                   }
                 }
@@ -79981,13 +80596,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                     if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                       res_5 = 0;
                     } else {
-                      if (h->type == OBJ_CLOSURE) {
-                        res_5 = (int)(h->aux != 0);
+                      if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                        res_5 = 0;
                       } else {
-                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                          res_5 = 0;
+                        if (h->type == OBJ_CLOSURE) {
+                          res_5 = (int)(h->aux != 0);
                         } else {
-                          res_5 = 1;
+                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                            res_5 = 0;
+                          } else {
+                            res_5 = 1;
+                          }
                         }
                       }
                     }
@@ -80041,13 +80660,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                     if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                       res_7 = 0;
                     } else {
-                      if (h->type == OBJ_CLOSURE) {
-                        res_7 = (int)(h->aux != 0);
+                      if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                        res_7 = 0;
                       } else {
-                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                          res_7 = 0;
+                        if (h->type == OBJ_CLOSURE) {
+                          res_7 = (int)(h->aux != 0);
                         } else {
-                          res_7 = 1;
+                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                            res_7 = 0;
+                          } else {
+                            res_7 = 1;
+                          }
                         }
                       }
                     }
@@ -80123,13 +80746,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                   if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                     res_2 = 0;
                   } else {
-                    if (h->type == OBJ_CLOSURE) {
-                      res_2 = (int)(h->aux != 0);
+                    if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                      res_2 = 0;
                     } else {
-                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                        res_2 = 0;
+                      if (h->type == OBJ_CLOSURE) {
+                        res_2 = (int)(h->aux != 0);
                       } else {
-                        res_2 = 1;
+                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                          res_2 = 0;
+                        } else {
+                          res_2 = 1;
+                        }
                       }
                     }
                   }
@@ -80186,13 +80813,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                       if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                         res_5 = 0;
                       } else {
-                        if (h->type == OBJ_CLOSURE) {
-                          res_5 = (int)(h->aux != 0);
+                        if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                          res_5 = 0;
                         } else {
-                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                            res_5 = 0;
+                          if (h->type == OBJ_CLOSURE) {
+                            res_5 = (int)(h->aux != 0);
                           } else {
-                            res_5 = 1;
+                            if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                              res_5 = 0;
+                            } else {
+                              res_5 = 1;
+                            }
                           }
                         }
                       }
@@ -80246,13 +80877,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                       if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_2) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_2) == g_meta_type)))) {
                         res_7 = 0;
                       } else {
-                        if (h->type == OBJ_CLOSURE) {
-                          res_7 = (int)(h->aux != 0);
+                        if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                          res_7 = 0;
                         } else {
-                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                            res_7 = 0;
+                          if (h->type == OBJ_CLOSURE) {
+                            res_7 = (int)(h->aux != 0);
                           } else {
-                            res_7 = 1;
+                            if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                              res_7 = 0;
+                            } else {
+                              res_7 = 1;
+                            }
                           }
                         }
                       }
@@ -80328,13 +80963,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                 if ((h->type == OBJ_TABLE) && ((type_prim_id(bv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(bv) == g_meta_type)))) {
                   res_2 = 0;
                 } else {
-                  if (h->type == OBJ_CLOSURE) {
-                    res_2 = (int)(h->aux != 0);
+                  if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                    res_2 = 0;
                   } else {
-                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                      res_2 = 0;
+                    if (h->type == OBJ_CLOSURE) {
+                      res_2 = (int)(h->aux != 0);
                     } else {
-                      res_2 = 1;
+                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                        res_2 = 0;
+                      } else {
+                        res_2 = 1;
+                      }
                     }
                   }
                 }
@@ -80391,13 +81030,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                     if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                       res_5 = 0;
                     } else {
-                      if (h->type == OBJ_CLOSURE) {
-                        res_5 = (int)(h->aux != 0);
+                      if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                        res_5 = 0;
                       } else {
-                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                          res_5 = 0;
+                        if (h->type == OBJ_CLOSURE) {
+                          res_5 = (int)(h->aux != 0);
                         } else {
-                          res_5 = 1;
+                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                            res_5 = 0;
+                          } else {
+                            res_5 = 1;
+                          }
                         }
                       }
                     }
@@ -80451,13 +81094,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                     if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                       res_7 = 0;
                     } else {
-                      if (h->type == OBJ_CLOSURE) {
-                        res_7 = (int)(h->aux != 0);
+                      if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                        res_7 = 0;
                       } else {
-                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                          res_7 = 0;
+                        if (h->type == OBJ_CLOSURE) {
+                          res_7 = (int)(h->aux != 0);
                         } else {
-                          res_7 = 1;
+                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                            res_7 = 0;
+                          } else {
+                            res_7 = 1;
+                          }
                         }
                       }
                     }
@@ -80533,13 +81180,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                   if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                     res_2 = 0;
                   } else {
-                    if (h->type == OBJ_CLOSURE) {
-                      res_2 = (int)(h->aux != 0);
+                    if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                      res_2 = 0;
                     } else {
-                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                        res_2 = 0;
+                      if (h->type == OBJ_CLOSURE) {
+                        res_2 = (int)(h->aux != 0);
                       } else {
-                        res_2 = 1;
+                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                          res_2 = 0;
+                        } else {
+                          res_2 = 1;
+                        }
                       }
                     }
                   }
@@ -80596,13 +81247,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                       if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                         res_5 = 0;
                       } else {
-                        if (h->type == OBJ_CLOSURE) {
-                          res_5 = (int)(h->aux != 0);
+                        if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                          res_5 = 0;
                         } else {
-                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                            res_5 = 0;
+                          if (h->type == OBJ_CLOSURE) {
+                            res_5 = (int)(h->aux != 0);
                           } else {
-                            res_5 = 1;
+                            if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                              res_5 = 0;
+                            } else {
+                              res_5 = 1;
+                            }
                           }
                         }
                       }
@@ -80656,13 +81311,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                       if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_2) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_2) == g_meta_type)))) {
                         res_7 = 0;
                       } else {
-                        if (h->type == OBJ_CLOSURE) {
-                          res_7 = (int)(h->aux != 0);
+                        if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                          res_7 = 0;
                         } else {
-                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                            res_7 = 0;
+                          if (h->type == OBJ_CLOSURE) {
+                            res_7 = (int)(h->aux != 0);
                           } else {
-                            res_7 = 1;
+                            if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                              res_7 = 0;
+                            } else {
+                              res_7 = 1;
+                            }
                           }
                         }
                       }
@@ -81781,13 +82440,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                   if ((h->type == OBJ_TABLE) && ((type_prim_id(av) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(av) == g_meta_type)))) {
                     res_2 = 0;
                   } else {
-                    if (h->type == OBJ_CLOSURE) {
-                      res_2 = (int)(h->aux != 0);
+                    if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                      res_2 = 0;
                     } else {
-                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                        res_2 = 0;
+                      if (h->type == OBJ_CLOSURE) {
+                        res_2 = (int)(h->aux != 0);
                       } else {
-                        res_2 = 1;
+                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                          res_2 = 0;
+                        } else {
+                          res_2 = 1;
+                        }
                       }
                     }
                   }
@@ -81844,13 +82507,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                       if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                         res_5 = 0;
                       } else {
-                        if (h->type == OBJ_CLOSURE) {
-                          res_5 = (int)(h->aux != 0);
+                        if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                          res_5 = 0;
                         } else {
-                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                            res_5 = 0;
+                          if (h->type == OBJ_CLOSURE) {
+                            res_5 = (int)(h->aux != 0);
                           } else {
-                            res_5 = 1;
+                            if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                              res_5 = 0;
+                            } else {
+                              res_5 = 1;
+                            }
                           }
                         }
                       }
@@ -81904,13 +82571,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                       if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                         res_7 = 0;
                       } else {
-                        if (h->type == OBJ_CLOSURE) {
-                          res_7 = (int)(h->aux != 0);
+                        if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                          res_7 = 0;
                         } else {
-                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                            res_7 = 0;
+                          if (h->type == OBJ_CLOSURE) {
+                            res_7 = (int)(h->aux != 0);
                           } else {
-                            res_7 = 1;
+                            if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                              res_7 = 0;
+                            } else {
+                              res_7 = 1;
+                            }
                           }
                         }
                       }
@@ -82101,13 +82772,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                     if ((h->type == OBJ_TABLE) && ((type_prim_id(sa) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(sa) == g_meta_type)))) {
                       res_2 = 0;
                     } else {
-                      if (h->type == OBJ_CLOSURE) {
-                        res_2 = (int)(h->aux != 0);
+                      if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                        res_2 = 0;
                       } else {
-                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                          res_2 = 0;
+                        if (h->type == OBJ_CLOSURE) {
+                          res_2 = (int)(h->aux != 0);
                         } else {
-                          res_2 = 1;
+                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                            res_2 = 0;
+                          } else {
+                            res_2 = 1;
+                          }
                         }
                       }
                     }
@@ -82164,13 +82839,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                         if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                           res_5 = 0;
                         } else {
-                          if (h->type == OBJ_CLOSURE) {
-                            res_5 = (int)(h->aux != 0);
+                          if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                            res_5 = 0;
                           } else {
-                            if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                              res_5 = 0;
+                            if (h->type == OBJ_CLOSURE) {
+                              res_5 = (int)(h->aux != 0);
                             } else {
-                              res_5 = 1;
+                              if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                res_5 = 0;
+                              } else {
+                                res_5 = 1;
+                              }
                             }
                           }
                         }
@@ -82224,13 +82903,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                         if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                           res_7 = 0;
                         } else {
-                          if (h->type == OBJ_CLOSURE) {
-                            res_7 = (int)(h->aux != 0);
+                          if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                            res_7 = 0;
                           } else {
-                            if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                              res_7 = 0;
+                            if (h->type == OBJ_CLOSURE) {
+                              res_7 = (int)(h->aux != 0);
                             } else {
-                              res_7 = 1;
+                              if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                res_7 = 0;
+                              } else {
+                                res_7 = 1;
+                              }
                             }
                           }
                         }
@@ -98133,13 +98816,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                 if ((h->type == OBJ_TABLE) && ((type_prim_id(g) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(g) == g_meta_type)))) {
                   res_3 = 0;
                 } else {
-                  if (h->type == OBJ_CLOSURE) {
-                    res_3 = (int)(h->aux != 0);
+                  if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                    res_3 = 0;
                   } else {
-                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                      res_3 = 0;
+                    if (h->type == OBJ_CLOSURE) {
+                      res_3 = (int)(h->aux != 0);
                     } else {
-                      res_3 = 1;
+                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                        res_3 = 0;
+                      } else {
+                        res_3 = 1;
+                      }
                     }
                   }
                 }
@@ -99760,13 +100447,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                 if ((h->type == OBJ_TABLE) && ((type_prim_id(g) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(g) == g_meta_type)))) {
                   res_3 = 0;
                 } else {
-                  if (h->type == OBJ_CLOSURE) {
-                    res_3 = (int)(h->aux != 0);
+                  if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                    res_3 = 0;
                   } else {
-                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                      res_3 = 0;
+                    if (h->type == OBJ_CLOSURE) {
+                      res_3 = (int)(h->aux != 0);
                     } else {
-                      res_3 = 1;
+                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                        res_3 = 0;
+                      } else {
+                        res_3 = 1;
+                      }
                     }
                   }
                 }
@@ -100929,13 +101620,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                 if ((h->type == OBJ_TABLE) && ((type_prim_id(g) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(g) == g_meta_type)))) {
                   res_3 = 0;
                 } else {
-                  if (h->type == OBJ_CLOSURE) {
-                    res_3 = (int)(h->aux != 0);
+                  if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                    res_3 = 0;
                   } else {
-                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                      res_3 = 0;
+                    if (h->type == OBJ_CLOSURE) {
+                      res_3 = (int)(h->aux != 0);
                     } else {
-                      res_3 = 1;
+                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                        res_3 = 0;
+                      } else {
+                        res_3 = 1;
+                      }
                     }
                   }
                 }
@@ -101891,13 +102586,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                     if ((h->type == OBJ_TABLE) && ((type_prim_id(ty) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(ty) == g_meta_type)))) {
                       res_2 = 0;
                     } else {
-                      if (h->type == OBJ_CLOSURE) {
-                        res_2 = (int)(h->aux != 0);
+                      if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                        res_2 = 0;
                       } else {
-                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                          res_2 = 0;
+                        if (h->type == OBJ_CLOSURE) {
+                          res_2 = (int)(h->aux != 0);
                         } else {
-                          res_2 = 1;
+                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                            res_2 = 0;
+                          } else {
+                            res_2 = 1;
+                          }
                         }
                       }
                     }
@@ -102203,13 +102902,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                 if ((h->type == OBJ_TABLE) && ((type_prim_id(v) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(v) == g_meta_type)))) {
                   res_2 = 0;
                 } else {
-                  if (h->type == OBJ_CLOSURE) {
-                    res_2 = (int)(h->aux != 0);
+                  if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                    res_2 = 0;
                   } else {
-                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                      res_2 = 0;
+                    if (h->type == OBJ_CLOSURE) {
+                      res_2 = (int)(h->aux != 0);
                     } else {
-                      res_2 = 1;
+                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                        res_2 = 0;
+                      } else {
+                        res_2 = 1;
+                      }
                     }
                   }
                 }
@@ -102247,13 +102950,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                     if ((h->type == OBJ_TABLE) && ((type_prim_id(ty) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(ty) == g_meta_type)))) {
                       res_4 = 0;
                     } else {
-                      if (h->type == OBJ_CLOSURE) {
-                        res_4 = (int)(h->aux != 0);
+                      if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                        res_4 = 0;
                       } else {
-                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                          res_4 = 0;
+                        if (h->type == OBJ_CLOSURE) {
+                          res_4 = (int)(h->aux != 0);
                         } else {
-                          res_4 = 1;
+                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                            res_4 = 0;
+                          } else {
+                            res_4 = 1;
+                          }
                         }
                       }
                     }
@@ -102310,13 +103017,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                         if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                           res_7 = 0;
                         } else {
-                          if (h->type == OBJ_CLOSURE) {
-                            res_7 = (int)(h->aux != 0);
+                          if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                            res_7 = 0;
                           } else {
-                            if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                              res_7 = 0;
+                            if (h->type == OBJ_CLOSURE) {
+                              res_7 = (int)(h->aux != 0);
                             } else {
-                              res_7 = 1;
+                              if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                res_7 = 0;
+                              } else {
+                                res_7 = 1;
+                              }
                             }
                           }
                         }
@@ -102370,13 +103081,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                         if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                           res_9 = 0;
                         } else {
-                          if (h->type == OBJ_CLOSURE) {
-                            res_9 = (int)(h->aux != 0);
+                          if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                            res_9 = 0;
                           } else {
-                            if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                              res_9 = 0;
+                            if (h->type == OBJ_CLOSURE) {
+                              res_9 = (int)(h->aux != 0);
                             } else {
-                              res_9 = 1;
+                              if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                res_9 = 0;
+                              } else {
+                                res_9 = 1;
+                              }
                             }
                           }
                         }
@@ -102811,13 +103526,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                           if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                             res_3 = 0;
                           } else {
-                            if (h->type == OBJ_CLOSURE) {
-                              res_3 = (int)(h->aux != 0);
+                            if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                              res_3 = 0;
                             } else {
-                              if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                                res_3 = 0;
+                              if (h->type == OBJ_CLOSURE) {
+                                res_3 = (int)(h->aux != 0);
                               } else {
-                                res_3 = 1;
+                                if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                  res_3 = 0;
+                                } else {
+                                  res_3 = 1;
+                                }
                               }
                             }
                           }
@@ -102874,13 +103593,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                               if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                                 res_6 = 0;
                               } else {
-                                if (h->type == OBJ_CLOSURE) {
-                                  res_6 = (int)(h->aux != 0);
+                                if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                                  res_6 = 0;
                                 } else {
-                                  if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                                    res_6 = 0;
+                                  if (h->type == OBJ_CLOSURE) {
+                                    res_6 = (int)(h->aux != 0);
                                   } else {
-                                    res_6 = 1;
+                                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                      res_6 = 0;
+                                    } else {
+                                      res_6 = 1;
+                                    }
                                   }
                                 }
                               }
@@ -102934,13 +103657,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                               if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_2) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_2) == g_meta_type)))) {
                                 res_8 = 0;
                               } else {
-                                if (h->type == OBJ_CLOSURE) {
-                                  res_8 = (int)(h->aux != 0);
+                                if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                                  res_8 = 0;
                                 } else {
-                                  if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                                    res_8 = 0;
+                                  if (h->type == OBJ_CLOSURE) {
+                                    res_8 = (int)(h->aux != 0);
                                   } else {
-                                    res_8 = 1;
+                                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                      res_8 = 0;
+                                    } else {
+                                      res_8 = 1;
+                                    }
                                   }
                                 }
                               }
@@ -103011,13 +103738,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                           if ((h->type == OBJ_TABLE) && ((type_prim_id(ty) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(ty) == g_meta_type)))) {
                             res_3 = 0;
                           } else {
-                            if (h->type == OBJ_CLOSURE) {
-                              res_3 = (int)(h->aux != 0);
+                            if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                              res_3 = 0;
                             } else {
-                              if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                                res_3 = 0;
+                              if (h->type == OBJ_CLOSURE) {
+                                res_3 = (int)(h->aux != 0);
                               } else {
-                                res_3 = 1;
+                                if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                  res_3 = 0;
+                                } else {
+                                  res_3 = 1;
+                                }
                               }
                             }
                           }
@@ -103074,13 +103805,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                               if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                                 res_6 = 0;
                               } else {
-                                if (h->type == OBJ_CLOSURE) {
-                                  res_6 = (int)(h->aux != 0);
+                                if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                                  res_6 = 0;
                                 } else {
-                                  if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                                    res_6 = 0;
+                                  if (h->type == OBJ_CLOSURE) {
+                                    res_6 = (int)(h->aux != 0);
                                   } else {
-                                    res_6 = 1;
+                                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                      res_6 = 0;
+                                    } else {
+                                      res_6 = 1;
+                                    }
                                   }
                                 }
                               }
@@ -103134,13 +103869,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                               if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_2) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_2) == g_meta_type)))) {
                                 res_8 = 0;
                               } else {
-                                if (h->type == OBJ_CLOSURE) {
-                                  res_8 = (int)(h->aux != 0);
+                                if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                                  res_8 = 0;
                                 } else {
-                                  if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                                    res_8 = 0;
+                                  if (h->type == OBJ_CLOSURE) {
+                                    res_8 = (int)(h->aux != 0);
                                   } else {
-                                    res_8 = 1;
+                                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                      res_8 = 0;
+                                    } else {
+                                      res_8 = 1;
+                                    }
                                   }
                                 }
                               }
@@ -104466,13 +105205,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                     if ((h->type == OBJ_TABLE) && ((type_prim_id(ty) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(ty) == g_meta_type)))) {
                       res_2 = 0;
                     } else {
-                      if (h->type == OBJ_CLOSURE) {
-                        res_2 = (int)(h->aux != 0);
+                      if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                        res_2 = 0;
                       } else {
-                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                          res_2 = 0;
+                        if (h->type == OBJ_CLOSURE) {
+                          res_2 = (int)(h->aux != 0);
                         } else {
-                          res_2 = 1;
+                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                            res_2 = 0;
+                          } else {
+                            res_2 = 1;
+                          }
                         }
                       }
                     }
@@ -104658,13 +105401,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                 if ((h->type == OBJ_TABLE) && ((type_prim_id(v) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(v) == g_meta_type)))) {
                   res_2 = 0;
                 } else {
-                  if (h->type == OBJ_CLOSURE) {
-                    res_2 = (int)(h->aux != 0);
+                  if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                    res_2 = 0;
                   } else {
-                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                      res_2 = 0;
+                    if (h->type == OBJ_CLOSURE) {
+                      res_2 = (int)(h->aux != 0);
                     } else {
-                      res_2 = 1;
+                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                        res_2 = 0;
+                      } else {
+                        res_2 = 1;
+                      }
                     }
                   }
                 }
@@ -104702,13 +105449,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                     if ((h->type == OBJ_TABLE) && ((type_prim_id(ty) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(ty) == g_meta_type)))) {
                       res_4 = 0;
                     } else {
-                      if (h->type == OBJ_CLOSURE) {
-                        res_4 = (int)(h->aux != 0);
+                      if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                        res_4 = 0;
                       } else {
-                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                          res_4 = 0;
+                        if (h->type == OBJ_CLOSURE) {
+                          res_4 = (int)(h->aux != 0);
                         } else {
-                          res_4 = 1;
+                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                            res_4 = 0;
+                          } else {
+                            res_4 = 1;
+                          }
                         }
                       }
                     }
@@ -104765,13 +105516,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                         if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                           res_7 = 0;
                         } else {
-                          if (h->type == OBJ_CLOSURE) {
-                            res_7 = (int)(h->aux != 0);
+                          if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                            res_7 = 0;
                           } else {
-                            if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                              res_7 = 0;
+                            if (h->type == OBJ_CLOSURE) {
+                              res_7 = (int)(h->aux != 0);
                             } else {
-                              res_7 = 1;
+                              if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                res_7 = 0;
+                              } else {
+                                res_7 = 1;
+                              }
                             }
                           }
                         }
@@ -104825,13 +105580,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                         if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                           res_9 = 0;
                         } else {
-                          if (h->type == OBJ_CLOSURE) {
-                            res_9 = (int)(h->aux != 0);
+                          if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                            res_9 = 0;
                           } else {
-                            if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                              res_9 = 0;
+                            if (h->type == OBJ_CLOSURE) {
+                              res_9 = (int)(h->aux != 0);
                             } else {
-                              res_9 = 1;
+                              if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                res_9 = 0;
+                              } else {
+                                res_9 = 1;
+                              }
                             }
                           }
                         }
@@ -105266,13 +106025,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                           if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                             res_3 = 0;
                           } else {
-                            if (h->type == OBJ_CLOSURE) {
-                              res_3 = (int)(h->aux != 0);
+                            if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                              res_3 = 0;
                             } else {
-                              if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                                res_3 = 0;
+                              if (h->type == OBJ_CLOSURE) {
+                                res_3 = (int)(h->aux != 0);
                               } else {
-                                res_3 = 1;
+                                if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                  res_3 = 0;
+                                } else {
+                                  res_3 = 1;
+                                }
                               }
                             }
                           }
@@ -105329,13 +106092,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                               if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                                 res_6 = 0;
                               } else {
-                                if (h->type == OBJ_CLOSURE) {
-                                  res_6 = (int)(h->aux != 0);
+                                if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                                  res_6 = 0;
                                 } else {
-                                  if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                                    res_6 = 0;
+                                  if (h->type == OBJ_CLOSURE) {
+                                    res_6 = (int)(h->aux != 0);
                                   } else {
-                                    res_6 = 1;
+                                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                      res_6 = 0;
+                                    } else {
+                                      res_6 = 1;
+                                    }
                                   }
                                 }
                               }
@@ -105389,13 +106156,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                               if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_2) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_2) == g_meta_type)))) {
                                 res_8 = 0;
                               } else {
-                                if (h->type == OBJ_CLOSURE) {
-                                  res_8 = (int)(h->aux != 0);
+                                if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                                  res_8 = 0;
                                 } else {
-                                  if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                                    res_8 = 0;
+                                  if (h->type == OBJ_CLOSURE) {
+                                    res_8 = (int)(h->aux != 0);
                                   } else {
-                                    res_8 = 1;
+                                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                      res_8 = 0;
+                                    } else {
+                                      res_8 = 1;
+                                    }
                                   }
                                 }
                               }
@@ -105466,13 +106237,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                           if ((h->type == OBJ_TABLE) && ((type_prim_id(ty) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(ty) == g_meta_type)))) {
                             res_3 = 0;
                           } else {
-                            if (h->type == OBJ_CLOSURE) {
-                              res_3 = (int)(h->aux != 0);
+                            if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                              res_3 = 0;
                             } else {
-                              if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                                res_3 = 0;
+                              if (h->type == OBJ_CLOSURE) {
+                                res_3 = (int)(h->aux != 0);
                               } else {
-                                res_3 = 1;
+                                if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                  res_3 = 0;
+                                } else {
+                                  res_3 = 1;
+                                }
                               }
                             }
                           }
@@ -105529,13 +106304,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                               if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                                 res_6 = 0;
                               } else {
-                                if (h->type == OBJ_CLOSURE) {
-                                  res_6 = (int)(h->aux != 0);
+                                if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                                  res_6 = 0;
                                 } else {
-                                  if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                                    res_6 = 0;
+                                  if (h->type == OBJ_CLOSURE) {
+                                    res_6 = (int)(h->aux != 0);
                                   } else {
-                                    res_6 = 1;
+                                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                      res_6 = 0;
+                                    } else {
+                                      res_6 = 1;
+                                    }
                                   }
                                 }
                               }
@@ -105589,13 +106368,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                               if ((h->type == OBJ_TABLE) && ((type_prim_id(vv_2) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_2) == g_meta_type)))) {
                                 res_8 = 0;
                               } else {
-                                if (h->type == OBJ_CLOSURE) {
-                                  res_8 = (int)(h->aux != 0);
+                                if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                                  res_8 = 0;
                                 } else {
-                                  if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                                    res_8 = 0;
+                                  if (h->type == OBJ_CLOSURE) {
+                                    res_8 = (int)(h->aux != 0);
                                   } else {
-                                    res_8 = 1;
+                                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                      res_8 = 0;
+                                    } else {
+                                      res_8 = 1;
+                                    }
                                   }
                                 }
                               }
@@ -106856,13 +107639,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                         if ((h_1->type == OBJ_TABLE) && ((type_prim_id(mw) >= 0) || ((h_1->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(mw) == g_meta_type)))) {
                           res_4 = 0;
                         } else {
-                          if (h_1->type == OBJ_CLOSURE) {
-                            res_4 = (int)(h_1->aux != 0);
+                          if ((h_1->type == OBJ_GROW) && ((h_1->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                            res_4 = 0;
                           } else {
-                            if ((h_1->type == OBJ_ACTOR) && ((h_1->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                              res_4 = 0;
+                            if (h_1->type == OBJ_CLOSURE) {
+                              res_4 = (int)(h_1->aux != 0);
                             } else {
-                              res_4 = 1;
+                              if ((h_1->type == OBJ_ACTOR) && ((h_1->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                res_4 = 0;
+                              } else {
+                                res_4 = 1;
+                              }
                             }
                           }
                         }
@@ -106913,13 +107700,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                   if ((h_1->type == OBJ_TABLE) && ((type_prim_id(o) >= 0) || ((h_1->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(o) == g_meta_type)))) {
                     res_3 = 0;
                   } else {
-                    if (h_1->type == OBJ_CLOSURE) {
-                      res_3 = (int)(h_1->aux != 0);
+                    if ((h_1->type == OBJ_GROW) && ((h_1->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                      res_3 = 0;
                     } else {
-                      if ((h_1->type == OBJ_ACTOR) && ((h_1->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                        res_3 = 0;
+                      if (h_1->type == OBJ_CLOSURE) {
+                        res_3 = (int)(h_1->aux != 0);
                       } else {
-                        res_3 = 1;
+                        if ((h_1->type == OBJ_ACTOR) && ((h_1->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                          res_3 = 0;
+                        } else {
+                          res_3 = 1;
+                        }
                       }
                     }
                   }
@@ -106957,13 +107748,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                       if ((h_1->type == OBJ_TABLE) && ((type_prim_id(o) >= 0) || ((h_1->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(o) == g_meta_type)))) {
                         res_5 = 0;
                       } else {
-                        if (h_1->type == OBJ_CLOSURE) {
-                          res_5 = (int)(h_1->aux != 0);
+                        if ((h_1->type == OBJ_GROW) && ((h_1->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                          res_5 = 0;
                         } else {
-                          if ((h_1->type == OBJ_ACTOR) && ((h_1->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                            res_5 = 0;
+                          if (h_1->type == OBJ_CLOSURE) {
+                            res_5 = (int)(h_1->aux != 0);
                           } else {
-                            res_5 = 1;
+                            if ((h_1->type == OBJ_ACTOR) && ((h_1->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                              res_5 = 0;
+                            } else {
+                              res_5 = 1;
+                            }
                           }
                         }
                       }
@@ -107020,13 +107815,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                           if ((h_1->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h_1->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                             res_8 = 0;
                           } else {
-                            if (h_1->type == OBJ_CLOSURE) {
-                              res_8 = (int)(h_1->aux != 0);
+                            if ((h_1->type == OBJ_GROW) && ((h_1->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                              res_8 = 0;
                             } else {
-                              if ((h_1->type == OBJ_ACTOR) && ((h_1->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                                res_8 = 0;
+                              if (h_1->type == OBJ_CLOSURE) {
+                                res_8 = (int)(h_1->aux != 0);
                               } else {
-                                res_8 = 1;
+                                if ((h_1->type == OBJ_ACTOR) && ((h_1->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                  res_8 = 0;
+                                } else {
+                                  res_8 = 1;
+                                }
                               }
                             }
                           }
@@ -107080,13 +107879,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                           if ((h_1->type == OBJ_TABLE) && ((type_prim_id(vv_1) >= 0) || ((h_1->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv_1) == g_meta_type)))) {
                             res_10 = 0;
                           } else {
-                            if (h_1->type == OBJ_CLOSURE) {
-                              res_10 = (int)(h_1->aux != 0);
+                            if ((h_1->type == OBJ_GROW) && ((h_1->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                              res_10 = 0;
                             } else {
-                              if ((h_1->type == OBJ_ACTOR) && ((h_1->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                                res_10 = 0;
+                              if (h_1->type == OBJ_CLOSURE) {
+                                res_10 = (int)(h_1->aux != 0);
                               } else {
-                                res_10 = 1;
+                                if ((h_1->type == OBJ_ACTOR) && ((h_1->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                  res_10 = 0;
+                                } else {
+                                  res_10 = 1;
+                                }
                               }
                             }
                           }
@@ -107201,13 +108004,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                         if ((h_1->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h_1->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                           res_3 = 0;
                         } else {
-                          if (h_1->type == OBJ_CLOSURE) {
-                            res_3 = (int)(h_1->aux != 0);
+                          if ((h_1->type == OBJ_GROW) && ((h_1->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                            res_3 = 0;
                           } else {
-                            if ((h_1->type == OBJ_ACTOR) && ((h_1->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                              res_3 = 0;
+                            if (h_1->type == OBJ_CLOSURE) {
+                              res_3 = (int)(h_1->aux != 0);
                             } else {
-                              res_3 = 1;
+                              if ((h_1->type == OBJ_ACTOR) && ((h_1->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                res_3 = 0;
+                              } else {
+                                res_3 = 1;
+                              }
                             }
                           }
                         }
@@ -107351,13 +108158,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                             if ((h_1->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h_1->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                               res_2 = 0;
                             } else {
-                              if (h_1->type == OBJ_CLOSURE) {
-                                res_2 = (int)(h_1->aux != 0);
+                              if ((h_1->type == OBJ_GROW) && ((h_1->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                                res_2 = 0;
                               } else {
-                                if ((h_1->type == OBJ_ACTOR) && ((h_1->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                                  res_2 = 0;
+                                if (h_1->type == OBJ_CLOSURE) {
+                                  res_2 = (int)(h_1->aux != 0);
                                 } else {
-                                  res_2 = 1;
+                                  if ((h_1->type == OBJ_ACTOR) && ((h_1->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                    res_2 = 0;
+                                  } else {
+                                    res_2 = 1;
+                                  }
                                 }
                               }
                             }
@@ -107774,13 +108585,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                 if ((h_1->type == OBJ_TABLE) && ((type_prim_id(o) >= 0) || ((h_1->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(o) == g_meta_type)))) {
                   res_3 = 0;
                 } else {
-                  if (h_1->type == OBJ_CLOSURE) {
-                    res_3 = (int)(h_1->aux != 0);
+                  if ((h_1->type == OBJ_GROW) && ((h_1->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                    res_3 = 0;
                   } else {
-                    if ((h_1->type == OBJ_ACTOR) && ((h_1->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                      res_3 = 0;
+                    if (h_1->type == OBJ_CLOSURE) {
+                      res_3 = (int)(h_1->aux != 0);
                     } else {
-                      res_3 = 1;
+                      if ((h_1->type == OBJ_ACTOR) && ((h_1->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                        res_3 = 0;
+                      } else {
+                        res_3 = 1;
+                      }
                     }
                   }
                 }
@@ -109333,13 +110148,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                     if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                       res_2 = 0;
                     } else {
-                      if (h->type == OBJ_CLOSURE) {
-                        res_2 = (int)(h->aux != 0);
+                      if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                        res_2 = 0;
                       } else {
-                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                          res_2 = 0;
+                        if (h->type == OBJ_CLOSURE) {
+                          res_2 = (int)(h->aux != 0);
                         } else {
-                          res_2 = 1;
+                          if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                            res_2 = 0;
+                          } else {
+                            res_2 = 1;
+                          }
                         }
                       }
                     }
@@ -109943,13 +110762,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                         if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                           res_2 = 0;
                         } else {
-                          if (h->type == OBJ_CLOSURE) {
-                            res_2 = (int)(h->aux != 0);
+                          if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                            res_2 = 0;
                           } else {
-                            if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                              res_2 = 0;
+                            if (h->type == OBJ_CLOSURE) {
+                              res_2 = (int)(h->aux != 0);
                             } else {
-                              res_2 = 1;
+                              if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                res_2 = 0;
+                              } else {
+                                res_2 = 1;
+                              }
                             }
                           }
                         }
@@ -110137,13 +110960,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                           if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                             res_2 = 0;
                           } else {
-                            if (h->type == OBJ_CLOSURE) {
-                              res_2 = (int)(h->aux != 0);
+                            if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                              res_2 = 0;
                             } else {
-                              if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                                res_2 = 0;
+                              if (h->type == OBJ_CLOSURE) {
+                                res_2 = (int)(h->aux != 0);
                               } else {
-                                res_2 = 1;
+                                if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                  res_2 = 0;
+                                } else {
+                                  res_2 = 1;
+                                }
                               }
                             }
                           }
@@ -110326,13 +111153,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                           if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                             res_2 = 0;
                           } else {
-                            if (h->type == OBJ_CLOSURE) {
-                              res_2 = (int)(h->aux != 0);
+                            if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                              res_2 = 0;
                             } else {
-                              if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                                res_2 = 0;
+                              if (h->type == OBJ_CLOSURE) {
+                                res_2 = (int)(h->aux != 0);
                               } else {
-                                res_2 = 1;
+                                if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                  res_2 = 0;
+                                } else {
+                                  res_2 = 1;
+                                }
                               }
                             }
                           }
@@ -110954,13 +111785,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                                 if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                                   res_4 = 0;
                                 } else {
-                                  if (h->type == OBJ_CLOSURE) {
-                                    res_4 = (int)(h->aux != 0);
+                                  if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                                    res_4 = 0;
                                   } else {
-                                    if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                                      res_4 = 0;
+                                    if (h->type == OBJ_CLOSURE) {
+                                      res_4 = (int)(h->aux != 0);
                                     } else {
-                                      res_4 = 1;
+                                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                        res_4 = 0;
+                                      } else {
+                                        res_4 = 1;
+                                      }
                                     }
                                   }
                                 }
@@ -111147,13 +111982,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                                   if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                                     res_3 = 0;
                                   } else {
-                                    if (h->type == OBJ_CLOSURE) {
-                                      res_3 = (int)(h->aux != 0);
+                                    if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                                      res_3 = 0;
                                     } else {
-                                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                                        res_3 = 0;
+                                      if (h->type == OBJ_CLOSURE) {
+                                        res_3 = (int)(h->aux != 0);
                                       } else {
-                                        res_3 = 1;
+                                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                          res_3 = 0;
+                                        } else {
+                                          res_3 = 1;
+                                        }
                                       }
                                     }
                                   }
@@ -111346,13 +112185,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                                   if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                                     res_2 = 0;
                                   } else {
-                                    if (h->type == OBJ_CLOSURE) {
-                                      res_2 = (int)(h->aux != 0);
+                                    if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                                      res_2 = 0;
                                     } else {
-                                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                                        res_2 = 0;
+                                      if (h->type == OBJ_CLOSURE) {
+                                        res_2 = (int)(h->aux != 0);
                                       } else {
-                                        res_2 = 1;
+                                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                          res_2 = 0;
+                                        } else {
+                                          res_2 = 1;
+                                        }
                                       }
                                     }
                                   }
@@ -111536,13 +112379,17 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
                                   if ((h->type == OBJ_TABLE) && ((type_prim_id(vv) >= 0) || ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g_meta_type != NULL) && ((ObjTable *)AS_PTR(vv) == g_meta_type)))) {
                                     res_2 = 0;
                                   } else {
-                                    if (h->type == OBJ_CLOSURE) {
-                                      res_2 = (int)(h->aux != 0);
+                                    if ((h->type == OBJ_GROW) && ((h->flags & (uint8_t)OF_SEALED) != (uint8_t)0)) {
+                                      res_2 = 0;
                                     } else {
-                                      if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
-                                        res_2 = 0;
+                                      if (h->type == OBJ_CLOSURE) {
+                                        res_2 = (int)(h->aux != 0);
                                       } else {
-                                        res_2 = 1;
+                                        if ((h->type == OBJ_ACTOR) && ((h->aux & (uint32_t)255) != (uint32_t)ACT_VM)) {
+                                          res_2 = 0;
+                                        } else {
+                                          res_2 = 1;
+                                        }
                                       }
                                     }
                                   }
@@ -113108,9 +113955,27 @@ const uint64_t *sym_rt(Val *regs, Val *fp, const uint64_t *ip) {
   return res;
 }
 
+static int proto_count_ops(const Proto *q) {
+  if ((q == NULL) || (q->code == NULL) || (q->ncode == (uint32_t)0)) {
+    return 0;
+  }
+  int n = 0;
+  uint32_t pc = (uint32_t)0;
+  while (pc < q->ncode) {
+    Ins ins = bc_decode(q->code, pc);
+    n = n + 1;
+    pc = pc + (uint32_t)ins.len;
+  }
+  return n;
+}
+
 static void eval_rf(RFn *r) {
   r->done = 1;
   Proto *q = r->orig;
+  if ((r->kind == RF_GENERIC) && (proto_has_jit_merge(q) != 0)) {
+    r->skip = 1;
+    return;
+  }
   r->entry_unw = t_unwind;
   r->cstk0 = cstk_mark(0);
   r->cstk1 = cstk_mark(1);
@@ -113771,6 +114636,15 @@ static void eval_rf(RFn *r) {
   IntVec_free(&fr_1->lmap);
   fr_1->next_free = g_sym.free_fr;
   g_sym.free_fr = fr_1;
+  if ((r->kind == RF_GENERIC) && (r->skip == 0) && (r->max_loc > (int)q->nlocals)) {
+    int orig_ops = proto_count_ops(q);
+    if ((orig_ops > 0) && (asm_fn_nitems(r->fid) >= orig_ops)) {
+      asm_fn_rewind(r->fid, 0);
+      r->nlbl = 0;
+      r->max_loc = 0;
+      r->skip = 1;
+    }
+  }
 }
 
 static void walk(Val v) {

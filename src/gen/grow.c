@@ -28,6 +28,7 @@ static inline size_t cstk_used_id(int id);
 static inline void *cstk_alloc(int id, size_t sz);
 static inline CStackMark cstk_mark(int id);
 static inline void cstk_rewind(int id, CStackMark m);
+void grow_check_mut(ObjGrow *g);
 void grow_set_meta(ObjGrow *g, ObjTable *meta);
 ObjGrow *grow_new(uint8_t kind, uint32_t cap, ObjTable *meta, GcRoots *roots);
 ObjGrow *grow_new_on(int dst, uint8_t kind, uint32_t cap, ObjTable *meta, GcRoots *roots);
@@ -140,7 +141,14 @@ static inline void cstk_rewind(int id, CStackMark m) {
   cstk_rewind_slow(id, m);
 }
 
+void grow_check_mut(ObjGrow *g) {
+  if (((g->h.flags & (uint8_t)OF_SEALED) != (uint8_t)0) || ((g->h.aux & GROW_AUX_SEALED) != (uint32_t)0)) {
+    vm_error("cannot mutate frozen grow");
+  }
+}
+
 void grow_set_meta(ObjGrow *g, ObjTable *meta) {
+  grow_check_mut(g);
   if ((meta != NULL) && ((meta->h.flags & (uint8_t)OF_SCHEMA) != (uint8_t)0)) {
     vm_error("cannot attach table schema metatable to grow");
   }
@@ -404,6 +412,7 @@ ObjGrow *grow_from_str(const char *s, uint32_t len, GcRoots *roots) {
 }
 
 void grow_reserve(ObjGrow *g, uint32_t need, GcRoots *roots) {
+  grow_check_mut(g);
   if (need <= g->cap) {
     return;
   }
@@ -649,6 +658,7 @@ void grow_reserve(ObjGrow *g, uint32_t need, GcRoots *roots) {
 }
 
 void grow_widen(ObjGrow *g, uint8_t nk, GcRoots *roots) {
+  grow_check_mut(g);
   uint8_t ok = (uint8_t)g->h.aux;
   if (ok == nk) {
     return;
@@ -1148,7 +1158,7 @@ void grow_seti_raw(Val gv, Val iv, Val v, GcRoots *roots) {
     }
     int has_sym = ok;
     if ((has_sym != 0) && (shape_find(t->h.aux, sym) >= 0)) {
-      table_set_slot(&gv, sym, v, (roots != NULL) ? roots->regs : (Val *)NULL, (roots != NULL) ? roots->fp : (Val *)NULL, (roots != NULL) ? roots->extent : (uint32_t)0, (roots != NULL) ? roots->mask : (uint32_t)0);
+      table_set_rooted(&gv, sym, v, roots);
       return;
     }
     ObjTable *m = shape_meta(t->h.aux);
@@ -1161,7 +1171,7 @@ void grow_seti_raw(Val gv, Val iv, Val v, GcRoots *roots) {
       }
     }
     if (has_sym != 0) {
-      table_set_slot(&gv, sym, v, (roots != NULL) ? roots->regs : (Val *)NULL, (roots != NULL) ? roots->fp : (Val *)NULL, (roots != NULL) ? roots->extent : (uint32_t)0, (roots != NULL) ? roots->mask : (uint32_t)0);
+      table_set_rooted(&gv, sym, v, roots);
       return;
     }
     vm_error("cannot index-assign table without @set hook");
@@ -1171,6 +1181,7 @@ void grow_seti_raw(Val gv, Val iv, Val v, GcRoots *roots) {
     vm_error("attempt to %s a non-grow value", "index-assign");
   }
   ObjGrow *g = (ObjGrow *)AS_PTR(vv);
+  grow_check_mut(g);
   if ((g->h.aux & 255) == GK_CARRAY) {
     if (!IS_INT(iv)) {
       vm_error("grow index must be an int");
@@ -1272,6 +1283,7 @@ void grow_seti_raw(Val gv, Val iv, Val v, GcRoots *roots) {
 }
 
 void vm_carray_reserve_slow(ObjGrow *g, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask) {
+  grow_check_mut(g);
   GcRoots r = { .regs = regs, .mask = mask, .fp = fp, .extent = ext, .rawmask = rawmask, .prev = NULL };
   CStructMeta *cs = cstruct_by_aux(g->h.aux);
   if (cs == NULL) {
@@ -1280,6 +1292,7 @@ void vm_carray_reserve_slow(ObjGrow *g, Val *regs, Val *fp, uint32_t ext, uint32
   ObjGrow *cg = g;
   uint32_t ce = cs->size;
   GcRoots *cr = &r;
+  grow_check_mut(cg);
   uint32_t need = (cg->len + (uint32_t)1) * ce;
   uint32_t have = (cg->buf != NULL) ? cg->buf->aux : (uint32_t)0;
   if (need > have) {
@@ -1362,6 +1375,7 @@ void grow_push_raw(Val gv, Val v, GcRoots *roots) {
     vm_error("attempt to %s a non-grow value", "push to");
   }
   ObjGrow *g = (ObjGrow *)AS_PTR(vv);
+  grow_check_mut(g);
   if ((g->h.aux & 255) == GK_CARRAY) {
     Val cv = v;
     GcRoots *cr = roots;
@@ -1377,6 +1391,7 @@ void grow_push_raw(Val gv, Val v, GcRoots *roots) {
       UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rp };
       t_unwind = &unw;
       uint32_t es = cs->size;
+      grow_check_mut(g);
       uint32_t need = (g->len + (uint32_t)1) * es;
       uint32_t have = (g->buf != NULL) ? g->buf->aux : (uint32_t)0;
       if (need > have) {
@@ -1459,6 +1474,7 @@ void grow_push_raw(Val gv, Val v, GcRoots *roots) {
       gc_pop_roots();
     } else {
       uint32_t es = cs->size;
+      grow_check_mut(g);
       uint32_t need = (g->len + (uint32_t)1) * es;
       uint32_t have = (g->buf != NULL) ? g->buf->aux : (uint32_t)0;
       if (need > have) {
@@ -1703,6 +1719,7 @@ void vm_grow_push_slow(ObjGrow *g, Val v, Val *regs, Val *fp, uint32_t ext, uint
 }
 
 void vm_grow_append_slow(ObjGrow *dst, ObjGrow *src, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_t rawmask) {
+  grow_check_mut(dst);
   GcRoots r = { .regs = regs, .mask = mask, .fp = fp, .extent = ext, .rawmask = rawmask, .prev = NULL };
   uint32_t m = src->len;
   grow_reserve(dst, dst->len + m, &r);
@@ -2165,6 +2182,7 @@ static Val gb_pop(Val *a, int n, GcRoots *r) {
     vm_error("attempt to %s a non-grow value", "pop from");
   }
   ObjGrow *g = (ObjGrow *)AS_PTR(vv);
+  grow_check_mut(g);
   if (g->len == 0) {
     vm_error("grow: pop from empty grow");
   }

@@ -111,7 +111,14 @@ c.unit grow_mod = do
   end
   fun grow_header(kind, meta) = c.within do u32 kind | (class_for meta << 8) end
 
+  export fun grow_check_mut(g: ptr ObjGrow): void =
+    if (g.h.flags & u8 OF_SEALED) != u8 0 or (g.h.aux & GROW_AUX_SEALED) != u32 0 then
+      vm_error "cannot mutate frozen grow"
+    end
+  end
+
   export fun grow_set_meta(g: ptr ObjGrow, meta: ptr ObjTable): void =
+    grow_check_mut g
     if meta != null and (meta.h.flags & u8 OF_SCHEMA) != u8 0 then
       vm_error "cannot attach table schema metatable to grow"
     end
@@ -234,6 +241,7 @@ c.unit grow_mod = do
   end
 
   export fun grow_reserve(g: ptr ObjGrow, need: u32, roots: ptr GcRoots): void =
+    grow_check_mut g
     if need <= g.cap then return end
     let k = u8 (g.h.aux)
     var u32 nc = select(g.cap != 0, g.cap, select(k == u8 GK_U8, u32 16, u32 8))
@@ -274,6 +282,7 @@ c.unit grow_mod = do
   end
 
   export fun grow_widen(g: ptr ObjGrow, nk: u8, roots: ptr GcRoots): void =
+    grow_check_mut g
     let ok = u8 (g.h.aux)
     if ok == nk then return end
     g_vm.shape_epoch = g_vm.shape_epoch + 1
@@ -424,11 +433,7 @@ c.unit grow_mod = do
       var u32 sym = 0
       let has_sym = str_key_sym(iv, ref sym)
       fun set_tbl () = c.within do
-        table_set_slot(ref gv, sym, v,
-          select(roots != null, roots.regs, (ptr Val) null),
-          select(roots != null, roots.fp,   (ptr Val) null),
-          select(roots != null, roots.extent, u32 0),
-          select(roots != null, roots.mask,   u32 0))
+        table_set_rooted(ref gv, sym, v, roots)
       end
       if has_sym != 0 and shape_find(t.h.aux, sym) >= 0 then set_tbl (); return end
       let m = shape_meta (t.h.aux)
@@ -444,6 +449,7 @@ c.unit grow_mod = do
       vm_error "cannot index-assign table without @set hook"
     end
     let g = as_grow(gv, "index-assign")
+    grow_check_mut g
     if (g.h.aux & 255) == GK_CARRAY then
       if not (is_int iv) then vm_error "grow index must be an int" end
       cstruct_elem_set(g, as_int iv, v)
@@ -499,6 +505,7 @@ c.unit grow_mod = do
   -- room for one more element of C struct array `g` (element size `es`)
   fun carray_reserve(g, es, roots) = c.within do
     let cg = g; let ce = es; let cr = roots
+    grow_check_mut cg
     let need = (cg.len + u32 1) * ce
     let have = select(cg.buf != null, cg.buf.aux, u32 0)
     if need > have then
@@ -519,6 +526,7 @@ c.unit grow_mod = do
 
   -- `UOP_CARRAY_PUSH_PTR`'s slow path: the buffer is full
   export fun vm_carray_reserve_slow(g: ptr ObjGrow, regs: ptr Val, fp: ptr Val, ext: u32, mask: u32, rawmask: u32): void =
+    grow_check_mut g
     var GcRoots r = [ regs = regs, mask = mask, fp = fp, extent = ext, rawmask = rawmask, prev = null ]
     let cs = cstruct_by_aux (g.h.aux)
     if cs == null then vm_error "ffi: invalid carray" end
@@ -543,6 +551,7 @@ c.unit grow_mod = do
 
   export fun grow_push_raw(gv: Val, v: Val, roots: ptr GcRoots): void =
     let g = as_grow(gv, "push to")
+    grow_check_mut g
     if (g.h.aux & 255) == GK_CARRAY then
       carray_push(g, v, roots)
       return
@@ -615,6 +624,7 @@ c.unit grow_mod = do
   end
 
   export fun vm_grow_append_slow(dst: ptr ObjGrow, src: ptr ObjGrow, regs: ptr Val, fp: ptr Val, ext: u32, mask: u32, rawmask: u32): void =
+    grow_check_mut dst
     var GcRoots r = [ regs = regs, mask = mask, fp = fp, extent = ext, rawmask = rawmask, prev = null ]
     let m = src.len
     grow_reserve(dst, dst.len + m, ref r)
@@ -784,6 +794,7 @@ c.unit grow_mod = do
   static fun gb_pop(a: ptr Val, n: int, r: ptr GcRoots): Val =
     raw.stmt "(void)n; (void)r;"
     let g = as_grow(a[0], "pop from")
+    grow_check_mut g
     if g.len == 0 then vm_error "grow: pop from empty grow" end
     g.len = g.len - 1
     let i = g.len

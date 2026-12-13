@@ -336,6 +336,7 @@ Val io_append_fn(Val *a, int n, GcRoots *r) {
   if ((g->h.aux & 255) != GK_U8) {
     vm_error("%s: expected u8 buffer / string", "string:put");
   }
+  grow_check_mut(g);
   Val vv_1 = a[1];
   GcRoots *rv_1 = r;
   if (!(IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW))) {
@@ -371,6 +372,7 @@ Val io_append_byte_fn(Val *a, int n, GcRoots *r) {
   if ((g->h.aux & 255) != GK_U8) {
     vm_error("%s: expected u8 buffer / string", "string:byte");
   }
+  grow_check_mut(g);
   if (!IS_INT(a[1])) {
     vm_error("string:byte: expected int");
   }
@@ -395,6 +397,7 @@ static Val string_slice_fn(Val *a, int n, GcRoots *r) {
   if ((g->h.aux & 255) != GK_U8) {
     vm_error("%s: expected u8 buffer / string", "string:slice");
   }
+  grow_check_mut(g);
   Val vv_1 = a[1];
   GcRoots *rv_1 = r;
   if (!(IS_PTR(vv_1) && (((ObjHeader *)AS_PTR(vv_1))->type == OBJ_GROW))) {
@@ -435,6 +438,7 @@ Val string_clear_fn(Val *a, int n, GcRoots *r) {
   if ((g->h.aux & 255) != GK_U8) {
     vm_error("%s: expected u8 buffer / string", "string:clear");
   }
+  grow_check_mut(g);
   g->len = 0;
   if (g->data != NULL) {
     ((uint8_t *)g->data)[0] = 0;

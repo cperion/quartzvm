@@ -1,0 +1,1523 @@
+-- vm/jit/region.qz — Unified Region Engine (`CM_ANALYZE -> CM_EMIT`, `js_join`, `RK_SCC`, `RegGSlot`, Linear Vectorizer Hook)
+
+import lib.c
+import lib.c_arena
+import vm.kit.c_kit
+import vm.spec.abi
+import vm.spec.bc_spec
+import vm.spec.jit_spec
+import vm.jit.ctx
+import vm.jit.emit
+import vm.jit.state
+
+fun emit_region () = c.within do
+  -- ── Unified Finite-Height Lattice Join & Widening (⊔△) ──────────────────────
+
+  static fun sbbv_vval_fact(vp: ptr (const VVal), js: ptr (const JitState)): Fact =
+    if vp.loc == u8 LOC_CONST then
+      if is_int (vp.kval) then
+        let k = i64 (as_int (vp.kval))
+        return fk_range_const(k, k)
+      end
+      return fk_typed (val_tag (vp.kval))
+    end
+    if vp.loc == u8 LOC_VOBJ then return vobj_mat_fact (ref (js.vobjs[int (vp.reg)])) end
+    vp.fact
+  end
+
+  static fun sbbv_fact_join_ex(f1: Fact, f2: Fact, same_gid: int, widen_back: int): Fact =
+    if f1.kind == f2.kind and f1.tag == f2.tag and f1.rinfo == f2.rinfo and f1.aux == f2.aux then
+      if f1.kind == u8 FK_RANGE and range_hi_kind f1 >= RHI_SYM and same_gid == 0 then
+        return range_coarsen_edge (range_strip_sym f1)
+      end
+      return f1
+    end
+    let m1 = fact_meta f1; let m2 = fact_meta f2
+    if m1 != null and m1 == m2 then
+      let mtag = select(f1.tag == f2.tag and (f1.tag == u8 TG_TABLE or f1.tag == u8 TG_GROW), int (f1.tag), 0)
+      if mtag == TG_TABLE or (f1.kind == u8 FK_META and f2.kind == u8 FK_META) then
+        let cls = select(m1 == g_string_meta, g_string_class, class_of_meta m1)
+        return fk_meta(mtag, cls)
+      end
+    end
+    let g1 = fact_gkind f1; let g2 = fact_gkind f2
+    if g1 >= 0 and g1 == g2 then
+      return fk_gkind (u32 g1)
+    end
+    let t1 = select(f1.kind == u8 FK_CLOSURE, TG_CLOSURE, int (f1.tag))
+    let t2 = select(f2.kind == u8 FK_CLOSURE, TG_CLOSURE, int (f2.tag))
+    if t1 == 0 or t2 == 0 or t1 != t2 then return fk_any () end
+    if t1 != TG_INT then
+      if f1.kind == u8 FK_SHAPE and f2.kind == u8 FK_SHAPE and f1.aux == f2.aux then return f1 end
+      if f1.kind == u8 FK_CLOSURE and f2.kind == u8 FK_CLOSURE and f1.aux == f2.aux then return f1 end
+      return fk_typed t1
+    end
+    if f1.kind != u8 FK_RANGE or f2.kind != u8 FK_RANGE then return fk_typed TG_INT end
+    let l1 = range_lo f1; let l2 = range_lo f2
+    let hk1 = range_hi_kind f1; let hk2 = range_hi_kind f2
+    if widen_back != 0 then
+      let lo = select(l2 >= l1, i64 l1, select(l2 >= i32 0, i64 0, i64 INT32_MIN))
+      var Fact raw_f = fk_range_raw(lo, RHI_MAX, u32 0)
+      if hk1 == RHI_MAX then
+        raw_f = fk_range_raw(lo, RHI_MAX, u32 0)
+      else if hk1 == hk2 and f1.aux == f2.aux and (hk1 < RHI_SYM or same_gid != 0) then
+        raw_f = fk_range_raw(lo, hk1, f1.aux)
+      else if hk1 >= RHI_SYM and hk2 >= RHI_SYM and same_gid != 0 then
+        let o1 = range_sym_off f1; let o2 = range_sym_off f2
+        raw_f = fk_range_sym(lo, range_sym_gid f1, select(o1 < o2, o1, o2), 0)
+      else if hk1 == RHI_CONST and hk2 == RHI_CONST and i64 (range_val_hi f2) <= i64 (range_val_hi f1) then
+        raw_f = fk_range_const(lo, i64 (range_val_hi f1))
+      end
+      return range_coarsen_edge raw_f
+    end
+    let lo = select(l1 < l2, i64 l1, i64 l2)
+    var Fact raw_f = fk_range_raw(lo, RHI_MAX, u32 0)
+    if hk1 == RHI_CONST and hk2 == RHI_CONST then
+      let h1 = i64 (range_val_hi f1); let h2 = i64 (range_val_hi f2)
+      raw_f = fk_range_const(lo, select(h1 > h2, h1, h2))
+    else if hk1 >= RHI_SYM and hk2 >= RHI_SYM and same_gid != 0 and range_sym_gid f1 == range_sym_gid f2 then
+      let o1 = range_sym_off f1; let o2 = range_sym_off f2
+      let off = select(o1 < o2, o1, o2)
+      let eq = int (hk1 == RHI_SYM_EQ and hk2 == RHI_SYM_EQ and o1 == o2)
+      raw_f = fk_range_sym(lo, range_sym_gid f1, off, eq)
+    end
+    range_coarsen_edge raw_f
+  end
+
+  static fun sbbv_fact_join(f1: Fact, f2: Fact, same_gid: int): Fact =
+    sbbv_fact_join_ex(f1, f2, same_gid, 0)
+  end
+
+  static fun sbbv_is_dbl_rep(vp: ptr (const VVal), js: ptr (const JitState)): int =
+    if vp.loc == u8 LOC_CONST and val_tag (vp.kval) == TG_DBL then return 1 end
+    if vp.loc == u8 LOC_REG and js.phys[int (vp.reg)].rep == u8 REP_F then return 1 end
+    if vp.loc == u8 LOC_FP and vp.fact.kind == u8 FK_TYPED and vp.fact.tag == u8 TG_DBL then return 1 end
+    0
+  end
+
+  static fun sbbv_is_int_rep(vp: ptr (const VVal), js: ptr (const JitState)): int =
+    if vp.loc == u8 LOC_CONST and val_tag (vp.kval) == TG_INT then return 1 end
+    if vp.loc == u8 LOC_REG and js.phys[int (vp.reg)].rep == u8 REP_INT then return 1 end
+    if vp.loc == u8 LOC_FP and int (vp.fact.tag) == TG_INT then return 1 end
+    0
+  end
+
+  static fun sbbv_is_ptr_rep(vp: ptr (const VVal), js: ptr (const JitState)): int =
+    if vp.loc == u8 LOC_REG and js.phys[int (vp.reg)].rep == u8 REP_PTR then return 1 end
+    if vp.loc == u8 LOC_FP and int (vp.fact.tag) >= TG_CLOSURE then return 1 end
+    0
+  end
+
+  enum JoinSlotMode = [ JSM_FREE = 0, JSM_FP_ALLOC = 1, JSM_FP_FIXED = 2, JSM_CYCLE_LOCAL = 3 ]
+
+  struct SbbvJoinEnv = [
+    a          = ptr (const JitState),
+    b          = ptr (const JitState),
+    out        = ptr JitState,
+    widen_back = int,
+    used_reg   = u32,
+    next_gid   = int,
+    min_spill  = u32,
+    max_fp     = u32,
+    used_fp    = arr u64 FP_WORDS,
+    pair_reg   = arr i8 NREGS_SQ,
+    gid_a_pair = arr i8 8,
+    gid_b_pair = arr i8 8
+  ]
+
+  static fun sbbv_mark_fp(je: ptr SbbvJoinEnv, sl: u32): void =
+    if sl < u32 MAX_FP_SLOTS then
+      let w = sl >> 6
+      je.used_fp[w] = je.used_fp[w] | (u64 1 << (sl & u32 63))
+      if sl + u32 1 > je.max_fp then je.max_fp = sl + u32 1 end
+    end
+  end
+
+  static fun sbbv_alloc_fp(je: ptr SbbvJoinEnv): u8 =
+    var u32 sl = je.min_spill
+    for sl < u32 (MAX_FP_SLOTS - 1) do
+      let w = sl >> 6
+      if (je.used_fp[w] & (u64 1 << (sl & u32 63))) == u64 0 then
+        sbbv_mark_fp(je, sl)
+        return u8 sl
+      end
+      sl = sl + u32 1
+    end
+    fatal "region spill slot overflow"
+    u8 0
+  end
+
+  static fun sbbv_join_slot(je: ptr SbbvJoinEnv, va: ptr (const VVal), vb: ptr (const VVal), is_bank: int, mode: int, fixed_fp: int): VVal =
+    let a = je.a; let b = je.b; let out = je.out
+    if va.loc == u8 LOC_DEAD or vb.loc == u8 LOC_DEAD then return v_dead () end
+    if va.loc == u8 LOC_CONST and vb.loc == u8 LOC_CONST and va.kval == vb.kval then
+      var VVal rv = v_const (va.kval)
+      rv.flags = (va.flags & vb.flags) & u8 VF_GREEN
+      return rv
+    end
+    if out.nvobjs != u8 0 and va.loc == u8 LOC_VOBJ and vb.loc == u8 LOC_VOBJ and va.reg == vb.reg then
+      return va[0]
+    end
+    var int keep_gid = 0
+    let ga = vval_gid va; let gb = vval_gid vb
+    if ga > 0 and gb > 0 then
+      if int (je.gid_a_pair[ga]) > 0 and int (je.gid_a_pair[ga]) == int (je.gid_b_pair[gb]) then
+        keep_gid = int (je.gid_a_pair[ga])
+      else if int (je.gid_a_pair[ga]) == 0 and int (je.gid_b_pair[gb]) == 0 and je.next_gid <= MAX_GIDS then
+        keep_gid = je.next_gid; je.next_gid = je.next_gid + 1
+        je.gid_a_pair[ga] = i8 keep_gid; je.gid_b_pair[gb] = i8 keep_gid
+      end
+    end
+    let fa = sbbv_vval_fact(va, a); let fb = sbbv_vval_fact(vb, b)
+    var int sym_gid_ok = 0
+    if range_hi_kind fa >= RHI_SYM and range_hi_kind fb >= RHI_SYM then
+      let sga = range_sym_gid fa; let sgb = range_sym_gid fb
+      if sga > 0 and sgb > 0 and int (je.gid_a_pair[sga]) > 0 and int (je.gid_a_pair[sga]) == int (je.gid_b_pair[sgb]) then
+        sym_gid_ok = 1
+      end
+    end
+    var Fact jf = sbbv_fact_join_ex(fa, fb, sym_gid_ok, je.widen_back)
+    if jf.kind == u8 FK_RANGE and range_hi_kind jf >= RHI_SYM and sym_gid_ok != 0 then
+      let ng = int (je.gid_a_pair[range_sym_gid fa])
+      jf = fk_range_sym(i64 (range_lo jf), ng, range_sym_off jf, int (range_hi_kind jf == RHI_SYM_EQ))
+    end
+    let fr_flag = (va.flags & vb.flags) & u8 VF_FRESH
+
+    if mode == JSM_FP_FIXED or (mode == JSM_CYCLE_LOCAL and va.loc != u8 LOC_REG and vb.loc != u8 LOC_REG) then
+      var VVal res = v_fp(u8 fixed_fp, jf)
+      if keep_gid > 0 then vval_set_gid(ref res, keep_gid) end
+      return res
+    end
+
+    if mode == JSM_FP_ALLOC then
+      var u8 sl = u8 0
+      if va.loc == u8 LOC_FP and vb.loc == u8 LOC_FP and va.fp_slot == vb.fp_slot then
+        sl = va.fp_slot
+        sbbv_mark_fp(je, u32 sl)
+      else
+        sl = sbbv_alloc_fp je
+      end
+      var VVal res = v_fp(sl, jf)
+      if keep_gid > 0 then vval_set_gid(ref res, keep_gid) end
+      return res
+    end
+
+    if va.loc == u8 LOC_RET and vb.loc == u8 LOC_RET and va.reg == vb.reg then
+      return v_ret(int (va.reg), jf)
+    end
+
+    if va.loc == u8 LOC_VVIEW and vb.loc == u8 LOC_VVIEW and va.fp_slot == vb.fp_slot and va.fact.aux == vb.fact.aux and
+       int (va.reg) < int NREGS and int (vb.reg) < int NREGS then
+      let ra = int (va.reg); let rb = int (vb.reg)
+      let pk = ra * int NREGS + rb
+      var int dr = int (je.pair_reg[pk])
+      if dr < 0 then
+        let max_r = select(is_bank != 0, NBANK, int NREGS)
+        if ra == rb and ra < max_r and (je.used_reg & (u32 1 << u32 ra)) == u32 0 then dr = ra
+        else
+          for r in range(0, max_r) do
+            if (je.used_reg & (u32 1 << u32 r)) == u32 0 then dr = r; break () end
+          end
+        end
+        if dr >= 0 then
+          je.pair_reg[pk] = i8 dr
+          je.used_reg = je.used_reg | (u32 1 << u32 dr)
+          out.phys[dr].rep = u8 REP_PTR
+        end
+      end
+      if dr >= 0 and out.phys[dr].rep == u8 REP_PTR then
+        return v_vview(dr, va.fp_slot, va.fact.aux)
+      end
+    end
+
+    if va.loc == u8 LOC_FP and vb.loc == u8 LOC_FP and va.fp_slot == vb.fp_slot then
+      var VVal res = v_fp(va.fp_slot, jf)
+      if keep_gid > 0 then vval_set_gid(ref res, keep_gid) end
+      return res
+    end
+
+    let max_r = select(is_bank != 0, NBANK, int NREGS)
+    var int dr = -1
+    var int want_rep = REP_BOX
+    if sbbv_is_int_rep(va, a) != 0 and sbbv_is_int_rep(vb, b) != 0 then want_rep = REP_INT
+    else if sbbv_is_ptr_rep(va, a) != 0 and sbbv_is_ptr_rep(vb, b) != 0 then want_rep = REP_PTR
+    else if sbbv_is_dbl_rep(va, a) != 0 and sbbv_is_dbl_rep(vb, b) != 0 then want_rep = REP_F end
+
+    if va.loc == u8 LOC_REG and vb.loc == u8 LOC_REG then
+      let ra = int (va.reg); let rb = int (vb.reg)
+      let pk = ra * int NREGS + rb
+      let cached = int (je.pair_reg[pk])
+      if cached >= 0 and cached < max_r then
+        if int (out.phys[cached].rep) == want_rep or want_rep == REP_BOX then dr = cached end
+      end
+      if dr < 0 and ra == rb and ra < max_r and (je.used_reg & (u32 1 << u32 ra)) == u32 0 then
+        if want_rep != REP_F or FHOME[ra] >= i8 0 then dr = ra end
+      end
+    end
+    if dr < 0 and vb.loc == u8 LOC_REG then
+      let rb = int (vb.reg)
+      if rb < max_r and (je.used_reg & (u32 1 << u32 rb)) == u32 0 and (want_rep != REP_F or FHOME[rb] >= i8 0) then dr = rb end
+    end
+    if dr < 0 and va.loc == u8 LOC_REG then
+      let ra = int (va.reg)
+      if ra < max_r and (je.used_reg & (u32 1 << u32 ra)) == u32 0 and (want_rep != REP_F or FHOME[ra] >= i8 0) then dr = ra end
+    end
+    if dr < 0 then
+      for r in range(0, max_r) do
+        if (je.used_reg & (u32 1 << u32 r)) == u32 0 then
+          if want_rep != REP_F or FHOME[r] >= i8 0 then dr = r; break () end
+        end
+      end
+    end
+    if dr < 0 and want_rep == REP_F then
+      want_rep = REP_BOX
+      for r in range(0, max_r) do
+        if (je.used_reg & (u32 1 << u32 r)) == u32 0 then dr = r; break () end
+      end
+    end
+    if dr < 0 then
+      let sl = select(mode == JSM_CYCLE_LOCAL, u8 fixed_fp, sbbv_alloc_fp je)
+      var VVal res = v_fp(sl, jf)
+      if keep_gid > 0 then vval_set_gid(ref res, keep_gid) end
+      return res
+    end
+    je.used_reg = je.used_reg | (u32 1 << u32 dr)
+    out.phys[dr].rep = u8 want_rep
+    if va.loc == u8 LOC_REG and vb.loc == u8 LOC_REG then
+      let pk = int (va.reg) * int NREGS + int (vb.reg)
+      if je.pair_reg[pk] < i8 0 then je.pair_reg[pk] = i8 dr end
+    end
+    var VVal res = v_reg(dr, jf)
+    res.flags = fr_flag
+    if keep_gid > 0 then vval_set_gid(ref res, keep_gid) end
+    res
+  end
+
+  static fun js_join(out: ptr JitState, a: ptr (const JitState), b: ptr (const JitState), is_scc: int): void =
+    memset(out, 0, sizeof JitState)
+    out.proto = a.proto; out.pc = a.pc; out.depth = a.depth; out.idepth = a.idepth
+    out.bias = a.bias; out.entry = a.entry
+    out.vspill = u8 0
+    out.fp_hwm = select(a.fp_hwm > b.fp_hwm, a.fp_hwm, b.fp_hwm)
+    out.last_nrets = select(a.last_nrets == b.last_nrets, a.last_nrets, i8 (-1))
+    out.ngs = select(a.ngs == b.ngs, a.ngs, u8 0)
+    out.gs_dirty = select(out.ngs != u8 0, a.gs_dirty | b.gs_dirty, u8 0)
+    if out.last_nrets >= i8 2 then
+      for j in range(1, int (out.last_nrets)) do
+        if (a.ret[j].loc == u8 LOC_RET) != (b.ret[j].loc == u8 LOC_RET) or
+           (a.ret[j].loc == u8 LOC_RET and b.ret[j].loc == u8 LOC_RET and a.ret[j].reg != b.ret[j].reg) then
+          out.last_nrets = i8 (-1)
+          break ()
+        end
+      end
+    end
+    for i in range(0, int (a.idepth)) do
+      let fi = ref (out.istack[i]); let ai = (ptr (const IFrame)) (ref (a.istack[i]))
+      for fld in JIT_SPEC.IFRAME_HDR_FIELDS do fi[fld.name] = ai[fld.name] end
+    end
+
+    var SbbvJoinEnv je = zero
+    je.a = a; je.b = b; je.out = out; je.widen_back = is_scc; je.used_reg = u32 0; je.next_gid = 1
+    var u32 base_end = select(out.proto != null and out.entry == u8 0, u32 (out.bias) + u32 (js_nloc out), u32 0)
+    for i in range(0, int (a.idepth)) do
+      let ie = u32 (a.istack[i].bias) + u32 (proto_nloc(a.istack[i].proto, INLOC))
+      if ie > base_end then base_end = ie end
+    end
+    je.min_spill = base_end
+    je.max_fp = base_end
+    for s in range(u32 0, base_end) do sbbv_mark_fp(ref je, s) end
+
+    let jenv = jit_schema_env ()
+    var int keep_vobjs = 0
+    if is_scc != 0 and a.nvobjs != u8 0 and a.nvobjs == b.nvobjs then
+      keep_vobjs = 1
+      for v in range(0, MAX_VOBJS) do
+        if a.vobjs[v].used != b.vobjs[v].used then keep_vobjs = 0; break () end
+        if a.vobjs[v].used != u8 0 and
+           (a.vobjs[v].kind != b.vobjs[v].kind or a.vobjs[v].n != b.vobjs[v].n or a.vobjs[v].aux != b.vobjs[v].aux) then
+          keep_vobjs = 0; break ()
+        end
+      end
+      if keep_vobjs != 0 then
+        JIT_SPEC.visit_vvals_pair a b jenv [
+          const_ptr = true, v_limit = "depth", include_locals = true, skip_entry_loc = true,
+          include_ret = true, ret_src = "a", include_vobjs = true, frame_src = "a", flocal_proto = "a"
+        ] (fun (va, vb, role, idx, fi) do
+          if (va.loc == u8 LOC_VOBJ or vb.loc == u8 LOC_VOBJ) and (va.loc != vb.loc or va.reg != vb.reg) then
+            keep_vobjs = 0
+          end
+        end)
+      end
+      if keep_vobjs != 0 then
+        out.nvobjs = a.nvobjs
+        for v in range(0, MAX_VOBJS) do
+          if a.vobjs[v].used != u8 0 then
+            out.vobjs[v].used = u8 1
+            out.vobjs[v].kind = a.vobjs[v].kind
+            out.vobjs[v].n    = a.vobjs[v].n
+            out.vobjs[v].stk  = select(a.vobjs[v].stk == b.vobjs[v].stk, a.vobjs[v].stk, u8 0)
+            out.vobjs[v].aux  = a.vobjs[v].aux
+          end
+        end
+      end
+    end
+
+    JIT_SPEC.visit_vvals_pair a b jenv [
+      const_ptr = true, v_limit = "depth", include_locals = true, skip_entry_loc = true,
+      include_ret = true, ret_src = "a", include_vobjs = false, frame_src = "a", flocal_proto = "a"
+    ] (fun (va, vb, role, idx, fi) do
+      if role != "ret" or out.last_nrets >= i8 2 then
+        if (va.loc == u8 LOC_FP and vb.loc == u8 LOC_FP and va.fp_slot == vb.fp_slot) or
+           (va.loc == u8 LOC_VVIEW and vb.loc == u8 LOC_VVIEW and va.fp_slot == vb.fp_slot) then
+          sbbv_mark_fp(ref je, u32 (va.fp_slot))
+        end
+      end
+    end)
+    if keep_vobjs != 0 then
+      for v in range(0, MAX_VOBJS) do
+        if a.vobjs[v].used != u8 0 then
+          for k in range(0, int (a.vobjs[v].n)) do
+            let va = (ptr (const VVal)) (ref (a.vobjs[v].el[k]))
+            let vb = (ptr (const VVal)) (ref (b.vobjs[v].el[k]))
+            if (va.loc == u8 LOC_FP and vb.loc == u8 LOC_FP and va.fp_slot == vb.fp_slot) or
+               (va.loc == u8 LOC_VVIEW and vb.loc == u8 LOC_VVIEW and va.fp_slot == vb.fp_slot) then
+              sbbv_mark_fp(ref je, u32 (va.fp_slot))
+            end
+          end
+        end
+      end
+    end
+    for k in range(0, NREGS_SQ) do je.pair_reg[k] = i8 (-1) end
+
+    for i in range(int REG_T0 + int (out.depth), int NREGS) do out.v[i] = v_dead () end
+    JIT_SPEC.visit_vvals_pair a b jenv [
+      const_ptr = true, v_limit = "depth", include_locals = true, skip_entry_loc = true,
+      include_ret = true, ret_src = "a", include_vobjs = false, frame_src = "a", flocal_proto = "a"
+    ] (fun (va, vb, role, idx, fi) do
+      if role == "bank" then
+        out.v[idx] = sbbv_join_slot(ref je, va, vb, 1, JSM_FREE, 0)
+      else if role == "stack" then
+        out.v[idx] = sbbv_join_slot(ref je, va, vb, 0, JSM_FREE, 0)
+      else if role == "clo" then
+        out.clo = sbbv_join_slot(ref je, va, vb, 1, select(out.entry == u8 0, JSM_FP_ALLOC, JSM_FREE), 0)
+      else if role == "local" then
+        out.loc[idx] = sbbv_join_slot(ref je, va, vb, is_scc, select(is_scc != 0, JSM_CYCLE_LOCAL, JSM_FP_FIXED), int (out.bias) + idx)
+      else if role == "ret" then
+        if out.last_nrets >= i8 2 then out.ret[idx] = sbbv_join_slot(ref je, va, vb, 1, JSM_FREE, 0) end
+      else if role == "fclo" then
+        out.istack[fi].clo = sbbv_join_slot(ref je, va, vb, 1, JSM_FP_ALLOC, 0)
+      else if role == "fsaved" then
+        out.istack[fi].saved[idx] = sbbv_join_slot(ref je, va, vb, 1, JSM_FREE, 0)
+      else if role == "flocal" then
+        out.istack[fi].loc[idx] = sbbv_join_slot(ref je, va, vb, is_scc, select(is_scc != 0, JSM_CYCLE_LOCAL, JSM_FP_FIXED), int (a.istack[fi].bias) + idx)
+      else if role == "gslot" then
+        out.gs[idx] = sbbv_join_slot(ref je, va, vb, 1, JSM_FREE, 0)
+      end
+    end)
+    if keep_vobjs != 0 then
+      for v in range(0, MAX_VOBJS) do
+        if out.vobjs[v].used != u8 0 then
+          for k in range(0, int (out.vobjs[v].n)) do
+            out.vobjs[v].el[k] = sbbv_join_slot(ref je, ref (a.vobjs[v].el[k]), ref (b.vobjs[v].el[k]), 1, JSM_FREE, 0)
+          end
+        end
+      end
+    end
+
+    for ia in range(0, int (a.nksh)) do
+      for ib in range(0, int (b.nksh)) do
+        if a.ksh[ia].obj == b.ksh[ib].obj and a.ksh[ia].shape == b.ksh[ib].shape and out.nksh < u8 MAX_KSHAPES then
+          out.ksh[int (out.nksh)] = a.ksh[ia]; out.nksh = out.nksh + u8 1
+        end
+      end
+    end
+
+    for ia in range(0, int (a.nkf)) do
+      let ka = (ptr (const KField)) (ref (a.kf[ia]))
+      if ka.tag == u8 0 then continue () end
+      for ib in range(0, int (b.nkf)) do
+        let kb = (ptr (const KField)) (ref (b.kf[ib]))
+        if kb.tag == ka.tag and kb.idx == ka.idx and kb.shape == ka.shape and kb.aux == ka.aux then
+          let out_r = select(is_scc != 0, int (je.pair_reg[int (ka.reg) * int NREGS + int (kb.reg)]),
+                             select(ka.reg == kb.reg, int (ka.reg), -1))
+          if out_r < 0 then continue () end
+          var int has_reg = 0
+          each_vval out (fun (vp) do
+            if vp.loc == u8 LOC_REG and int (vp.reg) == out_r and vp.fact.kind == u8 FK_SHAPE and vp.fact.tag == u8 TG_TABLE and vp.fact.aux == ka.shape then
+              has_reg = 1
+            end
+          end)
+          if has_reg != 0 and out.nkf < u8 MAX_KFIELDS then
+            out.kf[int (out.nkf)] = ka[0]
+            out.kf[int (out.nkf)].reg = u8 out_r
+            out.nkf = out.nkf + u8 1
+          end
+          break ()
+        end
+      end
+    end
+
+    if out.proto != null then
+      let base = u32 (out.bias) + u32 (out.proto.nlocals)
+      if je.max_fp > base and je.max_fp - base > u32 (out.vspill) then
+        out.vspill = u8 (je.max_fp - base)
+      end
+    end
+    let ext = select(out.proto != null, extent out, u32 0)
+    if u32 (out.fp_hwm) < ext then out.fp_hwm = u8 ext end
+    normalize out
+    verify_js(out, select(is_scc != 0, "cycle_join_js", "sbbv_join_js"))
+  end
+
+  -- ── Closed-Region `grow[const_k]` Promotion (`RegGSlot` -> `JitState.gs[]`) ─
+
+  static fun reg_gslot_note(js: ptr JitState, g_slot: int, ek: u32, g_aux: u32, idx: u32, is_write: int): void =
+    if is_scc_region() == 0 or is_analyze() == 0 or g_reg.gslot_phase != u8 0 then return end
+    if (g_aux & GROW_AUX_SEALED) != u32 0 or ek >= u32 8 or idx >= u32 65536 then
+      if ek < u32 8 then g_reg.gkind_bad = g_reg.gkind_bad | u8 (u32 1 << ek) end
+      return
+    end
+    if ek != u32 GK_I32 and ek != u32 GK_F64 and ek != u32 GK_VAL then return end
+    let gid = ensure_gid(js, g_slot)
+    if gid <= 0 then
+      g_reg.gkind_bad = g_reg.gkind_bad | u8 (u32 1 << ek)
+      return
+    end
+    if is_write != 0 then
+      g_reg.gkind_mut_gids[ek] = g_reg.gkind_mut_gids[ek] | u8 (u32 1 << u32 gid)
+    else
+      g_reg.gkind_read_gids[ek] = g_reg.gkind_read_gids[ek] | u8 (u32 1 << u32 gid)
+    end
+    for i in range(0, g_reg.ngslots) do
+      let gs = ref (g_reg.gslots[i])
+      if int (gs.gid) == gid and u32 (gs.gkind) == ek and gs.idx == idx then
+        if is_write != 0 then gs.written = u8 1 end
+        return
+      end
+    end
+    if g_reg.ngslots < int MAX_GSLOTS then
+      g_reg.gslots[g_reg.ngslots] = RegGSlot [
+        gid = u8 gid, gkind = u8 ek, active = u8 0, written = u8 (is_write != 0),
+        idx = idx, g_aux = g_aux
+      ]
+      g_reg.ngslots = g_reg.ngslots + 1
+    end
+  end
+
+  static fun reg_gslot_ban_dyn(js: ptr JitState, g_slot: int, ek: u32, is_write: int): void =
+    if is_scc_region() == 0 or is_analyze() == 0 or g_reg.gslot_phase != u8 0 or ek >= u32 8 then return end
+    if is_write != 0 then
+      g_reg.gkind_bad = g_reg.gkind_bad | u8 (u32 1 << ek)
+      return
+    end
+    let gid = vval_gid (ref (js.v[g_slot]))
+    if gid > 0 then
+      g_reg.gkind_dyn_read[ek] = g_reg.gkind_dyn_read[ek] | u8 (u32 1 << u32 gid)
+    else
+      g_reg.gkind_bad = g_reg.gkind_bad | u8 (u32 1 << ek)
+    end
+  end
+
+  static fun reg_gslot_ban_kind(ek: u32): void =
+    if is_scc_region() != 0 and is_analyze() != 0 and g_reg.gslot_phase == u8 0 and ek < u32 8 then
+      g_reg.gkind_bad = g_reg.gkind_bad | u8 (u32 1 << ek)
+    end
+  end
+
+  static fun reg_gslot_ban_all(): void =
+    if is_scc_region() != 0 and is_analyze() != 0 and g_reg.gslot_phase == u8 0 then
+      g_reg.gkind_bad = u8 255
+    end
+  end
+
+  static fun reg_gslot_find_active(js: ptr (const JitState), g_slot: int, ek: u32, idx: u32): int =
+    if is_scc_region() == 0 or g_reg.gslot_phase == u8 0 or js.ngs == u8 0 then return -1 end
+    let gid = vval_gid (ref (js.v[g_slot]))
+    if gid <= 0 then return -1 end
+    for i in range(0, int (js.ngs)) do
+      let gs = ref (g_reg.gslots[i])
+      if gs.active != u8 0 and int (gs.gid) == gid and u32 (gs.gkind) == ek and gs.idx == idx then
+        return i
+      end
+    end
+    -1
+  end
+
+  static fun reg_find_gid_vval(js: ptr (const JitState), gid: int, out_v: ptr VVal): int =
+    if js == null or gid <= 0 then return 0 end
+    let vlim = int REG_T0 + int (js.depth)
+    for i in range(0, vlim) do
+      let vp = (ptr (const VVal)) (ref (js.v[i]))
+      if (vp.loc == u8 LOC_REG or vp.loc == u8 LOC_FP) and vval_gid vp == gid then
+        out_v[0] = vp[0]; return 1
+      end
+    end
+    for l in range(0, js_nloc js) do
+      let vp = (ptr (const VVal)) (ref (js.loc[l]))
+      if (vp.loc == u8 LOC_REG or vp.loc == u8 LOC_FP) and vval_gid vp == gid then
+        out_v[0] = vp[0]; return 1
+      end
+    end
+    for fi in range(0, int (js.idepth)) do
+      let f = (ptr (const IFrame)) (ref (js.istack[fi]))
+      for k in range(0, NBANK) do
+        let vp = (ptr (const VVal)) (ref (f.saved[k]))
+        if (vp.loc == u8 LOC_REG or vp.loc == u8 LOC_FP) and vval_gid vp == gid then
+          out_v[0] = vp[0]; return 1
+        end
+      end
+      let fnl = proto_nloc(f.proto, INLOC)
+      for l in range(0, fnl) do
+        let vp = (ptr (const VVal)) (ref (f.loc[l]))
+        if (vp.loc == u8 LOC_REG or vp.loc == u8 LOC_FP) and vval_gid vp == gid then
+          out_v[0] = vp[0]; return 1
+        end
+      end
+    end
+    0
+  end
+
+  static fun reg_tag_seed_gids(seed: ptr JitState): void =
+    if seed == null then return end
+    for i in range(0, int REG_T0 + int (seed.depth)) do
+      if seed.v[i].fact.tag == u8 TG_GROW and vval_gid (ref (seed.v[i])) == 0 and
+         (seed.v[i].loc == u8 LOC_REG or seed.v[i].loc == u8 LOC_FP) then
+        void (ensure_gid(seed, i))
+      end
+    end
+    let scratch_s = int REG_T0 + int (seed.depth)
+    if scratch_s < int NREGS then
+      for l in range(0, js_nloc seed) do
+        if seed.loc[l].fact.tag == u8 TG_GROW and vval_gid (ref (seed.loc[l])) == 0 and
+           (seed.loc[l].loc == u8 LOC_REG or seed.loc[l].loc == u8 LOC_FP) then
+          vval_set(seed, ref (seed.v[scratch_s]), seed.loc[l])
+          void (ensure_gid(seed, scratch_s))
+          vval_set(seed, ref (seed.v[scratch_s]), v_dead ())
+        end
+      end
+    end
+  end
+
+  static fun reg_select_gslots(seed: ptr (const JitState), check_back: ptr (const JitState)): int =
+    if g_reg.ngslots <= 0 or g_reg.gkind_bad == u8 255 then g_reg.ngslots = 0; return 0 end
+    if extent seed >= u32 200 then g_reg.ngslots = 0; return 0 end
+    var u32 avail = u32 0
+    for r in range(0, int NREGS) do
+      if seed.phys[r].refs == u8 0 and r != 9 and r != 10 then avail = avail | (u32 1 << u32 r) end
+    end
+    var int keep_cnt = 0
+    var (arr RegGSlot MAX_GSLOTS) kept = zero
+    for pass in range(0, 2) do
+      for i in range(0, g_reg.ngslots) do
+        let s = g_reg.gslots[i]
+        if pass == 0 and s.written == u8 0 then continue () end
+        if pass == 1 and s.written != u8 0 then continue () end
+        let ek = int (s.gkind)
+        if ek != GK_I32 and ek != GK_F64 and ek != GK_VAL then continue () end
+        if (g_reg.gkind_bad & u8 (u32 1 << u32 ek)) != u8 0 then continue () end
+        let gid = int (s.gid)
+        let gm = u8 (u32 1 << u32 gid)
+        if g_reg.gkind_mut_gids[ek] != u8 0 then
+          if (g_reg.gkind_read_gids[ek] | g_reg.gkind_mut_gids[ek]) != gm then continue () end
+          if (g_reg.gkind_dyn_read[ek] & gm) != u8 0 then continue () end
+        end
+        var VVal tmpv = zero
+        if reg_find_gid_vval(seed, gid, ref tmpv) == 0 then continue () end
+        if tmpv.fact.tag != u8 TG_GROW then continue () end
+        if check_back != null and reg_find_gid_vval(check_back, gid, ref tmpv) == 0 then continue () end
+        let want_f = int (ek == GK_F64)
+        var int pick_r = -1
+        for r in range(0, int NREGS) do
+          if (avail & (u32 1 << u32 r)) != u32 0 and (want_f == 0 or FHOME[r] >= i8 0) then
+            pick_r = r; break ()
+          end
+        end
+        if pick_r >= 0 and keep_cnt < 6 then
+          avail = avail & ~(u32 1 << u32 pick_r)
+          kept[keep_cnt] = s
+          kept[keep_cnt].active = u8 1
+          keep_cnt = keep_cnt + 1
+        end
+      end
+    end
+    for i in range(0, keep_cnt) do g_reg.gslots[i] = kept[i] end
+    g_reg.ngslots = keep_cnt
+    keep_cnt
+  end
+
+  static fun tramp_load_val_to_gpr(cur_js: ptr (const JitState), vv: ptr (const VVal), dst_g: int,
+                                   saved_gpr_mask: u32, f0_saved: int, s_base_off: u64): int =
+    if vv.loc == u8 LOC_CONST then
+      emit_movimm(dst_g, vv.kval)
+      return REP_BOX
+    end
+    if vv.loc == u8 LOC_FP then
+      tA (U1 UOP_LOAD_FP dst_g) (lit(u64, "8ull") * u64 (u32 (vv.fp_slot)))
+      return REP_BOX
+    end
+    if vv.loc == u8 LOC_REG then
+      let sr = int (vv.reg)
+      let rep = int (cur_js.phys[sr].rep)
+      if rep == REP_F then
+        let fh = int (FHOME[sr])
+        if fh == 0 and f0_saved != 0 then
+          emit_movimm(dst_g, u64 0)
+          tA (U1 UOP_LOAD_FP dst_g) (s_base_off + u64 24)
+        else
+          emit_f2g(dst_g, fh)
+        end
+        return REP_BOX
+      end
+      if sr >= 8 and (saved_gpr_mask & (u32 1 << u32 (sr - 8))) != u32 0 then
+        tA (U1 UOP_LOAD_FP dst_g) (s_base_off + u64 (sr - 8) * u64 8)
+      else if sr != dst_g then
+        t0 (U2 UOP_MOV_RR dst_g sr)
+      end
+      return rep
+    end
+    emit_movimm(dst_g, V_NIL)
+    REP_BOX
+  end
+
+  static fun reg_emit_bail_flush_tramp(cur_js: ptr (const JitState), si: ptr StubInfo): ptr u8 =
+    if cur_js == null or cur_js.ngs == u8 0 or cur_js.gs_dirty == u8 0 or si == null then return null end
+    let ext = extent cur_js
+    if ext + u32 4 >= u32 MAX_FP_SLOTS then return null end
+    let s_base_off = lit(u64, "8ull") * u64 ext
+
+    var u32 saved_gprs = u32 0
+    for sr in range(8, 11) do
+      if cur_js.phys[sr].refs > u8 0 and cur_js.phys[sr].rep != u8 REP_F then
+        saved_gprs = saved_gprs | (u32 1 << u32 (sr - 8))
+      end
+    end
+    var int need_f0 = 0
+    for s in range(0, int (cur_js.ngs)) do
+      if (cur_js.gs_dirty & u8 (u32 1 << u32 s)) != u8 0 and int (g_reg.gslots[s].gkind) == GK_F64 then
+        need_f0 = 1; break ()
+      end
+    end
+    let f0_saved = int (need_f0 != 0 and (fbusy cur_js & u32 1) != u32 0)
+
+    var (arr PendingOp UBUF_CAP) saved_ubuf = zero
+    let saved_uhead = g_jit.uhead
+    let saved_unbuf = g_jit.unbuf
+    for i in range(0, saved_unbuf) do saved_ubuf[i] = g_jit.ubuf[saved_uhead + i] end
+    var (arr Site MAX_STUB_SITES) saved_sites = zero
+    let saved_nsites = g_jit.nsites
+    for i in range(0, saved_nsites) do saved_sites[i] = g_jit.sites[i] end
+    let saved_cm = int (g_jit.compile_mode); let saved_rk = int (g_jit.region_kind)
+    let saved_cur_js = g_reg.cur_js
+    g_jit.uhead = 0; g_jit.unbuf = 0; g_jit.nsites = 0
+    clear_region_mode (); g_reg.cur_js = null
+
+    var (ptr u8) tramp = null
+    with_code_buf (ref (g_jit.stub_cur)) (ref (g_jit.stub_end)):
+      tramp = g_jit.stub_cur
+      for sr in range(8, 11) do
+        if (saved_gprs & (u32 1 << u32 (sr - 8))) != u32 0 then
+          tA (U1 UOP_STORE_FP sr) (s_base_off + u64 (sr - 8) * u64 8)
+        end
+      end
+      if f0_saved != 0 then tA (U1 UOP_STORE_FP_F 0) (s_base_off + u64 24) end
+
+      for s in range(0, int (cur_js.ngs)) do
+        if (cur_js.gs_dirty & u8 (u32 1 << u32 s)) == u8 0 then continue () end
+        let gs = ref (g_reg.gslots[s])
+        var VVal bv = zero
+        if reg_find_gid_vval(cur_js, int (gs.gid), ref bv) == 0 then continue () end
+        let brep = tramp_load_val_to_gpr(cur_js, ref bv, 8, saved_gprs, f0_saved, s_base_off)
+        if brep != REP_PTR then t0 (U1 UOP_UNBOX_PTR 8) end
+        emit_movimm(9, mk_int (i32 (gs.idx)))
+        let gv = (ptr (const VVal)) (ref (cur_js.gs[s]))
+        let ek = int (gs.gkind)
+        if ek == GK_I32 then
+          if gv.loc == u8 LOC_CONST and is_int (gv.kval) then
+            tA (U2 UOP_GROW_SET_I32_K_NB 8 9) (u64 (i64 (as_int (gv.kval))))
+          else
+            void (tramp_load_val_to_gpr(cur_js, gv, 10, saved_gprs, f0_saved, s_base_off))
+            t0 (U3 UOP_GROW_SET_I32_NB 8 9 10)
+          end
+        else if ek == GK_VAL then
+          if gv.loc == u8 LOC_CONST then
+            tK (U2 UOP_GROW_SET_VAL_K_NB 8 9) (gv.kval)
+          else
+            let vrep = tramp_load_val_to_gpr(cur_js, gv, 10, saved_gprs, f0_saved, s_base_off)
+            if vrep == REP_INT then t0 (U1 UOP_BOX_INT 10)
+            else if vrep == REP_PTR then t0 (U1 UOP_BOX_PTR 10) end
+            t0 (U3 UOP_GROW_SET_VAL_NB 8 9 10)
+          end
+        else if ek == GK_F64 then
+          if gv.loc == u8 LOC_CONST then
+            let kv = select(is_int (gv.kval), val_mkdbl (f64 (as_int (gv.kval))), gv.kval)
+            emit_fimm(0, kv)
+          else if gv.loc == u8 LOC_FP then
+            tA (U1 UOP_LOAD_FP_F 0) (lit(u64, "8ull") * u64 (u32 (gv.fp_slot)))
+          else if gv.loc == u8 LOC_REG then
+            let sr = int (gv.reg); let vrep = int (cur_js.phys[sr].rep)
+            if vrep == REP_F then
+              let fh = int (FHOME[sr])
+              if fh == 0 and f0_saved != 0 then tA (U1 UOP_LOAD_FP_F 0) (s_base_off + u64 24)
+              else if fh != 0 then t0 (UFF UOP_FMOV 0 fh) end
+            else
+              void (tramp_load_val_to_gpr(cur_js, gv, 10, saved_gprs, f0_saved, s_base_off))
+              if vrep == REP_INT then t0 (UFG UOP_I2F 0 10) else t0 (UFG UOP_G2F 0 10) end
+            end
+          end
+          t0 (UGGF UOP_GROW_SET_F64_NB 8 9 0)
+        end
+      end
+
+      if f0_saved != 0 then tA (U1 UOP_LOAD_FP_F 0) (s_base_off + u64 24) end
+      for sr in range(8, 11) do
+        if (saved_gprs & (u32 1 << u32 (sr - 8))) != u32 0 then
+          tA (U1 UOP_LOAD_FP sr) (s_base_off + u64 (sr - 8) * u64 8)
+        end
+      end
+      stub_site(si, emit_jmp null)
+    end
+
+    g_reg.cur_js = saved_cur_js
+    set_region_mode(saved_cm, saved_rk)
+    g_jit.uhead = saved_uhead
+    g_jit.unbuf = saved_unbuf
+    for i in range(0, saved_unbuf) do g_jit.ubuf[saved_uhead + i] = saved_ubuf[i] end
+    g_jit.nsites = saved_nsites
+    for i in range(0, saved_nsites) do g_jit.sites[i] = saved_sites[i] end
+    tramp
+  end
+
+  static fun reg_flush_gslots_ex(cx: ptr Ctx, alt_js: ptr (const JitState)): void =
+    if cx == null or cx.js == null or cx.js.ngs == u8 0 then return end
+    let js = cx.js
+    if js.gs_dirty != u8 0 then
+      var JitState wjs = undef; js_copy(ref wjs, js)
+      var Ctx wc = zero; wc.js = ref wjs
+      let saved_cur = g_reg.cur_js
+      g_reg.cur_js = null
+      let saved_cm = int (g_jit.compile_mode); let saved_rk = int (g_jit.region_kind)
+      for s in range(0, int (js.ngs)) do
+        if (js.gs_dirty & u8 (u32 1 << u32 s)) == u8 0 then continue () end
+        let gs = ref (g_reg.gslots[s])
+        var VVal bv = zero
+        if reg_find_gid_vval(ref wjs, int (gs.gid), ref bv) == 0 then
+          if alt_js == null or reg_find_gid_vval(alt_js, int (gs.gid), ref bv) == 0 then continue () end
+        end
+        let tmp_g = int REG_T0 + int (wjs.depth); push_slot (ref wjs); load_vval(ref wc, tmp_g, bv)
+        let tmp_i = int REG_T0 + int (wjs.depth); push_slot (ref wjs); set_vconst(ref wc, tmp_i, mk_int (i32 (gs.idx)))
+        let rg = to_ptr(ref wc, tmp_g, u32 0)
+        let ri = ensure_gpr(ref wc, tmp_i, 0, u32 1 << rg)
+        let pin = (u32 1 << rg) | (u32 1 << ri)
+        let ek = int (gs.gkind)
+        let gv = wjs.gs[s]
+        if ek == GK_I32 then
+          if gv.loc == u8 LOC_CONST and is_int (gv.kval) then
+            tA (U2 UOP_GROW_SET_I32_K_NB rg ri) (u64 (i64 (as_int (gv.kval))))
+          else
+            let tmp_v = int REG_T0 + int (wjs.depth); push_slot (ref wjs); load_vval(ref wc, tmp_v, gv)
+            let rv = ensure_gpr(ref wc, tmp_v, 0, pin)
+            t0 (U3 UOP_GROW_SET_I32_NB rg ri rv)
+            pop_slot (ref wjs)
+          end
+        else if ek == GK_VAL then
+          if gv.loc == u8 LOC_CONST then
+            tK (U2 UOP_GROW_SET_VAL_K_NB rg ri) (gv.kval)
+          else
+            let tmp_v = int REG_T0 + int (wjs.depth); push_slot (ref wjs); load_vval(ref wc, tmp_v, gv)
+            let rv = to_box(ref wc, tmp_v, pin)
+            t0 (U3 UOP_GROW_SET_VAL_NB rg ri rv)
+            pop_slot (ref wjs)
+          end
+        else if ek == GK_F64 then
+          let tmp_v = int REG_T0 + int (wjs.depth); push_slot (ref wjs); load_vval(ref wc, tmp_v, gv)
+          let vt = select(gv.loc == u8 LOC_CONST, val_tag (gv.kval), int (gv.fact.tag))
+          var u32 used = u32 0
+          let fv = place_f(ref wc, tmp_v, select(vt == 0, TG_DBL, vt), ref used, pin)
+          if fv >= 0 then t0 (UGGF UOP_GROW_SET_F64_NB rg ri fv) end
+          pop_slot (ref wjs)
+        end
+        pop_slots(ref wjs, 2)
+      end
+      g_reg.cur_js = saved_cur
+      set_region_mode(saved_cm, saved_rk)
+      touch_state cx
+    end
+    for s in range(0, int (js.ngs)) do js.gs[s] = v_dead () end
+    js.ngs = u8 0; js.gs_dirty = u8 0
+    recount_phys js
+  end
+
+  static fun reg_flush_gslots(cx: ptr Ctx): void =
+    reg_flush_gslots_ex(cx, null)
+  end
+
+  static fun reg_prepare_seed_with_gs(out: ptr JitState, seed: ptr (const JitState), nsel: int): int =
+    js_copy(out, seed)
+    if nsel <= 0 then return 1 end
+    var u32 used = u32 0
+    for r in range(0, int NREGS) do
+      if out.phys[r].refs > u8 0 then used = used | (u32 1 << u32 r) end
+    end
+    -- Keep at least `r9`/`r10` free as arithmetic temporaries when choosing initial GPR homes.
+    let tmp_mask = u32 (1 << 9) | u32 (1 << 10)
+    var int all_in_reg = 1
+    for s in range(0, nsel) do
+      let ek = int (g_reg.gslots[s].gkind)
+      let want_f = int (ek == GK_F64)
+      let f = select(ek == GK_I32, fk_typed TG_INT, select(ek == GK_F64, fk_typed TG_DBL, fk_any ()))
+      var int dr = -1
+      for pass in range(0, 2) do
+        let lim = select(pass == 0, NBANK, int NREGS)
+        for r in range(0, lim) do
+          if (used & (u32 1 << u32 r)) == u32 0 and (pass == 0 or (tmp_mask & (u32 1 << u32 r)) == u32 0) then
+            if want_f == 0 or FHOME[r] >= i8 0 then dr = r; break () end
+          end
+        end
+        if dr >= 0 then break () end
+      end
+      if dr < 0 then
+        all_in_reg = 0; break ()
+      end
+      used = used | (u32 1 << u32 dr)
+      out.phys[dr].rep = u8 (select(ek == GK_F64, REP_F, select(ek == GK_I32, REP_INT, REP_BOX)))
+      out.phys[dr].sloc = u8 0
+      vval_set(out, ref (out.gs[s]), v_reg(dr, f))
+    end
+    if all_in_reg == 0 then
+      js_copy(out, seed)
+      return 0
+    end
+    out.ngs = u8 nsel
+    out.gs_dirty = u8 0
+    recount_phys out
+    1
+  end
+
+  static fun reg_emit_gslot_preheader(orig_seed: ptr (const JitState), next_js: ptr (const JitState),
+                                      fallback: ptr u8): ptr u8 =
+    let nsel = g_reg.ngslots
+    let ext = extent orig_seed
+    let s_base_off = lit(u64, "8ull") * u64 ext
+    let stage_base = ext + u32 4
+    if stage_base + u32 nsel >= u32 MAX_FP_SLOTS then return null end
+
+    var u32 saved_gprs = u32 0
+    for sr in range(8, 11) do
+      if orig_seed.phys[sr].refs > u8 0 and orig_seed.phys[sr].rep != u8 REP_F then
+        saved_gprs = saved_gprs | (u32 1 << u32 (sr - 8))
+      end
+    end
+    var int need_f0 = 0
+    for s in range(0, nsel) do
+      if int (g_reg.gslots[s].gkind) == GK_F64 then need_f0 = 1; break () end
+    end
+    let f0_saved = int (need_f0 != 0 and (fbusy orig_seed & u32 1) != u32 0)
+
+    var (ptr u8) entry_bail = fallback
+    if saved_gprs != u32 0 or f0_saved != 0 then
+      with_code_buf (ref (g_jit.stub_cur)) (ref (g_jit.stub_end)):
+        entry_bail = g_jit.stub_cur
+        if f0_saved != 0 then tA (U1 UOP_LOAD_FP_F 0) (s_base_off + u64 24) end
+        for sr in range(8, 11) do
+          if (saved_gprs & (u32 1 << u32 (sr - 8))) != u32 0 then
+            tA (U1 UOP_LOAD_FP sr) (s_base_off + u64 (sr - 8) * u64 8)
+          end
+        end
+        void (emit_jmp fallback)
+      end
+    end
+
+    ubuf_flush ()
+    g_jit.ecur = ref (g_jit.code_cur); g_jit.eend = ref (g_jit.code_end)
+    g_jit.tail_valid = u8 0; g_jit.cur_ve = null
+    align_code(ref (g_jit.code_cur), g_jit.code_end)
+    let entry_addr = g_jit.code_cur
+
+    for sr in range(8, 11) do
+      if (saved_gprs & (u32 1 << u32 (sr - 8))) != u32 0 then
+        tA (U1 UOP_STORE_FP sr) (s_base_off + u64 (sr - 8) * u64 8)
+      end
+    end
+    if f0_saved != 0 then tA (U1 UOP_STORE_FP_F 0) (s_base_off + u64 24) end
+
+    var u8 gid_done = u8 0
+    for s0 in range(0, nsel) do
+      let gid = int (g_reg.gslots[s0].gid)
+      if (gid_done & u8 (u32 1 << u32 gid)) != u8 0 then continue () end
+      gid_done = gid_done | u8 (u32 1 << u32 gid)
+      var VVal bv = zero
+      if reg_find_gid_vval(orig_seed, gid, ref bv) == 0 then return null end
+      let brep = tramp_load_val_to_gpr(orig_seed, ref bv, 8, saved_gprs, f0_saved, s_base_off)
+      if brep != REP_PTR then t0 (U1 UOP_UNBOX_PTR 8) end
+      let gaux = g_reg.gslots[s0].g_aux
+      if not (bv.fact.kind == u8 FK_SHAPE and bv.fact.tag == u8 TG_GROW and bv.fact.aux == gaux) then
+        tA_h (U1 UOP_GUARD_SHAPE_P 8) (u64 gaux) (u8 QH_GROW_AUX)
+        bind_code BAIL entry_bail
+      end
+
+      var u8 slot_done = u8 0
+      var int first_for_gid = 1
+      for round in range(0, nsel) do
+        var int best_s = -1
+        for k in range(0, nsel) do
+          if (slot_done & u8 (u32 1 << u32 k)) != u8 0 or int (g_reg.gslots[k].gid) != gid then continue () end
+          if best_s < 0 or g_reg.gslots[k].idx > g_reg.gslots[best_s].idx then best_s = k end
+        end
+        if best_s < 0 then break () end
+        slot_done = slot_done | u8 (u32 1 << u32 best_s)
+        let gs = ref (g_reg.gslots[best_s])
+        emit_movimm(9, mk_int (i32 (gs.idx)))
+        let ek = int (gs.gkind)
+        let st_off = lit(u64, "8ull") * u64 (stage_base + u32 best_s)
+        if ek == GK_I32 then
+          if first_for_gid != 0 then t0 (U3 UOP_GROW_GET_I32 10 8 9); bind_code BAIL entry_bail
+          else t0 (U3 UOP_GROW_GET_I32_NB 10 8 9) end
+          tA (U1 UOP_STORE_FP_I 10) st_off
+        else if ek == GK_VAL then
+          if first_for_gid != 0 then t0 (U3 UOP_GROW_GET_VAL 10 8 9); bind_code BAIL entry_bail
+          else t0 (U3 UOP_GROW_GET_VAL_NB 10 8 9) end
+          tA (U1 UOP_STORE_FP 10) st_off
+        else
+          if first_for_gid != 0 then t0 (UFGG UOP_GROW_GET_F64 0 8 9); bind_code BAIL entry_bail
+          else t0 (UFGG UOP_GROW_GET_F64_NB 0 8 9) end
+          tA (U1 UOP_STORE_FP_F 0) st_off
+        end
+        first_for_gid = 0
+      end
+    end
+
+    if f0_saved != 0 then tA (U1 UOP_LOAD_FP_F 0) (s_base_off + u64 24) end
+    for sr in range(8, 11) do
+      if (saved_gprs & (u32 1 << u32 (sr - 8))) != u32 0 then
+        tA (U1 UOP_LOAD_FP sr) (s_base_off + u64 (sr - 8) * u64 8)
+      end
+    end
+
+    var JitState entry_state = undef; js_copy(ref entry_state, orig_seed)
+    entry_state.ngs = u8 nsel
+    entry_state.gs_dirty = u8 0
+    for s in range(0, nsel) do
+      let ek = int (g_reg.gslots[s].gkind)
+      let f = select(ek == GK_I32, fk_typed TG_INT, select(ek == GK_F64, fk_typed TG_DBL, fk_any ()))
+      vval_set(ref entry_state, ref (entry_state.gs[s]), v_fp(u8 (stage_base + u32 s), f))
+    end
+    let min_vsp = u32 (orig_seed.vspill) + u32 4 + u32 nsel
+    if u32 (entry_state.vspill) < min_vsp then entry_state.vspill = u8 min_vsp end
+    let min_hwm = extent (ref entry_state)
+    if u32 (entry_state.fp_hwm) < min_hwm then entry_state.fp_hwm = u8 min_hwm end
+    recount_phys (ref entry_state)
+
+    if needs_edge_reconcile(ref entry_state, next_js) != 0 then
+      set_region_mode(CM_EMIT, RK_SCC)
+      emit_edge_reconcile(ref entry_state, next_js)
+      clear_region_mode ()
+    end
+    ubuf_flush ()
+    entry_addr
+  end
+
+  -- ── SCC Version-Region Extraction, Adaptive Pure-PE Stepping & Vectorization ─
+
+  static fun ve_same_hdr(a: ptr (const VEntry), b: ptr (const VEntry)): int =
+    int (a != null and b != null and a.proto == b.proto and a.pc == b.pc and a.idepth == b.idepth)
+  end
+
+  static fun find_version_region_ex(v0: ptr VEntry, allow_nested: int, max_nodes: int): int =
+    if v0 == null or max_nodes <= 0 or max_nodes > REG_MAX_NODES then return 0 end
+    var (arr (ptr VEntry) REG_MAX_NODES) fwd = zero
+    var (arr i16 REG_MAX_NODES) fwd_fall = zero
+    var (arr i16 REG_MAX_NODES) fwd_taken = zero
+    for i in range(0, max_nodes) do fwd_fall[i] = i16 (-1); fwd_taken[i] = i16 (-1) end
+    fwd[0] = v0
+    var (ptr VEntry) hdr_ve = select(v0.proto != null and v0.proto.leader[v0.pc] == u8 2, v0, (ptr VEntry) null)
+    var int nfwd = 1
+    var int head = 0
+    for head < nfwd do
+      let cur = fwd[head]
+      for pass in range(0, 2) do
+        let nxt = (ptr VEntry) (select(pass == 0, cur.next_fall, cur.next_taken))
+        if nxt != null then
+          if allow_nested == 0 and nxt != v0 and nxt.proto != null and nxt.proto.leader[nxt.pc] == u8 2 then
+            if hdr_ve == null and nxt.proto == v0.proto and nxt.idepth == v0.idepth then
+              hdr_ve = nxt
+            else if hdr_ve == null or ve_same_hdr(nxt, hdr_ve) == 0 then
+              continue ()
+            end
+          end
+          var int idx = -1
+          for k in range(0, nfwd) do
+            if fwd[k] == nxt then idx = k; break () end
+          end
+          if idx < 0 and nfwd < max_nodes then
+            idx = nfwd
+            fwd[nfwd] = nxt
+            nfwd = nfwd + 1
+          end
+          if idx >= 0 then
+            if pass == 0 then fwd_fall[head] = i16 idx
+            else fwd_taken[head] = i16 idx end
+          end
+        end
+      end
+      head = head + 1
+    end
+
+    var (arr u8 REG_MAX_NODES) can_ret = zero
+    var (arr i16 REG_MAX_NODES) rq = zero
+    var int rhead = 0; var int rtail = 0
+    for i in range(0, nfwd) do
+      if fwd_fall[i] == i16 0 or fwd_taken[i] == i16 0 then
+        can_ret[i] = u8 1
+        rq[rtail] = i16 i
+        rtail = rtail + 1
+      end
+    end
+    if rtail == 0 then return 0 end
+    for rhead < rtail do
+      let w = i16 (rq[rhead]); rhead = rhead + 1
+      for u in range(0, nfwd) do
+        if can_ret[u] == u8 0 and (fwd_fall[u] == w or fwd_taken[u] == w) then
+          can_ret[u] = u8 1
+          rq[rtail] = i16 u
+          rtail = rtail + 1
+        end
+      end
+    end
+    if can_ret[0] == u8 0 then return 0 end
+
+    memset(ref g_reg, 0, sizeof RegCtx)
+    var (arr int REG_MAX_NODES) map_idx = zero
+    for i in range(0, nfwd) do
+      if can_ret[i] != u8 0 then
+        map_idx[i] = g_reg.n
+        g_reg.n = g_reg.n + 1
+      else
+        map_idx[i] = -1
+      end
+    end
+    for i in range(0, nfwd) do
+      let u = map_idx[i]
+      if u < 0 then continue () end
+      let ve = fwd[i]
+      let fu = select(fwd_fall[i] >= i16 0, map_idx[int (fwd_fall[i])], -1)
+      let tu = select(fwd_taken[i] >= i16 0, map_idx[int (fwd_taken[i])], -1)
+      let rn = ref (g_reg.nodes[u])
+      rn.ve = ve; rn.proto = ve.proto; rn.pc = ve.pc; rn.idepth = ve.idepth
+      rn.fall_u = i16 fu; rn.taken_u = i16 tu
+      if fu >= 0 then g_reg.nodes[fu].in_deg = g_reg.nodes[fu].in_deg + u8 1 end
+      if tu >= 0 then g_reg.nodes[tu].in_deg = g_reg.nodes[tu].in_deg + u8 1 end
+    end
+    1
+  end
+
+  static fun reg_run_worklist(): void =
+    for g_reg.wq_head != g_reg.wq_tail and g_reg.failed == 0 do
+      let u = int (g_reg.wq[g_reg.wq_head])
+      g_reg.wq_head = (g_reg.wq_head + 1) & 511
+      g_reg.in_wq[u] = u8 0
+      g_reg.cur_u = u
+      g_jit.cycle_cur_ve = g_reg.nodes[u].ve
+      var JitState cjs = undef
+      js_copy(ref cjs, ref (g_reg.js[u]))
+      compile(ref cjs, null, null, null, 0)
+      ubuf_flush ()
+    end
+  end
+
+  static fun reg_dfs_rpo(u: int, vis: ptr u8, post: ptr i16, npost: ptr int): void =
+    if u < 0 or vis[u] != u8 0 or g_reg.nodes[u].has_js == u8 0 then return end
+    vis[u] = u8 1
+    let rn = ref (g_reg.nodes[u])
+    let tu = int (rn.taken_u)
+    let fu = int (rn.fall_u)
+    if tu >= 0 then reg_dfs_rpo(tu, vis, post, npost) end
+    if fu >= 0 then reg_dfs_rpo(fu, vis, post, npost) end
+    post[npost[0]] = i16 u
+    npost[0] = npost[0] + 1
+  end
+
+  static fun reg_build_rpo(out_rpo: ptr i16): int =
+    var (arr u8 REG_MAX_NODES) vis = zero
+    var (arr i16 REG_MAX_NODES) post = zero
+    var int np = 0
+    reg_dfs_rpo(0, vis, post, ref np)
+    for k in range(0, np) do
+      out_rpo[k] = post[np - 1 - k]
+    end
+    np
+  end
+
+  static fun reg_step_once(start_js: ptr (const JitState)): int =
+    g_jit.emit_target = u8 EMIT_DISCARD
+    set_region_mode(CM_ANALYZE, RK_SCC)
+    g_reg.peel_mode = u8 1; g_reg.has_back = u8 0
+    for u in range(0, g_reg.n) do
+      g_reg.nodes[u].has_js = u8 0; g_reg.nodes[u].joins = u8 0; g_reg.in_wq[u] = u8 0
+    end
+    g_reg.wq_head = 0; g_reg.wq_tail = 0; g_reg.failed = 0; g_reg.hit0 = 0
+    js_copy(ref (g_reg.js[0]), start_js); g_reg.nodes[0].has_js = u8 1
+    if g_reg.gslot_phase != u8 0 and g_reg.js[0].ngs > u8 0 then
+      for s in range(0, int (g_reg.js[0].ngs)) do
+        if g_reg.gslots[s].written != u8 0 then
+          g_reg.js[0].gs_dirty = g_reg.js[0].gs_dirty | u8 (u32 1 << u32 s)
+        end
+      end
+    end
+    js_copy(ref (g_jit.cycle_head_js), ref (g_reg.js[0]))
+    reg_wq_push 0
+    reg_run_worklist ()
+    g_reg.peel_mode = u8 0
+    int (g_reg.failed == 0 and g_reg.has_back != u8 0)
+  end
+
+  static fun reg_analyze_closed(start_js: ptr (const JitState)): int =
+    g_jit.emit_target = u8 EMIT_DISCARD
+    set_region_mode(CM_ANALYZE, RK_SCC)
+    g_reg.peel_mode = u8 0
+    for u in range(0, g_reg.n) do
+      g_reg.nodes[u].has_js = u8 0; g_reg.nodes[u].joins = u8 0; g_reg.in_wq[u] = u8 0
+    end
+    g_reg.wq_head = 0; g_reg.wq_tail = 0; g_reg.failed = 0; g_reg.hit0 = 0
+    js_copy(ref (g_reg.js[0]), start_js); g_reg.nodes[0].has_js = u8 1
+    if g_reg.gslot_phase != u8 0 and g_reg.js[0].ngs > u8 0 then
+      for s in range(0, int (g_reg.js[0].ngs)) do
+        if g_reg.gslots[s].written != u8 0 then
+          g_reg.js[0].gs_dirty = g_reg.js[0].gs_dirty | u8 (u32 1 << u32 s)
+        end
+      end
+    end
+    js_copy(ref (g_jit.cycle_head_js), ref (g_reg.js[0]))
+    reg_wq_push 0
+    reg_run_worklist ()
+
+    if g_reg.failed == 0 and g_reg.hit0 != 0 and cycle_has_promoted_local(ref (g_reg.js[0]), start_js) != 0 then
+      for u in range(1, g_reg.n) do
+        g_reg.nodes[u].has_js = u8 0; g_reg.nodes[u].joins = u8 0; g_reg.in_wq[u] = u8 0
+      end
+      g_reg.nodes[0].joins = u8 1; g_reg.in_wq[0] = u8 0
+      g_reg.wq_head = 0; g_reg.wq_tail = 0; g_reg.hit0 = 0
+      js_copy(ref (g_jit.cycle_head_js), ref (g_reg.js[0]))
+      reg_wq_push 0
+      reg_run_worklist ()
+    end
+
+    int (g_reg.failed == 0 and g_reg.hit0 != 0 and g_reg.nodes[0].has_js != u8 0 and
+         js_fits(start_js, ref (g_reg.js[0])) != 0)
+  end
+
+  static fun reg_is_linear_vec_cycle(): int =
+    if g_jit.has_avx2 == 0 or jit_novec != 0 or jit_tier != 0 or g_reg.ngslots != 0 or g_reg.rpo_n < 1 then return 0 end
+    if g_reg.rpo[0] != i16 0 then return 0 end
+    let n = g_reg.rpo_n
+    for k in range(0, n) do
+      let u = int (g_reg.rpo[k])
+      let rn = ref (g_reg.nodes[u])
+      let next_u = select(k + 1 < n, int (g_reg.rpo[k + 1]), 0)
+      let fu = int (rn.fall_u); let tu = int (rn.taken_u)
+      if k == 0 then
+        if fu >= 0 and tu >= 0 then return 0 end
+        if fu != next_u and tu != next_u then return 0 end
+      else
+        if u8 (rn.in_deg) > u8 1 then return 0 end
+        if fu >= 0 and tu >= 0 then return 0 end
+        if fu != next_u and tu != next_u then return 0 end
+      end
+    end
+    1
+  end
+
+  static fun reg_emit_current_pass(is_peel: int, next_js: ptr (const JitState)): ptr u8 =
+    g_reg.rpo_n = reg_build_rpo (g_reg.rpo)
+    if g_reg.rpo_n <= 0 then
+      g_reg.peel_mode = u8 0
+      return null
+    end
+    for u in range(0, g_reg.n) do g_reg.nodes[u].code = null end
+    g_reg.nfixups = 0
+    g_reg.peel_mode = u8 is_peel
+    if is_peel != 0 and next_js != null then js_copy(ref (g_reg.back_js), next_js) end
+
+    ubuf_flush ()
+    g_jit.ecur = ref (g_jit.code_cur); g_jit.eend = ref (g_jit.code_end)
+    g_jit.tail_valid = u8 0; g_jit.cur_ve = null
+    align_code(ref (g_jit.code_cur), g_jit.code_end)
+    let start = g_jit.code_cur
+    g_jit.emit_target = u8 EMIT_REAL
+    set_region_mode(CM_EMIT, RK_SCC)
+
+    let try_vec = int (is_peel == 0 and reg_is_linear_vec_cycle () != 0)
+    g_jit.vh_pend_active = 0; g_jit.vrec_active = 0; g_jit.vrec_ok = 0; g_jit.vrec_n = 0; g_jit.vrec_vh = null
+    if try_vec != 0 then
+      g_jit.vh_pend_active = 1; g_jit.vh_pend_nops = 0; g_jit.vh_pend_addr = start
+      g_jit.vh_pend_stub = null; js_copy(ref (g_jit.vh_pend_js), ref (g_reg.js[0]))
+    end
+
+    for k in range(0, g_reg.rpo_n) do
+      let u = int (g_reg.rpo[k])
+      g_reg.rpo_next_u = select(k + 1 < g_reg.rpo_n, int (g_reg.rpo[k + 1]), -1)
+      ubuf_flush ()
+      if u > 0 and int (g_reg.nodes[u].in_deg) >= 2 and g_reg.nodes[u].proto.leader[g_reg.nodes[u].pc] == u8 2 then
+        align_code(ref (g_jit.code_cur), g_jit.code_end)
+      end
+      g_reg.nodes[u].code = g_jit.code_cur
+      g_reg.cur_u = u; g_jit.cycle_cur_ve = g_reg.nodes[u].ve
+      var JitState wjs = undef; js_copy(ref wjs, ref (g_reg.js[u]))
+      compile(ref wjs, null, null, null, 0)
+      ubuf_flush ()
+    end
+
+    var (ptr u8) next_addr = null
+    if is_peel != 0 then
+      ubuf_flush ()
+      align_code(ref (g_jit.code_cur), g_jit.code_end)
+      next_addr = g_jit.code_cur
+    end
+    for i in range(0, g_reg.nfixups) do
+      let fx = ref (g_reg.fixups[i])
+      let tu = int (fx.target_u)
+      let tcode = select(is_peel != 0 and tu == 0, next_addr, g_reg.nodes[tu].code)
+      if tcode == null then fatal "region fixup target missing" end
+      patch_site(ref (fx.site), tcode)
+    end
+
+    g_reg.peel_mode = u8 0
+    let vh = g_jit.vrec_vh
+    let vec_ready = int (try_vec != 0 and g_jit.vrec_active != 0 and g_jit.vrec_ok != 0 and vh != null and g_jit.vrec_n > 0)
+    g_jit.vh_pend_active = 0; g_jit.vrec_active = 0
+    if vec_ready != 0 then
+      let vc = vec_try_emit vh
+      if vc != null then
+        vh.done = u8 1
+        return vc
+      end
+    end
+    start
+  end
+
+  static fun reg_analyze_body(start_seed: ptr (const JitState), allow_peel: int, out_npeels: ptr int, out_steps: ptr JitState): int =
+    js_copy(ref (out_steps[0]), start_seed)
+    var int npeels = 0
+    if allow_peel != 0 then
+      for p in range(0, 2) do
+        if reg_step_once (ref (out_steps[p])) == 0 then break () end
+        if js_fits(ref (g_reg.back_js), ref (out_steps[p])) != 0 and
+           js_fits(ref (out_steps[p]), ref (g_reg.back_js)) != 0 and
+           cycle_has_promoted_local(ref (g_reg.back_js), ref (out_steps[p])) == 0 then
+          break ()
+        end
+        js_copy(ref (out_steps[p + 1]), ref (g_reg.back_js))
+        npeels = p + 1
+      end
+    end
+
+    var int ok_reg = reg_analyze_closed (ref (out_steps[npeels]))
+    if ok_reg == 0 and npeels > 0 then
+      npeels = 0
+      ok_reg = reg_analyze_closed (ref (out_steps[0]))
+    end
+    if ok_reg != 0 then
+      for npeels > 0 and js_fits(ref (out_steps[npeels - 1]), ref (g_reg.js[0])) != 0 do
+        npeels = npeels - 1
+      end
+    end
+    out_npeels[0] = npeels
+    ok_reg
+  end
+
+  static fun reg_analyze_and_emit(v0: ptr VEntry, seed_js: ptr JitState, fallback: ptr u8, out_loop: ptr (ptr u8)): ptr u8 =
+    raw.stmt "(void)v0;"
+    let saved_st = g_jit.st
+    g_jit.cur_ve = null; g_jit.vrec_active = 0; g_jit.vh_pend_active = 0; g_jit.vrec_wait_stub = null
+    g_reg.cur_js = null
+
+    reg_tag_seed_gids seed_js
+    var JitState orig_seed = undef; js_copy(ref orig_seed, seed_js)
+
+    -- Wave-1 discovery for closed-world mutable `grow[const_k]` (`RegGSlot`)
+    g_reg.gslot_phase = u8 0; g_reg.ngslots = 0; g_reg.gkind_bad = u8 0
+    for k in range(0, 8) do
+      g_reg.gkind_read_gids[k] = u8 0; g_reg.gkind_mut_gids[k] = u8 0; g_reg.gkind_dyn_read[k] = u8 0
+    end
+    if reg_step_once seed_js == 0 then void (reg_analyze_closed seed_js) end
+    let back_chk = (ptr (const JitState)) (select(g_reg.has_back != u8 0, ref (g_reg.back_js), null))
+    var int ngs = reg_select_gslots(seed_js, back_chk)
+
+    var (arr JitState 3) steps = undef
+    var int npeels = 0
+    var int ok_reg = 0
+    var JitState gs_seed = undef
+
+    if ngs > 0 then
+      if reg_prepare_seed_with_gs(ref gs_seed, seed_js, ngs) != 0 then
+        g_reg.gslot_phase = u8 1
+        ok_reg = reg_analyze_body(ref gs_seed, 1, ref npeels, steps)
+      end
+      if ok_reg == 0 then
+        ngs = 0; g_reg.ngslots = 0; g_reg.gslot_phase = u8 0
+      end
+    end
+    if ok_reg == 0 then
+      ok_reg = reg_analyze_body(seed_js, has_any_green seed_js, ref npeels, steps)
+    end
+
+    g_jit.st = saved_st
+    g_jit.emit_target = u8 EMIT_REAL
+    if ok_reg == 0 then
+      g_reg.peel_mode = u8 0; g_reg.ngslots = 0; g_reg.gslot_phase = u8 0
+      clear_region_mode (); g_jit.cycle_cur_ve = null
+      return null
+    end
+
+    var JitState warm_head = undef
+    js_copy(ref warm_head, ref (g_reg.js[0]))
+
+    if ngs > 0 then
+      let first_target = (ptr (const JitState)) (select(npeels > 0, ref (steps[0]), ref warm_head))
+      let v5_entry = reg_emit_gslot_preheader(ref orig_seed, first_target, fallback)
+      if v5_entry == null then
+        g_reg.ngslots = 0; g_reg.gslot_phase = u8 0; clear_region_mode (); g_jit.cycle_cur_ve = null
+        return null
+      end
+      if npeels == 0 then
+        let v5_loop = reg_emit_current_pass(0, null)
+        clear_region_mode (); g_jit.cycle_cur_ve = null; g_reg.gslot_phase = u8 0
+        if v5_loop == null then return null end
+        out_loop[0] = v5_loop
+        return v5_entry
+      end
+      for p in range(0, npeels) do
+        let st_tmp = g_jit.st
+        void (reg_step_once (ref (steps[p])))
+        g_jit.st = st_tmp
+        let next_s = (ptr (const JitState)) (select(p + 1 < npeels, ref (steps[p + 1]), ref warm_head))
+        void (reg_emit_current_pass(1, next_s))
+      end
+      let st_tmp2 = g_jit.st
+      void (reg_analyze_closed (ref warm_head))
+      g_jit.st = st_tmp2
+      let v5_loop = reg_emit_current_pass(0, null)
+      clear_region_mode (); g_jit.cycle_cur_ve = null; g_reg.gslot_phase = u8 0
+      if v5_loop == null then return null end
+      out_loop[0] = v5_loop
+      return v5_entry
+    end
+
+    if npeels == 0 then
+      let v5_loop = reg_emit_current_pass(0, null)
+      if v5_loop == null then
+        clear_region_mode (); g_jit.cycle_cur_ve = null
+        return null
+      end
+      out_loop[0] = v5_loop
+      if needs_edge_reconcile(seed_js, ref warm_head) == 0 then
+        clear_region_mode (); g_jit.cycle_cur_ve = null
+        return v5_loop
+      end
+      ubuf_flush ()
+      g_jit.ecur = ref (g_jit.code_cur); g_jit.eend = ref (g_jit.code_end)
+      g_jit.tail_valid = u8 0; g_jit.cur_ve = null
+      align_code(ref (g_jit.code_cur), g_jit.code_end)
+      let v5_entry = g_jit.code_cur
+      set_region_mode(CM_EMIT, RK_SCC)
+      emit_edge_reconcile(seed_js, ref warm_head)
+      void (emit_jmp v5_loop)
+      ubuf_flush ()
+      clear_region_mode (); g_jit.cycle_cur_ve = null
+      return v5_entry
+    end
+
+    var (ptr u8) v5_entry = null
+    for p in range(0, npeels) do
+      let st_tmp = g_jit.st
+      void (reg_step_once (ref (steps[p])))
+      g_jit.st = st_tmp
+      let next_s = (ptr (const JitState)) (select(p + 1 < npeels, ref (steps[p + 1]), ref warm_head))
+      let pa = reg_emit_current_pass(1, next_s)
+      if p == 0 then v5_entry = pa end
+    end
+    let st_tmp2 = g_jit.st
+    void (reg_analyze_closed (ref warm_head))
+    g_jit.st = st_tmp2
+    let v5_loop = reg_emit_current_pass(0, null)
+    clear_region_mode (); g_jit.cycle_cur_ve = null
+    if v5_entry == null or v5_loop == null then return null end
+    out_loop[0] = v5_loop
+    v5_entry
+  end
+
+  static fun resolve_cycle(si: ptr StubInfo, regs: ptr Val, fp: ptr Val, fregs: ptr f64, t0_: u64): ptr void =
+    raw.stmt "(void)regs; (void)fp; (void)fregs;"
+    let v0 = (ptr VEntry) (si.vhead)
+    var (ptr u8) target = si.fallback
+    if v0 != null and (v0.flags & u8 VE_IS_VEC) == u8 0 and jit_nocycle == 0 and jit_nofacts == 0 and
+       jit_profile == 0 and g_multithreaded == 0 and is_lazy() != 0 then
+      var JitState seed_js = undef; js_unpack(ref seed_js, si.snap)
+      kfield_sweep(ref seed_js, 1); clear_sloc (ref seed_js); sweep_vobjs (ref seed_js); sweep_dead_gids (ref seed_js); vobj_compact (ref seed_js); recount_phys (ref seed_js)
+
+      var int reused = 0
+      var (ptr RegLeaf) lf = v0.leaves
+      for lf != null do
+        var JitState ljs = undef; js_unpack(ref ljs, lf.snap)
+        if js_fits(ref seed_js, ref ljs) != 0 then
+          if needs_edge_reconcile(ref seed_js, ref ljs) == 0 then
+            target = lf.code
+          else
+            ubuf_flush ()
+            g_jit.ecur = ref (g_jit.code_cur); g_jit.eend = ref (g_jit.code_end)
+            g_jit.tail_valid = u8 0; g_jit.cur_ve = null
+            align_code(ref (g_jit.code_cur), g_jit.code_end)
+            let br = g_jit.code_cur
+            emit_edge_reconcile(ref seed_js, ref ljs)
+            void (emit_jmp (lf.code))
+            ubuf_flush ()
+            target = br
+          end
+          reused = 1
+          break ()
+        end
+        lf = (ptr RegLeaf) (lf.next)
+      end
+
+      if reused == 0 and int (v0.nleaves) < REG_MAX_LEAVES then
+        var JitState orig_seed = undef; js_copy(ref orig_seed, ref seed_js)
+        var int tried_reg = 0
+        var (ptr u8) v5_entry = null
+        var (ptr u8) v5_loop = null
+        if find_version_region_ex(v0, 1, REG_NEST_MAX_NODES) != 0 then
+          tried_reg = 1
+          v5_entry = reg_analyze_and_emit(v0, ref seed_js, si.fallback, ref v5_loop)
+        end
+        if v5_entry == null and find_version_region_ex(v0, 0, REG_MAX_NODES) != 0 then
+          tried_reg = 1
+          js_copy(ref seed_js, ref orig_seed)
+          v5_entry = reg_analyze_and_emit(v0, ref seed_js, si.fallback, ref v5_loop)
+        end
+        if v5_entry != null and v5_loop != null then
+          let snap_js = (ptr (const JitState)) (select(g_reg.ngslots > 0, ref orig_seed, ref (g_reg.js[0])))
+          let plen = js_pack(snap_js, g_jit.pack_buf)
+          let snap_p = (ptr u8) (jit_alloc plen)
+          memcpy(snap_p, g_jit.pack_buf, plen)
+          let nlf = (ptr RegLeaf) (jit_alloc (sizeof RegLeaf))
+          nlf.code = select(g_reg.ngslots > 0, v5_entry, v5_loop)
+          nlf.snap = snap_p; nlf.next = (ptr void) (v0.leaves)
+          v0.leaves = nlf
+          v0.nleaves = v0.nleaves + u8 1
+          g_jit.st.cycles = g_jit.st.cycles + u64 1
+          target = v5_entry
+        else if tried_reg != 0 then
+          g_jit.st.cycle_aborts = g_jit.st.cycle_aborts + u64 1
+          if has_any_green (ref orig_seed) == 0 and v0.nleaves == u8 0 then
+            v0.nleaves = u8 REG_MAX_LEAVES
+          else if int (v0.nleaves) < REG_MAX_LEAVES then
+            v0.nleaves = v0.nleaves + u8 1
+          end
+        end
+      end
+    end
+    raw.stmt "__atomic_thread_fence(__ATOMIC_RELEASE);"
+    for i in range(0, int (si.nsites)) do patch_site(stub_get_site(si, i), target) end
+    atomic.store_rel(si.result, target)
+    g_jit.st.ns = g_jit.st.ns + (nsnow () - t0_)
+    (ptr void) target
+  end
+end

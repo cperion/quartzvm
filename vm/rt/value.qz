@@ -135,7 +135,7 @@ c.unit value = do
       end
     end
 
-    var (arr FrameLoc 32) sym_fr = undef
+    var (arr FrameLoc 32) sym_fr = zero
     let nsym = sym_active_trace(sym_fr, 32)
     if nsym > 0 then
       for i in range(0, nsym) do push_fl(sym_fr[i].proto, sym_fr[i].pc, sym_fr[i].has_pc) end
@@ -157,7 +157,7 @@ c.unit value = do
           push_fl(p, pc, hp)
         else
           let w = select(jit_tier != 0 and g_vm.frame_ips != null and g_vm.cf_base != null, uintptr (g_vm.frame_ips[cur_cf - g_vm.cf_base]), uintptr 0)
-          var (arr FrameLoc 9) sub = undef
+          var (arr FrameLoc 9) sub = zero
           let nsub = jit_resolve_frame(spp, ref cursor, w, p, sub, 9)
           if nsub > 0 then
             for j in range(0, nsub) do push_fl(sub[j].proto, sub[j].pc, sub[j].has_pc) end
@@ -174,7 +174,6 @@ c.unit value = do
   end
 
   noreturn attr("format(printf, 1, 2)") variadic export fun vm_error(fmt: cstr): void =
-    var uintptr sp_anchor = 0
     var va_list ap = undef
     raw.stmt "va_start(ap, fmt);"
     raw.stmt "vsnprintf(t_last_err, sizeof(t_last_err), fmt, ap);"
@@ -184,10 +183,10 @@ c.unit value = do
       if t_errjmp != null then vm_longjmp(t_errjmp, t_err_unw, 1) end
       exit 1
     end
-    var (arr FrameLoc 40) list = undef
+    var (arr FrameLoc 40) list = zero
     var u64 top_span = u64 0
     var u64 top_gen  = u64 0
-    let nlist = collect_trace_frames(ref sp_anchor, list, 40, ref top_span, ref top_gen)
+    let nlist = collect_trace_frames(raw.expr(ptr (const void), "__builtin_frame_address(0)"), list, 40, ref top_span, ref top_gen)
     if diag_collecting () != 0 then
       diag_emit(u8 SEV_ERR, u8 DK_TRAP, top_span, top_gen, u64 0, t_last_err, null)
       if t_errjmp != null then vm_longjmp(t_errjmp, t_err_unw, 1) end
@@ -605,6 +604,11 @@ c.unit value = do
     table_set_impl(op, sym, ref vv, roots, 1)
   end
 
+  export fun table_set_rooted(op: ptr Val, sym: u32, v: Val, roots: ptr GcRoots): void =
+    var Val vv = v
+    table_set_impl(op, sym, ref vv, roots, 0)
+  end
+
   export fun vm_setf(sym: u32, regs: ptr Val, oi: u32, si: u32, fp: ptr Val, ext: u32, mask: u32, rawmask: u32): void =
     let bits = (u32 1 << oi) | (u32 1 << si)
     var GcRoots r = [ regs = regs, mask = mask | bits, fp = fp, extent = ext, rawmask = rawmask & ~bits, prev = null ]
@@ -642,6 +646,7 @@ c.unit value = do
   end
 
   export fun shape_is_sealed(sh: u32): int =
+    if shape_has_sealed sh != 0 then return 1 end
     if g_meta_type == null then return 0 end
     int (shape_meta sh == g_meta_type and shape_find(sh, u32 FSYM_AT_CHECKED) >= 0)
   end

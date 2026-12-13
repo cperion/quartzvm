@@ -18,6 +18,28 @@
 import lib.immdb
 import lib.staged
 
+-- Plan VM opcodes live at file top-level so the compiler folds them as immutable module constants
+-- rather than capturing them as upvalues inside `query_module`.
+let M_ROW    = 0    -- row = [] (fresh each row)
+let M_LOAD   = 1    -- row[aux[a]] = colv[b][i]
+let M_FILTER = 2    -- unless aux[a](row) then pc = b (the NEXT instruction)
+let M_SUMF   = 3    -- accf[b] += aux[a](row)
+let M_SUMI   = 4    -- acci[b] += aux[a](row)
+let M_MINF   = 5    -- accf[b] = min(accf[b], aux[a](row)); the first row sets it
+let M_MINI   = 6
+let M_MAXF   = 7
+let M_MAXI   = 8
+let M_CNT    = 9    -- cnt += 1
+let M_GROUP  = 10   -- slot = aux[a](row)               (group_dense: the key is the slot)
+let M_GHASH  = 11   -- slot = ht_slot(acc, aux[a](row)) (group_hash)
+let M_GSUM   = 12   -- acc.aggs[b][slot] += aux[a](row)
+let M_GMIN   = 13   -- min into acc.aggs[b][slot]; a group's first row sets it
+let M_GMAX   = 14
+let M_GCNT   = 15   -- acc.cnts[slot] += 1
+let M_SELECT = 16   -- acc[aux[b]]:push aux[a](row)
+let M_LIM    = 17   -- acc._rem -= 1, stop at 0
+let M_NEXT   = 18   -- next row; stop after the last
+
 fun query_module () =
   let CHUNK_ROWS = 2048
 
@@ -185,10 +207,10 @@ fun query_module () =
   fun to_row_fn x =
     if x is ColRef then
       let cname = x._col
-      return fun r do r[cname] end
+      return fun r do r[@.promote cname] end
     end
     if x is int or x is dbl or x is bool then
-      return fun r do x end
+      return fun r do @.promote x end
     end
     x
   end
@@ -945,6 +967,23 @@ fun query_module () =
     scan(q, tbl, params_opt, fun (plan, cols, p, acc) do step(cols, p, acc) end)
   end
 
+  -- the slot of group key k in a `group_hash` accumulator, inserting it (and growing the table) when new
+  fun ht_slot(acc, k) =
+    var h = ((k * 40503) ^ (k >> 12)) & acc.mask
+    for acc.used[h] != 0 and acc.keys[h] != k do h = (h + 1) & acc.mask end
+    if acc.used[h] == 0 then
+      if (acc.ngrp + 1) * 2 >= acc.cap then
+        grow_ht acc
+        h = ((k * 40503) ^ (k >> 12)) & acc.mask
+        for acc.used[h] != 0 do h = (h + 1) & acc.mask end
+      end
+      acc.used[h] = 1
+      acc.keys[h] = k
+      acc.ngrp = acc.ngrp + 1
+    end
+    h
+  end
+
   -- ── Reference Dynamic Row-by-Row Interpreter (Oracle & Uncompiled Baseline) ─
   fun interp_chunk(plan, cols, p, acc) =
     let n = cols._n
@@ -982,22 +1021,7 @@ fun query_module () =
         let keep = if plan.pred != nil then call_user(plan.pred, row, p) else true end
         if keep then
           let k = call_user(plan.group_fn, row, p)
-          var slot = k
-          if plan.kind == "group_hash" then
-            var h = ((k * 40503) ^ (k >> 12)) & acc.mask
-            for acc.used[h] != 0 and acc.keys[h] != k do h = (h + 1) & acc.mask end
-            if acc.used[h] == 0 then
-              if (acc.ngrp + 1) * 2 >= acc.cap then
-                grow_ht acc
-                h = ((k * 40503) ^ (k >> 12)) & acc.mask
-                for acc.used[h] != 0 do h = (h + 1) & acc.mask end
-              end
-              acc.used[h] = 1
-              acc.keys[h] = k
-              acc.ngrp = acc.ngrp + 1
-            end
-            slot = h
-          end
+          let slot = if plan.kind == "group_hash" then ht_slot(acc, k) else k end
           let prev_c = acc.cnts[slot]
           var j = 0
           for j < plan.aggs.len do
@@ -1041,6 +1065,192 @@ fun query_module () =
 
   fun run_interp_on(q, tbl: Table, params_opt) = scan(q, tbl, params_opt, interp_chunk)
 
+  -- ── Metatraced Plan Interpreter (`@.freeze` + `@.jit_merge`, VM_GUIDE.md) ───
+  -- A plan lowers to a flat program of 3-word instructions `op, a, b`, run once per row. The user's closures
+  -- and column names sit in a frozen `aux`; aggregates live in guest register files (`accf` / `acci`, indexed
+  -- by constants) so `KSlot` keeps them in host registers; each row is a fresh table the inlined closures read
+  -- and the JIT can keep virtual. With `code` frozen and `pc` merged, every instruction specializes.
+  fun meta_lower(plan) =
+    let code = grow.i32 0
+    let aux = grow.val 0
+    fun op3(op, a, b) =
+      code:push op; code:push a; code:push b
+    end
+    fun put x =
+      aux:push x
+      aux.len - 1
+    end
+    op3(M_ROW, 0, 0)
+    var ci = 0
+    for ci < plan.cols.len do op3(M_LOAD, put (plan.cols[ci]), ci); ci = ci + 1 end
+    let filter_at = code.len
+    if plan.pred != nil then op3(M_FILTER, put (plan.pred), 0) end
+    if plan.kind == "vec_agg" or plan.kind == "fused_agg" then
+      var j = 0
+      for j < plan.aggs.len do
+        let a = plan.aggs[j]
+        let o = a.op
+        let fl = a.ty == "dbl"
+        if o != "count" then
+          let f = put (a.fn)
+          if o == "min" then op3(if fl then M_MINF else M_MINI end, f, j)
+          else if o == "max" then op3(if fl then M_MAXF else M_MAXI end, f, j)
+          else op3(if fl then M_SUMF else M_SUMI end, f, j) end
+        end
+        j = j + 1
+      end
+      op3(M_CNT, 0, 0)
+    else if plan.kind == "group_dense" or plan.kind == "group_hash" then
+      op3(if plan.kind == "group_hash" then M_GHASH else M_GROUP end, put (plan.group_fn), 0)
+      var j = 0
+      for j < plan.aggs.len do
+        let a = plan.aggs[j]
+        let o = a.op
+        if o != "count" then
+          op3(if o == "min" then M_GMIN else if o == "max" then M_GMAX else M_GSUM end, put (a.fn), j)
+        end
+        j = j + 1
+      end
+      op3(M_GCNT, 0, 0)
+    else
+      var j = 0
+      for j < plan.selects.len do
+        op3(M_SELECT, put (plan.selects[j].fn), put ("s" .. str j))
+        j = j + 1
+      end
+      if plan.lim != nil then op3(M_LIM, 0, 0) end
+    end
+    if plan.pred != nil then code[filter_at + 2] = code.len end
+    op3(M_NEXT, 0, 0)
+    [ code = @.freeze code, aux = @.freeze aux, plan = plan ]
+  end
+
+  -- the guest register files of a `vec_agg` / `fused_agg` plan, loaded from and stored back to `acc`
+  fun meta_regs_load(plan, acc, accf, acci) =
+    var j = 0
+    for j < plan.aggs.len do
+      let a = plan.aggs[j]
+      if a.op != "count" then
+        let v = acc["a" .. str j]
+        if a.ty == "dbl" then accf[j] = v else acci[j] = v end
+      end
+      j = j + 1
+    end
+  end
+
+  fun meta_regs_store(plan, acc, accf, acci, cnt) =
+    if plan.kind == "vec_agg" or plan.kind == "fused_agg" then
+      var j = 0
+      for j < plan.aggs.len do
+        let a = plan.aggs[j]
+        if a.op != "count" then acc["a" .. str j] = if a.ty == "dbl" then accf[j] else acci[j] end end
+        j = j + 1
+      end
+      acc._cnt = cnt
+    end
+    nil
+  end
+
+  fun meta_run(code, raw_aux, colv, n: int, p, acc, accf, acci): int =
+    let aux = @.promote raw_aux
+    var cnt = acci[acci.len - 1]
+    var row = nil
+    var i = 0
+    var slot = 0
+    var pc = 0
+    for pc >= 0 do
+      pc = @.jit_merge(code, pc)
+      let op = code[pc]; let a = code[pc + 1]; let b = code[pc + 2]
+      if op == M_ROW then row = []; pc = pc + 3 end
+      if op == M_LOAD then row[aux[a]] = colv[b][i]; pc = pc + 3 end
+      if op == M_FILTER then
+        if call_user(aux[a], row, p) then pc = pc + 3 else pc = b end
+      end
+      if op == M_SUMF then accf[b] = accf[b] + call_user(aux[a], row, p); pc = pc + 3 end
+      if op == M_SUMI then acci[b] = acci[b] + call_user(aux[a], row, p); pc = pc + 3 end
+      if op == M_MINF then
+        let v = call_user(aux[a], row, p)
+        if cnt == 0 or v < accf[b] then accf[b] = v end
+        pc = pc + 3
+      end
+      if op == M_MINI then
+        let v = call_user(aux[a], row, p)
+        if cnt == 0 or v < acci[b] then acci[b] = v end
+        pc = pc + 3
+      end
+      if op == M_MAXF then
+        let v = call_user(aux[a], row, p)
+        if cnt == 0 or v > accf[b] then accf[b] = v end
+        pc = pc + 3
+      end
+      if op == M_MAXI then
+        let v = call_user(aux[a], row, p)
+        if cnt == 0 or v > acci[b] then acci[b] = v end
+        pc = pc + 3
+      end
+      if op == M_CNT then cnt = cnt + 1; pc = pc + 3 end
+      if op == M_GROUP then slot = call_user(aux[a], row, p); pc = pc + 3 end
+      if op == M_GHASH then slot = ht_slot(acc, call_user(aux[a], row, p)); pc = pc + 3 end
+      if op == M_GSUM then
+        let g = acc.aggs[b]
+        g[slot] = g[slot] + call_user(aux[a], row, p)
+        pc = pc + 3
+      end
+      if op == M_GMIN then
+        let g = acc.aggs[b]
+        let v = call_user(aux[a], row, p)
+        if acc.cnts[slot] == 0 or v < g[slot] then g[slot] = v end
+        pc = pc + 3
+      end
+      if op == M_GMAX then
+        let g = acc.aggs[b]
+        let v = call_user(aux[a], row, p)
+        if acc.cnts[slot] == 0 or v > g[slot] then g[slot] = v end
+        pc = pc + 3
+      end
+      if op == M_GCNT then acc.cnts[slot] = acc.cnts[slot] + 1; pc = pc + 3 end
+      if op == M_SELECT then acc[aux[b]]:push (call_user(aux[a], row, p)); pc = pc + 3 end
+      if op == M_LIM then
+        acc._rem = acc._rem - 1
+        if acc._rem <= 0 then pc = -1 else pc = pc + 3 end
+      end
+      if op == M_NEXT then
+        i = i + 1
+        row = nil
+        if i >= n then pc = -1 else pc = 0 end
+      end
+    end
+    cnt
+  end
+
+  fun meta_chunk(prog, cols, p, acc) =
+    let plan = prog.plan
+    let n = cols._n
+    if n <= 0 then return nil end
+    let na = plan.aggs.len + 1
+    let accf = grow.f64 na
+    let acci = grow.i32 na
+    let colv = grow.val (plan.cols.len)
+    var ci = 0
+    for ci < plan.cols.len do colv[ci] = cols[plan.cols[ci]]; ci = ci + 1 end
+    let is_agg = plan.kind == "vec_agg" or plan.kind == "fused_agg"
+    if is_agg then
+      meta_regs_load(plan, acc, accf, acci)
+      acci[na - 1] = acc._cnt
+    end
+    let cnt = meta_run(prog.code, prog.aux, colv, n, p, acc, accf, acci)
+    if is_agg then meta_regs_store(plan, acc, accf, acci, cnt) end
+    nil
+  end
+
+  fun run_meta_on(q, tbl: Table, params_opt) =
+    if q._meta == nil then q._meta = meta_lower (q._plan) end
+    let prog = q._meta
+    scan(q, tbl, params_opt, fun (plan, cols, p, acc) do
+      if plan.lim == nil or acc._rem > 0 then meta_chunk(prog, cols, p, acc) end
+    end)
+  end
+
   -- ── `meta Query` Methods ────────────────────────────────────────────────────
   Query@call = fun (self, args...) do
     if self._tbl == nil then fail "schema-only query must be invoked via q:exec(tbl[, params])" end
@@ -1059,6 +1269,15 @@ fun query_module () =
     let acc = init_acc plan
     if cols._n > 0 then (self._step)(cols, p, acc) end
     finish_acc(plan, acc)
+  end
+
+  Query.run_meta = fun (self, args...) do
+    if self._tbl == nil then fail "schema-only query must use q:exec_meta(tbl[, params])" end
+    run_meta_on(self, self._tbl, if args.len > 0 then args[0] else nil end)
+  end
+
+  Query.exec_meta = fun (self, tbl: Table, args...) do
+    run_meta_on(self, tbl, if args.len > 0 then args[0] else nil end)
   end
 
   Query.run_interp = fun (self, args...) do
@@ -1162,7 +1381,7 @@ fun query_module () =
       let aggs_in = if st.aggs != nil then st.aggs else grow () end
       let plan = build_plan(types, st.pred, st.group_fn, st.dense_cap, aggs_in, st.selects, st.lim)
       let compiled = staged.jit (make_stage_unit plan)
-      Query [ _tbl = tbl_opt, _plan = plan, _step = compiled.step, _src = nil ]
+      Query [ _tbl = tbl_opt, _plan = plan, _step = compiled.step, _src = nil, _meta = nil ]
     end
   end
 

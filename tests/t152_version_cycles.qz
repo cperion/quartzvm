@@ -1,0 +1,88 @@
+-- t152: LBBV version-cycle region compilation (multi-block cycles, branch inversion + NaN, inline + GC, guard peel)
+
+fun biased_sum(n: int): int =
+  let a = grow ()
+  var i = 0
+  for i < n do
+    a:push (if i == 150 or i == 250 then -i else i + 1 end)
+    i = i + 1
+  end
+  var acc = 0
+  i = 0
+  for i < n do
+    let v = a[i]
+    if v > 0 then acc = acc + v * 2 else acc = acc - 10 end
+    i = i + 1
+  end
+  acc
+end
+
+fun diamond(n: int): int =
+  var acc = 0
+  var i = 0
+  for i < n do
+    if (i & 1) == 0 then acc = acc + 3 else acc = acc + 1 end
+    i = i + 1
+  end
+  acc
+end
+
+fun float_cycle(n: int): int =
+  let nan = 0.0 / 0.0
+  var acc = 0
+  var i = 0
+  for i < n do
+    let x = if i == 120 then nan else dbl i * 0.5 end
+    if x < 100.0 then acc = acc + 1 else acc = acc + 100 end
+    i = i + 1
+  end
+  acc
+end
+
+fun bool_cycle(n: int): int =
+  var hits = 0
+  var i = 0
+  for i < n do
+    let flag = (i != 170)
+    if flag then hits = hits + 1 else hits = hits + 50 end
+    i = i + 1
+  end
+  hits
+end
+
+fun step(x, k) =
+  if (x & 3) == 0 then [ v = x * 2 ] else [ v = k + 1 ] end
+end
+
+fun inline_alloc(n: int): int =
+  var acc = 0
+  var i = 0
+  for i < n do
+    let t = step(i, i + 10)
+    acc = acc + t.v
+    i = i + 1
+  end
+  acc
+end
+
+fun peel_sum xs =
+  var s = 0
+  var i = 0
+  for i < xs.len do
+    let x = xs[i]
+    if x > 10 then s = s + x else s = s + 1 end
+    i = i + 1
+  end
+  s
+end
+
+let xs = grow ()
+var k = 1
+for k <= 200 do xs:push k; k = k + 1 end
+
+print (biased_sum 300)
+print (diamond 200)
+print (float_cycle 200)
+print (bool_cycle 200)
+print (inline_alloc 200)
+print (peel_sum xs)

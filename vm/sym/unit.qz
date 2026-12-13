@@ -69,9 +69,25 @@ c.unit sym = do
     op_rt pc
   end
 
+  static fun proto_count_ops(q: ptr (const Proto)): int =
+    if q == null or q.code == null or q.ncode == u32 0 then return 0 end
+    var int n = 0
+    var u32 pc = u32 0
+    for pc < q.ncode do
+      let ins = bc_decode(q.code, pc)
+      n = n + 1
+      pc = pc + u32 (ins.len)
+    end
+    n
+  end
+
   static fun eval_rf(r: ptr RFn): void =
     r.done = 1
     let q = r.orig
+    if r.kind == RF_GENERIC and proto_has_jit_merge q != 0 then
+      r.skip = 1
+      return
+    end
     r.entry_unw = t_unwind
     r.cstk0 = cstk_mark 0
     r.cstk1 = cstk_mark 1
@@ -142,6 +158,13 @@ c.unit sym = do
     raw.stmt ("(void)" .. rv._c .. ";")
     g_sym.fr = null; g_sym.regs = null
     free_frame fr
+    if r.kind == RF_GENERIC and r.skip == 0 and r.max_loc > int (q.nlocals) then
+      let orig_ops = proto_count_ops q
+      if orig_ops > 0 and asm_fn_nitems (r.fid) >= orig_ops then
+        asm_fn_rewind(r.fid, 0); r.nlbl = 0; r.max_loc = 0
+        r.skip = 1
+      end
+    end
   end
 
   fun seen_add p = c.within do

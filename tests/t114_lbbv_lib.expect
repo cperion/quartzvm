@@ -1,6 +1,0 @@
-limit 100: interpreter 25, lbbv 25 then 25
-  self-loops ok: true, versions > 0: true
-limit 3000: interpreter 430, lbbv 430 then 430
-  self-loops ok: true, versions > 0: true
-cap 1: 430 primes, self-loops ok: true
-done

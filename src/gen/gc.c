@@ -169,6 +169,7 @@ static __thread int t_gc_stress_n = 0;
 int gc_audit = 0;
 GcStats gc_stats = {0};
 void (*g_gc_extra_roots)(void (*)(Val)) = NULL;
+void (*g_gc_jit_roots)(void (*)(Val)) = NULL;
 static __thread const char *t_audit_src = NULL;
 static __thread int64_t t_audit_idx = 0;
 static inline size_t cstk_used_id(int id) {
@@ -1194,6 +1195,9 @@ void gc_collect(GcRoots *roots) {
   }
   if (g_gc_extra_roots != NULL) {
     g_gc_extra_roots(visit_val);
+  }
+  if (g_gc_jit_roots != NULL) {
+    g_gc_jit_roots(visit_val);
   }
   while (h->mstack.len != 0) {
     ObjHeader *o = ObjPtrs_pop(&h->mstack);

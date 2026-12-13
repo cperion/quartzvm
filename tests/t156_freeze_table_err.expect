@@ -1,0 +1,2 @@
+error: cannot mutate sealed type
+  at main (tests/t156_freeze_table_err.qz:5)

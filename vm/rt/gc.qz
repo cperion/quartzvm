@@ -87,6 +87,7 @@ c.unit gc = do
   export var int gc_audit = 0
   export var GcStats gc_stats = zero
   export var (ptr (fun (ptr (fun (Val): void)): void)) g_gc_extra_roots = null
+  export var (ptr (fun (ptr (fun (Val): void)): void)) g_gc_jit_roots   = null
   tls var cstr t_audit_src = null
   tls var i64 t_audit_idx = 0
 
@@ -726,6 +727,7 @@ c.unit gc = do
     sstack_trace ()
     if gc_audit != 0 then t_audit_src = "extra_roots"; t_audit_idx = 0 end
     if g_gc_extra_roots != null then g_gc_extra_roots visit_val end
+    if g_gc_jit_roots   != null then g_gc_jit_roots   visit_val end
 
     -- Drain mark stack via ABI.OBJECTS
     for h.mstack.len != 0 do

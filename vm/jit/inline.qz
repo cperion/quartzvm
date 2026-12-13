@@ -8,6 +8,9 @@ import vm.jit.emit
 import vm.jit.state
 
 fun emit_inline () = c.within do
+  let memchr = c.ext_fn("memchr", fun (c.ptr (c.const c.void), c.int, c.usize): c.ptr c.void)
+  var (arr (const u32) 12) INLINE_FIB = [ u32 1, u32 2, u32 3, u32 5, u32 8, u32 13, u32 21, u32 34, u32 55, u32 89, u32 144, u32 233 ]
+
   static fun proto_body_words(q: ptr (const Proto)): u32 =
     var u32 pc = u32 0
     var u32 after_chk = u32 0
@@ -27,41 +30,54 @@ fun emit_inline () = c.within do
     select(q.ncode > after_chk, q.ncode - after_chk, u32 1)
   end
 
-  fun can_inline_args(js, q, nrest, is_tail) = c.within do
+  static fun inl_site_slot(js: ptr (const JitState)): ptr u8 =
+    var u64 h = (u64 (uintptr (js.proto)) ^ (u64 (js.pc) << 40)) * lit(u64, "0x9E3779B97F4A7C15ull")
+    if js.idepth > u8 0 then
+      h = (h ^ u64 (uintptr (js.istack[0].proto)) ^ (u64 (js.istack[0].call_pc) << 32)) * lit(u64, "0xC2B2AE3D27D4EB4Full")
+    end
+    ref (g_jit.inl_cnt[h >> (64 - INL_CNT_BITS)])
+  end
+
+  static fun is_spec_vval(js: ptr (const JitState), slot: int): int =
+    let v = js.v[slot]
+    if v.loc == u8 LOC_VOBJ then return 1 end
+    if v.loc == u8 LOC_CONST and val_tag (v.kval) == TG_CLOSURE then return 1 end
+    int (vfact(js, slot).kind == u8 FK_CLOSURE)
+  end
+
+  static fun u32_log2(x: u32): int =
+    var int r = 0
+    var u32 v = x
+    for v > u32 1 do v = v >> u32 1; r = r + 1 end
+    r
+  end
+
+  fun can_inline_args_spec(js, q, nrest, is_tail, spec) = c.within do
     var int res = 0
-    let nr = nrest; let tail_f = is_tail
+    let nr = nrest; let tail_f = is_tail; let spec_f = spec
     let self_tail = int (tail_f != 0 and js.proto == q and js.idepth > u8 0)
-    let qn = proto_body_words q
     if jit_nofacts == 0 and q.cfunc == null and
-       (q.vararg == u8 0 or (nr >= 0 and nr <= MAX_VOBJ_SLOTS and js.nvobjs < u8 MAX_VOBJS)) and
-       qn <= u32 MAX_INLINE_WORDS then
+       (q.vararg == u8 0 or (nr >= 0 and nr <= MAX_VOBJ_SLOTS and js.nvobjs < u8 MAX_VOBJS)) then
+      let room = int (extent js + u32 24 + u32 (q.nlocals) + u32 nr <= u32 240)
       if self_tail != 0 then
         -- Self tail-recursion jumps back to `(q, 0)` with zero code growth.
-        res = int (extent js + u32 24 + u32 (q.nlocals) + u32 nr <= u32 240)
-      else if (tail_f != 0 and js.idepth > u8 0) or (tail_f == 0 and js.idepth < u8 MAX_INLINE_DEPTH) then
-        -- The inline rule: a tiny callee always inlines; anything else up to MAX_INLINE_WORDS inlines while the
-        -- inlined code along this path stays within INLINE_PATH_WORDS and the callee fits the backoff below.
-        var u32 used = select(js.idepth > u8 0, proto_body_words (js.proto), u32 0)
-        for i in range(1, int (js.idepth)) do used = used + proto_body_words (js.istack[i].proto) end
-        -- Backoff: the allowed size halves per inline level, twice for self-recursion, and again once the site
-        -- already has 4 and 16 versions, so recursive and busy sites stop multiplying inline copies.
+        res = room
+      else if room != 0 and jit_inline_budget > 0 and
+              ((tail_f != 0 and js.idepth > u8 0) or (tail_f == 0 and js.idepth < u8 MAX_INLINE_DEPTH)) then
         var int self_k = int (js.proto == q)
         for i in range(0, int (js.idepth)) do self_k = self_k + int (js.istack[i].proto == q) end
-        let nv = int ((vcount(js, js.pc))[0])
-        let sh = int (js.idepth) + select(self_k > 0, 2, 0) + int (nv >= 4) + int (nv >= 16)
-        let lim = select(sh >= 8, u32 0, u32 MAX_INLINE_WORDS >> u32 sh)
-        let fits = int (qn <= u32 INLINE_TINY_WORDS or (used + qn <= u32 INLINE_PATH_WORDS and qn <= lim))
-        let room = int (extent js + u32 24 + u32 (q.nlocals) + u32 nr <= u32 240)
-        if tail_f != 0 then
-          -- Tail call inside an inlined frame: replace the frame (no depth growth), at most MAX_TAIL_HOPS times
-          -- per frame (mutual tail recursion).
-          if js.istack[int (js.idepth) - 1].tail_hops < u8 MAX_TAIL_HOPS then res = fits * room end
-        else
-          var int self_n = int (js.proto == q)
-          for i in range(0, int (js.idepth)) do self_n = self_n + int (js.istack[i].proto == q) end
-          if self_n < jit_self_inline then
-            res = fits * room
-            if res != 0 and int (js.proto.nlocals) > INLOC then
+        let ok_rec = select(tail_f != 0,
+          int (js.istack[int (js.idepth) - 1].tail_hops < u8 MAX_TAIL_HOPS),
+          int (self_k <= jit_self_inline))
+        if ok_rec != 0 then
+          let qn = proto_body_words q
+          let has_loop = int (q.leader != null and q.ncode > u32 0 and memchr(q.leader, 2, usize (q.ncode)) != null)
+          let thops = select(tail_f != 0, int (js.istack[int (js.idepth) - 1].tail_hops), 0)
+          let occ = select(is_unit_region() != 0, sbbv_cur_ver_ord (), select(is_scc_region() != 0 or has_any_green js != 0, u32 1, u32 ((inl_site_slot js)[0]) + u32 1))
+          let eff_d = 2 * int (js.idepth) + (u32_log2 occ >> 1) + 2 * self_k + thops + 2 * int (has_loop != 0 and spec_f == 0)
+          if eff_d < 12 and u64 qn * u64 (INLINE_FIB[eff_d]) <= u64 jit_inline_budget then
+            res = 1
+            if tail_f == 0 and int (js.proto.nlocals) > INLOC then
               let hi = select(int (js.proto.nlocals) < NLOC, int (js.proto.nlocals), NLOC)
               for l in range(INLOC, hi) do
                 if js.loc[l].loc == u8 LOC_VOBJ or js.loc[l].loc == u8 LOC_VVIEW then res = 0; break () end
@@ -74,7 +90,8 @@ fun emit_inline () = c.within do
     res
   end
 
-  fun can_inline(js, q) = can_inline_args(js, q, 0, 0)
+  fun can_inline_args(js, q, nrest, is_tail) = can_inline_args_spec(js, q, nrest, is_tail, 0)
+  fun can_inline(js, q) = can_inline_args_spec(js, q, 0, 0, 0)
 
   static fun entry_key(k: ptr JitState, q: ptr Proto, from: ptr (const JitState)): void =
     memset(k, 0, offsetof (JitState.loc))
@@ -107,25 +124,52 @@ fun emit_inline () = c.within do
 
   fun return_edge(cx, next) = c.within do
     var JitState rk = undef; ret_key(ref rk, cx.js, next)
-    switch (sbbv_phase ()):
-      case (CM_SBBV_ANALYZE) do
-        sbbv_record_edge(ref rk, 3)
-      end
-      case (CM_SBBV_EMIT) do
-        sbbv_emit_jump_to(cx, ref rk)
-      end
-      default do
-        let ve = vlookup_entry (ref rk)
-        if ve != null then
-          var JitState vjs = undef; js_unpack(ref vjs, ve.snap)
-          emit_edge_reconcile(ref rk, ref vjs)
-          void (emit_jmp (ve.code))
+    var int stayed = 0
+    if is_scc_region() != 0 then
+      let dst_u = reg_match_succ(g_reg.cur_u, rk.proto, next, rk.idepth, 0)
+      if dst_u >= 0 then
+        if is_analyze() != 0 then
+          reg_analyze_edge(ref rk, dst_u)
         else
-          stub_site(new_stub(SK_RETURN, ref rk), emit_jmp null)
+          reg_emit_jump_to(ref rk, dst_u)
         end
+        cx.ended = 1; cx.jumped = 1; cx.block_start = 1; touch_state cx
+        stayed = 1
+      else if is_analyze() != 0 then
+        cx.ended = 1; stayed = 1
       end
     end
-    cx.ended = 1; touch_state cx
+    if stayed == 0 then
+      if rk.ngs != u8 0 then
+        var Ctx rcx = zero; rcx.js = ref rk
+        reg_flush_gslots (ref rcx)
+      end
+      if is_unit_region() != 0 then
+        if is_analyze() != 0 then sbbv_record_edge(ref rk, 3) else sbbv_emit_jump_to(cx, ref rk) end
+      else
+        if is_scc_region() != 0 and g_jit.vrec_active != 0 then g_jit.vrec_ok = 0 end
+        let saved_cm = int (g_jit.compile_mode); let saved_rk = int (g_jit.region_kind)
+        if is_scc_region() != 0 then clear_region_mode () end
+        let ve = vlookup_entry (ref rk)
+        if ve != null then
+          if g_jit.ecur == ref (g_jit.code_cur) and reg_edge_can_tick(ve, g_jit.cur_ve, ref rk) != 0 then
+            var JitState seed = undef; reg_prep_seed(ref seed, ref rk, next)
+            emit_backedge_cycle_tick(ve, ref seed)
+          end
+          var JitState vjs = undef; js_unpack(ref vjs, ve.snap)
+          emit_edge_reconcile(ref rk, ref vjs)
+          ve_link_edge(g_jit.cur_ve, 0, ve)
+          let js_site = emit_jmp (ve.code)
+          ve_add_in_site(ve, js_site)
+        else
+          let rsi = new_stub(SK_RETURN, ref rk)
+          if rsi != null then rsi.src_ve = (ptr void) (g_jit.cur_ve); rsi.src_dir = u8 0 end
+          stub_site(rsi, emit_jmp null)
+        end
+        set_region_mode(saved_cm, saved_rk)
+      end
+      cx.ended = 1; touch_state cx
+    end
     nil
   end
 
@@ -181,7 +225,20 @@ fun emit_inline () = c.within do
   -- Plain curried Quartz `fun`: zero C-arity hacks, zero packed flags!
   fun enter_inlined_frame cx q cal_clo cal_v need_clo_fp clo_ptr clo_reg clo_is_ptr is_tail next start_k r0_too ret_dst ret_depth = c.within do
     let js = cx.js; let P = js.proto
+    if is_tail == 0 then
+      let cnl = js_nloc js
+      if cnl > INLOC then
+        let ll = select(P.loc_live != null, P.loc_live[next], lit(u64, "~0ULL"))
+        for l in range(INLOC, cnl) do
+          if (ll & (u64 1 << u64 l)) != u64 0 then flush_local_to_home(cx, l) end
+        end
+      end
+    end
     let base_caller = extent js
+    if is_lazy() != 0 and has_any_green js == 0 and not (is_tail != 0 and P == q) then
+      let islot = inl_site_slot js
+      if islot[0] < u8 255 then islot[0] = islot[0] + u8 1 end
+    end
 
     if vval_uses_reg (ref cal_clo) != 0 then js.phys[int (cal_clo.reg)].refs = js.phys[int (cal_clo.reg)].refs + u8 1 end
     var int cr_pin = clo_reg
@@ -205,8 +262,12 @@ fun emit_inline () = c.within do
           vval_set(js, ref (f.saved[k]), js.v[k])
         end
       end
+      let ll = select(P.loc_live != null, P.loc_live[next], lit(u64, "~0ULL"))
       let pnl = proto_nloc(P, INLOC)
-      for l in range(0, pnl) do f.loc[l] = v_dead (); vval_set(js, ref (f.loc[l]), js.loc[l]) end
+      for l in range(0, pnl) do
+        f.loc[l] = v_dead ()
+        if (ll & (u64 1 << u64 l)) != u64 0 then vval_set(js, ref (f.loc[l]), js.loc[l]) end
+      end
     end
 
     for i in range(0, int NREGS) do vval_set(js, ref (js.v[i]), v_dead ()) end
@@ -277,7 +338,8 @@ fun emit_inline () = c.within do
       if keep == 0 then store_fp_imm_slot cx sl V_NIL end
     end
     init_frame_locals(js, u32 (q.nlocals))
-    sweep_vobjs js; rewind_spill js; clear_sloc js; recount_phys js
+    sweep_vobjs js
+    rewind_spill js; clear_sloc js; recount_phys js
     verify_js(js, "enter_inlined_frame")
     g_jit.st.inlined = g_jit.st.inlined + u64 1
     -- Route self-tail-inlined calls through `jump_to(cx, 0, 1)` so tail recursion compiles into a native loop!
@@ -293,7 +355,7 @@ fun emit_inline () = c.within do
         tpc = tpc + u32 (tins.len)
       end
       if has_tc != 0 then
-        if sbbv_phase() != 0 then
+        if is_unit_region() != 0 then
           jump_to(cx, u32 0, 0)
         else
           cx.jumped = 1; cx.block_start = 1; touch_state cx
@@ -313,7 +375,11 @@ fun emit_inline () = c.within do
   static fun try_inline_meta(c: ptr Ctx, hook: ptr ObjClosure, args: ptr (const int), nargs: int, ret_dst: int, ret_depth: u8, next: u32): int =
     if c.force_generic != 0 then return 0 end
     let js = c.js; let q = (ptr Proto) (hook.proto)
-    if next == u32 0 or int (q.nargs) != nargs or q.vararg != u8 0 or can_inline(js, q) == 0 then return 0 end
+    var int spec = 0
+    for i in range(0, nargs) do
+      if is_spec_vval(js, args[i]) != 0 then spec = 1 end
+    end
+    if next == u32 0 or int (q.nargs) != nargs or q.vararg != u8 0 or can_inline_args_spec(js, q, 0, 0, spec) == 0 then return 0 end
     if not (ret_depth == u8 0 or ((ret_depth == u8 1 or ret_depth == u8 255) and ret_dst == int REG_T0)) then return 0 end
     let const_imm = int (q.nupv > u8 0 and g_prog.upv_immutable != u8 0)
     let need_clo  = int (q.nupv > u8 0 and const_imm == 0)
@@ -354,7 +420,13 @@ fun emit_inline () = c.within do
     -- first group stays in the closure's (virtual) upvalues: the curried groups become register classes.
     let curried_self = int (is_tail != 0 and js.idepth == u8 0 and js.proto == q and vobj_id >= 0 and is_va == 0 and
                             jit_nofacts == 0 and js.vobjs[vobj_id].kind == u8 VK_CLO)
-    if curried_self == 0 and can_inline_args(js, q, nrest, is_tail) == 0 then return 0 end
+    var int spec = int (vobj_id >= 0)
+    if spec == 0 and self_first != 0 and is_spec_vval(js, self_slot) != 0 then spec = 1 end
+    let spec_n = select(self_first != 0, nargs, m)
+    for k in range(0, spec_n) do
+      if spec == 0 and is_spec_vval(js, k) != 0 then spec = 1 end
+    end
+    if curried_self == 0 and can_inline_args_spec(js, q, nrest, is_tail, spec) == 0 then return 0 end
 
     let const_imm = int (const_clo != null and q.nupv > u8 0 and g_prog.upv_immutable != u8 0)
     let need_clo  = int (q.nupv > u8 0 and vobj_id < 0 and const_imm == 0)
@@ -492,7 +564,7 @@ fun emit_inline () = c.within do
     compact_spills(cx, u32 (js.bias) + u32 (js.proto.nlocals))
     clear_sloc js
     verify_js(js, "inline_ret")
-    if g_jit.ecur != ref (g_jit.code_cur) or js.proto.leader[ret_pc] != u8 0 or sbbv_phase() != 0 then
+    if g_jit.ecur != ref (g_jit.code_cur) or js.proto.leader[ret_pc] != u8 0 or is_unit_region() != 0 then
       jump_to(cx, ret_pc, 0)
     else
       cx.jumped = 1; cx.block_start = 0; touch_state cx
@@ -504,6 +576,7 @@ fun emit_inline () = c.within do
     if js.idepth > u8 0 then
       inline_ret(cx, is_pass, 1)
     else
+      if js.ngs != u8 0 then reg_flush_gslots cx end
       if is_pass != 0 and js.last_nrets >= i8 0 then flush_vrets cx end
       if js.v[0].loc == u8 LOC_VOBJ then materialize_vobj_slot(cx, 0, u32 0) end
       if js.v[0].loc == u8 LOC_VVIEW then materialize_view_reg(cx, int (js.v[0].reg)) end
@@ -537,17 +610,20 @@ fun emit_inline () = c.within do
     var u32 next_sl = pre_ext
     fun spill_above p =
       if js.phys[p].refs > u8 0 then
-        if next_sl >= u32 255 then fatal "spill slot overflow" end
-        let sl = u8 next_sl; next_sl = next_sl + u32 1
-        store_fp_slot cx p (u32 sl)
-        each_vval js (fun (vp) do
-          if vp.loc == u8 LOC_REG and int (vp.reg) == p then
-            var VVal nv = v_fp(sl, select(jit_nofacts != 0, fk_any (), vp.fact))
-            if jit_nofacts == 0 then nv = v_with_gid(nv, vp.flags) end
-            vp[0] = nv
-          end
-        end)
-        clear_phys_reg(js, p)
+        flush_loc_reg_to_home(cx, p)
+        if js.phys[p].refs > u8 0 then
+          if next_sl >= u32 255 then fatal "spill slot overflow" end
+          let sl = u8 next_sl; next_sl = next_sl + u32 1
+          store_fp_slot cx p (u32 sl)
+          each_vval js (fun (vp) do
+            if vp.loc == u8 LOC_REG and int (vp.reg) == p then
+              var VVal nv = v_fp(sl, select(jit_nofacts != 0, fk_any (), vp.fact))
+              if jit_nofacts == 0 then nv = v_with_gid(nv, vp.flags) end
+              vp[0] = nv
+            end
+          end)
+          clear_phys_reg(js, p)
+        end
       end
     end
 
@@ -622,17 +698,20 @@ fun emit_inline () = c.within do
     var u32 next_sl = extent js
     fun spill_dst p =
       if js.phys[p].refs > u8 0 then
-        if next_sl >= u32 255 then fatal "spill slot overflow" end
-        let sl = u8 next_sl; next_sl = next_sl + u32 1
-        store_fp_slot cx p (u32 sl)
-        each_vval js (fun (vp) do
-          if vp.loc == u8 LOC_REG and int (vp.reg) == p then
-            var VVal nv = v_fp(sl, select(jit_nofacts != 0, fk_any (), vp.fact))
-            if jit_nofacts == 0 then nv = v_with_gid(nv, vp.flags) end
-            vp[0] = nv
-          end
-        end)
-        clear_phys_reg(js, p)
+        flush_loc_reg_to_home(cx, p)
+        if js.phys[p].refs > u8 0 then
+          if next_sl >= u32 255 then fatal "spill slot overflow" end
+          let sl = u8 next_sl; next_sl = next_sl + u32 1
+          store_fp_slot cx p (u32 sl)
+          each_vval js (fun (vp) do
+            if vp.loc == u8 LOC_REG and int (vp.reg) == p then
+              var VVal nv = v_fp(sl, select(jit_nofacts != 0, fk_any (), vp.fact))
+              if jit_nofacts == 0 then nv = v_with_gid(nv, vp.flags) end
+              vp[0] = nv
+            end
+          end)
+          clear_phys_reg(js, p)
+        end
       end
     end
     if self_first != 0 then
@@ -748,7 +827,8 @@ fun emit_inline () = c.within do
       if sf == 0 and const_clo == null then const_clo = q.closure; pop_slot js end
       for r in range(0, int NREGS) do materialize_view_reg(c, r) end
       let na = int (q.nargs)
-      for i in range(0, nargs) do
+      let nm = select(nargs < 0, na, nargs)
+      for i in range(0, nm) do
         if js.v[i].loc == u8 LOC_VOBJ then materialize_vobj_slot(c, i, u32 0) end
         clear_fresh(js, i)
       end
@@ -978,6 +1058,8 @@ fun emit_inline () = c.within do
     normalize (ref ek)
 
     let target_clo = select(clo_vid >= 0, q.closure, clo)
+    if is_scc_region() != 0 and is_analyze() != 0 and g_reg.gslot_phase == u8 0 then reg_gslot_ban_all () end
+    if js.ngs != u8 0 then reg_flush_gslots c end
     if real_tail != 0 then
       if cr_reg >= 0 then t0 (U1 UOP_TAILCALL_CLO cr_reg)
       else tile(UOP_TAILCALL_STATIC, u64 0, u64 0, u64 0, u64 0, u64 (uintptr target_clo)) end
@@ -993,6 +1075,8 @@ fun emit_inline () = c.within do
 
   fun call_meta_dyn(cx, nargs, next, is_tail) = c.within do
     raw.stmt "(void)next;"
+    if is_scc_region() != 0 and is_analyze() != 0 and g_reg.gslot_phase == u8 0 then reg_gslot_ban_all () end
+    if cx.js.ngs != u8 0 then reg_flush_gslots cx end
     let js = cx.js; let top = (TOS js 0)
     clear_vrets js
     place_preserved_call_args(cx, nargs, top, 0)
@@ -1034,6 +1118,8 @@ fun emit_inline () = c.within do
   end
 
   static fun call_dyn(c: ptr Ctx, nargs: int, next: u32, is_tail: int): void =
+    if is_scc_region() != 0 and is_analyze() != 0 and g_reg.gslot_phase == u8 0 then reg_gslot_ban_all () end
+    if c.js.ngs != u8 0 then reg_flush_gslots c end
     let js = c.js; let top = (TOS js 0)
     let real_tail = int (is_tail != 0 and js.idepth == u8 0)
     let has_meta_call = int (g_prog.has_meta != u8 0 or g_prog.has_meta_root != u8 0)
@@ -1124,7 +1210,7 @@ fun emit_inline () = c.within do
         var JitState rk = undef; js_copy(ref rk, js); widen_saved (ref rk); invalidate_all_gids (ref rk); ret_key(ref rk, ref rk, next)
         var (ptr u8) rtarget = null
         var (ptr StubInfo) rstub = null
-        if sbbv_phase() == CM_SBBV_EMIT then
+        if is_unit_region() != 0 and is_emit() != 0 then
           rtarget = sbbv_emit_branch_target(ref rk, ref rstub)
         else
           let ve = vlookup_entry (ref rk)

@@ -54,6 +54,9 @@ Val vm_over_of_fn(Val *args, int nargs, GcRoots *r);
 static Val vm_sym_name_fn(Val *args, int nargs, GcRoots *r);
 static Val vm_fields_fn(Val *args, int nargs, GcRoots *r);
 static Val vm_spread_fn(Val *args, int nargs, GcRoots *r);
+Val vm_freeze_builtin(Val *a, int n, GcRoots *r);
+Val vm_jit_merge_builtin(Val *a, int n, GcRoots *r);
+Val vm_promote_builtin(Val *a, int n, GcRoots *r);
 void control_init(ObjTable *dot);
 
 static __thread NlRec *nl_top = NULL;
@@ -540,6 +543,42 @@ static Val vm_spread_fn(Val *args, int nargs, GcRoots *r) {
   return V_NIL;
 }
 
+Val vm_freeze_builtin(Val *a, int n, GcRoots *r) {
+  (void)n; (void)r;
+  Val v = a[0];
+  if (IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_GROW)) {
+    ObjGrow *g = (ObjGrow *)AS_PTR(v);
+    uint32_t ek = g->h.aux & (uint32_t)255;
+    if ((ek == (uint32_t)GK_RAW) || (ek == (uint32_t)GK_CARRAY)) {
+      vm_error("cannot freeze raw/carray grow");
+    }
+    g->h.flags = g->h.flags | (uint8_t)OF_SEALED;
+    g->h.aux = g->h.aux | GROW_AUX_SEALED;
+    g_vm.shape_epoch = g_vm.shape_epoch + (uint32_t)1;
+  } else {
+    if (IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_TABLE)) {
+      ObjTable *t = (ObjTable *)AS_PTR(v);
+      t->h.flags = t->h.flags | (uint8_t)OF_SEALED;
+      t->h.aux = shape_freeze(t->h.aux);
+      g_vm.shape_epoch = g_vm.shape_epoch + (uint32_t)1;
+    }
+  }
+  return v;
+}
+
+Val vm_jit_merge_builtin(Val *a, int n, GcRoots *r) {
+  (void)r;
+  if ((n < 1) || (n > 2)) {
+    vm_error("@.jit_merge expects 1 or 2 arguments");
+  }
+  return a[n - 1];
+}
+
+Val vm_promote_builtin(Val *a, int n, GcRoots *r) {
+  (void)n; (void)r;
+  return a[0];
+}
+
 void control_init(ObjTable *dot) {
   vm_set_field(dot, "same", MKPTR(vm_mk_builtin("@.same", 2, (BuiltinFn)vm_same_fn, 1)));
   vm_set_field(dot, "arity", MKPTR(vm_mk_builtin("@.arity", 1, (BuiltinFn)vm_arity_fn, 1)));
@@ -552,5 +591,8 @@ void control_init(ObjTable *dot) {
   vm_set_field(dot, "return_to", MKPTR(vm_mk_builtin("@.return_to", 2, (BuiltinFn)vm_return_to_builtin, 1)));
   vm_set_field(dot, "trap_return", MKPTR(vm_mk_builtin("@.trap_return", 2, (BuiltinFn)vm_trap_return_builtin, 1)));
   vm_set_field(dot, "apply", MKPTR(vm_mk_builtin("@.apply", 255, (BuiltinFn)vm_apply_builtin, 1)));
+  vm_set_field(dot, "freeze", MKPTR(vm_mk_builtin("@.freeze", 1, (BuiltinFn)vm_freeze_builtin, 0)));
+  vm_set_field(dot, "jit_merge", MKPTR(vm_mk_builtin("@.jit_merge", 255, (BuiltinFn)vm_jit_merge_builtin, 0)));
+  vm_set_field(dot, "promote", MKPTR(vm_mk_builtin("@.promote", 1, (BuiltinFn)vm_promote_builtin, 0)));
 }
 

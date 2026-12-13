@@ -66,7 +66,7 @@ type Body = def
 end
 
 fun create_bodies() =
-  let bodies = [
+  let bodies = @.freeze [
     Body:sun(),
     Body:jupiter(),
     Body:saturn(),

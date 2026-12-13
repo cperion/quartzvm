@@ -45,7 +45,10 @@ let JIT_GLOBALS = [
   [ "meta_of_fn",  ABI.T_BuiltinFn ],         -- `@meta.of`: fold known shape / non-table meta to const
   [ "vm_arity_fn", ABI.T_BuiltinFn ],         -- `@.arity`: fold known closure proto arity to const
   [ "str_at_eq",   ABI.T_BuiltinFn ],         -- `string`'s @eq / @ne: inline compares (string_cmp)
-  [ "str_at_ne",   ABI.T_BuiltinFn ]
+  [ "str_at_ne",   ABI.T_BuiltinFn ],
+  [ "vm_freeze_builtin",    ABI.T_BuiltinFn ],
+  [ "vm_jit_merge_builtin", ABI.T_BuiltinFn ],
+  [ "vm_promote_builtin",   ABI.T_BuiltinFn ]
 ]
 
 let INTRINSICS = OP_SPEC.INTRINSICS
@@ -73,6 +76,8 @@ let JIT_FNS = [
   [ "shape_child_const", fun (c.u32, c.u32, T_VAL): c.u32 ],
   [ "shape_count",       fun (): c.u32 ],
   [ "shape_schema",      fun (c.u32): c.u32 ],
+  [ "shape_has_sealed",  fun (c.u32): c.int ],
+  [ "shape_freeze",      fun (c.u32): c.u32 ],
   [ "sym_intern",        fun (c.cstr): c.u32 ],
   [ "grow_iter_proto",   fun (): c.ptr T_Proto ],
   [ "micro_load_builtins", fun (): c.void ]
@@ -584,6 +589,9 @@ fun visit_vvals js env opts fn = c.within do
     let fnl = env.proto_nloc(fr.proto, env.INLOC)
     for l in range(0, fnl) do emit_vp (ref (fr.loc[l])) end
   end
+  if js.ngs != u8 0 then
+    for gi in range(0, int (js.ngs)) do emit_vp (ref (js.gs[gi])) end
+  end
   nil
 end
 
@@ -642,6 +650,9 @@ fun visit_vvals_pair a b env opts fn = c.within do
       end
     end
   end
+  if a.ngs != u8 0 and a.ngs == b.ngs then
+    for gi in range(0, int (a.ngs)) do emit_pair (ref (a.gs[gi])) (ref (b.gs[gi])) "gslot" gi (-1) end
+  end
   nil
 end
 
@@ -684,7 +695,7 @@ end
 fun emit_vval_pack k b n vp env codec = c.within do
   codec.put_b(b, n, vp.loc)
   switch (int (vp.loc)):
-    case(env.LOC_CONST) do codec.put_val(b, n, vp.kval) end
+    case(env.LOC_CONST) do codec.put_val(b, n, vp.kval); codec.put_b(b, n, vp.flags & u8 (env.VF_GREEN)) end
     case(env.LOC_VOBJ)  do
       codec.put_b(b, n, vp.reg)
       if not codec.logical then codec.put_b(b, n, vp.fact.tag) end
@@ -738,7 +749,7 @@ fun emit_vval_unpack b n env codec = c.within do
   var (env.VVal) v = zero
   v.loc = codec.get_b(b, n)
   switch (int (v.loc)):
-    case(env.LOC_CONST) do codec.get_val(b, n, v.kval) end
+    case(env.LOC_CONST) do codec.get_val(b, n, v.kval); v.flags = codec.get_b(b, n) end
     case(env.LOC_VOBJ)  do
       v.reg = codec.get_b(b, n); v.fact.kind = u8 (env.FK_TYPED); v.fact.tag = codec.get_b(b, n)
     end
@@ -918,6 +929,7 @@ fun emit_js_unpack d b n env codec = c.within do
     for l in range(0, fnl) do f.loc[l] = emit_vval_unpack b n env codec end
   end
   for i in range(0, int (d.nkf)) do codec.get_kf(b, n, ref (d.kf[i])) end
+  d.ngs = u8 0; d.gs_dirty = u8 0
   nil
 end
 

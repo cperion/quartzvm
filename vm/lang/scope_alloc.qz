@@ -256,8 +256,12 @@ fun emit_lang_scope_alloc () = c.within do
       case(N_INT, N_NUM, N_NIL, N_TRUE, N_FALSE, N_NOT, N_IS) do return 1 end
       case N_BIN do return int (np.op != B_CONCAT) end
       case N_VAR:
-        if np.vr != NO_ID and vr(np.vr).kind == V_LOCAL and vr(np.vr).sa_gen == fn_of(L.sa_f).sa_gen then
-          return int (vr(np.vr).sa_ty == i16 5)
+        if np.vr != NO_ID then
+          let vp = vr(np.vr)
+          if vp.kind == V_NONE and vp.sfn == NO_ID and not (is_ptr (vp.cval)) then return 1 end
+          if vp.kind == V_LOCAL and vp.sa_gen == fn_of(L.sa_f).sa_gen then
+            return int (vp.sa_ty == i16 5)
+          end
         end
         return 0
       end
@@ -267,7 +271,12 @@ fun emit_lang_scope_alloc () = c.within do
 
   static fun sa_scalar_lit(nid: i32): int =
     if nid == NO_ID then return 0 end
-    let nk = nd(nid).k
+    let np = nd nid
+    let nk = np.k
+    if nk == N_VAR and np.vr != NO_ID then
+      let vp = vr(np.vr)
+      return int (vp.kind == V_NONE and vp.sfn == NO_ID and not (is_ptr (vp.cval)))
+    end
     int (nk == N_INT or nk == N_NUM or nk == N_NIL or nk == N_TRUE or nk == N_FALSE or nk == N_STR)
   end
 

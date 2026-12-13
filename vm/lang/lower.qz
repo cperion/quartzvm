@@ -15,6 +15,42 @@ fun emit_lang_lower () = c.within do
     end
   end
 
+  static fun scalar_lit_val(nid: i32, out: ptr Val): int =
+    if nid == NO_ID then return 0 end
+    let np = nd nid
+    switch (np.k):
+      case(N_INT)   do out[0] = select(np.i >= i64 INT32_MIN and np.i <= i64 INT32_MAX, mk_int (i32 (np.i)), val_mkdbl (f64 (np.i))); return 1 end
+      case(N_NUM)   do out[0] = val_mkdbl (np.d); return 1 end
+      case(N_NIL)   do out[0] = V_NIL; return 1 end
+      case(N_TRUE)  do out[0] = V_TRUE; return 1 end
+      case(N_FALSE) do out[0] = V_FALSE; return 1 end
+      default       do return 0 end
+    end
+    0
+  end
+
+  static fun obs_record_const(sp: u64, cv: Val): void =
+    if obs_active () == 0 or sp == u64 0 then return end
+    var (arr char 64) vb = zero
+    var cstr tb = null
+    if is_int cv then
+      tb = "int"
+      snprintf(vb, sizeof vb, "%d", int (as_int cv))
+    else if cv == V_TRUE or cv == V_FALSE then
+      tb = "bool"
+      snprintf(vb, sizeof vb, "%s", select(cv == V_TRUE, cstr "true", cstr "false"))
+    else if cv == V_NIL then
+      tb = "nil"
+    else if is_dbl cv then
+      var f64 dv = 0.0; var Val tmpv = cv; memcpy(ref dv, ref tmpv, usize 8)
+      tb = "dbl"
+      snprintf(vb, sizeof vb, "%g", dv)
+    else
+      return
+    end
+    obs_add_fact(sp, u8 (val_tag cv), u8 0, u32 0, select(vb[0] != char 0, vb, null), tb)
+  end
+
   static fun bind_value(v: i32, init: i32): void =
     if v == NO_ID then return end
     let inp = nd init
@@ -23,6 +59,12 @@ fun emit_lang_lower () = c.within do
       if vr(v).kind != V_NONE and fn_of(inp.proto).upvs.len == i32 0 then
         vr(v).kind = V_NONE; vr(v).sfn = inp.proto; return
       end
+    end
+    var Val cv = V_NIL
+    if vr(v).is_var == 0 and vr(v).boxed == 0 and vr(v).selfref == 0 and vr(v).type == NO_ID and vr(v).kind != V_NONE and scalar_lit_val(init, ref cv) != 0 then
+      vr(v).kind = V_NONE; vr(v).sfn = NO_ID; vr(v).cval = cv
+      obs_record_const(vr(v).decl_span, cv)
+      return
     end
     declare_global v
   end
