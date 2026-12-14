@@ -1,0 +1,129 @@
+-- t167: PE @ hook contract & hook-safe result-tag inference + staged phase=3 unwind
+
+meta WeirdEqM = [
+  @eq = fun (a, b) do "same:" .. str (a.v + b) end,
+  @ne = fun (a, b) do "diff:" .. str (a.v - b) end
+]
+
+meta FallbackNeM = [
+  @eq = fun (a, b) do a.v == b.v end
+]
+
+meta WeirdNotM = [
+  @not = fun a do 99 + a.v end
+]
+
+meta WeirdCatM = [
+  @concat = fun (a, b) do [ len = "non_int_len", v = a.v * 10 + b.v ] end
+]
+
+meta WeirdLtM = [
+  @lt = fun (a, b) do [ tag = "lt_obj", ok = a.v < b.v ] end
+]
+
+meta WeirdGetM = [
+  @get = fun (self, k) do if k == "len" then "str_len" else self.raw + 1 end end
+]
+
+meta WeirdIterM = [
+  @iter = fun self do
+    fun st s =
+      if s >= self.hi then return else return s + 1, "i" .. str s end
+    end
+    return st, self.lo
+  end
+]
+
+-- Compile-time constant path (`once = 1, dyn_depth = 0`)
+let c_eq = WeirdEqM [ v = 10 ]
+let r_ceq = (c_eq == 5)
+let r_cne = (c_eq != 3)
+print (r_ceq .. "|" .. r_cne .. "|" .. str (r_ceq is str))
+
+let c_fb1 = FallbackNeM [ v = 7 ]
+let c_fb2 = FallbackNeM [ v = 7 ]
+let c_fb3 = FallbackNeM [ v = 9 ]
+print (str (c_fb1 != c_fb2) .. "|" .. str (c_fb1 != c_fb3))
+
+let c_wn = WeirdNotM [ v = 3 ]
+print ((not c_wn) + 1)
+
+let c_cat = (WeirdCatM [ v = 4 ]) .. (WeirdCatM [ v = 5 ])
+print (c_cat.len .. "|" .. str (c_cat.v))
+
+let c_lt = (WeirdLtM [ v = 2 ]) < (WeirdLtM [ v = 5 ])
+print (c_lt.tag .. "|" .. str (c_lt.ok))
+
+let c_g = WeirdGetM [ raw = 20 ]
+print (c_g.len .. "!" .. str (c_g.other))
+
+let c_it = WeirdIterM [ lo = 1, hi = 4 ]
+var c_s = ""
+for x in c_it do c_s = c_s .. x .. "," end
+print c_s
+
+-- Dynamic path (`once = 0` helper): hook-safe residual tag inference & runtime dispatch
+fun run_dyn_hooks(d) =
+  let deq = WeirdEqM [ v = 10 + d ]
+  let req = (deq == 5)
+  let rne = (deq != 3)
+
+  let df1 = FallbackNeM [ v = 7 + d ]
+  let df2 = FallbackNeM [ v = 7 + d ]
+  let df3 = FallbackNeM [ v = 9 + d ]
+
+  let dwn = WeirdNotM [ v = 3 + d ]
+  let dcat = (WeirdCatM [ v = 4 + d ]) .. (WeirdCatM [ v = 5 + d ])
+  let dlt = (WeirdLtM [ v = 2 + d ]) < (WeirdLtM [ v = 5 + d ])
+  let dg = WeirdGetM [ raw = 20 + d ]
+
+  let dit = WeirdIterM [ lo = 1 + d, hi = 4 + d ]
+  var ds = ""
+  for x in dit do ds = ds .. x .. "," end
+
+  req .. "|" .. rne .. "|" .. str (req is str) .. "|" ..
+  str (df1 != df2) .. "|" .. str (df1 != df3) .. "|" ..
+  str ((not dwn) + 1) .. "|" .. dcat.len .. "|" .. str (dcat.v) .. "|" ..
+  dlt.tag .. "|" .. str (dlt.ok) .. "|" .. dg.len .. "!" .. str (dg.other) .. "|" .. ds
+end
+
+print (run_dyn_hooks ((@.args).len))
+
+-- Staged `@if` and `@while` with `phase == 3` non-local return unwinding
+meta StagedMeta = [
+  @if = fun (c, phase, v) do
+    c.log:push ("if:" .. str phase .. ":" .. str v)
+    if phase == 3 then return c.tag + v end
+    nil
+  end,
+  @while = fun (c, phase, v) do
+    c.log:push ("while:" .. str phase .. ":" .. str v)
+    if phase == 3 then return c.tag + v end
+    nil
+  end
+]
+
+fun staged_early_if(log, d) =
+  let c = StagedMeta [ tag = 100, log = log ]
+  if c then
+    return 42 + d
+  end
+  -1
+end
+
+fun staged_early_while(log, d) =
+  let c = StagedMeta [ tag = 200, log = log ]
+  for c do
+    return 17 + d
+  end
+  -1
+end
+
+let d = (@.args).len
+let log1 = grow ()
+let s1 = staged_early_if(log1, d)
+print (str s1 .. ":" .. str (log1.len) .. ":" .. log1[0] .. ":" .. log1[1] .. ":" .. log1[2])
+
+let log2 = grow ()
+let s2 = staged_early_while(log2, d)
+print (str s2 .. ":" .. str (log2.len) .. ":" .. log2[0] .. ":" .. log2[1] .. ":" .. log2[2])

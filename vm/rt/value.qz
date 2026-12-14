@@ -23,9 +23,12 @@ c.unit value = do
   c_arena.emit_cstk_impl true
   c_kit.emit_unwind_impl true true
 
-  export tls var int g_err_quiet   = 0
-  export tls var int t_gc_disabled = 0
-  export var HookCallFn g_hook_call = null
+  export tls var int g_err_quiet        = 0
+  export tls var int t_gc_disabled      = 0
+  export var HookCallFn g_hook_call     = null
+  export tls var int t_hook_forbid      = 0
+  export tls var int t_hook_blocked     = 0
+  export tls var HookCallFn t_hook_call = null
 
   grow_vec ProtoPtrs = ptr Proto
   var pthread_mutex_t g_builtin_mu = PTHREAD_MUTEX_INITIALIZER
@@ -62,6 +65,10 @@ c.unit value = do
 
   fun call_hook(h, args, nargs, roots) = c.within do
     let hv = h; let ap = args; let na = nargs; let rv = roots
+    if t_hook_forbid != 0 then
+      t_hook_blocked = 1
+      vm_error "hook dispatch disabled in current request"
+    end
     let hqp = select(hv != null, (ptr Proto) (hv.proto), (ptr Proto) null)
     var Val res = V_NIL
     if hqp != null and hqp.cfunc != null and na <= 8 and (hqp.nargs == u8 255 or na == int (hqp.nargs)) then
@@ -87,15 +94,19 @@ c.unit value = do
       end
       if push_cf != 0 then g_vm.cf = prev_cf end
     else
-      if g_hook_call == null then vm_error "internal: no hook caller" end
+      let hc = select(t_hook_call != null, t_hook_call, g_hook_call)
+      if hc == null then
+        t_hook_blocked = 1
+        vm_error "internal: no hook caller"
+      end
       if rv != null then
         let fp_p = rv.fp
         let ext  = rv.extent
         with_root rv:
-          res = Val (g_hook_call(hv, ap, na, fp_p, ext))
+          res = Val (hc(hv, ap, na, fp_p, ext))
         end
       else
-        res = Val (g_hook_call(hv, ap, na, null, 0))
+        res = Val (hc(hv, ap, na, null, 0))
       end
     end
     res

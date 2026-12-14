@@ -37,7 +37,7 @@ QZGEN = $(firstword $(wildcard build/quartz.gen) $(wildcard ./quartz))
 
 # Headers, stencils, and semantic tables: generated from vm/spec/ + vm/gen/semantics.qz,
 # or copied from src/gen/seed/ when there is no generator yet (cold-start bootstrap).
-build/.gen: vm/spec/gen_headers.qz vm/spec/abi.qz vm/gen/semantics.qz vm/spec/bc_spec.qz vm/spec/qir_spec.qz lib/c.qz
+build/.gen: vm/spec/gen_headers.qz vm/spec/abi.qz vm/gen/semantics.qz vm/spec/bc_spec.qz vm/spec/prim_spec.qz vm/spec/qir_spec.qz lib/c.qz
 	@mkdir -p build
 	@if [ -n "$(QZGEN)" ]; then \
 		$(QZGEN) vm/spec/gen_headers.qz build && \
@@ -137,6 +137,18 @@ embed: build/libqvm.a build/libquartz.a
 test-embed: build/c_embed_host
 	./build/c_embed_host tests/embed/c_embed_lib.qz
 
+build/qir_concrete.c: vm/qir/concrete_unit.qz vm/spec/qir_spec.qz vm/spec/prim_spec.qz vm/spec/op_spec.qz vm/spec/abi.qz vm/spec/bc_spec.qz quartz
+	./quartz vm/qir/concrete_unit.qz build
+
+build/qir_concrete.o: build/qir_concrete.c build/objs.h build/vm.h
+	$(CC) $(RTFLAGS) -c $< -o $@
+
+build/test_qir_oracle: tests/qir_oracle_test.c build/qir_concrete.o build/libquartz.a
+	$(CC) $(RTFLAGS) tests/qir_oracle_test.c build/qir_concrete.o build/libquartz.a -o $@ $(LDFLAGS)
+
+test-qir-oracle: build/test_qir_oracle
+	./build/test_qir_oracle
+
 # Regenerate src/gen/ from vm/ with the generator (it need not build from the current src/gen/); then `make`
 bootstrap:
 	@[ -n "$(QZGEN)" ] || $(MAKE) quartz
@@ -177,4 +189,4 @@ test-gc: quartzvm qvm quartz build/c_actor_plugin.so
 
 clean:
 	rm -rf build quartzvm qvm quartz tilevm
-.PHONY: all bootstrap bootstrap-vm seed verify-fixpoint test test-gc clean embed test-embed
+.PHONY: all bootstrap bootstrap-vm seed verify-fixpoint test test-gc clean embed test-embed test-qir-oracle

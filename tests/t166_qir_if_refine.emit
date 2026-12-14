@@ -1,0 +1,8 @@
+!mov.i r0 999
+!mov.i r0 777
+!mov.i r0 666
+mov.i r0 4
+mov.i r0 105
+mov.i r0 11
+mov.i r0 22
+obj.get.s sym.v

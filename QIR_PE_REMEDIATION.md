@@ -4,46 +4,43 @@
 
 ## 1. Target and scope
 
-> **Execution is peeling. Version closure is tracing. Partial evaluation is residualization. The residual is executable again.**
+> **One PE, two applications.** LBBV schedules guarded guest QIR. Existing lowering assigns homes and emits Wordcode. The backend specializes QIR-defined Wordcode handlers against those instructions. Thread or copy-and-patch the residual micro-ops. Execution discovers larger guest compilation units without a recording interpreter.
 
 ```text
-frontend    : syntax → QIR
-versioning  : executing Wordcode → native tiles + semantic QIR fragments
-composition : closed version path → ordinary QIR with tests, alternatives and loop
-evaluation  : QIR → residual QIR
-lowering    : residual QIR → Wordcode → ordinary execution and versioning again
+C(P, F) = PE(guard(F, P))                 # QIR → QIR
+
+frontend     syntax → QIR → source PE → runnable residual QIR
+block        C(QIR block, entry facts) → A′
+region       C(compose(A′, B′, C′), next-entry facts) → R′
+again        request blocks of R′ and compose their residuals
 ```
 
-Composition is the last step of the LBBV producer, not an optimization pass. The frontend and LBBV supply the same verified representation. Only PE derives consequences across the region. The evaluator gets no version stack, observed branch outcomes, JIT register file or privileged fact map. Its resource limits, effect permissions and diagnostic sink are not specialization assumptions.
+`guard` and `compose` use ordinary QIR builders. Static knowledge already established by the input needs no test. Encode speculative requirements as predicates with alternatives. PE receives no version stack, observed branch outcomes, JIT register file or privileged fact map. Limits, effect permissions and diagnostics are not assumptions.
 
 ```text
-     Quartz source                     Executing Wordcode
-           │                                    │
-     vm/lang/qir_gen                      LBBV versions ───→ native tiles
-           │                                    │
-           │                           semantic fragments
-           │                                    │
-           │                          version loop closes
-           │                                    │
-           │                           tests + body + exits
-           └──────────────────┬─────────────────┘
-                              ▼
-                     verified ordinary QIR
-                              │
-                 ┌────────────▼────────────┐
-                 │     one interpreter     │
-                 │   slots → values        │
-                 │   identities → contents │
-                 │   branches → local facts│
-                 └────────────┬────────────┘
-                              ▼
-                         residual QIR
-                              │
-                 mark loops · allocate · lower
-                              ▼
-  .qasm ──→ assemble ──→ Wordcode ──→ stack VM
-                              │
-                              └────→ LBBV again ↺
+    source QIR     guarded block      guarded loop of residual blocks
+          └───────────────┼──────────────────────┘
+                          ▼
+                one generated QIR PE
+          values · heap · calls · refinement
+                          │
+                          ▼
+                    residual QIR ──────→ version body for reuse
+                          │                         │
+                   qir_lower_qb                     │
+             ql_analyze → ql_regalloc               │
+                          ▼                         │
+    .qasm → assemble → Wordcode                     │
+                          │                         │
+        QIR handler bodies + static operands        │
+                          ▼                         │
+                  same PE → residual µops           │
+                          │                         │
+                 thread or patch → execution        │
+                                     │              │
+                                     ▼              ▼
+                             LBBV observes and schedules
+                             the next guarded QIR unit ↺
 ```
 
 ### 1.1 What crosses the boundaries
@@ -51,7 +48,7 @@ Composition is the last step of the LBBV producer, not an optimization pass. The
 - **Computation** is explicit in QIR: values, tests, branches, operations, calls, loops, exits and cleanup. An assumption is visible as a test with an alternative. An ordinary source branch and a version-produced branch refine values identically (§4.2).
 - **Execution state** stays with QVM: actual arguments, live homes, continuation, outstanding scopes and roots. Adapters move values, not semantic assumptions. Check the post-peel transfer contract in §8.
 - **Compiler knowledge** lives in the current evaluation: logical slots, symbolic identities, heap descriptions and path-local facts. Virtualization is partial evaluation of memory (§6), not a parallel pass or a second JIT heap.
-- **Lifetime** is independent of knowledge. The frontend proves lexical destinations where available; the version producer preserves verified execution lifetimes. PE must preserve those guarantees or decline. GC sees only concrete references.
+- **Lifetime** is independent of knowledge. The frontend proves lexical destinations where available; the scheduler preserves owners across transfers. PE must preserve those guarantees or decline. GC sees only concrete references.
 
 Observable equivalence includes result count, identity and sharing, mutation order, hooks, exceptions, cleanup, termination and fallback. Compare both outcomes of every retained test. Invalid generated IR is a compiler bug, not an ordinary decline.
 
@@ -60,28 +57,29 @@ Observable equivalence includes result count, identity and sharing, mutation ord
 | ID / accountable layer | Guarantee | Check at the boundary |
 |---|---|---|
 | S1 · `vm/spec/`, `vm/gen/semantics.qz` | Operand order, representations, primitive outcomes, hooks and errors have one definition. | Compare with independent Wordcode execution; regenerate, never edit generated C. |
-| H1 · handler generator | One QIR semantic body per operation, concrete test and partial production bindings. | Reject missing/duplicate bindings; differential ladder (§5.4). |
+| H1 · `QIR_OPS` and generator | One definition per operation, concrete test and partial production bindings only. | Check descriptor coverage (§4.1), differential behavior (§5.4) and identical PE entry for every granularity. |
 | H2 · handler ABI | Tail transfers, bounded continuations, valid roots across helpers and unwind. | Inspect assembly and stress deep transfers. |
 | L1 · `vm/lang/` | Desugaring preserves evaluation order, captures, hooks, result conventions and spans. | Verify source QIR before PE. |
-| L2 · scope analysis and both producers | Every scoped allocation has a valid owner, destination and containment proof. | Preserve across transformation or decline (§6.6). |
-| V1 · `vm/jit/` semantic emission | Each version describes the executed computation, including dependencies of removed tiles. | Compare fragment behavior to the original version before testing PE. |
-| Q1 · QIR builder/verifier | Both producers use logical operands, valid constants, scopes and successors. Input is immutable during a request. | Verify composed input and residual; reject leaked physical locations. |
+| L2 · scope analysis, PE and scheduler | Every scoped allocation has a valid owner, destination and containment proof. | Preserve across transformation or decline (§6.6). |
+| V1 · `vm/jit/` scheduler | Select a logical QIR unit, express assumptions, request PE and keep its residual as the version body. | Replay the guarded request without JIT state; check both exits and that lowering and composition use the same residual (§8.1). |
+| Q1 · QIR builder/verifier | Every request uses logical operands, valid constants, scopes and successors. Input is immutable during a request. | Verify guarded inputs and residuals; reject leaked physical locations. |
 | P1 · symbolic memory | Aliases share identity; realization preserves freshness and sharing. | Demand and graph tests (§6). |
 | P2 · control/effects | Facts hold at each use, effects occur exactly once, rollback restores state. | Test joins, writes, exceptional exits and decline. |
 | P3 · calls | One continuation convention for real and described closures. | Preserve arity, result count and non-tail work. |
 | K1 · predicates | A test establishes only its proven implication on the corresponding edge. | Check dominance, operand generations, invalidation and joins. |
 | C1 · LBBV closure | The connected version path determines the region and its closing edge supplies post-peel inputs. | No replay, no additional recording lap, no unproved path selection. |
-| C2 · re-entry | Each installed residual runs as ordinary Wordcode; subsequent versions produce fresh fragments. | Two generations and a bounded unchanged recurrence. |
+| C2 · re-entry | Execute lowered Wordcode; schedule further requests from its owned residual QIR. | Two generations after request scratch is freed; bound unchanged recurrence. |
 | B1 · `vm/qir/lower.qz`, `vm/bc/` | Homes, parallel transfers, scope exits and marks implement QIR. | Verify Wordcode independently and compare tiers. |
-| J1 · backend | Physical layouts, adapters and tiles implement Wordcode without another symbolic heap. | Check register reconciliation, scalar fallback and roots. |
+| M1 · `vm/gen/semantics.qz` and QIR PE | One QIR definition per micro-op; Wordcode handlers compose them. Bind static operands, not sampled guest data. | Inventory every template, compare concrete and specialized execution, verify residual operands and exits (§4.4). |
+| J1 · backend | Physical layouts, adapters and residual tiles implement Wordcode without another evaluator, allocator or symbolic heap. | Check register reconciliation, scalar fallback, root maps and compiled-only transfers (§9.4). |
 | J2 · installer | Only verified, rooted candidates become visible. | One lock owner, bounded cache and failure injection (§7). |
 | R1 · runtime | No compiler handle reaches a `Val`, external call, actor message or safepoint root. | GC stress, scope audit, unwind and FFI tests. |
-| D1 · load and persistence | Execution and version emission need neither frontend linkage nor source QIR. | Cold build, standalone `.qasm`, binary round trip. |
+| D1 · load and persistence | Standalone QVM executes verified Wordcode without frontend linkage. Specialization requires verified logical QIR. | Cold build, standalone `.qasm` cycle, opaque fallback and binary round trip (§9.3). |
 | O1 · checker/LSP | Observations preserve spans and dependencies without committing effects. | Recovery and incremental checks against fresh analysis. |
 
 ### 1.3 One walk, different requests
 
-Source programs and chunks may stage only explicitly permitted work. Repeatable helpers preserve fresh allocations. Check/LSP collect diagnostics without publishing. Runtime region requests supply an ordinary QIR program and forbid execution of pending guest effects. No-PE lowers source directly and runs ordinary Wordcode without constructing specialization candidates. A source decline lowers the original; a runtime decline takes the original edge.
+Source programs and chunks may stage only explicitly permitted work. Repeatable helpers preserve freshness. Check/LSP collect diagnostics without publishing. Runtime block and region requests never execute pending guest effects. The scheduler bounds a request by constructing its input, not by switching evaluator modes. On opt-out or decline use ordinary lowering or the existing executable continuation.
 
 ## 2. Phase 0 — preserve the baseline and reproduce
 
@@ -127,30 +125,31 @@ Files: `vm/prelude/{prelude.qz,BOUNDARY.md}`, `vm/spec/core_spec.qz`, `vm/qir/pe
 
 ### 4.1 Semantic source and required coverage
 
-**What exists:** `vm/spec/qir_spec.qz` enumerates 37 operations and operand metadata. `vm/qir/qir.qz` verifies and threads structural successors. `vm/gen/semantics.qz` already generates primitive folds, dynamic helpers, typed tiles and stack handlers (`sv_emit_handler`, `NEXT`, `BAIL`, `TARGET`), guards its CLI entry point and exports `SEM = [ PRIMS, T, BC ]`. `vm/qir/pe.qz:pe_walk_range` is still a handwritten recursive switch. A descriptor saying `eff = read` is not an executable definition of a read.
+**Starting points in the working tree:** `vm/spec/qir_spec.qz` associates the 37 `QIR_OPS` descriptors with bodies and exposes `emit_qir_handlers`. `vm/qir/{concrete_unit,pe}.qz` instantiate `qc_dispatch` and `qpe_dispatch`. `pe_walk_range` still drives recursive ranges around generated dispatch. Sharing bodies does not yet establish threaded control, predicate refinement or scheduler cutover. Verify the following gates rather than rebuilding the generator.
 
-**What changes:** apply the existing staging technique to QIR. Quartz runs the handler definition twice **while generating C**. The resulting programs differ in value representation and treatment of unresolved work; neither calls a runtime interface to discover which interpreter it is. This is the same stencil *shape*, not a requirement to copy and patch PE machine code at runtime.
+**Target:** two bindings of QIR semantics: concrete oracle and partial evaluation. The partial binding consumes both guest programs and machine-handler programs. Generate the actual threaded handlers and native stencils from the latter definitions (§4.4); this is code generation, not a third optimizing interpreter.
 
 ```text
-QIR_OPS: slots, encoding, targets ─────┐
-                                      ├─ one Quartz body per operation family
-primitive rules / runtime contracts ──┘                 │
-                              ┌────────────────────────┴────────────────────┐
-                     bind concrete                                bind partial
-                    Val + real memory                   symbolic values + heap + output
-                              ↓                                             ↓
-                generated test handlers                        generated PE handlers
-                              └──── same verified QirNode[] input ─────────┘
-                                                                            ↓
-                                                       ordinary residual QirNode[]
-                                                                            ↓
-                                                      existing lower → Wordcode → QVM
+          vm/spec/qir_spec.qz : QIR_OPS
+         operands + effects + executable definition
+                  │ uses shared primitive rules
+           ┌──────┴──────────────┐
+           ▼                     ▼
+     concrete QirNode      partial QirNode
+           Val                QPeSymVal
+           │                     │
+           ▼                     ▼
+      test oracle         residual QIR ───→ compose again
+                                 │
+                    guest: existing lowering
+                    handler: direct residual µops
 ```
 
-- [ ] Keep `QIR_OPS` as the sole encoding inventory. Give each descriptor an unambiguous semantic family and operand binding; use an exhaustive generation-time mapping if required to avoid an import cycle. Generate decoders, dispatch entries and coverage from it. Reject duplicate IDs, missing families, invalid operand kinds, missing bindings or unhandled variants. Do not hardcode a second opcode count.
-- [ ] Put the executable bodies in one importable Quartz source (proposed `vm/qir/handlers.qz`), composed by `vm/qir/unit.qz`. Keep `vm/gen/semantics.qz` as the existing primitive/tile generator. Reuse its generated helpers; extract `PRIMS` into a lightweight side-effect-free `vm/spec/prim_spec.qz` (alongside `vm/spec/op_spec.qz`) so `vm/qir/handlers.qz` and `vm/gen/semantics.qz` share the exact primitive rules without evaluating 2,470 lines of stencil templates on every `src/gen/qir.c` regeneration. Do not import a generator CLI for its side effects or copy `PRIMS`.
+- [ ] In `vm/spec/qir_spec.qz`, associate each `QIR_OPS` descriptor directly with its Quartz semantic definition, inline or by a static reference to a shared family body. Keep encoding, operand roles, effects and definition together. Generate decoder metadata, dispatch and coverage from this inventory. Reject duplicate IDs, missing definitions and invalid bindings. No parallel registry, second opcode count or handwritten semantic switch.
+- [ ] Keep production PE in the `vm/qir/unit.qz` build and `vm/qir/concrete_unit.qz` test-only. Reuse `vm/spec/prim_spec.qz` and the existing `vm/gen/semantics.qz` folds, dynamic helpers, typed tiles and stack handlers. Runtime helpers still own actual layouts and primitive kernels.
+- [ ] Audit `vm/spec/{qir_spec,bc_spec,op_spec}.qz`, `vm/gen/semantics.qz` and `vm/jit/{ops,state,emit}.qz`. Classify existing decisions: shared semantic rule, PE inference, scheduler observation or physical realization. Map each duplicated decision to its deletion at cutover (§8.1).
 - [ ] The body owns operand order, meaning, possible outcomes, result binding and semantic successor. Bindings supply representation, proof, demand, effects and scheduling. A binding cannot implement a second `switch(qir_op)` under another name. Extend a shared rule first when behavior changes. For an operation without a safe partial rule, preserve it as ordinary residual QIR with conservative facts and correct effects. Never default an unknown opcode to a no-op.
-- [ ] QIR and Wordcode are distinct. The concrete oracle and PE consume the same QIR. Generate the LBBV producer's logical operation bindings at the semantic micro-op selection sites (§8.1). Use the same primitive rules and operand conventions; never reverse-engineer register moves or parse emitted stencil text. Generating new QIR during execution is not recovering the frontend's original program.
+- [ ] No independent machine-specializing interpreter, Wordcode version dispatcher or semantic recorder at tile emission. The shared PE sees handler definitions **before** physical emission, never a reconstruction of `RecOp[]`.
 
 #### Required semantic coverage
 
@@ -171,7 +170,7 @@ Each row describes one family of obligations, not a new dispatch layer. Generate
 
 ### 4.2 Handler source and guard contract
 
-Illustrative **Quartz generator** shape, not a new runtime object protocol. `h` is known at generation time. `h.write`, `h.prim2` and `h.next` expand into straight-line C or explicit continuations. Resolve primitive/operand variants at generation or dispatch, not through a vtable.
+Illustrative Quartz **bodies referenced by `QIR_OPS`**. `bin`, `getf` and `branch` below mean `Q_BIN`, `Q_GETF` and `Q_IF`, not another opcode list. `h` and `n` stand for generation-time bindings and operand roles. `h.prim2` instantiates existing primitive rules. No runtime vtable.
 
 ```quartz
 fun bin(h, n) do
@@ -205,7 +204,7 @@ Binding an operation means supplying its leaves, **not rewriting its algorithm t
 
 #### A guard is a use of `Q_IF`, not an instruction
 
-The current `case Q_IF` in `vm/qir/pe.qz` already selects known truth values and visits both arms of an unknown condition. The missing general rule is to carry what the condition proves into each arm. **Folding uses a fact. Refinement learns a fact.** Implement this once for source and version-generated code.
+Selecting a known arm or visiting both unknown arms is insufficient. Carry what the condition proves into each arm. **Folding uses a fact. Refinement learns a fact.** Implement this once for source, block and region input.
 
 ```text
 c = (pc == 3)                   # exact integer comparison in this example
@@ -232,7 +231,31 @@ else fallback(pc)               # still required, with the original pc
   - Preserve `qhk_push` wrapper `Q_BLOCK` + `phase = 0/1/2/3` non-local `return` unwinding across Phase 1 terminal rules (§3.1) and Phase 3 continuation scheduling (§5.2).
   - Fold away `qhook_has` (`SYM_META` check) completely on proven plain values, and preserve `QH_HOOK` fast-path recognition in `vm/qir/lower.qz` for residual dynamic hook guards so `lib/c.qz` / `lib/staged.qz` self-hosting does not regress.
 
-**Phase 2 gate:** generate a coverage report from the actual descriptors, check the two binding surfaces against it, and trace `MOV`, immediate arithmetic, field lookup, dynamic branching and a tail transfer from each shared body to both emitted forms. A generated wrapper that calls the old opcode switch fails this gate.
+### 4.4 Wordcode handlers are QIR programs (M1)
+
+**Current seam.** `vm/gen/semantics.qz` registers C text in `T` through `add_tpl`, `tpl`, `tpl2` and vector helpers. `sv_emit_handler` binds template operands; `t.interp` can override `t.body`. The generator also emits threaded micro-op handlers and native stencil variants. Reuse its inventory, operand binding, variant expansion and extraction. Do not parse the C strings or add a parallel table describing their effects to PE.
+
+```text
+generation time:   named µop → one verified QIR body
+                                      ├─→ threaded implementation
+                                      ├─→ native stencil family
+                                      └─→ compose Wordcode handler QIR
+specialization:    handler QIR + verified words + entry layout
+                                      │
+                                   same PE
+                                      ▼
+                         residual named µops + operands
+                                      │
+execution:                thread them or copy-and-patch
+```
+
+1. **Start at the template declaration.** Replace executable C-string bodies with Quartz builders of ordinary QIR. Keep names, operand roles and patch sites. Use the same definition for register/immediate variants. Derive stack handlers, threaded operations and stencil code from the body. Permit different dispatch, relocation and ABI plumbing, never a separate `interp` algorithm. No hand changes to generated C.
+2. **Bottom out once.** Use existing exact primitives wherever possible. For missing irreducible operations define width, signedness, bits, effects, traps, targets and clobbers once at the primitive boundary with the kernel used for concrete execution and safe folding. For example `WADD_RR` needs the specified raw extraction, arithmetic and 32-bit result, not a hookable guest `Q_BIN ADD`. Test boundary values against an independent bit-level expectation. Never inherit undefined host overflow. Build stencils from these leaves without invoking the runtime JIT to compile itself.
+3. **Compose, do not translate back.** Bind the handler's named operations to decoded operands using the existing operand roles. Known words, stack depth, homes and immediates are ordinary QIR constants; register contents, memory and unknown outcomes are dynamic. Keep targets and success/failure continuations explicit. A layout contract is not a guest type assertion. Never inject `JitState` into PE.
+4. **Apply §5 once to this handler computation.** Reuse §6 for register and stack bindings, overlapping operands and effect barriers. Evaluate dispatch and operand selection when known. Preserve live state at every exit and invalidate aliases after clobbers. No execution of guest effects during specialization. Do not create a second heap, fact lattice, peephole interpreter or version graph for the backend.
+5. **Close over the existing micro-op inventory.** One named operation has one QIR definition, not necessarily one node. Preserve the binding to its implementation when residualizing a named operation. Expand only where all surviving leaves have exact implementations. If expansion cannot be emitted, keep the original exact operation with its operands and alternatives, or decline before installation. No approximate pattern recovery. Emit residual operations directly to the existing physical emitter (§9.4), never through `qir_lower_qb` again.
+
+**Phase 2 gate:** generate inventories from `QIR_OPS`, `BC_OPS` and template families. Trace `MOV`, immediate arithmetic, field lookup, branching and a tail transfer through both QIR bindings and lowering. Inventory raw, scalar, vector, call, GC and control templates including overrides; reject missing or duplicate meanings. Demonstrate one end-to-end template and its Wordcode composition before scaling the conversion. Full backend cutover is §9.4.
 
 ## 5. Phase 3 — generated threaded machine (H2)
 
@@ -303,7 +326,7 @@ require A ≡ B ≡ C ≡ D ≡ E on success and fallback paths
 
 ### 5.5 PE speed and structural gate
 
-- [ ] Preserve the corrected phase-1 switch binary for an isolated dispatch comparison, separate from the pre-yank application baseline. Measure the same verified QIR, semantic work, fuel and outputs. Cover mostly known arithmetic, mostly residual code, branch-heavy input, memory/closures, calls, checking, prelude generation and runtime fusion. Include preparation time, total PE time, nodes visited/emitted, allocations, code size and peak scratch. Report cycles/node and branch/cache counters where available.
+- [ ] Preserve the corrected pre-threading binary for an isolated dispatch comparison, separate from the pre-yank application baseline. Measure the same verified QIR, semantic work, fuel and outputs. Cover known arithmetic, mostly residual code, branches, memory/closures, calls, checking, prelude generation and runtime requests. Include preparation time, total PE time, nodes visited/emitted, allocations, code size and peak scratch. Report cycles/node and branch/cache counters where available.
 - [ ] Inspect optimized assembly for `MOV`, `BIN`, field read, `IF`, call and return. Confirm handler-to-handler jumps, actual register passing, absence of per-op host frames and no recurring spill/reload of the entire hot state. Stress long straight-line chains, nested calls, budget exhaustion and GC under bounded host stack. Ordinary helpers may call and return; dispatch may not recurse.
 - [ ] Use the paired measurement protocol in §11 for PE time as well as end-to-end time. Require no representative PE workload above 1.05× the corrected baseline and show measured improvement on the dispatch-heavy fixture before claiming faster PE. If the ABI loses, inspect spill pressure, indirect branches, helper frequency and code layout. Record evidence and revise this contract explicitly before changing dispatch strategy; do not ship two evaluators.
 
@@ -369,6 +392,12 @@ This is a semantic model, not an ABI mandate. Keep compact indices and tagged re
 
 A dynamic value stored in a known field is not itself an escape. A call to an inlined known function is not itself an escape. A read of one known field does not demand its siblings. A dead description emits no allocation, but all required initializer effects and errors survive.
 
+#### Forwarding without virtualizing the receiver
+
+- [ ] For an existing plain object, track a known location's latest value in the same symbolic memory. Distinguish identity, layout and contents. A store that must execute can still supply a later read. Unknown aliases, calls, shape changes, hooks and overlapping physical accesses invalidate affected entries. At joins keep only what all reaching paths justify.
+- [ ] Separately prove a store dead or delayable: no observer before overwrite or death, including early exit, error, cleanup and concurrent exposure. For scalar loop carry, prove initialization, backedge transfer and reconstruction at every observable exit. Otherwise keep the store at its original point. Never hoist a possibly failing access onto a zero-trip path.
+- [ ] Apply this same rule to private handler stack cells. A resume edge, safepoint root or helper observing a slot can require a write even when the hot-path reload folds. Compare [the two memory examples](QIR_PE.md#a-real-object-can-have-symbolic-contents).
+
 ### 6.3 One demand operation, two different lifetimes (P1, L2, R1)
 
 - [ ] Use `demand(value, use point)` as the only conversion to a residual operand. A constant supplies a legal constant operand; a dynamic value supplies its live slot. For a reference, reuse its dominating realization or emit the required allocation and initialization once per runtime path. Repeated demands through any alias return the same identity.
@@ -427,7 +456,7 @@ Files: `vm/qir/pe.qz` (`qir_fuse_cycle`, program/spec/helper drivers), `vm/bc/bu
 
 - [ ] Build residual nodes, arguments, spans, constants and unresolved references in private scratch. Keep each request's input immutable. Reuse builders and arenas; do not introduce another IR. Release scratch when the last consumer finishes.
 - [ ] Remove speculative `asm_fn_open` by formatted name. Reserve recursive references privately. Allocate fresh identities independent of truncated display names, `g_pe` resets or `fuse_seq`. Never reopen an unrelated function on a name collision.
-- [ ] One publication boundary: validate QIR → mark and lower privately → verify Wordcode → prepare execution entry → publish program/cache and redirect eligible sites. Refactor early-publishing assembler helpers; freeing only `QBuilder` is not rollback.
+- [ ] One publication boundary: validate guest QIR → mark and lower privately → verify Wordcode → specialize handlers and verify residual operations for the JIT → prepare entry → publish program/cache and redirect eligible sites. Refactor early-publishing assembler helpers; freeing only `QBuilder` is not rollback.
 - [ ] On decline, budget exhaustion, unsupported effects, diagnostic unwind, validation error or installation failure, release scratch and restore roots and entry state. No new registered proto, constant, global mutation, stale pointer, cache entry, unreachable stub or consumed version slot. Diagnostic counters and fallback patching are allowed.
 - [ ] Use the §6.4 checkpoint for each attempt, including pending specs and cycle flags. Charge attempted work even after rollback. Remove dead state such as `fuse_abort` if no producer remains.
 - [ ] Root temporary objects, residual constants, cached facts and published protos across allocations. Audit unwind and teardown. Nested compilation must not clear an active request: use invocation state or decline unsupported reentry before mutation.
@@ -441,28 +470,77 @@ Files: `vm/qir/pe.qz` (`qir_fuse_cycle`, program/spec/helper drivers), `vm/bc/bu
 
 **Gate:** inject failures before each commit stage and repeat them. Program counts, cache contents, active code and roots remain valid. Test lock ownership and successful installation with a synthetic candidate now; repeat with real fusion in §8. Two contexts get distinct identities and subsequent requests reuse them. Existing non-tail returns and external edges survive installation.
 
-## 8. Phase 6 — from versioned micro-ops to ordinary QIR
+## 8. Phase 6 — schedule guarded QIR at block and region scope
 
-**LBBV is the peel. The version loop is the trace.** Native execution does the guest work and discovers what to test. The semantic output of the same versioning decisions is the program to optimize. LBBV constructs that program; PE evaluates it. No separate recording iteration, reverse map to frontend QIR or special trace compiler.
+**Two guest request sizes, one scheduler.** Follow the precedent of `lib/vtrace.qz`: `get_cell` defers a successor, `vt_emit_standalone` and `fuse_loop` both call `@.loadstring`, and `bind_cell` redirects an entry. Use existing QVM entries and stubs, not a second cell implementation. Both requests here use ordinary PE on QIR, with no source generation. Store the guest residual for composition, never the handler residual or physical moves.
 
-### 8.1 Mechanical translation at micro-op selection (V1, K1)
+### 8.1 From a QIR boundary to an executable version (V1, K1, B1)
 
-- [ ] Reuse the lazy version lifecycle in `vm/jit/{ctx,emit,ops,inline,state,rt}.qz`. When selecting a semantic micro-op, emit its QIR meaning using logical operand bindings alongside the native tile. Attach a bounded fragment to the version. A fragment consists of ordinary QIR plus input/output bindings and successors, not another executable language. Reuse `QBuilder`. Do not charge a recorder on every hot execution.
-- [ ] Bind logical operands before destructive register allocation, fusion or elision loses information. `rec_push_op` currently records physical operands and links; `rec_commit_slice` is conditional. Reuse useful edge plumbing, not the assumption that `RecOp[]` contains every semantic action. No symbolic walk over `RecOp[]`. Keep backend records only where a measured backend consumer requires them.
-- [ ] In `vm/gen/semantics.qz` and `vm/spec/{bc_spec,jit_spec,qir_spec}.qz`, give each reachable micro-op family an explicit mapping: value operation, predicate/edge, logical binding, representation-only, or unsupported. Generate coverage checks. Emit semantic operations once, not once per tile and again at the Wordcode level. No optimizing switch at translation time.
+```text
+             QIR block A          A′ → B′ → C′ → A′
+                  │                        │
+            entry tests           compose + next-entry tests
+                  └───────────┬────────────┘
+                              ▼
+                        verified QIR
+                              │
+                       same PE (§5)
+                              ▼
+                        residual QIR ──→ retain for composition
+                              │
+                         qir_lower_qb
+                              │
+                ql_analyze → ql_regalloc
+                              │
+               parallel moves + Wordcode emission
+                              ▼
+                    verify → handler PE (§4.4)
+                              ▼
+                   patch → install → execute
+```
 
-| Selected operation | Mechanical QIR output | Required condition |
-|---|---|---|
-| Immediate, logical copy, constant | Literal/constant or bind the existing logical value | Preserve the defining input. A speculative constant needs its justifying branch. |
-| Arithmetic, comparison, field/index read or write | Matching primitive or memory operation on logical operands | Preserve exact overflow, hook, bounds and error behavior. A raw field access is not an arbitrary hook-dispatching lookup. |
-| `GUARD_INT`, `GUARD_SHAPE`, target check | Appropriate predicate followed by `Q_IF` with both successors | Reuse existing checks. Never replace a raw test by a superficially similar language operation. |
-| Fused load/test/unbox | Logical read and test once; bind the success value | Preserve failure position, prerequisite tag checks and alternate values. |
-| Spill, reload, shuffle, box/unbox | Update the binding; no guest operation for a pure home change | A conversion that checks, traps or changes observable bits is not a pure home change. |
-| Calls, captures, returns | Ordinary call and results, or the traversed body with its continuation | Never both. Include entry assumptions behind inlining. Preserve pending work, result count and cleanup. |
-| Eliminated operation | Alias or constant justified by a dominating test; otherwise retain the semantic operation | No vanished effect, test dependency or live definition simply because no machine tile was emitted. |
-| Unrepresentable operation, opaque `@micro` or incomplete fragment | Keep ordinary execution, decline region | Never invent missing semantics or skip a middle segment. |
+#### Cut over one complete path, then remove the competing decisions
 
-Mechanical means translating meaning, not requiring a one-to-one count. Physical tile operands alone need not identify the logical value or the fallback. Preserve the information at selection. A translation may be conservative; it must not discard the checks that made a selected fast tile sound.
+1. **Identify the unit before placement.** Use verified QIR entry, branch arms, joins, loop targets and continuations (`vm/qir/qir.qz`, §5.2). A version names a logical entry and its applicable assumptions, not a Wordcode PC plus register snapshot. Use the existing builder to bind live slots and close outgoing paths with ordinary transfers to their continuations. No new block opcode or fragment IR. A range ending inside an open scope is not by itself a complete program. Preserve ownership and cleanup or decline.
+2. **Schedule, do not interpret.** In `vm/jit/{ctx,rt,emit}.qz` reuse lazy lookup, stubs, linking and capacity checks. On a miss select useful entry observations, including promotions. Replace `want_tag` / `want_shape` as inference engines: a peek supplies a candidate test, never a proof. Missing observations leave the operation generic. A value first available later may be tested there or at a successor request. A key selects a candidate; it never waives its tests.
+3. **Build the request.** Wrap the selected QIR with exact predicates and `Q_IF` (§4.2). Every failure resumes the unmodified remaining work, never the failing entry again. An edge already proving a requirement can enter its successful continuation only with that implication checked. Keep the self-contained guarded body for replay and recomposition. Seal and verify before PE.
+4. **Compile once.** Call the same §5 driver as source PE with runtime effects forbidden. A request ends at the transfers present in its input; PE never asks the version cache to compile an unknown successor. The scheduler can resolve that edge when taken. PE alone refines, folds, inlines, virtualizes and drops dead work. Remove a dead result only if its evaluation has no required effects, traps, hooks or divergence. Preserve required operand evaluation.
+5. **Keep the result and lower it.** Transfer the verified residual, argument pool, spans, constants and continuation references into version-owned storage under §7. Lower this same body through `vm/qir/lower.qz:qir_lower_qb`. Reuse `ql_analyze`, `ql_regalloc`, existing home rules, `emit_par_moves` and `emit_range` for every size. No incremental registerizer, preallocation for PE or separate region backend. Release request scratch before a later composition test.
+6. **Execute and link.** Verify Wordcode, specialize its handlers (§4.4), check the residual and prepare adapters before publication (§7). Match live homes, representations, returns and roots at each transfer. Keep compatible native fallthrough. The backend chooses no guest versions. A missing continuation may call the compiler then enter native code directly. Preserve ordinary execution on decline.
+
+```text
+on_version(entry, live):
+    if disabled: take_original_edge(live)
+    tests = select_tests(entry, live)             # observations only
+    if reusable(entry, tests): enter_checked_version(live)
+    if full: take_original_edge(live)
+    P = guard(tests, bind_QIR_unit(entry))        # includes miss continuations
+    validate(P)
+    R = PE(P)                                     # same call as §8.2
+    if declined: take_original_edge(live)
+    version = verify_lower_install(R)              # owns R and executable entry
+    if not installed: take_original_edge(live)
+    enter_checked_version(live)
+```
+
+This is control flow, not new public APIs. Check opt-out before any specialization work. Hits and transfers are terminal. An unspecialized block can still be useful; region recurrence additionally needs the progress check in §8.2.
+
+#### Trace one addition all the way through
+
+```text
+logical input          PE result                        existing lowering
+raw_int(x)?            raw_int(x)?                      test → miss continuation
+  raw_int(x)?            y = x + 1                      checked add + overflow path
+    y = x + 1            next(y)                        transfer live y
+    next(y)            else fallback(x)
+  else other(x)
+else fallback(x)
+```
+
+- [ ] With exact `x == 3` after a raw integer test, expect a constant 4 on success. With only a tag, remove the redundant test, not overflow behavior. With no proof preserve dynamic dispatch. Use §4.2 for all three. Test miss, overflow and hook cases. Repeat the same request as ordinary input to PE without the scheduler.
+- [ ] Preserve guest choices through lowering. A generic `ADD_S` alone cannot promise integer operands. Encode any required preconditions and alternatives in the verified computation. Handler PE may simplify the implementation using its actual inputs, not by guessing discarded guest facts. Keep generic behavior where no proof exists. Inspect both residuals, Wordcode and native output together.
+- [ ] Split the responsibilities of `vm/jit/ops.qz:compile_step`, not its semantic implementation. Move version scheduling to QIR, guest inference and structural inlining to §§4–7, and handler specialization to §4.4. Delete the competing `VVal` walk and duplicate `prim2` inference at cutover. Retain needed decoding, representations and physical emission. No PE over `RecOp[]`; audit backend-only consumers before deleting records.
+- [ ] Gate the cutover on one complete block hit/miss, two connected blocks and then a closed loop. Check the same PE handlers and lowering entry on each. Measure cold request time, retained QIR bytes, spills, moves, stack-cache residency, code size and fallthrough against the preserved baseline. Fix measured losses in the responsible layer, not by shipping a second compiler.
 
 ### 8.2 First closure and the pre-jump transfer (C1)
 
@@ -493,12 +571,12 @@ Mechanical means translating meaning, not requiring a one-to-one count. Physical
 
 ```text
 observed execution:  P → H₀ → B₃ → C₁ → [about to jump to H₀]
-selected fragments:      H₀ → B₃ → C₁ → H₀
+selected residuals:      H₀ → B₃ → C₁ → H₀
 guest state:             σ₀              σ₁
 ```
 
-- [ ] Track the bounded active chain of connected version edges, not compilation order or proto membership. At the first compatible return to a version, select the nearest closed suffix. Preserve order and repeated occurrences. Exclude P and untraversed alternatives from the hot path, not from program semantics. Recover already-linked edges only when unambiguous. Decline incomplete or stale ancestry.
-- [ ] Support local nonzero-PC loops, cross-proto dispatch, nested reductions and cycles in newly versioned output. No `pc == 0`, `Proto.qir`, intrinsic-presence or `PQIR_FUSED` requirement. A return with a different outstanding continuation is not automatically a loop. Keep the live outer prefix when an inner cycle reduces.
+- [ ] Track connected traversed version edges, not compilation order or proto membership. On first compatible return the nearest closed suffix seeds a region. Preserve order and repeated occurrences. Exclude P and untraversed alternatives from the hot path, not from program semantics. Recover linked edges only when unambiguous. Decline stale ancestry. Subsequent traversals may enlarge this region (§8.4).
+- [ ] Support local nonzero-PC loops, cross-proto dispatch, nested reductions and cycles in newly versioned output. Require verified residual bodies, not `pc == 0`, original frontend `Proto.qir`, a local intrinsic or a `PQIR_FUSED` bit. Different outstanding continuations need not form a loop. Keep the live outer prefix when an inner cycle reduces.
 - [ ] Before the closing jump distinguish three things: the next header's logical operands, the facts worth testing about them, and the actual live state that will enter either successor. The first two build the QIR program. Only the third supplies runtime values. Never bake red scalar samples into constants.
 - [ ] `emit_edge_to_ve` can reconcile into a weaker layout. Preserve outgoing semantic evidence before losing it; describe the actual runtime homes at the stub after any already-executed moves. `emit_revisit_stub` can share `ve.cyc_si`; never overwrite a predecessor's distinct edge contract. `resolve_revisit` must not use `v0.snap` as the sole evidence or assume it describes pre-move registers.
 
@@ -506,11 +584,13 @@ guest state:             σ₀              σ₁
 
 ```text
 on_close(edge, suspended_state):
-    path = connected_closed_suffix(edge)
+    seed = connected_closed_suffix(edge)
+    path = eligible_cyclic_region(seed, traversed_edges)  # may include rejoining paths
     if disabled or incomplete(path): take_original_edge()
     inputs, exits = logical_boundary(path, edge)
     if not representable(inputs, exits): take_original_edge()
-    program = compose_QIR(path.fragments, inputs, exits, edge.tests)
+    body = compose_QIR(path.residuals, inputs, exits)
+    program = guard(next_entry_tests(edge), body)
     validate(program)
     if compatible_cache_hit(program, edge): enter_checked_candidate(suspended_state)
     if exhausted or unchanged: take_original_edge()
@@ -525,7 +605,7 @@ Each transfer is terminal. Do not mutate suspended guest state to build the cand
 
 ### 8.3 Composition owns control; PE owns inference
 
-- [ ] Rename fragment-local logical values into one builder. Bind live-ins, constants, captures, result state, aliases and scopes; connect outgoing values to the next fragment's inputs simultaneously. Keep only the correspondence needed for current execution boundaries, not a Wordcode-to-original-QIR map. Verify both sides of each transfer.
+- [ ] Use the retained block residuals as input. Rename local values into one builder. Bind live-ins, constants, captures, results, aliases and scopes; connect outgoing values to the next body's inputs simultaneously. Replace only the selected continuation with its successor body. Preserve every other arm. Verify both sides of each transfer.
 - [ ] Express facts required by the version as ordinary test/branch pairs. Reuse an existing dominating test instead of duplicating a guard prefix. If an incoming fact justified removed work and is not otherwise established, include its exact test before dependent operations. Keep interior decisions at their valid points. An entry test cannot justify a mutable dependency after a write.
 - [ ] Form `Q_LOOP` and an explicit `Q_CONT` with simultaneous updates for the closing edge. Place tests inside the loop when they must be rechecked. An external prefix suffices only for invariant facts; otherwise leave a test at recurrence or exit. Reuse parallel moves or temporary slots for swaps, rotations and shared references. A call may disappear into the loop only if its outstanding continuation and cleanup are preserved.
 - [ ] Both arms must have executable semantics. Prefer ordinary structured alternatives, `Q_BREAK`, `Q_RET` or tail calls to representable continuations. At an entry failure, take the original unpatched continuation without re-entering the same failed candidate. An interior failure resumes at the corresponding remaining work with reconstructed aliases, not the start of an effectful prefix. No arbitrary jump to a native address in QIR.
@@ -537,7 +617,7 @@ Each transfer is terminal. Do not mutate suspended guest state to build the cand
 Suppose an interpreter's first traversal changes `(pc=3, acc=10, ticks=0)` to `(3,13,1)`. `pc` is an exact integer dispatch key; `acc` and `ticks` are red. For clarity `next_pc` and the loop exit are shown symbolically. The failure continuation implements ordinary execution at this boundary.
 
 ```text
-LBBV-produced QIR                        after ordinary PE
+Composed block residuals + entry test    after the same PE
 loop                                     loop
     if pc == 3 then                          if pc == 3 then
         if pc == 3 then                          acc = acc + 3
@@ -549,9 +629,20 @@ loop                                     loop
     else return fallback(pc, acc)
 ```
 
-The second comparison represents a dispatch decision already present in the region. The emitter does not fold it. The first true edge proves `pc=3` and PE derives the fold. A changed `pc` on the next lap must take the alternative. If another ordinary lap runs, the accumulator reaches 16 and the counter reaches 2. Compilation never calls `tick`. A different invocation may reuse the code with a different accumulator. Test the actual IR and effect log, not this schematic spelling.
+The outer test is the new header requirement, repeated because `next_pc()` can change the key. The second test survived earlier block PE under a weaker contract. Composition preserves it; region PE proves it redundant. Another successful lap reaches accumulator 16 and counter 2. Compilation never calls `tick`. Change the key to exercise the alternative. Reuse the code with a different accumulator. Test the actual IR and effect log.
 
 ### 8.4 Publish, re-version and stop (C2)
+
+#### A side path is an ordinary continuation
+
+```text
+first closure      A → B → C → A          compile R₁
+later traversal    A → B → D → E → C → A
+refusion           loop { A; B; if p { D; E }; C } → PE → R₂
+```
+
+- [ ] Let an exit resolve to an ordinary compiled version. When the observed edges close an enlarged compatible cycle, compose the connected residual bodies with their **actual branch conditions**, joins and exits. Use the retained graph or the equivalent residual, not both copies of a shared prefix. Never concatenate mutually exclusive histories. The compiler does not need side-trace handlers.
+- [ ] Preserve the original alternative when the new path does not rejoin, cannot be structured, exceeds budget or has incompatible live state. A new path does not prove `p` at entry. Reuse ordinary §6.4 heap joins. Include changed connectivity and exit contracts in reuse checks. Publish privately, retain the previous working entry on failure and bound growth across refusions.
 
 ```text
  W₀   P → H₀ → B₃ → C₁ → H₀       first closed version path
@@ -568,18 +659,18 @@ The second comparison represents a dispatch decision already present in the regi
                                    unchanged cycle → reuse or decline
 ```
 
-Each row is actual execution. The vertical arrows are compilation. `W₁` produces its own fragments; the second request does not need the frontend's QIR or the previous compiler's scratch state.
+Each row is actual Wordcode execution. The vertical arrows are compilation. `W₁` executes the lowering of `R₁`. Schedule `D₂` and `E₀` from `R₁`, not by decoding `W₁` or consulting the frontend. The next composition consumes their residual QIR.
 
 1. Validate residual QIR, recompute marks, allocate homes, lower, verify Wordcode and publish under §7. Actual inputs enter at `σ₁` on either result. Never replay `σ₀` or apply both adapters.
-2. Cache on the producer side using a stable region/edge identity, normalized test operands, dependency validity and continuation contract. Compare full identities on hash hits. No raw red payload, scratch handle or hidden PE assumption. Invalidate stale dependencies; bound fragments, unsuccessful attempts and installed variants across the lineage.
-3. The next LBBV execution of the residual emits **fresh** semantic fragments. Neither the old graph nor the residual's QIR arrays are required. Newly exposed inner or outer cycles repeat the same process. Prevent equivalent reinstallation independent of fresh names, slots and generation IDs. Exhaustion retains the best working ordinary version.
+2. Cache on a stable logical entry or region identity, normalized tests, dependencies and continuation contract. Compare full identities on hash hits. No raw red payload or scratch handle. Bound retained QIR bytes, attempts and installed variants across the lineage.
+3. Pin each residual while referenced by a runnable specialization request or composition. Trace its concrete constants. Release when no longer needed; never invalidate executable returns. Without a body, execute normally rather than reconstructing it from tiles. Prevent equivalent reinstallation independent of fresh names, slots and generation IDs. Exhaustion retains the best working version.
 4. Remove runtime dependence on frontend `ProtoQir`, `QPeCtx` injection, `pe_callee_on_cycle`, `pe_callee_matches_header`, `qir_fuse_cycle` as a special evaluator, fusion-only state and exclusion bits. Replace the resolver's request with composition plus the ordinary evaluator. Keep backend `loop_try_vec_plain` separate; SIMD is not evidence of region PE.
 
-**Gate:** show a standalone `.qasm` cycle with no frontend QIR, an exact pre/post fold, a failed test after an effect, a nonzero header, an unsupported-edge decline and a second closure on the newly versioned residual. Run with source QIR discarded. Compare against original execution. Demonstrate bounded repetition of an unchanged cycle.
+**Gate:** show a standalone `.qasm` cycle (§9.3), an exact pre/post fold, a failed test after an effect, a nonzero header, an unsupported-edge decline and a second closure on residual QIR. Discard frontend input and request scratch, not live version bodies. Compare against original execution. Demonstrate bounded repetition of an unchanged cycle.
 
 #### Why recompile a fallthrough path?
 
-LBBV propagates facts forward and may already eliminate every dispatch between versions. The target is fewer operations **within** that path. The outgoing state can justify tests at the next header, and the complete region lets PE defer representation decisions across version boundaries. Re-lowering then assigns homes to the surviving computation. No observation about a later block retroactively licenses deleting an earlier effect.
+Block PE and native linking may already eliminate every dispatch between versions. The target is fewer operations **within** that path. The outgoing state can justify tests at the next header, and the complete region lets PE defer realization across version boundaries. Re-lowering assigns homes to the surviving computation. No later observation retroactively licenses deleting an earlier effect.
 
 ```text
                  same native fallthrough in both cases
@@ -588,13 +679,13 @@ region PE   A: describe #1    ── B: update #1.x   ── C: use #1.x
 native                         add ──────────────────── use
 ```
 
-The middle row is compiler activity, not executed guest code. The bottom row is a target for a non-escaping, hook-free temporary, not a guarantee about every trace. The version producer must preserve the allocation, field operations and logical identity across A/B/C in the **input** QIR. PE, not the emitter, should establish that the object is never demanded. A real object carried into the region is not a fresh allocation.
+The middle row is compiler activity, not guest execution. The bottom row is a target for a non-escaping, hook-free temporary. The block residuals must still express allocation and ordinary accesses. When composing, internal transfers cease to expose `t`; PE can now prove no runtime identity is demanded. A real object carried into the region is not a fresh allocation.
 
 - [ ] **Isolate timing of knowledge.** Build a path where C establishes a useful fact absent from the original A contract. Show its test in composed QIR, a derived fold in A on the next traversal and a correct failure path when the fact changes. Do not count ordinary A → B forward propagation as a regional win.
-- [ ] **Isolate scope of evaluation.** Hold the header facts fixed. Use the A/B/C temporary in [QIR_PE.md](QIR_PE.md#why-this-can-beat-perfect-lbbv-fallthrough). Verify one logical identity spans the fragments, no residual allocation on the non-escaping path and exact identity on an exposing exit. Add an opaque-mutation variant that must not fold the subsequent read. If the baseline already eliminates the allocation, report parity and choose another measured source of work for the speed claim.
-- [ ] **Compare like with like.** Use identical source PE, Wordcode, inputs, ordinary LBBV facts, inline policy, layout options and local loop/SIMD settings. In matched test builds suppress only the region request at closure for the control. Do not use `--no-pe`, `--no-facts` or a switch that also disables backend loop work. Check disassembly or executed edges to establish the baseline already falls through.
-- [ ] **Prove the cause.** Compare generated fragments, composed QIR, residual QIR and executed native paths. Report allocations, field loads/stores, guards, calls, spills and branches per guest iteration where measurable. Separate reductions made by LBBV, PE and final lowering. Do not infer native savings from QIR node counts or claim dead-store removal, loop hoisting or SIMD without evidence.
-- [ ] **Include the cost.** Use §11's paired runs. Report cold time, first closure, composition/PE/lowering, re-versioning, code bytes, steady-state time and end-to-end time. Include fragment production overhead, even for paths that never close. For positive per-lap savings estimate break-even as incremental setup time divided by time saved per lap; otherwise report no measured break-even. Require correct effects and a measured steady-state improvement on a controlled fixture before claiming faster-than-fallthrough execution.
+- [ ] **Isolate scope of evaluation.** Hold header facts fixed. Use the [A/B/C temporary](QIR_PE.md#why-this-can-beat-perfect-lbbv-fallthrough). Verify one logical identity spans the residuals, no allocation on the non-escaping path and exact identity on an exposing exit. Add opaque mutation that forbids folding the next read. If block PE already removes it, report parity and choose another measured source of work.
+- [ ] **Compare like with like.** Match source PE, block PE, initial Wordcode, inputs, tests, inlining, layout and loop/SIMD options. Suppress only the region request in a test build, never `--no-pe` or `--no-facts`. Prove baseline fallthrough by disassembly or executed edges.
+- [ ] **Prove the cause.** Compare block residuals, composed input, region residual and executed paths. Attribute allocations, loads/stores, guards, calls, spills and branches to block PE, region PE or lowering. Do not infer native savings from node counts.
+- [ ] **Include the cost.** Use §11's paired runs. Report cold time, retained bodies even on paths that never close, first closure, composition/PE/lowering, re-versioning, code bytes, steady-state and end-to-end time. Divide incremental setup cost by positive per-lap savings for break-even; otherwise report none. Require correct effects and a measured steady-state improvement before claiming a win.
 
 ### 8.5 One walk across all requests
 - [ ] Keep one operation walk. Use shared semantic helpers for primitive folding; test overflow, doubles, NaN, signed zero, truthiness, hooks, errors and unsupported operands against the stack VM. Never fold a metamethod dispatch as an unconditional primitive.
@@ -610,21 +701,21 @@ The middle row is compiler activity, not executed guest code. The bottom row is 
 
 ### 8.7 One optimization policy
 
-- [ ] Normalize CLI options once in `vm/main/quartz.qz` and `vm/spec/cli_spec.qz` for source, `.qbin`, AOT, check, runtime chunks and embedding. `--no-pe` and `--pe-budget=0` disable both source PE and all generations of region PE. Define conflicting-option precedence and reject malformed/out-of-range values. Document `-1`, zero and positive budgets. No unchecked multiplication.
+- [ ] Normalize CLI options once in `vm/main/quartz.qz` and `vm/spec/cli_spec.qz` across source, `.qbin`, AOT, check, chunks and embedding. `--no-pe` and `--pe-budget=0` disable guest source, block and region PE, not verification or execution. Distinguish mandatory handler realization for a selected backend from optional guest requests in counters and help. No fallback Wordcode LBBV. Define precedence and `-1`, zero and positive budgets. Reject malformed or out-of-range values. No unchecked multiplication.
 - [ ] One allowance per specialization request. Charge nodes visited/emitted, calls and unroll attempts consistently, including failed speculation. Derived caps must be monotone and saturating. Separate representation/safety bounds from profitability; unlimited effort never disables safety checks. Replace scattered `450`, `16`, `4`, `180`, `64`, `250`, `32` gates with justified named safety constraints or the shared policy. Do not simply move magic numbers to a struct.
 - [ ] Retire the independent structural Fibonacci inline policy for QIR specialization. Keep only demonstrably backend-local leaf/calling-convention work or non-QIR fallback. Remove obsolete CLI flags and update tests/docs together. Keep independent backend controls such as vectorization, ordinary version capacity and diagnostics. PE off must not disable local Wordcode loop optimization.
 - [ ] Separate checker work limits from optimization effort. Document when `check` enables symbolic diagnostics and how explicit opt-out works. Zero must not silently become `8192` or `-1` for runtime fusion.
 
 **Gate:** compare effective settings and attempts at zero, default, small, large and unlimited budgets. Show equal opt-out behavior, bounded termination under adversarial recursion, real chunk folding and no dangling speculative state.
 
-## 9. Phase 7 — retire the second symbolic heap
+## 9. Phase 7 — finish handler specialization and retire the second symbolic heap
 
 The present JIT has its own `LOC_VOBJ`, `VObj`, `VK_CLO`, `VK_LIST`, `VK_OBJ`, field operations, equality, call forwarding, graph traversal and materialization. That is more than a physical register choice. The target has **one owner of structural object knowledge: QIR PE**. Do not rename the JIT graph and call it a backend optimization.
 
 ### 9.1 Measure before deleting, without shipping two paths
 
 - [ ] Before changing the JIT, capture a baseline for allocations avoided, surviving allocations by kind, code size, GC bytes, cold compilation and hot execution. Compare matched builds with existing JIT virtualization present and removed in an isolated measurement branch. No permanent comparison flag. Separate source PE, non-cyclic dynamic code, fused cycles, no-PE, `.qasm`, `@micro` and `.qbin` workloads, explicitly including `vm/prelude/prelude.qz`'s `Result` switch handler tables (`OkMeta@call` / `VK_OBJ`) and curried/Result vararg wrappers (`method2`/`method3`/`res_fn2`/`string.find`/`File.read` / `VK_LIST`).
-- [ ] Classify each lost win: known at source PE, exposed by a traversed version cycle or genuinely backend-local. Fix missing source folds in the shared walk. Non-cyclic runtime observations do not independently launch a second structural compiler. Do not add a separate entry-specialization trigger, mid-function guessing or unconditional compile-on-entry to hide a regression.
+- [ ] Classify each lost win: source PE, guarded block PE (including non-cyclic paths), region PE or physical selection. Fix missing folds in the same evaluator. No unconditional compile-on-entry, extra trigger or separate structural compiler.
 - [ ] Non-QIR inputs must remain correct through normal Wordcode operations. Keep a measured local instruction-selection improvement only if it needs no symbolic graph, identity reasoning, cross-edge state or private materializer. If parity still fails, report the exact workload and block acceptance rather than silently retaining two heap semantics.
 
 ### 9.2 Remove the whole dependency chain (J1, D1)
@@ -646,10 +737,19 @@ The present JIT has its own `LOC_VOBJ`, `VObj`, `VK_CLO`, `VK_LIST`, `VK_OBJ`, f
 
 - [ ] One finalization route for fallback, residual helpers, chunks and fused results: seal/thread, validate, recompute structural marks, allocate homes, lower, verify, then publish. Avoid replaying an entire node array only to overwrite it with `memcpy`. Preserve constants, argument-pool bounds, locals, source spans and debug anchors.
 - [ ] Recompute `QLF_COUNTED` from final residuals, clearing stale bits. Prove a single relevant exit, consistent induction update and invariant bound/step across all paths. Confirm `LMARK_BACK` and `LMARK_COUNTED` reach the intended header. A counted mark is not proof of SIMD safety. Keep alias, bounds, overflow and target-feature checks.
-- [ ] Frontend QIR may live through source specialization, checking, chunk compilation and diagnostics. Do not require `Proto.qir` for runtime versioning or persist frontend arrays solely for fusion. Remove unused ownership and wire fields; document any remaining consumer. Audit `vm/jit/qbin.qz` and ABI, bump the format if incompatible and regenerate seeds. Never serialize fragment caches, scratch, raw JIT pointers or live history. Test loads without source QIR, incompatible layouts, `.qasm`, `@micro` and C builtins.
+- [ ] Distinguish original frontend QIR, verified runnable residual QIR and transient PE scratch. Retain the second for lazy requests, not the first or third. For `.qbin`, audit `vm/jit/qbin.qz` and ABI, version incompatible layouts and regenerate seeds. Validate any persisted logical body against the executable it describes before use. Never serialize live version graphs, raw JIT pointers or scratch. Test execution with and without logical bodies.
+- [ ] Standalone `.qasm` cannot assume frontend QIR. For the required cycle fixture, show where the loader obtains equivalent verified QIR before scheduling (for example, mechanical decoding of the supported instructions with verified stack and register bindings). Compare against the original Wordcode, including exits. This is input conversion only: no versions, folding or inference in the loader. Do not claim arbitrary Wordcode is structured QIR. Unsupported control, opaque `@micro` or missing bodies execute unchanged without specialization. Mere fallback does not pass the standalone cycle gate. Keep `qvm` independent of `vm/lang/`.
 - [ ] Remove remaining obsolete `vm/sym`, `sreg`, symbolic threading and generated/module references. Keep the unrelated symbol table, normal loop/vector backend, SBBV, stack VM and micro-op interpreter. Keep `lib/vtrace*` as independent user libraries and comparison workloads, not compiler dependencies.
 - [ ] Verify deletion of duplicate context encoders, inline bodies, lower-only chunk shim, speculative asm publication, rewind machinery, `"internal: no hook caller"` catches, duplicate budget controls and unused cache/history paths (and `preinit_top_types` in `vm/lang/cg_fn.qz` if retired once subsumed by QIR PE). Check sources, generated headers/C, build lists, CLI help and examples.
 - [ ] Reconcile `README.md`, `QIR.md`, `QIR_PE.md`, `VM_GUIDE.md`, `METATRACE.md`, `PE.md`, `PE_STATE.md`, `GC.md`, `vm/prelude/BOUNDARY.md` and design notes. Mark historical proposals as such. Replace stale paths such as `vm/lang/qir_lower.qz` with `vm/qir/lower.qz`. Document one pipeline, symbolic heap, lifetime proof, guard/decline contract, CLI semantics and reproducible evidence.
+
+### 9.4 Direct residual emission and compiled-first execution (M1, J1)
+
+- [ ] Convert template families at their source (§4.4). For each converted family remove the C-body and interpreter override it replaces. Preserve generator dependencies, relocation checks and target-feature gates. Compare against a saved independent executable, not a second shipped semantic path.
+- [ ] At verified residual emission in `vm/jit/emit.qz`, bind named operations to their generated variants and patch operands. Check register classes, read-before-write overlap, width, branch targets, clobbers, stack extent, live roots and GC maps. `tile_h` / `ubuf_step` may pack or fuse compatible operations without crossing observability boundaries. No new allocation pass or recursive Wordcode lowering.
+- [ ] Compare the concrete Wordcode handler, its residual threaded operations and copy-patched execution from equivalent states. Inspect the `PUSH_R; PUSH_R; ADD_S; POP_R` example before and after handler PE. Require removal of private dead stack traffic, correct live-slot reconstruction, overflow and hook behavior. Include raw arithmetic, aliasing, side exits, calls, barriers, GC, vector/scalar parity and malformed residual rejection.
+- [ ] Prove the supported JIT path executes native guest code from first block through guard miss, lazy successor, closure, refusion and re-entry. Count stack VM and threaded guest dispatches separately; require zero on this path. Compiler and runtime helper calls are not guest interpretation. Report unsupported fallbacks explicitly. Keep independent execution modes for differential testing.
+- [ ] Measure handler preparation and PE separately from guest PE, variant generation, patching and execution. Record residual operation counts, spills, code bytes, cold time and steady state. Compare to the preserved backend at matched guest work. Pass §11 before claiming faster execution.
 
 ## 10. Required regression and architecture tests
 
@@ -661,7 +761,7 @@ Add deterministic fixtures to `tests/`, QIR self-tests and `tests/run.sh` as app
 | H1 · semantic source | All descriptors generate both bindings; no handwritten sibling dispatch. Differential ladder (§5.4) passes with independent expected results and saved seeds. |
 | H2 · threaded ABI | Enforced tail transfers, bounded host stack, valid roots on slow paths, optimized assembly and PE-specific timings (§5.5). |
 | Scope/terminal | `t154` plus nested static/dynamic/C/inline transfers; verified cleanup exactly once |
-| V1 · translation | Cover every selected micro-op family or explicit decline. Compare pre-PE version QIR with ordinary execution, including tile elision, fused checks, aliasing and alternate targets. |
+| V1 · block specialization | Replay guarded input through ordinary PE. Test proven, observed and unavailable facts, overflow, hooks, dead effects vs dead results, failures, edge moves and roots. Prove the retained residual is the one lowered and recomposed. |
 | K1 · predicates | Identical source and version tests learn the same facts. Outer test remains, dominated redundant test folds, mutation kills stale knowledge, hook equality does not imply identity. Run PE on the dump without JIT state. |
 | Calls/effects | Concrete/virtual parity, branch aliases, rollback, escaped heap identity, hooks, multiple returns and failure order |
 | Hooks · @ layer | Zero `g_hook_call` reentry during PE (compile-time and runtime under `g_jit_mu`); concrete QIR oracle parity across all metamethod families (`@add`, `@lt`/`@eq`/`@ne` fallback, `@not`, `@get` table+fn, `@set`, `@call`, `@iter`, `@check`, `@str`); hook-returning-non-bool (`EM`-style) tag soundness; staged `@if`/`@while`/`@for` `phase=3` return unwind; `QH_HOOK` preservation |
@@ -670,19 +770,22 @@ Add deterministic fixtures to `tests/`, QIR self-tests and `tests/run.sh` as app
 | P2 · path sensitivity | One arm materializes, one returns, both update aliases, loop retains previous iterations, failed peel after a write. No stale slots or leaked state. |
 | L2/R1 · lifetimes | Same-stack nested regions, caller destination, early exit, escaped child, recursive capture, collection during demand, unwind and teardown. No dangling references under GC audit. |
 | K1/C1 · fusion heap | Red field in a virtual object, distinct green captures, argument aliases, dynamic guard failure after mutation, real object at entry. No duplicated allocations or effects on side exit. |
-| J1/D1 · backend deletion | Standalone Wordcode needs no retained frontend QIR. Version-produced QIR uses the same symbolic heap. No virtual handles in edge adapters, FFI, binary snapshots or GC maps. |
+| J1/D1 · backend deletion | Standalone Wordcode runs without frontend linkage. Demonstrate standalone guarded QIR input and opaque fallback. No Wordcode LBBV or virtual handles in adapters, FFI, snapshots or GC maps. |
+| M1 · one handler definition | Trace template → QIR body → concrete, threaded and stencil outputs. Differentially test §9.4, no duplicate C semantics or recursive lowering. |
+| P2 · real memory | A/B/C field fixture: count forwarded loads separately from eliminated stores at fixed header facts. Force alias, error and early-exit observations. Compare actual hot-loop memory traffic to native block fallthrough. |
+| C2 · refusion | Traverse both paths through B, extend via D/E, revisit both after installation, verify joined memory and unchanged effects. Refuse incompatible extensions safely. Bound repeated identical requests. |
 | Chunk/check | Actual folding when requested; no load-time effect leak, stale diagnostics, prior-program changes or leaked protos |
 | C1 · first-peel handoff | With a weak header and stronger outgoing contract, inspect the emitted tests before PE. Actual live inputs start with updated values. No discovery lap, replay or assumption injection. |
 | C1 · edge isolation | Two predecessors, differing tests and permuted homes. Exercise cache hit, collision, decline, failure and invalidation. No incompatible reuse or double moves. |
 | C1 · effects | In §8.3 assert `tick(1) → close → compose → PE → enter residual → tick(2)`. Also test immediate exit and a changed key or shape after an interior effect. |
 | C1 · region proof | Nonzero header, nested and cross-proto cycles, repeated versions, parallel updates, pending non-tail continuation and missing-transfer decline. |
-| C2 · feedback | `H → B → C → H` produces W₁. Executing W₁ produces fresh fragments for `D → E → D` and W₂. Execute W₂. No frontend or previous residual QIR needed. Unchanged recurrence terminates within shared caps. |
+| C2 · feedback | `H → B → C → H` produces R₁/W₁. Executing W₁ schedules blocks of R₁ for `D → E → D`, producing R₂/W₂. Execute W₂. Free scratch between requests. Unchanged recurrence terminates within shared caps. |
 | C2 · fallthrough control | Matched LBBV baseline, separate late-fact and cross-version lifetime fixtures, semantic parity on escape and mutation, executed work and break-even evidence (§8.4). |
 | Decline/install | Failure injection before publication, stable counts, no lock reentry, cache reuse, cap, GC and ordinary side exits |
-| CLI | Both off forms give zero PE/fusion attempts, including loaded binaries; local backend remains usable |
+| CLI | Both off forms give zero guest specialization attempts, including loaded binaries. Report backend handler work separately. |
 | Wordcode | PE/no-PE differential across stack, interp, JIT, supported AOT and `.qasm` round trips; standalone QVM has no frontend linkage |
 | Loops | `t156_unified_region`, `t161`, `t162`, positive/negative counted markers; scalar fallback and legal SIMD on capable hardware |
-| Native guest | No VTrace import, no `loadstring`, successful fusion, residual loop inspected, fused entry actually executed and reused |
+| Native guest | No VTrace import, `loadstring` or interpreted guest dispatch on the compiled path. Inspect residual, prove actual native first lap, miss, closure, refusion, entry and reuse. |
 
 Separate attempts, commits, declines by reason, cache hits, actual candidate entry, fallback, ordinary loop optimization and SIMD success. `st.cycles` alone proves nothing. Capture ordered version IDs, logical inputs/outputs, the composed QIR before PE, residual QIR, input/output generation IDs and versions actually entered. Replay dumped programs with constants and ordinary continuation fixtures, without version history. Opt-out must not attempt. Keep test instrumentation off the normal hot path.
 
@@ -713,14 +816,14 @@ make test-embed
 |---|---|---|
 | 0 | Snapshot, recovery generator, baseline, failing fixtures | Inputs or recovery path missing |
 | 1 | Terminal rules and prelude staging (§3) | Startup, self-generation or scope tests fail |
-| 2 | Shared semantic bodies, bindings and opcode coverage (§4) | Missing binding, duplicated rule or unaccounted outcome |
-| 3 | Generated threaded PE, explicit scheduler, test oracle; delete recursive switch (§5) | Differential, ABI, stack or PE cost gate fails |
+| 2 | Executable `QIR_OPS`, two bindings, handler inventory and first QIR-defined template (§4) | Duplicate semantics, unaccounted outcome or unsupported residual silently emitted |
+| 3 | Generated threaded PE, explicit continuations, test oracle; delete recursive range driver (§5) | Differential, ABI, stack or PE cost gate fails |
 | 4 | Shared symbolic heap, demand, joins, rollback and lifetime preservation (§6) | Aliasing, effect order, freshness, containment or GC proof fails |
 | 5 | One call path, private construction, lock ownership; delete rewind (§7) | Decline mutates program, unsafe lock or stale edge remains |
-| 6 | Emit semantic QIR at micro-op selection, compose ordinary branches/loops, PE and re-version (§8) | Hidden assumptions, no standalone or second-generation success, incorrect exit, unbounded repetition or inconsistent opt-out |
-| 7 | Remove JIT symbolic graph, finalize lowering, persistence and docs (§9) | Duplicate heap semantics, unmeasured loss or broken round-trip |
+| 6 | Schedule blocks, compose and re-fuse guest residuals, reuse lowering and apply handler PE (§8) | Wordcode LBBV, hidden assumptions, incorrect exit, missing standalone input (§9.3), no second generation or unbounded repetition |
+| 7 | Finish template cutover, direct emission, heap deletion, persistence and docs (§9) | Duplicate semantics, heap or allocator, interpreted recording, unmeasured loss or broken round-trip |
 | 8 | Differential suite, regeneration, cold build and performance evidence (§§10–11) | Any gate red, skipped or unmeasured |
 
 Rerun prior gates at each step. If a defect appears, reduce it to a permanent test and fix the shared rule. Do not add a workload-specific exception, second evaluator, special-purpose bailout backend or code-reclamation scheme to make a benchmark pass.
 
-**Done means:** two QIR producers, one semantic source, one partial evaluator, one symbolic heap, one transfer convention, one lowering route and one execution ISA. Every invariant in §1.2 has passing evidence. A failed optimization is observationally harmless. A successful one is demonstrated by the program that actually ran.
+**Done means:** one QIR PE for guest computation and handler computation. One lazy scheduler composes guest residuals. One existing registerizer assigns homes. Wordcode is the execution ISA; its QIR-defined handlers specialize to residual micro-ops for threaded execution or copy-and-patch. Every invariant in §1.2 has passing evidence. A failed optimization is observationally harmless. A successful one is demonstrated by the program that actually ran.

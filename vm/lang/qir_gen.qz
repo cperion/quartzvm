@@ -1672,7 +1672,11 @@ fun emit_lang_qir_gen () = c.within do
     for i in range(0, np.n) do
       let nm = L.names[np.noff + i]
       if nm[0] != char 0 then
+        let kid = L.kids[np.koff + i]
+        let prev_sp = asm_get_span ()
+        if kid != NO_ID and nd(kid).span != u64 0 then asm_set_span (nd(kid).span) end
         qvoid (qir_b_emit(ref (qg.qb), u8 Q_SETF, u8 0, Q_NO_SLOT, dst_sl, eslots[i], sym_intern nm))
+        asm_set_span prev_sp
       end
     end
     qtmp_reset(qg, tmk)

@@ -85,6 +85,9 @@ __thread UnwindNode *t_err_unw = NULL;
 __thread int g_err_quiet = 0;
 __thread int t_gc_disabled = 0;
 HookCallFn g_hook_call = NULL;
+__thread int t_hook_forbid = 0;
+__thread int t_hook_blocked = 0;
+__thread HookCallFn t_hook_call = NULL;
 static pthread_mutex_t g_builtin_mu = PTHREAD_MUTEX_INITIALIZER;
 static ProtoPtrs g_builtin_protos = { .data = NULL, .len = 0, .cap = 0, .stk = (int32_t)-1 };
 static __thread char t_last_err[512] = {0};
@@ -783,6 +786,10 @@ Val vm_call_closure(ObjClosure *h, const Val *args, int nargs, GcRoots *roots) {
   const Val *ap = args;
   int na = nargs;
   GcRoots *rv = roots;
+  if (t_hook_forbid != 0) {
+    t_hook_blocked = 1;
+    vm_error("hook dispatch disabled in current request");
+  }
   Proto *hqp = (hv != NULL) ? (Proto *)hv->proto : (Proto *)NULL;
   Val res = V_NIL;
   if ((hqp != NULL) && (hqp->cfunc != NULL) && (na <= 8) && ((hqp->nargs == (uint8_t)255) || (na == (int)hqp->nargs))) {
@@ -817,7 +824,9 @@ Val vm_call_closure(ObjClosure *h, const Val *args, int nargs, GcRoots *roots) {
       g_vm.cf = prev_cf;
     }
   } else {
-    if (g_hook_call == NULL) {
+    HookCallFn hc = (t_hook_call != NULL) ? t_hook_call : g_hook_call;
+    if (hc == NULL) {
+      t_hook_blocked = 1;
       vm_error("internal: no hook caller");
     }
     if (rv != NULL) {
@@ -826,11 +835,11 @@ Val vm_call_closure(ObjClosure *h, const Val *args, int nargs, GcRoots *roots) {
       gc_push_roots(rv);
       UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rv };
       t_unwind = &unw;
-      res = (Val)g_hook_call(hv, ap, na, fp_p, ext);
+      res = (Val)hc(hv, ap, na, fp_p, ext);
       t_unwind = unw.prev;
       gc_pop_roots();
     } else {
-      res = (Val)g_hook_call(hv, ap, na, NULL, 0);
+      res = (Val)hc(hv, ap, na, NULL, 0);
     }
   }
   return res;
@@ -889,6 +898,10 @@ int vm_vals_eq(Val a, Val b, GcRoots *roots) {
     Val av[2] = { a, b };
     Val *ap = av;
     GcRoots *rv = roots;
+    if (t_hook_forbid != 0) {
+      t_hook_blocked = 1;
+      vm_error("hook dispatch disabled in current request");
+    }
     Proto *hqp = (h_1 != NULL) ? (Proto *)h_1->proto : (Proto *)NULL;
     Val res_2 = V_NIL;
     if ((hqp != NULL) && (hqp->cfunc != NULL) && ((hqp->nargs == (uint8_t)255) || (2 == (int)hqp->nargs))) {
@@ -923,7 +936,9 @@ int vm_vals_eq(Val a, Val b, GcRoots *roots) {
         g_vm.cf = prev_cf;
       }
     } else {
-      if (g_hook_call == NULL) {
+      HookCallFn hc = (t_hook_call != NULL) ? t_hook_call : g_hook_call;
+      if (hc == NULL) {
+        t_hook_blocked = 1;
         vm_error("internal: no hook caller");
       }
       if (rv != NULL) {
@@ -932,11 +947,11 @@ int vm_vals_eq(Val a, Val b, GcRoots *roots) {
         gc_push_roots(rv);
         UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rv };
         t_unwind = &unw;
-        res_2 = (Val)g_hook_call(h_1, ap, 2, fp_p, ext);
+        res_2 = (Val)hc(h_1, ap, 2, fp_p, ext);
         t_unwind = unw.prev;
         gc_pop_roots();
       } else {
-        res_2 = (Val)g_hook_call(h_1, ap, 2, NULL, 0);
+        res_2 = (Val)hc(h_1, ap, 2, NULL, 0);
       }
     }
     return (int)!IS_FALSY(res_2);
@@ -973,6 +988,10 @@ Val vm_to_str(Val v, GcRoots *roots) {
   if (h != NULL) {
     Val *ap = &v;
     GcRoots *rv = roots;
+    if (t_hook_forbid != 0) {
+      t_hook_blocked = 1;
+      vm_error("hook dispatch disabled in current request");
+    }
     Proto *hqp = (h != NULL) ? (Proto *)h->proto : (Proto *)NULL;
     Val res_2 = V_NIL;
     if ((hqp != NULL) && (hqp->cfunc != NULL) && ((hqp->nargs == (uint8_t)255) || (1 == (int)hqp->nargs))) {
@@ -1007,7 +1026,9 @@ Val vm_to_str(Val v, GcRoots *roots) {
         g_vm.cf = prev_cf;
       }
     } else {
-      if (g_hook_call == NULL) {
+      HookCallFn hc = (t_hook_call != NULL) ? t_hook_call : g_hook_call;
+      if (hc == NULL) {
+        t_hook_blocked = 1;
         vm_error("internal: no hook caller");
       }
       if (rv != NULL) {
@@ -1016,11 +1037,11 @@ Val vm_to_str(Val v, GcRoots *roots) {
         gc_push_roots(rv);
         UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rv };
         t_unwind = &unw;
-        res_2 = (Val)g_hook_call(h, ap, 1, fp_p, ext);
+        res_2 = (Val)hc(h, ap, 1, fp_p, ext);
         t_unwind = unw.prev;
         gc_pop_roots();
       } else {
-        res_2 = (Val)g_hook_call(h, ap, 1, NULL, 0);
+        res_2 = (Val)hc(h, ap, 1, NULL, 0);
       }
     }
     return res_2;
@@ -1054,6 +1075,10 @@ void vm_print_m(Val v, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_t
     GcRoots _r = { .regs = regs, .mask = mask, .fp = fp, .extent = ext, .rawmask = rawmask, .prev = NULL };
     GcRoots *r = (regs != NULL) ? &_r : (GcRoots *)NULL;
     Val *ap = &v;
+    if (t_hook_forbid != 0) {
+      t_hook_blocked = 1;
+      vm_error("hook dispatch disabled in current request");
+    }
     Proto *hqp = (h != NULL) ? (Proto *)h->proto : (Proto *)NULL;
     Val res_2 = V_NIL;
     if ((hqp != NULL) && (hqp->cfunc != NULL) && ((hqp->nargs == (uint8_t)255) || (1 == (int)hqp->nargs))) {
@@ -1088,7 +1113,9 @@ void vm_print_m(Val v, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_t
         g_vm.cf = prev_cf;
       }
     } else {
-      if (g_hook_call == NULL) {
+      HookCallFn hc = (t_hook_call != NULL) ? t_hook_call : g_hook_call;
+      if (hc == NULL) {
+        t_hook_blocked = 1;
         vm_error("internal: no hook caller");
       }
       if (r != NULL) {
@@ -1097,11 +1124,11 @@ void vm_print_m(Val v, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_t
         gc_push_roots(r);
         UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
         t_unwind = &unw;
-        res_2 = (Val)g_hook_call(h, ap, 1, fp_p, ext_1);
+        res_2 = (Val)hc(h, ap, 1, fp_p, ext_1);
         t_unwind = unw.prev;
         gc_pop_roots();
       } else {
-        res_2 = (Val)g_hook_call(h, ap, 1, NULL, 0);
+        res_2 = (Val)hc(h, ap, 1, NULL, 0);
       }
     }
     v = res_2;
@@ -1183,6 +1210,10 @@ Val vm_getf_m(uint32_t sym, Val o, Val *regs, Val *fp, uint32_t ext, uint32_t ma
             Val av[2] = { ov, sym_str_val(sv) };
             ObjClosure *hv = (ObjClosure *)AS_PTR((i_1 >= 0) ? ((i_1 < (int)TABLE_INLINE) ? cur->slot[i_1] : cur->ext->v[i_1 - (int)TABLE_INLINE]) : V_NIL);
             Val *ap = av;
+            if (t_hook_forbid != 0) {
+              t_hook_blocked = 1;
+              vm_error("hook dispatch disabled in current request");
+            }
             Proto *hqp = (hv != NULL) ? (Proto *)hv->proto : (Proto *)NULL;
             Val res = V_NIL;
             if ((hqp != NULL) && (hqp->cfunc != NULL) && ((hqp->nargs == (uint8_t)255) || (2 == (int)hqp->nargs))) {
@@ -1217,7 +1248,9 @@ Val vm_getf_m(uint32_t sym, Val o, Val *regs, Val *fp, uint32_t ext, uint32_t ma
                 g_vm.cf = prev_cf;
               }
             } else {
-              if (g_hook_call == NULL) {
+              HookCallFn hc = (t_hook_call != NULL) ? t_hook_call : g_hook_call;
+              if (hc == NULL) {
+                t_hook_blocked = 1;
                 vm_error("internal: no hook caller");
               }
               if (r != NULL) {
@@ -1226,11 +1259,11 @@ Val vm_getf_m(uint32_t sym, Val o, Val *regs, Val *fp, uint32_t ext, uint32_t ma
                 gc_push_roots(r);
                 UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
                 t_unwind = &unw;
-                res = (Val)g_hook_call(hv, ap, 2, fp_p, ext_1);
+                res = (Val)hc(hv, ap, 2, fp_p, ext_1);
                 t_unwind = unw.prev;
                 gc_pop_roots();
               } else {
-                res = (Val)g_hook_call(hv, ap, 2, NULL, 0);
+                res = (Val)hc(hv, ap, 2, NULL, 0);
               }
             }
             out = res;
@@ -1328,6 +1361,10 @@ Val vm_getf_m(uint32_t sym, Val o, Val *regs, Val *fp, uint32_t ext, uint32_t ma
           Val av[2] = { ov_1, sym_str_val(sv_1) };
           ObjClosure *hv = (ObjClosure *)AS_PTR((i_1 >= 0) ? ((i_1 < (int)TABLE_INLINE) ? cur->slot[i_1] : cur->ext->v[i_1 - (int)TABLE_INLINE]) : V_NIL);
           Val *ap = av;
+          if (t_hook_forbid != 0) {
+            t_hook_blocked = 1;
+            vm_error("hook dispatch disabled in current request");
+          }
           Proto *hqp = (hv != NULL) ? (Proto *)hv->proto : (Proto *)NULL;
           Val res = V_NIL;
           if ((hqp != NULL) && (hqp->cfunc != NULL) && ((hqp->nargs == (uint8_t)255) || (2 == (int)hqp->nargs))) {
@@ -1362,7 +1399,9 @@ Val vm_getf_m(uint32_t sym, Val o, Val *regs, Val *fp, uint32_t ext, uint32_t ma
               g_vm.cf = prev_cf;
             }
           } else {
-            if (g_hook_call == NULL) {
+            HookCallFn hc = (t_hook_call != NULL) ? t_hook_call : g_hook_call;
+            if (hc == NULL) {
+              t_hook_blocked = 1;
               vm_error("internal: no hook caller");
             }
             if (r != NULL) {
@@ -1371,11 +1410,11 @@ Val vm_getf_m(uint32_t sym, Val o, Val *regs, Val *fp, uint32_t ext, uint32_t ma
               gc_push_roots(r);
               UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
               t_unwind = &unw;
-              res = (Val)g_hook_call(hv, ap, 2, fp_p, ext_1);
+              res = (Val)hc(hv, ap, 2, fp_p, ext_1);
               t_unwind = unw.prev;
               gc_pop_roots();
             } else {
-              res = (Val)g_hook_call(hv, ap, 2, NULL, 0);
+              res = (Val)hc(hv, ap, 2, NULL, 0);
             }
           }
           out = res;
@@ -1475,6 +1514,10 @@ Val vm_prim2_m(int p, Val a, Val b, Val *regs, Val *fp, uint32_t ext, uint32_t m
     if (h_1 != NULL) {
       Val av[2] = { a, b };
       Val *ap = av;
+      if (t_hook_forbid != 0) {
+        t_hook_blocked = 1;
+        vm_error("hook dispatch disabled in current request");
+      }
       Proto *hqp = (h_1 != NULL) ? (Proto *)h_1->proto : (Proto *)NULL;
       Val res_2 = V_NIL;
       if ((hqp != NULL) && (hqp->cfunc != NULL) && ((hqp->nargs == (uint8_t)255) || (2 == (int)hqp->nargs))) {
@@ -1509,7 +1552,9 @@ Val vm_prim2_m(int p, Val a, Val b, Val *regs, Val *fp, uint32_t ext, uint32_t m
           g_vm.cf = prev_cf;
         }
       } else {
-        if (g_hook_call == NULL) {
+        HookCallFn hc = (t_hook_call != NULL) ? t_hook_call : g_hook_call;
+        if (hc == NULL) {
+          t_hook_blocked = 1;
           vm_error("internal: no hook caller");
         }
         if (r != NULL) {
@@ -1518,11 +1563,11 @@ Val vm_prim2_m(int p, Val a, Val b, Val *regs, Val *fp, uint32_t ext, uint32_t m
           gc_push_roots(r);
           UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
           t_unwind = &unw;
-          res_2 = (Val)g_hook_call(h_1, ap, 2, fp_p, ext_1);
+          res_2 = (Val)hc(h_1, ap, 2, fp_p, ext_1);
           t_unwind = unw.prev;
           gc_pop_roots();
         } else {
-          res_2 = (Val)g_hook_call(h_1, ap, 2, NULL, 0);
+          res_2 = (Val)hc(h_1, ap, 2, NULL, 0);
         }
       }
       return res_2;
@@ -1576,6 +1621,10 @@ Val vm_prim2_m(int p, Val a, Val b, Val *regs, Val *fp, uint32_t ext, uint32_t m
       if (heq != NULL) {
         Val av[2] = { a, b };
         Val *ap = av;
+        if (t_hook_forbid != 0) {
+          t_hook_blocked = 1;
+          vm_error("hook dispatch disabled in current request");
+        }
         Proto *hqp = (heq != NULL) ? (Proto *)heq->proto : (Proto *)NULL;
         Val res_4 = V_NIL;
         if ((hqp != NULL) && (hqp->cfunc != NULL) && ((hqp->nargs == (uint8_t)255) || (2 == (int)hqp->nargs))) {
@@ -1610,7 +1659,9 @@ Val vm_prim2_m(int p, Val a, Val b, Val *regs, Val *fp, uint32_t ext, uint32_t m
             g_vm.cf = prev_cf;
           }
         } else {
-          if (g_hook_call == NULL) {
+          HookCallFn hc = (t_hook_call != NULL) ? t_hook_call : g_hook_call;
+          if (hc == NULL) {
+            t_hook_blocked = 1;
             vm_error("internal: no hook caller");
           }
           if (r != NULL) {
@@ -1619,11 +1670,11 @@ Val vm_prim2_m(int p, Val a, Val b, Val *regs, Val *fp, uint32_t ext, uint32_t m
             gc_push_roots(r);
             UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
             t_unwind = &unw;
-            res_4 = (Val)g_hook_call(heq, ap, 2, fp_p, ext_1);
+            res_4 = (Val)hc(heq, ap, 2, fp_p, ext_1);
             t_unwind = unw.prev;
             gc_pop_roots();
           } else {
-            res_4 = (Val)g_hook_call(heq, ap, 2, NULL, 0);
+            res_4 = (Val)hc(heq, ap, 2, NULL, 0);
           }
         }
         return MKBOOL(IS_FALSY(res_4));
@@ -1684,6 +1735,10 @@ Val vm_prim2_m(int p, Val a, Val b, Val *regs, Val *fp, uint32_t ext, uint32_t m
     if (h_1 != NULL) {
       Val av[2] = { a, b };
       Val *ap = av;
+      if (t_hook_forbid != 0) {
+        t_hook_blocked = 1;
+        vm_error("hook dispatch disabled in current request");
+      }
       Proto *hqp = (h_1 != NULL) ? (Proto *)h_1->proto : (Proto *)NULL;
       Val res_2 = V_NIL;
       if ((hqp != NULL) && (hqp->cfunc != NULL) && ((hqp->nargs == (uint8_t)255) || (2 == (int)hqp->nargs))) {
@@ -1718,7 +1773,9 @@ Val vm_prim2_m(int p, Val a, Val b, Val *regs, Val *fp, uint32_t ext, uint32_t m
           g_vm.cf = prev_cf;
         }
       } else {
-        if (g_hook_call == NULL) {
+        HookCallFn hc = (t_hook_call != NULL) ? t_hook_call : g_hook_call;
+        if (hc == NULL) {
+          t_hook_blocked = 1;
           vm_error("internal: no hook caller");
         }
         if (r != NULL) {
@@ -1727,11 +1784,11 @@ Val vm_prim2_m(int p, Val a, Val b, Val *regs, Val *fp, uint32_t ext, uint32_t m
           gc_push_roots(r);
           UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
           t_unwind = &unw;
-          res_2 = (Val)g_hook_call(h_1, ap, 2, fp_p, ext_1);
+          res_2 = (Val)hc(h_1, ap, 2, fp_p, ext_1);
           t_unwind = unw.prev;
           gc_pop_roots();
         } else {
-          res_2 = (Val)g_hook_call(h_1, ap, 2, NULL, 0);
+          res_2 = (Val)hc(h_1, ap, 2, NULL, 0);
         }
       }
       return res_2;
@@ -1790,6 +1847,10 @@ Val vm_prim2_m(int p, Val a, Val b, Val *regs, Val *fp, uint32_t ext, uint32_t m
   if (h_1 != NULL) {
     Val av[2] = { a, b };
     Val *ap = av;
+    if (t_hook_forbid != 0) {
+      t_hook_blocked = 1;
+      vm_error("hook dispatch disabled in current request");
+    }
     Proto *hqp = (h_1 != NULL) ? (Proto *)h_1->proto : (Proto *)NULL;
     Val res_2 = V_NIL;
     if ((hqp != NULL) && (hqp->cfunc != NULL) && ((hqp->nargs == (uint8_t)255) || (2 == (int)hqp->nargs))) {
@@ -1824,7 +1885,9 @@ Val vm_prim2_m(int p, Val a, Val b, Val *regs, Val *fp, uint32_t ext, uint32_t m
         g_vm.cf = prev_cf;
       }
     } else {
-      if (g_hook_call == NULL) {
+      HookCallFn hc = (t_hook_call != NULL) ? t_hook_call : g_hook_call;
+      if (hc == NULL) {
+        t_hook_blocked = 1;
         vm_error("internal: no hook caller");
       }
       if (r != NULL) {
@@ -1833,11 +1896,11 @@ Val vm_prim2_m(int p, Val a, Val b, Val *regs, Val *fp, uint32_t ext, uint32_t m
         gc_push_roots(r);
         UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
         t_unwind = &unw;
-        res_2 = (Val)g_hook_call(h_1, ap, 2, fp_p, ext_1);
+        res_2 = (Val)hc(h_1, ap, 2, fp_p, ext_1);
         t_unwind = unw.prev;
         gc_pop_roots();
       } else {
-        res_2 = (Val)g_hook_call(h_1, ap, 2, NULL, 0);
+        res_2 = (Val)hc(h_1, ap, 2, NULL, 0);
       }
     }
     return res_2;
@@ -1872,6 +1935,10 @@ Val vm_prim1_m(int p, Val a, Val *regs, Val *fp, uint32_t ext, uint32_t mask, ui
       GcRoots _r = { .regs = regs, .mask = mask, .fp = fp, .extent = ext, .rawmask = rawmask, .prev = NULL };
       Val *ap = &a;
       GcRoots *rv = (regs != NULL) ? &_r : (GcRoots *)NULL;
+      if (t_hook_forbid != 0) {
+        t_hook_blocked = 1;
+        vm_error("hook dispatch disabled in current request");
+      }
       Proto *hqp = (h != NULL) ? (Proto *)h->proto : (Proto *)NULL;
       Val res_2 = V_NIL;
       if ((hqp != NULL) && (hqp->cfunc != NULL) && ((hqp->nargs == (uint8_t)255) || (1 == (int)hqp->nargs))) {
@@ -1906,7 +1973,9 @@ Val vm_prim1_m(int p, Val a, Val *regs, Val *fp, uint32_t ext, uint32_t mask, ui
           g_vm.cf = prev_cf;
         }
       } else {
-        if (g_hook_call == NULL) {
+        HookCallFn hc = (t_hook_call != NULL) ? t_hook_call : g_hook_call;
+        if (hc == NULL) {
+          t_hook_blocked = 1;
           vm_error("internal: no hook caller");
         }
         if (rv != NULL) {
@@ -1915,11 +1984,11 @@ Val vm_prim1_m(int p, Val a, Val *regs, Val *fp, uint32_t ext, uint32_t mask, ui
           gc_push_roots(rv);
           UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rv };
           t_unwind = &unw;
-          res_2 = (Val)g_hook_call(h, ap, 1, fp_p, ext_1);
+          res_2 = (Val)hc(h, ap, 1, fp_p, ext_1);
           t_unwind = unw.prev;
           gc_pop_roots();
         } else {
-          res_2 = (Val)g_hook_call(h, ap, 1, NULL, 0);
+          res_2 = (Val)hc(h, ap, 1, NULL, 0);
         }
       }
       return res_2;
@@ -1955,6 +2024,10 @@ Val vm_prim1_m(int p, Val a, Val *regs, Val *fp, uint32_t ext, uint32_t mask, ui
       GcRoots _r = { .regs = regs, .mask = mask, .fp = fp, .extent = ext, .rawmask = rawmask, .prev = NULL };
       Val *ap = &a;
       GcRoots *rv = (regs != NULL) ? &_r : (GcRoots *)NULL;
+      if (t_hook_forbid != 0) {
+        t_hook_blocked = 1;
+        vm_error("hook dispatch disabled in current request");
+      }
       Proto *hqp = (h != NULL) ? (Proto *)h->proto : (Proto *)NULL;
       Val res_2 = V_NIL;
       if ((hqp != NULL) && (hqp->cfunc != NULL) && ((hqp->nargs == (uint8_t)255) || (1 == (int)hqp->nargs))) {
@@ -1989,7 +2062,9 @@ Val vm_prim1_m(int p, Val a, Val *regs, Val *fp, uint32_t ext, uint32_t mask, ui
           g_vm.cf = prev_cf;
         }
       } else {
-        if (g_hook_call == NULL) {
+        HookCallFn hc = (t_hook_call != NULL) ? t_hook_call : g_hook_call;
+        if (hc == NULL) {
+          t_hook_blocked = 1;
           vm_error("internal: no hook caller");
         }
         if (rv != NULL) {
@@ -1998,11 +2073,11 @@ Val vm_prim1_m(int p, Val a, Val *regs, Val *fp, uint32_t ext, uint32_t mask, ui
           gc_push_roots(rv);
           UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rv };
           t_unwind = &unw;
-          res_2 = (Val)g_hook_call(h, ap, 1, fp_p, ext_1);
+          res_2 = (Val)hc(h, ap, 1, fp_p, ext_1);
           t_unwind = unw.prev;
           gc_pop_roots();
         } else {
-          res_2 = (Val)g_hook_call(h, ap, 1, NULL, 0);
+          res_2 = (Val)hc(h, ap, 1, NULL, 0);
         }
       }
       return res_2;
@@ -2033,6 +2108,10 @@ Val vm_call_meta(uint32_t nargs, Val callee, Val *regs, Val *fp, uint32_t ext, u
     ObjClosure *hv = (ObjClosure *)AS_PTR(callee);
     Val *ap = regs;
     int na = (int)nargs;
+    if (t_hook_forbid != 0) {
+      t_hook_blocked = 1;
+      vm_error("hook dispatch disabled in current request");
+    }
     Proto *hqp = (hv != NULL) ? (Proto *)hv->proto : (Proto *)NULL;
     Val res = V_NIL;
     if ((hqp != NULL) && (hqp->cfunc != NULL) && (na <= 8) && ((hqp->nargs == (uint8_t)255) || (na == (int)hqp->nargs))) {
@@ -2067,7 +2146,9 @@ Val vm_call_meta(uint32_t nargs, Val callee, Val *regs, Val *fp, uint32_t ext, u
         g_vm.cf = prev_cf;
       }
     } else {
-      if (g_hook_call == NULL) {
+      HookCallFn hc = (t_hook_call != NULL) ? t_hook_call : g_hook_call;
+      if (hc == NULL) {
+        t_hook_blocked = 1;
         vm_error("internal: no hook caller");
       }
       if (r != NULL) {
@@ -2076,11 +2157,11 @@ Val vm_call_meta(uint32_t nargs, Val callee, Val *regs, Val *fp, uint32_t ext, u
         gc_push_roots(r);
         UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
         t_unwind = &unw;
-        res = (Val)g_hook_call(hv, ap, na, fp_p, ext_1);
+        res = (Val)hc(hv, ap, na, fp_p, ext_1);
         t_unwind = unw.prev;
         gc_pop_roots();
       } else {
-        res = (Val)g_hook_call(hv, ap, na, NULL, 0);
+        res = (Val)hc(hv, ap, na, NULL, 0);
       }
     }
     return res;
@@ -2122,6 +2203,10 @@ Val vm_call_meta(uint32_t nargs, Val callee, Val *regs, Val *fp, uint32_t ext, u
   }
   Val *ap = av;
   int na = (int)nargs + 1;
+  if (t_hook_forbid != 0) {
+    t_hook_blocked = 1;
+    vm_error("hook dispatch disabled in current request");
+  }
   Proto *hqp = (h != NULL) ? (Proto *)h->proto : (Proto *)NULL;
   Val res_2 = V_NIL;
   if ((hqp != NULL) && (hqp->cfunc != NULL) && (na <= 8) && ((hqp->nargs == (uint8_t)255) || (na == (int)hqp->nargs))) {
@@ -2156,7 +2241,9 @@ Val vm_call_meta(uint32_t nargs, Val callee, Val *regs, Val *fp, uint32_t ext, u
       g_vm.cf = prev_cf;
     }
   } else {
-    if (g_hook_call == NULL) {
+    HookCallFn hc = (t_hook_call != NULL) ? t_hook_call : g_hook_call;
+    if (hc == NULL) {
+      t_hook_blocked = 1;
       vm_error("internal: no hook caller");
     }
     if (r != NULL) {
@@ -2165,11 +2252,11 @@ Val vm_call_meta(uint32_t nargs, Val callee, Val *regs, Val *fp, uint32_t ext, u
       gc_push_roots(r);
       UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
       t_unwind = &unw;
-      res_2 = (Val)g_hook_call(h, ap, na, fp_p, ext_1);
+      res_2 = (Val)hc(h, ap, na, fp_p, ext_1);
       t_unwind = unw.prev;
       gc_pop_roots();
     } else {
-      res_2 = (Val)g_hook_call(h, ap, na, NULL, 0);
+      res_2 = (Val)hc(h, ap, na, NULL, 0);
     }
   }
   return res_2;
@@ -2223,6 +2310,10 @@ static void table_set_impl(Val *op, uint32_t sym, Val *vp, GcRoots *roots, int r
       Val av[3] = { op[0], sym_str_val(sym), vp[0] };
       Val *ap = av;
       GcRoots *rv = roots;
+      if (t_hook_forbid != 0) {
+        t_hook_blocked = 1;
+        vm_error("hook dispatch disabled in current request");
+      }
       Proto *hqp = (h != NULL) ? (Proto *)h->proto : (Proto *)NULL;
       Val res_2 = V_NIL;
       if ((hqp != NULL) && (hqp->cfunc != NULL) && ((hqp->nargs == (uint8_t)255) || (3 == (int)hqp->nargs))) {
@@ -2257,7 +2348,9 @@ static void table_set_impl(Val *op, uint32_t sym, Val *vp, GcRoots *roots, int r
           g_vm.cf = prev_cf;
         }
       } else {
-        if (g_hook_call == NULL) {
+        HookCallFn hc = (t_hook_call != NULL) ? t_hook_call : g_hook_call;
+        if (hc == NULL) {
+          t_hook_blocked = 1;
           vm_error("internal: no hook caller");
         }
         if (rv != NULL) {
@@ -2266,11 +2359,11 @@ static void table_set_impl(Val *op, uint32_t sym, Val *vp, GcRoots *roots, int r
           gc_push_roots(rv);
           UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rv };
           t_unwind = &unw;
-          res_2 = (Val)g_hook_call(h, ap, 3, fp_p, ext);
+          res_2 = (Val)hc(h, ap, 3, fp_p, ext);
           t_unwind = unw.prev;
           gc_pop_roots();
         } else {
-          res_2 = (Val)g_hook_call(h, ap, 3, NULL, 0);
+          res_2 = (Val)hc(h, ap, 3, NULL, 0);
         }
       }
       Val r = res_2;
@@ -2358,6 +2451,10 @@ static void table_set_impl(Val *op, uint32_t sym, Val *vp, GcRoots *roots, int r
         Val av[3] = { op[0], sym_str_val(sym), vp[0] };
         Val *ap = av;
         GcRoots *rv = roots;
+        if (t_hook_forbid != 0) {
+          t_hook_blocked = 1;
+          vm_error("hook dispatch disabled in current request");
+        }
         Proto *hqp = (h != NULL) ? (Proto *)h->proto : (Proto *)NULL;
         Val res_2 = V_NIL;
         if ((hqp != NULL) && (hqp->cfunc != NULL) && ((hqp->nargs == (uint8_t)255) || (3 == (int)hqp->nargs))) {
@@ -2392,7 +2489,9 @@ static void table_set_impl(Val *op, uint32_t sym, Val *vp, GcRoots *roots, int r
             g_vm.cf = prev_cf;
           }
         } else {
-          if (g_hook_call == NULL) {
+          HookCallFn hc = (t_hook_call != NULL) ? t_hook_call : g_hook_call;
+          if (hc == NULL) {
+            t_hook_blocked = 1;
             vm_error("internal: no hook caller");
           }
           if (rv != NULL) {
@@ -2401,11 +2500,11 @@ static void table_set_impl(Val *op, uint32_t sym, Val *vp, GcRoots *roots, int r
             gc_push_roots(rv);
             UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rv };
             t_unwind = &unw;
-            res_2 = (Val)g_hook_call(h, ap, 3, fp_p, ext);
+            res_2 = (Val)hc(h, ap, 3, fp_p, ext);
             t_unwind = unw.prev;
             gc_pop_roots();
           } else {
-            res_2 = (Val)g_hook_call(h, ap, 3, NULL, 0);
+            res_2 = (Val)hc(h, ap, 3, NULL, 0);
           }
         }
         Val r = res_2;

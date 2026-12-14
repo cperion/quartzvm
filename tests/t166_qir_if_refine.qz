@@ -1,0 +1,81 @@
+-- t166: Predicate provenance & `Q_IF` branch refinement (exact int/bool equality & `is`,
+--       plus non-refinement of numeric coercion `3.0 == 3`, overloaded `@eq`, truthiness, and `@check`)
+
+fun dispatch(pc: int) =
+  if pc == 3 then
+    if pc == 3 then pc + 1 else 999 end
+  else
+    pc * 2
+  end
+end
+
+fun test_not_chain(x: int) =
+  let c = not (x == 5)
+  if c then
+    if x == 5 then 888 else x + 10 end
+  else
+    x + 100
+  end
+end
+
+fun test_bool_neg(b: bool) =
+  if b == true then
+    if b then 11 else 777 end
+  else
+    if b then 666 else 22 end
+  end
+end
+
+-- Non-refinement 1: untyped numeric coercion `3.0 == 3` must keep `x` as `dbl`, not fold `x` to `3`
+fun nonref_dbl(x) =
+  if x == 3 then
+    let is_d = x is dbl
+    str is_d .. ":" .. str (x + 0.5)
+  else
+    "no"
+  end
+end
+
+-- Non-refinement 2: overloaded `@eq` must NOT substitute constant `3` for `o`
+meta EqConstM = [
+  @eq = fun (a, b) do (a is table) and b == 3 and a.v == 3 end
+]
+fun nonref_at_eq(o) =
+  if o == 3 then o.v + 40 else -1 end
+end
+
+-- Non-refinement 3: arbitrary truthiness (`if x then ...` keeps `x = 7`, not `true`)
+fun nonref_truthy(x) =
+  if x then x * 3 else 0 end
+end
+
+-- Non-refinement 4: `@check` hook (`7 is FakeStr` must NOT refine `7` to `str`)
+meta FakeStr = [
+  @check = fun (_, v) do v is int end
+]
+fun nonref_check(x) =
+  if x is FakeStr then
+    str (x is int) .. ":" .. str (x + 1)
+  else
+    "no"
+  end
+end
+
+let d = (@.args).len
+print (dispatch(d + 3))
+print (dispatch(d + 5))
+print (test_not_chain(d + 2))
+print (test_not_chain(d + 5))
+print (test_bool_neg (d == 0))
+print (test_bool_neg (d != 0))
+print (nonref_dbl(3.0 + d))
+print (nonref_at_eq (EqConstM [ v = d + 3 ]))
+print (nonref_truthy(d + 7))
+print (nonref_check(d + 7))
+
+-- Keep refined helpers inspectable in emitted QASM without affecting normal output
+if d > 9999 then
+  print dispatch
+  print test_not_chain
+  print test_bool_neg
+end

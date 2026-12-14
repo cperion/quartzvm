@@ -27797,7 +27797,13 @@ static void qgen_obj(QGen *qg, int32_t nid, uint16_t dst_sl) {
   for (int i = 0; i < np->n; i++) {
     const char *nm = L.names.data[np->noff + i];
     if (nm[0] != (char)0) {
+      int32_t kid = L.kids.data[np->koff + i];
+      uint64_t prev_sp = asm_get_span();
+      if ((kid != NO_ID) && ((&(L.nodes.pages.data[((uint32_t)(int32_t)kid) >> 6].data[((uint32_t)(int32_t)kid) & 63]))->span != (uint64_t)0)) {
+        asm_set_span((&(L.nodes.pages.data[((uint32_t)(int32_t)kid) >> 6].data[((uint32_t)(int32_t)kid) & 63]))->span);
+      }
       qvoid(qir_b_emit(&qg->qb, (uint8_t)Q_SETF, (uint8_t)0, 65535, dst_sl, eslots[i], sym_intern(nm)));
+      asm_set_span(prev_sp);
     }
   }
   qtmp_reset(qg, tmk);

@@ -9,6 +9,8 @@ import lib.c
 import lib.c_arena
 import vm.kit.c_kit
 import vm.spec.abi
+import vm.spec.prim_spec
+import vm.spec.op_spec
 import vm.spec.bc_spec
 import vm.spec.qir_spec
 import vm.qir.qir

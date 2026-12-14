@@ -4,6 +4,9 @@
 -- (`qir_info[]` metadata table, verifier, liveness, and disassembler).
 
 import lib.c
+import vm.spec.prim_spec
+import vm.spec.op_spec
+import vm.spec.bc_spec
 
 let Q_NO_SLOT = 65535
 let Q_END_HEX = "0xFFFFFFFFu"
@@ -60,59 +63,488 @@ fun qop id name t =
   t
 end
 
+let VALID_EFF_CLASSES = [ "ctrl", "pure", "prim", "call", "read", "write", "alloc", "err", "world" ]
+
+let VALID_OPERAND_KINDS = [
+  "slot", "slot_opt", "multi_slot", "slot_dst_opt",
+  "i32", "lit_kind", "const_idx", "const_idx_or_self",
+  "prim2", "prim1", "global_idx", "upv_idx", "scope", "scope_idx",
+  "gkind", "sym", "args_off", "args_len", "if_else", "node_end",
+  "loop_flags", "unwind_scopes", "brk_depth", "nrets", "hole_kind"
+]
+
+let VALID_GROUPS = [ "val", "prim", "env", "obj", "grow", "ctrl", "term", "call", "rt", "world" ]
+
+-- ============================================================================
+-- Shared Executable Semantic Bodies (bound at generation time by concrete,
+-- partial, and machine/Wordcode sites via generation-time `h` and `n`).
+-- ============================================================================
+fun def_lit(h, n) =
+  let v = h.lit (n.flags)
+  h.write(n.dst, v)
+  h.next n
+end
+
+fun def_int(h, n) =
+  let v = h.imm_i32 (n.c)
+  h.write(n.dst, v)
+  h.next n
+end
+
+fun def_const(h, n) =
+  let v = h.const_val (n.c)
+  h.write(n.dst, v)
+  h.next n
+end
+
+fun def_mov(h, n) =
+  -- Read before overwrite so self-move / aliasing preserves identity & bits
+  let v = h.read (n.a)
+  h.write(n.dst, v)
+  h.next n
+end
+
+fun def_bin(h, n) =
+  let a = h.read (n.a)
+  let b = h.read (n.b)
+  let r = h.prim2(n.flags, a, b, n)
+  h.write(n.dst, r)
+  h.next n
+end
+
+fun def_bini(h, n) =
+  let a = h.read (n.a)
+  let b = h.imm_i32 (n.c)
+  let r = h.prim2(n.flags, a, b, n)
+  h.write(n.dst, r)
+  h.next n
+end
+
+fun def_un(h, n) =
+  let a = h.read (n.a)
+  let r = h.prim1(n.flags, a, n)
+  h.write(n.dst, r)
+  h.next n
+end
+
+fun def_getg(h, n) =
+  let r = h.getg (n.c)
+  h.write(n.dst, r)
+  h.next n
+end
+
+fun def_setg(h, n) =
+  let v = h.read (n.a)
+  h.setg(n.c, v, n)
+end
+
+fun def_getu(h, n) =
+  let r = h.getu (n.a)
+  h.write(n.dst, r)
+  h.next n
+end
+
+fun def_newclo(h, n) =
+  let cl = h.newclo(n.flags, n.c, n.a, n.b, n)
+  h.write(n.dst, cl)
+  h.next n
+end
+
+fun def_newobj(h, n) =
+  let o = h.newobj (n.flags)
+  h.write(n.dst, o)
+  h.next n
+end
+
+fun def_getf(h, n) =
+  let obj = h.read (n.a)
+  let r = h.getf(obj, n.c, n)
+  h.write(n.dst, r)
+  h.next n
+end
+
+fun def_setf(h, n) =
+  let obj = h.read (n.a)
+  let val = h.read (n.b)
+  h.setf(obj, val, n.c)
+  h.next n
+end
+
+fun def_newgrow(h, n) =
+  let g = h.newgrow(n.flags, n.a)
+  h.write(n.dst, g)
+  h.next n
+end
+
+fun def_geti(h, n) =
+  let obj = h.read (n.a)
+  let idx = h.read (n.b)
+  let r = h.geti(obj, idx)
+  h.write(n.dst, r)
+  h.next n
+end
+
+fun def_seti(h, n) =
+  let obj = h.read (n.a)
+  let idx = h.read (n.b)
+  let val = h.read (n.c)
+  h.seti(obj, idx, val)
+  h.next n
+end
+
+fun def_push(h, n) =
+  let g = h.read (n.a)
+  let v = h.read (n.b)
+  h.push_el(g, v)
+  h.next n
+end
+
+fun def_check(h, n) =
+  h.check_ty(n.dst, n.a, n.b, n)
+  h.next n
+end
+
+fun def_is(h, n) =
+  let a = h.read (n.a)
+  let b = h.read (n.b)
+  let r = h.is_ty(a, b)
+  h.write(n.dst, r)
+  h.next n
+end
+
+fun def_iter(h, n) =
+  let it = h.read (n.a)
+  h.iter_op(it, n.dst, n.b)
+  h.next n
+end
+
+fun def_nrets(h, n) =
+  let r = h.nrets ()
+  h.write(n.dst, r)
+  h.next n
+end
+
+fun def_hole(h, n) =
+  h.hole_op(n.flags, n.dst, n.a, n.c)
+  h.next n
+end
+
+fun def_print(h, n) =
+  let v = h.read (n.a)
+  h.print_op v
+  h.next n
+end
+
+fun mk_def_call(is_static, is_tail) =
+  fun (h, n) do
+    h.call_op(is_static, is_tail, n)
+    if is_tail then h.call_term n else h.next n end
+  end
+end
+
+fun def_if(h, n) =
+  h.branch(n.a, n)
+end
+
+fun def_loop(h, n) =
+  h.loop_op n
+end
+
+fun def_block(h, n) =
+  h.block_op n
+end
+
+fun def_scope(h, n) =
+  h.scope_op n
+end
+
+fun def_scope_end(h, n) =
+  h.scope_end_op n
+end
+
+fun def_break(h, n) =
+  h.brk_op n
+end
+
+fun def_cont(h, n) =
+  h.cont_op n
+end
+
+fun def_ret(h, n) =
+  h.ret_op n
+end
+
+fun def_ret_pass(h, n) =
+  h.ret_pass_op n
+end
+
 -- Canonical 37 QIR opcodes in exact enum order (0..36)
 let QIR_OPS = [
   -- Control (9)
-  qop "Q_IF"        "if"        [ eff = "ctrl", ctrl = true, a_slot = true ],
-  qop "Q_LOOP"      "loop"      [ eff = "ctrl", ctrl = true ],
-  qop "Q_BLOCK"     "block"     [ eff = "ctrl", ctrl = true ],
-  qop "Q_SCOPE"     "scope"     [ eff = "ctrl", ctrl = true, dst = true ],
-  qop "Q_SCOPE_END" "scope.end" [ eff = "ctrl", ctrl = true, a_slot = true ],
-  qop "Q_BREAK"     "break"     [ eff = "ctrl", ctrl = true, term = true ],
-  qop "Q_CONT"      "cont"      [ eff = "ctrl", ctrl = true, term = true ],
-  qop "Q_RET"       "ret"       [ eff = "ctrl", ctrl = true, term = true, uses_args = true ],
-  qop "Q_RET_PASS"  "ret.pass"  [ eff = "ctrl", ctrl = true, term = true ],
+  qop "Q_IF"        "if"        [ eff = "ctrl", ctrl = true, a_slot = true, fam = "if", group = "ctrl", body = def_if, ops = [ a = "slot", else_pc = "if_else", c = "node_end" ] ],
+  qop "Q_LOOP"      "loop"      [ eff = "ctrl", ctrl = true, fam = "loop", group = "ctrl", body = def_loop, ops = [ flags = "loop_flags", c = "node_end" ] ],
+  qop "Q_BLOCK"     "block"     [ eff = "ctrl", ctrl = true, fam = "block", group = "ctrl", body = def_block, ops = [ c = "node_end" ] ],
+  qop "Q_SCOPE"     "scope"     [ eff = "ctrl", ctrl = true, dst = true, fam = "scope", group = "ctrl", body = def_scope, ops = [ flags = "scope", dst = "slot", c = "node_end" ] ],
+  qop "Q_SCOPE_END" "scope.end" [ eff = "ctrl", ctrl = true, a_slot = true, fam = "scope_end", group = "ctrl", body = def_scope_end, ops = [ flags = "scope", a = "slot", c = "scope_idx" ] ],
+  qop "Q_BREAK"     "break"     [ eff = "ctrl", ctrl = true, term = true, fam = "break", group = "term", body = def_break, ops = [ flags = "unwind_scopes", a = "brk_depth" ] ],
+  qop "Q_CONT"      "cont"      [ eff = "ctrl", ctrl = true, term = true, fam = "cont", group = "term", body = def_cont, ops = [ flags = "unwind_scopes", a = "brk_depth" ] ],
+  qop "Q_RET"       "ret"       [ eff = "ctrl", ctrl = true, term = true, uses_args = true, fam = "ret", group = "term", body = def_ret, ops = [ flags = "unwind_scopes", a = "args_off", b = "args_len" ] ],
+  qop "Q_RET_PASS"  "ret.pass"  [ eff = "ctrl", ctrl = true, term = true, fam = "ret_pass", group = "term", body = def_ret_pass, ops = [ flags = "unwind_scopes" ] ],
 
   -- Values (4)
-  qop "Q_LIT"       "lit"       [ eff = "pure", dst = true ],
-  qop "Q_INT"       "int"       [ eff = "pure", dst = true ],
-  qop "Q_CONST"     "const"     [ eff = "pure", dst = true, c_const = true ],
-  qop "Q_MOV"       "mov"       [ eff = "pure", dst = true, a_slot = true ],
+  qop "Q_LIT"       "lit"       [ eff = "pure", dst = true, fam = "lit", group = "val", body = def_lit, ops = [ flags = "lit_kind", dst = "slot" ] ],
+  qop "Q_INT"       "int"       [ eff = "pure", dst = true, fam = "int", group = "val", body = def_int, ops = [ dst = "slot", c = "i32" ] ],
+  qop "Q_CONST"     "const"     [ eff = "pure", dst = true, c_const = true, fam = "const", group = "val", body = def_const, ops = [ dst = "slot", c = "const_idx" ] ],
+  qop "Q_MOV"       "mov"       [ eff = "pure", dst = true, a_slot = true, fam = "mov", group = "val", body = def_mov, ops = [ dst = "slot", a = "slot" ] ],
 
   -- Primitives (3)
-  qop "Q_BIN"       "bin"       [ eff = "prim", dst = true, a_slot = true, b_slot = true ],
-  qop "Q_BINI"      "bini"      [ eff = "prim", dst = true, a_slot = true ],
-  qop "Q_UN"        "un"        [ eff = "prim", dst = true, a_slot = true ],
+  qop "Q_BIN"       "bin"       [ eff = "prim", dst = true, a_slot = true, b_slot = true, fam = "bin", group = "prim", body = def_bin, ops = [ flags = "prim2", dst = "slot", a = "slot", b = "slot" ] ],
+  qop "Q_BINI"      "bini"      [ eff = "prim", dst = true, a_slot = true, fam = "bini", group = "prim", body = def_bini, ops = [ flags = "prim2", dst = "slot", a = "slot", c = "i32" ] ],
+  qop "Q_UN"        "un"        [ eff = "prim", dst = true, a_slot = true, fam = "un", group = "prim", body = def_un, ops = [ flags = "prim1", dst = "slot", a = "slot" ] ],
 
   -- Calls (4)
-  qop "Q_CALL_S"    "call.s"    [ eff = "call", multi_dst = true, uses_args = true, c_const = true ],
-  qop "Q_CALL"      "call"      [ eff = "call", multi_dst = true, uses_args = true, c_slot = true ],
-  qop "Q_TAIL_S"    "tail.s"    [ eff = "call", ctrl = true, term = true, uses_args = true, c_const = true ],
-  qop "Q_TAIL"      "tail"      [ eff = "call", ctrl = true, term = true, uses_args = true, c_slot = true ],
+  qop "Q_CALL_S"    "call.s"    [ eff = "call", multi_dst = true, uses_args = true, c_const = true, fam = "call_s", group = "call", body = mk_def_call(true, false), ops = [ flags = "nrets", dst = "multi_slot", a = "args_off", b = "args_len", c = "const_idx" ] ],
+  qop "Q_CALL"      "call"      [ eff = "call", multi_dst = true, uses_args = true, c_slot = true, fam = "call", group = "call", body = mk_def_call(false, false), ops = [ flags = "nrets", dst = "multi_slot", a = "args_off", b = "args_len", c = "slot" ] ],
+  qop "Q_TAIL_S"    "tail.s"    [ eff = "call", ctrl = true, term = true, uses_args = true, c_const = true, fam = "tail_s", group = "call", body = mk_def_call(true, true), ops = [ flags = "unwind_scopes", a = "args_off", b = "args_len", c = "const_idx_or_self" ] ],
+  qop "Q_TAIL"      "tail"      [ eff = "call", ctrl = true, term = true, uses_args = true, c_slot = true, fam = "tail", group = "call", body = mk_def_call(false, true), ops = [ flags = "unwind_scopes", a = "args_off", b = "args_len", c = "slot" ] ],
 
   -- Bindings & Closures (4)
-  qop "Q_GETG"      "getg"      [ eff = "read",  dst = true, c_global = true ],
-  qop "Q_SETG"      "setg"      [ eff = "write", a_slot = true, c_global = true ],
-  qop "Q_GETU"      "getu"      [ eff = "read",  dst = true, a_upv = true ],
-  qop "Q_NEWCLO"    "newclo"    [ eff = "alloc", dst = true, uses_args = true, c_const = true ],
+  qop "Q_GETG"      "getg"      [ eff = "read",  dst = true, c_global = true, fam = "getg", group = "env", body = def_getg, ops = [ dst = "slot", c = "global_idx" ] ],
+  qop "Q_SETG"      "setg"      [ eff = "write", a_slot = true, c_global = true, fam = "setg", group = "env", body = def_setg, ops = [ a = "slot", c = "global_idx" ] ],
+  qop "Q_GETU"      "getu"      [ eff = "read",  dst = true, a_upv = true, fam = "getu", group = "env", body = def_getu, ops = [ dst = "slot", a = "upv_idx" ] ],
+  qop "Q_NEWCLO"    "newclo"    [ eff = "alloc", dst = true, uses_args = true, c_const = true, fam = "newclo", group = "env", body = def_newclo, ops = [ flags = "scope", dst = "slot", a = "args_off", b = "args_len", c = "const_idx" ] ],
 
   -- Tables & Grows (7)
-  qop "Q_NEWOBJ"    "newobj"    [ eff = "alloc", dst = true ],
-  qop "Q_GETF"      "getf"      [ eff = "read",  dst = true, a_slot = true, c_sym = true ],
-  qop "Q_SETF"      "setf"      [ eff = "write", a_slot = true, b_slot = true, c_sym = true ],
-  qop "Q_NEWGROW"   "newgrow"   [ eff = "alloc", dst = true ],
-  qop "Q_GETI"      "geti"      [ eff = "read",  dst = true, a_slot = true, b_slot = true ],
-  qop "Q_SETI"      "seti"      [ eff = "write", a_slot = true, b_slot = true, c_slot = true ],
-  qop "Q_PUSH"      "push"      [ eff = "write", a_slot = true, b_slot = true ],
+  qop "Q_NEWOBJ"    "newobj"    [ eff = "alloc", dst = true, fam = "newobj", group = "obj", body = def_newobj, ops = [ flags = "scope", dst = "slot" ] ],
+  qop "Q_GETF"      "getf"      [ eff = "read",  dst = true, a_slot = true, c_sym = true, fam = "getf", group = "obj", body = def_getf, ops = [ dst = "slot", a = "slot", c = "sym" ] ],
+  qop "Q_SETF"      "setf"      [ eff = "write", a_slot = true, b_slot = true, c_sym = true, fam = "setf", group = "obj", body = def_setf, ops = [ a = "slot", b = "slot", c = "sym" ] ],
+  qop "Q_NEWGROW"   "newgrow"   [ eff = "alloc", dst = true, fam = "newgrow", group = "grow", body = def_newgrow, ops = [ flags = "scope", dst = "slot", a = "gkind" ] ],
+  qop "Q_GETI"      "geti"      [ eff = "read",  dst = true, a_slot = true, b_slot = true, fam = "geti", group = "grow", body = def_geti, ops = [ dst = "slot", a = "slot", b = "slot" ] ],
+  qop "Q_SETI"      "seti"      [ eff = "write", a_slot = true, b_slot = true, c_slot = true, fam = "seti", group = "grow", body = def_seti, ops = [ a = "slot", b = "slot", c = "slot" ] ],
+  qop "Q_PUSH"      "push"      [ eff = "write", a_slot = true, b_slot = true, fam = "push", group = "grow", body = def_push, ops = [ a = "slot", b = "slot" ] ],
 
   -- Types, Iter & Misc (6)
-  qop "Q_CHECK"     "check"     [ eff = "err",   dst_opt = true, a_slot = true, b_slot = true ],
-  qop "Q_IS"        "is"        [ eff = "pure",  dst = true, a_slot = true, b_slot = true ],
-  qop "Q_ITER"      "iter"      [ eff = "call",  dst = true, b_dst_opt = true, a_slot = true ],
-  qop "Q_NRETS"     "nrets"     [ eff = "read",  dst = true ],
-  qop "Q_HOLE"      "hole"      [ eff = "world", dst = true, a_slot = true, c_sym = true ],
-  qop "Q_PRINT"     "print"     [ eff = "world", a_slot = true ]
+  qop "Q_CHECK"     "check"     [ eff = "err",   dst_opt = true, a_slot = true, b_slot = true, fam = "check", group = "rt", body = def_check, ops = [ dst = "slot_opt", a = "slot", b = "slot" ] ],
+  qop "Q_IS"        "is"        [ eff = "pure",  dst = true, a_slot = true, b_slot = true, fam = "is", group = "rt", body = def_is, ops = [ dst = "slot", a = "slot", b = "slot" ] ],
+  qop "Q_ITER"      "iter"      [ eff = "call",  dst = true, b_dst_opt = true, a_slot = true, fam = "iter", group = "rt", body = def_iter, ops = [ dst = "slot", a = "slot", b = "slot_dst_opt" ] ],
+  qop "Q_NRETS"     "nrets"     [ eff = "read",  dst = true, fam = "nrets", group = "rt", body = def_nrets, ops = [ dst = "slot" ] ],
+  qop "Q_HOLE"      "hole"      [ eff = "world", dst = true, a_slot = true, c_sym = true, fam = "hole", group = "world", body = def_hole, ops = [ flags = "hole_kind", dst = "slot", a = "slot", c = "sym" ] ],
+  qop "Q_PRINT"     "print"     [ eff = "world", a_slot = true, fam = "print", group = "world", body = def_print, ops = [ a = "slot" ] ]
 ]
+
+fun list_has(xs, v) =
+  var hit = false
+  for x in xs do
+    if x == v then hit = true end
+  end
+  hit
+end
+
+fun spec_fail msg =
+  @io.eprint ("qir_spec error: " .. msg)
+  @sys.exit 1
+end
+
+fun check_qir_ops ops fail_fn =
+  let seen_ids   = grow ()
+  let seen_names = grow ()
+  let seen_fams  = grow ()
+  for op in ops do
+    if op.id == nil or op.name == nil or op.fam == nil or op.eff == nil or op.group == nil or op.ops == nil or op.body == nil then
+      fail_fn ("incomplete descriptor (missing metadata or body): " .. str (op.id))
+      return false
+    end
+    if list_has(seen_ids, op.id) then fail_fn ("duplicate QIR op id: " .. op.id) end
+    if list_has(seen_names, op.name) then fail_fn ("duplicate QIR op name: " .. op.name) end
+    if list_has(seen_fams, op.fam) then fail_fn ("duplicate QIR op family: " .. op.fam) end
+    seen_ids:push (op.id)
+    seen_names:push (op.name)
+    seen_fams:push (op.fam)
+    if not (list_has(VALID_EFF_CLASSES, op.eff)) then
+      fail_fn (op.id .. ": invalid effect class " .. str (op.eff))
+    end
+    if not (list_has(VALID_GROUPS, op.group)) then
+      fail_fn (op.id .. ": invalid group " .. str (op.group))
+    end
+    let m = op.ops
+    for k in [ m.dst, m.flags, m.a, m.b, m.c, m.else_pc ] do
+      if k != nil and not (list_has(VALID_OPERAND_KINDS, k)) then
+        fail_fn (op.id .. ": invalid operand kind " .. str k)
+      end
+    end
+    if (op.dst == true) != (m.dst == "slot") then fail_fn (op.id .. ": dst/ops.dst mismatch") end
+    if (op.multi_dst == true) != (m.dst == "multi_slot") then fail_fn (op.id .. ": multi_dst/ops.dst mismatch") end
+    if (op.dst_opt == true) != (m.dst == "slot_opt") then fail_fn (op.id .. ": dst_opt/ops.dst mismatch") end
+    if (op.a_slot == true) != (m.a == "slot") then fail_fn (op.id .. ": a_slot/ops.a mismatch") end
+    if (op.b_slot == true) != (m.b == "slot") then fail_fn (op.id .. ": b_slot/ops.b mismatch") end
+    if (op.c_slot == true) != (m.c == "slot") then fail_fn (op.id .. ": c_slot/ops.c mismatch") end
+    if (op.uses_args == true) != (m.a == "args_off" and m.b == "args_len") then fail_fn (op.id .. ": uses_args/ops.(a,b) mismatch") end
+    if (op.c_const == true) != (m.c == "const_idx" or m.c == "const_idx_or_self") then fail_fn (op.id .. ": c_const/ops.c mismatch") end
+    if (op.c_global == true) != (m.c == "global_idx") then fail_fn (op.id .. ": c_global/ops.c mismatch") end
+    if (op.c_sym == true) != (m.c == "sym") then fail_fn (op.id .. ": c_sym/ops.c mismatch") end
+    if (op.a_upv == true) != (m.a == "upv_idx") then fail_fn (op.id .. ": a_upv/ops.a mismatch") end
+    if (op.b_dst_opt == true) != (m.b == "slot_dst_opt") then fail_fn (op.id .. ": b_dst_opt/ops.b mismatch") end
+  end
+  true
+end
+
+fun validate_qir_ops ops = check_qir_ops ops spec_fail
+
+let REQUIRED_BINDING_KEYS = [
+  "lit", "imm_i32", "const_val", "read", "read_opt", "write", "next",
+  "prim2", "prim1", "getg", "setg", "getu", "newclo",
+  "newobj", "getf", "setf", "newgrow", "geti", "seti", "push_el",
+  "check_ty", "is_ty", "iter_op", "nrets", "hole_op", "print_op",
+  "call_op", "call_term", "branch", "loop_op", "block_op",
+  "scope_op", "scope_end_op", "brk_op", "cont_op", "ret_op", "ret_pass_op"
+]
+
+fun check_binding(name, h, fail_fn) =
+  if h == nil then fail_fn ("binding '" .. name .. "' is nil"); return false end
+  for k in REQUIRED_BINDING_KEYS do
+    if h[k] == nil then
+      fail_fn ("binding '" .. name .. "' is missing required leaf '" .. k .. "'")
+    end
+  end
+  true
+end
+
+fun validate_binding(name, h) = check_binding(name, h, spec_fail)
+
+fun emit_qir_handlers(binding_name, h, prefix, fn_ptr_c_decl, dispatch_name, arg_names, arg_types, make_ctx) =
+  validate_qir_ops QIR_OPS
+  validate_binding(binding_name, h)
+  let mods = [ link = "", attrs = "", cname = nil ]
+  for op in QIR_OPS do
+    let fname = prefix .. "_" .. op.fam
+    let op_body = op.body
+    c.fn_decl(fname, arg_names, arg_types, c.void, mods, fun args do
+      c.within do
+        let n = make_ctx args
+        op_body(h, n)
+        nil
+      end
+    end)
+  end
+  var dt = fn_ptr_c_decl .. " " .. dispatch_name .. "[QIR_OP_COUNT] = {\n"
+  var i = 0
+  for op in QIR_OPS do
+    dt = dt .. "  " .. prefix .. "_" .. op.fam .. (if i + 1 < QIR_OPS.len then "," else "" end) .. " /* " .. op.id .. " */\n"
+    i = i + 1
+  end
+  dt = dt .. "};"
+  c.within do raw.decl dt end
+end
+
+-- ============================================================================
+-- Wordcode Class -> QIR Binding Audit (`BC_SPEC.CLASSES` exhaustive 1-to-1)
+-- ============================================================================
+let VALID_WC_ROLES = [ "qir_op", "qir_split", "rep_only", "erased_ctrl", "unsupported" ]
+
+fun wc(cls, role, qir, shared, jit_site, physical) =
+  [ cls = cls, role = role, qir = qir, shared = shared, jit_site = jit_site, physical = physical ]
+end
+
+let WORDCODE_BINDINGS = [
+  wc("nop",             "rep_only",    grow (),                  "none",       "compile_step(CLS_NOP)",          "NOP/EXT immediate prefix decoded at fetch"),
+  wc("push_r",          "rep_only",    ["Q_MOV"],                "JitState",   "push_slot + vassign",            "logical value alias push; only true moves emit Q_MOV"),
+  wc("pop_r",           "rep_only",    ["Q_MOV"],                "JitState",   "vassign + pop_slot",             "logical binding pop into virtual register"),
+  wc("reg_prim",        "qir_split",   ["Q_BINI"],               "PRIM_SPEC",  "reg_prim_op",                    "lowering fuses LOAD/BINI/STORE on same reg into INC_R/DEC_R/ADD_RI"),
+  wc("movi",            "qir_op",      ["Q_INT"],                "JitState",   "set_vconst(mk_int)",             "constant int binding in JitState"),
+  wc("movk",            "qir_op",      ["Q_CONST"],              "JitState",   "set_vconst(consts[a])",          "constant pool binding in JitState"),
+  wc("ldl",             "rep_only",    ["Q_MOV"],                "JitState",   "load_local",                     "local frame load into register home"),
+  wc("stl",             "rep_only",    ["Q_MOV"],                "JitState",   "store_local",                    "local frame store from register home"),
+  wc("push_l",          "rep_only",    ["Q_MOV"],                "JitState",   "push_slot + load_local",         "stack push of local slot home"),
+  wc("pop_l",           "rep_only",    ["Q_MOV"],                "JitState",   "store_local + pop_slot",         "stack pop into local slot home"),
+  wc("push_i",          "qir_op",      ["Q_INT"],                "JitState",   "set_vconst(mk_int)",             "constant int push binding"),
+  wc("push_k",          "qir_op",      ["Q_CONST"],              "JitState",   "set_vconst(consts[a])",          "constant pool push binding"),
+  wc("push_lit",        "qir_op",      ["Q_LIT"],                "JitState",   "set_vconst(bi.lit)",             "nil/bool literal push binding"),
+  wc("dup",             "rep_only",    ["Q_MOV"],                "JitState",   "vassign(TOS0, TOS1)",            "duplicate logical value binding"),
+  wc("drop",            "rep_only",    grow (),                  "JitState",   "pop_slot",                       "discard top logical binding"),
+  wc("swap",            "rep_only",    grow (),                  "JitState",   "compile_step(CLS_SWAP)",         "swap top two logical bindings"),
+  wc("binop_s",         "qir_op",      ["Q_BIN"],                "PRIM_SPEC",  "binop_s_op",                     "checked iovf / float / hook dispatch using PRIM_SPEC rules"),
+  wc("binop_si",        "qir_op",      ["Q_BINI"],               "PRIM_SPEC",  "binop_si_op",                    "immediate rhs using shared PRIM_SPEC rules"),
+  wc("unop_s",          "qir_op",      ["Q_UN"],                 "PRIM_SPEC",  "prim1",                          "NEG/NOT/BNOT using PRIM_SPEC and hook lookup"),
+  wc("jmp",             "erased_ctrl", ["Q_IF", "Q_LOOP", "Q_BLOCK", "Q_BREAK", "Q_CONT"], "QIR_OPS", "jump_to",     "lowering erases structured control into JMP + LMARK"),
+  wc("jf",              "qir_split",   ["Q_IF"],                 "OP_SPEC",    "br_bool",                        "lowering splits Q_IF arm test (optionally fusing cmp+JF)"),
+  wc("jt",              "qir_split",   ["Q_IF"],                 "OP_SPEC",    "br_bool",                        "lowering splits Q_IF inverted arm test"),
+  wc("call_static",     "qir_op",      ["Q_CALL_S"],             "OP_SPEC",    "compile_call_s",                 "static call + GET_RET moves for multi-dst"),
+  wc("call_s",          "qir_op",      ["Q_CALL"],               "OP_SPEC",    "compile_call_s",                 "dynamic call / @call hook dispatch"),
+  wc("tailcall_static", "qir_op",      ["Q_TAIL_S"],             "QIR_OPS",    "compile_call_s",                 "static tail call after scope unwind"),
+  wc("tailcall_s",      "qir_op",      ["Q_TAIL"],               "QIR_OPS",    "compile_call_s",                 "dynamic tail call after scope unwind"),
+  wc("ret",             "qir_op",      ["Q_RET"],                "QIR_OPS",    "ret_op",                         "single-value return"),
+  wc("ret_n",           "qir_op",      ["Q_RET"],                "QIR_OPS",    "ret_op",                         "multi-value return (0 or >=2 values)"),
+  wc("ret_pass",        "qir_op",      ["Q_RET_PASS"],           "QIR_OPS",    "ret_op",                         "forwards g_vm.nrets/rets from callee"),
+  wc("get_ret",         "qir_split",   ["Q_CALL_S", "Q_CALL", "Q_ITER"], "QIR_OPS", "get_ret_op",                "lowering unpacks multi-return slots after CALL or ITER"),
+  wc("push_nrets",      "qir_op",      ["Q_NRETS"],              "QIR_OPS",    "compile_step(CLS_PUSH_NRETS)",   "reads runtime g_vm.nrets"),
+  wc("iter",            "qir_op",      ["Q_ITER"],               "OP_SPEC",    "iter_op",                        "@iter hook or grow iterator producing step + state"),
+  wc("getg",            "qir_op",      ["Q_GETG"],               "QIR_OPS",    "compile_step(CLS_GETG)",         "global load (immutable constant propagation if gconst)"),
+  wc("setg",            "qir_op",      ["Q_SETG"],               "QIR_OPS",    "compile_step(CLS_SETG)",         "global store + invalidation"),
+  wc("newobj",          "qir_op",      ["Q_NEWOBJ"],             "QIR_OPS",    "newobj_op",                      "heap table allocation"),
+  wc("getf",            "qir_op",      ["Q_GETF"],               "OP_SPEC",    "getf",                           "shape field / @meta chain / @get hook lookup"),
+  wc("setf",            "qir_op",      ["Q_SETF"],               "OP_SPEC",    "setf",                           "shape transition / schema check / @set hook"),
+  wc("newgrow",         "qir_op",      ["Q_NEWGROW"],            "QIR_OPS",    "alloc_shaped_op",                "heap grow allocation with kind gkind"),
+  wc("geti",            "qir_op",      ["Q_GETI"],               "OP_SPEC",    "geti",                           "typed grow indexing / bounds guard / @get hook"),
+  wc("seti",            "qir_op",      ["Q_SETI"],               "OP_SPEC",    "seti",                           "typed grow store / widen / bounds guard / @set hook"),
+  wc("push",            "qir_op",      ["Q_PUSH"],               "QIR_OPS",    "gpush",                          "grow append / widen"),
+  wc("check",           "qir_op",      ["Q_CHECK"],              "OP_SPEC",    "check_type",                     "type check / @check hook raising on failure"),
+  wc("is",              "qir_op",      ["Q_IS"],                 "OP_SPEC",    "is_type",                        "pure predicate or @check hook returning bool"),
+  wc("newclo",          "qir_split",   ["Q_NEWCLO"],             "QIR_OPS",    "newclo_op",                      "heap closure allocation; lowering emits trailing SETU per upv"),
+  wc("setu",            "qir_split",   ["Q_NEWCLO"],             "QIR_OPS",    "setu_op",                        "upvalue cell init split out of Q_NEWCLO by lowering"),
+  wc("getu",            "qir_op",      ["Q_GETU"],               "QIR_OPS",    "getu_op",                        "upvalue load from active closure"),
+  wc("print",           "qir_op",      ["Q_PRINT"],              "OP_SPEC",    "compile_step(CLS_PRINT)",        "@str hook formatting + stdout world write"),
+  wc("scope_enter",     "qir_op",      ["Q_SCOPE"],              "QIR_OPS",    "scope_op",                       "S0/S1 arena mark push"),
+  wc("scope_exit",      "qir_split",   ["Q_SCOPE_END", "Q_BREAK", "Q_CONT", "Q_RET", "Q_RET_PASS", "Q_TAIL_S", "Q_TAIL"], "QIR_OPS", "scope_op", "S0/S1 restore at Q_SCOPE_END or terminal unwind"),
+  wc("newobj_s",        "qir_op",      ["Q_NEWOBJ"],             "QIR_OPS",    "newobj_op",                      "S0/S1 scoped table allocation"),
+  wc("newgrow_s",       "qir_op",      ["Q_NEWGROW"],            "QIR_OPS",    "alloc_shaped_op",                "S0/S1 scoped grow allocation"),
+  wc("newclo_s0",       "qir_split",   ["Q_NEWCLO"],             "QIR_OPS",    "newclo_op",                      "S0 scoped closure allocation + SETU"),
+  wc("newclo_s1",       "qir_split",   ["Q_NEWCLO"],             "QIR_OPS",    "newclo_op",                      "S1 scoped closure allocation + SETU"),
+  wc("hole",            "qir_op",      ["Q_HOLE"],               "QIR_OPS",    "compile_step(CLS_HOLE)",         "runtime error on unpatched analysis hole"),
+  wc("patch",           "unsupported", grow (),                  "none",       "compile_step(CLS_PATCH)",        "@micro patch block: decline region QIR")
+]
+
+fun check_wordcode_audit(classes, qir_ops, wc_bindings, fail_fn) =
+  let qids = grow ()
+  for op in qir_ops do qids:push (op.id) end
+  let bmap = grow ()
+  for c in classes do
+    var hit = nil
+    for b in wc_bindings do
+      if b.cls == c.name then
+        if hit != nil then fail_fn ("duplicate WORDCODE_BINDINGS entry for class: " .. c.name) end
+        hit = b
+      end
+    end
+    if hit == nil then
+      fail_fn ("BC_SPEC.CLASSES entry missing from WORDCODE_BINDINGS: " .. c.name)
+    else
+      if not (list_has(VALID_WC_ROLES, hit.role)) then
+        fail_fn ("invalid Wordcode binding role '" .. str (hit.role) .. "' for class " .. c.name)
+      end
+      for qid in hit.qir do
+        if not (list_has(qids, qid)) then
+          fail_fn ("WORDCODE_BINDINGS[" .. c.name .. "] references unknown QIR op: " .. str qid)
+        end
+      end
+      bmap:push hit
+    end
+  end
+  for b in wc_bindings do
+    var found = false
+    for c in classes do
+      if c.name == b.cls then found = true end
+    end
+    if not found then fail_fn ("WORDCODE_BINDINGS contains unknown class not in BC_SPEC.CLASSES: " .. b.cls) end
+  end
+  true
+end
+
+fun validate_wordcode_audit(classes, qir_ops) =
+  check_wordcode_audit(classes, qir_ops, WORDCODE_BINDINGS, spec_fail)
+end
+
+validate_qir_ops QIR_OPS
+validate_wordcode_audit(BC_SPEC.CLASSES, QIR_OPS)
 
 fun qir_op_flags_val op =
   var m = 0
@@ -175,6 +607,76 @@ fun emit_qir_enums () =
   s
 end
 
+fun format_coverage_report () =
+  var s = "=== QIR_OPS Coverage (" .. str (QIR_OPS.len) .. " ops) ===\n"
+  var i = 0
+  for op in QIR_OPS do
+    s = s .. str i .. "\t" .. op.id .. "\teff=" .. op.eff .. "\tgrp=" .. op.group .. "\tfam=" .. op.fam .. "\tqc=" .. "qc_" .. op.fam .. "\tqpe=" .. "qpe_" .. op.fam .. "\n"
+    i = i + 1
+  end
+  s = s .. "\n=== Wordcode -> QIR Audit (" .. str (BC_SPEC.CLASSES.len) .. " classes) ===\n"
+  for b in WORDCODE_BINDINGS do
+    var qs = "["
+    var j = 0
+    for q in b.qir do
+      qs = qs .. (if j > 0 then "," else "" end) .. q
+      j = j + 1
+    end
+    qs = qs .. "]"
+    s = s .. b.cls .. "\trole=" .. b.role .. "\tqir=" .. qs .. "\tshared=" .. b.shared .. "\tjit=" .. b.jit_site .. "\tphys=" .. b.physical .. "\n"
+  end
+  s = s .. "\n=== 5-Operation Cross-Binding Trace ===\n"
+  for tid in [ "Q_MOV", "Q_BINI", "Q_GETF", "Q_IF", "Q_TAIL_S" ] do
+    var op = nil
+    for x in QIR_OPS do if x.id == tid then op = x end end
+    s = s .. op.id .. ": qc=" .. "qc_" .. op.fam .. " qpe=" .. "qpe_" .. op.fam
+    for b in WORDCODE_BINDINGS do
+      if list_has(b.qir, tid) then
+        s = s .. " wc(" .. b.cls .. ":" .. b.role .. "@" .. b.jit_site .. ")"
+      end
+    end
+    s = s .. "\n"
+  end
+  s
+end
+
+fun run_selftest () =
+  validate_qir_ops QIR_OPS
+  validate_wordcode_audit(BC_SPEC.CLASSES, QIR_OPS)
+  let dummy_h = [ ]
+  for k in REQUIRED_BINDING_KEYS do dummy_h[k] = fun _ do nil end end
+  validate_binding("selftest_ok", dummy_h)
+
+  fun expect_fail label blk =
+    var rejected = false
+    blk (fun msg do rejected = true; nil end)
+    if not rejected then spec_fail ("negative test did not reject: " .. label) end
+  end
+
+  expect_fail "duplicate QIR id" fun f do
+    let bad = [ QIR_OPS[0], QIR_OPS[0] ]
+    check_qir_ops bad f
+  end
+  expect_fail "missing body on QIR op" fun f do
+    let bad = [ qop "Q_FAKE" "fake" [ eff = "pure", fam = "fake", group = "val", ops = [ dst = "slot" ] ] ]
+    check_qir_ops bad f
+  end
+  expect_fail "invalid operand kind" fun f do
+    let bad = [ qop "Q_FAKE" "fake" [ eff = "pure", fam = "fake", group = "val", body = def_lit, ops = [ dst = "bogus_kind" ] ] ]
+    check_qir_ops bad f
+  end
+  expect_fail "missing binding leaf" fun f do
+    let half = [ lit = fun _ do nil end ]
+    check_binding("bad_h", half, f)
+  end
+  expect_fail "unmapped Wordcode class" fun f do
+    let extra_cls = [ [ name = "unmapped_wc" ] ]
+    check_wordcode_audit(extra_cls, QIR_OPS, WORDCODE_BINDINGS, f)
+  end
+  print ("qir_spec selftest: " .. str (QIR_OPS.len) .. " QIR ops, " .. str (BC_SPEC.CLASSES.len) .. " Wordcode classes verified OK")
+  true
+end
+
 let QIR_SPEC = [
   Q_NO_SLOT = Q_NO_SLOT,
   Q_END_HEX = Q_END_HEX,
@@ -187,6 +689,25 @@ let QIR_SPEC = [
   QCTX_KINDS = QCTX_KINDS,
   QPE_LIMITS = QPE_LIMITS,
   QIR_OPS = QIR_OPS,
+  VALID_EFF_CLASSES = VALID_EFF_CLASSES,
+  VALID_OPERAND_KINDS = VALID_OPERAND_KINDS,
+  VALID_GROUPS = VALID_GROUPS,
+  REQUIRED_BINDING_KEYS = REQUIRED_BINDING_KEYS,
+  WORDCODE_BINDINGS = WORDCODE_BINDINGS,
+  validate_qir_ops = validate_qir_ops,
+  validate_binding = validate_binding,
+  validate_wordcode_audit = validate_wordcode_audit,
+  emit_qir_handlers = emit_qir_handlers,
+  format_coverage_report = format_coverage_report,
   qir_op_flags_val = qir_op_flags_val,
   emit_qir_enums = emit_qir_enums
 ]
+
+let _args = @.args
+if _args.len >= 1 then
+  if _args[0] == "coverage" then
+    print (format_coverage_report ())
+  else if _args[0] == "selftest" then
+    run_selftest ()
+  end
+end

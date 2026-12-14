@@ -1,0 +1,523 @@
+-- vm/qir/concrete_unit.qz — Test-Only Concrete QIR Semantics Oracle (`build/qir_concrete.c`)
+--
+-- Instantiates `QIR_SPEC.emit_qir_handlers` with a concrete runtime binding (`CONCRETE_BINDING`)
+-- producing `qc_<fam>` and `qc_dispatch[QIR_OP_COUNT]` purely for differential oracle tests.
+-- Never linked into `./quartz`, `./quartzvm`, or `build/vm_qir.o`.
+
+import lib.c
+import lib.c_arena
+import vm.kit.c_kit
+import vm.spec.abi
+import vm.spec.prim_spec
+import vm.spec.op_spec
+import vm.spec.bc_spec
+import vm.spec.qir_spec
+
+c.unit qir_concrete = do
+  use ABI.VM
+  c_kit.install ()
+  include local.vm
+  include std.stdio
+  include std.stdlib
+  include std.string
+
+  struct QcFrame = [
+    clo          = ptr ObjClosure,
+    proto        = ptr Proto,
+    pq           = ptr ProtoQir,
+    slots        = ptr Val,
+    nslots       = int,
+    ctrl_term    = int,
+    brk_rem      = int,
+    ret_val      = Val,
+    scope_marks  = arr (arr (ptr u8) 2) 32,
+    scope_depths = arr (arr u32 2) 32,
+    scope_sp     = int,
+    roots        = GcRoots
+  ]
+
+  raw.decl "static Val qc_call_val(Val callee, const Val* args, int nargs, int is_static, GcRoots* roots);"
+  raw.decl "static Val qc_exec_closure(ObjClosure* clo, const Val* args, int nargs, int is_static);"
+  raw.decl "static void qc_walk_range(QcFrame* fr, uint32_t lo, uint32_t hi);"
+
+  static fun qc_scope_push(fr: ptr QcFrame): void =
+    if fr.scope_sp >= 32 then vm_error "qir concrete oracle: scope depth overflow" end
+    let sp = fr.scope_sp
+    gc_sstack_mark (fr.scope_marks[sp])
+    gc_sdepth_mark (fr.scope_depths[sp])
+    g_sdepth[0] = g_sdepth[0] + u32 1
+    g_sdepth[1] = g_sdepth[1] + u32 1
+    fr.scope_sp = sp + 1
+  end
+
+  static fun qc_scope_unwind_to(fr: ptr QcFrame, target_sp: int): void =
+    for fr.scope_sp > target_sp do
+      let sp = fr.scope_sp - 1
+      fr.scope_sp = sp
+      gc_sstack_reset (fr.scope_marks[sp])
+      gc_sdepth_reset (fr.scope_depths[sp])
+    end
+  end
+
+  static fun qc_call_closure_ex(clo: ptr ObjClosure, args: ptr (const Val), nargs: int, is_static: int, roots: ptr GcRoots): Val =
+    if clo == null or clo.proto == null then vm_error "attempt to call non-function" end
+    let q = (ptr Proto) (clo.proto)
+    if q.cfunc != null then
+      var (arr Val 16) ha = zero
+      let na_copy = select(nargs < 16, nargs, 16)
+      for k in range(0, na_copy) do ha[k] = args[k] end
+      var GcRoots har = [ regs = ha, mask = select(na_copy > 0, (u32 1 << u32 na_copy) - u32 1, u32 0),
+                          fp = select(roots != null, roots.fp, (ptr Val) null),
+                          extent = select(roots != null, roots.extent, u32 0), rawmask = u32 0, prev = null ]
+      var Val rv = V_NIL
+      with_root (ref har):
+        var int eff_n = na_copy
+        if is_static == 0 and q.nargs != u8 255 and (q.vararg != u8 0 or eff_n != int (q.nargs)) then
+          eff_n = vm_pack_varargs(q, ha, eff_n)
+          har.mask = select(eff_n > 0, (u32 1 << u32 eff_n) - u32 1, u32 0)
+        end
+        let prev_cf = g_vm.cf
+        let push_cf = int (g_vm.cf != null and g_vm.cf + 1 < g_vm.cf_limit)
+        if push_cf != 0 then
+          let cf = g_vm.cf + 1
+          cf.fp = har.fp; cf.closure = clo; g_vm.cf = cf
+        end
+        g_vm.nrets = u32 1; g_vm.rets[0] = V_NIL
+        rv = Val ((BuiltinFn (q.cfunc))(ha, eff_n, ref har))
+        if g_vm.nrets >= u32 1 then g_vm.rets[0] = rv end
+        if push_cf != 0 then g_vm.cf = prev_cf end
+      end
+      return rv
+    end
+    if q.qir == null and nargs == 1 and strcmp(q.name, "@grow_iter") == 0 and q.nconsts >= u32 1 then
+      var (arr Val 1) ha = [ args[0] ]
+      var GcRoots har = [ regs = ha, mask = u32 1,
+                          fp = select(roots != null, roots.fp, (ptr Val) null),
+                          extent = select(roots != null, roots.extent, u32 0), rawmask = u32 0, prev = null ]
+      var Val rv = V_NIL
+      with_root (ref har):
+        let base_cl = as_ptr ObjClosure (q.consts[0])
+        let sp = (ptr Proto) (base_cl.proto)
+        let st_cl = closure_new_upv sp
+        st_cl.upv[0] = ha[0]
+        g_vm.nrets = u32 2
+        g_vm.rets[0] = mk_ptr st_cl
+        g_vm.rets[1] = mk_int 0
+        rv = g_vm.rets[0]
+      end
+      return rv
+    end
+    if q.qir == null and int (q.nupv) == 1 and nargs == 1 and strcmp(q.name, "@grow_step") == 0 then
+      let gv = clo.upv[0]
+      let iv = args[0]
+      if not (is_int iv) then vm_error "grow index must be an int" end
+      let idx = as_int iv
+      let g = as_ptr ObjGrow gv
+      if idx < i32 0 or u32 idx >= g.len then
+        g_vm.nrets = u32 0
+        g_vm.rets[0] = V_NIL
+        return V_NIL
+      end
+      let r1 = grow_geti_raw(gv, iv, roots)
+      g_vm.nrets = u32 2
+      g_vm.rets[0] = mk_int (idx + i32 1)
+      g_vm.rets[1] = r1
+      return g_vm.rets[0]
+    end
+    if q.qir != null then
+      if roots != null then
+        var Val rv = V_NIL
+        with_root roots:
+          rv = qc_exec_closure(clo, args, nargs, is_static)
+        end
+        return rv
+      end
+      return qc_exec_closure(clo, args, nargs, is_static)
+    end
+    vm_error("qir concrete oracle: proto '%s' has no QIR", q.name)
+    V_NIL
+  end
+
+  static fun qc_call_val(callee: Val, args: ptr (const Val), nargs: int, is_static: int, roots: ptr GcRoots): Val =
+    if is_obj callee OBJ_CLOSURE then
+      return qc_call_closure_ex(as_ptr ObjClosure callee, args, nargs, is_static, roots)
+    end
+    var (ptr ObjTable) mt = null
+    if is_obj callee OBJ_TABLE then mt = shape_meta ((as_ptr ObjTable callee).h.aux)
+    else if is_obj callee OBJ_GROW then mt = (as_ptr ObjGrow callee).meta end
+    let hv = select(mt != null, table_get(mt, SYM_AT_CALL), V_NIL)
+    if is_obj hv OBJ_CLOSURE then
+      var (arr Val 16) wargs = zero
+      wargs[0] = callee
+      let cp = select(nargs < 15, nargs, 15)
+      for k in range(0, cp) do wargs[k + 1] = args[k] end
+      return qc_call_closure_ex(as_ptr ObjClosure hv, wargs, cp + 1, 0, roots)
+    end
+    vm_error "attempt to call non-function"
+    V_NIL
+  end
+
+  export fun qir_concrete_hook_call(clo: ptr ObjClosure, args: ptr (const Val), nargs: int, fp: ptr Val, ext: u32): Val =
+    var GcRoots hr = [ regs = null, mask = u32 0, fp = fp, extent = ext, rawmask = u32 0, prev = null ]
+    let rp = select(fp != null, ref hr, (ptr GcRoots) null)
+    qc_call_closure_ex(clo, args, nargs, 0, rp)
+  end
+
+  var cur_qc_ctx = nil
+
+  let CONCRETE_BINDING = [
+    lit = fun fl do
+      select(int fl == QLIT_NIL, V_NIL, select(int fl == QLIT_FALSE, V_FALSE, V_TRUE))
+    end,
+    imm_i32 = fun iv do
+      mk_int (i32 iv)
+    end,
+    const_val = fun ci do
+      let fr = cur_qc_ctx.fr
+      select(ci < fr.proto.nconsts, fr.proto.consts[ci], V_NIL)
+    end,
+    read = fun sl do
+      let fr = cur_qc_ctx.fr
+      select(sl != Q_NO_SLOT and int sl < fr.nslots, fr.slots[sl], V_NIL)
+    end,
+    read_opt = fun sl do
+      let fr = cur_qc_ctx.fr
+      select(sl != Q_NO_SLOT and int sl < fr.nslots, fr.slots[sl], V_NIL)
+    end,
+    write = fun (sl, v) do
+      let fr = cur_qc_ctx.fr
+      if sl != Q_NO_SLOT and int sl < fr.nslots then fr.slots[sl] = v end
+      nil
+    end,
+    next = fun n do
+      (n.next_nid)[0] = n.nid + u32 1
+      nil
+    end,
+    prim2 = fun (fl, a, b, n) do
+      let fr = n.fr
+      g_vm.nrets = u32 1
+      raw.expr(Val, "vm_prim2_m(" .. (int fl)._c .. ", " .. a._c .. ", " .. b._c .. ", " .. (fr.slots)._c .. ", " .. (fr.slots)._c .. ", (uint32_t)(" .. (fr.nslots)._c .. "), 0u, 0u)")
+    end,
+    prim1 = fun (fl, a, n) do
+      let fr = n.fr
+      g_vm.nrets = u32 1
+      vm_prim1_m(int fl, a, fr.slots, fr.slots, u32 (fr.nslots), u32 0, u32 0)
+    end,
+    getg = fun gi do
+      select(gi < MAX_GLOBALS, g_globals[gi], V_NIL)
+    end,
+    setg = fun (gi, v, n) do
+      if gi < MAX_GLOBALS then g_globals[gi] = v end
+      (n.next_nid)[0] = n.nid + u32 1
+      nil
+    end,
+    getu = fun ui do
+      let fr = cur_qc_ctx.fr
+      select(fr.clo != null and ui < fr.clo.h.aux, fr.clo.upv[ui], V_NIL)
+    end,
+    newclo = fun (fl, ci, ao, nu, n) do
+      raw.stmt ("(void)" .. fl._c .. ";")
+      let fr = n.fr
+      let base_cl = as_ptr ObjClosure (fr.proto.consts[ci])
+      let qp = (ptr Proto) (base_cl.proto)
+      let cl = closure_new_upv qp
+      for k in range(0, int nu) do
+        let u_sl = (fr.pq.args)[u32 ao + u32 k]
+        cl.upv[k] = select(u_sl == Q_NO_SLOT, mk_ptr cl,
+                    select(int u_sl < fr.nslots, fr.slots[u_sl], V_NIL))
+      end
+      mk_ptr cl
+    end,
+    newobj = fun fl do
+      raw.stmt ("(void)" .. fl._c .. ";")
+      mk_ptr (table_new_unrooted ())
+    end,
+    getf = fun (obj, sym, n) do
+      let fr = n.fr
+      vm_getf_m(sym, obj, fr.slots, fr.slots, u32 (fr.nslots), u32 0, u32 0)
+    end,
+    setf = fun (obj, val, sym) do
+      let fr = cur_qc_ctx.fr
+      var Val o_tmp = obj
+      table_set_rooted(ref o_tmp, sym, val, ref (fr.roots))
+      nil
+    end,
+    newgrow = fun (fl, gk) do
+      let fr = cur_qc_ctx.fr
+      let g = select(fl == u8 QSC_HEAP, grow_new(u8 gk, u32 0, null, ref (fr.roots)),
+                     grow_new_on(int fl - 1, u8 gk, u32 0, null, ref (fr.roots)))
+      mk_ptr g
+    end,
+    geti = fun (obj, idx) do
+      let fr = cur_qc_ctx.fr
+      grow_geti_raw(obj, idx, ref (fr.roots))
+    end,
+    seti = fun (obj, idx, val) do
+      let fr = cur_qc_ctx.fr
+      grow_seti_raw(obj, idx, val, ref (fr.roots))
+      nil
+    end,
+    push_el = fun (g, v) do
+      let fr = cur_qc_ctx.fr
+      grow_push_raw(g, v, ref (fr.roots))
+      nil
+    end,
+    check_ty = fun (dst, a_sl, b_sl, n) do
+      let fr = n.fr
+      let rv = vm_check_type(fr.slots[a_sl], fr.slots[b_sl], fr.slots, fr.slots, u32 (fr.nslots), u32 0, u32 0)
+      if dst != Q_NO_SLOT and int dst < fr.nslots then fr.slots[dst] = rv end
+      nil
+    end,
+    is_ty = fun (a, b) do
+      let fr = cur_qc_ctx.fr
+      vm_is_type(a, b, fr.slots, fr.slots, u32 (fr.nslots), u32 0, u32 0)
+    end,
+    iter_op = fun (it, dst, b_sl) do
+      let fr = cur_qc_ctx.fr
+      g_vm.nrets = u32 1
+      let step = vm_iter_init(it, fr.slots, fr.slots, u32 (fr.nslots), u32 0, u32 0)
+      let st_v = select(g_vm.nrets >= u32 2, g_vm.rets[1], V_NIL)
+      if dst != Q_NO_SLOT and int dst < fr.nslots then fr.slots[dst] = step end
+      if b_sl != Q_NO_SLOT and int b_sl < fr.nslots then fr.slots[b_sl] = st_v end
+      nil
+    end,
+    nrets = fun () do
+      mk_int (i32 (g_vm.nrets))
+    end,
+    hole_op = fun (fl, dst, a_sl, sym) do
+      raw.stmt ("(void)" .. fl._c .. "; (void)" .. dst._c .. "; (void)" .. a_sl._c .. "; (void)" .. sym._c .. ";")
+      vm_error_hole ()
+      nil
+    end,
+    print_op = fun v do
+      let fr = cur_qc_ctx.fr
+      vm_print_m(v, fr.slots, fr.slots, u32 (fr.nslots), u32 0, u32 0)
+      nil
+    end,
+    call_op = fun (is_static, is_tail, n) do
+      let fr = n.fr
+      let pq = fr.pq
+      let nu = int (n.b)
+      var (arr Val 16) cargs = zero
+      for k in range(0, select(nu < 16, nu, 16)) do
+        let asl = pq.args[u32 (n.a) + u32 k]
+        cargs[k] = select(int asl < fr.nslots, fr.slots[asl], V_NIL)
+      end
+      if is_tail then qc_scope_unwind_to(fr, fr.scope_sp - int (n.flags)) end
+      var Val rv = V_NIL
+      if is_static then
+        let is_self = int (is_tail and n.c == Q_END)
+        let clo = select(is_self != 0, fr.clo,
+                  select(n.c < fr.proto.nconsts, as_ptr ObjClosure (fr.proto.consts[n.c]), (ptr ObjClosure) null))
+        rv = qc_call_closure_ex(clo, cargs, nu, 1, ref (fr.roots))
+      else
+        let cval = select(int (n.c) < fr.nslots, fr.slots[n.c], V_NIL)
+        rv = qc_call_val(cval, cargs, nu, 0, ref (fr.roots))
+      end
+      if not is_tail and n.dst != Q_NO_SLOT and int (n.flags) > 0 then
+        let nw = int (n.flags)
+        for k in range(0, nw) do
+          if int (n.dst) + k < fr.nslots then
+            fr.slots[int (n.dst) + k] = select(k == 0 and g_vm.nrets <= u32 1, rv,
+                                        select(k < int (g_vm.nrets), g_vm.rets[k], V_NIL))
+          end
+        end
+      end
+      if is_tail then
+        if g_vm.nrets == u32 1 then g_vm.rets[0] = rv end
+        fr.ret_val = rv
+        fr.ctrl_term = 1
+      end
+      nil
+    end,
+    call_term = fun n do
+      (n.next_nid)[0] = n.nid + u32 1
+      nil
+    end,
+    branch = fun (a_sl, n) do
+      let fr = n.fr
+      let cond = fr.slots[a_sl]
+      if not (is_falsy cond) then
+        if n.else_pc > n.nid + u32 1 then qc_walk_range(fr, n.nid + u32 1, n.else_pc) end
+      else
+        if n.else_pc < n.end_pc then qc_walk_range(fr, n.else_pc, n.end_pc) end
+      end
+      (n.next_nid)[0] = n.end_pc
+      nil
+    end,
+    loop_op = fun n do
+      let fr = n.fr
+      for forever do
+        qc_walk_range(fr, n.nid + u32 1, n.end_pc)
+        if fr.ctrl_term == 1 then break () end
+        if fr.ctrl_term == 2 then
+          if fr.brk_rem == 0 then fr.ctrl_term = 0; break () end
+          fr.brk_rem = fr.brk_rem - 1
+          break ()
+        end
+        if fr.ctrl_term == 3 then
+          if fr.brk_rem == 0 then fr.ctrl_term = 0; continue () end
+          fr.brk_rem = fr.brk_rem - 1
+          break ()
+        end
+      end
+      (n.next_nid)[0] = n.end_pc
+      nil
+    end,
+    block_op = fun n do
+      let fr = n.fr
+      if n.nid + u32 1 < n.end_pc then qc_walk_range(fr, n.nid + u32 1, n.end_pc) end
+      if fr.ctrl_term == 2 then
+        if fr.brk_rem == 0 then fr.ctrl_term = 0
+        else fr.brk_rem = fr.brk_rem - 1 end
+      else if fr.ctrl_term == 3 then
+        fr.brk_rem = fr.brk_rem - 1
+      end
+      (n.next_nid)[0] = n.end_pc
+      nil
+    end,
+    scope_op = fun n do
+      let fr = n.fr
+      raw.stmt ("(void)" .. (n.flags)._c .. ";")
+      let target_sp = fr.scope_sp
+      qc_scope_push fr
+      if n.nid + u32 1 < n.end_pc - u32 1 then qc_walk_range(fr, n.nid + u32 1, n.end_pc - u32 1) end
+      qc_scope_unwind_to(fr, target_sp)
+      (n.next_nid)[0] = n.end_pc
+      nil
+    end,
+    scope_end_op = fun n do
+      let fr = n.fr
+      if fr.scope_sp > 0 then qc_scope_unwind_to(fr, fr.scope_sp - 1) end
+      (n.next_nid)[0] = n.nid + u32 1
+      nil
+    end,
+    brk_op = fun n do
+      let fr = n.fr
+      qc_scope_unwind_to(fr, fr.scope_sp - int (n.flags))
+      fr.ctrl_term = 2
+      fr.brk_rem = int (n.a)
+      (n.next_nid)[0] = n.nid + u32 1
+      nil
+    end,
+    cont_op = fun n do
+      let fr = n.fr
+      qc_scope_unwind_to(fr, fr.scope_sp - int (n.flags))
+      fr.ctrl_term = 3
+      fr.brk_rem = int (n.a)
+      (n.next_nid)[0] = n.nid + u32 1
+      nil
+    end,
+    ret_op = fun n do
+      let fr = n.fr
+      qc_scope_unwind_to(fr, fr.scope_sp - int (n.flags))
+      let nr = int (n.b)
+      g_vm.nrets = u32 nr
+      for k in range(0, select(nr <= 8, nr, 8)) do
+        let asl = (fr.pq.args)[u32 (n.a) + u32 k]
+        g_vm.rets[k] = select(int asl < fr.nslots, fr.slots[asl], V_NIL)
+      end
+      fr.ret_val = select(nr > 0, g_vm.rets[0], V_NIL)
+      if nr == 0 then g_vm.rets[0] = V_NIL end
+      fr.ctrl_term = 1
+      (n.next_nid)[0] = n.nid + u32 1
+      nil
+    end,
+    ret_pass_op = fun n do
+      let fr = n.fr
+      qc_scope_unwind_to(fr, fr.scope_sp - int (n.flags))
+      fr.ret_val = select(g_vm.nrets > u32 0, g_vm.rets[0], V_NIL)
+      fr.ctrl_term = 1
+      (n.next_nid)[0] = n.nid + u32 1
+      nil
+    end
+  ]
+
+  QIR_SPEC.emit_qir_handlers(
+    "concrete",
+    CONCRETE_BINDING,
+    "qc",
+    "typedef void (*QcHandler)(QcFrame*, const QirNode*, uint32_t, uint32_t*);\nstatic const QcHandler",
+    "qc_dispatch",
+    [ "fr", "np", "nid", "next_nid" ],
+    [ ptr QcFrame, ptr (const QirNode), u32, ptr u32 ],
+    fun args do
+      let fr = args[0]; let np = args[1]; let nid = args[2]; let next_nid = args[3]
+      raw.stmt ("(void)" .. fr._c .. "; (void)" .. np._c .. "; (void)" .. nid._c .. "; (void)" .. next_nid._c .. ";")
+      let n = [
+        fr = fr, np = np, nid = nid, next_nid = next_nid,
+        op = np.op, flags = np.flags, dst = np.dst, a = np.a, b = np.b, c = np.c,
+        else_pc = qir_if_else (np[0]), end_pc = np.c
+      ]
+      cur_qc_ctx = n
+      n
+    end
+  )
+
+  static fun qc_walk_range(fr: ptr QcFrame, lo: u32, hi: u32): void =
+    let pq = fr.pq
+    var u32 i = lo
+    for i < hi do
+      if fr.ctrl_term != 0 then break () end
+      let np = ref (pq.nodes[i])
+      var u32 next_i = i + u32 1
+      raw.stmt ("qc_dispatch[" .. np._c .. "->op](" .. fr._c .. ", " .. np._c .. ", " .. i._c .. ", &" .. next_i._c .. ");")
+      i = next_i
+    end
+  end
+
+  static fun qc_exec_closure(clo: ptr ObjClosure, args: ptr (const Val), nargs: int, is_static: int): Val =
+    let q = (ptr Proto) (clo.proto)
+    let pq = q.qir
+    if pq == null then vm_error("qir concrete oracle: proto '%s' has no QIR", q.name) end
+    let nslots = int (pq.nslots)
+    let alloc_n = select(nslots > 0, nslots, 1)
+    let slots = (ptr Val) (malloc (usize alloc_n * sizeof Val))
+    oom_check slots
+    for s in range(0, alloc_n) do slots[s] = V_NIL end
+    for k in range(0, nargs) do if k < nslots then slots[k] = args[k] end end
+    var QcFrame fr = zero
+    fr.clo = clo; fr.proto = q; fr.pq = pq; fr.slots = slots; fr.nslots = nslots
+    fr.ret_val = V_NIL
+    fr.roots.fp = slots; fr.roots.extent = u32 nslots
+    var int push_cf = 0
+    let prev_cf = g_vm.cf
+    if g_vm.cf != null and g_vm.cf + 1 < g_vm.cf_limit then
+      let cf = g_vm.cf + 1
+      cf.fp = slots; cf.closure = clo; g_vm.cf = cf; push_cf = 1
+    end
+    with_root (ref (fr.roots)):
+      if is_static == 0 and (q.vararg != u8 0 or nargs != int (q.nargs)) then
+        void (vm_pack_varargs(q, slots, nargs))
+      end
+      qc_walk_range(ref fr, u32 0, pq.nnodes)
+      qc_scope_unwind_to(ref fr, 0)
+    end
+    if push_cf != 0 then g_vm.cf = prev_cf end
+    let rv = fr.ret_val
+    free slots
+    rv
+  end
+
+  export fun qir_concrete_exec(p: ptr Proto, args: ptr (const Val), nargs: int): Val =
+    if p == null then return V_NIL end
+    let clo = select(p.closure != null, p.closure, closure_new_upv p)
+    var Val rv = V_NIL
+    with_saved_ptr (ref t_hook_call) (lit(ptr void, "(void*)qir_concrete_hook_call")):
+      with_saved_int (ref t_hook_forbid) 0:
+        if g_vm.cf_limit == null and t_call_stack != null and t_data_stack != null then
+          g_vm.cf_limit = ref (t_call_stack[int CALL_STACK_DEPTH - 1])
+          g_vm.stack_limit = t_data_stack + int DATA_STACK_SLOTS - 1024
+          g_vm.cf = ref (t_call_stack[1])
+          t_call_stack[1].fp = t_data_stack
+          t_call_stack[1].closure = clo
+        end
+        g_vm.nrets = u32 1; g_vm.rets[0] = V_NIL
+        rv = qc_exec_closure(clo, args, nargs, 0)
+      end
+    end
+    rv
+  end
+end
+
+write_cli_unit qir_concrete

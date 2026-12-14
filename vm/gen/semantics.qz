@@ -14,6 +14,7 @@
 
 import lib.c
 import vm.spec.bc_spec
+import vm.spec.prim_spec
 
 fun buf_new () = string:new
 fun buf_put(b, s) = b:put s
@@ -76,117 +77,11 @@ fun has_str(hay, ndl) = hay:find ndl >= 0
 fun starts_with(s, pfx) = s:starts_with pfx
 
 -- ============================================================================
--- 1. Value Primitives
+-- 1. Value Primitives (Single Source from `vm/spec/prim_spec.qz`)
 -- ============================================================================
-let PRIMS = grow ()
-fun add_prim p =
-  p.id = PRIMS.len
-  PRIMS:push p
-end
-
-let ARITH_SPECS = [
-  [ name = "ADD", verb = "add", op = "+", commut = true ],
-  [ name = "SUB", verb = "sub", op = "-", commut = false ],
-  [ name = "MUL", verb = "mul", op = "*", commut = true ]
-]
-for a in ARITH_SPECS:
-  add_prim [
-    name = a.name, arity = 2, commut = a.commut, cmp = false,
-    err = "attempt to " .. a.verb .. " non-numbers",
-    rules = [
-      [ kind = "iovf", a = "INT", b = "INT", res = "INT", kern = a.verb ],
-      [ kind = "dop",  a = "NUM", b = "NUM", res = "DBL", kern = a.op ]
-    ]
-  ]
-end
-add_prim [
-  name = "DIV", arity = 2, commut = false, cmp = false,
-  err = "attempt to div non-numbers",
-  rules = [ [ kind = "dop", a = "NUM", b = "NUM", res = "DBL", kern = "/" ] ]
-]
-
-let CMP_SPECS = [
-  [ name = "LT", op = "<"  ], [ name = "LE", op = "<=" ],
-  [ name = "GT", op = ">"  ], [ name = "GE", op = ">=" ]
-]
-for c in CMP_SPECS:
-  add_prim [
-    name = c.name, arity = 2, commut = false, cmp = true,
-    err = "attempt to compare non-numbers",
-    rules = [
-      [ kind = "icmp", a = "INT", b = "INT", res = "BOOL", kern = c.op ],
-      [ kind = "dcmp", a = "NUM", b = "NUM", res = "BOOL", kern = c.op ]
-    ]
-  ]
-end
-
-let EQ_SPECS = [
-  [ name = "EQ", op = "==", lit = "0" ],
-  [ name = "NE", op = "!=", lit = "1" ]
-]
-for c in EQ_SPECS:
-  add_prim [
-    name = c.name, arity = 2, commut = true, cmp = true, err = "?",
-    rules = [
-      [ kind = "icmp", a = "INT",  b = "INT",  res = "BOOL", kern = c.op ],
-      [ kind = "dcmp", a = "NUM",  b = "NUM",  res = "BOOL", kern = c.op ],
-      [ kind = "lit",  a = "NIL",  b = "NIL",  res = "BOOL", kern = (if c.name == "EQ" then "1" else "0" end) ],
-      [ kind = "bits", a = "SAME", b = "SAME", res = "BOOL", kern = c.op ],
-      [ kind = "lit",  a = "ANY",  b = "ANY",  res = "BOOL", kern = c.lit ]
-    ]
-  ]
-end
-
-add_prim [
-  name = "NEG", arity = 1, commut = false, cmp = false,
-  err = "attempt to negate a non-number",
-  rules = [
-    [ kind = "ineg", a = "INT", res = "INT" ],
-    [ kind = "dneg", a = "NUM", res = "DBL" ]
-  ]
-]
-add_prim [
-  name = "NOT", arity = 1, commut = false, cmp = false, err = "?",
-  rules = [ [ kind = "not", a = "ANY", res = "BOOL" ] ]
-]
-add_prim [
-  name = "CONCAT", arity = 2, commut = false, cmp = false,
-  err = "attempt to concatenate unsupported values",
-  rules = grow ()
-]
-add_prim [
-  name = "MOD", arity = 2, commut = false, cmp = false,
-  err = "attempt to modulo non-integers or by zero",
-  rules = [ [ kind = "imod", a = "INT", b = "INT", res = "INT", kern = "%" ] ]
-]
-let BIT_SPECS = [
-  [ name = "BAND", op = "&",  commut = true  ],
-  [ name = "BOR",  op = "|",  commut = true  ],
-  [ name = "BXOR", op = "^",  commut = true  ],
-  [ name = "SHL",  op = "<<", commut = false ],
-  [ name = "SHR",  op = ">>", commut = false ]
-]
-for b in BIT_SPECS:
-  add_prim [
-    name = b.name, arity = 2, commut = b.commut, cmp = false,
-    err = "attempt to perform bitwise op on non-integers",
-    rules = [ [ kind = "ibit", a = "INT", b = "INT", res = "INT", kern = b.op ] ]
-  ]
-end
-add_prim [
-  name = "BNOT", arity = 1, commut = false, cmp = false,
-  err = "attempt to bitwise-invert a non-integer",
-  rules = [ [ kind = "ibnot", a = "INT", res = "INT" ] ]
-]
-
-let MIRROR_PAIRS = [
-  [ k = "LT", v = "GT" ], [ k = "LE", v = "GE" ], [ k = "GT", v = "LT" ],
-  [ k = "GE", v = "LE" ], [ k = "EQ", v = "EQ" ], [ k = "NE", v = "NE" ]
-]
-let INEG_PAIRS = [
-  [ k = "LT", v = "GE" ], [ k = "LE", v = "GT" ], [ k = "GT", v = "LE" ],
-  [ k = "GE", v = "LT" ], [ k = "EQ", v = "NE" ], [ k = "NE", v = "EQ" ]
-]
+let PRIMS        = PRIM_SPEC.mk_prims ()
+let MIRROR_PAIRS = PRIM_SPEC.MIRROR_PAIRS
+let INEG_PAIRS   = PRIM_SPEC.INEG_PAIRS
 
 -- ============================================================================
 -- 2. Bytecode Table (Single Source from `vm/spec/bc_spec.qz`)
