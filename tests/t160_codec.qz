@@ -1,0 +1,67 @@
+-- t160_codec.qz — lib/codec.qz: round trips, nesting, hostile input, error paths (CODEC.md)
+import lib.codec
+let ..codec
+let Point = message("Point", [ x = f64, y = f64 ])
+let Path  = message("Path", [ id = varint, delta = zigzag, tag = u8, n = i32, name = text, pts = f64s, ids = i32s, head = msg Point ])
+let pts = grow.f64 3
+pts[0] = 1.5; pts[1] = -2.25; pts[2] = 1e300
+let ids = grow.i32 2
+ids[0] = -7; ids[1] = 2147483647
+let rec = [ id = 300, delta = -12345, tag = 200, n = -1, name = "héllo", pts = pts, ids = ids, head = [ x = 3.0, y = 4.5 ] ]
+let bytes = Path:encode rec
+print ("encoded " .. str bytes.len .. " bytes, size " .. str (Path:size rec))
+let back = (Path:decode bytes) def
+  fun Ok r = r
+  fun Fail e = @.error ("decode failed at " .. str e.at .. " (" .. e.path .. "): " .. e.msg)
+end
+print (str back.id .. " " .. str back.delta .. " " .. str back.tag .. " " .. str back.n .. " " .. back.name)
+print (str back.pts[0] .. " " .. str back.pts[1] .. " " .. str back.pts[2] .. " " .. str back.ids[0] .. " " .. str back.ids[1])
+print (str back.head.x .. " " .. str back.head.y)
+let again = Path:encode back
+print ("byte-identical: " .. str (again == bytes))
+-- hostile input: every truncation must fail cleanly
+var fails = 0
+var k = 0
+for k < bytes.len do
+  let cut = bytes:sub(0, k)
+  (Path:decode cut) def
+    fun Ok r = nil
+    fun Fail e = fails = fails + 1
+  end
+  k = k + 1
+end
+print ("truncations failing: " .. str fails .. " of " .. str bytes.len)
+-- lying nested length
+let bad = string:new ()
+bad:put bytes
+print ((Path:decode (bytes .. "x")) def fun Ok r = "accepted?!"; fun Fail e = "rejected: " .. e.msg end)
+
+-- deep nesting: 6 levels exercises frame growth; errors report the field path
+let L0 = message("L0", [ v = varint ])
+let L1 = message("L1", [ a = msg L0, b = varint ])
+let L2 = message("L2", [ a = msg L1 ])
+let L3 = message("L3", [ a = msg L2, t = text ])
+let L4 = message("L4", [ a = msg L3 ])
+let L5 = message("L5", [ a = msg L4, z = f64 ])
+let r = [ a = [ a = [ a = [ a = [ a = [ v = 77 ], b = 5 ] ], t = "deep" ] ], z = 0.5 ]
+let b = L5:encode r
+let back = (L5:decode b) def fun Ok x = x; fun Fail e = @.error e.msg end
+print (str back.a.a.a.a.a.v .. " " .. str back.a.a.a.a.b .. " " .. back.a.a.t .. " " .. str back.z)
+print ("byte-identical: " .. str (L5:encode back == b))
+-- corrupt the innermost varint (make it run past its slice) and check the reported path
+let bad = string:new ()
+var i = 0
+for i < b.len do bad:byte (if i == 20 then 255 else b[i] end); i = i + 1 end
+print ((L5:decode bad) def fun Ok x = "accepted"; fun Fail e = "fail at " .. str e.at .. " path " .. e.path .. ": " .. e.msg end)
+
+-- sinks: the same programs read into JSON text and into a sum
+let SPrice = message("SPrice", [ mantissa = zigzag, exponent = u8 ])
+let STrade = message("STrade", [ id = varint, ts = i32, venue = text, qty = varint, price = msg SPrice, fee = f64, curve = f64s ])
+let scurve = grow.f64 2
+scurve[0] = 1.5; scurve[1] = -2.0
+let strade = [ id = 7, ts = 100, venue = "X\"N\\AS", qty = 3, price = [ mantissa = -12, exponent = 2 ], fee = 0.25, curve = scurve ]
+let sbytes = STrade:encode strade
+let jout = string:new ()
+let _ = (STrade:read(sbytes, codec.json jout)) def fun Ok x = x; fun Fail e = @.error e.msg end
+print jout
+print ((STrade:read(sbytes, codec.sum)) def fun Ok x = x; fun Fail e = e.msg end)

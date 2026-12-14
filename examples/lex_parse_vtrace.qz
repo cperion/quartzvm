@@ -1,0 +1,442 @@
+-- examples/lex_parse_vtrace.qz — Fused Lexer `>>=` Parser via Stage-0 CPS (`lib/vtrace.qz`)
+--
+-- Two nested coroutine VMs inside one `vtrace.machine:` block:
+--   1. Scanner VM (`state lex_next`): skips whitespace, scans multi-digit integers and 1-char ops,
+--      and jumps directly to `lex_k:get ()` with `(tk, tv)` in CPU registers.
+--   2. Parser VM (`parse_entry`, `st_factor`, `mul_loop`, `add_loop`): pulls tokens by setting
+--      `lex_k` + `goto lex_next` (Stage-0 CPS), and recurses on `(...)` via `vtrace.slot 3`
+--      + `m:bind` onto Quartz's native stack.
+--
+-- `vtrace` specializes away the lexer continuation `lex_k` and pending operator facts (`mop`/`aop`),
+-- deforesting the token stream completely and fusing Lexer + Parser into flat native `for`/`if` loops.
+--
+-- Usage:
+--   ./quartz --no-pe examples/lex_parse_vtrace.qz
+--   ./quartz --no-pe examples/lex_parse_vtrace.qz show
+--   ./quartz examples/lex_parse_vtrace.qz
+
+import lib.vtrace
+
+let SHOW = @.args.len >= 1 and @.args[0] == "show"
+
+let TOK_EOF   = 0
+let TOK_INT   = 1
+let TOK_MOD   = 37  -- '%'
+let TOK_LP    = 40  -- '('
+let TOK_RP    = 41  -- ')'
+let TOK_MUL   = 42  -- '*'
+let TOK_PLUS  = 43  -- '+'
+let TOK_MINUS = 45  -- '-'
+let TOK_DIV   = 47  -- '/'
+
+-- ============================================================================
+-- 1. Reference 2-Pass Lexer + Recursive-Descent Parser
+-- ============================================================================
+
+fun lex_tokens(s: str) =
+  let kinds = grow.i32 ()
+  let vals  = grow.i32 ()
+  var i = 0
+  let n = s.len
+  for i < n do
+    let c = s[i]
+    if c == 32 or c == 9 or c == 10 or c == 13 then
+      i = i + 1
+    else if c >= 48 and c <= 57 then
+      var v = 0
+      for i < n and s[i] >= 48 and s[i] <= 57 do
+        v = v * 10 + (s[i] - 48)
+        i = i + 1
+      end
+      kinds:push TOK_INT
+      vals:push v
+    else
+      kinds:push c
+      vals:push 0
+      i = i + 1
+    end
+  end
+  kinds:push TOK_EOF
+  vals:push 0
+  [ kinds = kinds, vals = vals ]
+end
+
+fun eval_2pass(s: str): int =
+  let ts = lex_tokens s
+  let kinds = ts.kinds
+  let vals = ts.vals
+  var ti = 0
+
+  var parse_expr = nil
+  fun parse_factor (): int =
+    if kinds[ti] == TOK_MINUS then
+      ti = ti + 1
+      return -(parse_factor ())
+    end
+    if kinds[ti] == TOK_INT then
+      let v = vals[ti]
+      ti = ti + 1
+      return v
+    end
+    ti = ti + 1 -- '('
+    let v = parse_expr ()
+    ti = ti + 1 -- ')'
+    v
+  end
+
+  fun parse_term (): int =
+    var acc = parse_factor ()
+    for kinds[ti] == TOK_MUL or kinds[ti] == TOK_DIV or kinds[ti] == TOK_MOD do
+      let op = kinds[ti]
+      ti = ti + 1
+      let rhs = parse_factor ()
+      if op == TOK_MUL then acc = acc * rhs
+      else if op == TOK_DIV then acc = int (acc / rhs)
+      else acc = acc % rhs end
+    end
+    acc
+  end
+
+  parse_expr = fun (): int do
+    var acc = parse_term ()
+    for kinds[ti] == TOK_PLUS or kinds[ti] == TOK_MINUS do
+      let op = kinds[ti]
+      ti = ti + 1
+      let rhs = parse_term ()
+      if op == TOK_PLUS then acc = acc + rhs else acc = acc - rhs end
+    end
+    acc
+  end
+
+  parse_expr ()
+end
+
+-- ============================================================================
+-- 2. Hand-Written Native 1-Pass Parser
+-- ============================================================================
+
+fun eval_native(s: str): int =
+  let n = s.len
+  var i = 0
+  var tk = TOK_EOF
+  var tv = 0
+
+  fun next_tok () =
+    for i < n and (s[i] == 32 or s[i] == 9 or s[i] == 10 or s[i] == 13) do i = i + 1 end
+    if i >= n then tk = TOK_EOF; return nil end
+    let c = s[i]
+    if c >= 48 and c <= 57 then
+      var v = 0
+      for i < n and s[i] >= 48 and s[i] <= 57 do v = v * 10 + (s[i] - 48); i = i + 1 end
+      tk = TOK_INT; tv = v
+    else
+      i = i + 1; tk = c
+    end
+  end
+
+  var p_expr = nil
+  fun p_factor (): int =
+    if tk == TOK_MINUS then next_tok (); return -(p_factor ()) end
+    if tk == TOK_INT then let v = tv; next_tok (); return v end
+    next_tok ()
+    let v = p_expr ()
+    next_tok ()
+    v
+  end
+
+  fun p_term (): int =
+    var acc = p_factor ()
+    for tk == TOK_MUL or tk == TOK_DIV or tk == TOK_MOD do
+      let op = tk; next_tok ()
+      let rhs = p_factor ()
+      if op == TOK_MUL then acc = acc * rhs
+      else if op == TOK_DIV then acc = int (acc / rhs)
+      else acc = acc % rhs end
+    end
+    acc
+  end
+
+  p_expr = fun (): int do
+    var acc = p_term ()
+    for tk == TOK_PLUS or tk == TOK_MINUS do
+      let op = tk; next_tok ()
+      let rhs = p_term ()
+      if op == TOK_PLUS then acc = acc + rhs else acc = acc - rhs end
+    end
+    acc
+  end
+
+  next_tok ()
+  p_expr ()
+end
+
+-- ============================================================================
+-- 3. Standalone Lexer Submachine >>= Parser (`vm`, `sub`, `:to`, `exports`)
+-- ============================================================================
+
+fun ExprLexer(m) =
+  let ..m
+  reg buf = 0
+  reg pos = 0
+  reg len = 0
+  reg tk  = 0
+  reg tv  = 0
+
+  sub next = fun done do
+    var local p = pos
+    for p < len and (buf[p] == 32 or buf[p] == 9 or buf[p] == 10 or buf[p] == 13) do
+      p = p + 1
+    end
+    pos = p
+    if p >= len then
+      tk = TOK_EOF
+      done ()
+    end
+    var local c = buf[p]
+    if c >= 48 and c <= 57 then
+      var local acc = 0
+      for p < len and buf[p] >= 48 and buf[p] <= 57 do
+        acc = acc * 10 + (buf[p] - 48)
+        p = p + 1
+      end
+      pos = p
+      tk = TOK_INT
+      tv = acc
+    else
+      pos = p + 1
+      tk = c
+    end
+    done ()
+  end
+
+  def .buf .pos .len .tk .tv .next end
+end
+
+fun compile_lex_parser () =
+  let pos_box = grow.i32 1
+  let eval_sub = vtrace.slot 3
+
+  let m =
+    vtrace.with [ cap = 8, arity = 3, warmup = 1 ]:
+    machine:
+      let lex = ExprLexer vm
+      let buf = lex.buf
+      let pos = lex.pos
+      let len = lex.len
+      let tk  = lex.tk
+      let tv  = lex.tv
+
+      reg prim = 0
+      reg mval = 0
+      reg aval = 0
+
+      let pbox = host pos_box
+
+      fact p_ret = nil
+      fact t_ret = nil
+      fact mop   = 0
+      fact aop   = 0
+      fact neg   = false
+
+      label parse_entry   = ()
+      label st_factor     = ()
+      label after_mul_lhs = ()
+      label after_mul_rhs = ()
+      label mul_loop      = ()
+      label after_add_lhs = ()
+      label after_add_rhs = ()
+      label add_loop      = ()
+
+      parse_entry:define fun () do
+        neg = false; mop = 0; aop = 0
+        t_ret = after_add_lhs
+        p_ret = after_mul_lhs
+        (lex.next):to st_factor
+      end
+
+      st_factor:define fun () do
+        if tk == TOK_MINUS then
+          neg = not (neg:get ())
+          (lex.next):to st_factor
+        end
+        var local r = 0
+        if tk == TOK_INT then
+          r = tv
+        else
+          pbox[0] = pos
+          r = eval_sub(buf, pos, len)
+          pos:set (pbox[0])
+        end
+        if neg:get () then prim = -r else prim = r end
+        neg = false
+        let ret_s = p_ret:get ()
+        p_ret = nil
+        (lex.next):to ret_s
+      end
+
+      after_mul_lhs:define fun () do
+        mval = prim
+        goto mul_loop
+      end
+
+      after_mul_rhs:define fun () do
+        let op = mop:get ()
+        if op == TOK_MUL then mval = mval * prim
+        else if op == TOK_DIV then mval = idiv(mval, prim)
+        else mval = mval % prim end
+        mop = 0
+        goto mul_loop
+      end
+
+      mul_loop:define fun () do
+        if tk == TOK_MUL then
+          mop = TOK_MUL; p_ret = after_mul_rhs; (lex.next):to st_factor
+        end
+        if tk == TOK_DIV then
+          mop = TOK_DIV; p_ret = after_mul_rhs; (lex.next):to st_factor
+        end
+        if tk == TOK_MOD then
+          mop = TOK_MOD; p_ret = after_mul_rhs; (lex.next):to st_factor
+        end
+        let tr = t_ret:get ()
+        t_ret = nil
+        goto tr
+      end
+
+      after_add_lhs:define fun () do
+        aval = mval
+        goto add_loop
+      end
+
+      after_add_rhs:define fun () do
+        if aop:get () == TOK_PLUS then aval = aval + mval else aval = aval - mval end
+        aop = 0
+        goto add_loop
+      end
+
+      add_loop:define fun () do
+        if tk == TOK_PLUS then
+          aop = TOK_PLUS; t_ret = after_add_rhs; p_ret = after_mul_lhs; (lex.next):to st_factor
+        end
+        if tk == TOK_MINUS then
+          aop = TOK_MINUS; t_ret = after_add_rhs; p_ret = after_mul_lhs; (lex.next):to st_factor
+        end
+        p_ret = nil; t_ret = nil; mop = 0; aop = 0; neg = false
+        pbox[0] = pos
+        halt aval
+      end
+
+      parse_entry
+    end
+  end
+
+  m:bind eval_sub
+end
+
+-- ============================================================================
+-- 4. Correctness Checks & Throughput Benchmark
+-- ============================================================================
+
+fun ms_str(sec: dbl): str =
+  let tenths = int (sec * 10000.0 + 0.5)
+  let whole = int (tenths / 10)
+  let frac = tenths - whole * 10
+  str whole .. "." .. str frac .. " ms"
+end
+
+fun ratio_str(a: dbl, b: dbl): str =
+  if b <= 0.0 then "inf"
+  else
+    let x10 = int ((a / b) * 10.0 + 0.5)
+    let whole = int (x10 / 10)
+    let frac = x10 - whole * 10
+    str whole .. "." .. str frac .. "x"
+  end
+end
+
+fun mbs_str(bytes: int, sec: dbl): str =
+  if sec <= 0.0 then "inf"
+  else
+    let mb10 = int (((dbl bytes / (1024.0 * 1024.0)) / sec) * 10.0 + 0.5)
+    let whole = int (mb10 / 10)
+    let frac = mb10 - whole * 10
+    str whole .. "." .. str frac .. " MB/s"
+  end
+end
+
+print "=== Fused Lexer >>= Parser (`lib/vtrace.qz` CPS `state`/`label`/`fact`/`goto`) ==="
+
+let eval_fn = compile_lex_parser ()
+fun eval_vt(s: str): int = eval_fn(s, 0, s.len)
+
+let cases = [
+  [ "42", 42 ],
+  [ "1 + 2 * 3 - 4 / 2 + 17 % 5", 7 ],
+  [ "100 - 30 - 20 + 5 * (4 + 2)", 80 ],
+  [ "-(10 + 2 * (3 + 4)) + 50", 26 ],
+  [ "--7 + -(-3 * (2 + 1))", 16 ],
+  [ "  ( (12 + 8) * 3 - 5 * (2 + 3) ) / 7  ", 5 ],
+  [ "1000 / 3 / 3 + 100 % 7 * 4", 119 ],
+  [ "(((1 + 2) * 3 - 4) * 5 + 6) % 13", 5 ]
+]
+
+var ci = 0
+for ci < cases.len do
+  let expr_s = cases[ci][0]
+  let want = cases[ci][1]
+  let r2 = eval_2pass expr_s
+  let rn = eval_native expr_s
+  let rv = eval_vt expr_s
+  if r2 != want or rn != want or rv != want then
+    @.error ("lex_parse mismatch for '" .. expr_s .. "': want=" .. str want .. " 2p=" .. str r2 .. " nat=" .. str rn .. " vt=" .. str rv)
+  end
+  ci = ci + 1
+end
+print ("  correctness checks : " .. str (cases.len) .. "/" .. str (cases.len) .. " exact")
+
+-- Build a ~22 KB realistic expression mixing precedence, parens, whitespace, unary `-`
+let sb = string:new ()
+var k = 1
+for k <= 750 do
+  if k > 1 then
+    if k % 3 == 0 then sb:put " - " else sb:put " + " end
+  end
+  sb:put ("(" .. str (k * 7 + 3) .. " * " .. str (k % 11 + 2) .. " - " .. str (k % 5 + 1) .. ") / " .. str (k % 3 + 2))
+  if k % 4 == 0 then sb:put (" + -" .. str (k % 9) .. " % 5") end
+  k = k + 1
+end
+let big_expr = str sb
+let exp_big = eval_2pass big_expr
+let nat_big = eval_native big_expr
+let vt_warm0 = eval_vt big_expr
+if nat_big != exp_big or vt_warm0 != exp_big then
+  @.error ("big expr mismatch: exp=" .. str exp_big .. " nat=" .. str nat_big .. " vt=" .. str vt_warm0)
+end
+
+let REPS = 25
+let t2_0 = @sys.clock ()
+var r = 0
+for r < REPS do let _ = eval_2pass big_expr; r = r + 1 end
+let t_2p = @sys.clock () - t2_0
+
+let tn_0 = @sys.clock ()
+r = 0
+for r < REPS do let _ = eval_native big_expr; r = r + 1 end
+let t_nat = @sys.clock () - tn_0
+
+let tv_0 = @sys.clock ()
+r = 0
+for r < REPS do let _ = eval_vt big_expr; r = r + 1 end
+let t_vt = @sys.clock () - tv_0
+
+let st = eval_fn:stats ()
+let total_bytes = big_expr.len * REPS
+print ("  expr size          : " .. str (big_expr.len) .. " B x " .. str REPS .. " = " .. str total_bytes .. " B (result=" .. str exp_big .. ")")
+print ("  2-pass lex+parse   : " .. ms_str t_2p .. " (" .. mbs_str(total_bytes, t_2p) .. ")")
+print ("  vtrace lex>>=parse : " .. ms_str t_vt .. " (" .. mbs_str(total_bytes, t_vt) .. ", " .. ratio_str(t_2p, t_vt) .. " vs 2-pass, " .. ratio_str(t_vt, t_nat) .. " of native) [v=" .. str (st.versions) .. ", fuse=" .. str (st.fusions) .. ", flat=" .. str (st.flat_fallbacks) .. "]")
+print ("  native 1-pass      : " .. ms_str t_nat .. " (" .. mbs_str(total_bytes, t_nat) .. ")")
+if SHOW then
+  print "  --- Emitted Fused Lexer >>= Parser Traces ---"
+  eval_fn:show ()
+end
+

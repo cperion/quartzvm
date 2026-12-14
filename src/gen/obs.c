@@ -1392,7 +1392,7 @@ static Val obs_check_fn(Val *a, int n, GcRoots *r) {
         if ((prog->entry != NULL) && (prog->entry->dbg != NULL)) {
           top_hash = prog->entry->dbg->code_hash;
         }
-        int _ = sym_check_obs(prog, fid);
+        int _ = qir_pe_check_obs(prog, fid);
         (void)_;
       }
       t_unwind = unw_1.prev;
@@ -1627,7 +1627,7 @@ static Val obs_complete_fn(Val *a, int n, GcRoots *r) {
         if ((prog->entry != NULL) && (prog->entry->dbg != NULL)) {
           top_hash = prog->entry->dbg->code_hash;
         }
-        int _ = sym_check_obs(prog, fid_2);
+        int _ = qir_pe_check_obs(prog, fid_2);
         (void)_;
       }
       t_unwind = unw_1.prev;
@@ -2029,7 +2029,7 @@ static Val obs_hover_fn(Val *a, int n, GcRoots *r) {
         if ((prog->entry != NULL) && (prog->entry->dbg != NULL)) {
           top_hash = prog->entry->dbg->code_hash;
         }
-        int _ = sym_check_obs(prog, fid_2);
+        int _ = qir_pe_check_obs(prog, fid_2);
         (void)_;
       }
       t_unwind = unw_1.prev;
@@ -2484,7 +2484,7 @@ static Val obs_goto_def_fn(Val *a, int n, GcRoots *r) {
         if ((prog->entry != NULL) && (prog->entry->dbg != NULL)) {
           top_hash = prog->entry->dbg->code_hash;
         }
-        int _ = sym_check_obs(prog, fid_2);
+        int _ = qir_pe_check_obs(prog, fid_2);
         (void)_;
       }
       t_unwind = unw_1.prev;
@@ -2702,7 +2702,7 @@ static Val obs_references_fn(Val *a, int n, GcRoots *r) {
         if ((prog->entry != NULL) && (prog->entry->dbg != NULL)) {
           top_hash = prog->entry->dbg->code_hash;
         }
-        int _ = sym_check_obs(prog, fid_2);
+        int _ = qir_pe_check_obs(prog, fid_2);
         (void)_;
       }
       t_unwind = unw_1.prev;
@@ -2951,7 +2951,7 @@ static Val obs_symbols_fn(Val *a, int n, GcRoots *r) {
         if ((prog->entry != NULL) && (prog->entry->dbg != NULL)) {
           top_hash = prog->entry->dbg->code_hash;
         }
-        int _ = sym_check_obs(prog, fid);
+        int _ = qir_pe_check_obs(prog, fid);
         (void)_;
       }
       t_unwind = unw_1.prev;
@@ -3198,7 +3198,7 @@ static Val obs_inlay_hints_fn(Val *a, int n, GcRoots *r) {
         if ((prog->entry != NULL) && (prog->entry->dbg != NULL)) {
           top_hash = prog->entry->dbg->code_hash;
         }
-        int _ = sym_check_obs(prog, fid_1);
+        int _ = qir_pe_check_obs(prog, fid_1);
         (void)_;
       }
       t_unwind = unw_1.prev;
@@ -3516,7 +3516,7 @@ void obs_init(ObjTable *root) {
     vm_set_field(obs, "symbols", MKPTR(vm_mk_builtin("@obs.symbols", 1, (BuiltinFn)obs_symbols_fn, 0)));
     vm_set_field(obs, "inlay_hints", MKPTR(vm_mk_builtin("@obs.inlay_hints", 3, (BuiltinFn)obs_inlay_hints_fn, 0)));
     vm_set_field(obs, "workspace_symbols", MKPTR(vm_mk_builtin("@obs.workspace_symbols", 1, (BuiltinFn)obs_workspace_symbols_fn, 0)));
-    vm_set_field(obs, "stats", MKPTR(vm_mk_builtin("@obs.stats", 0, (BuiltinFn)obs_stats_fn, 1)));
+    vm_set_field(obs, "stats", MKPTR(vm_mk_builtin("@obs.stats", 0, (BuiltinFn)obs_stats_fn, 0)));
     vm_set_field(obs, "jit_shapes", MKPTR(vm_mk_builtin("@obs.jit_shapes", 0, (BuiltinFn)obs_jit_shapes_fn, 0)));
   }
 }

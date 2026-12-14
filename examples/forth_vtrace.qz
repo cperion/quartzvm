@@ -1,0 +1,911 @@
+-- examples/forth_vtrace.qz — Virtual-Stack Forth JIT via `lib/vtrace.qz`
+--
+-- Compiles Forth into linear stack bytecode, then runs it on `lib.vtrace` (`nreg = 10`):
+--   * `r0..r5`: Virtualized top 6 Data Stack slots (`DS_CAP = 6`, deep slots spill to `ds_buf`)
+--   * `r6..r9`: Virtualized top 4 Return Stack slots (`RS_CAP = 4`, deeper `do`/`>r` spill to `rs_buf`)
+--   * `v.set_fact("sp", sp)` / `v.set_fact("rp", rp)` specialize every version on stack depth!
+--   * Stack shuffles (`dup`, `drop`, `swap`, `over`, `rot`, `nip`, `tuck`, `>r`, `r>`, `r@`) and
+--     constants fold completely away; version cycles fuse via `@.loadstring` into plain `for` loops.
+--
+-- Compares against both the Forth bytecode interpreter and `examples/forth_direct.qz`'s
+-- benchmarks (`sum_sq`, `gcd_sum`, `collatz_sum`, `byte sieve 8192 x 1000`).
+--
+-- Usage:
+--   ./quartz --no-pe examples/forth_vtrace.qz            # benchmark (default cap=64)
+--   ./quartz --no-pe examples/forth_vtrace.qz 128        # benchmark with custom version cap
+--   ./quartz --no-pe examples/forth_vtrace.qz show       # also print fused Quartz traces
+
+import lib.vtrace
+
+fun parse_pos_int(s: str): int =
+  if s.len == 0 then return 0 end
+  var n = 0; var i = 0
+  for i < s.len do
+    let c = s[i]
+    if c < 48 or c > 57 then return 0 end
+    n = n * 10 + (int c - 48)
+    i = i + 1
+  end
+  n
+end
+
+var SHOW = false
+var CAP_V = 64
+for arg in @.args do
+  if arg == "show" then SHOW = true
+  else
+    let pv = parse_pos_int arg
+    if pv > 0 then CAP_V = pv end
+  end
+end
+
+-- ============================================================================
+-- 1. Tokenizer & Forth -> Linear Stack Bytecode Compiler
+-- ============================================================================
+
+let F_LIT   = 1
+let F_DUP   = 2
+let F_DROP  = 3
+let F_SWAP  = 4
+let F_OVER  = 5
+let F_ROT   = 6
+let F_NIP   = 7
+let F_TUCK  = 8
+let F_2DROP = 9
+let F_TOR   = 10
+let F_RFROM = 11
+let F_RFETCH= 12
+let F_ADD   = 13
+let F_SUB   = 14
+let F_MUL   = 15
+let F_DIV   = 16
+let F_MOD   = 17
+let F_INC   = 18
+let F_DEC   = 19
+let F_MUL2  = 20
+let F_ZEQ   = 21
+let F_EQ    = 22
+let F_LT    = 23
+let F_GT    = 24
+let F_CLOAD = 25
+let F_CSTORE= 26
+let F_JZ    = 27
+let F_JMP   = 28
+let F_DO    = 29
+let F_LOOP  = 30
+let F_I     = 31
+let F_HALT  = 32
+let F_EXIT  = 33
+let F_RECURSE = 34
+
+fun fop(op: int, a: int) = [ op = op, a = a ]
+
+fun to_lower s =
+  let out = string:new (s.len)
+  var i = 0
+  for i < s.len do
+    let c = s[i]
+    out:byte (if c >= 65 and c <= 90 then c + 32 else c end)
+    i = i + 1
+  end
+  out
+end
+
+fun is_ws c = c == 32 or c == 9 or c == 10 or c == 13
+
+fun tokenize src =
+  let toks = grow ()
+  let n = src.len
+  var i = 0
+  for i < n do
+    for i < n and is_ws (src[i]) do i = i + 1 end
+    if i < n then
+      let start = i
+      for i < n and not (is_ws (src[i])) do i = i + 1 end
+      let w = to_lower (src:sub(start, i - start))
+      if w == "(" then
+        for i < n and src[i] != 41 do i = i + 1 end
+        if i < n then i = i + 1 end
+      else
+        toks:push w
+      end
+    end
+  end
+  toks
+end
+
+fun parse_int s =
+  if s.len == 0 then return nil end
+  var i = 0; var neg = false
+  if s[0] == 45 then if s.len == 1 then return nil end; neg = true; i = 1 end
+  var acc = 0
+  for i < s.len do
+    let c = s[i]
+    if c < 48 or c > 57 then return nil end
+    acc = acc * 10 + (int c - 48)
+    i = i + 1
+  end
+  if neg then -acc else acc end
+end
+
+fun compile_forth_to_bc(src: str) =
+  let toks   = tokenize src
+  let consts = []
+  let words  = []
+  let st     = [ ti = 0, mem_sz = 0 ]
+  var last_lit = nil
+
+  fun parse_block stops =
+    let nodes = grow ()
+    for st.ti < toks.len do
+      let tk = toks[st.ti]; st.ti = st.ti + 1
+      for s in stops do if tk == s then return nodes, tk end end
+      let nv = parse_int tk
+      if nv != nil then nodes:push [ k = "lit", v = nv ]
+      else if consts[tk] != nil then nodes:push [ k = "lit", v = consts[tk] ]
+      else if tk == "if" then
+        let th, sep = parse_block ["else", "then"]
+        let el = if sep == "else" then let eb, _ = parse_block ["then"]; eb else grow () end
+        nodes:push [ k = "if", th = th, el = el ]
+      else if tk == "begin" then
+        let b1, sep = parse_block ["while", "until"]
+        if sep == "while" then
+          let b2, _ = parse_block ["repeat"]
+          nodes:push [ k = "while", cond = b1, body = b2 ]
+        else
+          nodes:push [ k = "until", body = b1 ]
+        end
+      else if tk == "do" then
+        let b, _ = parse_block ["loop"]
+        nodes:push [ k = "do", body = b ]
+      else if words[tk] != nil then
+        nodes:push [ k = "call", name = tk ]
+      else
+        nodes:push [ k = "prim", name = tk ]
+      end
+    end
+    nodes, ""
+  end
+
+  var entry_name = nil
+  for st.ti < toks.len do
+    let tk = toks[st.ti]; st.ti = st.ti + 1
+    let nv = parse_int tk
+    if nv != nil then
+      last_lit = nv
+    else if consts[tk] != nil then
+      last_lit = consts[tk]
+    else if tk == "constant" then
+      let nm = toks[st.ti]; st.ti = st.ti + 1
+      consts[nm] = last_lit; last_lit = nil
+    else if tk == "create" then
+      let nm = toks[st.ti]; st.ti = st.ti + 1
+      let nxt = toks[st.ti]
+      let sz_lit = parse_int nxt
+      let sz = if sz_lit != nil then sz_lit else consts[nxt] end
+      if sz != nil and st.ti + 1 < toks.len and toks[st.ti + 1] == "allot" then
+        consts[nm] = st.mem_sz
+        st.mem_sz = st.mem_sz + sz
+        st.ti = st.ti + 2
+      else
+        consts[nm] = st.mem_sz
+      end
+    else if tk == ":" then
+      let nm = toks[st.ti]; st.ti = st.ti + 1
+      let body, _ = parse_block [";"]
+      words[nm] = body
+    else if words[tk] != nil then
+      entry_name = tk
+    else
+      @.error ("forth_vtrace: unknown top-level word '" .. tk .. "'")
+    end
+  end
+  if entry_name == nil then @.error "forth_vtrace: missing entry word" end
+
+  let PRIM_OPS = [
+    ["dup", F_DUP], ["drop", F_DROP], ["swap", F_SWAP], ["over", F_OVER],
+    ["rot", F_ROT], ["nip", F_NIP], ["tuck", F_TUCK], ["2drop", F_2DROP],
+    [">r", F_TOR], ["r>", F_RFROM], ["r@", F_RFETCH],
+    ["+", F_ADD], ["-", F_SUB], ["*", F_MUL], ["/", F_DIV], ["mod", F_MOD],
+    ["1+", F_INC], ["1-", F_DEC], ["2*", F_MUL2],
+    ["0=", F_ZEQ], ["=", F_EQ], ["<", F_LT], [">", F_GT],
+    ["c@", F_CLOAD], ["c!", F_CSTORE], ["i", F_I],
+    ["exit", F_EXIT], ["recurse", F_RECURSE]
+  ]
+  let prim_map = []
+  for p in PRIM_OPS do prim_map[p[0]] = p[1] end
+
+  let bc = grow ()
+  fun lower_nodes(nodes: grow) =
+    var ni = 0
+    for ni < nodes.len do
+      let nd = nodes[ni]; let nk = nd.k
+      if nk == "lit" then
+        bc:push (fop(F_LIT, nd.v))
+      else if nk == "call" then
+        lower_nodes (words[nd.name])
+      else if nk == "if" then
+        let jz_pc = bc.len; bc:push (fop(F_JZ, 0))
+        lower_nodes (nd.th)
+        if nd.el.len > 0 then
+          let jmp_pc = bc.len; bc:push (fop(F_JMP, 0))
+          bc[jz_pc].a = bc.len
+          lower_nodes (nd.el)
+          bc[jmp_pc].a = bc.len
+        else
+          bc[jz_pc].a = bc.len
+        end
+      else if nk == "while" then
+        let hdr = bc.len
+        lower_nodes (nd.cond)
+        let jz_pc = bc.len; bc:push (fop(F_JZ, 0))
+        lower_nodes (nd.body)
+        bc:push (fop(F_JMP, hdr))
+        bc[jz_pc].a = bc.len
+      else if nk == "until" then
+        let hdr = bc.len
+        lower_nodes (nd.body)
+        bc:push (fop(F_JZ, hdr))
+      else if nk == "do" then
+        bc:push (fop(F_DO, 0))
+        let hdr = bc.len
+        lower_nodes (nd.body)
+        bc:push (fop(F_LOOP, hdr))
+      else if nk == "prim" then
+        let op = prim_map[nd.name]
+        if op == nil then @.error ("forth_vtrace: unknown prim '" .. nd.name .. "'") end
+        bc:push (fop(op, 0))
+      end
+      ni = ni + 1
+    end
+  end
+
+  lower_nodes (words[entry_name])
+  bc:push (fop(F_HALT, 0))
+  let mem = grow.u8 (if st.mem_sz > 0 then st.mem_sz else 1 end)
+  [ bc = bc, mem = mem ]
+end
+
+-- ============================================================================
+-- 2. Reference Forth Bytecode Interpreter
+-- ============================================================================
+
+fun interpret_forth_args(prog, args: grow): int =
+  let bc  = prog.bc
+  let mem = prog.mem
+  let ds  = grow.i32 4096
+  let rs  = grow.i32 4096
+  let cs  = grow.i32 4096
+  var ai = 0
+  for ai < args.len do ds[ai] = args[ai]; ai = ai + 1 end
+  var sp = args.len; var rp = 0; var csp = 0; var pc = 0
+  for true do
+    let ins = bc[pc]; let op = ins.op; let a = ins.a
+    if op < F_ADD then
+      if op == F_LIT then ds[sp] = a; sp = sp + 1; pc = pc + 1
+      else if op == F_DUP then ds[sp] = ds[sp - 1]; sp = sp + 1; pc = pc + 1
+      else if op == F_DROP then sp = sp - 1; pc = pc + 1
+      else if op == F_SWAP then let t = ds[sp - 1]; ds[sp - 1] = ds[sp - 2]; ds[sp - 2] = t; pc = pc + 1
+      else if op == F_OVER then ds[sp] = ds[sp - 2]; sp = sp + 1; pc = pc + 1
+      else if op == F_ROT then
+        let c = ds[sp - 1]; let b = ds[sp - 2]; let x = ds[sp - 3]
+        ds[sp - 3] = b; ds[sp - 2] = c; ds[sp - 1] = x; pc = pc + 1
+      else if op == F_NIP then ds[sp - 2] = ds[sp - 1]; sp = sp - 1; pc = pc + 1
+      else if op == F_TUCK then
+        let t = ds[sp - 1]; let b = ds[sp - 2]
+        ds[sp - 2] = t; ds[sp - 1] = b; ds[sp] = t; sp = sp + 1; pc = pc + 1
+      else if op == F_2DROP then sp = sp - 2; pc = pc + 1
+      else if op == F_TOR then sp = sp - 1; rs[rp] = ds[sp]; rp = rp + 1; pc = pc + 1
+      else if op == F_RFROM then rp = rp - 1; ds[sp] = rs[rp]; sp = sp + 1; pc = pc + 1
+      else if op == F_RFETCH then ds[sp] = rs[rp - 1]; sp = sp + 1; pc = pc + 1
+      else @.error ("bad forth op " .. str op) end
+    else
+      if op == F_ADD then sp = sp - 1; ds[sp - 1] = ds[sp - 1] + ds[sp]; pc = pc + 1
+      else if op == F_SUB then sp = sp - 1; ds[sp - 1] = ds[sp - 1] - ds[sp]; pc = pc + 1
+      else if op == F_MUL then sp = sp - 1; ds[sp - 1] = ds[sp - 1] * ds[sp]; pc = pc + 1
+      else if op == F_DIV then sp = sp - 1; ds[sp - 1] = int (ds[sp - 1] / ds[sp]); pc = pc + 1
+      else if op == F_MOD then sp = sp - 1; ds[sp - 1] = ds[sp - 1] % ds[sp]; pc = pc + 1
+      else if op == F_INC then ds[sp - 1] = ds[sp - 1] + 1; pc = pc + 1
+      else if op == F_DEC then ds[sp - 1] = ds[sp - 1] - 1; pc = pc + 1
+      else if op == F_MUL2 then ds[sp - 1] = ds[sp - 1] * 2; pc = pc + 1
+      else if op == F_ZEQ then ds[sp - 1] = if ds[sp - 1] == 0 then -1 else 0 end; pc = pc + 1
+      else if op == F_EQ then sp = sp - 1; ds[sp - 1] = if ds[sp - 1] == ds[sp] then -1 else 0 end; pc = pc + 1
+      else if op == F_LT then sp = sp - 1; ds[sp - 1] = if ds[sp - 1] < ds[sp] then -1 else 0 end; pc = pc + 1
+      else if op == F_GT then sp = sp - 1; ds[sp - 1] = if ds[sp - 1] > ds[sp] then -1 else 0 end; pc = pc + 1
+      else if op == F_CLOAD then ds[sp - 1] = int (mem[ds[sp - 1]]); pc = pc + 1
+      else if op == F_CSTORE then sp = sp - 2; mem[ds[sp + 1]] = ds[sp] & 255; pc = pc + 1
+      else if op == F_JZ then sp = sp - 1; if ds[sp] == 0 then pc = a else pc = pc + 1 end
+      else if op == F_JMP then pc = a
+      else if op == F_DO then rs[rp] = ds[sp - 2]; rs[rp + 1] = ds[sp - 1]; sp = sp - 2; rp = rp + 2; pc = pc + 1
+      else if op == F_LOOP then
+        let nx = rs[rp - 1] + 1
+        if nx < rs[rp - 2] then rs[rp - 1] = nx; pc = a
+        else rp = rp - 2; pc = pc + 1 end
+      else if op == F_I then ds[sp] = rs[rp - 1]; sp = sp + 1; pc = pc + 1
+      else if op == F_RECURSE then cs[csp] = pc + 1; csp = csp + 1; pc = 0
+      else if op == F_EXIT or op == F_HALT then
+        if csp == 0 then return ds[sp - 1]
+        else csp = csp - 1; pc = cs[csp] end
+      else @.error ("bad forth op " .. str op) end
+    end
+  end
+  0
+end
+
+fun interpret_forth(prog, arg0: int): int =
+  interpret_forth_args(prog, [arg0])
+end
+
+-- ============================================================================
+-- 3. Virtual-Stack Forth JIT on `lib/vtrace.qz`
+-- ============================================================================
+
+fun compile_forth_vtrace(prog, cap_v: int, fa_v: int) =
+  let DS_CAP = 6      -- r0..r5 cache data stack slots 0..5
+  let RS_CAP = 4      -- r6..r9 cache return stack slots 0..3
+  let bc     = prog.bc
+  let mem    = prog.mem
+  let ds_buf = grow.i32 64
+  let rs_buf = grow.i32 64
+
+  let m = vtrace.make([ nreg = 10, cap = cap_v, fuse_after = fa_v ], fun v do
+    let ins = bc[v.pc]; let op = ins.op; let a = ins.a
+    var sp = v.fact "sp"; if sp == nil then sp = 0 end
+    var rp = v.fact "rp"; if rp == nil then rp = 0 end
+
+    fun ds_op(slot: int): str =
+      if slot < DS_CAP then v.operand slot
+      else v.host ds_buf .. "[" .. str slot .. "]" end
+    end
+    fun rs_op(slot: int): str =
+      if slot < RS_CAP then v.operand (DS_CAP + slot)
+      else v.host rs_buf .. "[" .. str slot .. "]" end
+    end
+
+    fun push_const(val: int) =
+      if sp < DS_CAP then v.const(sp, val)
+      else v.exec(v.host ds_buf .. "[" .. str sp .. "] = " .. str val) end
+      sp = sp + 1; v.set_fact("sp", sp)
+    end
+    fun push_expr(tg, expr_s: str) =
+      if sp < DS_CAP then v.compute_as(sp, tg, expr_s)
+      else v.exec(v.host ds_buf .. "[" .. str sp .. "] = " .. expr_s) end
+      sp = sp + 1; v.set_fact("sp", sp)
+    end
+    fun set_ds_const(slot: int, val: int) =
+      if slot < DS_CAP then v.const(slot, val)
+      else v.exec(v.host ds_buf .. "[" .. str slot .. "] = " .. str val) end
+    end
+    fun set_ds_expr(slot: int, tg, expr_s: str) =
+      if slot < DS_CAP then v.compute_as(slot, tg, expr_s)
+      else v.exec(v.host ds_buf .. "[" .. str slot .. "] = " .. expr_s) end
+    end
+    fun ds_copy(dst: int, src: int) =
+      if dst < DS_CAP and src < DS_CAP then
+        v.move(dst, src)
+      else if src < DS_CAP and v.known src then
+        set_ds_const(dst, v.value src)
+      else
+        set_ds_expr(dst, (if src < DS_CAP then v.tag src else "int" end), ds_op src)
+      end
+    end
+    fun pop_val () =
+      sp = sp - 1; v.set_fact("sp", sp)
+      let is_k = sp < DS_CAP and v.known sp
+      let kv = if is_k then v.value sp else 0 end
+      let tg = if sp < DS_CAP then v.tag sp else "int" end
+      let op_s = ds_op sp
+      if sp < DS_CAP then v.clear sp end
+      [ is_k = is_k, val = kv, tag = tg, op = op_s ]
+    end
+
+    fun push_rs_from_ds(ds_slot: int) =
+      let dst = DS_CAP + rp
+      if rp < RS_CAP then
+        if ds_slot < DS_CAP then v.move(dst, ds_slot)
+        else v.compute_as(dst, "int", ds_op ds_slot) end
+      else
+        if ds_slot < DS_CAP and v.known ds_slot then
+          v.exec(v.host rs_buf .. "[" .. str rp .. "] = " .. str (v.value ds_slot))
+        else
+          v.exec(v.host rs_buf .. "[" .. str rp .. "] = " .. ds_op ds_slot)
+        end
+      end
+      rp = rp + 1; v.set_fact("rp", rp)
+    end
+
+    fun ds_bin(op_sym: str, kind: str) =
+      let rhs = pop_val ()
+      let ts = sp - 1
+      let lk = ts < DS_CAP and v.known ts
+      if lk and rhs.is_k then
+        let l = v.value ts; let r = rhs.val
+        let res = if kind == "+" then l + r
+                  else if kind == "-" then l - r
+                  else if kind == "*" then l * r
+                  else if kind == "/" then int (l / r)
+                  else l % r end
+        set_ds_const(ts, res)
+      else if kind == "+" and rhs.is_k and rhs.val == 0 then
+        nil
+      else if kind == "+" and lk and v.value ts == 0 then
+        let tg = if rhs.tag != nil then rhs.tag else "int" end
+        set_ds_expr(ts, tg, rhs.op)
+      else
+        let expr_s = if kind == "/" then "int (" .. ds_op ts .. " / " .. rhs.op .. ")"
+                     else ds_op ts .. " " .. op_sym .. " " .. rhs.op end
+        set_ds_expr(ts, "int", expr_s)
+      end
+    end
+
+    fun ds_cmp(op_sym: str, kind: str) =
+      let rhs = pop_val ()
+      let ts = sp - 1
+      let lk = ts < DS_CAP and v.known ts
+      if lk and rhs.is_k then
+        let l = v.value ts; let r = rhs.val
+        let b = if kind == "=" then l == r else if kind == "<" then l < r else l > r end
+        set_ds_const(ts, (if b then -1 else 0 end))
+      else
+        set_ds_expr(ts, "bool", ds_op ts .. " " .. op_sym .. " " .. rhs.op)
+      end
+    end
+
+    if op == F_LIT then
+      push_const a; v.advance ()
+    else if op == F_DUP then
+      ds_copy(sp, sp - 1); sp = sp + 1; v.set_fact("sp", sp); v.advance ()
+    else if op == F_DROP then
+      let _ = pop_val (); v.advance ()
+    else if op == F_SWAP then
+      if sp - 1 < DS_CAP then v.swap(sp - 1, sp - 2)
+      else
+        let ah = ds_op (sp - 2); let bh = ds_op (sp - 1)
+        set_ds_expr(sp - 2, "int", bh); set_ds_expr(sp - 1, "int", ah)
+      end
+      v.advance ()
+    else if op == F_OVER then
+      ds_copy(sp, sp - 2); sp = sp + 1; v.set_fact("sp", sp); v.advance ()
+    else if op == F_ROT then
+      if sp - 1 < DS_CAP then
+        -- [a, b, c] -> [b, c, a] via two adjacent swaps
+        v.swap(sp - 3, sp - 2); v.swap(sp - 2, sp - 1)
+      else
+        let xa = ds_op (sp - 3); let xb = ds_op (sp - 2); let xc = ds_op (sp - 1)
+        set_ds_expr(sp - 3, "int", xb); set_ds_expr(sp - 2, "int", xc); set_ds_expr(sp - 1, "int", xa)
+      end
+      v.advance ()
+    else if op == F_NIP then
+      ds_copy(sp - 2, sp - 1)
+      let _ = pop_val (); v.advance ()
+    else if op == F_TUCK then
+      -- [a, b] -> [b, a, b]
+      ds_copy(sp, sp - 1)
+      if sp - 1 < DS_CAP then v.swap(sp - 2, sp - 1)
+      else let xa = ds_op (sp - 2); let xb = ds_op (sp - 1); set_ds_expr(sp - 2, "int", xb); set_ds_expr(sp - 1, "int", xa) end
+      sp = sp + 1; v.set_fact("sp", sp); v.advance ()
+    else if op == F_2DROP then
+      let _ = pop_val (); let _ = pop_val (); v.advance ()
+    else if op == F_TOR then
+      push_rs_from_ds (sp - 1)
+      let _ = pop_val (); v.advance ()
+    else if op == F_RFROM then
+      rp = rp - 1; v.set_fact("rp", rp)
+      let src = DS_CAP + rp
+      if sp < DS_CAP and rp < RS_CAP then v.move(sp, src)
+      else if rp < RS_CAP and v.known src then v.const(sp, v.value src)
+      else push_expr("int", rs_op rp) end
+      if sp < DS_CAP and rp < RS_CAP then sp = sp + 1; v.set_fact("sp", sp)
+      else if rp < RS_CAP and v.known src then sp = sp + 1; v.set_fact("sp", sp) end
+      if rp < RS_CAP then v.clear src end
+      v.advance ()
+    else if op == F_RFETCH then
+      let s = rp - 1
+      if sp < DS_CAP and s < RS_CAP then
+        v.move(sp, DS_CAP + s); sp = sp + 1; v.set_fact("sp", sp)
+      else
+        push_expr("int", rs_op s)
+      end
+      v.advance ()
+    else if op == F_ADD then ds_bin("+", "+"); v.advance ()
+    else if op == F_SUB then ds_bin("-", "-"); v.advance ()
+    else if op == F_MUL then ds_bin("*", "*"); v.advance ()
+    else if op == F_DIV then ds_bin("/", "/"); v.advance ()
+    else if op == F_MOD then ds_bin("%", "%"); v.advance ()
+    else if op == F_INC then
+      let ts = sp - 1
+      if ts < DS_CAP and v.known ts then v.const(ts, v.value ts + 1)
+      else set_ds_expr(ts, "int", ds_op ts .. " + 1") end
+      v.advance ()
+    else if op == F_DEC then
+      let ts = sp - 1
+      if ts < DS_CAP and v.known ts then v.const(ts, v.value ts - 1)
+      else set_ds_expr(ts, "int", ds_op ts .. " - 1") end
+      v.advance ()
+    else if op == F_MUL2 then
+      let ts = sp - 1
+      if ts < DS_CAP and v.known ts then v.const(ts, v.value ts * 2)
+      else set_ds_expr(ts, "int", ds_op ts .. " * 2") end
+      v.advance ()
+    else if op == F_ZEQ then
+      let ts = sp - 1
+      if ts < DS_CAP and v.known ts then set_ds_const(ts, (if v.value ts == 0 then -1 else 0 end))
+      else set_ds_expr(ts, "bool", ds_op ts .. " == 0") end
+      v.advance ()
+    else if op == F_EQ  then ds_cmp("==", "="); v.advance ()
+    else if op == F_LT  then ds_cmp("<", "<"); v.advance ()
+    else if op == F_GT  then ds_cmp(">", ">"); v.advance ()
+    else if op == F_CLOAD then
+      let ts = sp - 1
+      set_ds_expr(ts, "int", v.host mem .. "[" .. ds_op ts .. "]")
+      v.advance ()
+    else if op == F_CSTORE then
+      let addr = pop_val ()
+      let val_v = pop_val ()
+      let val_s = if val_v.is_k then str (val_v.val) else val_v.op end
+      v.exec(v.host mem .. "[" .. addr.op .. "] = " .. val_s)
+      v.advance ()
+    else if op == F_JZ then
+      let cnd = pop_val ()
+      if cnd.is_k then
+        if cnd.val == 0 then v.jump a else v.advance () end
+      else if cnd.tag == "bool" then
+        v.branch("not (" .. cnd.op .. ")", a); v.advance ()
+      else
+        v.branch(cnd.op .. " == 0", a); v.advance ()
+      end
+    else if op == F_JMP then
+      v.jump a
+    else if op == F_DO then
+      push_rs_from_ds (sp - 2)
+      push_rs_from_ds (sp - 1)
+      let _ = pop_val (); let _ = pop_val ()
+      v.advance ()
+    else if op == F_LOOP then
+      let islot = rp - 1
+      let lslot = rp - 2
+      if islot < RS_CAP then
+        let ireg = DS_CAP + islot
+        if v.known ireg then v.const(ireg, v.value ireg + 1)
+        else v.compute_as(ireg, "int", v.operand ireg .. " + 1") end
+      else
+        let rh = v.host rs_buf
+        v.exec(rh .. "[" .. str islot .. "] = " .. rh .. "[" .. str islot .. "] + 1")
+      end
+      let cur_i = rs_op islot
+      let cur_l = rs_op lslot
+      if islot < RS_CAP and lslot < RS_CAP and v.known (DS_CAP + islot) and v.known (DS_CAP + lslot) then
+        if v.value (DS_CAP + islot) < v.value (DS_CAP + lslot) then v.jump a
+        else
+          v.clear (DS_CAP + lslot); v.clear (DS_CAP + islot)
+          rp = rp - 2; v.set_fact("rp", rp); v.advance ()
+        end
+      else
+        v.branch(cur_i .. " < " .. cur_l, a)
+        if lslot < RS_CAP then v.clear (DS_CAP + lslot) end
+        if islot < RS_CAP then v.clear (DS_CAP + islot) end
+        rp = rp - 2; v.set_fact("rp", rp); v.advance ()
+      end
+    else if op == F_I then
+      let s = rp - 1
+      if sp < DS_CAP and s < RS_CAP then
+        v.move(sp, DS_CAP + s); sp = sp + 1; v.set_fact("sp", sp)
+      else
+        push_expr("int", rs_op s)
+      end
+      v.advance ()
+    else if op == F_HALT then
+      v.halt (ds_op (sp - 1))
+    else
+      @.error ("forth_vtrace: unknown op " .. str op)
+    end
+  end)
+
+  let fn0 = m.entry_with(0, fun sv do
+    sv.set_fact("sp", 1)
+    sv.set_fact("rp", 0)
+  end)
+  [
+    machine = m,
+    call1   = fun (x: int): int do fn0(x, 0, 0, 0, 0, 0, 0, 0, 0, 0) end
+  ]
+end
+
+-- ============================================================================
+-- 4. Exact Same Forth Benchmarks as `examples/forth_direct.qz`
+-- ============================================================================
+
+let PROG_SUM_SQ =
+  ": sq dup * ; " ..
+  ": sum_sq " ..
+  "  0 >r " ..
+  "  begin dup 0 > while " ..
+  "    dup sq r> + >r " ..
+  "    1- " ..
+  "  repeat " ..
+  "  drop r> ; " ..
+  "sum_sq"
+
+let PROG_GCD_SUM =
+  ": gcd " ..
+  "  begin dup while " ..
+  "    tuck mod " ..
+  "  repeat " ..
+  "  drop ; " ..
+  ": gcd_sum " ..
+  "  0 >r " ..
+  "  begin dup 0 > while " ..
+  "    dup 1234567 gcd r> + >r " ..
+  "    1- " ..
+  "  repeat " ..
+  "  drop r> ; " ..
+  "gcd_sum"
+
+let PROG_COLLATZ =
+  ": collatz_steps " ..
+  "  0 >r " ..
+  "  begin dup 1 > while " ..
+  "    dup 2 mod 0= if " ..
+  "      2 / " ..
+  "    else " ..
+  "      3 * 1+ " ..
+  "    then " ..
+  "    r> 1+ >r " ..
+  "  repeat " ..
+  "  drop r> ; " ..
+  ": collatz_sum " ..
+  "  0 >r " ..
+  "  begin dup 0 > while " ..
+  "    dup collatz_steps r> + >r " ..
+  "    1- " ..
+  "  repeat " ..
+  "  drop r> ; " ..
+  "collatz_sum"
+
+let PROG_SIEVE =
+  "8192 constant size " ..
+  "create flags size allot " ..
+  ": do-prime " ..
+  "  size 0 do 1 flags i + c! loop " ..
+  "  0 " ..
+  "  size 0 do " ..
+  "    flags i + c@ if " ..
+  "      i 2* 3 + dup i + " ..
+  "      begin dup size < while " ..
+  "        0 over flags + c! " ..
+  "        over + " ..
+  "      repeat " ..
+  "      2drop 1+ " ..
+  "    then " ..
+  "  loop ; " ..
+  ": bench " ..
+  "  0 swap 0 do drop do-prime loop ; " ..
+  "bench"
+
+fun ms_str(sec: dbl): str =
+  let tenths = int (sec * 10000.0 + 0.5)
+  let whole = int (tenths / 10)
+  let frac = tenths - whole * 10
+  str whole .. "." .. str frac .. " ms"
+end
+
+fun ratio_str(a: dbl, b: dbl): str =
+  if b <= 0.0 then "inf"
+  else
+    let x10 = int ((a / b) * 10.0 + 0.5)
+    let whole = int (x10 / 10)
+    let frac = x10 - whole * 10
+    str whole .. "." .. str frac .. "x"
+  end
+end
+
+fun run_forth_bench(name: str, src: str, arg: int, expected: int, direct_ms: dbl) =
+  let prog_int = compile_forth_to_bc src
+  let ti0 = @sys.clock ()
+  let ri = interpret_forth(prog_int, arg)
+  let t_int = @sys.clock () - ti0
+  if ri != expected then @.error (name .. " interp mismatch: " .. str ri) end
+
+  let prog_jit = compile_forth_to_bc src
+  let jit = compile_forth_vtrace(prog_jit, CAP_V, 1)
+  let tc0 = @sys.clock ()
+  let rc = jit.call1 arg
+  let t_cold = @sys.clock () - tc0
+  if rc != expected then @.error (name .. " jit cold mismatch: " .. str rc) end
+
+  let tw0 = @sys.clock ()
+  let rw = jit.call1 arg
+  let t_warm = @sys.clock () - tw0
+  if rw != expected then @.error (name .. " jit warm mismatch: " .. str rw) end
+
+  let st = jit.machine.stats
+  let vs_int = ratio_str(t_int, t_warm)
+  let dir_s = if direct_ms > 0.0 then " | forth_direct=" .. ms_str (direct_ms / 1000.0) else "" end
+  print ("  " .. name .. " = " .. str rw ..
+         " | interp=" .. ms_str t_int ..
+         " | cold=" .. ms_str t_cold ..
+         " | warm=" .. ms_str t_warm ..
+         " (" .. vs_int .. " vs interp" .. dir_s .. ")" ..
+         " [v=" .. str (st.versions) .. ", fuse=" .. str (st.fusions) .. ", flat=" .. str (st.flat_fallbacks) .. "]")
+  if SHOW then
+    print ("  --- Traces for " .. name .. " ---")
+    jit.machine.show ()
+  end
+  nil
+end
+
+print ("=== Virtual-Stack Forth JIT (`lib/vtrace.qz`, cap=" .. str CAP_V .. ") ===")
+run_forth_bench("sum_sq(1000)       ", PROG_SUM_SQ,  1000,   333833500, 0.0)
+run_forth_bench("gcd_sum(200000)    ", PROG_GCD_SUM, 200000, 592724,    11.0)
+run_forth_bench("collatz_sum(100000)", PROG_COLLATZ, 100000, 10753840,  78.6)
+run_forth_bench("sieve (8192 x 1000)", PROG_SIEVE,   1000,   1899,      76.5)
+
+-- ============================================================================
+-- 5. Recursive Forth JIT (`@`-Hook API + `whole_function` + `self_func` + `tailcall`)
+-- ============================================================================
+
+fun compile_forth_rec_vtrace(prog, arity: int, cap_v: int) =
+  let bc = prog.bc
+  let m =
+    vtrace.cap cap_v:
+    eager:
+    machine:
+      let ds = regs 3
+      let self_fn = self_func ()
+
+      fun get_sp () =
+        let f = fact "sp"
+        if f == nil then arity else f end
+      end
+      fun set_sp(sp: int) = set_fact("sp", sp)
+
+      step fun pc do
+        let ins = bc[pc]; let op = ins.op; let a = ins.a
+        let sp = get_sp ()
+        if op == F_LIT then
+          ds[sp] = a; set_sp (sp + 1); next ()
+        else if op == F_DUP then
+          ds[sp] = ds[sp - 1]; set_sp (sp + 1); next ()
+        else if op == F_DROP then
+          ds[sp - 1]:clear (); set_sp (sp - 1); next ()
+        else if op == F_SWAP then
+          ds[sp - 1]:swap (ds[sp - 2]); next ()
+        else if op == F_OVER then
+          ds[sp] = ds[sp - 2]; set_sp (sp + 1); next ()
+        else if op == F_ROT then
+          ds[sp - 3]:swap (ds[sp - 2]); ds[sp - 2]:swap (ds[sp - 1]); next ()
+        else if op == F_NIP then
+          ds[sp - 2] = ds[sp - 1]; ds[sp - 1]:clear (); set_sp (sp - 1); next ()
+        else if op == F_ADD then
+          ds[sp - 2] = ds[sp - 2] + ds[sp - 1]; ds[sp - 1]:clear (); set_sp (sp - 1); next ()
+        else if op == F_SUB then
+          ds[sp - 2] = ds[sp - 2] - ds[sp - 1]; ds[sp - 1]:clear (); set_sp (sp - 1); next ()
+        else if op == F_MUL then
+          ds[sp - 2] = ds[sp - 2] * ds[sp - 1]; ds[sp - 1]:clear (); set_sp (sp - 1); next ()
+        else if op == F_INC then
+          ds[sp - 1] = ds[sp - 1] + 1; next ()
+        else if op == F_DEC then
+          ds[sp - 1] = ds[sp - 1] - 1; next ()
+        else if op == F_ZEQ then
+          ds[sp - 1] = (ds[sp - 1] == 0); next ()
+        else if op == F_EQ then
+          ds[sp - 2] = (ds[sp - 2] == ds[sp - 1]); ds[sp - 1]:clear (); set_sp (sp - 1); next ()
+        else if op == F_LT then
+          ds[sp - 2] = (ds[sp - 2] < ds[sp - 1]); ds[sp - 1]:clear (); set_sp (sp - 1); next ()
+        else if op == F_GT then
+          ds[sp - 2] = (ds[sp - 2] > ds[sp - 1]); ds[sp - 1]:clear (); set_sp (sp - 1); next ()
+        else if op == F_JZ then
+          let cnd = ds[sp - 1]
+          set_sp (sp - 1)
+          if cnd:known then
+            let taken = if cnd:tag == "bool" then not (cnd:value) else cnd:value == 0 end
+            cnd:clear ()
+            if taken then jump a else next () end
+          else
+            if cnd:tag == "bool" then
+              if not cnd then cnd:clear (); jump a end
+            else
+              if cnd == 0 then cnd:clear (); jump a end
+            end
+            cnd:clear ()
+            next ()
+          end
+        else if op == F_JMP then
+          jump a
+        else if op == F_EXIT or op == F_HALT then
+          halt (ds[sp - 1])
+        else if op == F_RECURSE then
+          let is_tail = (pc + 1 < bc.len) and (bc[pc + 1].op == F_EXIT or bc[pc + 1].op == F_HALT)
+          if arity == 1 then
+            if is_tail then tailcall(self_fn, ds[sp - 1], 0, 0)
+            else ds[sp - 1] = self_fn(ds[sp - 1], 0, 0); next () end
+          else
+            if is_tail then tailcall(self_fn, ds[sp - 2], ds[sp - 1], 0)
+            else
+              ds[sp - 2] = self_fn(ds[sp - 2], ds[sp - 1], 0)
+              ds[sp - 1]:clear ()
+              set_sp (sp - 1)
+              next ()
+            end
+          end
+        else
+          @.error ("forth_vtrace(rec): unknown op " .. str op)
+        end
+      end
+    end end end
+
+  let fn0 = m:entry 0
+  [
+    machine = m,
+    call1   = fun (x: int): int do fn0(x, 0, 0) end,
+    call2   = fun (a: int, b: int): int do fn0(a, b, 0) end
+  ]
+end
+
+let PROG_FIB =
+  ": fib ( n -- fib[n] ) " ..
+  "  dup 2 < if exit then " ..
+  "  dup 1- recurse " ..
+  "  swap 2 - recurse + ; " ..
+  "fib"
+
+let PROG_ACK =
+  ": ack ( m n -- a ) " ..
+  "  over 0= if nip 1+ exit then " ..
+  "  dup 0= if drop 1- 1 recurse exit then " ..
+  "  over 1- rot rot 1- recurse recurse ; " ..
+  "ack"
+
+fun q_fib(n: int): int =
+  if n < 2 then n else q_fib (n - 1) + q_fib (n - 2) end
+end
+
+fun q_ack(m: int, n: int): int =
+  if m == 0 then n + 1
+  else if n == 0 then q_ack(m - 1, 1)
+  else q_ack(m - 1, q_ack(m, n - 1)) end
+end
+
+fun run_forth_rec_bench(name: str, src: str, arity: int, s_args: grow, s_exp: int, b_args: grow, b_exp: int, nat_fn, direct_ms: dbl) =
+  let prog_int = compile_forth_to_bc src
+  let ri = interpret_forth_args(prog_int, s_args)
+  if ri != s_exp then @.error (name .. " interp sanity mismatch: " .. str ri) end
+
+  let tn0 = @sys.clock ()
+  let rn = nat_fn b_args
+  let t_nat = @sys.clock () - tn0
+  if rn != b_exp then @.error (name .. " native mismatch: " .. str rn) end
+
+  let prog_jit = compile_forth_to_bc src
+  let jit = compile_forth_rec_vtrace(prog_jit, arity, CAP_V)
+  let invoke = fun args do if arity == 1 then jit.call1 (args[0]) else jit.call2(args[0], args[1]) end end
+
+  let tc0 = @sys.clock ()
+  let rc = invoke b_args
+  let t_cold = @sys.clock () - tc0
+  if rc != b_exp then @.error (name .. " jit cold mismatch: " .. str rc) end
+
+  let tw0 = @sys.clock ()
+  let rw = invoke b_args
+  let t_warm = @sys.clock () - tw0
+  if rw != b_exp then @.error (name .. " jit warm mismatch: " .. str rw) end
+
+  let st = jit.machine:stats ()
+  let vs_nat = ratio_str(t_warm, t_nat)
+  print ("  " .. name .. " = " .. str rw ..
+         " | native=" .. ms_str t_nat ..
+         " | cold=" .. ms_str t_cold ..
+         " | warm=" .. ms_str t_warm ..
+         " (" .. vs_nat .. " of native | forth_direct=" .. ms_str (direct_ms / 1000.0) .. ")" ..
+         " [v=" .. str (st.versions) .. ", fuse=" .. str (st.fusions) .. ", flat=" .. str (st.flat_fallbacks) .. "]")
+  if SHOW then
+    print ("  --- Traces for " .. name .. " ---")
+    jit.machine:show ()
+  end
+  nil
+end
+
+print ""
+print "=== Recursive Forth JIT (`@`-Hook API + `whole_function` + native stack + `tailcall`) ==="
+run_forth_rec_bench("fib(35)            ", PROG_FIB, 1, [20],   6765, [35],   9227465, (fun a do q_fib (a[0]) end),       428.6)
+run_forth_rec_bench("ack(3, 9)          ", PROG_ACK, 2, [3, 4], 125,  [3, 9], 4093,    (fun a do q_ack(a[0], a[1]) end), 170.2)

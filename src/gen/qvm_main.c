@@ -191,6 +191,7 @@ int main(int argc, char **argv) {
   gc_set_loading(0);
   gc_enabled = 1;
   double t0 = now_s();
+  Val rv = V_NIL;
   if (use_stack != 0) {
     svm_load(prog);
   } else {
@@ -198,8 +199,8 @@ int main(int argc, char **argv) {
       jit_load(prog);
     }
   }
-  Val _ = jit_run(prog);
-  (void)_;
+  rv = jit_run(prog);
+  (void)rv;
   double t1 = now_s();
   if (show_time != 0) {
     fprintf(stderr, "time: %.3f s\n", t1 - t0);

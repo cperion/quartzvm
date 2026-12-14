@@ -1,0 +1,130 @@
+-- t162: Polyvariant green-argument host call specialization (@.interpret at CALL_STATIC / TAILCALL_STATIC)
+
+let OP_LT_J  = 1   -- if r0 < a then pc = b else pc = pc + 3
+let OP_SUBI  = 2   -- push (r0 - a)
+let OP_CALL  = 3   -- pop arg; call fn[a]; push rv
+let OP_ADD   = 4   -- pop rhs, lhs; push lhs + rhs
+let OP_RET   = 5   -- return top
+let OP_RET_K = 6   -- return a
+let OP_EQ_J  = 7   -- if r0 == a then pc = b else pc = pc + 3
+let OP_TCALL = 8   -- tail-call fn[a] with top
+
+fun mk_prog(fns_list) =
+  let g = grow.val ()
+  var i = 0
+  for i < fns_list.len do
+    let f = fns_list[i]
+    let c = grow.i32 ()
+    var k = 0
+    for k < f.len do c:push (f[k]); k = k + 1 end
+    g:push (@.freeze [ code = @.freeze c ])
+    i = i + 1
+  end
+  @.freeze g
+end
+
+fun exec_vm(fns, fn_in, pc_in, arg0) =
+  let fn = @.interpret fn_in
+  var pc = @.interpret pc_in
+  var r0 = arg0
+  var s0 = 0
+  var s1 = 0
+  var sp = 0
+  for true do
+    pc = @.interpret(fn, pc)
+    let code = fn.code
+    let op = code[pc]
+    let a  = code[pc + 1]
+    let b  = code[pc + 2]
+    if op == OP_LT_J then
+      if r0 < a then pc = b else pc = pc + 3 end
+    else if op == OP_EQ_J then
+      if r0 == a then pc = b else pc = pc + 3 end
+    else if op == OP_SUBI then
+      let v = r0 - a
+      if sp == 0 then s0 = v else s1 = v end
+      sp = sp + 1
+      pc = pc + 3
+    else if op == OP_CALL then
+      sp = sp - 1
+      let av = if sp == 0 then s0 else s1 end
+      let sub = fns[a]
+      let rv = exec_vm(fns, @.interpret sub, @.interpret 0, av)
+      if sp == 0 then s0 = rv else s1 = rv end
+      sp = sp + 1
+      pc = pc + 3
+    else if op == OP_TCALL then
+      sp = sp - 1
+      let av = if sp == 0 then s0 else s1 end
+      let sub = fns[a]
+      return exec_vm(fns, @.interpret sub, @.interpret 0, av)
+    else if op == OP_ADD then
+      let sum = s0 + s1
+      s0 = sum
+      sp = 1
+      pc = pc + 3
+    else if op == OP_RET then
+      return if sp == 0 then r0 else s0 end
+    else if op == OP_RET_K then
+      return a
+    end
+  end
+end
+
+-- Mixed green constant + int + dbl + table shape
+fun mix_step(op, x: int, y: dbl, cfg) =
+  let gop = @.interpret op
+  if gop == 1 then int (dbl (x * cfg.scale) + y)
+  else if gop == 2 then int (dbl (x + cfg.bias) * y)
+  else 0 end
+end
+
+fun mix_driver(n: int, cfg) =
+  var acc = 0
+  var i = 0
+  for i < n do
+    let a = mix_step(@.interpret 1, i, 2.5, cfg)
+    let b = mix_step(@.interpret 2, i, 1.5, cfg)
+    acc = acc + a + b
+    i = i + 1
+  end
+  acc
+end
+
+-- fn 0: fib(n) -> if n < 2 return n; return fib(n-1) + fib(n-2)
+let p_fib = mk_prog [
+  [
+    OP_LT_J, 2, 18,
+    OP_SUBI, 1, 0,
+    OP_CALL, 0, 0,
+    OP_SUBI, 2, 0,
+    OP_CALL, 0, 0,
+    OP_ADD,  0, 0,
+    OP_RET,  0, 0,
+    OP_RET,  0, 0
+  ]
+]
+
+-- Mutual recursion + tailcall: fn 0 = is_even, fn 1 = is_odd
+let p_mut = mk_prog [
+  [
+    OP_EQ_J,  0, 9,
+    OP_SUBI,  1, 0,
+    OP_TCALL, 1, 0,
+    OP_RET_K, 1, 0
+  ],
+  [
+    OP_EQ_J,  0, 9,
+    OP_SUBI,  1, 0,
+    OP_TCALL, 0, 0,
+    OP_RET_K, 0, 0
+  ]
+]
+
+print (exec_vm(p_fib, @.interpret (p_fib[0]), @.interpret 0, 20))
+print (exec_vm(p_mut, @.interpret (p_mut[0]), @.interpret 0, 100))
+print (exec_vm(p_mut, @.interpret (p_mut[1]), @.interpret 0, 99))
+print (exec_vm(p_mut, @.interpret (p_mut[0]), @.interpret 0, 17))
+
+let cfg = [ scale = 3, bias = 5 ]
+print (mix_driver(100, cfg))

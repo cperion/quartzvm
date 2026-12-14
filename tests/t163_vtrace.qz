@@ -1,0 +1,650 @@
+-- t163: `lib.vtrace` micro-library (version-cycle trace fusion, nested loops, refusion, `host`, `guard`, `fact`, wide `nreg`)
+
+import lib.vtrace
+import lib.vtrace_ast
+
+-- 1. 2-register tight sum loop (10,000 iters -> 30000, 1 fusion, 0 flat fallbacks)
+let m_sum = vtrace.make([ nreg = 2, cap = 2, fuse_after = 0 ], fun v do
+  if v.pc == 0 then v.const(0, 0); v.const(1, 0); v.advance ()
+  else if v.pc == 1 then
+    if v.known 1 then
+      if v.value 1 >= 10000 then v.jump 4 else v.advance () end
+    else
+      v.branch(v.operand 1 .. " >= 10000", 4); v.advance ()
+    end
+  else if v.pc == 2 then
+    if v.known 0 then v.const(0, v.value 0 + 3) else v.compute(0, v.operand 0 .. " + 3") end
+    if v.known 1 then v.const(1, v.value 1 + 1) else v.compute(1, v.operand 1 .. " + 1") end
+    v.jump 1
+  else
+    v.halt (v.operand 0)
+  end
+end)
+let sum_res = (m_sum.entry 0)(0, 0)
+print ("sum=" .. str sum_res .. " fusions=" .. str (m_sum.stats.fusions) .. " flat=" .. str (m_sum.stats.flat_fallbacks))
+
+-- 2. Nested prime count (< 10,000 -> 1229, 0 flat fallbacks)
+let P_PRIMES = [
+  [1, 0, 1, 0], [1, 1, 3, 0], [5, 1, 10000, 13], [1, 2, 3, 0],
+  [3, 3, 2, 2], [7, 3, 1, 10], [4, 3, 1, 2], [8, 3, 11, 0], [2, 2, 2, 0], [9, 4, 0, 0],
+  [2, 0, 1, 0], [2, 1, 2, 0], [9, 2, 0, 0], [10, 0, 0, 0]
+]
+fun make_4reg_translator(prog: grow) =
+  fun v do
+    let ins = prog[v.pc]
+    let op = ins[0]; let a = ins[1]; let b = ins[2]; let c = ins[3]
+    if op == 1 then v.const(a, b); v.advance ()
+    else if op == 2 then
+      if v.known a then v.const(a, v.value a + b) else v.compute(a, v.operand a .. " + " .. str b) end
+      v.advance ()
+    else if op == 3 then
+      if v.known b and v.known c then v.const(a, v.value b * v.value c) else v.compute(a, v.operand b .. " * " .. v.operand c) end
+      v.advance ()
+    else if op == 4 then
+      if v.known b and v.known c then v.const(a, v.value b % v.value c) else v.compute(a, v.operand b .. " % " .. v.operand c) end
+      v.advance ()
+    else if op == 5 then
+      if v.known a then if v.value a >= b then v.jump c else v.advance () end
+      else v.branch(v.operand a .. " >= " .. str b, c); v.advance () end
+    else if op == 6 then
+      if v.known a and v.known b then if v.value a >= v.value b then v.jump c else v.advance () end
+      else v.branch(v.operand a .. " >= " .. v.operand b, c); v.advance () end
+    else if op == 7 then
+      if v.known a and v.known b then if v.value a > v.value b then v.jump c else v.advance () end
+      else v.branch(v.operand a .. " > " .. v.operand b, c); v.advance () end
+    else if op == 8 then
+      if v.known a then if v.value a == 0 then v.jump b else v.advance () end
+      else v.branch(v.operand a .. " == 0", b); v.advance () end
+    else if op == 9 then v.jump a
+    else if op == 10 then v.halt (v.operand a) end
+  end
+end
+
+let m_primes = vtrace.make([ nreg = 4, cap = 2, fuse_after = 4 ], make_4reg_translator P_PRIMES)
+let prime_res = (m_primes.entry 0)(0, 0, 0, 0)
+print ("primes=" .. str prime_res .. " flat=" .. str (m_primes.stats.flat_fallbacks))
+
+-- 3. Two-phase loop (2000 iters, cold arm fires at 1000 -> 10000 + refusions >= 1)
+let P_TWO = [
+  [1, 0, 0, 0], [1, 1, 0, 0], [5, 1, 2000, 9], [5, 1, 1000, 6],
+  [2, 0, 3, 0], [9, 7, 0, 0], [2, 0, 7, 0], [2, 1, 1, 0], [9, 2, 0, 0], [10, 0, 0, 0]
+]
+let m_two = vtrace.make([ nreg = 4, cap = 2, fuse_after = 4 ], make_4reg_translator P_TWO)
+let two_res = (m_two.entry 0)(0, 0, 0, 0)
+print ("two_phase=" .. str two_res .. " refusions=" .. str (m_two.stats.refusions))
+
+-- 4. `v.host` grow array sum (0..99 -> 4950) on 3 registers (acc=0, i=1, n=2)
+let arr = grow.i32 100
+var ai = 0
+for ai < 100 do arr[ai] = ai; ai = ai + 1 end
+let m_host = vtrace.make([ nreg = 3, cap = 2, fuse_after = 2 ], fun v do
+  if v.pc == 0 then v.const(0, 0); v.const(1, 0); v.advance ()
+  else if v.pc == 1 then
+    if v.known 1 and v.known 2 then
+      if v.value 1 >= v.value 2 then v.jump 4 else v.advance () end
+    else
+      v.branch(v.operand 1 .. " >= " .. v.operand 2, 4); v.advance ()
+    end
+  else if v.pc == 2 then
+    let h = v.host arr
+    v.compute(0, v.operand 0 .. " + " .. h .. "[" .. v.operand 1 .. "]")
+    v.compute(1, v.operand 1 .. " + 1")
+    v.jump 1
+  else
+    v.halt (v.operand 0)
+  end
+end)
+let host_res = (m_host.entry 0)(0, 0, 100)
+print ("host_sum=" .. str host_res)
+
+-- 5. Polymorphic `v.guard` (`int` -> 3000, `dbl` -> 500.0 on the same machine) + `v.fact` via `entry_with`
+fun guard_num(v, r: int) =
+  let tg = v.tag r
+  if tg == nil then
+    v.guard(v.operand r .. " is int", v.pc, fun tv do tv.set_tag(r, "dbl") end)
+    v.set_tag(r, "int")
+    "int"
+  else if tg == "dbl" then
+    v.guard(v.operand r .. " is dbl", v.pc, fun tv do tv.set_tag(r, "dyn") end)
+    "dbl"
+  else
+    tg
+  end
+end
+
+let m_poly = vtrace.make([ nreg = 4, cap = 8, fuse_after = 2 ], fun v do
+  if v.pc == 0 then
+    v.branch(v.operand 1 .. " >= " .. v.operand 2, 3); v.advance ()
+  else if v.pc == 1 then
+    let _ = guard_num(v, 0)
+    let _ = guard_num(v, 3)
+    let sc = v.fact "scale"
+    let mul_s = if sc != nil then str sc else "1" end
+    v.compute(0, v.operand 0 .. " + " .. v.operand 3 .. " * " .. mul_s)
+    v.compute(1, v.operand 1 .. " + 1")
+    v.jump 0
+  else
+    v.halt (v.operand 0)
+  end
+end)
+let fn_p1 = m_poly.entry 0
+let fn_p2 = m_poly.entry_with(0, fun sv do sv.set_fact("scale", 2) end)
+let p_int = fn_p1(0, 0, 1000, 3)
+let p_dbl = fn_p1(0.0, 0, 1000, 0.5)
+let p_scl = fn_p2(0, 0, 100, 5)
+print ("poly=" .. str p_int .. "," .. str p_dbl .. "," .. str p_scl)
+
+-- 6. Parallel-safe `v.swap` in fused loop (`a, b = b, a + b`, 20 steps -> fib(20) = 6765) + `cap` preserves `facts`
+let m_swap = vtrace.make([ nreg = 3, cap = 1, fuse_after = 1 ], fun v do
+  if v.pc == 0 then
+    v.branch(v.operand 2 .. " <= 0", 2); v.advance ()
+  else if v.pc == 1 then
+    v.swap(0, 1)
+    let mul = v.fact "mul"
+    let step = if mul != nil then str mul else "1" end
+    v.compute(1, "(" .. v.operand 0 .. " + " .. v.operand 1 .. ") * " .. step)
+    v.compute(2, v.operand 2 .. " - 1")
+    v.jump 0
+  else
+    v.halt (v.operand 0)
+  end
+end)
+let fib20 = (m_swap.entry 0)(0, 1, 20)
+let doubled_swap = (m_swap.entry_with(0, fun sv do sv.set_fact("mul", 2) end))(1, 1, 3)
+print ("swap_fib=" .. str fib20 .. "," .. str doubled_swap)
+
+-- 7. Wide `nreg = 10` (`__R9__` multi-digit token) + 3-level nested & sequential loops (3 * (2*1 + 2*2*10) = 126)
+let m_nested3 = vtrace.make([ nreg = 10, cap = 4, fuse_after = 0 ], fun v do
+  if v.pc == 0 then v.branch(v.operand 0 .. " >= 3", 12); v.jump 1
+  else if v.pc == 1 then v.compute(1, "0"); v.jump 2
+  else if v.pc == 2 then v.branch(v.operand 1 .. " >= 2", 5); v.jump 3
+  else if v.pc == 3 then v.compute(9, v.operand 9 .. " + 1"); v.compute(1, v.operand 1 .. " + 1"); v.jump 2
+  else if v.pc == 5 then v.compute(2, "0"); v.jump 6
+  else if v.pc == 6 then v.branch(v.operand 2 .. " >= 2", 11); v.jump 7
+  else if v.pc == 7 then v.compute(3, "0"); v.jump 8
+  else if v.pc == 8 then v.branch(v.operand 3 .. " >= 2", 10); v.jump 9
+  else if v.pc == 9 then v.compute(9, v.operand 9 .. " + 10"); v.compute(3, v.operand 3 .. " + 1"); v.jump 8
+  else if v.pc == 10 then v.compute(2, v.operand 2 .. " + 1"); v.jump 6
+  else if v.pc == 11 then v.compute(0, v.operand 0 .. " + 1"); v.jump 0
+  else v.halt (v.operand 9)
+  end
+end)
+let nested3_res = (m_nested3.entry 0)(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+print ("nested3_nreg10=" .. str nested3_res .. "," .. str (m_nested3.stats.flat_fallbacks))
+
+-- 8. Idiomatic `@`-hook API (`vtrace.cap`/`eager`/`machine`, `@named reg`/`local`, `@if`/`@while`/`@assign`, `@get`/`@set`, `guard`)
+let out_arr = grow.i32 5
+let m_dsl =
+  vtrace.cap 4:
+  eager:
+  machine:
+    reg acc = 0
+    reg idx = 0
+    reg lim = 0
+    reg x   = 0
+    let ha  = host arr
+    let ho  = host out_arr
+
+    step fun pc do
+      if pc == 0 then
+        acc = 0
+        idx = 0
+        next ()
+      else if pc == 1 then
+        if idx >= lim then jump 4 end
+        next ()
+      else if pc == 2 then
+        if x:tag == nil then
+          guard (x:is_int) pc:
+            x:set_tag "dbl"
+          end
+          x:set_tag "int"
+        end
+        if idx < 5 then
+          var local k = idx
+          for k < 5 do
+            ho[k] = k * 2
+            k = k + 1
+          end
+        end
+        acc = acc + x + ho[idx % 5]
+        idx = idx + 1
+        jump 1
+      else
+        halt acc
+      end
+    end
+  endall
+
+let fn_dsl = m_dsl:entry 0
+let dsl_i = fn_dsl(0, 0, 10, 3)         -- 10*3 + (0+2+4+6+8)*2 = 30 + 40 = 70
+let dsl_d = fn_dsl(0.0, 0, 4, 0.5)      -- 4*0.5 + (0+2+4+6) = 2.0 + 12 = 14.0
+print ("dsl=" .. str dsl_i .. "," .. str dsl_d .. ",flat=" .. str ((m_dsl:stats).flat_fallbacks))
+
+-- 9. Idiomatic native-stack recursion (unified default, `self_func`, `tailcall`, `@call`, `@if` early `halt`)
+let m_fib_dsl =
+  vtrace.cap 4:
+  machine:
+    reg n = 0
+    let fib = self_func ()
+    step fun pc do
+      if n < 2 then halt n end
+      let a = fib (n - 1)
+      let b = fib (n - 2)
+      halt (a + b)
+    end
+  endall
+
+let m_ack_dsl =
+  vtrace.cap 4:
+  machine:
+    reg m = 0
+    reg n = 0
+    let ack = self_func ()
+    step fun pc do
+      if m == 0 then halt (n + 1)
+      else if n == 0 then tailcall(ack, m - 1, 1)
+      else
+        let inner = ack(m, n - 1)
+        tailcall(ack, m - 1, inner)
+      end
+    end
+  endall
+
+let fib20_dsl = (m_fib_dsl:entry 0) 20
+let ack34_dsl = (m_ack_dsl:entry 0)(3, 4)
+print ("dsl_rec=" .. str fib20_dsl .. "," .. str ack34_dsl .. ",flat=" .. str ((m_fib_dsl:stats).flat_fallbacks + (m_ack_dsl:stats).flat_fallbacks))
+
+-- 10. `vtrace.with` + `arity < nreg` (both acyclic recursive & self-loop entry at pc=0)
+fun str_has(hay: str, ndl: str): bool =
+  if ndl.len > hay.len then return false end
+  var i = 0
+  for i <= hay.len - ndl.len do
+    if hay:sub(i, ndl.len) == ndl then return true end
+    i = i + 1
+  end
+  false
+end
+
+let m_fib_ar =
+  vtrace.with [ cap = 4, arity = 1, eager = true ]:
+  machine:
+    reg n = 0; reg a = 0; reg b = 0
+    let fib = self_func ()
+    step fun pc do
+      if pc == 0 then
+        if n < 2 then jump 1 else jump 2 end
+      else if pc == 1 then
+        halt n
+      else
+        a = fib (n - 1)
+        b = fib (n - 2)
+        halt (a + b)
+      end
+    end
+  endall
+let fib15_ar = (m_fib_ar:entry 0) 15
+let has_p0_only = str_has((m_fib_ar:fusions)[(m_fib_ar:fusions).len - 1].src, "fun trace_fn(p0)")
+
+let m_lp0_ar =
+  vtrace.with [ cap = 4, arity = 1, warmup = 1 ]:
+  machine:
+    reg n = 0; reg acc = 0; reg i = 0
+    step fun pc do
+      if i > n then halt acc end
+      acc = acc + i
+      i = i + 1
+      jump 0
+    end
+  endall
+let lp0_res = (m_lp0_ar:entry 0) 100
+print ("with_arity=" .. str fib15_ar .. "," .. str has_p0_only .. "," .. str lp0_res .. ",flat=" .. str ((m_fib_ar:stats).flat_fallbacks + (m_lp0_ar:stats).flat_fallbacks))
+
+-- 11. `stack` (`FactStack`) compile-time continuation stack
+let stk_box = [ d = 0, p1 = "", p2 = "", em = false ]
+let m_stk =
+  vtrace.with [ cap = 4, blocks_only = true ]:
+  machine:
+    reg x = 0
+    let k = stack "k"
+    step fun pc do
+      if pc == 0 then
+        k:push "a"
+        k:push "b"
+        stk_box.d = k:depth ()
+        stk_box.p1 = k:pop ()
+        stk_box.p2 = k:pop ()
+        stk_box.em = k:empty ()
+        halt x
+      end
+    end
+  endall
+let _ = (m_stk:entry 0) 7
+print ("stack_ok=" .. str (stk_box.d) .. "," .. stk_box.p1 .. "," .. stk_box.p2 .. "," .. str (stk_box.em) .. ",flat=" .. str ((m_stk:stats).flat_fallbacks))
+
+-- 12. Safe 3-tier `spec_type` specialization (`int` -> `dbl` -> `dyn` without infinite loop)
+let m_spec3 =
+  vtrace.with [ cap = 8, eager = true ]:
+  machine:
+    reg x = 0
+    step fun pc do
+      let t = spec_type(x, 0)
+      if t == "int" then halt (x + 1)
+      else if t == "dbl" then halt (x + 2.0)
+      else halt x end
+    end
+  endall
+let fn_spec3 = m_spec3:entry 0
+print ("spec_type3=" .. str (fn_spec3 41) .. "," .. str (fn_spec3 3.5) .. "," .. fn_spec3 "hi" .. "," .. fn_spec3 "bye" .. ",flat=" .. str ((m_spec3:stats).flat_fallbacks))
+
+-- 13. Zero-string `lib.vtrace_ast` + `arity = 0` + `loop_for`/`break_loop`/`continue_loop`/`slot`/`define`
+let m_ar0 =
+  vtrace.with [ cap = 4, arity = 0, warmup = 1 ]:
+  machine:
+    reg acc = 0; reg i = 0
+    step fun pc do
+      if i > 10 then halt acc end
+      acc = acc + i
+      i = i + 1
+      jump 0
+    end
+  endall
+let ar0_res = (m_ar0:entry 0) ()
+
+let t_step_i = [ t = "set", s = 1, op = "+" ]
+let t_for_root = [
+  t = "seq", ss = [
+    [ t = "set", s = 0, v = 0 ],
+    [ t = "set", s = 1, v = 0 ],
+    [ t = "for", step_nd = t_step_i, body = [
+        t = "seq", ss = [
+          [ t = "if_brk" ],
+          [ t = "if_cont_even" ],
+          [ t = "acc" ]
+        ]
+      ]
+    ],
+    [ t = "ret0" ]
+  ]
+]
+let w_ast =
+  vtrace_ast.fn([ root = t_for_root, arity = 0, nlocals = 3, cap = 8, warmup = 1 ], fun w do
+    let ..w
+    let acc = locals[0]; let i = locals[1]
+    step fun nd do
+      if nd.t == "seq" then seq (nd.ss)
+      else if nd.t == "set" then
+        if nd.op == "+" then locals[nd.s] = locals[nd.s] + 1
+        else locals[nd.s] = nd.v end
+      else if nd.t == "for" then loop_for(i < 30, nd.step_nd, nd.body)
+      else if nd.t == "if_brk" then branch(i > 19, [ t = "brk" ], nil)
+      else if nd.t == "brk" then break_loop ()
+      else if nd.t == "if_cont_even" then
+        var local cond = i >= 0
+        if cond then cond = (i % 2 == 0) end
+        branch(cond, [ t = "cont" ], nil)
+      else if nd.t == "cont" then continue_loop ()
+      else if nd.t == "acc" then acc = acc + i
+      else ret acc end
+    end
+  end)
+
+let t_is_even = vtrace_ast.slot 1
+let t_is_odd  = vtrace_ast.slot 1
+fun walk_eo(base: int, tgt) =
+  fun w do
+    let ..w
+    let n = locals[0]
+    step fun nd do
+      if nd.t == "root" then branch(n == 0, [ t = "base" ], [ t = "tc" ])
+      else if nd.t == "base" then ret base
+      else tailcall(tgt, [ n - 1 ]) end
+    end
+  end
+end
+let eo_node = [ t = "root" ]
+let _ = vtrace_ast.define(t_is_even, [ root = eo_node, nlocals = 1, cap = 4, eager = true ], walk_eo(1, t_is_odd))
+let _ = vtrace_ast.define(t_is_odd,  [ root = eo_node, nlocals = 1, cap = 4, eager = true ], walk_eo(0, t_is_even))
+
+let w_ast_sum = w_ast ()
+let eo_20 = t_is_even 20
+let eo_21 = t_is_even 21
+let od_21 = t_is_odd 21
+print ("arity0=" .. str ar0_res .. ",vtrace_ast=" .. str w_ast_sum .. "," .. str eo_20 .. "," .. str eo_21 .. "," .. str od_21 .. ",flat=" .. str ((m_ar0:stats).flat_fallbacks + (w_ast:stats ()).flat_fallbacks + (t_is_even:stats ()).flat_fallbacks + (t_is_odd:stats ()).flat_fallbacks))
+
+-- 14. Raw `vtrace` polish: `@named` `fact` & `stack`, `vtrace.slot` + `m:bind`, `pc`-free `spec_type` & `re_guard`
+let raw_box = [ f0 = 0, f1 = 0, sp = "", em = false ]
+let m_nf =
+  vtrace.with [ cap = 8, eager = true ]:
+  machine:
+    reg x = 0; reg y = 0
+    fact depth = 0
+    stack st = ()
+    step fun pc do
+      let t = spec_type x
+      if y:tag == nil then
+        re_guard (y:is_int):
+          y:set_tag "dbl"
+        end
+        y:set_tag "int"
+      end
+      raw_box.f0 = depth:get ()
+      depth = depth:get () + 1
+      raw_box.f1 = depth:get ()
+      depth = 0
+      st:push "ok"
+      raw_box.sp = st:pop ()
+      raw_box.em = st:empty ()
+      if t == "dyn" then halt x else halt (x + y) end
+    end
+  endall
+let nf_fn = m_nf:entry 0
+let nf_i = nf_fn(10, 5)
+let nf_d = nf_fn(2.5, 1.5)
+let nf_r = nf_fn("hi", 1)
+
+let r_even = vtrace.slot 1
+let r_odd  = vtrace.slot 1
+fun mk_raw_eo(base: int, peer) =
+  vtrace.with [ cap = 4, eager = true ]:
+  machine:
+    reg n = 0
+    step fun pc do
+      if pc == 0 then
+        if n == 0 then jump 1 else jump 2 end
+      else if pc == 1 then
+        halt base
+      else
+        tailcall(peer, n - 1)
+      end
+    end
+  end
+  end
+end
+let _ = (mk_raw_eo(1, r_odd)):bind(r_even, 0)
+let _ = (mk_raw_eo(0, r_even)):bind(r_odd, 0)
+print ("raw_polish=" .. str nf_i .. "," .. str nf_d .. "," .. str (raw_box.f0) .. "," .. str (raw_box.f1) .. "," .. raw_box.sp .. "," .. str (raw_box.em) .. "," .. str (r_even 20) .. "," .. str (r_odd 20) .. ",flat=" .. str ((m_nf:stats).flat_fallbacks + (r_even:stats ()).flat_fallbacks + (r_odd:stats ()).flat_fallbacks))
+
+-- 15. First-class CPS `State` continuations: `state`, `label`, `goto`, `State` on `fact` & `stack`, `m:bind(slot, state)`
+let cps_slot = vtrace.slot 1
+let cps_entry = [ nil ]
+let m_cps =
+  vtrace.with [ cap = 8, arity = 1, warmup = 1 ]:
+  machine:
+    reg n   = 0
+    reg acc = 0
+    reg i   = 0
+    fact ret_k  = nil
+    stack call_k = ()
+
+    label loop_hdr  = ()
+    label after_sub = ()
+    let anon_done   = state fun () do halt acc end
+    state sub_add   = fun () do acc = acc + i; goto (call_k:pop ()) end
+    state sub_step  = fun () do i = i + 1; goto (ret_k:get ()) end
+
+    state entry_s = fun () do
+      acc = 0; i = 1
+      goto loop_hdr
+    end
+    cps_entry[0] = entry_s
+
+    loop_hdr:define fun () do
+      if i > n then goto anon_done end
+      call_k:push after_sub
+      goto sub_add
+    end
+
+    after_sub:define fun () do
+      ret_k = loop_hdr
+      goto sub_step
+    end
+  endall
+
+let _ = m_cps:bind(cps_slot, cps_entry[0])
+print ("cps_state=" .. str (cps_slot 100) .. ",flat=" .. str ((cps_slot:stats ()).flat_fallbacks))
+
+-- 16. Native method calls (`send` / `mcall` on Reg & Host) + collision-free `@named` `fact` in VM-object constructors
+let oop_buf = string:new ()
+let oop_ent = [ nil ]
+let m_oop =
+  vtrace.with [ cap = 8, arity = 2, warmup = 1 ]:
+  machine:
+    reg n   = 0
+    reg buf = 0
+    fun mk_counter(tag: str) =
+      fact phase = "A"
+      fun bump () =
+        let cur = phase:get ()
+        phase = if cur == "A" then "B" else "A" end
+        tag .. cur
+      end
+      def .bump end
+    end
+    let c1 = mk_counter "L"
+    let c2 = mk_counter "R"
+    let hbuf = host oop_buf
+    state loop_s = fun () do
+      if n <= 0 then
+        local sw = buf:mcall("starts_with", "LA")
+        local ew = hbuf:mcall("ends_with", "RB")
+        halt_if(not sw, "ERR1")
+        halt_if(not ew, "ERR2")
+        halt (concat(buf, "|ok"))
+      end
+      let s1 = c1.bump ()
+      let s2 = c2.bump ()
+      buf:send("put", s1)
+      hbuf:send("put", s2)
+      n = n - 1
+      goto loop_s
+    end
+    oop_ent[0] = loop_s
+  endall
+let fn_oop = m_oop:func (oop_ent[0])
+let r_oop = fn_oop(4, oop_buf)
+let r_oop2 = fn_oop(0, oop_buf)
+print ("oop_methods=" .. str r_oop .. "#" .. str (r_oop2 == r_oop) .. ",flat=" .. str ((m_oop:stats).flat_fallbacks))
+
+-- 17. `frozen_host`, `stable` (LBBV value promotion), and `@.interpret __st` in fallback flat traces (`max_nodes = 1`)
+let ftbl = [ 10, 20, 30, 40 ]
+let flat_ent = [ nil ]
+let m_flat_it =
+  vtrace.with [ cap = 4, arity = 2, warmup = 1, max_nodes = 1 ]:
+  machine:
+    reg n   = 0
+    reg acc = 0
+    let ht = frozen_host ftbl
+    label st_b = ()
+    state st_a = fun () do
+      if n <= 0 then
+        let k = stable 5
+        halt (acc + k)
+      end
+      let st_idx = (n & 3):stable ()
+      acc = acc + ht[st_idx]
+      goto st_b
+    end
+    st_b:define fun () do
+      n = n - 1
+      goto st_a
+    end
+    flat_ent[0] = st_a
+  endall
+let fn_flat_it = m_flat_it:entry (flat_ent[0])
+let r_flat = fn_flat_it(8, 0)
+print ("jit_hooks=" .. str r_flat .. ",flat=" .. str ((m_flat_it:stats).flat_fallbacks))
+
+-- 18. Generalized nested machines (`vm`, `sub`, `:to`, `:ret`, `:pop_k`, `m:exports` / default entry)
+fun mk_alu_sub(m, acc_r, arg_r) =
+  let ..m
+  reg tmp = 0
+  sub add = fun done do
+    acc_r:set (acc_r + arg_r)
+    done ()
+  end
+  sub sq_add = ()
+  state sq_step = fun () do
+    acc_r:set (acc_r + tmp * tmp)
+    sq_add:ret ()
+  end
+  sq_add:define fun _done do
+    tmp = arg_r
+    goto sq_step
+  end
+  sub dbl_add = ()
+  dbl_add:define fun _done do
+    arg_r:set (arg_r * 2)
+    add:to (dbl_add:pop_k ())
+  end
+  def .add .sq_add .dbl_add end
+end
+
+let bc_ops  = [ 0, 1, 2, 0 ]
+let bc_args = [ 3, 2, 4, 1 ]
+let m_nested =
+  vtrace.with [ cap = 8, arity = 1, warmup = 1 ]:
+  machine:
+    reg n   = 0
+    reg acc = 0
+    reg arg = 0
+    let alu = mk_alu_sub(vm, acc, arg)
+    let ops = [ alu.add, alu.sq_add, alu.dbl_add ]
+    fact pc = 0
+    let hargs = frozen_host bc_args
+
+    label dispatch = ()
+    state start_s = fun () do
+      acc = 0; pc = 0
+      goto dispatch
+    end
+    dispatch:define fun () do
+      let c = pc:get ()
+      if c >= bc_ops.len then
+        n = n - 1
+        pc = 0
+      end
+      if n <= 0 then halt acc end
+      let c_pc = pc:get ()
+      let op = bc_ops[c_pc]
+      arg = hargs[c_pc]
+      pc = c_pc + 1
+      ops[op]:to dispatch
+    end
+    start_s
+  endall
+let fn_nested = m_nested:func ()
+let r_nested = fn_nested 10
+
+let m_exp =
+  vtrace.with [ cap = 4, arity = 1 ]:
+  machine:
+    reg x = 0
+    state inc = fun () do halt (x + 1) end
+    state dec = fun () do halt (x - 1) end
+    def .inc .dec end
+  endall
+let exps = m_exp:exports
+let f_inc = m_exp:func (exps.inc)
+let f_dec = m_exp:func (exps.dec)
+print ("nested_sub=" .. str r_nested .. "," .. str (f_inc 10) .. "," .. str (f_dec 10) .. ",flat=" .. str ((m_nested:stats).flat_fallbacks))

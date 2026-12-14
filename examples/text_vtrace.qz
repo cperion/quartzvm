@@ -1,0 +1,668 @@
+-- examples/text_vtrace.qz — Source Text as Bytecode: Lex + Parse + Run Fused by `lib/vtrace.qz`
+--
+-- A tiny integer language executed straight from its source text: `pc` is a byte offset.
+--   * No token stream, no AST: the translator (which runs once per version, at compile time) lexes and
+--     parses the statement at `pc` directly from the text, folds what is known, and leaves only the
+--     semantics as residual Quartz. Fused traces contain no trace of lexing or parsing.
+--   * One structure pre-scan (the "syntax check"): matches `fn`/`while`/`if`/`else`/`end`, gives each
+--     function its own variable -> register map, and records which variables each loop body assigns.
+--   * Loops are seeded from the syntax: at a `while` offset, the variables its body assigns lose their
+--     constant (keeping their tag), so the loop header's version is stable; invariants stay constants.
+--     A loop is a revisit of its `while` offset.
+--   * Functions are vtrace cells: a call is `(@.stable (cell[0]))(args)`, so the JIT calls the version
+--     directly and recursion runs on Quartz's native stack.
+--
+-- Language: `fn name(a, b) ... end`; statements `var x = e`, `x = e`, `a[i] = e`, `f(...)`,
+-- `while e do ... end`, `if e then ... [else ...] end`, `return e`; integer `+ - * / %`, comparisons,
+-- `and`/`or`/`not`, calls, arrays (`array(n)`, `a[i]`, `len(a)`), `--` comments.
+--
+-- Usage:
+--   ./quartz examples/text_vtrace.qz          # verify & benchmark
+--   ./quartz examples/text_vtrace.qz show     # also print the fused traces
+
+import lib.vtrace
+
+let SHOW = @.args.len >= 1 and @.args[0] == "show"
+
+-- ============================================================================
+-- 1. Lexer over the text (used at translate time only)
+-- ============================================================================
+
+let KEYWORDS = [ "fn", "var", "while", "do", "end", "if", "then", "else", "return", "and", "or", "not" ]
+
+fun is_kw(s: str): bool =
+  var hit = false
+  for k in KEYWORDS do if k == s then hit = true end end
+  hit
+end
+
+fun is_id_start(c: int): bool = (c >= 97 and c <= 122) or (c >= 65 and c <= 90) or c == 95
+fun is_digit(c: int): bool = c >= 48 and c <= 57
+
+fun skip_ws(src: str, p0: int): int =
+  var p = p0
+  let n = src.len
+  for p < n do
+    let c = src[p]
+    if c == 32 or c == 9 or c == 10 or c == 13 or c == 59 then p = p + 1
+    else if c == 45 and p + 1 < n and src[p + 1] == 45 then
+      for p < n and src[p] != 10 do p = p + 1 end
+    else return p end
+  end
+  p
+end
+
+-- token at `p0` (after whitespace): [ k = "eof"|"int"|"id"|"kw"|"op", s, v, at, e ]
+fun lex(src: str, p0: int) =
+  let p = skip_ws(src, p0)
+  let n = src.len
+  if p >= n then return [ k = "eof", s = "", v = 0, at = p, e = p ] end
+  let c = src[p]
+  if is_digit c then
+    var q = p; var v = 0
+    for q < n and is_digit (src[q]) do v = v * 10 + (src[q] - 48); q = q + 1 end
+    return [ k = "int", s = src:sub(p, q - p), v = v, at = p, e = q ]
+  end
+  if is_id_start c then
+    var q = p
+    for q < n and (is_id_start (src[q]) or is_digit (src[q])) do q = q + 1 end
+    let w = src:sub(p, q - p)
+    return [ k = (if is_kw w then "kw" else "id" end), s = w, v = 0, at = p, e = q ]
+  end
+  if p + 1 < n and src[p + 1] == 61 and (c == 60 or c == 62 or c == 61 or c == 33) then
+    return [ k = "op", s = src:sub(p, 2), v = 0, at = p, e = p + 2 ]
+  end
+  [ k = "op", s = src:sub(p, 1), v = 0, at = p, e = p + 1 ]
+end
+
+-- ============================================================================
+-- 2. Structure pre-scan: functions, block matching, registers, loop-assigned sets
+-- ============================================================================
+
+fun prescan(src: str) =
+  let n = src.len + 8
+  let end_of = grow.i32 n; let opener_of = grow.i32 n; let else_of = grow.i32 n; let owner_of = grow.i32 n
+  let kind_of = grow.u8 n     -- opener kind: 1 while, 2 if, 3 fn
+  var i = 0
+  for i < n do end_of[i] = -1; opener_of[i] = -1; else_of[i] = -1; owner_of[i] = -1; i = i + 1 end
+  let fns = []
+  let fn_list = grow ()
+  var cur = nil
+  fun reg_of(nm: str): int =
+    if cur.regs[nm] == nil then cur.regs[nm] = cur.nvars; cur.nvars = cur.nvars + 1 end
+    cur.regs[nm]
+  end
+  let stack = grow ()
+  let loops = grow ()        -- open while offsets (inside the current function)
+  let assigned = []          -- while offset -> grow of registers assigned in its body
+  var maxr = 1
+  var t = lex(src, 0)
+  for t.k != "eof" do
+    if t.k == "kw" and t.s == "fn" then
+      let nm = lex(src, t.e)
+      cur = [ name = nm.s, regs = [], nvars = 0, arity = 0, at = t.at, entry = 0, stop = 0 ]
+      var a = lex(src, nm.e)                       -- "("
+      a = lex(src, a.e)
+      for a.k == "id" do
+        let _ = reg_of (a.s); cur.arity = cur.arity + 1
+        a = lex(src, a.e)
+        if a.s == "," then a = lex(src, a.e) end
+      end
+      cur.entry = a.e                              -- after ")"
+      fns[cur.name] = cur; fn_list:push cur
+      stack:push (t.at); kind_of[t.at] = 3
+      t = a
+    else if t.k == "kw" and (t.s == "while" or t.s == "if") then
+      stack:push (t.at)
+      if t.s == "while" then kind_of[t.at] = 1; loops:push (t.at); assigned[str (t.at)] = grow () else kind_of[t.at] = 2 end
+    else if t.k == "kw" and t.s == "else" then
+      let o = stack[stack.len - 1]
+      else_of[o] = t.at; owner_of[t.at] = o
+    else if t.k == "kw" and t.s == "end" then
+      let o = stack:pop ()
+      end_of[o] = t.at; opener_of[t.at] = o
+      if kind_of[o] == 1 then let _ = loops:pop () end
+      if kind_of[o] == 3 then
+        cur.stop = t.at
+        if cur.nvars > maxr then maxr = cur.nvars end
+        cur = nil
+      end
+    else if t.k == "id" and cur != nil then
+      let nx = lex(src, t.e)
+      if nx.s != "(" then
+        let r = reg_of (t.s)
+        if nx.k == "op" and nx.s == "=" then
+          var li = 0
+          for li < loops.len do
+            let set = assigned[str (loops[li])]
+            var seen = false
+            for x in set do if x == r then seen = true end end
+            if not seen then set:push r end
+            li = li + 1
+          end
+        end
+      end
+    end
+    t = lex(src, t.e)
+  end
+  if stack.len != 0 then @.error "text_vtrace: unbalanced block" end
+  [ end_of = end_of, opener_of = opener_of, else_of = else_of, owner_of = owner_of, kind_of = kind_of,
+    fns = fns, fn_list = fn_list, nreg = maxr, assigned = assigned ]
+end
+
+-- ============================================================================
+-- 3. The translator: parse at `pc`, fold what is known, residualize the rest
+-- ============================================================================
+
+fun lit(v): str = if v is bool then (if v then "true" else "false" end) else str v end
+
+fun int_literal(s: str): bool =
+  if s.len == 0 then return false end
+  var i = if s[0] == 45 then 1 else 0 end
+  if i >= s.len then return false end
+  for i < s.len do (if not (is_digit (s[i])) then return false end); i = i + 1 end
+  true
+end
+
+fun parse_int_lit(s: str): int =
+  var i = 0; var neg = false; var v = 0
+  if s[0] == 45 then neg = true; i = 1 end
+  for i < s.len do v = v * 10 + (s[i] - 48); i = i + 1 end
+  if neg then -v else v end
+end
+
+fun fold_bin(op: str, a, b) =
+  if op == "+" then a + b else if op == "-" then a - b else if op == "*" then a * b
+  else if op == "/" then int (a / b) else if op == "%" then a % b
+  else if op == "<" then a < b else if op == "<=" then a <= b else if op == ">" then a > b
+  else if op == ">=" then a >= b else if op == "==" then a == b else if op == "!=" then a != b
+  else if op == "and" then a and b else a or b end
+end
+
+fun prec_of(op: str): int =
+  if op == "or" then 1 else if op == "and" then 2
+  else if op == "<" or op == "<=" or op == ">" or op == ">=" or op == "==" or op == "!=" then 3
+  else if op == "+" or op == "-" then 4 else if op == "*" or op == "/" or op == "%" then 5 else 0 end
+end
+
+fun tv_truthy(x): bool = if x is bool then x else x != nil and x != 0 end
+fun tv_array(n: int) = grow.i32 n
+
+fun compile_text(src: str) =
+  let ps = prescan src
+  let machines = []          -- function name -> its vtrace machine (nreg = its variables, arity = its params)
+  let cells = []
+  var call_n = 0
+
+  fun fn_at(p: int) =
+    var hit = nil
+    for f in ps.fn_list do if f.at <= p and p <= f.stop then hit = f end end
+    if hit == nil then @.error ("text_vtrace: code outside a function at " .. str p) end
+    hit
+  end
+
+  fun cell_of(f) =
+    if cells[f.name] == nil then cells[f.name] = (machines[f.name]).entry_cell_with(f.entry, nil) end
+    cells[f.name]
+  end
+
+  fun translate(v) =
+    let p = skip_ws(src, v.pc)
+    let fnc = fn_at p
+    let h_truthy = v.host tv_truthy
+    let h_array  = v.host tv_array
+
+    -- expression values: [ known, val, code, tag, e ]
+    fun ev_known(x) = [ known = true, val = x, code = lit x, tag = (if x is bool then "bool" else "int" end), e = 0 ]
+    fun ev(code: str, tag, e: int) = [ known = false, val = nil, code = code, tag = tag, e = e ]
+
+    var parse_expr = nil
+
+    -- a condition in Quartz terms: booleans as they are, anything else through the language's truthiness
+    fun cond_of(c): str =
+      if c.tag == "bool" then c.code
+      else if c.tag == "int" then "(" .. c.code .. " != 0)"
+      else h_truthy .. "(" .. c.code .. ")" end
+    end
+
+    -- `f(args)`: bound to a temporary first (so expressions stay pure), or left raw for a tail call
+    fun parse_call_ex(name: str, p0: int, bind: bool) =
+      let callee = ps.fns[name]
+      if callee == nil then @.error ("text_vtrace: unknown function " .. name) end
+      let args = grow ()
+      var t = lex(src, p0)                         -- "("
+      var q = t.e
+      t = lex(src, q)
+      if t.s == ")" then q = t.e
+      else
+        var more = true
+        for more do
+          let a = parse_expr(q, 0)
+          args:push (a.code)
+          t = lex(src, a.e)
+          q = t.e
+          more = t.s != ")"
+        end
+      end
+      let hn = v.host (cell_of callee)
+      var s = "(@.stable (" .. hn .. "[0]))("
+      var i = 0
+      for i < callee.arity do
+        if i > 0 then s = s .. ", " end
+        s = s .. (if i < args.len then args[i] else "0" end)
+        i = i + 1
+      end
+      if not bind then return ev(s .. ")", nil, q) end
+      call_n = call_n + 1
+      let tmp = "__c" .. str call_n
+      v.exec("let " .. tmp .. " = " .. s .. ")")
+      ev(tmp, nil, q)
+    end
+
+    fun parse_call(name: str, p0: int) = parse_call_ex(name, p0, true)
+
+    fun parse_primary(p0: int) =
+      let t = lex(src, p0)
+      if t.k == "int" then
+        let r = ev_known (t.v); r.e = t.e; return r
+      end
+      if t.k == "id" then
+        let nx = lex(src, t.e)
+        if nx.s == "(" then
+          if t.s == "array" then
+            let a = parse_expr(nx.e, 0); let c = lex(src, a.e)
+            return ev(h_array .. "(" .. a.code .. ")", "arr", c.e)
+          end
+          if t.s == "len" then
+            let a = parse_expr(nx.e, 0); let c = lex(src, a.e)
+            return ev("(" .. a.code .. ").len", "int", c.e)
+          end
+          return parse_call(t.s, t.e)
+        end
+        let rg = fnc.regs[t.s]
+        if rg == nil then @.error ("text_vtrace: unknown variable " .. t.s) end
+        var base = nil
+        if v.known rg then base = ev_known (v.value rg); base.e = t.e
+        else
+          let op = v.operand rg
+          if int_literal op then base = ev_known (parse_int_lit op); base.e = t.e
+          else base = ev(op, v.tag rg, t.e) end
+        end
+        if nx.s == "[" then
+          let ix = parse_expr(nx.e, 0); let c = lex(src, ix.e)
+          return ev("(" .. base.code .. "[" .. ix.code .. "])", "int", c.e)
+        end
+        return base
+      end
+      if t.k == "op" and t.s == "(" then
+        let r = parse_expr(t.e, 0)
+        let close = lex(src, r.e)
+        if close.s != ")" then @.error ("text_vtrace: expected ')' at " .. str (close.at)) end
+        r.e = close.e
+        return r
+      end
+      if t.k == "op" and t.s == "-" then
+        let r = parse_primary (t.e)
+        if r.known then let k = ev_known (-(r.val)); k.e = r.e; return k end
+        return ev("(-" .. r.code .. ")", "int", r.e)
+      end
+      if t.k == "kw" and t.s == "not" then
+        let r = parse_primary (t.e)
+        if r.known then let k = ev_known (not (tv_truthy (r.val))); k.e = r.e; return k end
+        return ev("(not " .. cond_of r .. ")", "bool", r.e)
+      end
+      @.error ("text_vtrace: unexpected '" .. t.s .. "' at " .. str (t.at))
+    end
+
+    parse_expr = fun (p0: int, min_prec: int) do
+      var lhs = parse_primary p0
+      for true do
+        let t = lex(src, lhs.e)
+        let op = t.s
+        let pr = if t.k == "op" or (t.k == "kw" and (op == "and" or op == "or")) then prec_of op else 0 end
+        if pr == 0 or pr <= min_prec then return lhs end
+        let rhs = parse_expr(t.e, pr)
+        if lhs.known and rhs.known then
+          let k = ev_known (fold_bin(op, lhs.val, rhs.val)); k.e = rhs.e; lhs = k
+        else if (op == "and" or op == "or") and (lhs.known or rhs.known) then
+          -- partial folding (operands are pure: calls were bound to temporaries)
+          let kn = if lhs.known then lhs else rhs end
+          let other = if lhs.known then rhs else lhs end
+          let kt = tv_truthy (kn.val)
+          if (op == "and" and kt) or (op == "or" and not kt) then
+            lhs = ev(cond_of other, "bool", rhs.e)
+          else
+            let k = ev_known (op == "or"); k.e = rhs.e; lhs = k
+          end
+        else
+          let code = if op == "/" then "int (" .. lhs.code .. " / " .. rhs.code .. ")"
+                     else if op == "and" or op == "or" then "(" .. cond_of lhs .. " " .. op .. " " .. cond_of rhs .. ")"
+                     else "(" .. lhs.code .. " " .. op .. " " .. rhs.code .. ")" end
+          lhs = ev(code, (if pr <= 3 then "bool" else "int" end), rhs.e)
+        end
+      end
+      lhs
+    end
+
+    fun assign(r: int, e) =
+      if e.known then v.const(r, e.val) else v.compute_as(r, e.tag, e.code) end
+    end
+
+    let t = lex(src, p)
+    if t.k == "eof" then
+      v.halt "0"
+    else if t.k == "kw" and t.s == "var" then
+      let nm = lex(src, t.e)
+      let eq = lex(src, nm.e)
+      let e = parse_expr(eq.e, 0)
+      assign(fnc.regs[nm.s], e)
+      v.advance_to (e.e)
+    else if t.k == "id" then
+      let nx = lex(src, t.e)
+      if nx.s == "(" then
+        let c = parse_call(t.s, t.e)               -- call statement: result dropped
+        v.advance_to (c.e)
+      else if nx.s == "[" then
+        let r = fnc.regs[t.s]
+        let ix = parse_expr(nx.e, 0)
+        let cb = lex(src, ix.e); let eq = lex(src, cb.e)
+        let e = parse_expr(eq.e, 0)
+        v.exec(v.operand r .. "[" .. ix.code .. "] = " .. e.code)
+        v.advance_to (e.e)
+      else
+        if nx.s != "=" then @.error ("text_vtrace: expected '=' at " .. str (nx.at)) end
+        let e = parse_expr(nx.e, 0)
+        assign(fnc.regs[t.s], e)
+        v.advance_to (e.e)
+      end
+    else if t.k == "kw" and t.s == "while" then
+      -- loop header context from the syntax: what the body assigns is not a constant here
+      for r in ps.assigned[str p] do
+        if v.known r then
+          let was = v.value r
+          v.clear r
+          v.set_tag(r, (if was is bool then "bool" else "int" end))
+        end
+      end
+      let c = parse_expr(t.e, 0)
+      let d = lex(src, c.e)
+      let after = ps.end_of[p] + 3
+      if c.known then
+        if tv_truthy (c.val) then v.advance_to (d.e) else v.jump after end
+      else
+        v.branch("not " .. cond_of c, after)
+        v.advance_to (d.e)
+      end
+    else if t.k == "kw" and t.s == "if" then
+      let c = parse_expr(t.e, 0)
+      let th = lex(src, c.e)
+      let els = ps.else_of[p]
+      let no = if els >= 0 then els + 4 else ps.end_of[p] + 3 end
+      if c.known then
+        if tv_truthy (c.val) then v.advance_to (th.e) else v.jump no end
+      else
+        v.branch("not " .. cond_of c, no)
+        v.advance_to (th.e)
+      end
+    else if t.k == "kw" and t.s == "else" then
+      -- the then-arm falls into `else`: continue after the matching `end`
+      v.jump (ps.end_of[ps.owner_of[p]] + 3)
+    else if t.k == "kw" and t.s == "end" then
+      let o = ps.opener_of[p]
+      let k = ps.kind_of[o]
+      if k == 1 then v.jump o else if k == 3 then v.halt "0" else v.jump (p + 3) end
+    else if t.k == "kw" and t.s == "return" then
+      -- `return f(args)` stays a tail call (constant stack, like Quartz's own tail calls)
+      let f1 = lex(src, t.e)
+      let f2 = lex(src, f1.e)
+      var done = false
+      if f1.k == "id" and f2.s == "(" and ps.fns[f1.s] != nil then
+        let c = parse_call_ex(f1.s, f1.e, false)
+        let after = lex(src, c.e)
+        if after.k == "eof" or (after.k == "kw" and (after.s == "end" or after.s == "else")) then
+          v.halt (c.code); done = true
+        end
+      end
+      if not done then
+        let e = parse_expr(t.e, 0)
+        v.halt (e.code)
+      end
+    else
+      @.error ("text_vtrace: unexpected '" .. t.s .. "' at " .. str p)
+    end
+  end
+
+  for f in ps.fn_list do
+    let nr = if f.nvars > 0 then f.nvars else 1 end
+    machines[f.name] = vtrace.make([ nreg = nr, arity = f.arity, cap = 16, fuse_after = 1 ], translate)
+  end
+  [ machines = machines, ps = ps, entries = [] ]
+end
+
+fun run_text(prog, name: str, args: grow) =
+  let f = prog.ps.fns[name]
+  if f == nil then @.error ("text_vtrace: no function " .. name) end
+  if prog.entries[name] == nil then prog.entries[name] = (prog.machines[name]).entry (f.entry) end
+  vt_invoke_arity(prog.entries[name], f.arity, args)
+end
+
+-- ============================================================================
+-- 4. The program (source text) and its native Quartz twins
+-- ============================================================================
+
+let SRC =
+  "fn sumsq(n)\n" ..
+  "  var s = 0\n" ..
+  "  var i = 0\n" ..
+  "  while i < n do\n" ..
+  "    s = s + ((i % 1000) * (i % 1000)) % 7\n" ..
+  "    i = i + 1\n" ..
+  "  end\n" ..
+  "  return s\n" ..
+  "end\n" ..
+  "\n" ..
+  "fn collatz(n)\n" ..
+  "  var total = 0\n" ..
+  "  var k = 1\n" ..
+  "  while k <= n do\n" ..
+  "    var x = k\n" ..
+  "    var steps = 0\n" ..
+  "    while x > 1 do\n" ..
+  "      if x % 2 == 0 then\n" ..
+  "        x = x / 2\n" ..
+  "      else\n" ..
+  "        x = 3 * x + 1\n" ..
+  "      end\n" ..
+  "      steps = steps + 1\n" ..
+  "    end\n" ..
+  "    total = total + steps\n" ..
+  "    k = k + 1\n" ..
+  "  end\n" ..
+  "  return total\n" ..
+  "end\n" ..
+  "\n" ..
+  "fn primes(lim)\n" ..
+  "  var cnt = 0\n" ..
+  "  var n = 2\n" ..
+  "  while n < lim do\n" ..
+  "    var ok = 1\n" ..
+  "    var d = 2\n" ..
+  "    while d * d <= n and ok == 1 do\n" ..
+  "      if n % d == 0 then\n" ..
+  "        ok = 0\n" ..
+  "      end\n" ..
+  "      d = d + 1\n" ..
+  "    end\n" ..
+  "    if ok == 1 then\n" ..
+  "      cnt = cnt + 1\n" ..
+  "    end\n" ..
+  "    n = n + 1\n" ..
+  "  end\n" ..
+  "  return cnt\n" ..
+  "end\n" ..
+  "\n" ..
+  "fn gcd(a, b)\n" ..
+  "  while b != 0 do\n" ..
+  "    var t = a % b\n" ..
+  "    a = b\n" ..
+  "    b = t\n" ..
+  "  end\n" ..
+  "  return a\n" ..
+  "end\n" ..
+  "\n" ..
+  "fn gcd_sum(n)\n" ..
+  "  var acc = 0\n" ..
+  "  var k = n\n" ..
+  "  while k > 0 do\n" ..
+  "    acc = acc + gcd(k, 1234567)\n" ..
+  "    k = k - 1\n" ..
+  "  end\n" ..
+  "  return acc\n" ..
+  "end\n" ..
+  "\n" ..
+  "fn fib(n)\n" ..
+  "  if n < 2 then return n end\n" ..
+  "  return fib(n - 1) + fib(n - 2)\n" ..
+  "end\n" ..
+  "\n" ..
+  "fn ack(m, n)\n" ..
+  "  if m == 0 then return n + 1 end\n" ..
+  "  if n == 0 then return ack(m - 1, 1) end\n" ..
+  "  return ack(m - 1, ack(m, n - 1))\n" ..
+  "end\n" ..
+  "\n" ..
+  "fn sieve(size, iters)\n" ..
+  "  var flags = array(size)\n" ..
+  "  var count = 0\n" ..
+  "  var it = 0\n" ..
+  "  while it < iters do\n" ..
+  "    var i = 0\n" ..
+  "    while i < size do\n" ..
+  "      flags[i] = 1\n" ..
+  "      i = i + 1\n" ..
+  "    end\n" ..
+  "    count = 0\n" ..
+  "    i = 0\n" ..
+  "    while i < size do\n" ..
+  "      if flags[i] == 1 then\n" ..
+  "        var p = i * 2 + 3\n" ..
+  "        var k = i + p\n" ..
+  "        while k < size do\n" ..
+  "          flags[k] = 0\n" ..
+  "          k = k + p\n" ..
+  "        end\n" ..
+  "        count = count + 1\n" ..
+  "      end\n" ..
+  "      i = i + 1\n" ..
+  "    end\n" ..
+  "    it = it + 1\n" ..
+  "  end\n" ..
+  "  return count\n" ..
+  "end\n"
+
+fun q_sumsq(n: int): int =
+  var s = 0; var i = 0
+  for i < n do s = s + ((i % 1000) * (i % 1000)) % 7; i = i + 1 end
+  s
+end
+
+fun q_collatz(n: int): int =
+  var total = 0; var k = 1
+  for k <= n do
+    var x = k; var steps = 0
+    for x > 1 do
+      if x % 2 == 0 then x = int (x / 2) else x = 3 * x + 1 end
+      steps = steps + 1
+    end
+    total = total + steps; k = k + 1
+  end
+  total
+end
+
+fun q_primes(lim: int): int =
+  var cnt = 0; var n = 2
+  for n < lim do
+    var ok = 1; var d = 2
+    for d * d <= n and ok == 1 do
+      if n % d == 0 then ok = 0 end
+      d = d + 1
+    end
+    if ok == 1 then cnt = cnt + 1 end
+    n = n + 1
+  end
+  cnt
+end
+
+fun q_gcd(a0: int, b0: int): int =
+  var a = a0; var b = b0
+  for b != 0 do let t = a % b; a = b; b = t end
+  a
+end
+
+fun q_gcd_sum(n: int): int =
+  var acc = 0; var k = n
+  for k > 0 do acc = acc + q_gcd(k, 1234567); k = k - 1 end
+  acc
+end
+
+fun q_fib(n: int): int = if n < 2 then n else q_fib (n - 1) + q_fib (n - 2) end
+
+fun q_ack(m: int, n: int): int =
+  if m == 0 then n + 1 else if n == 0 then q_ack(m - 1, 1) else q_ack(m - 1, q_ack(m, n - 1)) end
+end
+
+fun q_sieve(size: int, iters: int): int =
+  let flags = grow.i32 size
+  var count = 0; var it = 0
+  for it < iters do
+    var i = 0
+    for i < size do flags[i] = 1; i = i + 1 end
+    count = 0; i = 0
+    for i < size do
+      if flags[i] == 1 then
+        let p = i * 2 + 3
+        var k = i + p
+        for k < size do flags[k] = 0; k = k + p end
+        count = count + 1
+      end
+      i = i + 1
+    end
+    it = it + 1
+  end
+  count
+end
+
+-- ============================================================================
+-- 5. Verify & benchmark
+-- ============================================================================
+
+fun ms(sec: dbl): str =
+  let t = int (sec * 10000.0 + 0.5)
+  str (int (t / 10)) .. "." .. str (t % 10) .. " ms"
+end
+
+fun bench(label: str, prog, name: str, args: grow, native) =
+  let _warm = native ()
+  let tn0 = @sys.clock (); let rn = native (); let tn = @sys.clock () - tn0
+  let tc0 = @sys.clock (); let rc = run_text(prog, name, args); let tc = @sys.clock () - tc0
+  let tw0 = @sys.clock (); let rw = run_text(prog, name, args); let tw = @sys.clock () - tw0
+  if rc != rn or rw != rn then @.error (label .. ": text " .. str rc .. "/" .. str rw .. " != native " .. str rn) end
+  print ("  " .. label .. " = " .. str rw .. " | cold=" .. ms tc .. " | warm=" .. ms tw .. " | native warm=" .. ms tn)
+end
+
+print "=== Source text as bytecode: lex + parse + run fused by lib/vtrace ==="
+let prog = compile_text SRC
+bench("sumsq(3000000)      ", prog, "sumsq",    [3000000],    fun () do q_sumsq 3000000 end)
+bench("collatz(100000)     ", prog, "collatz",  [100000],     fun () do q_collatz 100000 end)
+bench("primes(100000)      ", prog, "primes",   [100000],     fun () do q_primes 100000 end)
+bench("gcd_sum(200000)     ", prog, "gcd_sum",  [200000],     fun () do q_gcd_sum 200000 end)
+bench("fib(30)             ", prog, "fib",      [30],         fun () do q_fib 30 end)
+bench("ack(3, 9)           ", prog, "ack",      [3, 9],       fun () do q_ack(3, 9) end)
+bench("sieve(8192 x 500)   ", prog, "sieve",    [8192, 500],  fun () do q_sieve(8192, 500) end)
+var nv = 0; var nf = 0; var nfl = 0
+for f in prog.ps.fn_list do
+  let st = (prog.machines[f.name]).stats
+  nv = nv + st.versions; nf = nf + st.fusions; nfl = nfl + st.flat_fallbacks
+  if SHOW then print ("=== fn " .. f.name); (prog.machines[f.name]).show () end
+end
+print ("  [versions=" .. str nv .. ", fusions=" .. str nf .. ", flat=" .. str nfl .. "]")

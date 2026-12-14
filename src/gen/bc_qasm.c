@@ -9150,15 +9150,16 @@ void asm_prelude(const char *text) {
         g_globals[dd->g] = MKPTR(grow_new((uint8_t)dd->arg, (uint32_t)0, NULL, NULL));
       } else {
         if (dd->kind == DK_CLO) {
-          int fi = asm_find_fn(dd->base.name);
+          const char *fnm = (dd->base.name != NULL) ? (const char *)dd->base.name : (IS_PTR(dd->base.v) && (((ObjHeader *)AS_PTR(dd->base.v))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(dd->base.v))->h.aux & 255u) == GK_U8)) ? (const char *)((ObjGrow *)AS_PTR(dd->base.v))->data : (const char *)"";
+          int fi = asm_find_fn(fnm);
           Proto *qp = NULL;
           if (fi >= 0) {
             qp = asm_fn_proto(fi);
           } else {
-            qp = asm_find_base_proto(dd->base.name);
+            qp = asm_find_base_proto(fnm);
           }
           if (qp == NULL) {
-            asm_die("unknown function '%s' in data clo", dd->base.name);
+            asm_die("unknown function '%s' in data clo", fnm);
           }
           g_globals[dd->g] = MKPTR(closure_new_upv(qp));
         } else {
@@ -9480,15 +9481,16 @@ Program *asm_load(const char *path) {
         g_globals[dd->g] = MKPTR(grow_new((uint8_t)dd->arg, (uint32_t)0, NULL, NULL));
       } else {
         if (dd->kind == DK_CLO) {
-          int fi = asm_find_fn(dd->base.name);
+          const char *fnm = (dd->base.name != NULL) ? (const char *)dd->base.name : (IS_PTR(dd->base.v) && (((ObjHeader *)AS_PTR(dd->base.v))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(dd->base.v))->h.aux & 255u) == GK_U8)) ? (const char *)((ObjGrow *)AS_PTR(dd->base.v))->data : (const char *)"";
+          int fi = asm_find_fn(fnm);
           Proto *qp = NULL;
           if (fi >= 0) {
             qp = asm_fn_proto(fi);
           } else {
-            qp = asm_find_base_proto(dd->base.name);
+            qp = asm_find_base_proto(fnm);
           }
           if (qp == NULL) {
-            asm_die("unknown function '%s' in data clo", dd->base.name);
+            asm_die("unknown function '%s' in data clo", fnm);
           }
           g_globals[dd->g] = MKPTR(closure_new_upv(qp));
         } else {
@@ -9782,7 +9784,12 @@ void asm_dump(Program *prog, FILE *out) {
           fprintf(op, "grow %s\n", gk_names[(gk < (uint32_t)5) ? gk : (uint32_t)0]);
         } else {
           if (h->type == (uint8_t)OBJ_CLOSURE) {
-            fprintf(op, "clo %s\n", ((ObjClosure *)h)->proto->name);
+            char *pnm = ((ObjClosure *)h)->proto->name;
+            if (strchr(pnm, '.') != NULL) {
+              fprintf(op, "clo \"%s\"\n", pnm);
+            } else {
+              fprintf(op, "clo %s\n", pnm);
+            }
           } else {
             fputs("table ()\n", op);
           }

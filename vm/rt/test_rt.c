@@ -23,7 +23,7 @@ int svm_pc_of_ip(const Proto* p, uintptr_t w, uint32_t* out_pc) {
   (void)p; (void)w; (void)out_pc;
   return 0;
 }
-int sym_active_trace(FrameLoc* out, int cap) {
+int qir_pe_active_trace(FrameLoc* out, int cap) {
   (void)out; (void)cap;
   return 0;
 }
@@ -32,8 +32,6 @@ Val jit_run_closure(ObjClosure* clo, const Val* args, int nargs) {
   return V_NIL;
 }
 void jit_attach_proto(Proto* p) { (void)p; }
-void* sym_nl_save(void) { return NULL; }
-void sym_nl_restore(void* p) { (void)p; }
 
 /* Minimal asm_fn_* stubs for grow_iter_proto / vm_union_fn link */
 int asm_fn_open(const char* name, int nargs, int nupv, int vararg, int over) {

@@ -1,0 +1,2191 @@
+-- vm/lang/qir_gen.qz — Direct AST-to-QIR Lowering (Reusing Hooks & Scope Allocation)
+
+import lib.c
+import lib.c_arena
+import vm.kit.c_kit
+import vm.spec.abi
+import vm.spec.lang_spec
+import vm.spec.qir_spec
+
+fun emit_qir_bop_prim () =
+  var s = "static const uint8_t QIR_BOP_PRIM[17] = { "
+  var i = 0
+  for b in LANG_SPEC.BINOPS do
+    s = s .. b.prim .. (if i + 1 < LANG_SPEC.BINOPS.len then ", " else "" end)
+    i = i + 1
+  end
+  s .. " };"
+end
+
+fun emit_lang_qir_gen () = c.within do
+  raw.decl (emit_qir_bop_prim ())
+  let QIR_BOP_PRIM = c.ext_var("QIR_BOP_PRIM", ptr (const u8))
+
+  enum QDstKind = [
+    QD_DROP  = 0,
+    QD_SLOT  = 1,
+    QD_MULTI = 2,
+    QD_TAIL  = 3
+  ]
+
+  struct QDst = [
+    kind        = int,
+    slot        = u16,
+    dsts        = ptr (const u16),
+    n           = int,
+    brk_on_zero = int
+  ]
+
+  struct QStageVar = [ vr = i32, upv = int, t0 = u16, t1 = u16 ]
+  grow_vec QStageVars = QStageVar
+  grow_vec I16Vec     = i16
+  grow_vec QScU8Vec   = u8
+  grow_vec QGenLDbgs  = LocalDbg
+
+  struct QGen = [
+    f          = i32,
+    fid        = int,
+    qb         = QBuilder,
+    var_slot   = ptr i16,
+    var_ever   = ptr i16,
+    nvar_cap   = i32,
+    nfixed     = u16,
+    tmp_top    = u16,
+    tmp_hwm    = u16,
+    qhk_n      = int,
+    qhk_hv     = arr u16 32,
+    qhk_name   = arr cstr 32,
+    qhk_ldepth = arr u16 32,
+    err_seen   = int
+  ]
+
+  static fun sa_alloc_stack(f: i32, nid: i32): int =
+    var int r = -1
+    let fp = fn_of f
+    let np = nd nid
+    if fp.sa_on != 0 and np.sa_gen == fp.sa_gen and np.sa_site != u8 0 then
+      if np.sa_k == u8 1 then r = sa_tstack f
+      else if np.sa_k == u8 2 and fp.sa_D != 0 then r = fp.sa_D - 1 end
+    end
+    r
+  end
+
+  inline static fun obs_record_sa(np: ptr (const Node)): void =
+    if obs_active () != 0 and np.span != u64 0 then
+      obs_add_sa(np.span, u8 (select(np.sa_k != u8 0, np.sa_k, 3)))
+    end
+  end
+
+  inline static fun small(nid: i32): int =
+    int (nd(nid).k == N_INT and nd(nid).i >= i64 (-128) and nd(nid).i <= i64 127)
+  end
+
+  static fun lit_val(nid: i32): Val =
+    let np = nd nid
+    switch (np.k):
+      case(N_INT)   do return select(np.i >= i64 INT32_MIN and np.i <= i64 INT32_MAX, mk_int (i32 (np.i)), val_mkdbl (f64 (np.i))) end
+      case(N_NUM)   do return val_mkdbl (np.d) end
+      case(N_NIL)   do return V_NIL end
+      case(N_TRUE)  do return V_TRUE end
+      case(N_FALSE) do return V_FALSE end
+      case(N_STR)   do return mk_ptr (grow_from_str(np.str, np.slen, null)) end
+      default       do return V_NIL end
+    end
+    V_NIL
+  end
+
+  inline static fun qd_drop(): QDst =
+    QDst [ kind = QD_DROP, slot = Q_NO_SLOT, dsts = null, n = 0, brk_on_zero = 0 ]
+  end
+  inline static fun qd_slot(sl: u16): QDst =
+    if sl == Q_NO_SLOT then qd_drop () else QDst [ kind = QD_SLOT, slot = sl, dsts = null, n = 0, brk_on_zero = 0 ] end
+  end
+  inline static fun qd_multi(dsts: ptr (const u16), n: int, brk_on_zero: int): QDst =
+    QDst [ kind = QD_MULTI, slot = Q_NO_SLOT, dsts = dsts, n = n, brk_on_zero = brk_on_zero ]
+  end
+  inline static fun qd_tail(): QDst =
+    QDst [ kind = QD_TAIL, slot = Q_NO_SLOT, dsts = null, n = 0, brk_on_zero = 0 ]
+  end
+
+  static fun qir_is_stmt_expr(np: ptr (const Node)): int =
+    if np.k == N_PRINT or np.k == N_LET or np.k == N_MLET or np.k == N_SETF or
+       np.k == N_SETI or np.k == N_PUSH or np.k == N_ASSIGN or np.k == N_HASSIGN or np.k == N_MASSIGN then
+      return 1
+    end
+    int (np.k == N_LOOP and np.nvars == 0)
+  end
+
+  static fun qtmp_mark(qg: ptr QGen): u16 =
+    qg.tmp_top
+  end
+
+  static fun qtmp_reset(qg: ptr QGen, mk: u16): void =
+    if qg.tmp_top >= u16 450 then qg.tmp_top = mk end
+  end
+
+  static fun qtmp_push(qg: ptr QGen): u16 =
+    let sl = qg.tmp_top
+    if int sl >= 4096 then
+      lerr(0, "function '%s' needs more than %d QIR slots", fn_of(qg.f).name, 4096)
+    end
+    qg.tmp_top = sl + u16 1
+    if qg.tmp_top > qg.tmp_hwm then qg.tmp_hwm = qg.tmp_top end
+    sl
+  end
+
+  static fun qtmp_alloc_n(qg: ptr QGen, n: int): u16 =
+    if n <= 0 then return Q_NO_SLOT end
+    let base = qg.tmp_top
+    if int base + n > 4096 then
+      lerr(0, "function '%s' needs more than %d QIR slots", fn_of(qg.f).name, 4096)
+    end
+    qg.tmp_top = u16 (int base + n)
+    if qg.tmp_top > qg.tmp_hwm then qg.tmp_hwm = qg.tmp_top end
+    base
+  end
+
+  static fun qvar_alloc(qg: ptr QGen, v: i32): u16 =
+    if v == NO_ID or v < i32 0 or v >= qg.nvar_cap then return Q_NO_SLOT end
+    let s = qg.var_slot[v]
+    if s >= i16 0 then return u16 s end
+    let vp = vr v
+    if vp.fn != qg.f or vp.kind != V_LOCAL then return Q_NO_SLOT end
+    let ns = qtmp_push qg
+    qg.var_slot[v] = i16 ns
+    if qg.var_ever != null and qg.var_ever[v] < i16 0 then qg.var_ever[v] = i16 ns end
+    ns
+  end
+
+  static fun qvar_slot(qg: ptr QGen, v: i32): u16 =
+    if v == NO_ID or v < i32 0 or v >= qg.nvar_cap then return Q_NO_SLOT end
+    let s = qg.var_slot[v]
+    if s < i16 0 then return qvar_alloc(qg, v) end
+    u16 s
+  end
+
+  static fun qseq_enter_locals(qg: ptr QGen, s_nid: i32): void =
+    if s_nid == NO_ID then return end
+    let sp = nd s_nid
+    if sp.k != N_SEQ then return end
+    for i in range(0, sp.n) do
+      let cn = nd (L.kids[sp.koff + i])
+      if cn.k == N_LET then
+        let _s = qvar_alloc(qg, cn.vr)
+        raw.stmt ("(void)" .. _s._c .. ";")
+      else if cn.k == N_MLET then
+        for j in range(0, cn.nvars) do
+          let _s = qvar_alloc(qg, L.vids[cn.voff + j])
+          raw.stmt ("(void)" .. _s._c .. ";")
+        end
+      end
+    end
+  end
+
+  static fun qseq_leave_locals(qg: ptr QGen, s_nid: i32): void =
+    raw.stmt ("(void)" .. qg._c .. "; (void)" .. s_nid._c .. ";")
+  end
+
+  static fun qmark_scoped_vars(nid: i32, f: i32, sc: ptr u8): void =
+    if nid == NO_ID then return end
+    let np = nd nid
+    if np.k == N_FN then
+      let cp = fn_of (np.proto)
+      for i in range(0, int (cp.upvs.len)) do
+        let u = ref (cp.upvs[i])
+        if u.is_self == 0 and u.in_local != 0 and u.src_var != NO_ID and vr(u.src_var).fn == f and vr(u.src_var).kind == V_LOCAL then
+          sc[u.src_var] = sc[u.src_var] | u8 2
+        end
+      end
+      return
+    end
+    switch (np.k):
+      case(N_SEQ):
+        for i in range(0, np.n) do
+          let ch = L.kids[np.koff + i]
+          let cp = nd ch
+          if cp.k == N_LET and cp.vr != NO_ID and vr(cp.vr).fn == f and vr(cp.vr).kind == V_LOCAL then
+            sc[cp.vr] = sc[cp.vr] | u8 1
+          else if cp.k == N_MLET then
+            for j in range(0, cp.nvars) do
+              let v = L.vids[cp.voff + j]
+              if v != NO_ID and vr(v).fn == f and vr(v).kind == V_LOCAL then sc[v] = sc[v] | u8 1 end
+            end
+          end
+        end
+      end
+      case(N_VAR, N_ASSIGN, N_HASSIGN, N_LET):
+        if np.vr != NO_ID and vr(np.vr).fn == f and vr(np.vr).kind == V_LOCAL then
+          sc[np.vr] = sc[np.vr] | u8 2
+        end
+      end
+      case(N_LETIN):
+        if np.vr != NO_ID and vr(np.vr).fn == f and vr(np.vr).kind == V_LOCAL then
+          sc[np.vr] = sc[np.vr] | u8 3
+        end
+      end
+      case(N_MLET):
+        for j in range(0, np.nvars) do
+          let v = L.vids[np.voff + j]
+          if v != NO_ID and vr(v).fn == f and vr(v).kind == V_LOCAL then sc[v] = sc[v] | u8 2 end
+        end
+      end
+      case(N_MLETIN):
+        for j in range(0, np.nvars) do
+          let v = L.vids[np.voff + j]
+          if v != NO_ID and vr(v).fn == f and vr(v).kind == V_LOCAL then sc[v] = sc[v] | u8 3 end
+        end
+      end
+      case(N_LOOP):
+        for j in range(0, np.nvars) do
+          let v = L.vids[np.voff + j]
+          if v != NO_ID and vr(v).fn == f and vr(v).kind == V_LOCAL then sc[v] = sc[v] | u8 3 end
+        end
+        for j in range(0, np.nivars) do
+          let v = L.vids[np.ivoff + j]
+          if v != NO_ID and vr(v).fn == f and vr(v).kind == V_LOCAL then sc[v] = sc[v] | u8 3 end
+        end
+        if np.step_var != NO_ID and vr(np.step_var).fn == f and vr(np.step_var).kind == V_LOCAL then sc[np.step_var] = sc[np.step_var] | u8 3 end
+        if np.st_var != NO_ID and vr(np.st_var).fn == f and vr(np.st_var).kind == V_LOCAL then sc[np.st_var] = sc[np.st_var] | u8 3 end
+      end
+      default do nil end
+    end
+    if np.a != NO_ID then qmark_scoped_vars(np.a, f, sc) end
+    if np.b != NO_ID then qmark_scoped_vars(np.b, f, sc) end
+    if np.c_ != NO_ID then qmark_scoped_vars(np.c_, f, sc) end
+    for i in range(0, np.n) do qmark_scoped_vars(L.kids[np.koff + i], f, sc) end
+  end
+
+  inline static fun qvoid(x: u32): void =
+    raw.stmt ("(void)" .. x._c .. ";")
+  end
+
+  static fun qemit_val(qg: ptr QGen, dst: u16, v: Val): void =
+    if dst == Q_NO_SLOT then return end
+    if v == V_NIL then qvoid (qir_b_emit(ref (qg.qb), u8 Q_LIT, u8 QLIT_NIL, dst, u16 0, u16 0, u32 0))
+    else if v == V_FALSE then qvoid (qir_b_emit(ref (qg.qb), u8 Q_LIT, u8 QLIT_FALSE, dst, u16 0, u16 0, u32 0))
+    else if v == V_TRUE then qvoid (qir_b_emit(ref (qg.qb), u8 Q_LIT, u8 QLIT_TRUE, dst, u16 0, u16 0, u32 0))
+    else if is_int v then qvoid (qir_b_emit(ref (qg.qb), u8 Q_INT, u8 0, dst, u16 0, u16 0, u32 (as_int v)))
+    else
+      let ki = asm_fn_const_val(qg.fid, v)
+      qvoid (qir_b_emit(ref (qg.qb), u8 Q_CONST, u8 0, dst, u16 0, u16 0, ki))
+    end
+  end
+
+  static fun qemit_mov(qg: ptr QGen, dst: u16, src: u16): void =
+    if dst != Q_NO_SLOT and src != Q_NO_SLOT and dst != src then
+      qvoid (qir_b_emit(ref (qg.qb), u8 Q_MOV, u8 0, dst, src, u16 0, u32 0))
+    end
+  end
+
+  static fun qemit_ret1(qg: ptr QGen, sl: u16): void =
+    var u16 arg = sl
+    let aoff = qir_b_push_args(ref (qg.qb), ref arg, u16 1)
+    qvoid (qir_b_emit(ref (qg.qb), u8 Q_RET, u8 (qg.qb.scope_depth), Q_NO_SLOT, aoff, u16 1, u32 0))
+  end
+
+  static fun qemit_ret0(qg: ptr QGen): void =
+    qvoid (qir_b_emit(ref (qg.qb), u8 Q_RET, u8 (qg.qb.scope_depth), Q_NO_SLOT, u16 0, u16 0, u32 0))
+  end
+
+  static fun qeval_into(qg: ptr QGen, nid: i32): u16 =
+    let sl = qtmp_push qg
+    qgen_expr(qg, nid, qd_slot sl)
+    sl
+  end
+
+  static fun qir_is_plain_local(nid: i32): int =
+    if nid == NO_ID or nd(nid).k != N_VAR then return 0 end
+    let v = nd(nid).vr
+    if v == NO_ID or vr(v).kind != V_LOCAL or vr(v).boxed != 0 then return 0 end
+    1
+  end
+
+  static fun qir_expr_no_local_assign(nid: i32): int =
+    if nid == NO_ID then return 1 end
+    let np = nd nid
+    switch (np.k):
+      case(N_INT, N_NUM, N_NIL, N_TRUE, N_FALSE, N_STR, N_CONST, N_META_ROOT) do fallthrough () end
+      case(N_VAR, N_UPV, N_TEMP) do return 1 end
+      case(N_NEG, N_BNOT, N_NOT, N_GETF) do return qir_expr_no_local_assign (np.a) end
+      case(N_BIN, N_GETI, N_IS, N_CHECK) do
+        if qir_expr_no_local_assign (np.a) == 0 then return 0 end
+        return qir_expr_no_local_assign (np.b)
+      end
+      default do return 0 end
+    end
+    0
+  end
+
+  static fun qeval_read(qg: ptr QGen, nid: i32): u16 =
+    if qir_is_plain_local nid != 0 then return qvar_slot(qg, nd(nid).vr) end
+    qeval_into(qg, nid)
+  end
+
+  static fun qeval_read_before(qg: ptr QGen, nid: i32, later: i32): u16 =
+    if qir_is_plain_local nid != 0 and (vr(nd(nid).vr).is_var == 0 or qir_expr_no_local_assign later != 0) then
+      return qvar_slot(qg, nd(nid).vr)
+    end
+    qeval_into(qg, nid)
+  end
+
+  static fun qeval_arg_at(qg: ptr QGen, args: ptr (const i32), i: int, n: int): u16 =
+    let aid = args[i]
+    if i + 1 == n then return qeval_read(qg, aid) end
+    if qir_is_plain_local aid != 0 and vr(nd(aid).vr).is_var == 0 then
+      return qvar_slot(qg, nd(aid).vr)
+    end
+    qeval_into(qg, aid)
+  end
+
+  static fun qgen_check(qg: ptr QGen, val_sl: u16, ty_nid: i32): void =
+    if ty_nid == NO_ID then return end
+    let tmk = qtmp_mark qg
+    let tt = qeval_into(qg, ty_nid)
+    qvoid (qir_b_emit(ref (qg.qb), u8 Q_CHECK, u8 0, Q_NO_SLOT, val_sl, tt, u32 0))
+    qtmp_reset(qg, tmk)
+  end
+
+  static fun qdeliver_slot(qg: ptr QGen, src: u16, dst: QDst): void =
+    let f = qg.f
+    let fp = fn_of f
+    switch (dst.kind):
+      case(QD_DROP) do nil end
+      case(QD_SLOT) do qemit_mov(qg, dst.slot, src) end
+      case(QD_MULTI):
+        if dst.n > 0 and dst.dsts[0] != Q_NO_SLOT then qemit_mov(qg, dst.dsts[0], src) end
+        for i in range(1, dst.n) do
+          if dst.dsts[i] != Q_NO_SLOT then qemit_val(qg, dst.dsts[i], V_NIL) end
+        end
+      end
+      case(QD_TAIL):
+        if fp.ret_type != NO_ID then qgen_check(qg, src, fp.ret_type) end
+        qemit_ret1(qg, src)
+      end
+      default do nil end
+    end
+  end
+
+  static fun qfinish_nil(qg: ptr QGen, dst: QDst): void =
+    let tmk = qtmp_mark qg
+    switch (dst.kind):
+      case(QD_DROP) do nil end
+      case(QD_SLOT) do qemit_val(qg, dst.slot, V_NIL) end
+      case(QD_MULTI) do for i in range(0, dst.n) do qemit_val(qg, dst.dsts[i], V_NIL) end end
+      case(QD_TAIL):
+        let t = qtmp_push qg
+        qemit_val(qg, t, V_NIL)
+        if fn_of(qg.f).ret_type != NO_ID then qgen_check(qg, t, fn_of(qg.f).ret_type) end
+        qemit_ret1(qg, t)
+        qtmp_reset(qg, tmk)
+      end
+      default do nil end
+    end
+  end
+
+  static fun qfinish_void(qg: ptr QGen, dst: QDst): void =
+    let tmk = qtmp_mark qg
+    switch (dst.kind):
+      case(QD_DROP) do nil end
+      case(QD_SLOT) do qemit_val(qg, dst.slot, V_NIL) end
+      case(QD_MULTI):
+        if dst.brk_on_zero != 0 then qvoid (qir_b_emit_break(ref (qg.qb), u16 0))
+        else for i in range(0, dst.n) do qemit_val(qg, dst.dsts[i], V_NIL) end end
+      end
+      case(QD_TAIL):
+        if fn_of(qg.f).ret_type != NO_ID then
+          let t = qtmp_push qg
+          qemit_val(qg, t, V_NIL)
+          qgen_check(qg, t, fn_of(qg.f).ret_type)
+          qemit_ret1(qg, t)
+          qtmp_reset(qg, tmk)
+        else
+          qemit_ret0 qg
+        end
+      end
+      default do nil end
+    end
+  end
+
+  -- ==========================================================================
+  -- Variables, Closures & Multi-slot Evaluation
+  -- ==========================================================================
+  static fun qload_cell(qg: ptr QGen, v: i32, dst: u16): void =
+    let vp = vr v
+    if vp.kind == V_GLOBAL then
+      qvoid (qir_b_emit(ref (qg.qb), u8 Q_GETG, u8 0, dst, u16 0, u16 0, asm_global (vp.gname)))
+    else
+      qemit_mov(qg, dst, qvar_slot(qg, v))
+    end
+  end
+
+  static fun qload_var(qg: ptr QGen, v: i32, dst: u16): void =
+    if dst == Q_NO_SLOT or v == NO_ID then return end
+    let vp = vr v
+    if vp.kind == V_NONE then
+      if vp.sfn != NO_ID then
+        let ki = asm_fn_const_fn(qg.fid, fn_of(vp.sfn).name)
+        qvoid (qir_b_emit(ref (qg.qb), u8 Q_CONST, u8 0, dst, u16 0, u16 0, ki))
+      else
+        qemit_val(qg, dst, vp.cval)
+      end
+      return
+    end
+    if vp.kind == V_GLOBAL then
+      qvoid (qir_b_emit(ref (qg.qb), u8 Q_GETG, u8 0, dst, u16 0, u16 0, asm_global (vp.gname)))
+    else
+      qemit_mov(qg, dst, qvar_slot(qg, v))
+    end
+    if vp.boxed != 0 then
+      qvoid (qir_b_emit(ref (qg.qb), u8 Q_GETF, u8 0, dst, dst, u16 0, FSYM_BOX_V))
+    end
+  end
+
+  static fun qstore_checked_slot(qg: ptr QGen, v: i32, src_t: u16, is_init: int): void =
+    if v == NO_ID then return end
+    let vp = vr v
+    qgen_check(qg, src_t, vp.type)
+    if vp.kind == V_NONE then return end
+    if vp.boxed != 0 then
+      let tmk = qtmp_mark qg
+      if is_init != 0 then
+        let box = qtmp_push qg
+        qvoid (qir_b_emit(ref (qg.qb), u8 Q_NEWOBJ, u8 QSC_HEAP, box, u16 0, u16 0, u32 0))
+        qvoid (qir_b_emit(ref (qg.qb), u8 Q_SETF, u8 0, Q_NO_SLOT, box, src_t, FSYM_BOX_V))
+        if vp.kind == V_GLOBAL then
+          qvoid (qir_b_emit(ref (qg.qb), u8 Q_SETG, u8 0, Q_NO_SLOT, box, u16 0, asm_global (vp.gname)))
+        else
+          qemit_mov(qg, qvar_slot(qg, v), box)
+        end
+      else
+        let cell = qtmp_push qg
+        qload_cell(qg, v, cell)
+        qvoid (qir_b_emit(ref (qg.qb), u8 Q_SETF, u8 0, Q_NO_SLOT, cell, src_t, FSYM_BOX_V))
+      end
+      qtmp_reset(qg, tmk)
+    else if vp.kind == V_GLOBAL then
+      qvoid (qir_b_emit(ref (qg.qb), u8 Q_SETG, u8 0, Q_NO_SLOT, src_t, u16 0, asm_global (vp.gname)))
+    else
+      qemit_mov(qg, qvar_slot(qg, v), src_t)
+    end
+  end
+
+  static fun qstore_var_node(qg: ptr QGen, v: i32, init: i32, is_init: int): void =
+    if v == NO_ID then
+      if init != NO_ID then qgen_expr(qg, init, qd_drop ()) end
+      return
+    end
+    let vp = vr v
+    if vp.kind == V_NONE then
+      if init != NO_ID then qgen_expr(qg, init, qd_drop ()) end
+      return
+    end
+    let tmk = qtmp_mark qg
+    if vp.boxed != 0 and vp.selfref != 0 and vp.kind == V_LOCAL then
+      let vsl = qvar_slot(qg, v)
+      qvoid (qir_b_emit(ref (qg.qb), u8 Q_NEWOBJ, u8 QSC_HEAP, vsl, u16 0, u16 0, u32 0))
+      let iv = qeval_into(qg, init)
+      if vp.type != NO_ID then qgen_check(qg, iv, vp.type) end
+      qvoid (qir_b_emit(ref (qg.qb), u8 Q_SETF, u8 0, Q_NO_SLOT, vsl, iv, FSYM_BOX_V))
+      qtmp_reset(qg, tmk)
+      return
+    end
+    if vp.type == NO_ID and vp.boxed == 0 and vp.kind == V_LOCAL then
+      if is_init != 0 then
+        qgen_expr(qg, init, qd_slot (qvar_slot(qg, v)))
+        return
+      end
+      switch (nd(init).k):
+        case(N_BIN, N_NEG, N_BNOT, N_NOT, N_GETF, N_GETI, N_CALL) do fallthrough () end
+        case(N_INT, N_NUM, N_NIL, N_TRUE, N_FALSE, N_STR, N_VAR) do fallthrough () end
+        case(N_UPV, N_CONST, N_ARR, N_OBJ, N_IS):
+          qgen_expr(qg, init, qd_slot (qvar_slot(qg, v)))
+          return
+        end
+        default do nil end
+      end
+    end
+    let t = qeval_into(qg, init)
+    qstore_checked_slot(qg, v, t, is_init)
+    qtmp_reset(qg, tmk)
+  end
+
+  static fun qeval_into_slots(qg: ptr QGen, a: ptr i32, n: int, dst: ptr (const u16)): void =
+    if n <= 0 then return end
+    if n == 1 then qgen_expr(qg, a[0], qd_slot (dst[0])); return end
+    let tmk = qtmp_mark qg
+    var (arr u16 8) tv = zero
+    for i in range(0, n - 1) do
+      if dst[i] != Q_NO_SLOT then tv[i] = qeval_into(qg, a[i])
+      else tv[i] = Q_NO_SLOT; qgen_expr(qg, a[i], qd_drop ()) end
+    end
+    qgen_expr(qg, a[n - 1], qd_slot (dst[n - 1]))
+    for i in range(0, n - 1) do
+      if dst[i] != Q_NO_SLOT then qemit_mov(qg, dst[i], tv[i]) end
+    end
+    qtmp_reset(qg, tmk)
+  end
+
+  static fun qgen_fn_lit(qg: ptr QGen, nid: i32, dst: u16): void =
+    let np = nd nid
+    let pp = fn_of (np.proto)
+    if pp.upvs.len == i32 0 then
+      let ki = asm_fn_const_fn(qg.fid, pp.name)
+      qvoid (qir_b_emit(ref (qg.qb), u8 Q_CONST, u8 0, dst, u16 0, u16 0, ki))
+      return
+    end
+    let stk = sa_alloc_stack(qg.f, nid)
+    if stk >= 0 then obs_record_sa np end
+    let qsc = select(stk >= 0, stk + 1, QSC_HEAP)
+    let tmk = qtmp_mark qg
+    var (arr u16 256) uslots = zero
+    let nu = int (pp.upvs.len)
+    for i in range(0, nu) do
+      let u = ref (pp.upvs[i])
+      if u.is_self != 0 then
+        uslots[i] = Q_NO_SLOT
+      else if u.in_local != 0 then
+        uslots[i] = qvar_slot(qg, u.src_var)
+        if vr(u.src_var).kind != V_LOCAL then
+          let t = qtmp_push qg
+          qload_cell(qg, u.src_var, t)
+          uslots[i] = t
+        end
+      else
+        let t = qtmp_push qg
+        qvoid (qir_b_emit(ref (qg.qb), u8 Q_GETU, u8 0, t, u16 (u.src_idx), u16 0, u32 0))
+        uslots[i] = t
+      end
+    end
+    let aoff = qir_b_push_args(ref (qg.qb), uslots, u16 nu)
+    let ki = asm_fn_const_fn(qg.fid, pp.name)
+    qvoid (qir_b_emit(ref (qg.qb), u8 Q_NEWCLO, u8 qsc, dst, aoff, u16 nu, ki))
+    qtmp_reset(qg, tmk)
+  end
+
+  -- ==========================================================================
+  -- Staging Hook Helpers
+  -- ==========================================================================
+  static fun qemit_hook1(qg: ptr QGen, out_dst: u16, hv: u16, hook: cstr): void =
+    let tmk = qtmp_mark qg
+    let meta = qtmp_push qg; let hfn = qtmp_push qg
+    qvoid (qir_b_emit(ref (qg.qb), u8 Q_GETF, u8 0, meta, hv, u16 0, SYM_META))
+    qvoid (qir_b_emit(ref (qg.qb), u8 Q_GETF, u8 0, hfn, meta, u16 0, sym_intern hook))
+    var u16 a0 = hv
+    let aoff = qir_b_push_args(ref (qg.qb), ref a0, u16 1)
+    let nw = u8 (select(out_dst != Q_NO_SLOT, 1, 0))
+    qvoid (qir_b_emit(ref (qg.qb), u8 Q_CALL, nw, out_dst, aoff, u16 1, u32 hfn))
+    qtmp_reset(qg, tmk)
+  end
+
+  static fun qemit_hook_phase(qg: ptr QGen, out_dst: u16, hv: u16, hook: cstr, phase: int, p2_sl: u16): void =
+    let tmk = qtmp_mark qg
+    let meta = qtmp_push qg; let hfn = qtmp_push qg
+    let t1 = qtmp_push qg; let t2 = qtmp_push qg
+    qvoid (qir_b_emit(ref (qg.qb), u8 Q_GETF, u8 0, meta, hv, u16 0, SYM_META))
+    qvoid (qir_b_emit(ref (qg.qb), u8 Q_GETF, u8 0, hfn, meta, u16 0, sym_intern hook))
+    qemit_val(qg, t1, mk_int (i32 phase))
+    if p2_sl != Q_NO_SLOT then qemit_mov(qg, t2, p2_sl) else qemit_val(qg, t2, V_NIL) end
+    var (arr u16 3) argv = [ hv, t1, t2 ]
+    let aoff = qir_b_push_args(ref (qg.qb), argv, u16 3)
+    let nw = u8 (select(out_dst != Q_NO_SLOT, 1, 0))
+    qvoid (qir_b_emit(ref (qg.qb), u8 Q_CALL, nw, out_dst, aoff, u16 3, u32 hfn))
+    qtmp_reset(qg, tmk)
+  end
+
+  static fun qemit_hook_str(qg: ptr QGen, out_dst: u16, hv: u16, hook: cstr, s1: cstr, is_var: int): void =
+    let tmk = qtmp_mark qg
+    let meta = qtmp_push qg; let hfn = qtmp_push qg
+    let t1 = qtmp_push qg; let t2 = qtmp_push qg
+    qvoid (qir_b_emit(ref (qg.qb), u8 Q_GETF, u8 0, meta, hv, u16 0, SYM_META))
+    qvoid (qir_b_emit(ref (qg.qb), u8 Q_GETF, u8 0, hfn, meta, u16 0, sym_intern hook))
+    with_immortal:
+      qemit_val(qg, t1, mk_ptr (grow_from_str(s1, u32 (strlen s1), null)))
+    end
+    qemit_val(qg, t2, select(is_var != 0, V_TRUE, V_FALSE))
+    var (arr u16 3) argv = [ hv, t1, t2 ]
+    let aoff = qir_b_push_args(ref (qg.qb), argv, u16 3)
+    let nw = u8 (select(out_dst != Q_NO_SLOT, 1, 0))
+    qvoid (qir_b_emit(ref (qg.qb), u8 Q_CALL, nw, out_dst, aoff, u16 3, u32 hfn))
+    qtmp_reset(qg, tmk)
+  end
+
+  static fun qemit_hook_temp(qg: ptr QGen, hv: u16, hook: cstr, p1_sl: u16): void =
+    let tmk = qtmp_mark qg
+    let meta = qtmp_push qg; let hfn = qtmp_push qg
+    qvoid (qir_b_emit(ref (qg.qb), u8 Q_GETF, u8 0, meta, hv, u16 0, SYM_META))
+    qvoid (qir_b_emit(ref (qg.qb), u8 Q_GETF, u8 0, hfn, meta, u16 0, sym_intern hook))
+    var (arr u16 2) argv = [ hv, p1_sl ]
+    let aoff = qir_b_push_args(ref (qg.qb), argv, u16 2)
+    qvoid (qir_b_emit(ref (qg.qb), u8 Q_CALL, u8 0, Q_NO_SLOT, aoff, u16 2, u32 hfn))
+    qtmp_reset(qg, tmk)
+  end
+
+  static fun qhook_has(qg: ptr QGen, obj_sl: u16, sym_nm: cstr): u16 =
+    let cond = qtmp_push qg
+    let tmk = qtmp_mark qg
+    let meta = qtmp_push qg
+    qvoid (qir_b_emit(ref (qg.qb), u8 Q_GETF, u8 0, meta, obj_sl, u16 0, SYM_META))
+    qemit_val(qg, cond, V_FALSE)
+    let if_m = qir_b_begin_if(ref (qg.qb), meta)
+    qvoid (qir_b_emit(ref (qg.qb), u8 Q_GETF, u8 0, cond, meta, u16 0, sym_intern sym_nm))
+    qir_b_end_if(ref (qg.qb), if_m)
+    qtmp_reset(qg, tmk)
+    cond
+  end
+
+  static fun qstage_put(s: ptr QStageVars, vid: i32, upv: int): void =
+    if vid == NO_ID then return end
+    for i in range(i32 0, s.len) do if s.data[i].vr == vid then return end end
+    s:push (QStageVar [ vr = vid, upv = upv, t0 = u16 0, t1 = u16 0 ])
+  end
+
+  static fun qstage_assigned(s: ptr QStageVars, vid: i32, upv: int): void =
+    if vid != NO_ID and vr(vid).is_var != 0 and vr(vid).worded == 0 then qstage_put(s, vid, upv) end
+  end
+
+  static fun qstage_scan(nid: i32, s: ptr QStageVars, d: ptr QStageVars): void =
+    if nid == NO_ID or nd(nid).k == N_FN then return end
+    let np = nd nid
+    switch (np.k):
+      case(N_ASSIGN) do qstage_assigned(s, np.vr, select(np.op != 0, int (np.i), -1)) end
+      case(N_MASSIGN):
+        for i in range(0, np.n) do
+          let tp = nd (L.kids[np.koff + i])
+          if tp.k == N_VAR then qstage_assigned(s, tp.vr, -1)
+          else if tp.k == N_UPV then qstage_assigned(s, tp.vr, int (tp.i)) end
+        end
+      end
+      case(N_LET, N_LETIN) do qstage_put(d, np.vr, -1) end
+      case(N_MLET, N_MLETIN, N_LOOP):
+        for i in range(0, np.nvars) do qstage_put(d, L.vids[np.voff + i], -1) end
+        for i in range(0, np.nivars) do qstage_put(d, L.vids[np.ivoff + i], -1) end
+        qstage_put(d, np.step_var, -1); qstage_put(d, np.st_var, -1)
+      end
+      default do nil end
+    end
+    each_child_id(nid, do(ch) qstage_scan(ch, s, d))
+  end
+
+  static fun qstage_vars(qg: ptr QGen, a: i32, b: i32, out_s: ptr QStageVars, d_buf: ptr QStageVars): void =
+    qstage_scan(a, out_s, d_buf); qstage_scan(b, out_s, d_buf)
+    var i32 k = i32 0
+    for i in range(i32 0, out_s.len) do
+      var int inner = 0
+      for j in range(i32 0, d_buf.len) do if d_buf.data[j].vr == out_s.data[i].vr then inner = 1 end end
+      if inner == 0 then out_s.data[k] = out_s.data[i]; k = k + i32 1 end
+    end
+    out_s.len = k
+    for i in range(i32 0, out_s.len) do
+      out_s.data[i].t0 = qtmp_push qg
+      out_s.data[i].t1 = qtmp_push qg
+      qemit_val(qg, out_s.data[i].t0, V_NIL)
+      qemit_val(qg, out_s.data[i].t1, V_NIL)
+    end
+  end
+
+  static fun qstage_load(qg: ptr QGen, sv: ptr QStageVar, dst: u16): void =
+    if sv.upv >= 0 then
+      qvoid (qir_b_emit(ref (qg.qb), u8 Q_GETU, u8 0, dst, u16 (sv.upv), u16 0, u32 0))
+      if vr(sv.vr).boxed != 0 then qvoid (qir_b_emit(ref (qg.qb), u8 Q_GETF, u8 0, dst, dst, u16 0, FSYM_BOX_V)) end
+    else
+      qload_var(qg, sv.vr, dst)
+    end
+  end
+
+  static fun qstage_save(qg: ptr QGen, s: ptr QStageVars, second: int): void =
+    for i in range(i32 0, s.len) do
+      let sv = ref (s.data[i])
+      qstage_load(qg, sv, select(second != 0, sv.t1, sv.t0))
+    end
+  end
+
+  static fun qstage_restore(qg: ptr QGen, s: ptr QStageVars, line: int): void =
+    for i in range(i32 0, s.len) do
+      let sv = ref (s.data[i])
+      let t = mk(N_TEMP, line); nd(t).i = i64 (sv.t0)
+      let asg = mk(N_ASSIGN, line); nd(asg).vr = sv.vr; nd(asg).op = int (sv.upv >= 0); nd(asg).i = i64 (sv.upv); nd(asg).a = t
+      qgen_expr(qg, asg, qd_drop ())
+    end
+  end
+
+  static fun qstage_check(qg: ptr QGen, s: ptr QStageVars, second: int, line: int, loop: int): void =
+    for i in range(i32 0, s.len) do
+      let sv = ref (s.data[i])
+      let tmk = qtmp_mark qg
+      let cur_t = qtmp_push qg
+      let meta_r = qtmp_push qg
+      let same_fn = qtmp_push qg
+      let eq_res = qtmp_push qg
+      qstage_load(qg, sv, cur_t)
+      qvoid (qir_b_emit(ref (qg.qb), u8 Q_GETG, u8 0, meta_r, u16 0, u16 0, u32 0))
+      qvoid (qir_b_emit(ref (qg.qb), u8 Q_GETF, u8 0, same_fn, meta_r, u16 0, FSYM_SAME))
+      var (arr u16 2) argv = [ cur_t, select(second != 0, sv.t1, sv.t0) ]
+      let aoff = qir_b_push_args(ref (qg.qb), argv, u16 2)
+      qvoid (qir_b_emit(ref (qg.qb), u8 Q_CALL, u8 1, eq_res, aoff, u16 2, u32 same_fn))
+      let if_ok = qir_b_begin_if(ref (qg.qb), eq_res)
+      qir_b_else(ref (qg.qb), if_ok)
+      var (arr char 256) msg = zero
+      let vname = vr(sv.vr).name
+      if loop != 0 then
+        snprintf(msg, 256, "`%s` is changed by the body of a staged loop (line %d): the loop runs in the generated code, so declare it `var T %s` (C state) or compute it outside the loop", vname, line, vname)
+      else
+        snprintf(msg, 256, "`%s` gets different generation-time values in the arms of a staged `if` (line %d): declare it `var T %s` (C state) or compute it outside the branch", vname, line, vname)
+      end
+      let efn = qtmp_push qg
+      let ms_sl = qtmp_push qg
+      qvoid (qir_b_emit(ref (qg.qb), u8 Q_GETF, u8 0, efn, meta_r, u16 0, FSYM_ERROR))
+      with_immortal:
+        qemit_val(qg, ms_sl, mk_ptr (grow_from_str(msg, u32 (strlen msg), null)))
+      end
+      var (arr u16 1) ea = [ ms_sl ]
+      let eo = qir_b_push_args(ref (qg.qb), ea, u16 1)
+      qvoid (qir_b_emit(ref (qg.qb), u8 Q_CALL, u8 0, Q_NO_SLOT, eo, u16 1, u32 efn))
+      qir_b_end_if(ref (qg.qb), if_ok)
+      qtmp_reset(qg, tmk)
+    end
+  end
+
+  static fun qhk_push(qg: ptr QGen, hv: u16, hook: cstr, wrapper_ldepth: u16): void =
+    if qg.qhk_n >= 32 then lerr(0, "staging constructs nested more than 32 deep in '%s'", fn_of(qg.f).name) end
+    qg.qhk_hv[qg.qhk_n] = hv
+    qg.qhk_name[qg.qhk_n] = hook
+    qg.qhk_ldepth[qg.qhk_n] = wrapper_ldepth
+    qg.qhk_n = qg.qhk_n + 1
+  end
+
+  static fun qlet_hookable(v: i32, init: i32): int =
+    if v == NO_ID then return 0 end
+    let vp = vr v
+    if L.hk_let == 0 or vp.kind == V_NONE or vp.name[0] == char 1 then return 0 end
+    switch (nd(init).k):
+      case(N_INT, N_NUM, N_NIL, N_TRUE, N_FALSE, N_STR, N_FN, N_CONST) do fallthrough () end
+      case(N_META_ROOT, N_OBJ, N_ARR, N_NOT, N_IS, N_TEMP) do return 0 end
+      default do return 1 end
+    end
+    1
+  end
+
+  static fun qstore_let(qg: ptr QGen, v: i32, init: i32): void =
+    if qlet_hookable(v, init) == 0 then qstore_var_node(qg, v, init, 1); return end
+    let vp = vr v
+    let early = vp.boxed != 0 and vp.selfref != 0 and vp.kind == V_LOCAL
+    if early then
+      qvoid (qir_b_emit(ref (qg.qb), u8 Q_NEWOBJ, u8 QSC_HEAP, qvar_slot(qg, v), u16 0, u16 0, u32 0))
+    end
+    let tmk = qtmp_mark qg
+    let t = qeval_into(qg, init)
+    let has_hk = qhook_has(qg, t, cstr "@let")
+    let if_hk = qir_b_begin_if(ref (qg.qb), has_hk)
+    var (arr char 48) nm = zero
+    snprintf(nm, 48, "%s", vp.name)
+    qemit_hook_str(qg, t, t, cstr "@let", nm, vp.is_var)
+    qir_b_end_if(ref (qg.qb), if_hk)
+    if early then
+      if vp.type != NO_ID then qgen_check(qg, t, vp.type) end
+      qvoid (qir_b_emit(ref (qg.qb), u8 Q_SETF, u8 0, Q_NO_SLOT, qvar_slot(qg, v), t, FSYM_BOX_V))
+      qtmp_reset(qg, tmk)
+      return
+    end
+    qstore_checked_slot(qg, v, t, 1)
+    qtmp_reset(qg, tmk)
+  end
+
+  static fun qemit_discard_hook(qg: ptr QGen, sl: u16): void =
+    let tmk = qtmp_mark qg
+    let has_hk = qhook_has(qg, sl, cstr "@discard")
+    let if_hk = qir_b_begin_if(ref (qg.qb), has_hk)
+    qemit_hook1(qg, Q_NO_SLOT, sl, cstr "@discard")
+    qir_b_end_if(ref (qg.qb), if_hk)
+    qtmp_reset(qg, tmk)
+  end
+
+  -- ==========================================================================
+  -- Calls
+  -- ==========================================================================
+  static fun qemit_call_op(qg: ptr QGen, is_static: int, is_tail: int, callee_or_k: u32,
+                           argv: ptr (const u16), na: int, dst: QDst): void =
+    let tmk = qtmp_mark qg
+    let aoff = qir_b_push_args(ref (qg.qb), argv, u16 na)
+    if is_tail != 0 then
+      let op = select(is_static != 0, Q_TAIL_S, Q_TAIL)
+      qvoid (qir_b_emit(ref (qg.qb), u8 op, u8 (qg.qb.scope_depth), Q_NO_SLOT, aoff, u16 na, callee_or_k))
+      qtmp_reset(qg, tmk)
+      return
+    end
+    let op = select(is_static != 0, Q_CALL_S, Q_CALL)
+    if dst.kind == QD_DROP then
+      if L.hk_discard != 0 then
+        let t = qtmp_push qg
+        qvoid (qir_b_emit(ref (qg.qb), u8 op, u8 1, t, aoff, u16 na, callee_or_k))
+        qemit_discard_hook(qg, t)
+      else
+        qvoid (qir_b_emit(ref (qg.qb), u8 op, u8 0, Q_NO_SLOT, aoff, u16 na, callee_or_k))
+      end
+      qtmp_reset(qg, tmk)
+      return
+    end
+    if dst.kind == QD_SLOT then
+      qvoid (qir_b_emit(ref (qg.qb), u8 op, u8 1, dst.slot, aoff, u16 na, callee_or_k))
+      qtmp_reset(qg, tmk)
+      return
+    end
+    if dst.kind == QD_MULTI then
+      let nw = dst.n
+      let base = qtmp_alloc_n(qg, select(nw > 0, nw, 1))
+      qvoid (qir_b_emit(ref (qg.qb), u8 op, u8 nw, select(nw > 0, base, Q_NO_SLOT), aoff, u16 na, callee_or_k))
+      if dst.brk_on_zero != 0 then
+        let tnr = qtmp_push qg
+        let tz = qtmp_push qg
+        qvoid (qir_b_emit(ref (qg.qb), u8 Q_NRETS, u8 0, tnr, u16 0, u16 0, u32 0))
+        qvoid (qir_b_emit(ref (qg.qb), u8 Q_BINI, u8 PRIM_EQ, tz, tnr, u16 0, u32 0))
+        let if_z = qir_b_begin_if(ref (qg.qb), tz)
+        qvoid (qir_b_emit_break(ref (qg.qb), u16 0))
+        qir_b_else(ref (qg.qb), if_z)
+        for k in range(0, nw) do
+          if dst.dsts[k] != Q_NO_SLOT then qemit_mov(qg, dst.dsts[k], u16 (int base + k)) end
+        end
+        qir_b_end_if(ref (qg.qb), if_z)
+      else
+        for k in range(0, nw) do
+          if dst.dsts[k] != Q_NO_SLOT then qemit_mov(qg, dst.dsts[k], u16 (int base + k)) end
+        end
+      end
+      qtmp_reset(qg, tmk)
+      return
+    end
+    -- QD_TAIL when caller could not use Q_TAIL (e.g., fp.ret_type != NO_ID)
+    let r = qtmp_push qg
+    qvoid (qir_b_emit(ref (qg.qb), u8 op, u8 1, r, aoff, u16 na, callee_or_k))
+    qdeliver_slot(qg, r, dst)
+    qtmp_reset(qg, tmk)
+  end
+
+  static fun qtry_sa_builtin(qg: ptr QGen, nid: i32, dst: QDst, is_tail: int): int =
+    let np = nd nid
+    if np.sa_bi == u8 0 then return 0 end
+    let stk = sa_alloc_stack(qg.f, nid)
+    if stk < 0 then return 0 end
+    obs_record_sa np
+    var int direct_gk = -1
+    if np.sa_bi == u8 SABI_GROW_EMPTY then direct_gk = int GK_EMPTY
+    else if np.n == 1 and (np.sa_bi == u8 SABI_GROW_I32 or np.sa_bi == u8 SABI_GROW_F64 or np.sa_bi == u8 SABI_GROW_VAL) then
+      let k0 = L.kids[np.koff]
+      if nd(k0).k == N_INT and nd(k0).i == i64 0 then
+        direct_gk = select(np.sa_bi == u8 SABI_GROW_I32, int GK_I32, select(np.sa_bi == u8 SABI_GROW_F64, int GK_F64, int GK_VAL))
+      end
+    end
+    let tmk = qtmp_mark qg
+    if direct_gk >= 0 then
+      let r = select(dst.kind == QD_SLOT, dst.slot, qtmp_push qg)
+      qvoid (qir_b_emit(ref (qg.qb), u8 Q_NEWGROW, u8 (stk + 1), r, u16 direct_gk, u16 0, u32 0))
+      if dst.kind != QD_SLOT then qdeliver_slot(qg, r, dst) end
+      qtmp_reset(qg, tmk)
+      return 1
+    end
+    var cstr sfx = null
+    let bi = int (np.sa_bi)
+    if bi == SABI_GROW_U8 then sfx = "gu8"
+    else if bi == SABI_GROW_I32 then sfx = "gi32"
+    else if bi == SABI_GROW_F64 then sfx = "gf64"
+    else if bi == SABI_GROW_VAL then sfx = "gval"
+    else if bi == SABI_STR_NEW then sfx = "snew"
+    else if bi == SABI_STR then sfx = "str"
+    else if bi == SABI_SUB then sfx = "sub"
+    else if bi == SABI_TAIL then sfx = "tail"
+    else if bi == SABI_LOWER then sfx = "lower"
+    else if bi == SABI_UPPER then sfx = "upper" end
+    if sfx == null then return 0 end
+    var (arr char 32) bname = zero
+    snprintf(bname, 32, "_s%d_%s", stk, sfx)
+    var (arr u16 8) argv = zero
+    for i in range(0, np.n) do argv[i] = qeval_into(qg, L.kids[np.koff + i]) end
+    let gm = qtmp_push qg
+    let fn_s = qtmp_push qg
+    qvoid (qir_b_emit(ref (qg.qb), u8 Q_GETG, u8 0, gm, u16 0, u16 0, u32 0))
+    qvoid (qir_b_emit(ref (qg.qb), u8 Q_GETF, u8 0, fn_s, gm, u16 0, sym_intern bname))
+    qemit_call_op(qg, 0, is_tail, u32 fn_s, argv, np.n, dst)
+    qtmp_reset(qg, tmk)
+    1
+  end
+
+  static fun qir_is_pure_callee(nid: i32): int =
+    if nid == NO_ID then return 0 end
+    let np = nd nid
+    if np.k == N_VAR or np.k == N_UPV then
+      if np.vr == NO_ID then return 0 end
+      return int (vr(np.vr).is_var == 0 and vr(np.vr).boxed == 0)
+    end
+    if np.k == N_GETF and np.a != NO_ID then
+      let ap = nd (np.a)
+      if ap.k == N_META_ROOT then return 1 end
+      if ap.k == N_VAR and ap.vr != NO_ID and vr(ap.vr).kind == V_GLOBAL and strcmp(vr(ap.vr).name, "__meta") == 0 then return 1 end
+    end
+    0
+  end
+
+  static fun qgen_call_inner(qg: ptr QGen, nid: i32, dst: QDst, is_tail: int): void =
+    if qtry_sa_builtin(qg, nid, dst, is_tail) != 0 then return end
+    let np = nd nid
+    let tmk = qtmp_mark qg
+    if np.proto != NO_ID then
+      let callee = np.proto
+      let m = fn_of(callee).nparams
+      let ki = asm_fn_const_fn(qg.fid, fn_of(callee).name)
+      var (arr u16 8) argv = zero
+      let first_n = select(np.n <= m, np.n, m)
+      for i in range(0, first_n) do argv[i] = qeval_arg_at(qg, ref (L.kids[np.koff]), i, first_n) end
+      if np.n <= m then
+        qemit_call_op(qg, 1, is_tail, ki, argv, first_n, dst)
+        qtmp_reset(qg, tmk)
+        return
+      end
+      let cur_fn = qtmp_push qg
+      let aoff = qir_b_push_args(ref (qg.qb), argv, u16 m)
+      qvoid (qir_b_emit(ref (qg.qb), u8 Q_CALL_S, u8 1, cur_fn, aoff, u16 m, ki))
+      var int off = m
+      var i32 cp = fn_of(callee).curry
+      for off < np.n do
+        let take = select(cp != NO_ID, fn_of(cp).nparams, 1)
+        let last = off + take >= np.n
+        let mk2 = qtmp_mark qg
+        for j in range(0, take) do argv[j] = qeval_arg_at(qg, ref (L.kids[np.koff + i32 off]), j, take) end
+        if last then
+          qemit_call_op(qg, 0, is_tail, u32 cur_fn, argv, take, dst)
+        else
+          let ao2 = qir_b_push_args(ref (qg.qb), argv, u16 take)
+          qvoid (qir_b_emit(ref (qg.qb), u8 Q_CALL, u8 1, cur_fn, ao2, u16 take, u32 cur_fn))
+        end
+        qtmp_reset(qg, mk2)
+        off = off + take
+        cp = select(cp != NO_ID, fn_of(cp).curry, NO_ID)
+      end
+      qtmp_reset(qg, tmk)
+      return
+    end
+    if np.juxt != 0 and np.n > 1 then
+      let cur_fn = qtmp_push qg
+      let first = mk(N_CALL, np.line); nd(first)[0] = np[0]; nd(first).n = 1; nd(first).juxt = 0
+      qgen_call_inner(qg, first, qd_slot cur_fn, 0)
+      for off in range(1, np.n) do
+        let last = off + 1 == np.n
+        let mk2 = qtmp_mark qg
+        var u16 a0 = qeval_into(qg, L.kids[np.koff + i32 off])
+        if last then
+          qemit_call_op(qg, 0, is_tail, u32 cur_fn, ref a0, 1, dst)
+        else
+          let ao2 = qir_b_push_args(ref (qg.qb), ref a0, u16 1)
+          qvoid (qir_b_emit(ref (qg.qb), u8 Q_CALL, u8 1, cur_fn, ao2, u16 1, u32 cur_fn))
+        end
+        qtmp_reset(qg, mk2)
+      end
+      qtmp_reset(qg, tmk)
+      return
+    end
+    var (arr u16 8) argv = zero
+    var u16 fn_sl = Q_NO_SLOT
+    if qir_is_pure_callee (np.a) != 0 then
+      for i in range(0, np.n) do argv[i] = qeval_arg_at(qg, ref (L.kids[np.koff]), i, np.n) end
+      fn_sl = qeval_read(qg, np.a)
+    else
+      fn_sl = qeval_into(qg, np.a)
+      for i in range(0, np.n) do argv[i] = qeval_arg_at(qg, ref (L.kids[np.koff]), i, np.n) end
+    end
+    qemit_call_op(qg, 0, is_tail, u32 fn_sl, argv, np.n, dst)
+    qtmp_reset(qg, tmk)
+  end
+
+  static fun qgen_call(qg: ptr QGen, nid: i32, dst: QDst): void =
+    let fp = fn_of (qg.f)
+    let np = nd nid
+    if dst.kind == QD_TAIL then
+      if np.tail != 0 and np.proto == qg.f then
+        let tmk = qtmp_mark qg
+        var (arr u16 8) argv = zero
+        for i in range(0, np.n) do argv[i] = qeval_arg_at(qg, ref (L.kids[np.koff]), i, np.n) end
+        let aoff = qir_b_push_args(ref (qg.qb), argv, u16 (np.n))
+        qvoid (qir_b_emit(ref (qg.qb), u8 Q_TAIL_S, u8 (qg.qb.scope_depth), Q_NO_SLOT, aoff, u16 (np.n), Q_END))
+        qtmp_reset(qg, tmk)
+        return
+      end
+      let can_tail = int (np.tail != 0 or (fp.ret_type == NO_ID and (fp.sa_on == 0 or np.sa_tc != u8 0)))
+      qgen_call_inner(qg, nid, dst, can_tail)
+      return
+    end
+    let sp = np.proto
+    if np.tail != 0 and fp.upvs.len != i32 0 then np.proto = NO_ID end
+    qgen_call_inner(qg, nid, dst, 0)
+    np.proto = sp
+  end
+
+  -- ==========================================================================
+  -- Seq, Multi-let, Multi-assign, Loops & Branches
+  -- ==========================================================================
+  static fun qgen_seq_items(qg: ptr QGen, s: i32, upto: int): void =
+    let sp = nd s
+    for i in range(0, upto) do qgen_expr(qg, L.kids[sp.koff + i], qd_drop ()) end
+  end
+
+  static fun qgen_mlet(qg: ptr QGen, nid: i32): void =
+    let tmk = qtmp_mark qg
+    let np = nd nid
+    var (arr u16 8) dsts = zero
+    var (arr u16 8) tmps = zero
+    for i in range(0, np.nvars) do
+      let v = L.vids[np.voff + i]
+      if v == NO_ID then dsts[i] = Q_NO_SLOT; tmps[i] = Q_NO_SLOT
+      else if vr(v).kind == V_LOCAL and vr(v).boxed == 0 and vr(v).type == NO_ID then dsts[i] = qvar_slot(qg, v); tmps[i] = Q_NO_SLOT
+      else let t = qtmp_push qg; dsts[i] = t; tmps[i] = t end
+    end
+    qgen_expr(qg, np.a, qd_multi(dsts, np.nvars, 0))
+    for i in range(0, np.nvars) do
+      if tmps[i] != Q_NO_SLOT then qstore_checked_slot(qg, L.vids[np.voff + i], tmps[i], 1) end
+    end
+    qtmp_reset(qg, tmk)
+  end
+
+  static fun qgen_massign(qg: ptr QGen, nid: i32): void =
+    let tmk = qtmp_mark qg
+    let np = nd nid
+    var (arr u16 8) dsts = zero
+    for i in range(0, np.n) do
+      if nd(L.kids[np.koff + i]).k == N_DISCARD then dsts[i] = Q_NO_SLOT
+      else dsts[i] = qtmp_push qg end
+    end
+    qgen_expr(qg, np.a, qd_multi(dsts, np.n, 0))
+    for i in range(0, np.n) do
+      let t = dsts[i]
+      if t == Q_NO_SLOT then continue () end
+      let lp = nd (L.kids[np.koff + i])
+      switch (lp.k):
+        case(N_VAR) do qstore_checked_slot(qg, lp.vr, t, 0) end
+        case(N_UPV):
+          let mk2 = qtmp_mark qg
+          let c = qtmp_push qg
+          qvoid (qir_b_emit(ref (qg.qb), u8 Q_GETU, u8 0, c, u16 (lp.i), u16 0, u32 0))
+          qvoid (qir_b_emit(ref (qg.qb), u8 Q_SETF, u8 0, Q_NO_SLOT, c, t, FSYM_BOX_V))
+          qtmp_reset(qg, mk2)
+        end
+        case(N_GETF):
+          let mk2 = qtmp_mark qg
+          let obj = qeval_into(qg, lp.a)
+          qvoid (qir_b_emit(ref (qg.qb), u8 Q_SETF, u8 0, Q_NO_SLOT, obj, t, sym_intern (lp.name)))
+          qtmp_reset(qg, mk2)
+        end
+        case(N_GETI):
+          let mk2 = qtmp_mark qg
+          let a = qeval_into(qg, lp.a)
+          let b = qeval_into(qg, lp.b)
+          qvoid (qir_b_emit(ref (qg.qb), u8 Q_SETI, u8 0, Q_NO_SLOT, a, b, u32 t))
+          qtmp_reset(qg, mk2)
+        end
+        default do nil end
+      end
+    end
+    qtmp_reset(qg, tmk)
+  end
+
+  static fun qgen_assign(qg: ptr QGen, nid: i32): void =
+    let np = nd nid
+    if np.op == 0 and vr(np.vr).boxed == 0 then
+      qstore_var_node(qg, np.vr, np.a, 0)
+      return
+    end
+    let tmk = qtmp_mark qg
+    let cell = qtmp_push qg
+    let t = qeval_into(qg, np.a)
+    if np.op != 0 then qvoid (qir_b_emit(ref (qg.qb), u8 Q_GETU, u8 0, cell, u16 (np.i), u16 0, u32 0))
+    else qload_cell(qg, np.vr, cell) end
+    qvoid (qir_b_emit(ref (qg.qb), u8 Q_SETF, u8 0, Q_NO_SLOT, cell, t, FSYM_BOX_V))
+    qtmp_reset(qg, tmk)
+  end
+
+  static fun qloop_scope_begin(qg: ptr QGen, nid: i32): i32 =
+    let fp = fn_of (qg.f)
+    let np = nd nid
+    if fp.sa_on != 0 and np.sa_gen == fp.sa_gen and np.sa_sc > 0 and np.sa_sc <= 255 and fp.sa_need[np.sa_sc] != u8 0 then
+      let mslot = qtmp_push qg
+      return i32 (qir_b_begin_scope(ref (qg.qb), u8 (sa_tstack (qg.f)), mslot))
+    end
+    -1
+  end
+
+  static fun qgen_loop_state_step(qg: ptr QGen, nid: i32, sdsts: ptr u16): void =
+    let np = nd nid
+    var int any_ty = 0
+    for i in range(0, np.nvars) do if vr(L.vids[np.voff + i]).type != NO_ID then any_ty = 1 end end
+    if any_ty == 0 then
+      qgen_expr(qg, np.b, qd_multi(sdsts, np.nvars, 1))
+      return
+    end
+    let tmk = qtmp_mark qg
+    var (arr u16 8) tdst = zero
+    for i in range(0, np.nvars) do tdst[i] = qtmp_push qg end
+    qgen_expr(qg, np.b, qd_multi(tdst, np.nvars, 1))
+    for i in range(0, np.nvars) do
+      let vid = L.vids[np.voff + i]
+      if vr(vid).type != NO_ID then qgen_check(qg, tdst[i], vr(vid).type) end
+      qemit_mov(qg, sdsts[i], tdst[i])
+    end
+    qtmp_reset(qg, tmk)
+  end
+
+  static fun qgen_while_staged(qg: ptr QGen, nid: i32): void =
+    let np = nd nid
+    let tmk = qtmp_mark qg
+    let cv = qtmp_push qg
+    let hv = qtmp_push qg
+    activity S0:
+      var sv = tmp QStageVars 4
+      var dbuf = tmp QStageVars 4
+      qstage_vars(qg, np.b, NO_ID, ref sv, ref dbuf)
+      qemit_val(qg, hv, V_NIL)
+      qgen_expr(qg, np.a, qd_slot cv)
+      let if_go = qir_b_begin_if(ref (qg.qb), cv)
+      let has_hk = qhook_has(qg, cv, cstr "@while")
+      let if_hk = qir_b_begin_if(ref (qg.qb), has_hk)
+      qemit_mov(qg, hv, cv)
+      qemit_hook_phase(qg, Q_NO_SLOT, hv, cstr "@while", 0, Q_NO_SLOT)
+      qstage_save(qg, ref sv, 0)
+      qir_b_end_if(ref (qg.qb), if_hk)
+
+      let lid = qir_b_begin_loop(ref (qg.qb), u8 0)
+      -- Inner 1-shot wrapper block catches `return` unwinding inside `@while`
+      let wrap_id = qir_b_begin_block(ref (qg.qb))
+      let saved_qn = qg.qhk_n
+      qhk_push(qg, hv, cstr "@while", qg.qb.brk_depth - u16 1)
+      qgen_expr(qg, np.b, qd_drop ())
+      qg.qhk_n = saved_qn
+      qir_b_end_block(ref (qg.qb), wrap_id)
+
+      let if_ab = qir_b_begin_if(ref (qg.qb), hv)
+      qstage_check(qg, ref sv, 0, np.line, 1)
+      qemit_hook_phase(qg, Q_NO_SLOT, hv, cstr "@while", 2, Q_NO_SLOT)
+      qvoid (qir_b_emit_break(ref (qg.qb), u16 0))
+      qir_b_end_if(ref (qg.qb), if_ab)
+
+      let cv2 = qtmp_push qg
+      qgen_expr(qg, np.a, qd_slot cv2)
+      let if_c = qir_b_begin_if(ref (qg.qb), cv2)
+      qir_b_else(ref (qg.qb), if_c)
+      qvoid (qir_b_emit_break(ref (qg.qb), u16 0))
+      qir_b_end_if(ref (qg.qb), if_c)
+      qir_b_end_loop(ref (qg.qb), lid)
+      qir_b_end_if(ref (qg.qb), if_go)
+    end
+    qtmp_reset(qg, tmk)
+  end
+
+  static fun qgen_while(qg: ptr QGen, nid: i32): void =
+    if L.hk_while != 0 then qgen_while_staged(qg, nid); return end
+    let np = nd nid
+    let lid = qir_b_begin_loop(ref (qg.qb), u8 0)
+    let tmk = qtmp_mark qg
+    let c = qeval_read(qg, np.a)
+    let if_c = qir_b_begin_if(ref (qg.qb), c)
+    qtmp_reset(qg, tmk)
+    let ls = qloop_scope_begin(qg, nid)
+    qgen_expr(qg, np.b, qd_drop ())
+    if ls >= 0 then qir_b_end_scope(ref (qg.qb), u32 ls) end
+    qtmp_reset(qg, tmk)
+    qir_b_else(ref (qg.qb), if_c)
+    qvoid (qir_b_emit_break(ref (qg.qb), u16 0))
+    qir_b_end_if(ref (qg.qb), if_c)
+    qir_b_end_loop(ref (qg.qb), lid)
+  end
+
+  static fun qgen_state_loop(qg: ptr QGen, nid: i32, sdsts: ptr u16): void =
+    let lid = qir_b_begin_loop(ref (qg.qb), u8 0)
+    let tmk = qtmp_mark qg
+    let ls = qloop_scope_begin(qg, nid)
+    qgen_loop_state_step(qg, nid, sdsts)
+    if ls >= 0 then qir_b_end_scope(ref (qg.qb), u32 ls) end
+    qtmp_reset(qg, tmk)
+    qir_b_end_loop(ref (qg.qb), lid)
+  end
+
+  static fun qgen_iter_body(qg: ptr QGen, nid: i32, step_s: u16, st_s: u16, sdsts: ptr u16): void =
+    let np = nd nid
+    let lid = qir_b_begin_loop(ref (qg.qb), u8 0)
+    let ls = qloop_scope_begin(qg, nid)
+    let mk_it = qtmp_mark qg
+    let ret_base = qtmp_alloc_n(qg, 1 + np.nivars)
+    var (arr u16 1) sa1 = [ st_s ]
+    let sao = qir_b_push_args(ref (qg.qb), sa1, u16 1)
+    qvoid (qir_b_emit(ref (qg.qb), u8 Q_CALL, u8 (1 + np.nivars), ret_base, sao, u16 1, u32 step_s))
+    let tnr = qtmp_push qg; let tz = qtmp_push qg
+    qvoid (qir_b_emit(ref (qg.qb), u8 Q_NRETS, u8 0, tnr, u16 0, u16 0, u32 0))
+    qvoid (qir_b_emit(ref (qg.qb), u8 Q_BINI, u8 PRIM_EQ, tz, tnr, u16 0, u32 0))
+    let if_z = qir_b_begin_if(ref (qg.qb), tz)
+    qvoid (qir_b_emit_break(ref (qg.qb), u16 0))
+    qir_b_else(ref (qg.qb), if_z)
+    qemit_mov(qg, st_s, ret_base)
+    for j in range(0, np.nivars) do
+      let iv = L.vids[np.ivoff + j]
+      if iv == NO_ID then continue () end
+      let rv = u16 (int ret_base + 1 + j)
+      if vr(iv).type != NO_ID then qgen_check(qg, rv, vr(iv).type) end
+      qemit_mov(qg, qvar_slot(qg, iv), rv)
+    end
+    if np.nvars == 0 then qgen_expr(qg, np.b, qd_drop ())
+    else qgen_loop_state_step(qg, nid, sdsts) end
+    qir_b_end_if(ref (qg.qb), if_z)
+    if ls >= 0 then qir_b_end_scope(ref (qg.qb), u32 ls) end
+    qtmp_reset(qg, mk_it)
+    qir_b_end_loop(ref (qg.qb), lid)
+  end
+
+  static fun qgen_iter_staged_branch(qg: ptr QGen, nid: i32, hv: u16, sv: ptr QStageVars): void =
+    let np = nd nid
+    let nw = np.nivars
+    let rbase = qtmp_alloc_n(qg, select(nw > 0, nw, 1))
+    let m_sl = qtmp_push qg; let hfn = qtmp_push qg; let ph = qtmp_push qg; let nil_sl = qtmp_push qg
+    qvoid (qir_b_emit(ref (qg.qb), u8 Q_GETF, u8 0, m_sl, hv, u16 0, SYM_META))
+    qvoid (qir_b_emit(ref (qg.qb), u8 Q_GETF, u8 0, hfn, m_sl, u16 0, sym_intern "@for"))
+    qemit_val(qg, ph, mk_int (i32 0))
+    qemit_val(qg, nil_sl, V_NIL)
+    var (arr u16 3) a0 = [ hv, ph, nil_sl ]
+    let ao0 = qir_b_push_args(ref (qg.qb), a0, u16 3)
+    qvoid (qir_b_emit(ref (qg.qb), u8 Q_CALL, u8 nw, select(nw > 0, rbase, Q_NO_SLOT), ao0, u16 3, u32 hfn))
+    for j in range(0, np.nivars) do
+      let ivj = L.vids[np.ivoff + j]
+      if ivj != NO_ID then qemit_mov(qg, qvar_slot(qg, ivj), u16 (int rbase + j)) end
+    end
+    qstage_save(qg, sv, 0)
+    let w_id = qir_b_begin_block(ref (qg.qb))
+    let saved_qn = qg.qhk_n
+    qhk_push(qg, hv, cstr "@for", qg.qb.brk_depth - u16 1)
+    qgen_expr(qg, np.b, qd_drop ())
+    qg.qhk_n = saved_qn
+    qir_b_end_block(ref (qg.qb), w_id)
+    qstage_check(qg, sv, 0, np.line, 1)
+    qemit_hook_phase(qg, Q_NO_SLOT, hv, cstr "@for", 2, Q_NO_SLOT)
+  end
+
+  static fun qgen_iter_loop(qg: ptr QGen, nid: i32, sdsts: ptr u16): void =
+    let np = nd nid
+    let step_s = qvar_slot(qg, np.step_var)
+    let st_s = qvar_slot(qg, np.st_var)
+    let stg = L.hk_for != 0 and np.nvars == 0 and nd(np.a).k != N_TUPLE
+    let tmk = qtmp_mark qg
+    var u16 cv = Q_NO_SLOT
+    var u16 hv = Q_NO_SLOT
+    if stg then
+      cv = qtmp_push qg; hv = qtmp_push qg
+      qemit_val(qg, hv, V_NIL)
+    end
+    activity S0:
+      var sv = tmp QStageVars 4
+      var dbuf = tmp QStageVars 4
+      if stg then qstage_vars(qg, np.b, NO_ID, ref sv, ref dbuf) end
+      if nd(np.a).k == N_TUPLE then
+        let ap = nd(np.a)
+        var (arr u16 2) id = [ step_s, st_s ]
+        let m = select(ap.n >= 2, 2, 1)
+        qeval_into_slots(qg, ref (L.kids[ap.koff]), m, id)
+        if m < 2 then qemit_val(qg, st_s, V_NIL) end
+        for i in range(2, ap.n) do qgen_expr(qg, L.kids[ap.koff + i], qd_drop ()) end
+      else if nd(np.a).k == N_CALL then
+        var (arr u16 2) id = [ step_s, st_s ]
+        qgen_call(qg, np.a, qd_multi(id, 2, 0))
+        if stg then
+          qemit_mov(qg, cv, step_s)
+          let has_hk = qhook_has(qg, cv, cstr "@for")
+          let if_hk = qir_b_begin_if(ref (qg.qb), has_hk)
+          qemit_mov(qg, hv, cv)
+          qir_b_else(ref (qg.qb), if_hk)
+          let tnr = qtmp_push qg; let tlt = qtmp_push qg
+          qvoid (qir_b_emit(ref (qg.qb), u8 Q_NRETS, u8 0, tnr, u16 0, u16 0, u32 0))
+          qvoid (qir_b_emit(ref (qg.qb), u8 Q_BINI, u8 PRIM_LT, tlt, tnr, u16 0, u32 2))
+          let if_lt = qir_b_begin_if(ref (qg.qb), tlt)
+          qvoid (qir_b_emit(ref (qg.qb), u8 Q_ITER, u8 0, step_s, step_s, st_s, u32 0))
+          qir_b_end_if(ref (qg.qb), if_lt)
+          qir_b_end_if(ref (qg.qb), if_hk)
+        else
+          let tnr = qtmp_push qg; let tlt = qtmp_push qg
+          qvoid (qir_b_emit(ref (qg.qb), u8 Q_NRETS, u8 0, tnr, u16 0, u16 0, u32 0))
+          qvoid (qir_b_emit(ref (qg.qb), u8 Q_BINI, u8 PRIM_LT, tlt, tnr, u16 0, u32 2))
+          let if_lt = qir_b_begin_if(ref (qg.qb), tlt)
+          qvoid (qir_b_emit(ref (qg.qb), u8 Q_ITER, u8 0, step_s, step_s, st_s, u32 0))
+          qir_b_end_if(ref (qg.qb), if_lt)
+        end
+      else
+        if stg then
+          qgen_expr(qg, np.a, qd_slot cv)
+          let has_hk = qhook_has(qg, cv, cstr "@for")
+          let if_hk = qir_b_begin_if(ref (qg.qb), has_hk)
+          qemit_mov(qg, hv, cv)
+          qir_b_else(ref (qg.qb), if_hk)
+          qvoid (qir_b_emit(ref (qg.qb), u8 Q_ITER, u8 0, step_s, cv, st_s, u32 0))
+          qir_b_end_if(ref (qg.qb), if_hk)
+        else
+          let it_sl = qeval_into(qg, np.a)
+          qvoid (qir_b_emit(ref (qg.qb), u8 Q_ITER, u8 0, step_s, it_sl, st_s, u32 0))
+        end
+      end
+
+      if stg then
+        let if_h0 = qir_b_begin_if(ref (qg.qb), hv)
+        qgen_iter_staged_branch(qg, nid, hv, ref sv)
+        qir_b_else(ref (qg.qb), if_h0)
+        qgen_iter_body(qg, nid, step_s, st_s, sdsts)
+        qir_b_end_if(ref (qg.qb), if_h0)
+      else
+        qgen_iter_body(qg, nid, step_s, st_s, sdsts)
+      end
+    end
+    qtmp_reset(qg, tmk)
+  end
+
+  static fun qgen_loop_expr(qg: ptr QGen, nid: i32, dst: QDst): void =
+    let np = nd nid
+    let blk_mk = qtmp_mark qg
+    for i in range(0, np.nvars) do
+      let _s = qvar_alloc(qg, L.vids[np.voff + i]); raw.stmt ("(void)" .. _s._c .. ";")
+    end
+    for i in range(0, np.nivars) do
+      let _s = qvar_alloc(qg, L.vids[np.ivoff + i]); raw.stmt ("(void)" .. _s._c .. ";")
+    end
+    if np.step_var != NO_ID then let _s = qvar_alloc(qg, np.step_var); raw.stmt ("(void)" .. _s._c .. ";") end
+    if np.st_var != NO_ID then let _s = qvar_alloc(qg, np.st_var); raw.stmt ("(void)" .. _s._c .. ";") end
+    if np.op == 0 then
+      qgen_while(qg, nid)
+    else
+      var (arr u16 8) sdsts = zero
+      for i in range(0, np.nvars) do sdsts[i] = qvar_slot(qg, L.vids[np.voff + i]) end
+      if np.nvars > 0 then qeval_into_slots(qg, ref (L.kids[np.koff]), np.nvars, sdsts) end
+      if np.op == 1 then qgen_state_loop(qg, nid, sdsts)
+      else qgen_iter_loop(qg, nid, sdsts) end
+    end
+    switch (dst.kind):
+      case(QD_DROP) do nil end
+      case(QD_SLOT):
+        if np.nvars > 0 then qload_var(qg, L.vids[np.voff], dst.slot)
+        else qemit_val(qg, dst.slot, V_NIL) end
+      end
+      case(QD_MULTI):
+        let m = select(np.nvars < dst.n, np.nvars, dst.n)
+        for i in range(0, m) do qload_var(qg, L.vids[np.voff + i], dst.dsts[i]) end
+        for i in range(m, dst.n) do qemit_val(qg, dst.dsts[i], V_NIL) end
+      end
+      case(QD_TAIL):
+        if np.nvars > 0 then
+          let tmk = qtmp_mark qg
+          var (arr u16 8) rbuf = zero
+          for i in range(0, np.nvars) do
+            rbuf[i] = qtmp_push qg
+            qload_var(qg, L.vids[np.voff + i], rbuf[i])
+          end
+          if fn_of(qg.f).ret_type != NO_ID then qgen_check(qg, rbuf[0], fn_of(qg.f).ret_type) end
+          let aoff = qir_b_push_args(ref (qg.qb), rbuf, u16 (np.nvars))
+          qvoid (qir_b_emit(ref (qg.qb), u8 Q_RET, u8 (qg.qb.scope_depth), Q_NO_SLOT, aoff, u16 (np.nvars), u32 0))
+          qtmp_reset(qg, tmk)
+        else
+          qfinish_nil(qg, dst)
+        end
+      end
+      default do nil end
+    end
+    for i in range(0, np.nvars) do
+      let v = L.vids[np.voff + i]
+      if v != NO_ID and v >= i32 0 and v < qg.nvar_cap then qg.var_slot[v] = i16 (-1) end
+    end
+    for i in range(0, np.nivars) do
+      let v = L.vids[np.ivoff + i]
+      if v != NO_ID and v >= i32 0 and v < qg.nvar_cap then qg.var_slot[v] = i16 (-1) end
+    end
+    if np.step_var != NO_ID and np.step_var >= i32 0 and np.step_var < qg.nvar_cap then qg.var_slot[np.step_var] = i16 (-1) end
+    if np.st_var != NO_ID and np.st_var >= i32 0 and np.st_var < qg.nvar_cap then qg.var_slot[np.st_var] = i16 (-1) end
+    qtmp_reset(qg, blk_mk)
+  end
+
+  static fun count_tail_ifs(nid: i32, limit: int): int =
+    if nid == NO_ID then return 0 end
+    let np = nd nid
+    if np.k == N_IF then
+      if limit <= 0 then return 1 end
+      let nb = count_tail_ifs(np.b, limit - 1)
+      if 1 + nb > limit then return limit + 1 end
+      return 1 + nb + count_tail_ifs(np.c_, limit - 1 - nb)
+    end
+    if np.k == N_SEQ and np.n > 0 then
+      return count_tail_ifs(L.kids[np.koff + np.n - 1], limit)
+    end
+    if np.k == N_LETIN or np.k == N_MLETIN then
+      return count_tail_ifs(np.b, limit)
+    end
+    0
+  end
+
+  static fun qgen_if_staged(qg: ptr QGen, nid: i32, dst: QDst): void =
+    let np = nd nid
+    if dst.kind == QD_TAIL and count_tail_ifs(nid, 4) <= 4 then
+      let tmk = qtmp_mark qg
+      let cv = qtmp_push qg
+      qgen_expr(qg, np.a, qd_slot cv)
+      let if_cond = qir_b_begin_if(ref (qg.qb), cv)
+      let has_hk = qhook_has(qg, cv, cstr "@if")
+      let if_hk = qir_b_begin_if(ref (qg.qb), has_hk)
+      let hv = qtmp_push qg
+      let vt = qtmp_push qg
+      let res = qtmp_push qg
+      qemit_mov(qg, hv, cv)
+      qemit_hook_phase(qg, Q_NO_SLOT, hv, cstr "@if", 0, Q_NO_SLOT)
+      let saved_qn = qg.qhk_n
+      if np.c_ != NO_ID then
+        qemit_val(qg, vt, V_NIL)
+        let b1 = qir_b_begin_block(ref (qg.qb))
+        qhk_push(qg, hv, cstr "@if", qg.qb.brk_depth - u16 1)
+        qgen_expr(qg, np.b, qd_slot vt)
+        qg.qhk_n = saved_qn
+        qir_b_end_block(ref (qg.qb), b1)
+        qemit_hook_phase(qg, Q_NO_SLOT, hv, cstr "@if", 1, vt)
+        qemit_val(qg, vt, V_NIL)
+        let b2 = qir_b_begin_block(ref (qg.qb))
+        qhk_push(qg, hv, cstr "@if", qg.qb.brk_depth - u16 1)
+        qgen_expr(qg, np.c_, qd_slot vt)
+        qg.qhk_n = saved_qn
+        qir_b_end_block(ref (qg.qb), b2)
+        qemit_hook_phase(qg, res, hv, cstr "@if", 2, vt)
+      else
+        let b1 = qir_b_begin_block(ref (qg.qb))
+        qhk_push(qg, hv, cstr "@if", qg.qb.brk_depth - u16 1)
+        qgen_expr(qg, np.b, qd_drop ())
+        qg.qhk_n = saved_qn
+        qir_b_end_block(ref (qg.qb), b1)
+        qemit_hook_phase(qg, res, hv, cstr "@if", 2, Q_NO_SLOT)
+      end
+      qdeliver_slot(qg, res, dst)
+      qir_b_else(ref (qg.qb), if_hk)
+      qgen_expr(qg, np.b, dst)
+      qir_b_end_if(ref (qg.qb), if_hk)
+      qir_b_else(ref (qg.qb), if_cond)
+      if np.c_ != NO_ID then qgen_expr(qg, np.c_, dst)
+      else qfinish_void(qg, dst) end
+      qir_b_end_if(ref (qg.qb), if_cond)
+      qtmp_reset(qg, tmk)
+      return
+    end
+    let want = int (dst.kind != QD_DROP)
+    let tmk = qtmp_mark qg
+    let cv = qtmp_push qg
+    let hv = qtmp_push qg
+    let vt = qtmp_push qg
+    let run_else = qtmp_push qg
+    let res = select(want != 0, qtmp_push qg, Q_NO_SLOT)
+    let arm_dst = qd_slot res
+    activity S0:
+      var sv = tmp QStageVars 4
+      var dbuf = tmp QStageVars 4
+      qstage_vars(qg, np.b, np.c_, ref sv, ref dbuf)
+      qemit_val(qg, hv, V_NIL)
+      qemit_val(qg, run_else, V_FALSE)
+      if want != 0 then qemit_val(qg, res, V_NIL) end
+      qgen_expr(qg, np.a, qd_slot cv)
+      let if_cond = qir_b_begin_if(ref (qg.qb), cv)
+      let has_hk = qhook_has(qg, cv, cstr "@if")
+      let if_hk = qir_b_begin_if(ref (qg.qb), has_hk)
+      qemit_mov(qg, hv, cv)
+      qemit_hook_phase(qg, Q_NO_SLOT, hv, cstr "@if", 0, Q_NO_SLOT)
+      qstage_save(qg, ref sv, 0)
+      qir_b_end_if(ref (qg.qb), if_hk)
+
+      let w_then = qir_b_begin_block(ref (qg.qb))
+      let saved_qn = qg.qhk_n
+      qhk_push(qg, hv, cstr "@if", qg.qb.brk_depth - u16 1)
+      qgen_expr(qg, np.b, arm_dst)
+      qg.qhk_n = saved_qn
+      qir_b_end_block(ref (qg.qb), w_then)
+
+      let if_hv1 = qir_b_begin_if(ref (qg.qb), hv)
+      if want != 0 then qemit_mov(qg, vt, res) end
+      if np.c_ != NO_ID then
+        qstage_save(qg, ref sv, 1); qstage_restore(qg, ref sv, np.line)
+        qemit_hook_phase(qg, Q_NO_SLOT, hv, cstr "@if", 1, select(want != 0, vt, Q_NO_SLOT))
+        qemit_val(qg, run_else, V_TRUE)
+        if want != 0 then qemit_val(qg, res, V_NIL) end
+      else
+        qstage_check(qg, ref sv, 0, np.line, 0)
+        qemit_hook_phase(qg, res, hv, cstr "@if", 2, select(want != 0, vt, Q_NO_SLOT))
+      end
+      qir_b_end_if(ref (qg.qb), if_hv1)
+      qir_b_else(ref (qg.qb), if_cond)
+      if np.c_ != NO_ID then
+        qemit_val(qg, run_else, V_TRUE)
+      else if want != 0 then
+        qemit_val(qg, res, V_NIL)
+      end
+      qir_b_end_if(ref (qg.qb), if_cond)
+
+      if np.c_ != NO_ID then
+        let if_re = qir_b_begin_if(ref (qg.qb), run_else)
+        let w_else = qir_b_begin_block(ref (qg.qb))
+        qhk_push(qg, hv, cstr "@if", qg.qb.brk_depth - u16 1)
+        qgen_expr(qg, np.c_, arm_dst)
+        qg.qhk_n = saved_qn
+        qir_b_end_block(ref (qg.qb), w_else)
+        let if_hv2 = qir_b_begin_if(ref (qg.qb), hv)
+        if want != 0 then qemit_mov(qg, vt, res) end
+        qstage_check(qg, ref sv, 1, np.line, 0)
+        qemit_hook_phase(qg, res, hv, cstr "@if", 2, select(want != 0, vt, Q_NO_SLOT))
+        qir_b_end_if(ref (qg.qb), if_hv2)
+        qir_b_end_if(ref (qg.qb), if_re)
+      end
+    end
+    if want != 0 then qdeliver_slot(qg, res, dst)
+    else if dst.kind == QD_TAIL then qfinish_void(qg, dst) end
+    qtmp_reset(qg, tmk)
+  end
+
+  static fun qgen_if(qg: ptr QGen, nid: i32, dst: QDst): void =
+    if L.hk_if != 0 and dst.kind != QD_MULTI then qgen_if_staged(qg, nid, dst); return end
+    let np = nd nid
+    if L.hk_if == 0 and L.hk_and == 0 and L.hk_not == 0 and dst.kind == QD_DROP and
+       (np.c_ == NO_ID or nd(np.c_).k == N_NIL) then
+      let cp = nd (np.a)
+      if cp.k == N_NOT and cp.a != NO_ID and nd(cp.a).k == N_AND then
+        let inp = nd (cp.a)
+        let blk = qir_b_begin_block(ref (qg.qb))
+        let tmk = qtmp_mark qg
+        let a_sl = qeval_read(qg, inp.a)
+        let if_a = qir_b_begin_if(ref (qg.qb), a_sl)
+        qtmp_reset(qg, tmk)
+        let b_sl = qeval_read(qg, inp.b)
+        let if_b = qir_b_begin_if(ref (qg.qb), b_sl)
+        qtmp_reset(qg, tmk)
+        qvoid (qir_b_emit_break(ref (qg.qb), u16 0))
+        qir_b_end_if(ref (qg.qb), if_b)
+        qir_b_end_if(ref (qg.qb), if_a)
+        qgen_expr(qg, np.b, dst)
+        qir_b_end_block(ref (qg.qb), blk)
+        return
+      end
+      if cp.k == N_AND then
+        let tmk = qtmp_mark qg
+        let a_sl = qeval_read(qg, cp.a)
+        let if_a = qir_b_begin_if(ref (qg.qb), a_sl)
+        qtmp_reset(qg, tmk)
+        let b_sl = qeval_read(qg, cp.b)
+        let if_b = qir_b_begin_if(ref (qg.qb), b_sl)
+        qtmp_reset(qg, tmk)
+        qgen_expr(qg, np.b, dst)
+        qir_b_end_if(ref (qg.qb), if_b)
+        qir_b_end_if(ref (qg.qb), if_a)
+        return
+      end
+    end
+    let tmk = qtmp_mark qg
+    let c = qeval_read(qg, np.a)
+    let if_id = qir_b_begin_if(ref (qg.qb), c)
+    qtmp_reset(qg, tmk)
+    qgen_expr(qg, np.b, dst)
+    qir_b_else(ref (qg.qb), if_id)
+    if np.c_ != NO_ID then qgen_expr(qg, np.c_, dst)
+    else qfinish_void(qg, dst) end
+    qir_b_end_if(ref (qg.qb), if_id)
+  end
+
+  -- ==========================================================================
+  -- Constructors, Binary/Unary Ops, Returns & Expressions
+  -- ==========================================================================
+  static fun qgen_tuple(qg: ptr QGen, nid: i32, dst: QDst): void =
+    let np = nd nid
+    switch (dst.kind):
+      case(QD_DROP) do for i in range(0, np.n) do qgen_expr(qg, L.kids[np.koff + i], qd_drop ()) end end
+      case(QD_SLOT):
+        if np.n > 0 then
+          qgen_expr(qg, L.kids[np.koff], dst)
+          for i in range(1, np.n) do qgen_expr(qg, L.kids[np.koff + i], qd_drop ()) end
+        else
+          qemit_val(qg, dst.slot, V_NIL)
+        end
+      end
+      case(QD_MULTI):
+        let m = select(np.n < dst.n, np.n, dst.n)
+        if m > 0 then qeval_into_slots(qg, ref (L.kids[np.koff]), m, dst.dsts) end
+        for i in range(m, np.n) do qgen_expr(qg, L.kids[np.koff + i], qd_drop ()) end
+        for i in range(m, dst.n) do qemit_val(qg, dst.dsts[i], V_NIL) end
+      end
+      case(QD_TAIL):
+        let tmk = qtmp_mark qg
+        var (arr u16 8) slots = zero
+        for i in range(0, np.n) do slots[i] = qeval_into(qg, L.kids[np.koff + i]) end
+        if fn_of(qg.f).ret_type != NO_ID and np.n > 0 then qgen_check(qg, slots[0], fn_of(qg.f).ret_type) end
+        let aoff = qir_b_push_args(ref (qg.qb), slots, u16 (np.n))
+        qvoid (qir_b_emit(ref (qg.qb), u8 Q_RET, u8 (qg.qb.scope_depth), Q_NO_SLOT, aoff, u16 (np.n), u32 0))
+        qtmp_reset(qg, tmk)
+      end
+      default do nil end
+    end
+  end
+
+  static fun qgen_arr(qg: ptr QGen, nid: i32, dst_sl: u16): void =
+    let np = nd nid
+    if np.n > 256 then lerr(np.line, "more than 256 elements in one grow literal") end
+    obs_record_sa np
+    let tmk = qtmp_mark qg
+    var (arr u16 256) eslots = zero
+    for i in range(0, np.n) do eslots[i] = qeval_into(qg, L.kids[np.koff + i]) end
+    var int gk = int GK_EMPTY
+    if np.n > 0 and np.packed == u8 0 then
+      var int all_i = 1; var int all_f = 1
+      for i in range(0, np.n) do
+        let ch = L.kids[np.koff + i]
+        if nd(ch).k != N_INT then all_i = 0 end
+        if nd(ch).k != N_NUM then all_f = 0 end
+      end
+      if all_i != 0 then gk = int GK_I32 else if all_f != 0 then gk = int GK_F64 end
+    end
+    let gks = select(np.packed != u8 0, int GK_VAL, gk)
+    let stk = sa_alloc_stack(qg.f, nid)
+    let qsc = select(stk >= 0, stk + 1, QSC_HEAP)
+    qvoid (qir_b_emit(ref (qg.qb), u8 Q_NEWGROW, u8 qsc, dst_sl, u16 gks, u16 0, u32 0))
+    for i in range(0, np.n) do
+      qvoid (qir_b_emit(ref (qg.qb), u8 Q_PUSH, u8 0, Q_NO_SLOT, dst_sl, eslots[i], u32 0))
+    end
+    qtmp_reset(qg, tmk)
+  end
+
+  static fun qgen_obj(qg: ptr QGen, nid: i32, dst_sl: u16): void =
+    let np = nd nid
+    if np.n > 256 then lerr(np.line, "more than 256 fields in one constructor") end
+    obs_record_sa np
+    let tmk = qtmp_mark qg
+    var (arr u16 256) eslots = zero
+    for i in range(0, np.n) do eslots[i] = qeval_into(qg, L.kids[np.koff + i]) end
+    let stk = sa_alloc_stack(qg.f, nid)
+    let qsc = select(stk >= 0, stk + 1, QSC_HEAP)
+    qvoid (qir_b_emit(ref (qg.qb), u8 Q_NEWOBJ, u8 qsc, dst_sl, u16 0, u16 0, u32 0))
+    if np.op != 0 then
+      let mk2 = qtmp_mark qg
+      let gm = qtmp_push qg
+      let spfn = qtmp_push qg
+      qvoid (qir_b_emit(ref (qg.qb), u8 Q_GETG, u8 0, gm, u16 0, u16 0, u32 0))
+      qvoid (qir_b_emit(ref (qg.qb), u8 Q_GETF, u8 0, spfn, gm, u16 0, FSYM_SPREAD))
+      for i in range(0, np.n) do
+        if L.names[np.noff + i][0] == char 0 then
+          var (arr u16 2) sa = [ dst_sl, eslots[i] ]
+          let sao = qir_b_push_args(ref (qg.qb), sa, u16 2)
+          qvoid (qir_b_emit(ref (qg.qb), u8 Q_CALL, u8 0, Q_NO_SLOT, sao, u16 2, u32 spfn))
+        end
+      end
+      qtmp_reset(qg, mk2)
+    end
+    for i in range(0, np.n) do
+      let nm = L.names[np.noff + i]
+      if nm[0] != char 0 then
+        qvoid (qir_b_emit(ref (qg.qb), u8 Q_SETF, u8 0, Q_NO_SLOT, dst_sl, eslots[i], sym_intern nm))
+      end
+    end
+    qtmp_reset(qg, tmk)
+  end
+
+  static fun qgen_bin(qg: ptr QGen, nid: i32, dst_sl: u16): void =
+    let np = nd nid
+    let tmk = qtmp_mark qg
+    if np.op == B_CONCAT then
+      let cstk = sa_alloc_stack(qg.f, nid)
+      if cstk >= 0 then
+        obs_record_sa np
+        let a = qeval_into(qg, np.a)
+        let b = qeval_into(qg, np.b)
+        let gm = qtmp_push qg
+        let cfn = qtmp_push qg
+        qvoid (qir_b_emit(ref (qg.qb), u8 Q_GETG, u8 0, gm, u16 0, u16 0, u32 0))
+        qvoid (qir_b_emit(ref (qg.qb), u8 Q_GETF, u8 0, cfn, gm, u16 0, sym_intern (select(cstk == 0, "_s0_concat", "_s1_concat"))))
+        var (arr u16 2) argv = [ a, b ]
+        let ao = qir_b_push_args(ref (qg.qb), argv, u16 2)
+        qvoid (qir_b_emit(ref (qg.qb), u8 Q_CALL, u8 1, dst_sl, ao, u16 2, u32 cfn))
+        qtmp_reset(qg, tmk)
+        return
+      end
+    end
+    let lhs = qeval_read_before(qg, np.a, np.b)
+    let prim = QIR_BOP_PRIM[np.op]
+    if np.op <= B_MUL and np.op != B_DIV and small (np.b) != 0 then
+      qvoid (qir_b_emit(ref (qg.qb), u8 Q_BINI, prim, dst_sl, lhs, u16 0, u32 (i32 (nd(np.b).i))))
+      qtmp_reset(qg, tmk)
+      return
+    end
+    let rhs = qeval_read(qg, np.b)
+    qvoid (qir_b_emit(ref (qg.qb), u8 Q_BIN, prim, dst_sl, lhs, rhs, u32 0))
+    qtmp_reset(qg, tmk)
+  end
+
+  static fun qgen_not(qg: ptr QGen, nid: i32, dst_sl: u16): void =
+    let tmk = qtmp_mark qg
+    let v = qeval_read(qg, nd(nid).a)
+    if L.hk_not != 0 then
+      let has_hk = qhook_has(qg, v, cstr "@not")
+      let if_hk = qir_b_begin_if(ref (qg.qb), has_hk)
+      qemit_hook1(qg, dst_sl, v, cstr "@not")
+      qir_b_else(ref (qg.qb), if_hk)
+      qvoid (qir_b_emit(ref (qg.qb), u8 Q_UN, u8 PRIM_NOT, dst_sl, v, u16 0, u32 0))
+      qir_b_end_if(ref (qg.qb), if_hk)
+    else
+      qvoid (qir_b_emit(ref (qg.qb), u8 Q_UN, u8 PRIM_NOT, dst_sl, v, u16 0, u32 0))
+    end
+    qtmp_reset(qg, tmk)
+  end
+
+  static fun qgen_and(qg: ptr QGen, nid: i32, dst_sl: u16): void =
+    let np = nd nid
+    qgen_expr(qg, np.a, qd_slot dst_sl)
+    let if_a = qir_b_begin_if(ref (qg.qb), dst_sl)
+    if L.hk_and != 0 then
+      let tmk = qtmp_mark qg
+      let tb = qeval_into(qg, np.b)
+      let has_hk = qhook_has(qg, dst_sl, cstr "@and")
+      let if_hk = qir_b_begin_if(ref (qg.qb), has_hk)
+      let hfn = qtmp_push qg
+      let meta = qtmp_push qg
+      qvoid (qir_b_emit(ref (qg.qb), u8 Q_GETF, u8 0, meta, dst_sl, u16 0, SYM_META))
+      qvoid (qir_b_emit(ref (qg.qb), u8 Q_GETF, u8 0, hfn, meta, u16 0, SYM_AT_AND))
+      var (arr u16 2) argv = [ dst_sl, tb ]
+      let ao = qir_b_push_args(ref (qg.qb), argv, u16 2)
+      qvoid (qir_b_emit(ref (qg.qb), u8 Q_CALL, u8 1, dst_sl, ao, u16 2, u32 hfn))
+      qir_b_else(ref (qg.qb), if_hk)
+      qemit_mov(qg, dst_sl, tb)
+      qir_b_end_if(ref (qg.qb), if_hk)
+      qtmp_reset(qg, tmk)
+    else
+      qgen_expr(qg, np.b, qd_slot dst_sl)
+    end
+    qir_b_end_if(ref (qg.qb), if_a)
+  end
+
+  static fun qgen_or(qg: ptr QGen, nid: i32, dst_sl: u16): void =
+    let np = nd nid
+    qgen_expr(qg, np.a, qd_slot dst_sl)
+    let if_a = qir_b_begin_if(ref (qg.qb), dst_sl)
+    if L.hk_or != 0 then
+      let tmk = qtmp_mark qg
+      let has_hk = qhook_has(qg, dst_sl, cstr "@or")
+      let if_hk = qir_b_begin_if(ref (qg.qb), has_hk)
+      let hfn = qtmp_push qg
+      let meta = qtmp_push qg
+      qvoid (qir_b_emit(ref (qg.qb), u8 Q_GETF, u8 0, meta, dst_sl, u16 0, SYM_META))
+      qvoid (qir_b_emit(ref (qg.qb), u8 Q_GETF, u8 0, hfn, meta, u16 0, SYM_AT_OR))
+      let tb = qeval_into(qg, np.b)
+      var (arr u16 2) argv = [ dst_sl, tb ]
+      let ao = qir_b_push_args(ref (qg.qb), argv, u16 2)
+      qvoid (qir_b_emit(ref (qg.qb), u8 Q_CALL, u8 1, dst_sl, ao, u16 2, u32 hfn))
+      qir_b_end_if(ref (qg.qb), if_hk)
+      qtmp_reset(qg, tmk)
+    end
+    qir_b_else(ref (qg.qb), if_a)
+    qgen_expr(qg, np.b, qd_slot dst_sl)
+    qir_b_end_if(ref (qg.qb), if_a)
+  end
+
+  static fun qgen_return(qg: ptr QGen, nid: i32, dst: QDst): void =
+    let np = nd nid
+    if qg.qhk_n > 0 then
+      -- Unwind active staged hooks if any hv[k] is truthy (takes precedence over non-local return)
+      var int k = qg.qhk_n - 1
+      let tmk = qtmp_mark qg
+      let val_t = qtmp_push qg
+      for k >= 0 do
+        let hv = qg.qhk_hv[k]
+        let if_h = qir_b_begin_if(ref (qg.qb), hv)
+        if np.a != NO_ID then qgen_expr(qg, np.a, qd_slot val_t)
+        else qemit_val(qg, val_t, V_NIL) end
+        qemit_hook_phase(qg, Q_NO_SLOT, hv, qg.qhk_name[k], 3, val_t)
+        let depth = u16 (int (qg.qb.brk_depth) - 1 - int (qg.qhk_ldepth[k]))
+        qvoid (qir_b_emit_break(ref (qg.qb), depth))
+        qir_b_end_if(ref (qg.qb), if_h)
+        k = k - 1
+      end
+      qtmp_reset(qg, tmk)
+    end
+    if np.op == 1 then
+      if np.c_ != NO_ID then qgen_expr(qg, np.c_, qd_drop ()) end
+      qemit_ret0 qg
+    else
+      if np.a != NO_ID then qgen_expr(qg, np.a, qd_tail ())
+      else qfinish_void(qg, qd_tail ()) end
+    end
+    if dst.kind != QD_TAIL then qfinish_nil(qg, dst) end
+  end
+
+  static fun qgen_hassign(qg: ptr QGen, nid: i32): void =
+    let np = nd nid
+    let tmk = qtmp_mark qg
+    let te = qeval_into(qg, np.b)
+    let tx = qeval_into(qg, np.a)
+    let has_hk = qhook_has(qg, tx, cstr "@assign")
+    let if_hk = qir_b_begin_if(ref (qg.qb), has_hk)
+    qemit_hook_temp(qg, tx, cstr "@assign", te)
+    qir_b_else(ref (qg.qb), if_hk)
+    if np.c_ != NO_ID then
+      nd(nd(np.c_).a).i = i64 te
+      qgen_expr(qg, np.c_, qd_drop ())
+    else
+      var (arr char 128) msg = zero
+      snprintf(msg, 128, "'%s' is immutable (a `let` name: declare it with `var`)", vr(np.vr).name)
+      let gm = qtmp_push qg; let efn = qtmp_push qg; let ms = qtmp_push qg
+      qvoid (qir_b_emit(ref (qg.qb), u8 Q_GETG, u8 0, gm, u16 0, u16 0, u32 0))
+      qvoid (qir_b_emit(ref (qg.qb), u8 Q_GETF, u8 0, efn, gm, u16 0, FSYM_ERROR))
+      with_immortal:
+        qemit_val(qg, ms, mk_ptr (grow_from_str(msg, u32 (strlen msg), null)))
+      end
+      var (arr u16 1) ea = [ ms ]
+      let eo = qir_b_push_args(ref (qg.qb), ea, u16 1)
+      qvoid (qir_b_emit(ref (qg.qb), u8 Q_CALL, u8 0, Q_NO_SLOT, eo, u16 1, u32 efn))
+    end
+    qir_b_end_if(ref (qg.qb), if_hk)
+    qtmp_reset(qg, tmk)
+  end
+
+  static fun qgen_expr(qg: ptr QGen, nid: i32, dst: QDst): void =
+    frame:
+      let prev = asm_get_span ()
+      if nid != NO_ID and nd(nid).span != u64 0 then asm_set_span (nd(nid).span) end
+      on_exit do asm_set_span prev end
+
+      let np = nd nid
+      if obs_active () != 0 and np.k == N_VAR and np.vr != NO_ID and vr(np.vr).kind == V_NONE and vr(np.vr).sfn == NO_ID then
+        obs_record_const(np.span, vr(np.vr).cval)
+      end
+
+      let drop = int (dst.kind == QD_DROP)
+      switch (np.k):
+        case(N_SEQ):
+          if np.n == 0 then qfinish_void(qg, dst); return end
+          let seq_mk = qtmp_mark qg
+          qseq_enter_locals(qg, nid)
+          qgen_seq_items(qg, nid, np.n - 1)
+          qgen_expr(qg, L.kids[np.koff + np.n - 1], dst)
+          qseq_leave_locals(qg, nid)
+          qtmp_reset(qg, seq_mk)
+          return
+        end
+        case(N_IF)     do qgen_if(qg, nid, dst); return end
+        case(N_LETIN):
+          let blk_mk = qtmp_mark qg
+          let _vs = qvar_alloc(qg, np.vr); raw.stmt ("(void)" .. _vs._c .. ";")
+          qstore_let(qg, np.vr, np.a)
+          qgen_expr(qg, np.b, dst)
+          if np.vr != NO_ID and np.vr >= i32 0 and np.vr < qg.nvar_cap then qg.var_slot[np.vr] = i16 (-1) end
+          qtmp_reset(qg, blk_mk)
+          return
+        end
+        case(N_MLETIN):
+          let blk_mk = qtmp_mark qg
+          for j in range(0, np.nvars) do
+            let _vs = qvar_alloc(qg, L.vids[np.voff + j]); raw.stmt ("(void)" .. _vs._c .. ";")
+          end
+          qgen_mlet(qg, nid)
+          qgen_expr(qg, np.b, dst)
+          for j in range(0, np.nvars) do
+            let v = L.vids[np.voff + j]
+            if v != NO_ID and v >= i32 0 and v < qg.nvar_cap then qg.var_slot[v] = i16 (-1) end
+          end
+          qtmp_reset(qg, blk_mk)
+          return
+        end
+        case(N_TUPLE)  do qgen_tuple(qg, nid, dst); return end
+        case(N_LOOP)   do qgen_loop_expr(qg, nid, dst); return end
+        case(N_CALL)   do qgen_call(qg, nid, dst); return end
+        case(N_RETURN) do qgen_return(qg, nid, dst); return end
+        case(N_UNIT)    do lerr(np.line, "() stands only for \"no arguments\"") end
+        case(N_DISCARD) do lerr(np.line, "`_` is only valid as an assignment target") end
+
+        case(N_SETF):
+          let tmk = qtmp_mark qg
+          let o = qeval_read_before(qg, np.a, np.b); let v = qeval_read(qg, np.b)
+          qvoid (qir_b_emit(ref (qg.qb), u8 Q_SETF, u8 0, Q_NO_SLOT, o, v, sym_intern (np.name)))
+          qtmp_reset(qg, tmk); qfinish_nil(qg, dst); return
+        end
+        case(N_SETI):
+          let tmk = qtmp_mark qg
+          let a = select(qir_expr_no_local_assign (np.c_) != 0, qeval_read_before(qg, np.a, np.b), qeval_into(qg, np.a))
+          let b = qeval_read_before(qg, np.b, np.c_); let c = qeval_read(qg, np.c_)
+          qvoid (qir_b_emit(ref (qg.qb), u8 Q_SETI, u8 0, Q_NO_SLOT, a, b, u32 c))
+          qtmp_reset(qg, tmk); qfinish_nil(qg, dst); return
+        end
+        case(N_PUSH):
+          let tmk = qtmp_mark qg
+          let a = qeval_read_before(qg, np.a, np.b); let b = qeval_read(qg, np.b)
+          qvoid (qir_b_emit(ref (qg.qb), u8 Q_PUSH, u8 0, Q_NO_SLOT, a, b, u32 0))
+          qtmp_reset(qg, tmk); qfinish_nil(qg, dst); return
+        end
+        case(N_LET)     do qstore_let(qg, np.vr, np.a); qfinish_nil(qg, dst); return end
+        case(N_MLET)    do qgen_mlet(qg, nid); qfinish_nil(qg, dst); return end
+        case(N_ASSIGN)  do qgen_assign(qg, nid); qfinish_nil(qg, dst); return end
+        case(N_MASSIGN) do qgen_massign(qg, nid); qfinish_nil(qg, dst); return end
+        case(N_HASSIGN) do qgen_hassign(qg, nid); qfinish_nil(qg, dst); return end
+        case(N_PRINT):
+          let tmk = qtmp_mark qg
+          let a = qeval_read(qg, np.a)
+          qvoid (qir_b_emit(ref (qg.qb), u8 Q_PRINT, u8 0, Q_NO_SLOT, a, u16 0, u32 0))
+          qtmp_reset(qg, tmk); qfinish_nil(qg, dst); return
+        end
+
+        case(N_ARR):
+          if drop != 0 then for i in range(0, np.n) do qgen_expr(qg, L.kids[np.koff + i], qd_drop ()) end; return end
+          let tmk = qtmp_mark qg
+          let out = select(dst.kind == QD_SLOT, dst.slot, qtmp_push qg)
+          qgen_arr(qg, nid, out)
+          if dst.kind != QD_SLOT then qdeliver_slot(qg, out, dst) end
+          qtmp_reset(qg, tmk); return
+        end
+        case(N_OBJ):
+          if drop != 0 and np.op == 0 then for i in range(0, np.n) do qgen_expr(qg, L.kids[np.koff + i], qd_drop ()) end; return end
+          let tmk = qtmp_mark qg
+          let out = select(dst.kind == QD_SLOT, dst.slot, qtmp_push qg)
+          qgen_obj(qg, nid, out)
+          if dst.kind != QD_SLOT then qdeliver_slot(qg, out, dst) end
+          qtmp_reset(qg, tmk); return
+        end
+        default do nil end
+      end
+
+      -- Value-producing atomic expressions: compute into direct target slot (or temp when QD_MULTI/QD_TAIL/QD_DROP)
+      let tmk = qtmp_mark qg
+      var u16 out = Q_NO_SLOT
+      if dst.kind == QD_SLOT then out = dst.slot
+      else if dst.kind != QD_DROP then out = qtmp_push qg end
+      var int did_pure = 0
+
+      switch (np.k):
+        case(N_INT, N_NUM):
+          if drop != 0 then did_pure = 1
+          else qemit_val(qg, out, lit_val nid); did_pure = 1 end
+        end
+        case(N_NIL)   do if drop == 0 then qemit_val(qg, out, V_NIL) end; did_pure = 1 end
+        case(N_TRUE)  do if drop == 0 then qemit_val(qg, out, V_TRUE) end; did_pure = 1 end
+        case(N_FALSE) do if drop == 0 then qemit_val(qg, out, V_FALSE) end; did_pure = 1 end
+        case(N_STR):
+          if drop == 0 then
+            with_immortal:
+              qemit_val(qg, out, mk_ptr (grow_from_str(np.str, np.slen, null)))
+            end
+          end
+          did_pure = 1
+        end
+        case(N_CONST)     do if drop == 0 then qemit_val(qg, out, np.val) end; did_pure = 1 end
+        case(N_META_ROOT) do if drop == 0 then qvoid (qir_b_emit(ref (qg.qb), u8 Q_GETG, u8 0, out, u16 0, u16 0, u32 0)) end; did_pure = 1 end
+        case(N_VAR)       do if drop == 0 then qload_var(qg, np.vr, out) end; did_pure = 1 end
+        case(N_UPV):
+          if drop == 0 then
+            qvoid (qir_b_emit(ref (qg.qb), u8 Q_GETU, u8 0, out, u16 (np.i), u16 0, u32 0))
+            if np.vr != NO_ID and vr(np.vr).boxed != 0 then
+              qvoid (qir_b_emit(ref (qg.qb), u8 Q_GETF, u8 0, out, out, u16 0, FSYM_BOX_V))
+            end
+          end
+          did_pure = 1
+        end
+        case(N_FN)   do if drop == 0 then qgen_fn_lit(qg, nid, out) end; did_pure = 1 end
+        case(N_TEMP) do if drop == 0 then qemit_mov(qg, out, u16 (np.i)) end; did_pure = 1 end
+        default do nil end
+      end
+
+      if did_pure != 0 then
+        if drop == 0 and dst.kind != QD_SLOT then qdeliver_slot(qg, out, dst) end
+        qtmp_reset(qg, tmk)
+        return
+      end
+
+      -- Side-effecting / value-producing expressions (always run even if drop != 0)
+      if out == Q_NO_SLOT then out = qtmp_push qg end
+      switch (np.k):
+        case(N_NEG, N_BNOT):
+          let a = qeval_read(qg, np.a)
+          qvoid (qir_b_emit(ref (qg.qb), u8 Q_UN, u8 (select(np.k == N_NEG, PRIM_NEG, PRIM_BNOT)), out, a, u16 0, u32 0))
+        end
+        case(N_NOT) do qgen_not(qg, nid, out) end
+        case(N_AND) do qgen_and(qg, nid, out) end
+        case(N_OR)  do qgen_or(qg, nid, out) end
+        case(N_GETF):
+          let a = qeval_read(qg, np.a)
+          qvoid (qir_b_emit(ref (qg.qb), u8 Q_GETF, u8 0, out, a, u16 0, sym_intern (np.name)))
+        end
+        case(N_BIN) do qgen_bin(qg, nid, out) end
+        case(N_GETI):
+          let a = qeval_read_before(qg, np.a, np.b); let b = qeval_read(qg, np.b)
+          qvoid (qir_b_emit(ref (qg.qb), u8 Q_GETI, u8 0, out, a, b, u32 0))
+        end
+        case(N_CHECK):
+          let a = qeval_into(qg, np.a); let b = qeval_into(qg, np.b)
+          qvoid (qir_b_emit(ref (qg.qb), u8 Q_CHECK, u8 0, out, a, b, u32 0))
+        end
+        case(N_IS):
+          let a = qeval_into(qg, np.a); let b = qeval_into(qg, np.b)
+          qvoid (qir_b_emit(ref (qg.qb), u8 Q_IS, u8 0, out, a, b, u32 0))
+        end
+        case(N_HOLE):
+          let a = select(np.a != NO_ID, qeval_into(qg, np.a), qtmp_push qg)
+          if np.a == NO_ID then qemit_val(qg, a, V_NIL) end
+          qvoid (qir_b_emit(ref (qg.qb), u8 Q_HOLE, u8 (np.op), out, a, u16 0, u32 0))
+        end
+        default do if drop == 0 then qemit_val(qg, out, V_NIL) end end
+      end
+      if dst.kind != QD_SLOT and dst.kind != QD_DROP then qdeliver_slot(qg, out, dst) end
+      qtmp_reset(qg, tmk)
+    end
+  end
+
+  static fun finish_fn_qir(f: i32): void =
+    let fp = fn_of f
+    if fp.coded != 0 then return end
+    fp.coded = 1
+    set_active_hooks (file_hook_mask (fp.file))
+    fp.fid = asm_fn_open(fp.name, fp.nparams, int (fp.upvs.len), fp.vararg, int (fp.overs.len))
+    mark_tail(f, fp.body)
+    mark_returns(f, fp.body)
+
+    var QGen qg = zero
+    qg.f = f
+    qg.fid = fp.fid
+    qg.nvar_cap = L.vars.len
+    qir_b_init(ref (qg.qb), u16 0)
+
+    activity S0:
+      var vvec = grow_on S0 I16Vec (L.vars.len + 1)
+      vvec:resize_zero (L.vars.len + 1)
+      let vbuf = vvec.data
+      var evvec = grow_on S0 I16Vec (L.vars.len + 1)
+      evvec:resize_zero (L.vars.len + 1)
+      let evbuf = evvec.data
+      for i in range(i32 0, L.vars.len) do vbuf[i] = i16 (-1); evbuf[i] = i16 (-1) end
+      var scvec = grow_on S0 QScU8Vec (L.vars.len + 1)
+      scvec:resize_zero (L.vars.len + 1)
+      let scbuf = scvec.data
+      qmark_scoped_vars(fp.body, f, scbuf)
+      if fp.tokvar != NO_ID and vr(fp.tokvar).fn == f and vr(fp.tokvar).kind == V_LOCAL then scbuf[fp.tokvar] = scbuf[fp.tokvar] | u8 2 end
+      if fp.defsvar != NO_ID and vr(fp.defsvar).fn == f and vr(fp.defsvar).kind == V_LOCAL then scbuf[fp.defsvar] = scbuf[fp.defsvar] | u8 2 end
+      var int nfixed = 0
+      for i in range(0, fp.nparams) do
+        let pv = fp.params[i]
+        vbuf[pv] = i16 i
+        evbuf[pv] = i16 i
+        nfixed = nfixed + 1
+      end
+      for v in range(i32 0, L.vars.len) do
+        let vp = vr v
+        if vp.fn == f and vp.kind == V_LOCAL and vbuf[v] < i16 0 then
+          if nfixed >= 4096 then
+            lerr(0, "function '%s' needs more than %d locals", fp.name, 4096)
+          end
+          vbuf[v] = i16 nfixed
+          evbuf[v] = i16 nfixed
+          nfixed = nfixed + 1
+        end
+      end
+      qg.var_slot = vbuf
+      qg.var_ever = evbuf
+      qg.nfixed = u16 nfixed
+      qg.tmp_top = u16 nfixed
+      qg.tmp_hwm = u16 nfixed
+
+      -- Parameter type checks & boxing
+      for i in range(0, fp.nparams) do
+        let pv = fp.params[i]
+        let pty = vr(pv).type
+        if pty == NO_ID and vr(pv).boxed == 0 then continue () end
+        let prev_sp = asm_get_span ()
+        if pty != NO_ID and nd(pty).span != u64 0 then asm_set_span (nd(pty).span) end
+        let tmk = qtmp_mark (ref qg)
+        let pv_sl = qvar_slot(ref qg, pv)
+        if vr(pv).boxed != 0 then
+          let tv = qtmp_push (ref qg)
+          qemit_mov(ref qg, tv, pv_sl)
+          if pty != NO_ID then qgen_check(ref qg, tv, pty) end
+          let box = qtmp_push (ref qg)
+          qvoid (qir_b_emit(ref (qg.qb), u8 Q_NEWOBJ, u8 QSC_HEAP, box, u16 0, u16 0, u32 0))
+          qvoid (qir_b_emit(ref (qg.qb), u8 Q_SETF, u8 0, Q_NO_SLOT, box, tv, FSYM_BOX_V))
+          qemit_mov(ref qg, pv_sl, box)
+        else if pty != NO_ID then
+          qgen_check(ref qg, pv_sl, pty)
+        end
+        qtmp_reset(ref qg, tmk)
+        asm_set_span prev_sp
+      end
+
+      -- Function-level scope arena (S0/S1)
+      var i32 fn_sc = i32 (-1)
+      if fp.sa_on != 0 and fp.sa_need[1] != u8 0 then
+        let mslot = qtmp_push (ref qg)
+        fn_sc = i32 (qir_b_begin_scope(ref (qg.qb), u8 (sa_tstack f), mslot))
+      end
+
+      if fp.is_main != 0 then
+        let b = fp.body
+        let bp = nd b
+        if bp.n != 0 then
+          let main_mk = qtmp_mark (ref qg)
+          qseq_enter_locals(ref qg, b)
+          qgen_seq_items(ref qg, b, bp.n - 1)
+          let last = L.kids[bp.koff + bp.n - 1]
+          let tmk = qtmp_mark (ref qg)
+          let r = qtmp_push (ref qg)
+          if qir_is_stmt_expr (nd last) != 0 then
+            qgen_expr(ref qg, last, qd_drop ())
+            qemit_val(ref qg, r, V_NIL)
+          else
+            qgen_expr(ref qg, last, qd_slot r)
+          end
+          if fn_of(f).ret_type != NO_ID then qgen_check(ref qg, r, fn_of(f).ret_type) end
+          qemit_ret1(ref qg, r)
+          qtmp_reset(ref qg, tmk)
+          qseq_leave_locals(ref qg, b)
+          qtmp_reset(ref qg, main_mk)
+        else
+          let tmk = qtmp_mark (ref qg)
+          let r = qtmp_push (ref qg)
+          qemit_val(ref qg, r, V_NIL)
+          qemit_ret1(ref qg, r)
+          qtmp_reset(ref qg, tmk)
+        end
+      else
+        qgen_expr(ref qg, fp.body, qd_tail ())
+      end
+
+      if fn_sc >= 0 then qir_b_end_scope(ref (qg.qb), u32 fn_sc) end
+
+      qg.qb.nslots = qg.tmp_hwm
+      if qir_thread_next (ref (qg.qb)) == 0 then
+        qir_dump(ref (qg.qb), fp.name, u8 (fp.nparams), stderr)
+        qir_b_free (ref (qg.qb))
+        lerr(0, "internal QIR thread_next failed in '%s'", fp.name)
+      end
+      var (arr char 256) v_err = zero
+      if qir_verify(ref (qg.qb), u32 (asm_fn_nconsts (fp.fid)), u8 (fp.upvs.len), u32 MAX_GLOBALS, v_err, sizeof v_err) == 0 then
+        qir_dump(ref (qg.qb), fp.name, u8 (fp.nparams), stderr)
+        qir_b_free (ref (qg.qb))
+        lerr(0, "internal QIR verify failed in '%s': %s", fp.name, v_err)
+      end
+      void (qir_mark_counted (ref (qg.qb)))
+      let ns = int (qg.qb.nslots)
+      var v_nm = grow_on S0 QScU8Vec (select(ns > 0, ns, 1))
+      v_nm:resize_zero (select(ns > 0, ns, 1))
+      var ldbg = tmp QGenLDbgs 8
+      for vid in range(i32 0, L.vars.len) do
+        let vp = vr vid
+        if vp.fn == f and vp.kind == V_LOCAL and u8 (vp.name[0]) >= u8 32 then
+          let sl = qg.var_ever[vid]
+          if sl >= i16 0 and int sl < ns then v_nm[int sl] = u8 1 end
+          var LocalDbg ld = zero
+          ld.sym = sym_intern (vp.name)
+          if vp.decl_span != u64 0 and span_file (vp.decl_span) == span_file (fp.decl_span) and span_off (vp.decl_span) >= span_off (fp.decl_span) then
+            let roff = span_off (vp.decl_span) - span_off (fp.decl_span)
+            let rlen = select(span_len (vp.decl_span) < u16 4095, u32 (span_len (vp.decl_span)), u32 4095)
+            if roff < u32 1048576 then ld.decl_rel = (roff << 12) | rlen end
+          end
+          if sl >= i16 0 and int sl < ns and int sl < 255 then
+            ld.home_reg = i8 (-2); ld.slot_idx = u8 sl
+          else
+            ld.home_reg = i8 (-1); ld.slot_idx = u8 0
+          end
+          ldbg:push ld
+        end
+      end
+      fp.proto = asm_fn_seal_qir(fp.fid, fp.decl_span, fp.body_len, ldbg.data, int (ldbg.len))
+      fp.proto.qir = qir_detach_proto(ref (qg.qb), u8 (fp.nparams), qg.nfixed, fp.proto.consts, fp.proto.nconsts)
+      if lang_nope != 0 or lang_check_mode != 0 or (L.runtime != 0 and L.chunk_run_pe == 0) then
+        fp.proto = qir_lower_qb(fp.fid, fp.nparams, ref (qg.qb), v_nm.data, fp.decl_span, ldbg.data, int (ldbg.len))
+      end
+      qir_b_free (ref (qg.qb))
+    end
+  end
+end

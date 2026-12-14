@@ -74,7 +74,7 @@ qbin_roundtrip() {               # `.qbin` save (`quartz aot`) + standalone load
   case "$(basename "$t")" in
     t39_lang_micro.qz|t40_lang_grow_string.qz|t42_lang_types_extern.qz|t69_lang_micro_unit.qz|\
     t74_lang_staged_text.qz|t75_lang_load.qz|t98_lang_load_reader_err.qz|t107_obs_salsa.qz|\
-    t113_immdb_query.qz|t117_vararg_spread_peek.qz)
+    t113_immdb_query.qz|t117_vararg_spread_peek.qz|t163_vtrace.qz)
       return ;;
   esac
   ./quartz aot -o "$D/$k.qbin" "$t" > "$D/$k.aot.out" 2>&1; rc=$?

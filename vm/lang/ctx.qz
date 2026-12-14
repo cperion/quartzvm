@@ -45,10 +45,6 @@ fun emit_lang_ctx () = c.within do
   end
   enum BinOp = bop_entries
 
-  let bop_bcs = grow ()
-  for b in LANG_SPEC.BINOPS do bop_bcs:push (lit(int, "BC_" .. (b.qasm):upper () .. "_S")) end
-  let (arr int 17) BOP_BC = bop_bcs
-
   define NO_ID = i32 (-1)
 
   -- Structs
@@ -197,10 +193,14 @@ fun emit_lang_ctx () = c.within do
     reach = Ids,
     imported = StrMap,
     fn_names = StrMap,
+    file_hooks = StrMap,
+    imp_from = CStrs,
+    imp_to = CStrs,
     path = cstr,
     lexing = int,
     compiling = int,
     runtime = int,
+    chunk_run_pe = int,
     load_id = int,
     pos = int,
     scope = i32,
@@ -217,6 +217,7 @@ fun emit_lang_ctx () = c.within do
     hk_if = int, hk_while = int, hk_for = int, hk_not = int,
     hk_let = int, hk_assign = int, hk_discard = int,
     hk_and = int, hk_or = int, hk_sig = int, hk_any = int,
+    active_hk = u32,
     sa_ctr = int, sa_changed = int, sa_cursc = int, sa_f = i32,
     cur_fid = u16, cur_src = cstr, cur_lex_p = cstr, cur_span = u64,
     recover_mode = int, rec_jmp = ptr jmp_buf, rec_unw = ptr UnwindNode
@@ -756,7 +757,6 @@ fun emit_lang_ctx () = c.within do
     SABI_GROW_I32 = SABI_GROW_I32, SABI_GROW_F64 = SABI_GROW_F64, SABI_GROW_VAL = SABI_GROW_VAL,
     SABI_STR_NEW = SABI_STR_NEW, SABI_STR = SABI_STR, SABI_CONCAT = SABI_CONCAT,
     SABI_SUB = SABI_SUB, SABI_TAIL = SABI_TAIL, SABI_LOWER = SABI_LOWER, SABI_UPPER = SABI_UPPER,
-    BOP_BC = BOP_BC,
     NO_ID = NO_ID,
     Tok = Tok, SaSum = SaSum, SaMethod = SaMethod, SaType = SaType, Var = Var, Node = Node, Upv = Upv, Fn = Fn,
     Chars = Chars, Ids = Ids, CStrs = CStrs, Toks = Toks, Upvs = Upvs, SaMethods = SaMethods, SaTypes = SaTypes,

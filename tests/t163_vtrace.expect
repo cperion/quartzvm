@@ -1,0 +1,18 @@
+sum=30000 fusions=1 flat=0
+primes=1229 flat=0
+two_phase=10000 refusions=1
+host_sum=4950
+poly=3000,500.0,1000
+swap_fib=6765,10
+nested3_nreg10=126,0
+dsl=70,14.0,flat=0
+dsl_rec=6765,125,flat=0
+with_arity=610,true,5050,flat=0
+stack_ok=2,b,a,true,flat=0
+spec_type3=42,5.5,hi,bye,flat=0
+arity0=55,vtrace_ast=100,1,0,1,flat=0
+raw_polish=15,4.0,0,1,ok,true,1,0,flat=0
+cps_state=5050,flat=0
+oop_methods=LARALBRBLARALBRB|ok#true,flat=0
+jit_hooks=205,flat=1
+nested_sub=160,11,9,flat=0

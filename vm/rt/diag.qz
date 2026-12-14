@@ -321,7 +321,7 @@ c.unit diag = do
   export fun proto_pc_span(p: ptr (const Proto), pc: u32): u64 =
     if p == null or p.dbg == null then return u64 0 end
     let d = p.dbg
-    if d.pc_rel != null and pc < p.ncode then
+    if d.pc_rel != null and p.code != null and pc < p.ncode then
       let r = d.pc_rel[pc]
       if (r & u32 4095) == u32 4095 then
         let idx = r >> 12
@@ -335,7 +335,7 @@ c.unit diag = do
   end
 
   export fun proto_pc_gen_span(p: ptr (const Proto), pc: u32): u64 =
-    if p == null or p.dbg == null or p.dbg.gen_span == null or pc >= p.ncode then return u64 0 end
+    if p == null or p.code == null or p.dbg == null or p.dbg.gen_span == null or pc >= p.ncode then return u64 0 end
     p.dbg.gen_span[pc]
   end
 
@@ -461,7 +461,7 @@ c.unit diag = do
     d.msg       = mcopy
     d.note_msg  = ncopy
     var (arr FrameLoc 8) fl = undef
-    let ntr = sym_active_trace(fl, 8)
+    let ntr = qir_pe_active_trace(fl, 8)
     var u8 k = u8 0
     for j in range(0, ntr) do
       if k < u8 8 and fl[j].proto != null then

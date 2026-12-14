@@ -1,0 +1,76 @@
+-- t161: Backward-residual preheader safety for conditional grow accesses and hoisted boxed grow guards
+
+fun cond_vm(raw_code, regs, cond: bool, n: int): int =
+  let code = @.freeze raw_code
+  var pc = @.interpret 0
+  var i = 0
+  var acc = 0
+  for true do
+    pc = @.interpret(code, pc)
+    let op = code[pc]
+    if op == 1 then
+      if cond then
+        regs[0] = regs[0] + 1
+        acc = acc + regs[0]
+      else
+        acc = acc + 3
+      end
+      i = i + 1
+      if i < n then pc = 0 else pc = 1 end
+    else
+      return acc
+    end
+  end
+end
+
+fun grow_vm(raw_code, regs, n: int): int =
+  let code = @.freeze raw_code
+  var pc = @.interpret 0
+  var i = 0
+  var acc = 0
+  for true do
+    pc = @.interpret(code, pc)
+    let op = code[pc]
+    if op == 1 then
+      let v = regs[0] + 1
+      regs[0] = v
+      acc = acc + int v
+      i = i + 1
+      if i < n then pc = 0 else pc = 1 end
+    else
+      return acc
+    end
+  end
+end
+
+let prog = grow.i32 2
+prog[0] = 1
+prog[1] = 2
+
+let r1 = grow.i32 1
+r1[0] = 10
+print (cond_vm(prog, r1, true, 500))
+print (r1[0])
+print (cond_vm(prog, nil, false, 50))
+print (cond_vm(prog, 42, false, 50))
+let rf_skip = grow.f64 1
+rf_skip[0] = 1.5
+print (cond_vm(prog, rf_skip, false, 50))
+print (rf_skip[0])
+let r2 = grow.i32 1
+r2[0] = 20
+print (cond_vm(prog, r2, true, 20))
+print (r2[0])
+
+let g1 = grow.i32 1
+g1[0] = 0
+print (grow_vm(prog, g1, 500))
+print (g1[0])
+let g2 = grow.i32 1
+g2[0] = 100
+print (grow_vm(prog, g2, 10))
+print (g2[0])
+let gf = grow.f64 1
+gf[0] = 1.0
+print (grow_vm(prog, gf, 10))
+print (gf[0])

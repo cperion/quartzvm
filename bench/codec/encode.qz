@@ -1,0 +1,25 @@
+-- bench/codec/encode.qz — encode every trade of trades.bin back (byte count must match the input)
+import lib.codec
+let Price = codec.message("Price", [ mantissa = codec.zigzag, exponent = codec.u8 ])
+let Trade = codec.message("Trade", [ id = codec.varint, ts = codec.i32, venue = codec.text, qty = codec.varint,
+                                     price = codec.msg Price, fee = codec.f64, curve = codec.f64s ])
+let data = (@io.read_file "/tmp/codec/trades.bin") def fun Ok s = s; fun Err e = @.error "no data" end
+let recs = grow ()
+var pos = 0
+for pos < data.len do
+  let n = @actor.c_read(cptr data, pos, 6)
+  recs:push ((Trade:decode_at(data, pos + 4, n)) def fun Ok r = r; fun Fail e = @.error e.msg end)
+  pos = pos + 4 + n
+end
+var best = 1.0e9
+var total = 0
+var k = 0
+for k < 3 do
+  let t0 = @sys.clock ()
+  total = 0
+  for r in recs do total = total + (Trade:encode r).len end
+  let dt = @sys.clock () - t0
+  if dt < best then best = dt end
+  k = k + 1
+end
+print ("encode: " .. str (int (best * 10000.0) / 10.0) .. " ms for " .. str recs.len .. " trades, " .. str total .. " bytes (input had " .. str (data.len - 4 * recs.len) .. ")")

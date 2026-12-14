@@ -41,8 +41,6 @@ c.unit runtime = do
     "vm_dispatch:\n  jmp *(%r13)\n.size vm_dispatch, .-vm_dispatch\n" ..
     ".globl vm_tailcall_dyn\n.type vm_tailcall_dyn,@function\n" ..
     "vm_tailcall_dyn:\n  jmp *%rax\n.size vm_tailcall_dyn, .-vm_tailcall_dyn\n" ..
-    ".globl vm_sym_jmp\n.type vm_sym_jmp,@function\n" ..
-    "vm_sym_jmp:\n  jmp *%fs:g_vm@TPOFF+32\n.size vm_sym_jmp, .-vm_sym_jmp\n" ..
     ".globl vm_resolve_tramp\n.type vm_resolve_tramp,@function\n" ..
     "vm_resolve_tramp:\n  sub $0xa8, %rsp\n" ..
     save_s ..
@@ -51,7 +49,6 @@ c.unit runtime = do
     "  add $0xa8, %rsp\n  jmp *%r10\n.size vm_resolve_tramp, .-vm_resolve_tramp\n"
   )
   static_assert(offsetof VmGlobals.pending_stub == 24, "tramp assumes pending_stub at +24")
-  static_assert(offsetof VmGlobals.jmp == 32, "vm_sym_jmp assumes jmp at +32")
 
   let v_dispatch = c.ext_var("vm_dispatch", ptr (fun (): Val))
   let mods = [ link = "export", attrs = "__attribute__((preserve_none)) ", cname = nil ]

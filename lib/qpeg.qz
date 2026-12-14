@@ -1,7 +1,7 @@
 -- lib/qpeg.qz — LPeg-style PEG Parsing VM accelerated via Metatracing
 --
 -- Quartz-idiomatic Parsing Expression Grammars compiled to flat bytecode (`grow.i32`)
--- and automatically specialized by QuartzVM's LBBV via `@.freeze` + `@.jit_merge(code, pc)`:
+-- and automatically specialized by QuartzVM's LBBV via `@.freeze` + `@.interpret(code, pc)`:
 --   1. Describe  — Pure, inspectable pattern/grammar AST (`meta Pat`, `qpeg.grammar:`)
 --   2. Lower     — Optimizing PEG -> bytecode compiler (`qpeg.lower`):
 --                  charset fusion & shape analysis, `(Set):star` -> `Span`, literal fusion -> `Str`,
@@ -1378,7 +1378,7 @@ fun qpeg_module () =
 
   fun interpret(pat_or_prog, s: str): Match = interpret_at(pat_or_prog, s, 0)
 
-  -- ── 11. Metatraced Flat-Bytecode Engine (`@.freeze` + `@.jit_merge`) ─────
+  -- ── 11. Metatraced Flat-Bytecode Engine (`@.freeze` + `@.interpret`) ─────
   let F_CHAR          = 1
   let F_STR           = 2
   let F_SET_RANGE     = 3
@@ -1523,7 +1523,7 @@ fun qpeg_module () =
   end
 
   fun peg_run(prog_in, s: str, init: int, st): int =
-    let prog = @.jit_merge prog_in
+    let prog = @.interpret prog_in
     let code = prog.code
     let aux  = prog.aux
     let bt_pc: grow  = st.bt_pc
@@ -1533,17 +1533,17 @@ fun qpeg_module () =
     let cap_p: grow  = st.cap_p
     let cap_a: grow  = st.cap_a
     let n = s.len
-    var pc = @.jit_merge 0
+    var pc = @.interpret 0
     var pos = init
     var sp = 0
     var cp = 0
     for true do
-      pc = @.jit_merge(prog, pc)
+      pc = @.interpret(prog, pc)
       if pc < 0 then
         for sp > 0 and bt_pos[sp - 1] < 0 do sp = sp - 1 end
         if sp == 0 then return -1 end
         sp = sp - 1
-        pc = @.jit_merge (bt_pc[sp])
+        pc = @.interpret (bt_pc[sp])
         pos = bt_pos[sp]
         cp = bt_cap[sp]
       else
@@ -1647,7 +1647,7 @@ fun qpeg_module () =
           pc = a
         else if op == F_RET then
           sp = sp - 1
-          pc = @.jit_merge (bt_pc[sp])
+          pc = @.interpret (bt_pc[sp])
         else if op == F_OPENCAP or op == F_SIMPLECAP then
           if cp >= cap_k.len then grow_cap(cap_k, cap_p, cap_a) end
           cap_k[cp] = a

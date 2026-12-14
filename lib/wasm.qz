@@ -1,14 +1,15 @@
--- lib/wasm.qz — WebAssembly on Quartz via direct-threaded tail-called interpreter
+-- lib/wasm.qz — WebAssembly on Quartz via Metatraced Bytecode VM (@.freeze + @.interpret + RegGSlot)
 --
--- Decodes a `.wasm` binary, links structured control flow + operand stack unwinding, and executes
--- each instruction through 8-argument direct-threaded tail calls (`(h[npc])(...)`), keeping hot
--- interpreter state in QuartzVM's 8 hardware registers (`r0..r7`) for O(1)-stack dispatch and
--- direct compilation by QuartzVM's LBBV JIT.
+-- Decodes a `.wasm` binary, lowers Wasm's structured stack bytecode into flat typed register
+-- instructions (`code: grow.i32` over `ri: grow.i32` and `rf: grow.f64`, with fused compare-branch,
+-- zero-copy `local.get`/`i32.const`, and `local.set` destination coalescing), freezes the module
+-- with `@.freeze`, and executes in a flat loop specialized via `@.interpret`.
 --
 -- Usage:
 --   import lib.wasm
 --   let inst = wasm.load "kernels.wasm"
---   let fib = inst.export "fib"           -- a Quartz function taking the Wasm parameters
+--   let fib = inst.export "fib"           -- metatraced execution (`@.freeze` + `@.interpret`)
+--   let slow = inst.interpret "fib"       -- identical un-annotated bytecode interpreter baseline
 --   print (fib 30)
 --
 -- Supported: i32 and f64 arithmetic, comparisons, bitwise ops, and conversions; arbitrary locals
@@ -24,97 +25,1051 @@ extern LIBM "libm.so.6" = def
   rint  = fun (dbl): dbl
 end
 
-var _wasm_pe_unknown = false
+let ACT      = @actor
+let CT_I32   = ACT.c_ctype int
+let CT_F64   = ACT.c_ctype dbl
+let SBIT32   = -2147483647 - 1
 
+-- Value types / register banks
+let W_VOID  = 64
+let W_I32   = 127
+let W_I64   = 126
+let W_F32   = 125
+let W_F64   = 124
+
+let RK_VOID = 0
+let RK_I32  = 1
+let RK_F64  = 2
+
+-- Flat stride-4 bytecode opcodes: [op, a, b, c]
+let OP_HALT      = 0
+let OP_TRAP      = 1
+let OP_JMP       = 2
+let OP_CALL      = 3
+let OP_RET_VOID  = 4
+let OP_RET_I32   = 5
+let OP_RET_F64   = 6
+let OP_BR_Z      = 7
+let OP_BR_NZ     = 8
+let OP_BR_TBL    = 9
+let OP_BR_EQ     = 10
+let OP_BR_NE     = 11
+let OP_BR_LT_S   = 12
+let OP_BR_LE_S   = 13
+let OP_BR_GT_S   = 14
+let OP_BR_GE_S   = 15
+let OP_BR_LT_U   = 16
+let OP_BR_LE_U   = 17
+let OP_BR_GT_U   = 18
+let OP_BR_GE_U   = 19
+
+let OP_MOV_I     = 20
+let OP_MOV_F     = 21
+let OP_CONST_I   = 22
+let OP_CONST_F   = 23
+let OP_GETG_I    = 24
+let OP_GETG_F    = 25
+let OP_SETG_I    = 26
+let OP_SETG_F    = 27
+let OP_SELECT_I  = 28
+let OP_SELECT_F  = 29
+
+let OP_LD_I32    = 30
+let OP_LD_F64    = 31
+let OP_LD8_S     = 32
+let OP_LD8_U     = 33
+let OP_LD16_S    = 34
+let OP_LD16_U    = 35
+let OP_ST_I32    = 36
+let OP_ST_F64    = 37
+let OP_ST8       = 38
+let OP_ST16      = 39
+let OP_MEM_SIZE  = 40
+let OP_MEM_GROW  = 41
+
+let OP_I_ADD     = 42
+let OP_I_SUB     = 43
+let OP_I_MUL     = 44
+let OP_I_DIV_S   = 45
+let OP_I_DIV_U   = 46
+let OP_I_REM_S   = 47
+let OP_I_REM_U   = 48
+let OP_I_AND     = 49
+let OP_I_OR      = 50
+let OP_I_XOR     = 51
+let OP_I_SHL     = 52
+let OP_I_SHR_S   = 53
+let OP_I_SHR_U   = 54
+let OP_I_ROTL    = 55
+let OP_I_ROTR    = 56
+let OP_I_EQZ     = 57
+let OP_I_EQ      = 58
+let OP_I_NE      = 59
+let OP_I_LT_S    = 60
+let OP_I_LT_U    = 61
+let OP_I_GT_S    = 62
+let OP_I_GT_U    = 63
+let OP_I_LE_S    = 64
+let OP_I_LE_U    = 65
+let OP_I_GE_S    = 66
+let OP_I_GE_U    = 67
+let OP_I_CLZ     = 68
+let OP_I_CTZ     = 69
+let OP_I_POPCNT  = 70
+let OP_I_ADDI    = 71
+let OP_I_SUBI    = 72
+
+let OP_F_ADD     = 73
+let OP_F_SUB     = 74
+let OP_F_MUL     = 75
+let OP_F_DIV     = 76
+let OP_F_MIN     = 77
+let OP_F_MAX     = 78
+let OP_F_COPYSIGN = 79
+let OP_F_ABS     = 80
+let OP_F_NEG     = 81
+let OP_F_CEIL    = 82
+let OP_F_FLOOR   = 83
+let OP_F_TRUNC   = 84
+let OP_F_NEAREST = 85
+let OP_F_SQRT    = 86
+let OP_F_EQ      = 87
+let OP_F_NE      = 88
+let OP_F_LT      = 89
+let OP_F_GT      = 90
+let OP_F_LE      = 91
+let OP_F_GE      = 92
+let OP_I_TRUNC_F_S = 93
+let OP_I_TRUNC_F_U = 94
+let OP_F_CONV_I_S  = 95
+let OP_F_CONV_I_U  = 96
+
+-- ── Cold trap & 32-bit exact integer semantics helpers ──────────────────────
+fun wasm_fail msg = @.error ("wasm: " .. msg)
+fun wasm_bad_op(op: int) = wasm_fail ("unknown lowered opcode " .. str op)
+
+fun wasm_trap kind =
+  if kind == 1 then @.error "wasm: integer divide by zero"
+  else if kind == 2 then @.error "wasm: integer overflow"
+  else if kind == 3 then @.error "wasm: out of bounds memory access"
+  else @.error "wasm: unreachable" end
+end
+
+fun wrap32 x =
+  if x is int then return x end
+  var r = x - 4294967296.0 * dbl (int (x / 4294967296.0))
+  if r < 0.0 then r = r + 4294967296.0 end
+  if r >= 2147483648.0 then r = r - 4294967296.0 end
+  int r
+end
+
+fun mul32(a: int, b: int): int =
+  let al = a & 65535
+  let ah = a >> 16
+  let bl = b & 65535
+  let bh = b >> 16
+  let mid = dbl (ah * bl) + dbl (al * bh)
+  let m = mid - 65536.0 * dbl (int (mid / 65536.0))
+  wrap32 (dbl (al * bl) + m * 65536.0)
+end
+
+fun wasm_u32(x: int): dbl = if x < 0 then dbl x + 4294967296.0 else dbl x end
+
+fun wasm_shr_s(a: int, s: int): int =
+  let k = s & 31
+  if k == 0 or a >= 0 then a >> k else (a >> k) | (-1 << (32 - k)) end
+end
+
+fun wasm_div_u(a: int, b: int): int =
+  if b == 0 then wasm_trap 1 end
+  wrap32 (dbl (int (wasm_u32 a / wasm_u32 b)))
+end
+
+fun wasm_rem_u(a: int, b: int): int =
+  if b == 0 then wasm_trap 1 end
+  let ua = wasm_u32 a
+  let ub = wasm_u32 b
+  wrap32 (ua - ub * dbl (int (ua / ub)))
+end
+
+fun wasm_clz(x: int): int =
+  if x == 0 then return 32 end
+  var b = 31
+  for b >= 0 do
+    if ((x >> b) & 1) != 0 then return 31 - b end
+    b = b - 1
+  end
+  32
+end
+
+fun wasm_ctz(x: int): int =
+  if x == 0 then return 32 end
+  var b = 0
+  for b < 32 do
+    if ((x >> b) & 1) != 0 then return b end
+    b = b + 1
+  end
+  32
+end
+
+fun wasm_popcnt(x: int): int =
+  var v = x
+  var c = 0
+  var i = 0
+  for i < 32 do
+    if (v & 1) != 0 then c = c + 1 end
+    v = v >> 1
+    i = i + 1
+  end
+  c
+end
+
+fun wasm_rotl(a: int, s: int): int =
+  let k = s & 31
+  if k == 0 then a else (a << k) | (a >> (32 - k)) end
+end
+
+fun wasm_rotr(a: int, s: int): int =
+  let k = s & 31
+  if k == 0 then a else (a >> k) | (a << (32 - k)) end
+end
+
+fun wasm_f_min(x: dbl, y: dbl): dbl =
+  if x != x then return x end
+  if y != y then return y end
+  if x == 0.0 and y == 0.0 then
+    if 1.0 / x < 0.0 then return x end
+    if 1.0 / y < 0.0 then return y end
+  end
+  if x < y then x else y end
+end
+
+fun wasm_f_max(x: dbl, y: dbl): dbl =
+  if x != x then return x end
+  if y != y then return y end
+  if x == 0.0 and y == 0.0 then
+    if 1.0 / x > 0.0 then return x end
+    if 1.0 / y > 0.0 then return y end
+  end
+  if x > y then x else y end
+end
+
+fun wasm_f_copysign(x: dbl, y: dbl): dbl =
+  let m = if x < 0.0 then -x else x end
+  let neg = y < 0.0 or (y == 0.0 and 1.0 / y < 0.0)
+  if neg then -m else m end
+end
+
+fun wasm_trunc_s(x: dbl): int =
+  if x != x then wasm_trap 2 end
+  if x <= -2147483649.0 or x >= 2147483648.0 then wasm_trap 2 end
+  int (LIBM.trunc x)
+end
+
+fun wasm_trunc_u(x: dbl): int =
+  if x != x then wasm_trap 2 end
+  if x <= -1.0 or x >= 4294967296.0 then wasm_trap 2 end
+  wrap32 (LIBM.trunc x)
+end
+
+-- ── Cold runtime support helpers (never reached inside <= 8 RegGSlot cycles) ─
+fun wasm_wr_f64(mptr: cptr, ea: int, v: dbl) =
+  ACT.c_write(mptr, ea, CT_F64, v)
+end
+
+fun wasm_mem_grow(mem, delta: int): int =
+  let old = mem.pages
+  if delta < 0 or old + delta > mem.max_pages then return -1 end
+  if delta == 0 then return old end
+  let npages = old + delta
+  let nbuf = grow.u8 (npages * 65536)
+  let obuf = mem.buf
+  var i = 0
+  for i < obuf.len do
+    nbuf[i] = obuf[i]
+    i = i + 1
+  end
+  mem.buf = nbuf
+  mem.ptr = cptr nbuf
+  mem.len = nbuf.len
+  mem.pages = npages
+  old
+end
+
+fun wasm_grow_cs(cs, need_sp: int, need_csp: int) =
+  var nfn = cs.fn.len
+  if need_sp > nfn then
+    var nf = nfn * 2
+    for nf < need_sp do nf = nf * 2 end
+    let fn2 = grow.val nf
+    var i = 0
+    for i < nfn do fn2[i] = cs.fn[i]; i = i + 1 end
+    cs.fn = fn2
+    let meta2 = grow.val (nf * 2)
+    i = 0
+    for i < cs.meta.len do meta2[i] = cs.meta[i]; i = i + 1 end
+    cs.meta = meta2
+  end
+  var nvals = cs.vals.len
+  if need_csp > nvals then
+    var nv = nvals * 2
+    for nv < need_csp do nv = nv * 2 end
+    let vals2 = grow.val nv
+    var i = 0
+    for i < nvals do vals2[i] = cs.vals[i]; i = i + 1 end
+    cs.vals = vals2
+  end
+end
+
+fun wasm_call_spill(ri: grow.i32, rf: grow.f64, cs_vals: grow.val, csp: int, fn, callee, site) =
+  let ni = fn.ni; let nf = fn.nf
+  let ai = site.ai; let af = site.af
+  let npi = callee.npi; let npf = callee.npf
+  let nli = callee.nli; let nlf = callee.nlf
+  var k = 0
+  let tmp_i = grow.i32 npi
+  for k < npi do tmp_i[k] = ri[ai[k]]; k = k + 1 end
+  let tmp_f = grow.f64 npf
+  k = 0
+  for k < npf do tmp_f[k] = rf[af[k]]; k = k + 1 end
+  k = 0
+  for k < ni do cs_vals[csp + k] = ri[k]; k = k + 1 end
+  k = 0
+  for k < nf do cs_vals[csp + ni + k] = rf[k]; k = k + 1 end
+  k = 0
+  for k < npi do ri[k] = tmp_i[k]; k = k + 1 end
+  for k < nli do ri[k] = 0; k = k + 1 end
+  k = 0
+  for k < npf do rf[k] = tmp_f[k]; k = k + 1 end
+  for k < nlf do rf[k] = 0.0; k = k + 1 end
+end
+
+fun wasm_ret_restore(ri: grow.i32, rf: grow.f64, cs_vals: grow.val, ocsp: int, ni: int, nf: int) =
+  var k = 0
+  for k < ni do ri[k] = cs_vals[ocsp + k]; k = k + 1 end
+  k = 0
+  for k < nf do rf[k] = cs_vals[ocsp + ni + k]; k = k + 1 end
+end
+
+-- ── Metatraced WebAssembly VM Loop (`@.freeze` + `@.interpret` + `RegGSlot`) ─
+-- `mod_funcs` is a `@.freeze` grow of frozen function tables; `fn` and `pc` are green keys.
+-- No dynamic indexing on `ri` (`GK_I32`) or `rf` (`GK_F64`) in functions with `<= 8` slots,
+-- keeping all hot Wasm locals/temps promoted in hardware GPRs/XMMs inside Version Cycles.
+fun exec_wasm(mod_funcs: grow, entry_fn, globals: grow, mem, ri: grow.i32, rf: grow.f64, cs) =
+  let fn = @.interpret entry_fn
+  var pc = @.interpret 0
+  var mbuf = if fn.has_mem then mem.buf else nil end
+  var mptr = if fn.has_mem then mem.ptr else nil end
+  var mlen = if fn.has_mem then mem.len else 0 end
+
+  for true do
+    pc = @.interpret(fn, pc)
+    let code = fn.code
+    let op = code[pc]
+    let a  = code[pc + 1]
+    let b  = code[pc + 2]
+    let c  = code[pc + 3]
+
+    if op == OP_I_ADDI then
+      let r = ri[b] + c
+      ri[a] = if r is int then r else wrap32 r end
+      pc = pc + 4
+    else if op == OP_I_SUBI then
+      let r = ri[b] - c
+      ri[a] = if r is int then r else wrap32 r end
+      pc = pc + 4
+    else if op == OP_I_ADD then
+      let r = ri[b] + ri[c]
+      ri[a] = if r is int then r else wrap32 r end
+      pc = pc + 4
+    else if op == OP_I_SUB then
+      let r = ri[b] - ri[c]
+      ri[a] = if r is int then r else wrap32 r end
+      pc = pc + 4
+    else if op == OP_I_MUL then
+      let x = ri[b]; let y = ri[c]
+      let r = x * y
+      ri[a] = if r is int then r else mul32(x, y) end
+      pc = pc + 4
+    else if op == OP_BR_LT_S then
+      if ri[a] < ri[b] then pc = c else pc = pc + 4 end
+    else if op == OP_BR_LE_S then
+      if ri[a] <= ri[b] then pc = c else pc = pc + 4 end
+    else if op == OP_BR_GT_S then
+      if ri[a] > ri[b] then pc = c else pc = pc + 4 end
+    else if op == OP_BR_GE_S then
+      if ri[a] >= ri[b] then pc = c else pc = pc + 4 end
+    else if op == OP_BR_EQ then
+      if ri[a] == ri[b] then pc = c else pc = pc + 4 end
+    else if op == OP_BR_NE then
+      if ri[a] != ri[b] then pc = c else pc = pc + 4 end
+    else if op == OP_BR_LT_U then
+      if (ri[a] ^ SBIT32) < (ri[b] ^ SBIT32) then pc = c else pc = pc + 4 end
+    else if op == OP_BR_LE_U then
+      if (ri[a] ^ SBIT32) <= (ri[b] ^ SBIT32) then pc = c else pc = pc + 4 end
+    else if op == OP_BR_GT_U then
+      if (ri[a] ^ SBIT32) > (ri[b] ^ SBIT32) then pc = c else pc = pc + 4 end
+    else if op == OP_BR_GE_U then
+      if (ri[a] ^ SBIT32) >= (ri[b] ^ SBIT32) then pc = c else pc = pc + 4 end
+    else if op == OP_BR_NZ then
+      if ri[a] != 0 then pc = c else pc = pc + 4 end
+    else if op == OP_BR_Z then
+      if ri[a] == 0 then pc = c else pc = pc + 4 end
+    else if op == OP_JMP then
+      pc = @.interpret c
+    else if op == OP_MOV_I then
+      ri[a] = ri[b]
+      pc = pc + 4
+    else if op == OP_CONST_I then
+      ri[a] = b
+      pc = pc + 4
+    else if op == OP_LD8_U then
+      let base = ri[b]
+      if c < 0 or base < 0 or base > mlen - 1 - c then wasm_trap 3 end
+      ri[a] = mbuf[base + c]
+      pc = pc + 4
+    else if op == OP_ST8 then
+      let base = ri[a]
+      if c < 0 or base < 0 or base > mlen - 1 - c then wasm_trap 3 end
+      mbuf[base + c] = ri[b] & 255
+      pc = pc + 4
+    else if op == OP_LD_I32 then
+      let base = ri[b]
+      if c < 0 or base < 0 or base > mlen - 4 - c then wasm_trap 3 end
+      ri[a] = ACT.c_read(mptr, base + c, CT_I32)
+      pc = pc + 4
+    else if op == OP_ST_I32 then
+      let base = ri[a]; let v = ri[b]
+      if c < 0 or base < 0 or base > mlen - 4 - c then wasm_trap 3 end
+      let ea = base + c
+      mbuf[ea]     = v & 255
+      mbuf[ea + 1] = (v >> 8) & 255
+      mbuf[ea + 2] = (v >> 16) & 255
+      mbuf[ea + 3] = (v >> 24) & 255
+      pc = pc + 4
+    else if op == OP_CALL then
+      let site = fn.calls[b]
+      let callee = mod_funcs[a]
+      let ni = fn.ni; let nf = fn.nf
+      let npi = callee.npi; let nli = callee.nli
+      let npf = callee.npf; let nlf = callee.nlf
+      let ai = site.ai; let af = site.af
+      var rv = nil
+      if ni <= 8 and nf <= 8 and npi <= 4 and npf <= 4 and nli <= 8 and nlf <= 8 then
+        var i0 = 0; var i1 = 0; var i2 = 0; var i3 = 0
+        if npi >= 1 then i0 = ri[ai[0]] end
+        if npi >= 2 then i1 = ri[ai[1]] end
+        if npi >= 3 then i2 = ri[ai[2]] end
+        if npi >= 4 then i3 = ri[ai[3]] end
+        var f0 = 0.0; var f1 = 0.0; var f2 = 0.0; var f3 = 0.0
+        if npf >= 1 then f0 = rf[af[0]] end
+        if npf >= 2 then f1 = rf[af[1]] end
+        if npf >= 3 then f2 = rf[af[2]] end
+        if npf >= 4 then f3 = rf[af[3]] end
+        var s0 = 0; var s1 = 0; var s2 = 0; var s3 = 0
+        var s4 = 0; var s5 = 0; var s6 = 0; var s7 = 0
+        if ni >= 1 then s0 = ri[0] end
+        if ni >= 2 then s1 = ri[1] end
+        if ni >= 3 then s2 = ri[2] end
+        if ni >= 4 then s3 = ri[3] end
+        if ni >= 5 then s4 = ri[4] end
+        if ni >= 6 then s5 = ri[5] end
+        if ni >= 7 then s6 = ri[6] end
+        if ni >= 8 then s7 = ri[7] end
+        var sf0 = 0.0; var sf1 = 0.0; var sf2 = 0.0; var sf3 = 0.0
+        var sf4 = 0.0; var sf5 = 0.0; var sf6 = 0.0; var sf7 = 0.0
+        if nf >= 1 then sf0 = rf[0] end
+        if nf >= 2 then sf1 = rf[1] end
+        if nf >= 3 then sf2 = rf[2] end
+        if nf >= 4 then sf3 = rf[3] end
+        if nf >= 5 then sf4 = rf[4] end
+        if nf >= 6 then sf5 = rf[5] end
+        if nf >= 7 then sf6 = rf[6] end
+        if nf >= 8 then sf7 = rf[7] end
+        if npi >= 1 then ri[0] = i0 end
+        if npi >= 2 then ri[1] = i1 end
+        if npi >= 3 then ri[2] = i2 end
+        if npi >= 4 then ri[3] = i3 end
+        if npi <= 0 and nli > 0 then ri[0] = 0 end
+        if npi <= 1 and nli > 1 then ri[1] = 0 end
+        if npi <= 2 and nli > 2 then ri[2] = 0 end
+        if npi <= 3 and nli > 3 then ri[3] = 0 end
+        if npi <= 4 and nli > 4 then ri[4] = 0 end
+        if npi <= 5 and nli > 5 then ri[5] = 0 end
+        if npi <= 6 and nli > 6 then ri[6] = 0 end
+        if npi <= 7 and nli > 7 then ri[7] = 0 end
+        if npf >= 1 then rf[0] = f0 end
+        if npf >= 2 then rf[1] = f1 end
+        if npf >= 3 then rf[2] = f2 end
+        if npf >= 4 then rf[3] = f3 end
+        if npf <= 0 and nlf > 0 then rf[0] = 0.0 end
+        if npf <= 1 and nlf > 1 then rf[1] = 0.0 end
+        if npf <= 2 and nlf > 2 then rf[2] = 0.0 end
+        if npf <= 3 and nlf > 3 then rf[3] = 0.0 end
+        if npf <= 4 and nlf > 4 then rf[4] = 0.0 end
+        if npf <= 5 and nlf > 5 then rf[5] = 0.0 end
+        if npf <= 6 and nlf > 6 then rf[6] = 0.0 end
+        if npf <= 7 and nlf > 7 then rf[7] = 0.0 end
+        rv = exec_wasm(mod_funcs, @.interpret callee, globals, mem, ri, rf, cs)
+        if ni >= 1 then ri[0] = s0 end
+        if ni >= 2 then ri[1] = s1 end
+        if ni >= 3 then ri[2] = s2 end
+        if ni >= 4 then ri[3] = s3 end
+        if ni >= 5 then ri[4] = s4 end
+        if ni >= 6 then ri[5] = s5 end
+        if ni >= 7 then ri[6] = s6 end
+        if ni >= 8 then ri[7] = s7 end
+        if nf >= 1 then rf[0] = sf0 end
+        if nf >= 2 then rf[1] = sf1 end
+        if nf >= 3 then rf[2] = sf2 end
+        if nf >= 4 then rf[3] = sf3 end
+        if nf >= 5 then rf[4] = sf4 end
+        if nf >= 6 then rf[5] = sf5 end
+        if nf >= 7 then rf[6] = sf6 end
+        if nf >= 8 then rf[7] = sf7 end
+      else
+        let ocsp = cs.csp
+        if ocsp + ni + nf > cs.vals.len then wasm_grow_cs(cs, 0, ocsp + ni + nf) end
+        let cvals = cs.vals
+        cs.csp = ocsp + ni + nf
+        wasm_call_spill(ri, rf, cvals, ocsp, fn, callee, site)
+        rv = exec_wasm(mod_funcs, @.interpret callee, globals, mem, ri, rf, cs)
+        wasm_ret_restore(ri, rf, cvals, ocsp, ni, nf)
+        cs.csp = ocsp
+      end
+      let rdst = site.dst
+      if site.ret_ty == RK_I32 then ri[rdst] = rv
+      else if site.ret_ty == RK_F64 then rf[rdst] = rv end
+      if fn.has_mem and mem.len != mlen then mbuf = mem.buf; mptr = mem.ptr; mlen = mem.len end
+      pc = site.ret_pc
+    else if op == OP_RET_I32 then
+      return ri[a]
+    else if op == OP_RET_F64 then
+      return rf[a]
+    else if op == OP_RET_VOID then
+      return nil
+    else if op == OP_BR_TBL then
+      let idx = ri[a]
+      let k = if idx >= 0 and idx < c then idx else c end
+      pc = @.interpret (fn.br_tbl[b + k])
+    else if op == OP_F_ADD then
+      rf[a] = rf[b] + rf[c]
+      pc = pc + 4
+    else if op == OP_F_SUB then
+      rf[a] = rf[b] - rf[c]
+      pc = pc + 4
+    else if op == OP_F_MUL then
+      rf[a] = rf[b] * rf[c]
+      pc = pc + 4
+    else if op == OP_F_DIV then
+      rf[a] = rf[b] / rf[c]
+      pc = pc + 4
+    else if op == OP_CONST_F then
+      rf[a] = fn.fk[b]
+      pc = pc + 4
+    else if op == OP_MOV_F then
+      rf[a] = rf[b]
+      pc = pc + 4
+    else if op == OP_F_LT then
+      ri[a] = if rf[b] < rf[c] then 1 else 0 end
+      pc = pc + 4
+    else if op == OP_F_GT then
+      ri[a] = if rf[b] > rf[c] then 1 else 0 end
+      pc = pc + 4
+    else if op == OP_F_LE then
+      ri[a] = if rf[b] <= rf[c] then 1 else 0 end
+      pc = pc + 4
+    else if op == OP_F_GE then
+      ri[a] = if rf[b] >= rf[c] then 1 else 0 end
+      pc = pc + 4
+    else if op == OP_F_EQ then
+      ri[a] = if rf[b] == rf[c] then 1 else 0 end
+      pc = pc + 4
+    else if op == OP_F_NE then
+      ri[a] = if rf[b] != rf[c] then 1 else 0 end
+      pc = pc + 4
+    else if op == OP_LD_F64 then
+      let base = ri[b]
+      if c < 0 or base < 0 or base > mlen - 8 - c then wasm_trap 3 end
+      rf[a] = ACT.c_read(mptr, base + c, CT_F64)
+      pc = pc + 4
+    else if op == OP_ST_F64 then
+      let base = ri[a]
+      if c < 0 or base < 0 or base > mlen - 8 - c then wasm_trap 3 end
+      wasm_wr_f64(mptr, base + c, rf[b])
+      pc = pc + 4
+    else if op == OP_I_AND then
+      ri[a] = ri[b] & ri[c]; pc = pc + 4
+    else if op == OP_I_OR then
+      ri[a] = ri[b] | ri[c]; pc = pc + 4
+    else if op == OP_I_XOR then
+      ri[a] = ri[b] ^ ri[c]; pc = pc + 4
+    else if op == OP_I_SHL then
+      ri[a] = ri[b] << (ri[c] & 31); pc = pc + 4
+    else if op == OP_I_SHR_S then
+      let x = ri[b]; let k = ri[c] & 31
+      ri[a] = if k == 0 or x >= 0 then x >> k else (x >> k) | (-1 << (32 - k)) end
+      pc = pc + 4
+    else if op == OP_I_SHR_U then
+      ri[a] = ri[b] >> (ri[c] & 31); pc = pc + 4
+    else if op == OP_I_ROTL then
+      ri[a] = wasm_rotl(ri[b], ri[c]); pc = pc + 4
+    else if op == OP_I_ROTR then
+      ri[a] = wasm_rotr(ri[b], ri[c]); pc = pc + 4
+    else if op == OP_I_DIV_S then
+      let x = ri[b]; let y = ri[c]
+      if y == 0 then wasm_trap 1 end
+      if x == (-2147483647 - 1) and y == -1 then wasm_trap 2 end
+      ri[a] = int (x / y); pc = pc + 4
+    else if op == OP_I_DIV_U then
+      ri[a] = wasm_div_u(ri[b], ri[c]); pc = pc + 4
+    else if op == OP_I_REM_S then
+      let x = ri[b]; let y = ri[c]
+      if y == 0 then wasm_trap 1 end
+      ri[a] = if y == -1 then 0 else x % y end
+      pc = pc + 4
+    else if op == OP_I_REM_U then
+      ri[a] = wasm_rem_u(ri[b], ri[c]); pc = pc + 4
+    else if op == OP_I_EQZ then
+      ri[a] = if ri[b] == 0 then 1 else 0 end; pc = pc + 4
+    else if op == OP_I_EQ then
+      ri[a] = if ri[b] == ri[c] then 1 else 0 end; pc = pc + 4
+    else if op == OP_I_NE then
+      ri[a] = if ri[b] != ri[c] then 1 else 0 end; pc = pc + 4
+    else if op == OP_I_LT_S then
+      ri[a] = if ri[b] < ri[c] then 1 else 0 end; pc = pc + 4
+    else if op == OP_I_LT_U then
+      ri[a] = if (ri[b] ^ SBIT32) < (ri[c] ^ SBIT32) then 1 else 0 end; pc = pc + 4
+    else if op == OP_I_GT_S then
+      ri[a] = if ri[b] > ri[c] then 1 else 0 end; pc = pc + 4
+    else if op == OP_I_GT_U then
+      ri[a] = if (ri[b] ^ SBIT32) > (ri[c] ^ SBIT32) then 1 else 0 end; pc = pc + 4
+    else if op == OP_I_LE_S then
+      ri[a] = if ri[b] <= ri[c] then 1 else 0 end; pc = pc + 4
+    else if op == OP_I_LE_U then
+      ri[a] = if (ri[b] ^ SBIT32) <= (ri[c] ^ SBIT32) then 1 else 0 end; pc = pc + 4
+    else if op == OP_I_GE_S then
+      ri[a] = if ri[b] >= ri[c] then 1 else 0 end; pc = pc + 4
+    else if op == OP_I_GE_U then
+      ri[a] = if (ri[b] ^ SBIT32) >= (ri[c] ^ SBIT32) then 1 else 0 end; pc = pc + 4
+    else if op == OP_I_CLZ then
+      ri[a] = wasm_clz (ri[b]); pc = pc + 4
+    else if op == OP_I_CTZ then
+      ri[a] = wasm_ctz (ri[b]); pc = pc + 4
+    else if op == OP_I_POPCNT then
+      ri[a] = wasm_popcnt (ri[b]); pc = pc + 4
+    else if op == OP_GETG_I then
+      ri[a] = globals[b]; pc = pc + 4
+    else if op == OP_GETG_F then
+      rf[a] = globals[b]; pc = pc + 4
+    else if op == OP_SETG_I then
+      globals[a] = ri[b]; pc = pc + 4
+    else if op == OP_SETG_F then
+      globals[a] = rf[b]; pc = pc + 4
+    else if op == OP_SELECT_I then
+      ri[a] = if ri[a] != 0 then ri[b] else ri[c] end; pc = pc + 4
+    else if op == OP_SELECT_F then
+      rf[a] = if ri[a] != 0 then rf[b] else rf[c] end; pc = pc + 4
+    else if op == OP_LD8_S then
+      let base = ri[b]
+      if c < 0 or base < 0 or base > mlen - 1 - c then wasm_trap 3 end
+      let v = mbuf[base + c]
+      ri[a] = if v >= 128 then v - 256 else v end
+      pc = pc + 4
+    else if op == OP_LD16_S then
+      let base = ri[b]
+      if c < 0 or base < 0 or base > mlen - 2 - c then wasm_trap 3 end
+      let ea = base + c
+      let v = mbuf[ea] | (mbuf[ea + 1] << 8)
+      ri[a] = if v >= 32768 then v - 65536 else v end
+      pc = pc + 4
+    else if op == OP_LD16_U then
+      let base = ri[b]
+      if c < 0 or base < 0 or base > mlen - 2 - c then wasm_trap 3 end
+      let ea = base + c
+      ri[a] = mbuf[ea] | (mbuf[ea + 1] << 8)
+      pc = pc + 4
+    else if op == OP_ST16 then
+      let base = ri[a]; let v = ri[b]
+      if c < 0 or base < 0 or base > mlen - 2 - c then wasm_trap 3 end
+      let ea = base + c
+      mbuf[ea] = v & 255
+      mbuf[ea + 1] = (v >> 8) & 255
+      pc = pc + 4
+    else if op == OP_MEM_SIZE then
+      ri[a] = mem.pages; pc = pc + 4
+    else if op == OP_MEM_GROW then
+      ri[a] = wasm_mem_grow(mem, ri[b])
+      mbuf = mem.buf; mptr = mem.ptr; mlen = mem.len
+      pc = pc + 4
+    else if op == OP_F_ABS then
+      let x = rf[b]
+      rf[a] = if x < 0.0 then -x else x end
+      pc = pc + 4
+    else if op == OP_F_NEG then
+      rf[a] = -(rf[b]); pc = pc + 4
+    else if op == OP_F_CEIL then
+      rf[a] = LIBM.ceil (rf[b]); pc = pc + 4
+    else if op == OP_F_FLOOR then
+      rf[a] = LIBM.floor (rf[b]); pc = pc + 4
+    else if op == OP_F_TRUNC then
+      rf[a] = LIBM.trunc (rf[b]); pc = pc + 4
+    else if op == OP_F_NEAREST then
+      rf[a] = LIBM.rint (rf[b]); pc = pc + 4
+    else if op == OP_F_SQRT then
+      rf[a] = LIBM.sqrt (rf[b]); pc = pc + 4
+    else if op == OP_F_MIN then
+      rf[a] = wasm_f_min(rf[b], rf[c]); pc = pc + 4
+    else if op == OP_F_MAX then
+      rf[a] = wasm_f_max(rf[b], rf[c]); pc = pc + 4
+    else if op == OP_F_COPYSIGN then
+      rf[a] = wasm_f_copysign(rf[b], rf[c]); pc = pc + 4
+    else if op == OP_I_TRUNC_F_S then
+      ri[a] = wasm_trunc_s (rf[b]); pc = pc + 4
+    else if op == OP_I_TRUNC_F_U then
+      ri[a] = wasm_trunc_u (rf[b]); pc = pc + 4
+    else if op == OP_F_CONV_I_S then
+      rf[a] = dbl (ri[b]); pc = pc + 4
+    else if op == OP_F_CONV_I_U then
+      rf[a] = wasm_u32 (ri[b]); pc = pc + 4
+    else if op == OP_TRAP then
+      wasm_trap a
+    else
+      wasm_bad_op op
+    end
+  end
+  nil
+end
+
+-- Un-annotated reference interpreter (exact same lowered bytecode & loop, zero `@.interpret`)
+fun exec_wasm_base(mod_funcs: grow, entry_fn, globals: grow, mem, ri: grow.i32, rf: grow.f64, cs) =
+  var fn = entry_fn
+  var pc = 0
+  var mbuf = if fn.has_mem then mem.buf else nil end
+  var mptr = if fn.has_mem then mem.ptr else nil end
+  var mlen = if fn.has_mem then mem.len else 0 end
+  var cs_fn   = cs.fn
+  var cs_meta = cs.meta
+  var cs_vals = cs.vals
+  var sp  = 0
+  var csp = 0
+
+  for true do
+    let code = fn.code
+    let op = code[pc]
+    let a  = code[pc + 1]
+    let b  = code[pc + 2]
+    let c  = code[pc + 3]
+
+    if op == OP_I_ADDI then
+      let r = ri[b] + c
+      ri[a] = if r is int then r else wrap32 r end
+      pc = pc + 4
+    else if op == OP_I_SUBI then
+      let r = ri[b] - c
+      ri[a] = if r is int then r else wrap32 r end
+      pc = pc + 4
+    else if op == OP_I_ADD then
+      let r = ri[b] + ri[c]
+      ri[a] = if r is int then r else wrap32 r end
+      pc = pc + 4
+    else if op == OP_I_SUB then
+      let r = ri[b] - ri[c]
+      ri[a] = if r is int then r else wrap32 r end
+      pc = pc + 4
+    else if op == OP_I_MUL then
+      let x = ri[b]; let y = ri[c]
+      let r = x * y
+      ri[a] = if r is int then r else mul32(x, y) end
+      pc = pc + 4
+    else if op == OP_BR_LT_S then
+      if ri[a] < ri[b] then pc = c else pc = pc + 4 end
+    else if op == OP_BR_LE_S then
+      if ri[a] <= ri[b] then pc = c else pc = pc + 4 end
+    else if op == OP_BR_GT_S then
+      if ri[a] > ri[b] then pc = c else pc = pc + 4 end
+    else if op == OP_BR_GE_S then
+      if ri[a] >= ri[b] then pc = c else pc = pc + 4 end
+    else if op == OP_BR_EQ then
+      if ri[a] == ri[b] then pc = c else pc = pc + 4 end
+    else if op == OP_BR_NE then
+      if ri[a] != ri[b] then pc = c else pc = pc + 4 end
+    else if op == OP_BR_LT_U then
+      if (ri[a] ^ SBIT32) < (ri[b] ^ SBIT32) then pc = c else pc = pc + 4 end
+    else if op == OP_BR_LE_U then
+      if (ri[a] ^ SBIT32) <= (ri[b] ^ SBIT32) then pc = c else pc = pc + 4 end
+    else if op == OP_BR_GT_U then
+      if (ri[a] ^ SBIT32) > (ri[b] ^ SBIT32) then pc = c else pc = pc + 4 end
+    else if op == OP_BR_GE_U then
+      if (ri[a] ^ SBIT32) >= (ri[b] ^ SBIT32) then pc = c else pc = pc + 4 end
+    else if op == OP_BR_NZ then
+      if ri[a] != 0 then pc = c else pc = pc + 4 end
+    else if op == OP_BR_Z then
+      if ri[a] == 0 then pc = c else pc = pc + 4 end
+    else if op == OP_JMP then
+      pc = c
+    else if op == OP_MOV_I then
+      ri[a] = ri[b]
+      pc = pc + 4
+    else if op == OP_CONST_I then
+      ri[a] = b
+      pc = pc + 4
+    else if op == OP_LD8_U then
+      let base = ri[b]
+      if c < 0 or base < 0 or base > mlen - 1 - c then wasm_trap 3 end
+      ri[a] = mbuf[base + c]
+      pc = pc + 4
+    else if op == OP_ST8 then
+      let base = ri[a]
+      if c < 0 or base < 0 or base > mlen - 1 - c then wasm_trap 3 end
+      mbuf[base + c] = ri[b] & 255
+      pc = pc + 4
+    else if op == OP_LD_I32 then
+      let base = ri[b]
+      if c < 0 or base < 0 or base > mlen - 4 - c then wasm_trap 3 end
+      ri[a] = ACT.c_read(mptr, base + c, CT_I32)
+      pc = pc + 4
+    else if op == OP_ST_I32 then
+      let base = ri[a]; let v = ri[b]
+      if c < 0 or base < 0 or base > mlen - 4 - c then wasm_trap 3 end
+      let ea = base + c
+      mbuf[ea]     = v & 255
+      mbuf[ea + 1] = (v >> 8) & 255
+      mbuf[ea + 2] = (v >> 16) & 255
+      mbuf[ea + 3] = (v >> 24) & 255
+      pc = pc + 4
+    else if op == OP_CALL then
+      let site = fn.calls[b]
+      let callee = mod_funcs[a]
+      let ni = fn.ni; let nf = fn.nf
+      let npi = callee.npi; let nli = callee.nli
+      let npf = callee.npf; let nlf = callee.nlf
+      if sp >= cs_fn.len or csp + ni + nf > cs_vals.len then
+        wasm_grow_cs(cs, sp + 1, csp + ni + nf)
+        cs_fn = cs.fn; cs_meta = cs.meta; cs_vals = cs.vals
+      end
+      cs_fn[sp] = fn
+      let mb = sp * 2
+      cs_meta[mb] = site.ret_pc
+      cs_meta[mb + 1] = csp
+      sp = sp + 1
+      wasm_call_spill(ri, rf, cs_vals, csp, fn, callee, site)
+      csp = csp + ni + nf
+      fn = callee
+      pc = 0
+    else if op == OP_RET_I32 or op == OP_RET_F64 or op == OP_RET_VOID then
+      if sp == 0 then
+        if op == OP_RET_I32 then return ri[a]
+        else if op == OP_RET_F64 then return rf[a]
+        else return nil end
+      end
+      var ret_i = 0
+      var ret_f = 0.0
+      if op == OP_RET_I32 then ret_i = ri[a]
+      else if op == OP_RET_F64 then ret_f = rf[a] end
+      sp = sp - 1
+      let mb = sp * 2
+      let rfn = cs_fn[sp]
+      let rpc = cs_meta[mb]
+      let ocsp = cs_meta[mb + 1]
+      csp = ocsp
+      wasm_ret_restore(ri, rf, cs_vals, ocsp, rfn.ni, rfn.nf)
+      let rsite = rfn.calls[rfn.code[rpc - 2]]
+      let rdst = rsite.dst
+      if rsite.ret_ty == RK_I32 then ri[rdst] = ret_i
+      else if rsite.ret_ty == RK_F64 then rf[rdst] = ret_f end
+      fn = rfn
+      pc = rpc
+    else if op == OP_BR_TBL then
+      let idx = ri[a]
+      let k = if idx >= 0 and idx < c then idx else c end
+      pc = fn.br_tbl[b + k]
+    else if op == OP_F_ADD then
+      rf[a] = rf[b] + rf[c]; pc = pc + 4
+    else if op == OP_F_SUB then
+      rf[a] = rf[b] - rf[c]; pc = pc + 4
+    else if op == OP_F_MUL then
+      rf[a] = rf[b] * rf[c]; pc = pc + 4
+    else if op == OP_F_DIV then
+      rf[a] = rf[b] / rf[c]; pc = pc + 4
+    else if op == OP_CONST_F then
+      rf[a] = fn.fk[b]; pc = pc + 4
+    else if op == OP_MOV_F then
+      rf[a] = rf[b]; pc = pc + 4
+    else if op == OP_F_LT then
+      ri[a] = if rf[b] < rf[c] then 1 else 0 end; pc = pc + 4
+    else if op == OP_F_GT then
+      ri[a] = if rf[b] > rf[c] then 1 else 0 end; pc = pc + 4
+    else if op == OP_F_LE then
+      ri[a] = if rf[b] <= rf[c] then 1 else 0 end; pc = pc + 4
+    else if op == OP_F_GE then
+      ri[a] = if rf[b] >= rf[c] then 1 else 0 end; pc = pc + 4
+    else if op == OP_F_EQ then
+      ri[a] = if rf[b] == rf[c] then 1 else 0 end; pc = pc + 4
+    else if op == OP_F_NE then
+      ri[a] = if rf[b] != rf[c] then 1 else 0 end; pc = pc + 4
+    else if op == OP_LD_F64 then
+      let base = ri[b]
+      if c < 0 or base < 0 or base > mlen - 8 - c then wasm_trap 3 end
+      rf[a] = ACT.c_read(mptr, base + c, CT_F64); pc = pc + 4
+    else if op == OP_ST_F64 then
+      let base = ri[a]
+      if c < 0 or base < 0 or base > mlen - 8 - c then wasm_trap 3 end
+      wasm_wr_f64(mptr, base + c, rf[b]); pc = pc + 4
+    else if op == OP_I_AND then
+      ri[a] = ri[b] & ri[c]; pc = pc + 4
+    else if op == OP_I_OR then
+      ri[a] = ri[b] | ri[c]; pc = pc + 4
+    else if op == OP_I_XOR then
+      ri[a] = ri[b] ^ ri[c]; pc = pc + 4
+    else if op == OP_I_SHL then
+      ri[a] = ri[b] << (ri[c] & 31); pc = pc + 4
+    else if op == OP_I_SHR_S then
+      let x = ri[b]; let k = ri[c] & 31
+      ri[a] = if k == 0 or x >= 0 then x >> k else (x >> k) | (-1 << (32 - k)) end
+      pc = pc + 4
+    else if op == OP_I_SHR_U then
+      ri[a] = ri[b] >> (ri[c] & 31); pc = pc + 4
+    else if op == OP_I_ROTL then
+      ri[a] = wasm_rotl(ri[b], ri[c]); pc = pc + 4
+    else if op == OP_I_ROTR then
+      ri[a] = wasm_rotr(ri[b], ri[c]); pc = pc + 4
+    else if op == OP_I_DIV_S then
+      let x = ri[b]; let y = ri[c]
+      if y == 0 then wasm_trap 1 end
+      if x == (-2147483647 - 1) and y == -1 then wasm_trap 2 end
+      ri[a] = int (x / y); pc = pc + 4
+    else if op == OP_I_DIV_U then
+      ri[a] = wasm_div_u(ri[b], ri[c]); pc = pc + 4
+    else if op == OP_I_REM_S then
+      let x = ri[b]; let y = ri[c]
+      if y == 0 then wasm_trap 1 end
+      ri[a] = if y == -1 then 0 else x % y end; pc = pc + 4
+    else if op == OP_I_REM_U then
+      ri[a] = wasm_rem_u(ri[b], ri[c]); pc = pc + 4
+    else if op == OP_I_EQZ then
+      ri[a] = if ri[b] == 0 then 1 else 0 end; pc = pc + 4
+    else if op == OP_I_EQ then
+      ri[a] = if ri[b] == ri[c] then 1 else 0 end; pc = pc + 4
+    else if op == OP_I_NE then
+      ri[a] = if ri[b] != ri[c] then 1 else 0 end; pc = pc + 4
+    else if op == OP_I_LT_S then
+      ri[a] = if ri[b] < ri[c] then 1 else 0 end; pc = pc + 4
+    else if op == OP_I_LT_U then
+      ri[a] = if (ri[b] ^ SBIT32) < (ri[c] ^ SBIT32) then 1 else 0 end; pc = pc + 4
+    else if op == OP_I_GT_S then
+      ri[a] = if ri[b] > ri[c] then 1 else 0 end; pc = pc + 4
+    else if op == OP_I_GT_U then
+      ri[a] = if (ri[b] ^ SBIT32) > (ri[c] ^ SBIT32) then 1 else 0 end; pc = pc + 4
+    else if op == OP_I_LE_S then
+      ri[a] = if ri[b] <= ri[c] then 1 else 0 end; pc = pc + 4
+    else if op == OP_I_LE_U then
+      ri[a] = if (ri[b] ^ SBIT32) <= (ri[c] ^ SBIT32) then 1 else 0 end; pc = pc + 4
+    else if op == OP_I_GE_S then
+      ri[a] = if ri[b] >= ri[c] then 1 else 0 end; pc = pc + 4
+    else if op == OP_I_GE_U then
+      ri[a] = if (ri[b] ^ SBIT32) >= (ri[c] ^ SBIT32) then 1 else 0 end; pc = pc + 4
+    else if op == OP_I_CLZ then
+      ri[a] = wasm_clz (ri[b]); pc = pc + 4
+    else if op == OP_I_CTZ then
+      ri[a] = wasm_ctz (ri[b]); pc = pc + 4
+    else if op == OP_I_POPCNT then
+      ri[a] = wasm_popcnt (ri[b]); pc = pc + 4
+    else if op == OP_GETG_I then
+      ri[a] = globals[b]; pc = pc + 4
+    else if op == OP_GETG_F then
+      rf[a] = globals[b]; pc = pc + 4
+    else if op == OP_SETG_I then
+      globals[a] = ri[b]; pc = pc + 4
+    else if op == OP_SETG_F then
+      globals[a] = rf[b]; pc = pc + 4
+    else if op == OP_SELECT_I then
+      ri[a] = if ri[a] != 0 then ri[b] else ri[c] end; pc = pc + 4
+    else if op == OP_SELECT_F then
+      rf[a] = if ri[a] != 0 then rf[b] else rf[c] end; pc = pc + 4
+    else if op == OP_LD8_S then
+      let base = ri[b]
+      if c < 0 or base < 0 or base > mlen - 1 - c then wasm_trap 3 end
+      let v = mbuf[base + c]
+      ri[a] = if v >= 128 then v - 256 else v end; pc = pc + 4
+    else if op == OP_LD16_S then
+      let base = ri[b]
+      if c < 0 or base < 0 or base > mlen - 2 - c then wasm_trap 3 end
+      let ea = base + c
+      let v = mbuf[ea] | (mbuf[ea + 1] << 8)
+      ri[a] = if v >= 32768 then v - 65536 else v end; pc = pc + 4
+    else if op == OP_LD16_U then
+      let base = ri[b]
+      if c < 0 or base < 0 or base > mlen - 2 - c then wasm_trap 3 end
+      let ea = base + c
+      ri[a] = mbuf[ea] | (mbuf[ea + 1] << 8); pc = pc + 4
+    else if op == OP_ST16 then
+      let base = ri[a]; let v = ri[b]
+      if c < 0 or base < 0 or base > mlen - 2 - c then wasm_trap 3 end
+      let ea = base + c
+      mbuf[ea] = v & 255
+      mbuf[ea + 1] = (v >> 8) & 255
+      pc = pc + 4
+    else if op == OP_MEM_SIZE then
+      ri[a] = mem.pages; pc = pc + 4
+    else if op == OP_MEM_GROW then
+      ri[a] = wasm_mem_grow(mem, ri[b])
+      mbuf = mem.buf; mptr = mem.ptr; mlen = mem.len
+      pc = pc + 4
+    else if op == OP_F_ABS then
+      let x = rf[b]
+      rf[a] = if x < 0.0 then -x else x end; pc = pc + 4
+    else if op == OP_F_NEG then
+      rf[a] = -(rf[b]); pc = pc + 4
+    else if op == OP_F_CEIL then
+      rf[a] = LIBM.ceil (rf[b]); pc = pc + 4
+    else if op == OP_F_FLOOR then
+      rf[a] = LIBM.floor (rf[b]); pc = pc + 4
+    else if op == OP_F_TRUNC then
+      rf[a] = LIBM.trunc (rf[b]); pc = pc + 4
+    else if op == OP_F_NEAREST then
+      rf[a] = LIBM.rint (rf[b]); pc = pc + 4
+    else if op == OP_F_SQRT then
+      rf[a] = LIBM.sqrt (rf[b]); pc = pc + 4
+    else if op == OP_F_MIN then
+      rf[a] = wasm_f_min(rf[b], rf[c]); pc = pc + 4
+    else if op == OP_F_MAX then
+      rf[a] = wasm_f_max(rf[b], rf[c]); pc = pc + 4
+    else if op == OP_F_COPYSIGN then
+      rf[a] = wasm_f_copysign(rf[b], rf[c]); pc = pc + 4
+    else if op == OP_I_TRUNC_F_S then
+      ri[a] = wasm_trunc_s (rf[b]); pc = pc + 4
+    else if op == OP_I_TRUNC_F_U then
+      ri[a] = wasm_trunc_u (rf[b]); pc = pc + 4
+    else if op == OP_F_CONV_I_S then
+      rf[a] = dbl (ri[b]); pc = pc + 4
+    else if op == OP_F_CONV_I_U then
+      rf[a] = wasm_u32 (ri[b]); pc = pc + 4
+    else if op == OP_TRAP then
+      wasm_trap a
+    else
+      wasm_bad_op op
+    end
+  end
+  nil
+end
+
+-- ── Module Decoder, Register Lowering & Instantiation ──────────────────────
 fun wasm_module () =
-  let ACT = @actor
-  let CT_U8 = ACT.c_ctype [ k = "prim", cname = "uint8_t" ]
-  let CT_F64 = ACT.c_ctype dbl
+  let CT_U8   = ACT.c_ctype [ k = "prim", cname = "uint8_t" ]
   let scratch = ACT.c_new_raw(8, nil)
 
-  fun fail msg = @.error ("wasm: " .. msg)
-
-  -- ── i32 semantics on Quartz values ─────────────────────────────────────────
-  -- Quartz ints are 32-bit and promote to dbl on overflow: wrap a promoted result back.
-  fun wrap32 x =
-    if x is int then return x end
-    var r = x - 4294967296.0 * dbl (int (x / 4294967296.0))
-    if r < 0.0 then r = r + 4294967296.0 end
-    if r >= 2147483648.0 then r = r - 4294967296.0 end
-    int r
-  end
-  -- exact low 32 bits of a 32 x 32 product, through 16-bit halves (a dbl product loses bits past 2^53)
-  fun mul32(a, b) =
-    let al = a & 65535
-    let ah = a >> 16
-    let bl = b & 65535
-    let bh = b >> 16
-    let mid = dbl (ah * bl) + dbl (al * bh)
-    let m = mid - 65536.0 * dbl (int (mid / 65536.0))
-    wrap32 (dbl (al * bl) + m * 65536.0)
-  end
-  fun u32 x = if x < 0 then dbl x + 4294967296.0 else dbl x end
-  fun shr_s(a, s) =
-    let k = s & 31
-    if k == 0 or a >= 0 then a >> k else (a >> k) | (-1 << (32 - k)) end
-  end
-  fun div_u(a, b) =
-    if b == 0 then fail "integer divide by zero" end
-    wrap32 (dbl (int (u32 a / u32 b)))
-  end
-  fun rem_u(a, b) =
-    if b == 0 then fail "integer divide by zero" end
-    let ua = u32 a
-    let ub = u32 b
-    wrap32 (ua - ub * dbl (int (ua / ub)))
-  end
-  fun clz x =
-    if x == 0 then return 32 end
-    var b = 31
-    for b >= 0:
-      if ((x >> b) & 1) != 0 then return 31 - b end
-      b = b - 1
-    end
-    32
-  end
-  fun ctz x =
-    if x == 0 then return 32 end
-    var b = 0
-    for b < 32:
-      if ((x >> b) & 1) != 0 then return b end
-      b = b + 1
-    end
-    32
-  end
-  fun popcnt x =
-    var v = x
-    var c = 0
-    var i = 0
-    for i < 32:
-      if (v & 1) != 0 then c = c + 1 end
-      v = v >> 1
-      i = i + 1
-    end
-    c
-  end
-  fun rotl(a, s) =
-    let k = s & 31
-    if k == 0 then a else (a << k) | (a >> (32 - k)) end
-  end
-  fun rotr(a, s) =
-    let k = s & 31
-    if k == 0 then a else (a >> k) | (a << (32 - k)) end
-  end
   let I32 = [
-    wrap32 = wrap32, mul32 = mul32, u32 = u32, shr_s = shr_s, div_u = div_u, rem_u = rem_u,
-    clz = clz, ctz = ctz, popcnt = popcnt, rotl = rotl, rotr = rotr
+    wrap32 = wrap32, mul32 = mul32, u32 = wasm_u32, shr_s = wasm_shr_s,
+    div_u = wasm_div_u, rem_u = wasm_rem_u, clz = wasm_clz, ctz = wasm_ctz,
+    popcnt = wasm_popcnt, rotl = wasm_rotl, rotr = wasm_rotr
   ]
 
-  -- ── binary reader ──────────────────────────────────────────────────────────
+  -- Binary reader
   fun reader bytes = [ b = bytes, pos = 0 ]
 
   fun byte rd =
-    if rd.pos >= rd.b.len then fail "unexpected end of module" end
+    if rd.pos >= rd.b.len then wasm_fail "unexpected end of module" end
     let v = rd.b[rd.pos]
     rd.pos = rd.pos + 1
     v
@@ -124,7 +1079,7 @@ fun wasm_module () =
     var result = 0
     var shift = 0
     var more = true
-    for more:
+    for more do
       let v = byte rd
       result = result | ((v & 127) << shift)
       shift = shift + 7
@@ -137,7 +1092,7 @@ fun wasm_module () =
     var result = 0
     var shift = 0
     var v = 128
-    for (v & 128) != 0:
+    for (v & 128) != 0 do
       v = byte rd
       if shift < 32 then result = result | ((v & 127) << shift) end
       shift = shift + 7
@@ -148,7 +1103,7 @@ fun wasm_module () =
 
   fun f64_at rd =
     var i = 0
-    for i < 8:
+    for i < 8 do
       ACT.c_write(scratch, i, CT_U8, byte rd)
       i = i + 1
     end
@@ -157,30 +1112,38 @@ fun wasm_module () =
 
   fun name_at rd =
     let n = uleb rd
-    let s = rd.b:sub rd.pos n
+    var s = ""
+    if rd.b is string then
+      s = rd.b:sub rd.pos n
+    else
+      let sb = string:new n
+      var i = 0
+      for i < n do
+        sb:byte (rd.b[rd.pos + i])
+        i = i + 1
+      end
+      s = sb
+    end
     rd.pos = rd.pos + n
     s
   end
 
-  -- ── module decoding ────────────────────────────────────────────────────────
-  let VOID  = 64
-  let T_I32 = 127
-  let T_I64 = 126
-  let T_F32 = 125
-  let T_F64 = 124
-
   fun block_type rd =
     let first = rd.b[rd.pos]
-    if first == VOID or first == T_I32 or first == T_I64 or first == T_F32 or first == T_F64 then
-      rd.pos = rd.pos + 1
-      if first == VOID then 0 else 1 end
+    if first == W_VOID then
+      rd.pos = rd.pos + 1; RK_VOID
+    else if first == W_I32 then
+      rd.pos = rd.pos + 1; RK_I32
+    else if first == W_F64 then
+      rd.pos = rd.pos + 1; RK_F64
+    else if first == W_I64 or first == W_F32 then
+      wasm_fail "i64/f32 block types are not supported yet"
     else
       let _ = sleb rd
-      fail "block types with parameters are not supported yet"
+      wasm_fail "block types with parameters are not supported yet"
     end
   end
 
-  -- decode a function body into flat arrays: op, immediate a, integer b
   fun decode_body(rd, body_end) =
     let code = [ op = grow.i32 0, a = grow.val 0, b = grow.i32 0 ]
     fun emit(o, x, y) =
@@ -188,7 +1151,7 @@ fun wasm_module () =
       code.a:push x
       code.b:push y
     end
-    for rd.pos < body_end:
+    for rd.pos < body_end do
       let o = byte rd
       if o == 2 or o == 3 or o == 4 then
         emit(o, block_type rd, 0)
@@ -198,7 +1161,7 @@ fun wasm_module () =
         let cnt = uleb rd
         let labels = grow.i32 0
         var i = 0
-        for i < cnt:
+        for i < cnt do
           labels:push (uleb rd)
           i = i + 1
         end
@@ -215,11 +1178,11 @@ fun wasm_module () =
         emit(o, sleb rd, 0)
       else if o == 68 then
         emit(o, f64_at rd, 0)
-      else if o == 66 then fail "i64 is not supported yet"
-      else if o == 67 then fail "f32 is not supported yet"
-      else if (o >= 40 and o <= 64) then fail ("memory opcode " .. str o .. " is not supported yet")
-      else if o == 17 then fail "call_indirect is not supported yet"
-      else if o == 28 or o == 252 then fail ("opcode " .. str o .. " is not supported yet")
+      else if o == 66 then wasm_fail "i64 is not supported yet"
+      else if o == 67 then wasm_fail "f32 is not supported yet"
+      else if o >= 40 and o <= 64 then wasm_fail ("memory opcode " .. str o .. " is not supported yet")
+      else if o == 17 then wasm_fail "call_indirect is not supported yet"
+      else if o == 28 or o == 252 then wasm_fail ("opcode " .. str o .. " is not supported yet")
       else emit(o, nil, 0) end
     end
     code
@@ -227,28 +1190,28 @@ fun wasm_module () =
 
   fun decode bytes =
     let rd = reader bytes
-    if (byte rd) != 0 or (byte rd) != 97 or (byte rd) != 115 or (byte rd) != 109 then fail "not a wasm module" end
+    if (byte rd) != 0 or (byte rd) != 97 or (byte rd) != 115 or (byte rd) != 109 then wasm_fail "not a wasm module" end
     rd.pos = 8
-    let m = [ types = grow (), funcs = grow (), globals = grow.val 0, exports = [], data = grow (), mem_init = 0, mem_max = 65536, has_mem = false ]
+    let m = [ types = grow (), funcs = grow (), globals = grow.val 0, gtypes = grow.i32 0, exports = [], data = grow (), mem_init = 0, mem_max = 65536, has_mem = false ]
     let ftype = grow.i32 0
     var fi = 0
-    for rd.pos < bytes.len:
+    for rd.pos < bytes.len do
       let id = byte rd
       let size = uleb rd
       let section_end = rd.pos + size
       if id == 1 then
         var n = uleb rd
-        for n > 0:
-          if (byte rd) != 96 then fail "bad function type" end
+        for n > 0 do
+          if (byte rd) != 96 then wasm_fail "bad function type" end
           let params = grow.i32 0
           var k = uleb rd
-          for k > 0:
+          for k > 0 do
             params:push (byte rd)
             k = k - 1
           end
           let results = grow.i32 0
           k = uleb rd
-          for k > 0:
+          for k > 0 do
             results:push (byte rd)
             k = k - 1
           end
@@ -256,16 +1219,16 @@ fun wasm_module () =
           n = n - 1
         end
       else if id == 2 then
-        if (uleb rd) > 0 then fail "imports are not supported yet" end
+        if (uleb rd) > 0 then wasm_fail "imports are not supported yet" end
       else if id == 3 then
         var n = uleb rd
-        for n > 0:
+        for n > 0 do
           ftype:push (uleb rd)
           n = n - 1
         end
       else if id == 5 then
         let mc = uleb rd
-        if mc > 1 then fail "multiple memories are not supported" end
+        if mc > 1 then wasm_fail "multiple memories are not supported" end
         if mc == 1 then
           let flag = byte rd
           let init_p = uleb rd
@@ -276,21 +1239,22 @@ fun wasm_module () =
         end
       else if id == 6 then
         var n = uleb rd
-        for n > 0:
-          let _ty = byte rd
+        for n > 0 do
+          let ty = byte rd
           let _mut = byte rd
           let init_op = byte rd
           var v = 0
           if init_op == 65 then v = sleb rd
           else if init_op == 68 then v = f64_at rd
-          else fail "unsupported global initializer" end
-          if (byte rd) != 11 then fail "bad global initializer" end
+          else wasm_fail "unsupported global initializer" end
+          if (byte rd) != 11 then wasm_fail "bad global initializer" end
           m.globals:push v
+          m.gtypes:push (if ty == W_F64 then RK_F64 else RK_I32 end)
           n = n - 1
         end
       else if id == 7 then
         var n = uleb rd
-        for n > 0:
+        for n > 0 do
           let nm = name_at rd
           let kind = byte rd
           let idx = uleb rd
@@ -299,19 +1263,17 @@ fun wasm_module () =
         end
       else if id == 10 then
         var n = uleb rd
-        for n > 0:
+        for n > 0 do
           let body_size = uleb rd
           let body_end = rd.pos + body_size
           let ty = m.types[ftype[fi]]
           let ltypes = grow.i32 0
-          for p in ty.params:
-            ltypes:push p
-          end
+          for p in ty.params do ltypes:push p end
           var groups = uleb rd
-          for groups > 0:
+          for groups > 0 do
             var cnt = uleb rd
             let t = byte rd
-            for cnt > 0:
+            for cnt > 0 do
               ltypes:push t
               cnt = cnt - 1
             end
@@ -324,16 +1286,16 @@ fun wasm_module () =
         end
       else if id == 11 then
         var n = uleb rd
-        for n > 0:
+        for n > 0 do
           let flags = uleb rd
-          if flags != 0 then fail "only active data segments on memory 0 are supported" end
-          if (byte rd) != 65 then fail "unsupported data offset expression" end
+          if flags != 0 then wasm_fail "only active data segments on memory 0 are supported" end
+          if (byte rd) != 65 then wasm_fail "unsupported data offset expression" end
           let off = sleb rd
-          if (byte rd) != 11 then fail "bad data offset expression" end
+          if (byte rd) != 11 then wasm_fail "bad data offset expression" end
           let blen = uleb rd
           let seg = grow.u8 blen
           var i = 0
-          for i < blen:
+          for i < blen do
             seg[i] = byte rd
             i = i + 1
           end
@@ -346,1184 +1308,796 @@ fun wasm_module () =
     m
   end
 
-  fun zero_val_of t = if t == T_F64 then 0.0 else 0 end
+  -- Map unary/binary numeric Wasm opcodes -> lowered bytecode opcodes + result type
+  let I_BIN_OPS = grow.i32 256
+  I_BIN_OPS[70]  = OP_I_EQ;    I_BIN_OPS[71]  = OP_I_NE
+  I_BIN_OPS[72]  = OP_I_LT_S;  I_BIN_OPS[73]  = OP_I_LT_U
+  I_BIN_OPS[74]  = OP_I_GT_S;  I_BIN_OPS[75]  = OP_I_GT_U
+  I_BIN_OPS[76]  = OP_I_LE_S;  I_BIN_OPS[77]  = OP_I_LE_U
+  I_BIN_OPS[78]  = OP_I_GE_S;  I_BIN_OPS[79]  = OP_I_GE_U
+  I_BIN_OPS[106] = OP_I_ADD;   I_BIN_OPS[107] = OP_I_SUB;  I_BIN_OPS[108] = OP_I_MUL
+  I_BIN_OPS[109] = OP_I_DIV_S; I_BIN_OPS[110] = OP_I_DIV_U
+  I_BIN_OPS[111] = OP_I_REM_S; I_BIN_OPS[112] = OP_I_REM_U
+  I_BIN_OPS[113] = OP_I_AND;   I_BIN_OPS[114] = OP_I_OR;   I_BIN_OPS[115] = OP_I_XOR
+  I_BIN_OPS[116] = OP_I_SHL;   I_BIN_OPS[117] = OP_I_SHR_S; I_BIN_OPS[118] = OP_I_SHR_U
+  I_BIN_OPS[119] = OP_I_ROTL;  I_BIN_OPS[120] = OP_I_ROTR
 
-  -- ── linear memory helpers ──────────────────────────────────────────────────
-  fun mem_check(buf, ea, sz) =
-    if ea < 0 or ea + sz > buf.len then fail "out of bounds memory access" end
-  end
-  fun mem_rd_i32(buf, ea) =
-    mem_check(buf, ea, 4)
-    let lo = buf[ea] | (buf[ea + 1] << 8) | (buf[ea + 2] << 16)
-    let b3 = buf[ea + 3]
-    if (b3 & 128) != 0 then lo | ((b3 & 127) << 24) | (-2147483647 - 1) else lo | (b3 << 24) end
-  end
-  fun mem_wr_i32(buf, ea, v) =
-    mem_check(buf, ea, 4)
-    buf[ea]     = v & 255
-    buf[ea + 1] = (v >> 8) & 255
-    buf[ea + 2] = (v >> 16) & 255
-    buf[ea + 3] = (v >> 24) & 255
-  end
+  let F_BIN_OPS = grow.i32 256
+  F_BIN_OPS[160] = OP_F_ADD; F_BIN_OPS[161] = OP_F_SUB; F_BIN_OPS[162] = OP_F_MUL; F_BIN_OPS[163] = OP_F_DIV
+  F_BIN_OPS[164] = OP_F_MIN; F_BIN_OPS[165] = OP_F_MAX; F_BIN_OPS[166] = OP_F_COPYSIGN
 
-  -- ── register-pinned continuation helpers & Futamura PE engine ────────────
-  -- Calling convention: (r0, r1, r2, r3, r4, r5, ex, sf)
-  --   r0..r5: slots 0..5 pinned in hardware registers
-  --   ex    : grow.val for slots >= 6 (nil when max_slot <= 6)
-  --   sf    : self function handle (for direct self-recursion under Transition-1 PE)
+  let F_CMP_OPS = grow.i32 256
+  F_CMP_OPS[97] = OP_F_EQ; F_CMP_OPS[98]  = OP_F_NE
+  F_CMP_OPS[99] = OP_F_LT; F_CMP_OPS[100] = OP_F_GT
+  F_CMP_OPS[101] = OP_F_LE; F_CMP_OPS[102] = OP_F_GE
 
-  fun make_getter idx =
-    if idx == 0 then fun (r0, r1, r2, r3, r4, r5, ex) do r0 end
-    else if idx == 1 then fun (r0, r1, r2, r3, r4, r5, ex) do r1 end
-    else if idx == 2 then fun (r0, r1, r2, r3, r4, r5, ex) do r2 end
-    else if idx == 3 then fun (r0, r1, r2, r3, r4, r5, ex) do r3 end
-    else if idx == 4 then fun (r0, r1, r2, r3, r4, r5, ex) do r4 end
-    else if idx == 5 then fun (r0, r1, r2, r3, r4, r5, ex) do r5 end
-    else
-      let off = idx - 6
-      fun (r0, r1, r2, r3, r4, r5, ex) do ex[off] end
-    end
-  end
+  let F_UN_OPS = grow.i32 256
+  F_UN_OPS[153] = OP_F_ABS;  F_UN_OPS[154] = OP_F_NEG;  F_UN_OPS[155] = OP_F_CEIL
+  F_UN_OPS[156] = OP_F_FLOOR; F_UN_OPS[157] = OP_F_TRUNC; F_UN_OPS[158] = OP_F_NEAREST
+  F_UN_OPS[159] = OP_F_SQRT
 
-  fun make_set(idx, nxt, eval_v) =
-    if idx == 0 then
-      fun (r0, r1, r2, r3, r4, r5, ex, sf) do
-        let v = eval_v(r0, r1, r2, r3, r4, r5, ex)
-        nxt(v, r1, r2, r3, r4, r5, ex, sf)
-      end
-    else if idx == 1 then
-      fun (r0, r1, r2, r3, r4, r5, ex, sf) do
-        let v = eval_v(r0, r1, r2, r3, r4, r5, ex)
-        nxt(r0, v, r2, r3, r4, r5, ex, sf)
-      end
-    else if idx == 2 then
-      fun (r0, r1, r2, r3, r4, r5, ex, sf) do
-        let v = eval_v(r0, r1, r2, r3, r4, r5, ex)
-        nxt(r0, r1, v, r3, r4, r5, ex, sf)
-      end
-    else if idx == 3 then
-      fun (r0, r1, r2, r3, r4, r5, ex, sf) do
-        let v = eval_v(r0, r1, r2, r3, r4, r5, ex)
-        nxt(r0, r1, r2, v, r4, r5, ex, sf)
-      end
-    else if idx == 4 then
-      fun (r0, r1, r2, r3, r4, r5, ex, sf) do
-        let v = eval_v(r0, r1, r2, r3, r4, r5, ex)
-        nxt(r0, r1, r2, r3, v, r5, ex, sf)
-      end
-    else if idx == 5 then
-      fun (r0, r1, r2, r3, r4, r5, ex, sf) do
-        let v = eval_v(r0, r1, r2, r3, r4, r5, ex)
-        nxt(r0, r1, r2, r3, r4, v, ex, sf)
-      end
-    else
-      let off = idx - 6
-      fun (r0, r1, r2, r3, r4, r5, ex, sf) do
-        ex[off] = eval_v(r0, r1, r2, r3, r4, r5, ex)
-        nxt(r0, r1, r2, r3, r4, r5, ex, sf)
-      end
-    end
-  end
-
-  fun match_blocks code =
-    let n = code.op.len
-    let end_of = grow.i32 n
-    let else_of = grow.i32 n
+  fun freeze_i32 xs =
+    let g = grow.i32 (xs.len)
     var i = 0
-    for i < n:
-      end_of[i] = -1
-      else_of[i] = -1
-      i = i + 1
-    end
-    let stk = grow.i32 0
-    var pc = 0
-    for pc < n:
-      let o = code.op[pc]
-      if o == 2 or o == 3 or o == 4 then
-        stk:push pc
-      else if o == 5 then
-        if stk.len > 0 then else_of[stk[stk.len - 1]] = pc end
-      else if o == 11 then
-        if stk.len > 0 then
-          let s = grow.pop stk
-          end_of[s] = pc
-        end
-      end
-      pc = pc + 1
-    end
-    [ end_of = end_of, else_of = else_of ]
+    for i < xs.len do g[i] = xs[i]; i = i + 1 end
+    @.freeze g
   end
 
-  fun scan_mutated(code, lo, hi, body_base, max_s, slot_of) =
-    var mask = 0
-    let ex_seen = grow.i32 0
-    fun mark s =
-      if s < 6 then mask = mask | (1 << s)
-      else
-        let off = s - 6
-        for x in ex_seen do if x == off then return nil end end
-        ex_seen:push off
-      end
-    end
-    var pc = lo
-    for pc < hi:
-      let o = code.op[pc]
-      if o == 33 or o == 34 then mark (slot_of[code.a[pc]]) end
-      pc = pc + 1
-    end
-    var s = body_base
-    for s < max_s:
-      mark s
-      s = s + 1
-    end
-    mask, ex_seen
+  fun freeze_f64 xs =
+    let g = grow.f64 (xs.len)
+    var i = 0
+    for i < xs.len do g[i] = xs[i]; i = i + 1 end
+    @.freeze g
   end
 
-  fun make_loop_tagged(hid, outer_hid, mut_mask, ex_mut, body_fn, after_k, outer_exits) =
-    let m0 = (mut_mask & 1) != 0
-    let m1 = (mut_mask & 2) != 0
-    let m2 = (mut_mask & 4) != 0
-    let m3 = (mut_mask & 8) != 0
-    let m4 = (mut_mask & 16) != 0
-    let m5 = (mut_mask & 32) != 0
-    let has_ex = ex_mut.len > 0
-    let has_outer_exits = outer_exits.len > 0
-    var exit_chain = fun (tag, o0, o1, o2, o3, o4, o5, ex, sf) do
-      if outer_hid == 0 then o0 else tag, o0, o1, o2, o3, o4, o5 end
-    end
-    if has_outer_exits then
-      for oe in outer_exits:
-        let et = oe.tag
-        let ek = oe.k
-        let prev = exit_chain
-        exit_chain = fun (tag, o0, o1, o2, o3, o4, o5, ex, sf) do
-          if tag == et then ek(o0, o1, o2, o3, o4, o5, ex, sf)
-          else prev(tag, o0, o1, o2, o3, o4, o5, ex, sf) end
-        end
-      end
-    end
-    let dispatch = exit_chain
-
-    fun (c0, c1, c2, c3, c4, c5, ex, sf) do
-      fun loop(r0, r1, r2, r3, r4, r5) =
-        let a0 = if m0 then r0 else c0 end
-        let a1 = if m1 then r1 else c1 end
-        let a2 = if m2 then r2 else c2 end
-        let a3 = if m3 then r3 else c3 end
-        let a4 = if m4 then r4 else c4 end
-        let a5 = if m5 then r5 else c5 end
-        let tag, n0, n1, n2, n3, n4, n5 = body_fn(a0, a1, a2, a3, a4, a5, ex, sf)
-        if tag == hid then
-          loop(if m0 then n0 else nil end, if m1 then n1 else nil end, if m2 then n2 else nil end, if m3 then n3 else nil end, if m4 then n4 else nil end, if m5 then n5 else nil end)
-        else
-          tag, n0, n1, n2, n3, n4, n5
-        end
-      end
-      var q0 = if m0 then c0 else nil end
-      var q1 = if m1 then c1 else nil end
-      var q2 = if m2 then c2 else nil end
-      var q3 = if m3 then c3 else nil end
-      var q4 = if m4 then c4 else nil end
-      var q5 = if m5 then c5 else nil end
-      if _wasm_pe_unknown then
-        if m0 then q0 = nil end
-        if m1 then q1 = nil end
-        if m2 then q2 = nil end
-        if m3 then q3 = nil end
-        if m4 then q4 = nil end
-        if m5 then q5 = nil end
-        if has_ex and ex != nil then
-          for off in ex_mut do ex[off] = nil end
-        end
-      end
-      let tag, b0, b1, b2, b3, b4, b5 = loop(q0, q1, q2, q3, q4, q5)
-      let o0 = if m0 then b0 else c0 end
-      let o1 = if m1 then b1 else c1 end
-      let o2 = if m2 then b2 else c2 end
-      let o3 = if m3 then b3 else c3 end
-      let o4 = if m4 then b4 else c4 end
-      let o5 = if m5 then b5 else c5 end
-      if tag == 0 then
-        after_k(o0, o1, o2, o3, o4, o5, ex, sf)
-      else if tag < 0 then
-        if outer_hid == 0 then b0 else tag, b0, o1, o2, o3, o4, o5 end
-      else if has_outer_exits then
-        dispatch(tag, o0, o1, o2, o3, o4, o5, ex, sf)
-      else
-        if outer_hid == 0 then b0 else tag, o0, o1, o2, o3, o4, o5 end
-      end
-    end
+  fun freeze_val xs =
+    let g = grow.val (xs.len)
+    var i = 0
+    for i < xs.len do g[i] = xs[i]; i = i + 1 end
+    @.freeze g
   end
 
-  fun make_call_ev(get_fn, arg_evs) =
-    let n = arg_evs.len
-    if n == 0 then
-      fun (r0, r1, r2, r3, r4, r5, ex, sf) do (get_fn(r0, r1, r2, r3, r4, r5, ex, sf)) () end
-    else if n == 1 then
-      let g0 = arg_evs[0]
-      fun (r0, r1, r2, r3, r4, r5, ex, sf) do
-        (get_fn(r0, r1, r2, r3, r4, r5, ex, sf)) (g0(r0, r1, r2, r3, r4, r5, ex))
-      end
-    else if n == 2 then
-      let g0 = arg_evs[0]; let g1 = arg_evs[1]
-      fun (r0, r1, r2, r3, r4, r5, ex, sf) do
-        (get_fn(r0, r1, r2, r3, r4, r5, ex, sf))(g0(r0, r1, r2, r3, r4, r5, ex), g1(r0, r1, r2, r3, r4, r5, ex))
-      end
-    else if n == 3 then
-      let g0 = arg_evs[0]; let g1 = arg_evs[1]; let g2 = arg_evs[2]
-      fun (r0, r1, r2, r3, r4, r5, ex, sf) do
-        (get_fn(r0, r1, r2, r3, r4, r5, ex, sf))(g0(r0, r1, r2, r3, r4, r5, ex), g1(r0, r1, r2, r3, r4, r5, ex), g2(r0, r1, r2, r3, r4, r5, ex))
-      end
-    else if n == 4 then
-      let g0 = arg_evs[0]; let g1 = arg_evs[1]; let g2 = arg_evs[2]; let g3 = arg_evs[3]
-      fun (r0, r1, r2, r3, r4, r5, ex, sf) do
-        (get_fn(r0, r1, r2, r3, r4, r5, ex, sf))(g0(r0, r1, r2, r3, r4, r5, ex), g1(r0, r1, r2, r3, r4, r5, ex), g2(r0, r1, r2, r3, r4, r5, ex), g3(r0, r1, r2, r3, r4, r5, ex))
-      end
-    else
-      fun (r0, r1, r2, r3, r4, r5, ex, sf) do
-        let vals = grow.val n
-        var i = 0
-        for i < n:
-          vals[i] = (arg_evs[i])(r0, r1, r2, r3, r4, r5, ex)
-          i = i + 1
-        end
-        (get_fn(r0, r1, r2, r3, r4, r5, ex, sf))(vals...)
-      end
-    end
-  end
-
-  let NUM_UN = grow.val 256
-  let NUM_BIN = grow.val 256
-  NUM_UN[69]  = fun x do if x == 0 then 1 else 0 end end
-  NUM_UN[103] = clz
-  NUM_UN[104] = ctz
-  NUM_UN[105] = popcnt
-  NUM_UN[153] = fun x do if x < 0.0 then -x else x end end
-  NUM_UN[154] = fun x do -x end
-  NUM_UN[155] = fun x do LIBM.ceil x end
-  NUM_UN[156] = fun x do LIBM.floor x end
-  NUM_UN[157] = fun x do LIBM.trunc x end
-  NUM_UN[158] = fun x do LIBM.rint x end
-  NUM_UN[159] = fun x do LIBM.sqrt x end
-  NUM_UN[170] = fun x do int (LIBM.trunc x) end
-  NUM_UN[171] = fun x do wrap32 (LIBM.trunc x) end
-  NUM_UN[183] = fun x do dbl x end
-  NUM_UN[184] = u32
-
-  NUM_BIN[70]  = fun (x, y) do if x == y then 1 else 0 end end
-  NUM_BIN[71]  = fun (x, y) do if x != y then 1 else 0 end end
-  NUM_BIN[72]  = fun (x, y) do if x < y then 1 else 0 end end
-  NUM_BIN[73]  = fun (x, y) do if u32 x < u32 y then 1 else 0 end end
-  NUM_BIN[74]  = fun (x, y) do if x > y then 1 else 0 end end
-  NUM_BIN[75]  = fun (x, y) do if u32 x > u32 y then 1 else 0 end end
-  NUM_BIN[76]  = fun (x, y) do if x <= y then 1 else 0 end end
-  NUM_BIN[77]  = fun (x, y) do if u32 x <= u32 y then 1 else 0 end end
-  NUM_BIN[78]  = fun (x, y) do if x >= y then 1 else 0 end end
-  NUM_BIN[79]  = fun (x, y) do if u32 x >= u32 y then 1 else 0 end end
-  NUM_BIN[97]  = fun (x, y) do if x == y then 1 else 0 end end
-  NUM_BIN[98]  = fun (x, y) do if x != y then 1 else 0 end end
-  NUM_BIN[99]  = fun (x, y) do if x < y then 1 else 0 end end
-  NUM_BIN[100] = fun (x, y) do if x > y then 1 else 0 end end
-  NUM_BIN[101] = fun (x, y) do if x <= y then 1 else 0 end end
-  NUM_BIN[102] = fun (x, y) do if x >= y then 1 else 0 end end
-  NUM_BIN[106] = fun (x, y) do let r = x + y; if r is int then r else wrap32 r end end
-  NUM_BIN[107] = fun (x, y) do let r = x - y; if r is int then r else wrap32 r end end
-  NUM_BIN[108] = fun (x, y) do let r = x * y; if r is int then r else mul32(x, y) end end
-  NUM_BIN[109] = fun (x, y) do if y == 0 then fail "integer divide by zero" end; int (x / y) end
-  NUM_BIN[110] = div_u
-  NUM_BIN[111] = fun (x, y) do if y == 0 then fail "integer divide by zero" end; x % y end
-  NUM_BIN[112] = rem_u
-  NUM_BIN[113] = fun (x, y) do x & y end
-  NUM_BIN[114] = fun (x, y) do x | y end
-  NUM_BIN[115] = fun (x, y) do x ^ y end
-  NUM_BIN[116] = fun (x, y) do x << (y & 31) end
-  NUM_BIN[117] = shr_s
-  NUM_BIN[118] = fun (x, y) do x >> (y & 31) end
-  NUM_BIN[119] = rotl
-  NUM_BIN[120] = rotr
-  NUM_BIN[160] = fun (x, y) do x + y end
-  NUM_BIN[161] = fun (x, y) do x - y end
-  NUM_BIN[162] = fun (x, y) do x * y end
-  NUM_BIN[163] = fun (x, y) do x / y end
-  NUM_BIN[164] = fun (x, y) do if x < y then x else y end end
-  NUM_BIN[165] = fun (x, y) do if x > y then x else y end end
-  NUM_BIN[166] = fun (x, y) do let m = if x < 0.0 then -x else x end; if y < 0.0 then -m else m end end
-
-  fun plan_local_slots f =
+  fun lower_func(f, funcs, gtypes) =
+    let src = f.code
+    let ops = src.op
+    let args = src.a
     let nl = f.ltypes.len
-    let slot_of = grow.i32 nl
-    if nl <= 6 then
+    let np = f.type.params.len
+    let res_ty = if f.type.results.len > 0 then
+      if f.type.results[0] == W_F64 then RK_F64 else RK_I32 end
+    else RK_VOID end
+
+    let loc_ty   = grow.i32 nl
+    let loc_slot = grow.i32 nl
+    var nli = 0; var nlf = 0
+    var npi = 0; var npf = 0
+    var li = 0
+    for li < nl do
+      if f.ltypes[li] == W_F64 then
+        loc_ty[li] = RK_F64; loc_slot[li] = nlf; nlf = nlf + 1
+        if li < np then npf = npf + 1 end
+      else
+        loc_ty[li] = RK_I32; loc_slot[li] = nli; nli = nli + 1
+        if li < np then npi = npi + 1 end
+      end
+      li = li + 1
+    end
+
+    let out    = grow.i32 0
+    let fk     = grow.f64 0
+    let br_tbl = grow.i32 0
+    let calls  = grow ()
+    let vstk   = grow ()
+    let ctl    = grow ()
+
+    var ni_max = nli
+    var nf_max = nlf
+    var last_emit_pc = -1
+    var last_dst_ty  = RK_VOID
+    var last_dst_slot = -1
+    var dead = false
+    var dead_depth = 0
+
+    fun slot_reserved(ty, s) =
+      for e in vstk do
+        if not e.is_local and not e.has_k and e.ty == ty and e.slot == s then return true end
+      end
+      for fr in ctl do
+        if fr.res_ty == ty and fr.res_slot == s then return true end
+      end
+      false
+    end
+
+    fun alloc_temp(ty) =
+      var s = if ty == RK_I32 then nli else nlf end
+      for slot_reserved(ty, s) do s = s + 1 end
+      if ty == RK_I32 and s + 1 > ni_max then ni_max = s + 1 end
+      if ty == RK_F64 and s + 1 > nf_max then nf_max = s + 1 end
+      s
+    end
+
+    fun emit4(op, a, b, c) =
+      let p = out.len
+      out:push op; out:push a; out:push b; out:push c
+      p
+    end
+
+    fun emit_dst(op, ty, dst, b, c) =
+      let p = emit4(op, dst, b, c)
+      last_emit_pc = p
+      last_dst_ty = ty
+      last_dst_slot = dst
+      p
+    end
+
+    fun emit_nodst(op, a, b, c) =
+      last_emit_pc = -1
+      emit4(op, a, b, c)
+    end
+
+    fun mk_reg(ty, s, is_loc) = [ ty = ty, slot = s, is_local = is_loc, has_k = false, ik = 0, fk = 0.0 ]
+    fun mk_ik k = [ ty = RK_I32, slot = -1, is_local = false, has_k = true, ik = k, fk = 0.0 ]
+    fun mk_fk v = [ ty = RK_F64, slot = -1, is_local = false, has_k = true, ik = 0, fk = v ]
+
+    fun mat_idx idx =
+      let e = vstk[idx]
+      if e.has_k then
+        if e.ty == RK_I32 then
+          let s = alloc_temp RK_I32
+          emit_dst(OP_CONST_I, RK_I32, s, e.ik, 0)
+          vstk[idx] = mk_reg(RK_I32, s, false)
+        else
+          let ki = fk.len; fk:push (e.fk)
+          let s = alloc_temp RK_F64
+          emit_dst(OP_CONST_F, RK_F64, s, ki, 0)
+          vstk[idx] = mk_reg(RK_F64, s, false)
+        end
+      else if e.is_local then
+        let s = alloc_temp (e.ty)
+        emit_dst((if e.ty == RK_I32 then OP_MOV_I else OP_MOV_F end), e.ty, s, e.slot, 0)
+        vstk[idx] = mk_reg(e.ty, s, false)
+      end
+    end
+
+    fun flush_locals () =
       var i = 0
-      for i < nl:
-        slot_of[i] = i
+      for i < vstk.len do
+        if vstk[i].is_local or vstk[i].has_k then mat_idx i end
         i = i + 1
       end
-      return slot_of
-    end
-    let score = grow.i32 nl
-    let ops = f.code.op
-    let args = f.code.a
-    let bk = grow.i32 0
-    var depth = 0
-    var pc = 0
-    for pc < ops.len:
-      let o = ops[pc]
-      if o == 2 or o == 4 then
-        bk:push 0
-      else if o == 3 then
-        bk:push 1
-        depth = depth + 1
-      else if o == 11 then
-        if bk.len > 0 and (grow.pop bk) == 1 then depth = depth - 1 end
-      else if o == 32 or o == 33 or o == 34 then
-        let d = if depth > 5 then 5 else depth end
-        let w = 1 << (d * 3)
-        let idx = args[pc]
-        score[idx] = score[idx] + (if o == 32 then w else w * 2 end)
-      end
-      pc = pc + 1
-    end
-    let order = grow.i32 nl
-    var i = 0
-    for i < nl:
-      order[i] = i
-      i = i + 1
-    end
-    i = 0
-    for i < 6:
-      var best = i
-      var j = i + 1
-      for j < nl:
-        let sj = score[order[j]]
-        let sb = score[order[best]]
-        if sj > sb or (sj == sb and order[j] < order[best]) then best = j end
-        j = j + 1
-      end
-      if best != i then
-        let tmp = order[i]
-        order[i] = order[best]
-        order[best] = tmp
-      end
-      i = i + 1
-    end
-    i = 0
-    for i < nl:
-      slot_of[order[i]] = i
-      i = i + 1
-    end
-    slot_of
-  end
-
-  fun compile_func(f, fi, funcs, cells, globals, mem) =
-    let code = f.code
-    let bm = match_blocks code
-    let end_of = bm.end_of
-    let else_of = bm.else_of
-    let nl = f.ltypes.len
-    let slot_of = plan_local_slots f
-    let has_result = f.type.results.len > 0
-    let max_slot = [ v = nl ]
-    let next_id = [ v = 1 ]
-
-    fun reserve slot =
-      if slot + 1 > max_slot.v then max_slot.v = slot + 1 end
-      slot
     end
 
-    fun clone_vstk v =
-      let nv = grow ()
-      for x in v do nv:push x end
-      nv
-    end
-
-    fun clone_ctl c =
-      let nc = grow ()
-      for x in c do nc:push x end
-      nc
-    end
-
-    fun pop_ev v =
-      let nv = clone_vstk v
-      let top = grow.pop nv
-      top, nv
-    end
-
-    fun push_ev(v, ev) =
-      let nv = clone_vstk v
-      nv:push ev
-      nv
-    end
-
-    fun flush_vstk(vstk, base_slot, k_fn) =
-      if vstk.len == 0 then return k_fn(grow ()) end
-      let nv = grow ()
+    fun flush_local_slot(ty, lslot) =
       var i = 0
-      for i < vstk.len:
-        let s = reserve (base_slot + i)
-        nv:push (make_getter s)
+      for i < vstk.len do
+        let e = vstk[i]
+        if e.is_local and e.ty == ty and e.slot == lslot then mat_idx i end
         i = i + 1
       end
-      var cur = k_fn nv
-      i = vstk.len - 1
-      for i >= 0:
-        cur = make_set(base_slot + i, cur, vstk[i])
-        i = i - 1
-      end
-      cur
     end
 
-    fun zero_ev(r0, r1, r2, r3, r4, r5, ex) = 0
-
-    fun jump_to(frame, vstk, cur_hid) =
-      if frame.kind == 3 then
-        let hid = frame.hid
-        return fun (r0, r1, r2, r3, r4, r5, ex, sf) do hid, r0, r1, r2, r3, r4, r5 end
-      end
-      let res_ev = if frame.res != 0 and vstk.len > 0 then vstk[vstk.len - 1] else zero_ev end
-      if frame.kind == 0 then
-        if cur_hid == 0 then
-          if frame.res != 0 then
-            return fun (r0, r1, r2, r3, r4, r5, ex, sf) do res_ev(r0, r1, r2, r3, r4, r5, ex) end
-          else
-            return fun (r0, r1, r2, r3, r4, r5, ex, sf) do nil end
-          end
+    fun pop_val () =
+      let top = grow.pop vstk
+      if top.has_k then
+        if top.ty == RK_I32 then
+          let s = alloc_temp RK_I32
+          emit_dst(OP_CONST_I, RK_I32, s, top.ik, 0)
+          return mk_reg(RK_I32, s, false)
         else
-          if frame.res != 0 then
-            return fun (r0, r1, r2, r3, r4, r5, ex, sf) do -1, res_ev(r0, r1, r2, r3, r4, r5, ex), r1, r2, r3, r4, r5 end
-          else
-            return fun (r0, r1, r2, r3, r4, r5, ex, sf) do -1, nil, r1, r2, r3, r4, r5 end
-          end
+          let ki = fk.len; fk:push (top.fk)
+          let s = alloc_temp RK_F64
+          emit_dst(OP_CONST_F, RK_F64, s, ki, 0)
+          return mk_reg(RK_F64, s, false)
         end
       end
-      if frame.owner_hid == cur_hid then
-        if frame.res != 0 then make_set(frame.res_slot, frame.after_k, res_ev)
-        else frame.after_k end
+      top
+    end
+
+    fun mat_top_k n =
+      var idx = vstk.len - n
+      if idx < 0 then idx = 0 end
+      for idx < vstk.len do
+        if (vstk[idx]).has_k then mat_idx idx end
+        idx = idx + 1
+      end
+    end
+
+    fun temp_aliased_below(ty, s) =
+      for e in vstk do
+        if not e.is_local and not e.has_k and e.ty == ty and e.slot == s then return true end
+      end
+      false
+    end
+
+    fun emit_ret_from_stk(rty, pop_top) =
+      if rty == RK_VOID then
+        emit_nodst(OP_RET_VOID, 0, 0, 0)
       else
-        let et = frame.exit_tag
-        let exit_ret = fun (r0, r1, r2, r3, r4, r5, ex, sf) do et, r0, r1, r2, r3, r4, r5 end
-        if frame.res != 0 then make_set(frame.res_slot, exit_ret, res_ev) else exit_ret end
+        let ev = if pop_top then pop_val () else
+          let last = vstk[vstk.len - 1]
+          if last.has_k then
+            mat_idx (vstk.len - 1)
+            vstk[vstk.len - 1]
+          else last end
+        end
+        emit_nodst((if rty == RK_I32 then OP_RET_I32 else OP_RET_F64 end), ev.slot, 0, 0)
       end
     end
 
-    fun unop(vstk, fn) =
-      let a_ev, v1 = pop_ev vstk
-      push_ev(v1, fun (r0, r1, r2, r3, r4, r5, ex) do fn (a_ev(r0, r1, r2, r3, r4, r5, ex)) end)
+    fun emit_copy_to(ty, dst_slot, ev) =
+      if ev.has_k then
+        if ty == RK_I32 then
+          emit_nodst(OP_CONST_I, dst_slot, ev.ik, 0)
+        else
+          let ki = fk.len; fk:push (ev.fk)
+          emit_nodst(OP_CONST_F, dst_slot, ki, 0)
+        end
+      else if ev.slot != dst_slot then
+        emit_nodst((if ty == RK_I32 then OP_MOV_I else OP_MOV_F end), dst_slot, ev.slot, 0)
+      end
     end
 
-    fun binop(vstk, fn) =
-      let b_ev, v1 = pop_ev vstk
-      let a_ev, v2 = pop_ev v1
-      push_ev(v2, fun (r0, r1, r2, r3, r4, r5, ex) do
-        fn(a_ev(r0, r1, r2, r3, r4, r5, ex), b_ev(r0, r1, r2, r3, r4, r5, ex))
-      end)
+    fun trunc_stk n =
+      for vstk.len > n do grow.pop vstk end
     end
 
-    let rec = [ b = nil ]
-    fun build(pc, end_pc, vstk, ctl, cur_hid, base_slot) =
-      if pc > end_pc then
-        let top = ctl[ctl.len - 1]
-        return jump_to(top, vstk, cur_hid)
-      end
-      let o = code.op[pc]
-      let a = code.a[pc]
-      let npc = pc + 1
+    fun new_ctl(kind, bty, rslot, hdr_pc) =
+      [
+        kind = kind, res_ty = bty, res_slot = rslot, hdr_pc = hdr_pc,
+        br_z_pc = -1, end_jmp_pc = -1, has_else = false, then_dead = false,
+        base_stk = vstk.len, br_patches = grow.i32 0, br_tbl_patches = grow.i32 0
+      ]
+    end
 
-      if o == 0 then
-        return fun (r0, r1, r2, r3, r4, r5, ex, sf) do fail "unreachable" end
-      end
-      if o == 1 then
-        return (rec.b)(npc, end_pc, vstk, ctl, cur_hid, base_slot)
-      end
-      if o == 2 then
-        let epc = end_of[pc]
-        return flush_vstk(vstk, base_slot, fun fv do
-          let av = clone_vstk fv
-          var res_slot = -1
-          if a != 0 then
-            res_slot = reserve (base_slot + fv.len)
-            av:push (make_getter res_slot)
+    ctl:push (new_ctl(0, res_ty, -1, 0))
+
+    fun try_fuse_cmp_br(cond, target_pc) =
+      if cond.has_k or cond.is_local then return -1 end
+      if last_emit_pc != out.len - 4 or last_dst_ty != RK_I32 or last_dst_slot != cond.slot then return -1 end
+      if temp_aliased_below(RK_I32, cond.slot) then return -1 end
+      let lop = out[last_emit_pc]
+      var bop = -1
+      var ba = out[last_emit_pc + 2]
+      var bb = out[last_emit_pc + 3]
+      if lop == OP_I_EQ then bop = OP_BR_EQ
+      else if lop == OP_I_NE then bop = OP_BR_NE
+      else if lop == OP_I_LT_S then bop = OP_BR_LT_S
+      else if lop == OP_I_LE_S then bop = OP_BR_LE_S
+      else if lop == OP_I_GT_S then bop = OP_BR_GT_S
+      else if lop == OP_I_GE_S then bop = OP_BR_GE_S
+      else if lop == OP_I_LT_U then bop = OP_BR_LT_U
+      else if lop == OP_I_LE_U then bop = OP_BR_LE_U
+      else if lop == OP_I_GT_U then bop = OP_BR_GT_U
+      else if lop == OP_I_GE_U then bop = OP_BR_GE_U
+      else if lop == OP_I_EQZ then bop = OP_BR_Z; bb = 0 end
+      if bop < 0 then return -1 end
+      out[last_emit_pc]     = bop
+      out[last_emit_pc + 1] = ba
+      out[last_emit_pc + 2] = bb
+      out[last_emit_pc + 3] = target_pc
+      let p = last_emit_pc
+      last_emit_pc = -1
+      p
+    end
+
+    var wi = 0
+    for wi < ops.len do
+      let o = ops[wi]
+      let a = args[wi]
+
+      if dead then
+        if o == 2 or o == 3 or o == 4 then
+          dead_depth = dead_depth + 1
+        else if o == 5 then
+          if dead_depth == 0 then
+            let fr = ctl[ctl.len - 1]
+            fr.then_dead = true
+            fr.has_else = true
+            let else_pc = out.len
+            out[fr.br_z_pc + 3] = else_pc
+            last_emit_pc = -1
+            trunc_stk (fr.base_stk)
+            dead = false
           end
-          let body_base = base_slot + fv.len + a
-          let after_k = (rec.b)(epc + 1, end_pc, av, ctl, cur_hid, body_base)
-          let et = next_id.v
-          next_id.v = et + 1
-          let ctl2 = clone_ctl ctl
-          ctl2:push [ kind = 2, res = a, res_slot = res_slot, after_k = after_k, owner_hid = cur_hid, exit_tag = et ]
-          (rec.b)(npc, epc, fv, ctl2, cur_hid, body_base)
-        end)
-      end
-      if o == 3 then
-        let epc = end_of[pc]
-        return flush_vstk(vstk, base_slot, fun fv do
-          let av = clone_vstk fv
-          var res_slot = -1
-          if a != 0 then
-            res_slot = reserve (base_slot + fv.len)
-            av:push (make_getter res_slot)
-          end
-          let body_base = base_slot + fv.len + a
-          let after_k = (rec.b)(epc + 1, end_pc, av, ctl, cur_hid, body_base)
-          let hid = next_id.v
-          next_id.v = hid + 1
-          let ctl2 = clone_ctl ctl
-          ctl2:push [ kind = 3, res = a, res_slot = res_slot, after_k = after_k, owner_hid = cur_hid, hid = hid ]
-          let body_fn = (rec.b)(npc, epc, fv, ctl2, hid, body_base)
-          let mut_mask, ex_mut = scan_mutated(code, npc, epc, body_base, max_slot.v, slot_of)
-          let outer_exits = grow ()
-          for fr in ctl do
-            if fr.owner_hid == cur_hid and (fr.kind == 2 or fr.kind == 4) then
-              outer_exits:push [ tag = fr.exit_tag, k = fr.after_k ]
-            end
-          end
-          make_loop_tagged(hid, cur_hid, mut_mask, ex_mut, body_fn, after_k, outer_exits)
-        end)
-      end
-      if o == 4 then
-        let epc = end_of[pc]
-        let elpc = else_of[pc]
-        let cond_ev, v1 = pop_ev vstk
-        return flush_vstk(v1, base_slot, fun fv do
-          let av = clone_vstk fv
-          var res_slot = -1
-          if a != 0 then
-            res_slot = reserve (base_slot + fv.len)
-            av:push (make_getter res_slot)
-          end
-          let body_base = base_slot + fv.len + a
-          let after_k = (rec.b)(epc + 1, end_pc, av, ctl, cur_hid, body_base)
-          let et = next_id.v
-          next_id.v = et + 1
-          let ctl2 = clone_ctl ctl
-          ctl2:push [ kind = 4, res = a, res_slot = res_slot, after_k = after_k, owner_hid = cur_hid, exit_tag = et ]
-          let then_end = if elpc >= 0 then elpc else epc end
-          let then_k = (rec.b)(npc, then_end, fv, ctl2, cur_hid, body_base)
-          let else_k = if elpc >= 0 then (rec.b)(elpc + 1, epc, fv, ctl2, cur_hid, body_base) else after_k end
-          fun (r0, r1, r2, r3, r4, r5, ex, sf) do
-            if cond_ev(r0, r1, r2, r3, r4, r5, ex) != 0 then
-              then_k(r0, r1, r2, r3, r4, r5, ex, sf)
+        else if o == 11 then
+          if dead_depth > 0 then
+            dead_depth = dead_depth - 1
+          else
+            let fr = grow.pop ctl
+            if fr.kind == 0 then
+              dead = false
             else
-              else_k(r0, r1, r2, r3, r4, r5, ex, sf)
+              let end_pc = out.len
+              last_emit_pc = -1
+              var reachable = false
+              if fr.kind == 4 then
+                if not fr.has_else then
+                  out[fr.br_z_pc + 3] = end_pc
+                  reachable = true
+                else
+                  if fr.end_jmp_pc >= 0 then out[fr.end_jmp_pc + 3] = end_pc end
+                  for p in fr.br_patches do out[p + 3] = end_pc end
+                  for tp in fr.br_tbl_patches do br_tbl[tp] = end_pc end
+                  reachable = (not fr.then_dead) or fr.br_patches.len > 0 or fr.br_tbl_patches.len > 0
+                end
+              else if fr.kind == 2 then
+                for p in fr.br_patches do out[p + 3] = end_pc end
+                for tp in fr.br_tbl_patches do br_tbl[tp] = end_pc end
+                reachable = fr.br_patches.len > 0 or fr.br_tbl_patches.len > 0
+              else if fr.kind == 3 then
+                reachable = false
+              end
+              trunc_stk (fr.base_stk)
+              if reachable and fr.res_ty != RK_VOID then
+                vstk:push (mk_reg(fr.res_ty, fr.res_slot, false))
+              end
+              dead = not reachable
             end
           end
-        end)
-      end
-      if o == 5 or o == 11 then
-        let top = ctl[ctl.len - 1]
-        if top.kind == 3 then
-          let ret0 = fun (r0, r1, r2, r3, r4, r5, ex, sf) do 0, r0, r1, r2, r3, r4, r5 end
-          if top.res != 0 and vstk.len > 0 then
-            return make_set(top.res_slot, ret0, vstk[vstk.len - 1])
-          end
-          return ret0
         end
-        return jump_to(top, vstk, cur_hid)
-      end
-      if o == 12 then
-        let target = ctl[ctl.len - 1 - a]
-        return jump_to(target, vstk, cur_hid)
-      end
-      if o == 13 then
-        let cond_ev, v1 = pop_ev vstk
-        let target = ctl[ctl.len - 1 - a]
-        let br_k = jump_to(target, v1, cur_hid)
-        let fall_k = (rec.b)(npc, end_pc, v1, ctl, cur_hid, base_slot)
-        return fun (r0, r1, r2, r3, r4, r5, ex, sf) do
-          if cond_ev(r0, r1, r2, r3, r4, r5, ex) != 0 then
-            br_k(r0, r1, r2, r3, r4, r5, ex, sf)
+      else
+        -- Live decoding
+      if o == 0 then
+        emit_nodst(OP_TRAP, 0, 0, 0)
+        dead = true; dead_depth = 0
+      else if o == 1 then
+        nil
+      else if o == 2 then
+        flush_locals ()
+        let rslot = if a != RK_VOID then alloc_temp a else -1 end
+        ctl:push (new_ctl(2, a, rslot, -1))
+      else if o == 3 then
+        flush_locals ()
+        let rslot = if a != RK_VOID then alloc_temp a else -1 end
+        last_emit_pc = -1
+        ctl:push (new_ctl(3, a, rslot, out.len))
+      else if o == 4 then
+        let cond = pop_val ()
+        flush_locals ()
+        let rslot = if a != RK_VOID then alloc_temp a else -1 end
+        let fr = new_ctl(4, a, rslot, -1)
+        fr.br_z_pc = emit_nodst(OP_BR_Z, cond.slot, 0, 0)
+        ctl:push fr
+      else if o == 5 then
+        let fr = ctl[ctl.len - 1]
+        if fr.res_ty != RK_VOID then
+          let ev = pop_val ()
+          emit_copy_to(fr.res_ty, fr.res_slot, ev)
+        end
+        fr.end_jmp_pc = emit_nodst(OP_JMP, 0, 0, 0)
+        fr.has_else = true
+        let else_pc = out.len
+        out[fr.br_z_pc + 3] = else_pc
+        last_emit_pc = -1
+        trunc_stk (fr.base_stk)
+      else if o == 11 then
+        let fr = grow.pop ctl
+        if fr.kind == 0 then
+          emit_ret_from_stk(fr.res_ty, true)
+        else if fr.kind == 2 then
+          if fr.res_ty != RK_VOID then
+            let ev = pop_val ()
+            emit_copy_to(fr.res_ty, fr.res_slot, ev)
+          end
+          let end_pc = out.len
+          for p in fr.br_patches do out[p + 3] = end_pc end
+          for tp in fr.br_tbl_patches do br_tbl[tp] = end_pc end
+          last_emit_pc = -1
+          trunc_stk (fr.base_stk)
+          if fr.res_ty != RK_VOID then vstk:push (mk_reg(fr.res_ty, fr.res_slot, false)) end
+        else if fr.kind == 3 then
+          if fr.res_ty != RK_VOID then
+            let ev = pop_val ()
+            emit_copy_to(fr.res_ty, fr.res_slot, ev)
+          end
+          trunc_stk (fr.base_stk)
+          if fr.res_ty != RK_VOID then vstk:push (mk_reg(fr.res_ty, fr.res_slot, false)) end
+        else if fr.kind == 4 then
+          if fr.res_ty != RK_VOID then
+            let ev = pop_val ()
+            emit_copy_to(fr.res_ty, fr.res_slot, ev)
+          end
+          let end_pc = out.len
+          if not fr.has_else then
+            out[fr.br_z_pc + 3] = end_pc
           else
-            fall_k(r0, r1, r2, r3, r4, r5, ex, sf)
+            if fr.end_jmp_pc >= 0 then out[fr.end_jmp_pc + 3] = end_pc end
+            for p in fr.br_patches do out[p + 3] = end_pc end
+            for tp in fr.br_tbl_patches do br_tbl[tp] = end_pc end
           end
+          last_emit_pc = -1
+          trunc_stk (fr.base_stk)
+          if fr.res_ty != RK_VOID then vstk:push (mk_reg(fr.res_ty, fr.res_slot, false)) end
         end
-      end
-      if o == 14 then
-        let idx_ev, v1 = pop_ev vstk
-        let def_k = jump_to(ctl[ctl.len - 1 - a.default], v1, cur_hid)
+      else if o == 12 then
+        let target = ctl[ctl.len - 1 - a]
+        if target.kind == 0 then
+          emit_ret_from_stk(target.res_ty, true)
+        else if target.kind == 3 then
+          emit_nodst(OP_JMP, 0, 0, target.hdr_pc)
+        else
+          if target.res_ty != RK_VOID then
+            let ev = pop_val ()
+            emit_copy_to(target.res_ty, target.res_slot, ev)
+          end
+          target.br_patches:push (emit_nodst(OP_JMP, 0, 0, 0))
+        end
+        dead = true; dead_depth = 0
+      else if o == 13 then
+        let cond = pop_val ()
+        let target = ctl[ctl.len - 1 - a]
+        if target.kind == 0 then
+          let jp = emit_nodst(OP_BR_Z, cond.slot, 0, 0)
+          emit_ret_from_stk(target.res_ty, false)
+          out[jp + 3] = out.len
+          last_emit_pc = -1
+        else if target.kind == 3 then
+          let fp = try_fuse_cmp_br(cond, target.hdr_pc)
+          if fp < 0 then emit_nodst(OP_BR_NZ, cond.slot, 0, target.hdr_pc) end
+        else if target.res_ty == RK_VOID then
+          let fp = try_fuse_cmp_br(cond, 0)
+          let p = if fp >= 0 then fp else emit_nodst(OP_BR_NZ, cond.slot, 0, 0) end
+          target.br_patches:push p
+        else
+          let ev = vstk[vstk.len - 1]
+          let jp = emit_nodst(OP_BR_Z, cond.slot, 0, 0)
+          emit_copy_to(target.res_ty, target.res_slot, ev)
+          target.br_patches:push (emit_nodst(OP_JMP, 0, 0, 0))
+          out[jp + 3] = out.len
+          last_emit_pc = -1
+        end
+      else if o == 14 then
+        let idx = pop_val ()
         let labels = a.labels
-        let t_ks = grow.val (labels.len)
-        var li = 0
-        for li < labels.len:
-          t_ks[li] = jump_to(ctl[ctl.len - 1 - labels[li]], v1, cur_hid)
-          li = li + 1
-        end
-        return fun (r0, r1, r2, r3, r4, r5, ex, sf) do
-          let idx = idx_ev(r0, r1, r2, r3, r4, r5, ex)
-          if idx >= 0 and idx < t_ks.len then
-            (t_ks[idx])(r0, r1, r2, r3, r4, r5, ex, sf)
-          else
-            def_k(r0, r1, r2, r3, r4, r5, ex, sf)
-          end
-        end
-      end
-      if o == 15 then
-        return jump_to(ctl[0], vstk, cur_hid)
-      end
-      if o == 16 then
-        let cf = funcs[a]
-        let np = cf.type.params.len
-        let rev_args = grow ()
-        var cur_v = vstk
+        let nlbl = labels.len
+        let all = grow.i32 (nlbl + 1)
+        var li2 = 0
+        for li2 < nlbl do all[li2] = labels[li2]; li2 = li2 + 1 end
+        all[nlbl] = a.default
+        let tstart = br_tbl.len
         var k = 0
-        for k < np:
-          let ev, nv = pop_ev cur_v
-          rev_args:push ev
-          cur_v = nv
+        for k <= nlbl do br_tbl:push 0; k = k + 1 end
+        emit_nodst(OP_BR_TBL, idx.slot, tstart, nlbl)
+        k = 0
+        for k <= nlbl do
+          let target = ctl[ctl.len - 1 - all[k]]
+          if target.kind == 3 then
+            br_tbl[tstart + k] = target.hdr_pc
+          else if target.kind != 0 and target.res_ty == RK_VOID then
+            target.br_tbl_patches:push (tstart + k)
+          else
+            br_tbl[tstart + k] = out.len
+            if target.kind == 0 then
+              emit_ret_from_stk(target.res_ty, false)
+            else
+              emit_copy_to(target.res_ty, target.res_slot, vstk[vstk.len - 1])
+              target.br_patches:push (emit_nodst(OP_JMP, 0, 0, 0))
+            end
+          end
           k = k + 1
         end
-        let arg_evs = grow ()
-        k = np - 1
-        for k >= 0:
-          arg_evs:push (rev_args[k])
+        last_emit_pc = -1
+        dead = true; dead_depth = 0
+      else if o == 15 then
+        emit_ret_from_stk(res_ty, true)
+        dead = true; dead_depth = 0
+      else if o == 16 then
+        let cf = funcs[a]
+        let cnp = cf.type.params.len
+        mat_top_k cnp
+        let rev = grow ()
+        var k = 0
+        for k < cnp do rev:push (pop_val ()); k = k + 1 end
+        let ai_list = grow.i32 0
+        let af_list = grow.i32 0
+        k = cnp - 1
+        for k >= 0 do
+          let av = rev[k]
+          if av.ty == RK_F64 then af_list:push (av.slot) else ai_list:push (av.slot) end
           k = k - 1
         end
-        return flush_vstk(cur_v, base_slot, fun fv do
-          let call_base = base_slot + fv.len
-          let call_args = grow ()
-          var ai = 0
-          for ai < arg_evs.len:
-            let s = reserve (call_base + ai)
-            call_args:push (make_getter s)
-            ai = ai + 1
-          end
-          let get_fn = if a == fi then
-            fun (r0, r1, r2, r3, r4, r5, ex, sf) do sf end
-          else
-            let ccell = cells[a]
-            fun (r0, r1, r2, r3, r4, r5, ex, sf) do ccell.fn end
-          end
-          let call_ev = make_call_ev(get_fn, call_args)
-          var cont = nil
-          if cf.type.results.len > 0 then
-            let res_slot = reserve (call_base)
-            let av = clone_vstk fv
-            av:push (make_getter res_slot)
-            let nxt = (rec.b)(npc, end_pc, av, ctl, cur_hid, call_base + 1)
-            if res_slot == 0 then
-              cont = fun (r0, r1, r2, r3, r4, r5, ex, sf) do nxt(call_ev(r0, r1, r2, r3, r4, r5, ex, sf), r1, r2, r3, r4, r5, ex, sf) end
-            else if res_slot == 1 then
-              cont = fun (r0, r1, r2, r3, r4, r5, ex, sf) do nxt(r0, call_ev(r0, r1, r2, r3, r4, r5, ex, sf), r2, r3, r4, r5, ex, sf) end
-            else if res_slot == 2 then
-              cont = fun (r0, r1, r2, r3, r4, r5, ex, sf) do nxt(r0, r1, call_ev(r0, r1, r2, r3, r4, r5, ex, sf), r3, r4, r5, ex, sf) end
-            else if res_slot == 3 then
-              cont = fun (r0, r1, r2, r3, r4, r5, ex, sf) do nxt(r0, r1, r2, call_ev(r0, r1, r2, r3, r4, r5, ex, sf), r4, r5, ex, sf) end
-            else if res_slot == 4 then
-              cont = fun (r0, r1, r2, r3, r4, r5, ex, sf) do nxt(r0, r1, r2, r3, call_ev(r0, r1, r2, r3, r4, r5, ex, sf), r5, ex, sf) end
-            else if res_slot == 5 then
-              cont = fun (r0, r1, r2, r3, r4, r5, ex, sf) do nxt(r0, r1, r2, r3, r4, call_ev(r0, r1, r2, r3, r4, r5, ex, sf), ex, sf) end
-            else
-              let off = res_slot - 6
-              cont = fun (r0, r1, r2, r3, r4, r5, ex, sf) do
-                ex[off] = call_ev(r0, r1, r2, r3, r4, r5, ex, sf)
-                nxt(r0, r1, r2, r3, r4, r5, ex, sf)
-              end
-            end
-          else
-            let nxt = (rec.b)(npc, end_pc, fv, ctl, cur_hid, call_base)
-            cont = fun (r0, r1, r2, r3, r4, r5, ex, sf) do
-              let _ = call_ev(r0, r1, r2, r3, r4, r5, ex, sf)
-              nxt(r0, r1, r2, r3, r4, r5, ex, sf)
-            end
-          end
-          ai = arg_evs.len - 1
-          for ai >= 0:
-            cont = make_set(call_base + ai, cont, arg_evs[ai])
-            ai = ai - 1
-          end
-          cont
-        end)
-      end
-      if o == 26 then
-        let _, v1 = pop_ev vstk
-        return (rec.b)(npc, end_pc, v1, ctl, cur_hid, base_slot)
-      end
-      if o == 27 then
-        let c_ev, v1 = pop_ev vstk
-        let v2_ev, v2 = pop_ev v1
-        let v1_ev, v3 = pop_ev v2
-        let sel = fun (r0, r1, r2, r3, r4, r5, ex) do
-          let a1 = v1_ev(r0, r1, r2, r3, r4, r5, ex)
-          let a2 = v2_ev(r0, r1, r2, r3, r4, r5, ex)
-          if c_ev(r0, r1, r2, r3, r4, r5, ex) != 0 then a1 else a2 end
+        let cty = if cf.type.results.len > 0 then
+          if cf.type.results[0] == W_F64 then RK_F64 else RK_I32 end
+        else RK_VOID end
+        let dst = if cty != RK_VOID then alloc_temp cty else -1 end
+        let site_id = calls.len
+        let call_pc = emit_nodst(OP_CALL, a, site_id, 0)
+        calls:push (@.freeze [
+          callee = a,
+          ret_pc = call_pc + 4,
+          dst    = dst,
+          ret_ty = cty,
+          ai     = freeze_i32 ai_list,
+          af     = freeze_i32 af_list
+        ])
+        if cty != RK_VOID then vstk:push (mk_reg(cty, dst, false)) end
+      else if o == 26 then
+        let _ = grow.pop vstk
+      else if o == 27 then
+        mat_top_k 3
+        let cnd = pop_val ()
+        let v2  = pop_val ()
+        let v1  = pop_val ()
+        let sty = v1.ty
+        var s   = alloc_temp sty
+        for (sty == cnd.ty and s == cnd.slot) or s == v1.slot or s == v2.slot or slot_reserved(sty, s) do
+          s = s + 1
         end
-        return (rec.b)(npc, end_pc, push_ev(v3, sel), ctl, cur_hid, base_slot)
-      end
-      if o == 32 then
-        return (rec.b)(npc, end_pc, push_ev(vstk, make_getter (slot_of[a])), ctl, cur_hid, base_slot)
-      end
-      if o == 33 then
-        let sa = slot_of[a]
-        let val_ev, v1 = pop_ev vstk
-        return flush_vstk(v1, base_slot, fun fv do
-          let nxt = (rec.b)(npc, end_pc, fv, ctl, cur_hid, base_slot + fv.len)
-          make_set(sa, nxt, val_ev)
-        end)
-      end
-      if o == 34 then
-        let sa = slot_of[a]
-        let val_ev, v1 = pop_ev vstk
-        return flush_vstk(v1, base_slot, fun fv do
-          let av = push_ev(fv, make_getter sa)
-          let nxt = (rec.b)(npc, end_pc, av, ctl, cur_hid, base_slot + fv.len)
-          make_set(sa, nxt, val_ev)
-        end)
-      end
-      if o == 35 then
-        let g_ev = fun (r0, r1, r2, r3, r4, r5, ex) do globals[a] end
-        return (rec.b)(npc, end_pc, push_ev(vstk, g_ev), ctl, cur_hid, base_slot)
-      end
-      if o == 36 then
-        let val_ev, v1 = pop_ev vstk
-        return flush_vstk(v1, base_slot, fun fv do
-          let nxt = (rec.b)(npc, end_pc, fv, ctl, cur_hid, base_slot + fv.len)
-          fun (r0, r1, r2, r3, r4, r5, ex, sf) do
-            globals[a] = val_ev(r0, r1, r2, r3, r4, r5, ex)
-            nxt(r0, r1, r2, r3, r4, r5, ex, sf)
-          end
-        end)
-      end
-
-      -- memory loads
-      if o == 40 then
-        let nv = unop(vstk, fun ad do mem_rd_i32(mem.buf, wrap32 (dbl ad + dbl a)) end)
-        return (rec.b)(npc, end_pc, nv, ctl, cur_hid, base_slot)
-      end
-      if o == 43 then
-        let ad_ev, v1 = pop_ev vstk
-        let lv = fun (r0, r1, r2, r3, r4, r5, ex) do
-          let buf = mem.buf
-          let ea = wrap32 (dbl (ad_ev(r0, r1, r2, r3, r4, r5, ex)) + dbl a)
-          mem_check(buf, ea, 8)
-          var i = 0
-          for i < 8:
-            ACT.c_write(scratch, i, CT_U8, buf[ea + i])
-            i = i + 1
-          end
-          ACT.c_read(scratch, 0, CT_F64)
+        if sty == RK_I32 and s + 1 > ni_max then ni_max = s + 1 end
+        if sty == RK_F64 and s + 1 > nf_max then nf_max = s + 1 end
+        if sty == RK_I32 then
+          emit_nodst(OP_MOV_I, s, cnd.slot, 0)
+          emit_dst(OP_SELECT_I, RK_I32, s, v1.slot, v2.slot)
+        else
+          let jz = emit_nodst(OP_BR_Z, cnd.slot, 0, 0)
+          emit_copy_to(RK_F64, s, v1)
+          let jend = emit_nodst(OP_JMP, 0, 0, 0)
+          out[jz + 3] = out.len
+          emit_copy_to(RK_F64, s, v2)
+          out[jend + 3] = out.len
+          last_emit_pc = -1
         end
-        return (rec.b)(npc, end_pc, push_ev(v1, lv), ctl, cur_hid, base_slot)
-      end
-      if o == 44 then
-        let nv = unop(vstk, fun ad do
-          let buf = mem.buf
-          let ea = wrap32 (dbl ad + dbl a)
-          mem_check(buf, ea, 1)
-          let v = buf[ea]
-          if v >= 128 then v - 256 else v end
-        end)
-        return (rec.b)(npc, end_pc, nv, ctl, cur_hid, base_slot)
-      end
-      if o == 45 then
-        let nv = unop(vstk, fun ad do
-          let buf = mem.buf
-          let ea = wrap32 (dbl ad + dbl a)
-          mem_check(buf, ea, 1)
-          buf[ea]
-        end)
-        return (rec.b)(npc, end_pc, nv, ctl, cur_hid, base_slot)
-      end
-      if o == 46 then
-        let nv = unop(vstk, fun ad do
-          let buf = mem.buf
-          let ea = wrap32 (dbl ad + dbl a)
-          mem_check(buf, ea, 2)
-          let v = buf[ea] | (buf[ea + 1] << 8)
-          if v >= 32768 then v - 65536 else v end
-        end)
-        return (rec.b)(npc, end_pc, nv, ctl, cur_hid, base_slot)
-      end
-      if o == 47 then
-        let nv = unop(vstk, fun ad do
-          let buf = mem.buf
-          let ea = wrap32 (dbl ad + dbl a)
-          mem_check(buf, ea, 2)
-          buf[ea] | (buf[ea + 1] << 8)
-        end)
-        return (rec.b)(npc, end_pc, nv, ctl, cur_hid, base_slot)
-      end
-
-      -- memory stores
-      if o == 54 then
-        let val_ev, v1 = pop_ev vstk
-        let ad_ev, v2 = pop_ev v1
-        return flush_vstk(v2, base_slot, fun fv do
-          let nxt = (rec.b)(npc, end_pc, fv, ctl, cur_hid, base_slot + fv.len)
-          fun (r0, r1, r2, r3, r4, r5, ex, sf) do
-            let ea = wrap32 (dbl (ad_ev(r0, r1, r2, r3, r4, r5, ex)) + dbl a)
-            mem_wr_i32(mem.buf, ea, val_ev(r0, r1, r2, r3, r4, r5, ex))
-            nxt(r0, r1, r2, r3, r4, r5, ex, sf)
-          end
-        end)
-      end
-      if o == 57 then
-        let val_ev, v1 = pop_ev vstk
-        let ad_ev, v2 = pop_ev v1
-        return flush_vstk(v2, base_slot, fun fv do
-          let nxt = (rec.b)(npc, end_pc, fv, ctl, cur_hid, base_slot + fv.len)
-          fun (r0, r1, r2, r3, r4, r5, ex, sf) do
-            let buf = mem.buf
-            let ea = wrap32 (dbl (ad_ev(r0, r1, r2, r3, r4, r5, ex)) + dbl a)
-            mem_check(buf, ea, 8)
-            ACT.c_write(scratch, 0, CT_F64, val_ev(r0, r1, r2, r3, r4, r5, ex))
-            var i = 0
-            for i < 8:
-              buf[ea + i] = ACT.c_read(scratch, i, CT_U8)
-              i = i + 1
-            end
-            nxt(r0, r1, r2, r3, r4, r5, ex, sf)
-          end
-        end)
-      end
-      if o == 58 then
-        let val_ev, v1 = pop_ev vstk
-        let ad_ev, v2 = pop_ev v1
-        return flush_vstk(v2, base_slot, fun fv do
-          let nxt = (rec.b)(npc, end_pc, fv, ctl, cur_hid, base_slot + fv.len)
-          fun (r0, r1, r2, r3, r4, r5, ex, sf) do
-            let buf = mem.buf
-            let ea = wrap32 (dbl (ad_ev(r0, r1, r2, r3, r4, r5, ex)) + dbl a)
-            mem_check(buf, ea, 1)
-            buf[ea] = val_ev(r0, r1, r2, r3, r4, r5, ex) & 255
-            nxt(r0, r1, r2, r3, r4, r5, ex, sf)
-          end
-        end)
-      end
-      if o == 59 then
-        let val_ev, v1 = pop_ev vstk
-        let ad_ev, v2 = pop_ev v1
-        return flush_vstk(v2, base_slot, fun fv do
-          let nxt = (rec.b)(npc, end_pc, fv, ctl, cur_hid, base_slot + fv.len)
-          fun (r0, r1, r2, r3, r4, r5, ex, sf) do
-            let buf = mem.buf
-            let ea = wrap32 (dbl (ad_ev(r0, r1, r2, r3, r4, r5, ex)) + dbl a)
-            mem_check(buf, ea, 2)
-            let v = val_ev(r0, r1, r2, r3, r4, r5, ex)
-            buf[ea] = v & 255
-            buf[ea + 1] = (v >> 8) & 255
-            nxt(r0, r1, r2, r3, r4, r5, ex, sf)
-          end
-        end)
-      end
-      if o == 63 then
-        let ms_ev = fun (r0, r1, r2, r3, r4, r5, ex) do mem.pages end
-        return (rec.b)(npc, end_pc, push_ev(vstk, ms_ev), ctl, cur_hid, base_slot)
-      end
-      if o == 64 then
-        let d_ev, v1 = pop_ev vstk
-        return flush_vstk(v1, base_slot, fun fv do
-          let res_slot = reserve (base_slot + fv.len)
-          let av = push_ev(fv, make_getter res_slot)
-          let nxt = (rec.b)(npc, end_pc, av, ctl, cur_hid, base_slot + fv.len + 1)
-          make_set(res_slot, nxt, fun (r0, r1, r2, r3, r4, r5, ex) do
-            let delta = d_ev(r0, r1, r2, r3, r4, r5, ex)
-            let old = mem.pages
-            if delta < 0 or old + delta > mem.max_pages then -1
-            else if delta > 0 then
-              let npages = old + delta
-              let nbuf = grow.u8 (npages * 65536)
-              let obuf = mem.buf
-              var i = 0
-              for i < obuf.len:
-                nbuf[i] = obuf[i]
-                i = i + 1
-              end
-              mem.buf = nbuf
-              mem.pages = npages
-              old
-            else old end
-          end)
-        end)
-      end
-
-      -- constants
-      if o == 65 or o == 68 then
-        let c_ev = fun (r0, r1, r2, r3, r4, r5, ex) do a end
-        return (rec.b)(npc, end_pc, push_ev(vstk, c_ev), ctl, cur_hid, base_slot)
-      end
-
-      let ufn = NUM_UN[o]
-      if ufn != nil then
-        return (rec.b)(npc, end_pc, unop(vstk, ufn), ctl, cur_hid, base_slot)
-      end
-      let bfn = NUM_BIN[o]
-      if bfn != nil then
-        return (rec.b)(npc, end_pc, binop(vstk, bfn), ctl, cur_hid, base_slot)
-      end
-      fail ("opcode " .. str o .. " is not supported yet")
-    end
-
-    rec.b = build
-    if _wasm_pe_unknown then rec.b = nil end
-    let root_ctl = grow ()
-    root_ctl:push [ kind = 0, res = (if has_result then 1 else 0 end) ]
-    let entry = (rec.b)(0, code.op.len - 1, grow (), root_ctl, 0, nl)
-    [ entry = entry, max_slot = max_slot.v, slot_of = slot_of ]
-  end
-
-  -- ── instantiation, exports, and Futamura PE compilation ───────────────────
-  fun wrap_raw(entry, f, max_slot, slot_of) =
-    let np = f.type.params.len
-    let nl = f.ltypes.len
-    let ltypes = f.ltypes
-    let nslots = if max_slot > nl then max_slot else nl end
-    let ex_sz = if nslots > 6 then nslots - 6 else 0 end
-    let r_zeros = grow.val 6
-    var k = 0
-    for k < 6:
-      r_zeros[k] = 0
-      k = k + 1
-    end
-    let ex_zeros = grow.val ex_sz
-    k = 0
-    for k < ex_sz:
-      ex_zeros[k] = 0
-      k = k + 1
-    end
-    k = 0
-    for k < nl:
-      let s = slot_of[k]
-      let zv = zero_val_of (ltypes[k])
-      if s < 6 then r_zeros[s] = zv else ex_zeros[s - 6] = zv end
-      k = k + 1
-    end
-    let pr = grow.i32 6
-    k = 0
-    for k < 6:
-      pr[k] = -1
-      k = k + 1
-    end
-    let ex_params = grow ()
-    k = 0
-    for k < np:
-      let s = slot_of[k]
-      if s < 6 then pr[s] = k else ex_params:push [ p = k, off = s - 6 ] end
-      k = k + 1
-    end
-    let z0 = r_zeros[0]; let z1 = r_zeros[1]; let z2 = r_zeros[2]
-    let z3 = r_zeros[3]; let z4 = r_zeros[4]; let z5 = r_zeros[5]
-    fun sel_arg(p, zv) =
-      if p == 0 then fun (a0, a1, a2, a3, a4, a5) do a0 end
-      else if p == 1 then fun (a0, a1, a2, a3, a4, a5) do a1 end
-      else if p == 2 then fun (a0, a1, a2, a3, a4, a5) do a2 end
-      else if p == 3 then fun (a0, a1, a2, a3, a4, a5) do a3 end
-      else if p == 4 then fun (a0, a1, a2, a3, a4, a5) do a4 end
-      else if p == 5 then fun (a0, a1, a2, a3, a4, a5) do a5 end
-      else fun (a0, a1, a2, a3, a4, a5) do zv end end
-    end
-    let s0 = sel_arg(pr[0], z0); let s1 = sel_arg(pr[1], z1); let s2 = sel_arg(pr[2], z2)
-    let s3 = sel_arg(pr[3], z3); let s4 = sel_arg(pr[4], z4); let s5 = sel_arg(pr[5], z5)
-    var fill_ex = fun (ex, a0, a1, a2, a3, a4, a5) do nil end
-    for ep in ex_params:
-      let off = ep.off
-      let gf = sel_arg(ep.p, 0)
-      let prev = fill_ex
-      fill_ex = fun (ex, a0, a1, a2, a3, a4, a5) do
-        prev(ex, a0, a1, a2, a3, a4, a5)
-        ex[off] = gf(a0, a1, a2, a3, a4, a5)
-      end
-    end
-    let ex_put = fill_ex
-    fun mk_ex () =
-      if ex_sz == 0 then return nil end
-      let ex = grow.val ex_sz
-      var i = 0
-      for i < ex_sz:
-        ex[i] = ex_zeros[i]
-        i = i + 1
-      end
-      ex
-    end
-    if ex_sz == 0 then
-      if np == 0 then
-        fun (sf) do entry(z0, z1, z2, z3, z4, z5, nil, sf) end
-      else if np == 1 then
-        fun (a0, sf) do entry(a0, z1, z2, z3, z4, z5, nil, sf) end
-      else if np == 2 then
-        fun (a0, a1, sf) do entry(a0, a1, z2, z3, z4, z5, nil, sf) end
-      else if np == 3 then
-        fun (a0, a1, a2, sf) do entry(a0, a1, a2, z3, z4, z5, nil, sf) end
-      else if np == 4 then
-        fun (a0, a1, a2, a3, sf) do entry(a0, a1, a2, a3, z4, z5, nil, sf) end
-      else if np == 5 then
-        fun (a0, a1, a2, a3, a4, sf) do entry(a0, a1, a2, a3, a4, z5, nil, sf) end
+        vstk:push (mk_reg(sty, s, false))
+      else if o == 32 then
+        let lt = loc_ty[a]; let ls = loc_slot[a]
+        vstk:push (mk_reg(lt, ls, true))
+      else if o == 33 or o == 34 then
+        let lt = loc_ty[a]; let ls = loc_slot[a]
+        let top = grow.pop vstk
+        flush_local_slot(lt, ls)
+        if not top.has_k and not top.is_local and top.ty == lt and
+           last_emit_pc == out.len - 4 and last_dst_ty == lt and last_dst_slot == top.slot and
+           not temp_aliased_below(lt, top.slot) then
+          out[last_emit_pc + 1] = ls
+          last_emit_pc = -1
+        else
+          emit_copy_to(lt, ls, top)
+          last_emit_pc = -1
+        end
+        if o == 34 then vstk:push (mk_reg(lt, ls, true)) end
+      else if o == 35 then
+        let gt = gtypes[a]
+        let s = alloc_temp gt
+        emit_dst((if gt == RK_I32 then OP_GETG_I else OP_GETG_F end), gt, s, a, 0)
+        vstk:push (mk_reg(gt, s, false))
+      else if o == 36 then
+        let gt = gtypes[a]
+        let ev = pop_val ()
+        emit_nodst((if gt == RK_I32 then OP_SETG_I else OP_SETG_F end), a, ev.slot, 0)
+      else if o == 40 then
+        let ad = pop_val (); let s = alloc_temp RK_I32
+        emit_dst(OP_LD_I32, RK_I32, s, ad.slot, a)
+        vstk:push (mk_reg(RK_I32, s, false))
+      else if o == 43 then
+        let ad = pop_val (); let s = alloc_temp RK_F64
+        emit_dst(OP_LD_F64, RK_F64, s, ad.slot, a)
+        vstk:push (mk_reg(RK_F64, s, false))
+      else if o == 44 then
+        let ad = pop_val (); let s = alloc_temp RK_I32
+        emit_dst(OP_LD8_S, RK_I32, s, ad.slot, a)
+        vstk:push (mk_reg(RK_I32, s, false))
+      else if o == 45 then
+        let ad = pop_val (); let s = alloc_temp RK_I32
+        emit_dst(OP_LD8_U, RK_I32, s, ad.slot, a)
+        vstk:push (mk_reg(RK_I32, s, false))
+      else if o == 46 then
+        let ad = pop_val (); let s = alloc_temp RK_I32
+        emit_dst(OP_LD16_S, RK_I32, s, ad.slot, a)
+        vstk:push (mk_reg(RK_I32, s, false))
+      else if o == 47 then
+        let ad = pop_val (); let s = alloc_temp RK_I32
+        emit_dst(OP_LD16_U, RK_I32, s, ad.slot, a)
+        vstk:push (mk_reg(RK_I32, s, false))
+      else if o == 54 then
+        mat_top_k 2
+        let val = pop_val (); let ad = pop_val ()
+        emit_nodst(OP_ST_I32, ad.slot, val.slot, a)
+      else if o == 57 then
+        mat_top_k 2
+        let val = pop_val (); let ad = pop_val ()
+        emit_nodst(OP_ST_F64, ad.slot, val.slot, a)
+      else if o == 58 then
+        mat_top_k 2
+        let val = pop_val (); let ad = pop_val ()
+        emit_nodst(OP_ST8, ad.slot, val.slot, a)
+      else if o == 59 then
+        mat_top_k 2
+        let val = pop_val (); let ad = pop_val ()
+        emit_nodst(OP_ST16, ad.slot, val.slot, a)
+      else if o == 63 then
+        let s = alloc_temp RK_I32
+        emit_dst(OP_MEM_SIZE, RK_I32, s, 0, 0)
+        vstk:push (mk_reg(RK_I32, s, false))
+      else if o == 64 then
+        let d = pop_val (); let s = alloc_temp RK_I32
+        emit_dst(OP_MEM_GROW, RK_I32, s, d.slot, 0)
+        vstk:push (mk_reg(RK_I32, s, false))
+      else if o == 65 then
+        vstk:push (mk_ik a)
+      else if o == 68 then
+        vstk:push (mk_fk a)
+      else if o == 69 then
+        let av = pop_val (); let s = alloc_temp RK_I32
+        emit_dst(OP_I_EQZ, RK_I32, s, av.slot, 0)
+        vstk:push (mk_reg(RK_I32, s, false))
+      else if o == 103 or o == 104 or o == 105 then
+        let av = pop_val (); let s = alloc_temp RK_I32
+        let uop = if o == 103 then OP_I_CLZ else if o == 104 then OP_I_CTZ else OP_I_POPCNT end
+        emit_dst(uop, RK_I32, s, av.slot, 0)
+        vstk:push (mk_reg(RK_I32, s, false))
+      else if o == 106 and vstk.len >= 2 and (vstk[vstk.len - 1]).has_k then
+        let kv = grow.pop vstk
+        let lhs = pop_val ()
+        let s = alloc_temp RK_I32
+        emit_dst(OP_I_ADDI, RK_I32, s, lhs.slot, kv.ik)
+        vstk:push (mk_reg(RK_I32, s, false))
+      else if o == 106 and vstk.len >= 2 and (vstk[vstk.len - 2]).has_k then
+        let rhs = pop_val ()
+        let kv = grow.pop vstk
+        let s = alloc_temp RK_I32
+        emit_dst(OP_I_ADDI, RK_I32, s, rhs.slot, kv.ik)
+        vstk:push (mk_reg(RK_I32, s, false))
+      else if o == 107 and vstk.len >= 2 and (vstk[vstk.len - 1]).has_k then
+        let kv = grow.pop vstk
+        let lhs = pop_val ()
+        let s = alloc_temp RK_I32
+        emit_dst(OP_I_SUBI, RK_I32, s, lhs.slot, kv.ik)
+        vstk:push (mk_reg(RK_I32, s, false))
+      else if I_BIN_OPS[o] != 0 then
+        mat_top_k 2
+        let bv = pop_val (); let av = pop_val ()
+        let s = alloc_temp RK_I32
+        emit_dst(I_BIN_OPS[o], RK_I32, s, av.slot, bv.slot)
+        vstk:push (mk_reg(RK_I32, s, false))
+      else if F_BIN_OPS[o] != 0 then
+        mat_top_k 2
+        let bv = pop_val (); let av = pop_val ()
+        let s = alloc_temp RK_F64
+        emit_dst(F_BIN_OPS[o], RK_F64, s, av.slot, bv.slot)
+        vstk:push (mk_reg(RK_F64, s, false))
+      else if F_CMP_OPS[o] != 0 then
+        mat_top_k 2
+        let bv = pop_val (); let av = pop_val ()
+        let s = alloc_temp RK_I32
+        emit_dst(F_CMP_OPS[o], RK_I32, s, av.slot, bv.slot)
+        vstk:push (mk_reg(RK_I32, s, false))
+      else if F_UN_OPS[o] != 0 then
+        let av = pop_val (); let s = alloc_temp RK_F64
+        emit_dst(F_UN_OPS[o], RK_F64, s, av.slot, 0)
+        vstk:push (mk_reg(RK_F64, s, false))
+      else if o == 170 or o == 171 then
+        let av = pop_val (); let s = alloc_temp RK_I32
+        emit_dst((if o == 170 then OP_I_TRUNC_F_S else OP_I_TRUNC_F_U end), RK_I32, s, av.slot, 0)
+        vstk:push (mk_reg(RK_I32, s, false))
+      else if o == 183 or o == 184 then
+        let av = pop_val (); let s = alloc_temp RK_F64
+        emit_dst((if o == 183 then OP_F_CONV_I_S else OP_F_CONV_I_U end), RK_F64, s, av.slot, 0)
+        vstk:push (mk_reg(RK_F64, s, false))
       else
-        fun (a0, a1, a2, a3, a4, a5, sf) do entry(a0, a1, a2, a3, a4, a5, nil, sf) end
+        wasm_fail ("opcode " .. str o .. " is not supported yet")
       end
-    else if np == 0 then
-      fun (sf) do entry(z0, z1, z2, z3, z4, z5, mk_ex (), sf) end
-    else if np == 1 then
-      fun (a0, sf) do
-        let ex = mk_ex ()
-        ex_put(ex, a0, nil, nil, nil, nil, nil)
-        entry(s0(a0, nil, nil, nil, nil, nil), s1(a0, nil, nil, nil, nil, nil), s2(a0, nil, nil, nil, nil, nil), s3(a0, nil, nil, nil, nil, nil), s4(a0, nil, nil, nil, nil, nil), s5(a0, nil, nil, nil, nil, nil), ex, sf)
-      end
-    else if np == 2 then
-      fun (a0, a1, sf) do
-        let ex = mk_ex ()
-        ex_put(ex, a0, a1, nil, nil, nil, nil)
-        entry(s0(a0, a1, nil, nil, nil, nil), s1(a0, a1, nil, nil, nil, nil), s2(a0, a1, nil, nil, nil, nil), s3(a0, a1, nil, nil, nil, nil), s4(a0, a1, nil, nil, nil, nil), s5(a0, a1, nil, nil, nil, nil), ex, sf)
-      end
-    else if np == 3 then
-      fun (a0, a1, a2, sf) do
-        let ex = mk_ex ()
-        ex_put(ex, a0, a1, a2, nil, nil, nil)
-        entry(s0(a0, a1, a2, nil, nil, nil), s1(a0, a1, a2, nil, nil, nil), s2(a0, a1, a2, nil, nil, nil), s3(a0, a1, a2, nil, nil, nil), s4(a0, a1, a2, nil, nil, nil), s5(a0, a1, a2, nil, nil, nil), ex, sf)
-      end
-    else if np == 4 then
-      fun (a0, a1, a2, a3, sf) do
-        let ex = mk_ex ()
-        ex_put(ex, a0, a1, a2, a3, nil, nil)
-        entry(s0(a0, a1, a2, a3, nil, nil), s1(a0, a1, a2, a3, nil, nil), s2(a0, a1, a2, a3, nil, nil), s3(a0, a1, a2, a3, nil, nil), s4(a0, a1, a2, a3, nil, nil), s5(a0, a1, a2, a3, nil, nil), ex, sf)
-      end
-    else if np == 5 then
-      fun (a0, a1, a2, a3, a4, sf) do
-        let ex = mk_ex ()
-        ex_put(ex, a0, a1, a2, a3, a4, nil)
-        entry(s0(a0, a1, a2, a3, a4, nil), s1(a0, a1, a2, a3, a4, nil), s2(a0, a1, a2, a3, a4, nil), s3(a0, a1, a2, a3, a4, nil), s4(a0, a1, a2, a3, a4, nil), s5(a0, a1, a2, a3, a4, nil), ex, sf)
-      end
-    else if np == 6 then
-      fun (a0, a1, a2, a3, a4, a5, sf) do
-        let ex = mk_ex ()
-        ex_put(ex, a0, a1, a2, a3, a4, a5)
-        entry(s0(a0, a1, a2, a3, a4, a5), s1(a0, a1, a2, a3, a4, a5), s2(a0, a1, a2, a3, a4, a5), s3(a0, a1, a2, a3, a4, a5), s4(a0, a1, a2, a3, a4, a5), s5(a0, a1, a2, a3, a4, a5), ex, sf)
-      end
-    else
-      fun (args_and_sf...) do
-        let n = args_and_sf.len - 1
-        let sf = args_and_sf[n]
-        let ex = mk_ex ()
-        let rv = grow.val 6
-        var i = 0
-        for i < 6:
-          rv[i] = r_zeros[i]
-          i = i + 1
-        end
-        i = 0
-        for i < n and i < np:
-          let s = slot_of[i]
-          if s < 6 then rv[s] = args_and_sf[i] else ex[s - 6] = args_and_sf[i] end
-          i = i + 1
-        end
-        entry(rv[0], rv[1], rv[2], rv[3], rv[4], rv[5], ex, sf)
-      end
-    end
-  end
+      end -- end of `if dead ... else ...`
 
-  fun make_interp_wrapper(raw, np) =
-    if np == 0 then fun fn() = raw fn; fn
-    else if np == 1 then fun fn(a0) = raw(a0, fn); fn
-    else if np == 2 then fun fn(a0, a1) = raw(a0, a1, fn); fn
-    else if np == 3 then fun fn(a0, a1, a2) = raw(a0, a1, a2, fn); fn
-    else if np == 4 then fun fn(a0, a1, a2, a3) = raw(a0, a1, a2, a3, fn); fn
-    else if np == 5 then fun fn(a0, a1, a2, a3, a4) = raw(a0, a1, a2, a3, a4, fn); fn
-    else if np == 6 then fun fn(a0, a1, a2, a3, a4, a5) = raw(a0, a1, a2, a3, a4, a5, fn); fn
-    else
-      fun fn(args...) =
-        let packed = grow.val (args.len + 1)
-        var i = 0
-        for i < args.len:
-          packed[i] = args[i]
-          i = i + 1
-        end
-        packed[args.len] = fn
-        raw(packed...)
-      end
-      fn
+      wi = wi + 1
     end
+
+    if ctl.len != 0 then wasm_fail "unclosed control block in function body" end
+
+    var has_mem = false
+    var ci = 0
+    for ci < out.len do
+      let cop = out[ci]
+      if cop >= OP_LD_I32 and cop <= OP_MEM_GROW then has_mem = true end
+      ci = ci + 4
+    end
+
+    @.freeze [
+      code     = freeze_i32 out,
+      fk       = freeze_f64 fk,
+      br_tbl   = freeze_i32 br_tbl,
+      calls    = freeze_val calls,
+      ni       = ni_max,
+      nf       = nf_max,
+      npi      = npi,
+      npf      = npf,
+      nli      = nli,
+      nlf      = nlf,
+      res_ty   = res_ty,
+      has_mem  = has_mem,
+      loc_ty   = freeze_i32 loc_ty,
+      loc_slot = freeze_i32 loc_slot
+    ]
   end
 
   fun instantiate m =
     let globals = grow.val 0
-    for g in m.globals:
-      globals:push g
-    end
+    for g in m.globals do globals:push g end
 
     let mem_buf = grow.u8 (m.mem_init * 65536)
-    for seg in m.data:
+    for seg in m.data do
       let sb = seg.bytes
       let off = seg.offset
-      mem_check(mem_buf, off, sb.len)
+      if off < 0 or off + sb.len > mem_buf.len then wasm_trap 3 end
       var i = 0
-      for i < sb.len:
+      for i < sb.len do
         mem_buf[off + i] = sb[i]
         i = i + 1
       end
     end
-    let mem = [ buf = mem_buf, pages = m.mem_init, max_pages = m.mem_max ]
+    let mem = [ buf = mem_buf, ptr = cptr mem_buf, len = mem_buf.len, pages = m.mem_init, max_pages = m.mem_max ]
 
-    let cells = grow ()
-    for f in m.funcs:
-      cells:push [
-        fn = nil,
-        raw = nil,
-        np = f.type.params.len,
-        compiled = false
-      ]
+    let raw_funcs = grow ()
+    var max_ni = 8
+    var max_nf = 8
+    for f in m.funcs do
+      let lf = lower_func(f, m.funcs, m.gtypes)
+      if lf.ni > max_ni then max_ni = lf.ni end
+      if lf.nf > max_nf then max_nf = lf.nf end
+      raw_funcs:push lf
     end
+    let mod_funcs = freeze_val raw_funcs
 
-    var fi = 0
-    for fi < m.funcs.len:
-      let f = m.funcs[fi]
-      let cf = compile_func(f, fi, m.funcs, cells, globals, mem)
-      let raw = wrap_raw(cf.entry, f, cf.max_slot, cf.slot_of)
-      let cell = cells[fi]
-      cell.raw = raw
-      cell.fn = make_interp_wrapper(raw, f.type.params.len)
-      fi = fi + 1
-    end
-
-    fun compile_idx(idx, nm) =
-      let cell = cells[idx]
-      if cell.compiled then return cell.fn end
-      let np = cell.np
-      if np > 6 then
-        cell.compiled = true
-        return cell.fn
+    fun call_entry(idx, use_meta, args) =
+      let fn = mod_funcs[idx]
+      let ri = grow.i32 max_ni
+      let rf = grow.f64 max_nf
+      let cs = [ fn = grow.val 64, meta = grow.val 128, vals = grow.val 512, csp = 0 ]
+      let lt = fn.loc_ty
+      let ls = fn.loc_slot
+      var k = 0
+      let np = if args.len < lt.len then args.len else lt.len end
+      for k < np do
+        if lt[k] == RK_F64 then rf[ls[k]] = dbl (args[k]) else ri[ls[k]] = args[k] end
+        k = k + 1
       end
-      var params = ""
-      var call_args = ""
-      var i = 0
-      for i < np:
-        if i > 0 then params = params .. ", "; call_args = call_args .. ", " end
-        params = params .. "a" .. str i
-        call_args = call_args .. "a" .. str i
-        i = i + 1
+      if use_meta then
+        exec_wasm(@.interpret mod_funcs, @.interpret fn, globals, mem, ri, rf, cs)
+      else
+        exec_wasm_base(mod_funcs, fn, globals, mem, ri, rf, cs)
       end
-      let args_sf = if np == 0 then "_f" else call_args .. ", _f" end
-      let src = "fun _f(" .. params .. ") = _entry(" .. args_sf .. ")\n_f\n"
-      let chunk = @.loadstring(src, "wasm:" .. nm, [ _entry = cell.raw ])
-      let cf = chunk ()
-      cell.fn = cf
-      cell.compiled = true
-      cf
     end
 
-    fun compile_fn nm =
-      let idx = m.exports[nm]
-      if idx == nil then fail ("no exported function '" .. nm .. "'") end
-      compile_idx(idx, nm)
-    end
-
-    fun compile_all () =
-      var i = 0
-      for i < cells.len:
-        compile_idx(i, "fn_" .. str i)
-        i = i + 1
-      end
-      nil
+    fun make_runner(idx, use_meta) =
+      let np = (m.funcs[idx]).type.params.len
+      if np == 0 then fun () do call_entry(idx, use_meta, grow ()) end
+      else if np == 1 then fun (a0) do call_entry(idx, use_meta, [a0]) end
+      else if np == 2 then fun (a0, a1) do call_entry(idx, use_meta, [a0, a1]) end
+      else if np == 3 then fun (a0, a1, a2) do call_entry(idx, use_meta, [a0, a1, a2]) end
+      else if np == 4 then fun (a0, a1, a2, a3) do call_entry(idx, use_meta, [a0, a1, a2, a3]) end
+      else if np == 5 then fun (a0, a1, a2, a3, a4) do call_entry(idx, use_meta, [a0, a1, a2, a3, a4]) end
+      else if np == 6 then fun (a0, a1, a2, a3, a4, a5) do call_entry(idx, use_meta, [a0, a1, a2, a3, a4, a5]) end
+      else fun (args...) do call_entry(idx, use_meta, args) end end
     end
 
     fun export_fn nm =
       let idx = m.exports[nm]
-      if idx == nil then fail ("no exported function '" .. nm .. "'") end
-      (cells[idx]).fn
+      if idx == nil then wasm_fail ("no exported function '" .. nm .. "'") end
+      make_runner(idx, true)
     end
 
-    [ export = export_fn, compile = compile_fn, compile_all = compile_all, globals = globals, memory = mem, funcs = cells ]
+    fun interp_fn nm =
+      let idx = m.exports[nm]
+      if idx == nil then wasm_fail ("no exported function '" .. nm .. "'") end
+      make_runner(idx, false)
+    end
+
+    fun compile_all () = nil
+
+    [
+      export = export_fn,
+      interpret = interp_fn,
+      compile = export_fn,
+      compile_all = compile_all,
+      globals = globals,
+      memory = mem,
+      funcs = mod_funcs
+    ]
   end
 
   fun load path =
     let bytes = (@io.read_file path) def
       fun Ok v = v
-      fun Err msg = fail ("cannot read " .. path .. ": " .. str msg)
+      fun Err msg = wasm_fail ("cannot read " .. path .. ": " .. str msg)
     end
     instantiate (decode bytes)
   end

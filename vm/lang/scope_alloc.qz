@@ -1823,9 +1823,16 @@ fun emit_lang_scope_alloc () = c.within do
   end
 
   static fun sa_pass(m: i32): void =
-    if L.hk_any != 0 then return end
     sa_scan_types ()
     let nf = L.fns.len
+    for i in range(i32 0, nf) do
+      let fp = fn_of i
+      if (file_hook_mask (fp.file) & u32 (LANG_SPEC.HK_ANY_MASK)) != u32 0 then
+        memset(ref (fp.sa_sum), 0, sizeof SaSum)
+        fp.sa_sum.pesc = u8 255; fp.sa_sum.uesc = u16 65535
+        fp.sa_builds = 0; fp.sa_state = 3
+      end
+    end
     activity S0:
       var SccState st = zero
       st.index = grow_on S1 Ints nf

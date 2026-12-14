@@ -1,0 +1,32 @@
+-- vm/qir/unit.qz — Unified QIR Core, PE/Cycle-Fuser & Lowering Unit (`src/gen/qir.c`)
+--
+-- Composes:
+--   vm/qir/qir.qz   — QBuilder, qir_thread_next, qir_verify, qir_dump, qir_detach_proto, qir_mark_counted, selftest
+--   vm/qir/lower.qz — QIR -> Wordcode + exact liveness, regalloc & LMARK emission
+--   vm/qir/pe.qz    — Unified QIR -> QIR partial evaluator, check/obs walker, & LBBV cycle fuser
+
+import lib.c
+import lib.c_arena
+import vm.kit.c_kit
+import vm.spec.abi
+import vm.spec.bc_spec
+import vm.spec.qir_spec
+import vm.qir.qir
+import vm.qir.lower
+import vm.qir.pe
+
+c.unit qir = do
+  use ABI.VM
+  c_kit.install ()
+  include local.vm
+  include std.stdarg
+  include std.stdio
+  include std.stdlib
+  include std.string
+
+  emit_qir_core ()
+  emit_qir_lower ()
+  emit_qir_pe ()
+end
+
+write_cli_unit qir

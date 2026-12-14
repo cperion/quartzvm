@@ -1,9 +1,9 @@
--- examples/csv2json.qz — CSV -> JSON compiled from the JIT hooks outward (@.freeze + @.jit_merge)
+-- examples/csv2json.qz — CSV -> JSON compiled from the JIT hooks outward (@.freeze + @.interpret)
 --
 -- Input: RFC 4180 CSV — comma-separated, LF or CRLF line ends, a quoted field may hold commas and line
 -- breaks, and `""` inside quotes is a quote. The first row is compiled once into a frozen 4-opcode
 -- bytecode program (`OP_PUTK`, `OP_COMMA`, `OP_EOL`, `OP_PUTK_JMP`), and `run_csv_vm` executes data rows
--- over just two loop variables: a green `pc` (`@.jit_merge(p, pc)`) and the byte cursor `i`.
+-- over just two loop variables: a green `pc` (`@.interpret(p, pc)`) and the byte cursor `i`.
 -- Output: a JSON array with one object per row (keys from the header), one object per line. Values: an
 -- empty field is null; `true` and `false` are booleans; a JSON number is that number; else a string.
 
@@ -384,18 +384,18 @@ end
 
 -- ── Pure-PE CSV VM: green (p, pc) + dynamic byte cursor i ────────────────────
 fun run_csv_vm(prog_in, s: str, start: int, n: int, out) =
-  let p = @.jit_merge prog_in
-  var pc = @.jit_merge 0
+  let p = @.interpret prog_in
+  var pc = @.interpret 0
   var i = start
   for true do
-    pc = @.jit_merge(p, pc)
+    pc = @.interpret(p, pc)
     let op = p.ops[pc]
     if op == OP_PUTK then
       out:put (p.ks[pc])
       pc = pc + 1
     else if op == OP_PUTK_JMP then
       out:put (p.ks[pc])
-      pc = @.jit_merge 1
+      pc = @.interpret 1
     else if op == OP_COMMA then
       i = emit_field(out, s, i, n)
       if i < n and s[i] == 44 then
@@ -412,11 +412,11 @@ fun run_csv_vm(prog_in, s: str, start: int, n: int, out) =
         i = i + 1
         if i < n and s[i] == 10 then i = i + 1 end
         if i >= n then return nil end
-        pc = @.jit_merge (p.arg[pc])
+        pc = @.interpret (p.arg[pc])
       else if c == 10 then
         i = i + 1
         if i >= n then return nil end
-        pc = @.jit_merge (p.arg[pc])
+        pc = @.interpret (p.arg[pc])
       else if c == 44 then
         fail_more_fields(s, i)
       else

@@ -1,0 +1,397 @@
+-- t159: Metatraced WebAssembly VM regression (`lib/wasm.qz`: @.freeze + @.interpret + HSlot)
+
+import lib.wasm
+
+let ACT_T    = @actor
+let T_CT_U8  = ACT_T.c_ctype [ k = "prim", cname = "uint8_t" ]
+let T_CT_F64 = ACT_T.c_ctype dbl
+let F64_BUF  = ACT_T.c_new_raw(8, nil)
+
+let WT_I32  = 127
+let WT_F64  = 124
+let WT_VOID = 64
+
+fun put_uleb(buf: grow.u8, v_in: int) =
+  var v = v_in
+  var more = true
+  for more do
+    var b = v & 127
+    v = v >> 7
+    more = v != 0
+    if more then b = b | 128 end
+    buf:push b
+  end
+end
+
+fun put_sleb(buf: grow.u8, v_in: int) =
+  var v = v_in
+  var more = true
+  for more do
+    var b = v & 127
+    let neg = v < 0
+    v = if neg then (v >> 7) | (-1 << 25) else v >> 7 end
+    let sign = (b & 64) != 0
+    if (v == 0 and not sign) or (v == -1 and sign) then
+      more = false
+    else
+      b = b | 128
+    end
+    buf:push b
+  end
+end
+
+fun put_f64(buf: grow.u8, x: dbl) =
+  ACT_T.c_write(F64_BUF, 0, T_CT_F64, x)
+  var i = 0
+  for i < 8 do buf:push (ACT_T.c_read(F64_BUF, i, T_CT_U8)); i = i + 1 end
+end
+
+fun put_sec(out: grow.u8, id: int, body: grow.u8) =
+  out:push id
+  put_uleb(out, body.len)
+  var i = 0
+  for i < body.len do out:push (body[i]); i = i + 1 end
+end
+
+fun op_block(b, ty) =
+  b:push 2; b:push ty
+end
+fun op_loop(b, ty) =
+  b:push 3; b:push ty
+end
+fun op_if(b, ty) =
+  b:push 4; b:push ty
+end
+fun op_else b = b:push 5
+fun op_end b = b:push 11
+fun op_br(b, d) =
+  b:push 12; put_uleb(b, d)
+end
+fun op_br_if(b, d) =
+  b:push 13; put_uleb(b, d)
+end
+fun op_br_table(b, ls, def_l) =
+  b:push 14; put_uleb(b, ls.len)
+  for l in ls do put_uleb(b, l) end
+  put_uleb(b, def_l)
+end
+fun op_call(b, fidx) =
+  b:push 16; put_uleb(b, fidx)
+end
+fun op_lget(b, x) =
+  b:push 32; put_uleb(b, x)
+end
+fun op_lset(b, x) =
+  b:push 33; put_uleb(b, x)
+end
+fun op_ltee(b, x) =
+  b:push 34; put_uleb(b, x)
+end
+fun op_gget(b, x) =
+  b:push 35; put_uleb(b, x)
+end
+fun op_gset(b, x) =
+  b:push 36; put_uleb(b, x)
+end
+fun op_i32_ld(b, off) =
+  b:push 40; put_uleb(b, 2); put_uleb(b, off)
+end
+fun op_f64_ld(b, off) =
+  b:push 43; put_uleb(b, 3); put_uleb(b, off)
+end
+fun op_ld8_u(b, off) =
+  b:push 45; put_uleb(b, 0); put_uleb(b, off)
+end
+fun op_i32_st(b, off) =
+  b:push 54; put_uleb(b, 2); put_uleb(b, off)
+end
+fun op_f64_st(b, off) =
+  b:push 57; put_uleb(b, 3); put_uleb(b, off)
+end
+fun op_st8(b, off) =
+  b:push 58; put_uleb(b, 0); put_uleb(b, off)
+end
+fun op_i32_k(b, k) =
+  b:push 65; put_sleb(b, k)
+end
+fun op_f64_k(b, x) =
+  b:push 68; put_f64(b, x)
+end
+
+fun make_body(loc_groups, gen_fn) =
+  let b = grow.u8 0
+  put_uleb(b, loc_groups.len)
+  for lg in loc_groups do
+    put_uleb(b, lg.n); b:push (lg.t)
+  end
+  gen_fn b
+  op_end b
+  b
+end
+
+-- Module: 0=collatz_sum, 1=mandelbrot, 2=sieve, 3=fib, 4=step_acc, 5=state_vm, 6=mem_rw
+let types_s = grow.u8 0
+put_uleb(types_s, 1)
+types_s:push 96; put_uleb(types_s, 1); types_s:push WT_I32; put_uleb(types_s, 1); types_s:push WT_I32
+
+let fn_s = grow.u8 0
+put_uleb(fn_s, 7)
+var fi = 0
+for fi < 7 do put_uleb(fn_s, 0); fi = fi + 1 end
+
+let mem_s = grow.u8 0
+put_uleb(mem_s, 1); mem_s:push 0; put_uleb(mem_s, 2)
+
+let glob_s = grow.u8 0
+put_uleb(glob_s, 1)
+glob_s:push WT_I32; glob_s:push 1; glob_s:push 65; put_sleb(glob_s, 0); glob_s:push 11
+
+let exp_s = grow.u8 0
+let export_names = [ "collatz_sum", "mandelbrot", "sieve", "fib", "step_acc", "state_vm", "mem_rw" ]
+put_uleb(exp_s, export_names.len)
+var ei = 0
+for ei < export_names.len do
+  let nm = export_names[ei]
+  put_uleb(exp_s, nm.len)
+  var ci = 0
+  for ci < nm.len do exp_s:push (nm[ci]); ci = ci + 1 end
+  exp_s:push 0
+  put_uleb(exp_s, ei)
+  ei = ei + 1
+end
+
+-- 0. collatz_sum(n: i32) -> i32
+let f0 = make_body([ [ n = 3, t = WT_I32 ] ], fun b do
+  op_i32_k(b, 1); op_lset(b, 1)
+  op_block(b, WT_VOID)
+    op_loop(b, WT_VOID)
+      op_lget(b, 1); op_lget(b, 0); b:push 74; op_br_if(b, 1)
+      op_lget(b, 1); op_lset(b, 2)
+      op_block(b, WT_VOID)
+        op_loop(b, WT_VOID)
+          op_lget(b, 2); op_i32_k(b, 1); b:push 76; op_br_if(b, 1)
+          op_lget(b, 2); op_i32_k(b, 1); b:push 113
+          op_if(b, WT_VOID)
+            op_lget(b, 2); op_i32_k(b, 3); b:push 108; op_i32_k(b, 1); b:push 106; op_lset(b, 2)
+          op_else b
+            op_lget(b, 2); op_i32_k(b, 1); b:push 117; op_lset(b, 2)
+          op_end b
+          op_lget(b, 3); op_i32_k(b, 1); b:push 106; op_lset(b, 3)
+          op_br(b, 0)
+        op_end b
+      op_end b
+      op_lget(b, 1); op_i32_k(b, 1); b:push 106; op_lset(b, 1)
+      op_br(b, 0)
+    op_end b
+  op_end b
+  op_lget(b, 3)
+end)
+
+-- 1. mandelbrot(size: i32) -> i32
+let f1 = make_body([ [ n = 4, t = WT_I32 ], [ n = 7, t = WT_F64 ] ], fun b do
+  op_f64_k(b, 2.0); op_lget(b, 0); b:push 183; b:push 163; op_lset(b, 11)
+  op_i32_k(b, 0); op_lset(b, 1)
+  op_block(b, WT_VOID)
+    op_loop(b, WT_VOID)
+      op_lget(b, 1); op_lget(b, 0); b:push 78; op_br_if(b, 1)
+      op_lget(b, 1); b:push 183; op_lget(b, 11); b:push 162; op_f64_k(b, 1.0); b:push 161; op_lset(b, 6)
+      op_i32_k(b, 0); op_lset(b, 2)
+      op_block(b, WT_VOID)
+        op_loop(b, WT_VOID)
+          op_lget(b, 2); op_lget(b, 0); b:push 78; op_br_if(b, 1)
+          op_lget(b, 2); b:push 183; op_lget(b, 11); b:push 162; op_f64_k(b, 1.5); b:push 161; op_lset(b, 5)
+          op_f64_k(b, 0.0); op_lset(b, 7)
+          op_f64_k(b, 0.0); op_lset(b, 8)
+          op_i32_k(b, 0); op_lset(b, 3)
+          op_block(b, WT_VOID)
+            op_loop(b, WT_VOID)
+              op_lget(b, 7); op_lget(b, 7); b:push 162; op_ltee(b, 9)
+              op_lget(b, 8); op_lget(b, 8); b:push 162; op_ltee(b, 10)
+              b:push 160; op_f64_k(b, 4.0); b:push 100; op_br_if(b, 1)
+              op_lget(b, 3); op_i32_k(b, 50); b:push 78; op_br_if(b, 1)
+              op_f64_k(b, 2.0); op_lget(b, 7); b:push 162; op_lget(b, 8); b:push 162; op_lget(b, 6); b:push 160; op_lset(b, 8)
+              op_lget(b, 9); op_lget(b, 10); b:push 161; op_lget(b, 5); b:push 160; op_lset(b, 7)
+              op_lget(b, 3); op_i32_k(b, 1); b:push 106; op_lset(b, 3)
+              op_br(b, 0)
+            op_end b
+          op_end b
+          op_lget(b, 3); op_i32_k(b, 50); b:push 70
+          op_if(b, WT_VOID)
+            op_lget(b, 4); op_i32_k(b, 1); b:push 106; op_lset(b, 4)
+          op_end b
+          op_lget(b, 2); op_i32_k(b, 1); b:push 106; op_lset(b, 2)
+          op_br(b, 0)
+        op_end b
+      op_end b
+      op_lget(b, 1); op_i32_k(b, 1); b:push 106; op_lset(b, 1)
+      op_br(b, 0)
+    op_end b
+  op_end b
+  op_lget(b, 4)
+end)
+
+-- 2. sieve(limit: i32) -> i32
+let f2 = make_body([ [ n = 3, t = WT_I32 ] ], fun b do
+  op_i32_k(b, 2); op_lset(b, 1)
+  op_block(b, WT_VOID)
+    op_loop(b, WT_VOID)
+      op_lget(b, 1); op_lget(b, 0); b:push 74; op_br_if(b, 1)
+      op_lget(b, 1); op_i32_k(b, 1); op_st8(b, 0)
+      op_lget(b, 1); op_i32_k(b, 1); b:push 106; op_lset(b, 1)
+      op_br(b, 0)
+    op_end b
+  op_end b
+  op_i32_k(b, 2); op_lset(b, 1)
+  op_block(b, WT_VOID)
+    op_loop(b, WT_VOID)
+      op_lget(b, 1); op_lget(b, 1); b:push 108; op_lget(b, 0); b:push 74; op_br_if(b, 1)
+      op_lget(b, 1); op_ld8_u(b, 0)
+      op_if(b, WT_VOID)
+        op_lget(b, 1); op_lget(b, 1); b:push 108; op_lset(b, 2)
+        op_block(b, WT_VOID)
+          op_loop(b, WT_VOID)
+            op_lget(b, 2); op_lget(b, 0); b:push 74; op_br_if(b, 1)
+            op_lget(b, 2); op_i32_k(b, 0); op_st8(b, 0)
+            op_lget(b, 2); op_lget(b, 1); b:push 106; op_lset(b, 2)
+            op_br(b, 0)
+          op_end b
+        op_end b
+      op_end b
+      op_lget(b, 1); op_i32_k(b, 1); b:push 106; op_lset(b, 1)
+      op_br(b, 0)
+    op_end b
+  op_end b
+  op_i32_k(b, 2); op_lset(b, 1)
+  op_block(b, WT_VOID)
+    op_loop(b, WT_VOID)
+      op_lget(b, 1); op_lget(b, 0); b:push 74; op_br_if(b, 1)
+      op_lget(b, 3); op_lget(b, 1); op_ld8_u(b, 0); b:push 106; op_lset(b, 3)
+      op_lget(b, 1); op_i32_k(b, 1); b:push 106; op_lset(b, 1)
+      op_br(b, 0)
+    op_end b
+  op_end b
+  op_lget(b, 3)
+end)
+
+-- 3. fib(n: i32) -> i32
+let f3 = make_body(grow (), fun b do
+  op_lget(b, 0); op_i32_k(b, 2); b:push 72
+  op_if(b, WT_I32)
+    op_lget(b, 0)
+  op_else b
+    op_lget(b, 0); op_i32_k(b, 1); b:push 107; op_call(b, 3)
+    op_lget(b, 0); op_i32_k(b, 2); b:push 107; op_call(b, 3)
+    b:push 106
+  op_end b
+end)
+
+-- 4. step_acc(x: i32) -> i32
+let f4 = make_body(grow (), fun b do
+  op_gget(b, 0); op_lget(b, 0); b:push 106; op_gset(b, 0)
+  op_gget(b, 0)
+end)
+
+-- 5. state_vm(steps: i32) -> i32
+let f5 = make_body([ [ n = 3, t = WT_I32 ], [ n = 1, t = WT_F64 ] ], fun b do
+  op_i32_k(b, 0); op_gset(b, 0)
+  op_i32_k(b, 102400); op_f64_k(b, 1.5); op_f64_st(b, 0)
+  op_block(b, WT_VOID)
+    op_loop(b, WT_VOID)
+      op_lget(b, 1); op_lget(b, 0); b:push 78; op_br_if(b, 1)
+      op_block(b, WT_VOID)
+        op_block(b, WT_VOID)
+          op_block(b, WT_VOID)
+            op_block(b, WT_VOID)
+              op_lget(b, 2)
+              op_br_table(b, [ 0, 1, 2, 3 ], 3)
+            op_end b
+            op_lget(b, 3); op_i32_k(b, 7); b:push 106; op_lset(b, 3)
+            op_i32_k(b, 1); op_lset(b, 2)
+            op_br(b, 3)
+          op_end b
+          op_lget(b, 3); op_i32_k(b, 102400); op_f64_ld(b, 0); b:push 170; b:push 106; op_lset(b, 3)
+          op_i32_k(b, 102400); op_i32_k(b, 102400); op_f64_ld(b, 0); op_f64_k(b, 0.25); b:push 160; op_f64_st(b, 0)
+          op_i32_k(b, 2); op_lset(b, 2)
+          op_br(b, 2)
+        op_end b
+        op_lget(b, 3); op_lget(b, 1); op_call(b, 4); b:push 106; op_lset(b, 3)
+        op_i32_k(b, 3); op_lset(b, 2)
+        op_br(b, 1)
+      op_end b
+      op_i32_k(b, 102400); op_f64_k(b, 1.5); op_f64_st(b, 0)
+      op_lget(b, 3); op_i32_k(b, 1); b:push 108; op_i32_k(b, 3); b:push 107; op_lset(b, 3)
+      op_i32_k(b, 0); op_lset(b, 2)
+      op_lget(b, 1); op_i32_k(b, 1); b:push 106; op_lset(b, 1)
+      op_br(b, 0)
+    op_end b
+  op_end b
+  op_lget(b, 3)
+end)
+
+-- 6. mem_rw(n: i32) -> i32: i32.store + i32.load at byte offset 65536 + i * 4
+-- locals: 1=i, 2=sum
+let f6 = make_body([ [ n = 2, t = WT_I32 ] ], fun b do
+  op_i32_k(b, 0); op_lset(b, 1)
+  op_block(b, WT_VOID)
+    op_loop(b, WT_VOID)
+      op_lget(b, 1); op_lget(b, 0); b:push 78; op_br_if(b, 1)
+      op_i32_k(b, 65536); op_lget(b, 1); op_i32_k(b, 4); b:push 108; b:push 106
+      op_lget(b, 1); op_lget(b, 1); b:push 108; op_i32_k(b, 3); b:push 106
+      op_i32_st(b, 0)
+      op_lget(b, 1); op_i32_k(b, 1); b:push 106; op_lset(b, 1)
+      op_br(b, 0)
+    op_end b
+  op_end b
+  op_i32_k(b, 0); op_lset(b, 1)
+  op_block(b, WT_VOID)
+    op_loop(b, WT_VOID)
+      op_lget(b, 1); op_lget(b, 0); b:push 78; op_br_if(b, 1)
+      op_lget(b, 2)
+      op_i32_k(b, 65536); op_lget(b, 1); op_i32_k(b, 4); b:push 108; b:push 106
+      op_i32_ld(b, 0)
+      b:push 106; op_lset(b, 2)
+      op_lget(b, 1); op_i32_k(b, 1); b:push 106; op_lset(b, 1)
+      op_br(b, 0)
+    op_end b
+  op_end b
+  op_lget(b, 2)
+end)
+
+let code_s = grow.u8 0
+let bodies = [ f0, f1, f2, f3, f4, f5, f6 ]
+put_uleb(code_s, bodies.len)
+for bd in bodies do
+  put_uleb(code_s, bd.len)
+  var k = 0
+  for k < bd.len do code_s:push (bd[k]); k = k + 1 end
+end
+
+let wbin = grow.u8 0
+wbin:push 0; wbin:push 97; wbin:push 115; wbin:push 109
+wbin:push 1; wbin:push 0; wbin:push 0; wbin:push 0
+put_sec(wbin, 1, types_s)
+put_sec(wbin, 3, fn_s)
+put_sec(wbin, 5, mem_s)
+put_sec(wbin, 6, glob_s)
+put_sec(wbin, 7, exp_s)
+put_sec(wbin, 10, code_s)
+
+let inst = wasm.instantiate (wasm.decode wbin)
+
+fun check(name: str, arg: int, expected: int) =
+  let fi = inst.interpret name
+  let fm = inst.export name
+  let ri = fi arg
+  let rm = fm arg
+  if ri != expected or rm != expected then
+    @.error ("t159_wasm_meta mismatch on " .. name .. ": interp=" .. str ri .. " meta=" .. str rm .. " expected=" .. str expected)
+  end
+  print (name .. ":" .. str rm)
+end
+
+check("collatz_sum", 200, 8418)
+check("mandelbrot",  20,  157)
+check("sieve",       200, 46)
+check("fib",         14,  377)
+check("state_vm",    80,  85720)
+check("mem_rw",      25,  4975)

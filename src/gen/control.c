@@ -24,7 +24,6 @@ struct NlRec {
   CallFrame *cf;
   GcRoots *roots;
   Val r7;
-  void *sym;
   NlRec *prev;
 };
 
@@ -55,8 +54,8 @@ static Val vm_sym_name_fn(Val *args, int nargs, GcRoots *r);
 static Val vm_fields_fn(Val *args, int nargs, GcRoots *r);
 static Val vm_spread_fn(Val *args, int nargs, GcRoots *r);
 Val vm_freeze_builtin(Val *a, int n, GcRoots *r);
-Val vm_jit_merge_builtin(Val *a, int n, GcRoots *r);
-Val vm_promote_builtin(Val *a, int n, GcRoots *r);
+Val vm_interpret_builtin(Val *a, int n, GcRoots *r);
+Val vm_stable_builtin(Val *a, int n, GcRoots *r);
 void control_init(ObjTable *dot);
 
 static __thread NlRec *nl_top = NULL;
@@ -170,7 +169,6 @@ static Val vm_scope_builtin(Val *a, int n, GcRoots *r) {
   gc_sdepth_mark(rv->sdepth);
   g_sdepth[0] = g_sdepth[0] + (uint32_t)1;
   g_sdepth[1] = g_sdepth[1] + (uint32_t)1;
-  rv->sym = sym_nl_save();
   rv->prev = nl_top;
   nl_top = rv;
   if (setjmp(rec.jb) == 0) {
@@ -218,7 +216,6 @@ static Val vm_scope_builtin(Val *a, int n, GcRoots *r) {
     t_errjmp = rv_1->prev_jmp;
     t_err_unw = rv_1->prev_err_unw;
     nl_top = rv_1->prev;
-    sym_nl_restore(rv_1->sym);
     Val *ds = &rec.vals[1];
     GcRoots *rv_2 = r;
     if (IS_PTR(ds[0]) && (((ObjHeader *)AS_PTR(ds[0]))->type == OBJ_GROW)) {
@@ -301,7 +298,6 @@ static Val vm_trap_return_builtin(Val *a, int n, GcRoots *r) {
   gc_sdepth_mark(rv->sdepth);
   g_sdepth[0] = g_sdepth[0] + (uint32_t)1;
   g_sdepth[1] = g_sdepth[1] + (uint32_t)1;
-  rv->sym = sym_nl_save();
   rv->prev = nl_top;
   nl_top = rv;
   if (setjmp(rec.jb) == 0) {
@@ -318,7 +314,6 @@ static Val vm_trap_return_builtin(Val *a, int n, GcRoots *r) {
     t_errjmp = rv_1->prev_jmp;
     t_err_unw = rv_1->prev_err_unw;
     nl_top = rv_1->prev;
-    sym_nl_restore(rv_1->sym);
     NlRec *rv_2 = &rec;
     gc_sstack_reset(rv_2->sstk);
     gc_sdepth_reset(rv_2->sdepth);
@@ -566,15 +561,15 @@ Val vm_freeze_builtin(Val *a, int n, GcRoots *r) {
   return v;
 }
 
-Val vm_jit_merge_builtin(Val *a, int n, GcRoots *r) {
+Val vm_interpret_builtin(Val *a, int n, GcRoots *r) {
   (void)r;
   if ((n < 1) || (n > 2)) {
-    vm_error("@.jit_merge expects 1 or 2 arguments");
+    vm_error("@.interpret expects 1 or 2 arguments");
   }
   return a[n - 1];
 }
 
-Val vm_promote_builtin(Val *a, int n, GcRoots *r) {
+Val vm_stable_builtin(Val *a, int n, GcRoots *r) {
   (void)n; (void)r;
   return a[0];
 }
@@ -586,13 +581,13 @@ void control_init(ObjTable *dot) {
   vm_set_field(dot, "sym_name", MKPTR(vm_mk_builtin("@.sym_name", 1, (BuiltinFn)vm_sym_name_fn, 1)));
   vm_set_field(dot, "fields", MKPTR(vm_mk_builtin("@.fields", 1, (BuiltinFn)vm_fields_fn, 1)));
   vm_set_field(dot, "spread", MKPTR(vm_mk_builtin("@.spread", 2, (BuiltinFn)vm_spread_fn, 0)));
-  vm_set_field(dot, "error", MKPTR(vm_mk_builtin("@.error", 1, (BuiltinFn)vm_error_builtin, 1)));
-  vm_set_field(dot, "scope", MKPTR(vm_mk_builtin("@.scope", 3, (BuiltinFn)vm_scope_builtin, 1)));
-  vm_set_field(dot, "return_to", MKPTR(vm_mk_builtin("@.return_to", 2, (BuiltinFn)vm_return_to_builtin, 1)));
-  vm_set_field(dot, "trap_return", MKPTR(vm_mk_builtin("@.trap_return", 2, (BuiltinFn)vm_trap_return_builtin, 1)));
-  vm_set_field(dot, "apply", MKPTR(vm_mk_builtin("@.apply", 255, (BuiltinFn)vm_apply_builtin, 1)));
+  vm_set_field(dot, "error", MKPTR(vm_mk_builtin("@.error", 1, (BuiltinFn)vm_error_builtin, 0)));
+  vm_set_field(dot, "scope", MKPTR(vm_mk_builtin("@.scope", 3, (BuiltinFn)vm_scope_builtin, 0)));
+  vm_set_field(dot, "return_to", MKPTR(vm_mk_builtin("@.return_to", 2, (BuiltinFn)vm_return_to_builtin, 0)));
+  vm_set_field(dot, "trap_return", MKPTR(vm_mk_builtin("@.trap_return", 2, (BuiltinFn)vm_trap_return_builtin, 0)));
+  vm_set_field(dot, "apply", MKPTR(vm_mk_builtin("@.apply", 255, (BuiltinFn)vm_apply_builtin, 0)));
   vm_set_field(dot, "freeze", MKPTR(vm_mk_builtin("@.freeze", 1, (BuiltinFn)vm_freeze_builtin, 0)));
-  vm_set_field(dot, "jit_merge", MKPTR(vm_mk_builtin("@.jit_merge", 255, (BuiltinFn)vm_jit_merge_builtin, 0)));
-  vm_set_field(dot, "promote", MKPTR(vm_mk_builtin("@.promote", 1, (BuiltinFn)vm_promote_builtin, 0)));
+  vm_set_field(dot, "interpret", MKPTR(vm_mk_builtin("@.interpret", 255, (BuiltinFn)vm_interpret_builtin, 0)));
+  vm_set_field(dot, "stable", MKPTR(vm_mk_builtin("@.stable", 1, (BuiltinFn)vm_stable_builtin, 0)));
 }
 

@@ -1422,7 +1422,7 @@ fun run_luac55(name, path) =
   let upvs = if proto.upvs.len == 1 then env else [ env ] end
   let ex = if proto.ms > 6 then grow.val (proto.ms - 6) else nil end
   let run_fn = fun () do entry(nil, nil, nil, nil, nil, nil, ex, upvs) end
-  let compiled = @.loadstring("_run ()", "lua55:" .. name, [_run = run_fn])
+  let compiled = @.loadstring("_run ()", "lua55:" .. name, [_run = run_fn], true)
   compiled ()
 end
 

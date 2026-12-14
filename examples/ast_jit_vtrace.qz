@@ -1,0 +1,562 @@
+-- examples/ast_jit_vtrace.qz — Zero-String Direct AST-Walking JIT via `lib/vtrace_ast.qz`
+--
+-- Pure nested Quartz AST nodes (`Seq`, `Set`, `If`, `While`, `For`, `Break`, `Cont`, `Ret`, `And`, `Call`),
+-- auto-interned at trace time with zero bytecode compiler and zero string names:
+--   * `let ..w` opens `locals`, `seq`, `branch`, `loop`, `loop_for`, `break_loop`, `continue_loop`,
+--     `ret`, `call`, `tailcall`, `spec_type`, `self_fn`, `local` directly into lexical scope.
+--   * Mutual recursion uses ordinary forward `let` bindings (`let is_even = vtrace_ast.slot 1`).
+--   * Coarse short-circuit `And` compiles straight through `@if` + `var local`.
+--
+-- Usage:
+--   ./quartz --no-pe examples/ast_jit_vtrace.qz
+--   ./quartz --no-pe examples/ast_jit_vtrace.qz show
+--   ./quartz examples/ast_jit_vtrace.qz
+
+import lib.vtrace_ast
+
+let SHOW = @.args.len >= 1 and @.args[0] == "show"
+
+-- ============================================================================
+-- 1. Nested AST Node Constructors (Zero Integer IDs, Zero Strings)
+-- ============================================================================
+
+let S_SEQ   = 1
+let S_SET   = 2
+let S_ASET  = 3
+let S_IF    = 4
+let S_WHILE = 5
+let S_FOR   = 6
+let S_BREAK = 7
+let S_CONT  = 8
+let S_RET   = 9
+
+let E_LIT   = 10
+let E_VAR   = 11
+let E_BIN   = 12
+let E_UN    = 13
+let E_AND   = 14
+let E_HOST  = 15
+let E_AGET  = 16
+let E_CALL  = 17
+
+fun Seq(stmts: grow)           = [ k = S_SEQ, stmts = stmts ]
+fun Set(slot: int, expr)       = [ k = S_SET, slot = slot, expr = expr ]
+fun ASet(arr, idx, val)        = [ k = S_ASET, arr = arr, idx = idx, val = val ]
+fun If(cond, th, el)           = [ k = S_IF, cond = cond, th = th, el = el ]
+fun While(cond, body)          = [ k = S_WHILE, cond = cond, body = body ]
+fun For(cond, step_nd, body)   = [ k = S_FOR, cond = cond, step_nd = step_nd, body = body ]
+fun Break ()                   = [ k = S_BREAK ]
+fun Cont ()                    = [ k = S_CONT ]
+fun Ret expr                   = [ k = S_RET, expr = expr ]
+
+fun Lit v                      = [ k = E_LIT, val = v ]
+fun Var(slot: int)             = [ k = E_VAR, slot = slot ]
+fun Bin(op: str, l, r)         = [ k = E_BIN, op = op, l = l, r = r ]
+fun Un(op: str, x)             = [ k = E_UN, op = op, x = x ]
+fun And(l, r)                  = [ k = E_AND, l = l, r = r ]
+fun Host v                     = [ k = E_HOST, val = v ]
+fun AGet(arr, idx)             = [ k = E_AGET, arr = arr, idx = idx ]
+fun Call(callee, args: grow)   = [ k = E_CALL, callee = callee, args = args ]
+
+-- ============================================================================
+-- 2. Reference Tree-Walking AST Interpreter
+-- ============================================================================
+
+fun eval_bin_val(op: str, l, r) =
+  if op == "+" then l + r
+  else if op == "-" then l - r
+  else if op == "*" then l * r
+  else if op == "/" then l / r
+  else if op == "idiv" then int (l / r)
+  else if op == "%" then l % r
+  else if op == "<" then l < r
+  else if op == "<=" then l <= r
+  else if op == ">" then l > r
+  else if op == ">=" then l >= r
+  else if op == "==" then l == r
+  else if op == "!=" then l != r
+  else l .. r end
+end
+
+fun interp_ast_with(root, nlocals: int, args: grow, resolve_callee) =
+  let locals = grow.val nlocals
+  var ai = 0
+  for ai < args.len and ai < nlocals do
+    locals[ai] = args[ai]
+    ai = ai + 1
+  end
+  let ctrl = [ ret = false, brk = false, cont = false, val = nil ]
+  var exec_stmt = nil
+
+  fun stopped (): bool = ctrl.ret or ctrl.brk or ctrl.cont
+
+  fun eval_e nd =
+    let k = nd.k
+    if k == E_LIT then nd.val
+    else if k == E_VAR then locals[nd.slot]
+    else if k == E_HOST then nd.val
+    else if k == E_AGET then (eval_e (nd.arr))[eval_e (nd.idx)]
+    else if k == E_UN then
+      let x = eval_e (nd.x)
+      if nd.op == "-" then -x else not x end
+    else if k == E_AND then
+      let l = eval_e (nd.l)
+      if l then eval_e (nd.r) else l end
+    else if k == E_BIN then
+      eval_bin_val(nd.op, eval_e (nd.l), eval_e (nd.r))
+    else
+      let cargs = grow ()
+      var i = 0
+      for i < nd.args.len do cargs:push (eval_e (nd.args[i])); i = i + 1 end
+      if nd.callee == nil or resolve_callee == nil then
+        interp_ast_with(root, nlocals, cargs, resolve_callee)
+      else
+        let target = resolve_callee (nd.callee)
+        interp_ast_with(target.root, target.nlocals, cargs, resolve_callee)
+      end
+    end
+  end
+
+  exec_stmt = fun nd do
+    if stopped () or nd == nil then return nil end
+    let k = nd.k
+    if k == S_SEQ then
+      var i = 0
+      let ss = nd.stmts
+      for i < ss.len and not stopped () do
+        exec_stmt (ss[i])
+        i = i + 1
+      end
+    else if k == S_SET then
+      locals[nd.slot] = eval_e (nd.expr)
+    else if k == S_ASET then
+      let a = eval_e (nd.arr)
+      let i = eval_e (nd.idx)
+      a[i] = eval_e (nd.val)
+    else if k == S_IF then
+      if eval_e (nd.cond) then exec_stmt (nd.th)
+      else if nd.el != nil then exec_stmt (nd.el) end
+    else if k == S_WHILE then
+      for not ctrl.ret and eval_e (nd.cond) do
+        exec_stmt (nd.body)
+        if ctrl.brk then ctrl.brk = false; return nil end
+        if ctrl.cont then ctrl.cont = false end
+      end
+    else if k == S_FOR then
+      for not ctrl.ret and eval_e (nd.cond) do
+        exec_stmt (nd.body)
+        if ctrl.brk then ctrl.brk = false; return nil end
+        if ctrl.cont then ctrl.cont = false end
+        exec_stmt (nd.step_nd)
+      end
+    else if k == S_BREAK then ctrl.brk = true
+    else if k == S_CONT then ctrl.cont = true
+    else
+      ctrl.val = eval_e (nd.expr)
+      ctrl.ret = true
+    end
+    nil
+  end
+
+  exec_stmt root
+  ctrl.val
+end
+
+fun interp_ast(root, nlocals: int, args: grow) =
+  interp_ast_with(root, nlocals, args, nil)
+end
+
+-- ============================================================================
+-- 3. Minimal Zero-String Guest Language Definition (`lib/vtrace_ast.qz`)
+-- ============================================================================
+
+fun make_lang(poly_on: bool) =
+  fun lang_walk w =
+    let ..w
+
+    fun guard_vars nd =
+      let k = nd.k
+      if k == E_VAR then let _ = spec_type (locals[nd.slot])
+      else if k == E_BIN or k == E_AND then guard_vars (nd.l); guard_vars (nd.r)
+      else if k == E_UN then guard_vars (nd.x)
+      else if k == E_AGET then guard_vars (nd.arr); guard_vars (nd.idx)
+      else if k == E_CALL then
+        var i = 0
+        for i < nd.args.len do guard_vars (nd.args[i]); i = i + 1 end
+      end
+    end
+
+    fun eval nd =
+      let k = nd.k
+      if k == E_LIT then nd.val
+      else if k == E_VAR then locals[nd.slot]
+      else if k == E_HOST then host (nd.val)
+      else if k == E_AGET then (eval (nd.arr))[eval (nd.idx)]
+      else if k == E_UN then
+        let x = eval (nd.x)
+        if nd.op == "-" then -x else not x end
+      else if k == E_AND then
+        var local r = eval (nd.l)
+        if r then r = eval (nd.r) end
+        r
+      else if k == E_BIN then
+        let l = eval (nd.l); let r = eval (nd.r); let op = nd.op
+        if op == "+" then l + r else if op == "-" then l - r
+        else if op == "*" then l * r else if op == "/" then l / r
+        else if op == "idiv" then idiv(l, r) else if op == "%" then l % r
+        else if op == "<" then l < r else if op == "<=" then l <= r
+        else if op == ">" then l > r else if op == ">=" then l >= r
+        else if op == "==" then l == r else if op == "!=" then l != r
+        else concat(l, r) end
+      else
+        let target = if nd.callee != nil then nd.callee else self_fn end
+        let ev_args = grow ()
+        var i = 0
+        for i < nd.args.len do ev_args:push (eval (nd.args[i])); i = i + 1 end
+        call(target, ev_args)
+      end
+    end
+
+    step fun nd do
+      let k = nd.k
+      if k == S_SEQ then seq (nd.stmts)
+      else if k == S_SET then
+        if poly_on then guard_vars (nd.expr) end
+        locals[nd.slot] = eval (nd.expr)
+      else if k == S_ASET then
+        if poly_on then guard_vars (nd.arr); guard_vars (nd.idx); guard_vars (nd.val) end
+        let a = eval (nd.arr); let i = eval (nd.idx)
+        a[i] = eval (nd.val)
+      else if k == S_IF then
+        if poly_on then guard_vars (nd.cond) end
+        branch(eval (nd.cond), nd.th, nd.el)
+      else if k == S_WHILE then
+        if poly_on then guard_vars (nd.cond) end
+        loop(eval (nd.cond), nd.body)
+      else if k == S_FOR then
+        if poly_on then guard_vars (nd.cond) end
+        loop_for(eval (nd.cond), nd.step_nd, nd.body)
+      else if k == S_BREAK then break_loop ()
+      else if k == S_CONT then continue_loop ()
+      else
+        if poly_on then guard_vars (nd.expr) end
+        let ex = nd.expr
+        if ex.k == E_CALL then
+          let target = if ex.callee != nil then ex.callee else self_fn end
+          let ev_args = grow ()
+          var i = 0
+          for i < ex.args.len do ev_args:push (eval (ex.args[i])); i = i + 1 end
+          tailcall(target, ev_args)
+        else
+          ret (eval ex)
+        end
+      end
+    end
+  end
+  lang_walk
+end
+
+let dyn_lang  = make_lang false
+let poly_lang = make_lang true
+
+fun is_loop_ast(nd): bool = nd.k == S_WHILE or nd.k == S_FOR
+
+-- ============================================================================
+-- 4. Benchmark Helpers
+-- ============================================================================
+
+fun ms_str(sec: dbl): str =
+  let tenths = int (sec * 10000.0 + 0.5)
+  let whole = int (tenths / 10)
+  let frac = tenths - whole * 10
+  str whole .. "." .. str frac .. " ms"
+end
+
+fun ratio_str(a: dbl, b: dbl): str =
+  if b <= 0.0 then "inf"
+  else
+    let x10 = int ((a / b) * 10.0 + 0.5)
+    let whole = int (x10 / 10)
+    let frac = x10 - whole * 10
+    str whole .. "." .. str frac .. "x"
+  end
+end
+
+-- ============================================================================
+-- 5. Zero-String Direct-AST Guest Benchmarks
+-- ============================================================================
+
+print "=== Direct AST-Walking JIT (`lib/vtrace_ast.qz`, Zero Strings, Nested AST) ==="
+
+-- 1. Nested Prime Counter (`primes < 100,000 -> 9592`) using `Break` + `For`
+-- Locals: 0=lim (arity=1), 1=cnt, 2=n, 3=d, 4=ok
+let primes_ast = Seq [
+  Set(1, Lit 0),
+  For(
+    Bin("<", Var 2, Var 0),
+    Set(2, Bin("+", Var 2, Lit 1)),
+    Seq [
+      Set(3, Lit 2),
+      Set(4, Lit 1),
+      While(
+        Bin("<=", Bin("*", Var 3, Var 3), Var 2),
+        Seq [
+          If(Bin("==", Bin("%", Var 2, Var 3), Lit 0), Seq [ Set(4, Lit 0), Break () ], nil),
+          Set(3, Bin("+", Var 3, Lit 1))
+        ]
+      ),
+      If(Bin("==", Var 4, Lit 1), Set(1, Bin("+", Var 1, Lit 1)), nil)
+    ]
+  ),
+  Ret (Var 1)
+]
+-- Initialize `n = 2` before loop:
+let primes_entry = Seq [ Set(2, Lit 2), primes_ast ]
+
+fun q_primes(lim: int): int =
+  var cnt = 0; var n = 2
+  for n < lim do
+    var d = 2; var ok = 1
+    for d * d <= n do
+      if n % d == 0 then ok = 0; d = n end
+      d = d + 1
+    end
+    if ok == 1 then cnt = cnt + 1 end
+    n = n + 1
+  end
+  cnt
+end
+
+let ti_pr0 = @sys.clock ()
+let ri_pr = interp_ast(primes_entry, 5, [100000])
+let t_int_pr = @sys.clock () - ti_pr0
+if ri_pr != 9592 then @.error ("primes interp mismatch: " .. str ri_pr) end
+let tn_pr0 = @sys.clock (); let rn_pr = q_primes 100000; let t_nat_pr = @sys.clock () - tn_pr0
+if rn_pr != 9592 then @.error "primes native mismatch" end
+
+let jit_primes = vtrace_ast.fn([ root = primes_entry, arity = 1, nlocals = 5, cap = 4, warmup = 4, is_loop = is_loop_ast ], dyn_lang)
+let tc_pr0 = @sys.clock (); let rc_pr = jit_primes 100000; let t_cold_pr = @sys.clock () - tc_pr0
+let tw_pr0 = @sys.clock (); let rw_pr = jit_primes 100000; let t_warm_pr = @sys.clock () - tw_pr0
+if rc_pr != 9592 or rw_pr != 9592 then @.error "primes jit mismatch" end
+let st_pr = jit_primes:stats ()
+print ("  primes (< 100k)     = " .. str rw_pr ..
+       " | ast_interp=" .. ms_str t_int_pr ..
+       " | cold=" .. ms_str t_cold_pr ..
+       " | warm=" .. ms_str t_warm_pr ..
+       " | native=" .. ms_str t_nat_pr ..
+       " (" .. ratio_str(t_int_pr, t_warm_pr) .. " vs interp, " .. ratio_str(t_warm_pr, t_nat_pr) .. " of native)" ..
+       " [v=" .. str (st_pr.versions) .. ", fuse=" .. str (st_pr.fusions) .. ", flat=" .. str (st_pr.flat_fallbacks) .. "]")
+if SHOW then print "  --- Traces for primes (< 100k) ---"; jit_primes:show () end
+
+-- 2. Byte Sieve of Eratosthenes (`8192 x 500 -> 1899`, arity=1, 6 locals)
+let flags = grow.u8 8192
+let h_flags = Host flags
+let sieve_ast = Seq [
+  Set(1, Lit 0),
+  Set(2, Lit 0),
+  While(
+    Bin("<", Var 2, Var 0),
+    Seq [
+      Set(3, Lit 0),
+      For(Bin("<", Var 3, Lit 8192), Set(3, Bin("+", Var 3, Lit 1)), ASet(h_flags, Var 3, Lit 1)),
+      Set(1, Lit 0),
+      Set(3, Lit 0),
+      For(
+        Bin("<", Var 3, Lit 8192),
+        Set(3, Bin("+", Var 3, Lit 1)),
+        If(
+          Bin("==", AGet(h_flags, Var 3), Lit 1),
+          Seq [
+            Set(5, Bin("+", Bin("*", Var 3, Lit 2), Lit 3)),
+            Set(4, Bin("+", Var 3, Var 5)),
+            For(Bin("<", Var 4, Lit 8192), Set(4, Bin("+", Var 4, Var 5)), ASet(h_flags, Var 4, Lit 0)),
+            Set(1, Bin("+", Var 1, Lit 1))
+          ],
+          nil
+        )
+      ),
+      Set(2, Bin("+", Var 2, Lit 1))
+    ]
+  ),
+  Ret (Var 1)
+]
+
+fun q_sieve(niters: int): int =
+  var count = 0; var it = 0
+  for it < niters do
+    var i = 0
+    for i < 8192 do flags[i] = 1; i = i + 1 end
+    count = 0; i = 0
+    for i < 8192 do
+      if flags[i] == 1 then
+        let prime = i * 2 + 3
+        var k = i + prime
+        for k < 8192 do flags[k] = 0; k = k + prime end
+        count = count + 1
+      end
+      i = i + 1
+    end
+    it = it + 1
+  end
+  count
+end
+
+if interp_ast(sieve_ast, 6, [5]) != 1899 then @.error "sieve interp mismatch" end
+let ti_s0 = @sys.clock (); let _si5 = interp_ast(sieve_ast, 6, [5]); let t_int_s500 = (@sys.clock () - ti_s0) * 100.0
+let tn_s0 = @sys.clock (); let rn_s = q_sieve 500; let t_nat_s = @sys.clock () - tn_s0
+if rn_s != 1899 then @.error "sieve native mismatch" end
+let jit_sieve = vtrace_ast.fn([ root = sieve_ast, arity = 1, nlocals = 6, cap = 8, warmup = 2, is_loop = is_loop_ast ], dyn_lang)
+let tc_s0 = @sys.clock (); let rc_s = jit_sieve 500; let t_cold_s = @sys.clock () - tc_s0
+let tw_s0 = @sys.clock (); let rw_s = jit_sieve 500; let t_warm_s = @sys.clock () - tw_s0
+if rc_s != 1899 or rw_s != 1899 then @.error "sieve jit mismatch" end
+let st_s = jit_sieve:stats ()
+print ("  sieve (8192 x 500)  = " .. str rw_s ..
+       " | ast_interp~=" .. ms_str t_int_s500 ..
+       " | cold=" .. ms_str t_cold_s ..
+       " | warm=" .. ms_str t_warm_s ..
+       " | native=" .. ms_str t_nat_s ..
+       " (" .. ratio_str(t_int_s500, t_warm_s) .. " vs interp, " .. ratio_str(t_warm_s, t_nat_s) .. " of native)" ..
+       " [v=" .. str (st_s.versions) .. ", fuse=" .. str (st_s.fusions) .. ", flat=" .. str (st_s.flat_fallbacks) .. "]")
+if SHOW then print "  --- Traces for sieve (8192 x 500) ---"; jit_sieve:show () end
+
+-- 3. 3-Tier Polymorphic AST Loop (`int` + `dbl` + `str` -> `dyn` via `spec_type`)
+let poly_ast = Seq [
+  While(
+    Bin("<", Var 1, Var 2),
+    Seq [ Set(0, Bin("+", Var 0, Var 3)), Set(1, Bin("+", Var 1, Lit 1)) ]
+  ),
+  Ret (Var 0)
+]
+fun q_poly_i(acc0: int, lim: int, x: int): int =
+  var acc = acc0; var i = 0; for i < lim do acc = acc + x; i = i + 1 end; acc
+end
+fun q_poly_d(acc0: dbl, lim: int, x: dbl): dbl =
+  var acc = acc0; var i = 0; for i < lim do acc = acc + x; i = i + 1 end; acc
+end
+
+let ti_p0 = @sys.clock (); let _pi = interp_ast(poly_ast, 4, [0, 0, 200000, 3]); let t_int_p20m = (@sys.clock () - ti_p0) * 100.0
+let jit_poly = vtrace_ast.fn([ root = poly_ast, arity = 4, nlocals = 4, cap = 12, eager = true, is_loop = is_loop_ast ], poly_lang)
+let rp_ic = jit_poly(0, 0, 20000000, 3)
+let rp_dc = jit_poly(0.0, 0, 20000000, 0.5)
+let rp_sc = jit_poly("dyn_ok", 0, 0, 0)
+if rp_ic != 60000000 or rp_dc != 10000000.0 or rp_sc != "dyn_ok" then @.error "poly 3-type mismatch" end
+let tp_wi0 = @sys.clock (); let rp_iw = jit_poly(0, 0, 20000000, 3); let t_pw_i = @sys.clock () - tp_wi0
+let tp_wd0 = @sys.clock (); let rp_dw = jit_poly(0.0, 0, 20000000, 0.5); let t_pw_d = @sys.clock () - tp_wd0
+let tn_pi0 = @sys.clock (); let _npi = q_poly_i(0, 20000000, 3); let t_nat_pi = @sys.clock () - tn_pi0
+let tn_pd0 = @sys.clock (); let _npd = q_poly_d(0.0, 20000000, 0.5); let t_nat_pd = @sys.clock () - tn_pd0
+let st_p = jit_poly:stats ()
+print ("  poly_sum (20M i+d)  = " .. str rp_iw .. "/" .. str rp_dw .. "/" .. rp_sc ..
+       " | ast_interp~=" .. ms_str t_int_p20m ..
+       " | warm=" .. ms_str t_pw_i .. "+" .. ms_str t_pw_d ..
+       " | native=" .. ms_str t_nat_pi .. "+" .. ms_str t_nat_pd ..
+       " (" .. ratio_str(t_pw_i + t_pw_d, t_nat_pi + t_nat_pd) .. " of native)" ..
+       " [v=" .. str (st_p.versions) .. ", fuse=" .. str (st_p.fusions) .. ", flat=" .. str (st_p.flat_fallbacks) .. "]")
+if SHOW then print "  --- Traces for poly_sum ---"; jit_poly:show () end
+
+-- 4 & 5. Recursive AST Functions (`fib(35)` [arity=1, nlocals=3] & `ack(3, 9)`)
+let fib_ast = Seq [
+  If(Bin("<", Var 0, Lit 2), Ret (Var 0), nil),
+  Set(1, Call(nil, [ Bin("-", Var 0, Lit 1) ])),
+  Set(2, Call(nil, [ Bin("-", Var 0, Lit 2) ])),
+  Ret (Bin("+", Var 1, Var 2))
+]
+let ack_ast = Seq [
+  If(Bin("==", Var 0, Lit 0), Ret (Bin("+", Var 1, Lit 1)), nil),
+  If(Bin("==", Var 1, Lit 0), Ret (Call(nil, [ Bin("-", Var 0, Lit 1), Lit 1 ])), nil),
+  Ret (Call(nil, [ Bin("-", Var 0, Lit 1), Call(nil, [ Var 0, Bin("-", Var 1, Lit 1) ]) ]))
+]
+fun q_fib(n: int): int = if n < 2 then n else q_fib (n - 1) + q_fib (n - 2) end
+fun q_ack(m: int, n: int): int =
+  if m == 0 then n + 1 else if n == 0 then q_ack(m - 1, 1) else q_ack(m - 1, q_ack(m, n - 1)) end
+end
+
+if interp_ast(fib_ast, 3, [20]) != 6765 then @.error "fib interp mismatch" end
+let tn_f0 = @sys.clock (); let _nf = q_fib 35; let t_nat_f = @sys.clock () - tn_f0
+let jit_fib = vtrace_ast.fn([ root = fib_ast, arity = 1, nlocals = 3, cap = 4, eager = true ], dyn_lang)
+let tc_f0 = @sys.clock (); let rc_f = jit_fib 35; let t_cold_f = @sys.clock () - tc_f0
+let tw_f0 = @sys.clock (); let rw_f = jit_fib 35; let t_warm_f = @sys.clock () - tw_f0
+if rc_f != 9227465 or rw_f != 9227465 then @.error "fib jit mismatch" end
+let st_f = jit_fib:stats ()
+print ("  fib(35) [ar=1,loc=3]= " .. str rw_f .. " | native=" .. ms_str t_nat_f ..
+       " | cold=" .. ms_str t_cold_f .. " | warm=" .. ms_str t_warm_f ..
+       " (" .. ratio_str(t_warm_f, t_nat_f) .. " of native) [v=" .. str (st_f.versions) .. ", fuse=" .. str (st_f.fusions) .. ", flat=" .. str (st_f.flat_fallbacks) .. "]")
+if SHOW then print "  --- Traces for fib(35) ---"; jit_fib:show () end
+
+if interp_ast(ack_ast, 2, [3, 4]) != 125 then @.error "ack interp mismatch" end
+let tn_a0 = @sys.clock (); let _na = q_ack(3, 9); let t_nat_a = @sys.clock () - tn_a0
+let jit_ack = vtrace_ast.fn([ root = ack_ast, arity = 2, nlocals = 2, cap = 4, eager = true ], dyn_lang)
+let tc_a0 = @sys.clock (); let rc_a = jit_ack(3, 9); let t_cold_a = @sys.clock () - tc_a0
+let tw_a0 = @sys.clock (); let rw_a = jit_ack(3, 9); let t_warm_a = @sys.clock () - tw_a0
+if rc_a != 4093 or rw_a != 4093 then @.error "ack jit mismatch" end
+let st_a = jit_ack:stats ()
+print ("  ack(3, 9)           = " .. str rw_a .. " | native=" .. ms_str t_nat_a ..
+       " | cold=" .. ms_str t_cold_a .. " | warm=" .. ms_str t_warm_a ..
+       " (" .. ratio_str(t_warm_a, t_nat_a) .. " of native) [v=" .. str (st_a.versions) .. ", fuse=" .. str (st_a.fusions) .. ", flat=" .. str (st_a.flat_fallbacks) .. "]")
+if SHOW then print "  --- Traces for ack(3, 9) ---"; jit_ack:show () end
+
+-- 6. Mutual Recursion via Forward `let` Slots (`is_even` / `is_odd` + `sum_parity`)
+let is_even = vtrace_ast.slot 1
+let is_odd  = vtrace_ast.slot 1
+
+let even_ast = If(Bin("==", Var 0, Lit 0), Ret (Lit 1), Ret (Call(is_odd,  [ Bin("-", Var 0, Lit 1) ])))
+let odd_ast  = If(Bin("==", Var 0, Lit 0), Ret (Lit 0), Ret (Call(is_even, [ Bin("-", Var 0, Lit 1) ])))
+
+let _ = vtrace_ast.define(is_even, [ root = even_ast, nlocals = 1, cap = 4, eager = true ], dyn_lang)
+let _ = vtrace_ast.define(is_odd,  [ root = odd_ast,  nlocals = 1, cap = 4, eager = true ], dyn_lang)
+
+let sum_par_ast = Seq [
+  Set(2, Lit 0),
+  Set(3, Lit 0),
+  For(
+    Bin("<", Var 3, Var 0),
+    Set(3, Bin("+", Var 3, Lit 1)),
+    Seq [
+      Set(4, Lit 0),
+      For(
+        Bin("<=", Var 4, Var 1),
+        Set(4, Bin("+", Var 4, Lit 1)),
+        Set(2, Bin("+", Var 2, Call(is_even, [ Var 4 ])))
+      )
+    ]
+  ),
+  Ret (Var 2)
+]
+let sum_parity = vtrace_ast.fn([ root = sum_par_ast, arity = 2, nlocals = 5, cap = 4, warmup = 1, is_loop = is_loop_ast ], dyn_lang)
+
+var q_is_even = nil
+var q_is_odd  = nil
+q_is_even = fun(n: int): int do if n == 0 then 1 else q_is_odd (n - 1) end end
+q_is_odd  = fun(n: int): int do if n == 0 then 0 else q_is_even (n - 1) end end
+fun q_sum_parity(niters: int, lim: int): int =
+  var acc = 0; var it = 0
+  for it < niters do
+    var i = 0
+    for i <= lim do acc = acc + q_is_even i; i = i + 1 end
+    it = it + 1
+  end
+  acc
+end
+
+fun res_eo c = if c == is_even then [ root = even_ast, nlocals = 1 ] else [ root = odd_ast, nlocals = 1 ] end
+if interp_ast_with(sum_par_ast, 5, [2, 10], res_eo) != 12 then @.error "parity interp mismatch" end
+let ti_m0 = @sys.clock (); let _mi = interp_ast_with(sum_par_ast, 5, [4, 20], res_eo); let t_int_m = (@sys.clock () - ti_m0) * 50.0
+let tn_m0 = @sys.clock (); let rn_m = q_sum_parity(200, 20); let t_nat_m = @sys.clock () - tn_m0
+if rn_m != 2200 then @.error "parity native mismatch" end
+let tc_m0 = @sys.clock (); let rc_m = sum_parity(200, 20); let t_cold_m = @sys.clock () - tc_m0
+let tw_m0 = @sys.clock (); let rw_m = sum_parity(200, 20); let t_warm_m = @sys.clock () - tw_m0
+if rc_m != 2200 or rw_m != 2200 then @.error "parity jit mismatch" end
+let st_m1 = is_even:stats (); let st_m2 = is_odd:stats (); let st_m3 = sum_parity:stats ()
+let v_tot = st_m1.versions + st_m2.versions + st_m3.versions
+let f_tot = st_m1.fusions + st_m2.fusions + st_m3.fusions
+let fl_tot = st_m1.flat_fallbacks + st_m2.flat_fallbacks + st_m3.flat_fallbacks
+print ("  even/odd (200x20)   = " .. str rw_m ..
+       " | ast_interp~=" .. ms_str t_int_m ..
+       " | cold=" .. ms_str t_cold_m ..
+       " | warm=" .. ms_str t_warm_m ..
+       " | native=" .. ms_str t_nat_m ..
+       " (" .. ratio_str(t_int_m, t_warm_m) .. " vs interp, " .. ratio_str(t_warm_m, t_nat_m) .. " of native)" ..
+       " [v=" .. str v_tot .. ", fuse=" .. str f_tot .. ", flat=" .. str fl_tot .. "]")
+if SHOW then
+  print "  --- Traces for is_even / is_odd / sum_parity ---"
+  is_even:show (); is_odd:show (); sum_parity:show ()
+end

@@ -1,4 +1,4 @@
--- vm/jit/ctx.qz — Unified JIT Types (`Fact`, `VVal`, `PhysReg`, `VEntry`, `TraceOp`),
+-- vm/jit/ctx.qz — Unified JIT Types (`Fact`, `VVal`, `PhysReg`, `VEntry`, `RecOp`),
 -- Stencil Bindings & `JitCtx`
 
 import lib.c
@@ -32,36 +32,51 @@ fun emit_ctx () = c.within do
   enum RangeHiKind = [ RHI_MAX = 0, RHI_CONST = 1, RHI_SYM = 2, RHI_SYM_EQ = 3 ]
   enum LocKind  = [ LOC_DEAD = 0, LOC_CONST = 1, LOC_VOBJ = 2, LOC_REG = 3, LOC_VVIEW = 4, LOC_FP = 5, LOC_RET = 6 ]
   enum RepKind  = [ REP_BOX = 0, REP_INT = 1, REP_PTR = 2, REP_F = 3 ]
-  enum EmitTarget = [ EMIT_REAL = 0, EMIT_DISCARD = 1, EMIT_RECORD = 2 ]
+  enum EmitTarget = [ EMIT_REAL = 0, EMIT_DISCARD = 1 ]
   enum CompileMode = [ CM_LAZY = 0, CM_ANALYZE = 1, CM_EMIT = 2 ]
-  enum RegionKind  = [ RK_NONE = 0, RK_UNIT = 1, RK_SCC = 2 ]
+  enum RegionKind  = [ RK_NONE = 0, RK_UNIT = 1 ]
+  enum RecLinkKind = [ RL_NONE = 0, RL_VE = 1, RL_STUB = 2, RL_GTREE = 3, RL_CODE = 4 ]
+  enum UopCls = [
+    UC_PURE = 0, UC_MOV = 1, UC_CONV = 2, UC_GUARD = 3, UC_FP_LD = 4, UC_FP_ST = 5,
+    UC_FLD_LD = 6, UC_FLD_ST = 7, UC_GROW_LD = 8, UC_GROW_ST = 9,
+    UC_BRANCH = 10, UC_JMP = 11, UC_CALL_SYSV = 12, UC_BARRIER = 13
+  ]
   enum VObjKind = [ VK_CLO = 0, VK_LIST = 1, VK_OBJ = 2 ]
   enum StubKind = [
     SK_EDGE = 0, SK_PEEK = 1, SK_OVERFLOW = 2, SK_RETURN = 3, SK_ENTRY = 4,
     SK_ERR_CALL = 5, SK_ERR_ARITY = 6, SK_ERR_TYPE = 7, SK_ERR_BOUNDS = 8, SK_ERR_STACK = 9, SK_ERR_HOLE = 10,
-    SK_PATCH = 11, SK_ERR_NULL = 12, SK_GTREE = 13, SK_GTREE_MISS = 14, SK_CYCLE = 15
+    SK_PATCH = 11, SK_ERR_NULL = 12, SK_GTREE = 13, SK_GTREE_MISS = 14, SK_REVISIT = 15
   ]
-  enum PeekKind = [ PK_TAG = 1, PK_AUX = 2, PK_PROTO = 3, PK_VAL = 4 ]
-  enum TraceKind = [
-    TK_OTHER = 0,
-    TK_MOV_RR = 1, TK_FMOV = 2, TK_MOV_IMM = 3, TK_FMOV_IMM = 4,
-    TK_UNBOX_PTR = 5, TK_GUARD_INT = 6, TK_GUARD_GROW = 7, TK_GUARD_SHAPE = 8,
-    TK_GROW_LEN = 9, TK_STORE_FP = 10, TK_STORE_FP_F = 11, TK_STORE_FP_IMM = 12,
-    TK_LOAD_FP = 13, TK_LOAD_FP_F = 15,
-    TK_G2F = 16, TK_F2G = 18,
-    TK_BGE_RR = 19, TK_BGE_RI = 20,
-    TK_GROW_GET_F64 = 21, TK_GROW_GET_I32 = 22, TK_GROW_GET_U8 = 23,
-    TK_GROW_SET_F64 = 24, TK_GROW_SET_I32 = 25, TK_GROW_SET_U8 = 26,
-    TK_GROW_SET_I32_K = 27, TK_GROW_SET_U8_K = 28,
-    TK_FADD = 29, TK_FSUB = 30, TK_FMUL = 31, TK_FDIV = 32,
-    TK_FADD_K = 33, TK_FSUB_K = 34, TK_FMUL_K = 35, TK_FDIV_K = 36, TK_FNEG = 37,
-    TK_IADD = 38, TK_ISUB = 39, TK_IMUL = 40,
-    TK_IWADD = 41, TK_IWSUB = 42, TK_IWMUL = 43,
-    TK_IBAND = 44, TK_IBOR = 45, TK_IBXOR = 46,
-    TK_IADD_K = 47, TK_ISUB_K = 48, TK_IMUL_K = 49,
-    TK_IWADD_K = 50, TK_IWSUB_K = 51, TK_IWMUL_K = 52,
-    TK_IBAND_K = 53, TK_IBOR_K = 54, TK_IBXOR_K = 55,
-    TK_ISHL_K = 56, TK_ISHR_K = 57
+  enum SymKind = [
+    SYM_OPAQUE = 0, SYM_MOV = 1, SYM_MOV_IMM = 2, SYM_FMOV_IMM = 3, SYM_SWAP = 4, SYM_CONV = 5,
+    SYM_PRIM1 = 6, SYM_PRIM2 = 7, SYM_PRIM2_I = 8, SYM_PRIM2_K = 9, SYM_WRAPPED_INT = 10,
+    SYM_FP_LD = 11, SYM_FP_ST = 12, SYM_FP_ST_IMM = 13,
+    SYM_GUARD_TAG = 14, SYM_GUARD_SHAPE = 15, SYM_GUARD_SHAPE_K = 16, SYM_GUARD_GKIND = 17,
+    SYM_GUARD_META = 18, SYM_GUARD_PROTO = 19, SYM_GUARD_EQ_K = 20, SYM_GUARD_ACTOR_K = 21,
+    SYM_TEST_VAL_BIT = 22, SYM_TEST_SHAPE_BIT = 23,
+    SYM_SAVE_EPOCH_FP = 24, SYM_CHECK_EPOCH_FP = 25, SYM_BUMP_EPOCH = 26,
+    SYM_BR_CMP = 27, SYM_BR_TRUTHY = 28, SYM_BR_TAG = 29, SYM_BR_GKIND = 30, SYM_BR_META = 31, SYM_JMP = 32,
+    SYM_ALLOC_TABLE = 33, SYM_ALLOC_GROW = 34,
+    SYM_FLD_LD = 35, SYM_FLD_ST = 36, SYM_FLD_ST_K = 37,
+    SYM_GROW_LEN = 38, SYM_GROW_LD = 39, SYM_GROW_ST = 40,
+    SYM_CALL_STATIC = 41, SYM_TAILCALL_STATIC = 42, SYM_CALL_SYSV = 43,
+    SYM_PROLOGUE = 44, SYM_RET = 45, SYM_LOAD_GLOBAL = 46, SYM_STORE_GLOBAL = 47, SYM_LOAD_UPV = 48,
+    SYM_STR_EQ = 49, SYM_GUARD_ARITY = 50, SYM_ALLOC_CLO = 51
+  ]
+
+  define SF_IS_P      = 1
+  define SF_IS_IMM    = 2
+  define SF_IS_NEG    = 4
+  define SF_IS_F64    = 8
+  define SF_IS_TRUTHY = 16
+  define SF_IS_MUT    = 32
+  define SF_IS_NB     = 64
+  define SF_IS_K      = 128
+
+  enum ConvKind = [
+    CONV_NONE = 0, CONV_BOX_INT = 1, CONV_BOX_PTR = 2, CONV_UNBOX_PTR = 3, CONV_ZX_I32 = 4,
+    CONV_G2F = 5, CONV_F2G = 6, CONV_I2F = 7, CONV_F2I = 8,
+    CONV_BOX_CPTR = 9, CONV_BOX_BOOL = 10, CONV_BOX_I64 = 11, CONV_BOX_U64 = 12
   ]
 
   define VF_FRESH         = 1
@@ -92,7 +107,8 @@ fun emit_ctx () = c.within do
   define MAX_VOBJS        = 8
   define MAX_VOBJ_SLOTS   = 8
   define MAX_KSHAPES      = 8
-  define MAX_KFIELDS      = 6
+  define MAX_KFIELDS      = 8
+  define REC_BUF_CAP      = 512
   define JS_SCRATCH_CAP   = 8192
   define UBUF_CAP         = 8
   define UBUF_SLOTS       = 64
@@ -102,28 +118,40 @@ fun emit_ctx () = c.within do
   define IVER_BITS        = 16
   define INL_CNT_BITS     = 14
   define INL_CNT_SIZE     = 16384
-  define VREC_CAP         = 64
-  define VHOP_CAP         = 12
   define GTREE_MAX        = 32
   define GT_SHAPE         = 0
   define GT_VAL           = 1
-  define CYCLE_HOT_THRESH   = 8
-  define REG_MAX_NODES      = 64
-  define REG_NEST_MAX_NODES = 24
-  define REG_MAX_LEAVES     = 4
-  define REG_MAX_FIXUPS     = 512
-  define REG_MAX_ROUNDS     = 6
-  define MAX_GSLOTS         = 8
+  define PCF_CLO_LIVE       = 1
+  define PCF_IN_LOOP        = 2
+  define PCF_LOOP_HDR       = 4
+  define DEM_NONE           = 0
+  define DEM_INT            = 1
+  define DEM_F64            = 2
+  define DEM_PTR            = 4
+  define DEM_BOX            = 8
+  define UF_DST_F           = 1
+  define UF_S0_F            = 2
+  define UF_S1_F            = 4
+  define UF_S2_F            = 8
+  define UF_HAS_BAIL        = 16
+  define UF_HAS_GC          = 32
+  define UF_HOIST           = 64
+  define UF_RMW             = 128
+  define LOOP_MAX_VER       = 4
   define VE_MAX_IN_SITES    = 8
-  define VE_FALL_INPLACE    = 4
+  define VE_IS_ENTRY        = 1
+  define VE_IS_FUNC         = 2
+  define VE_FUNC_EPOCH_PURE = 4
   define VE_IS_VEC          = 8
+  define VE_VEC_TRIED       = 16
 
   struct JitStats = [
     versions = u64, stubs = u64, peeks = u64, overflows = u64, inlined = u64,
     resolves = u64, generic = u64, inplace = u64, capped = u64, words = u64,
-    ns = u64, splits = u64, vobj_new = u64, vobj_mat = u64, fused = u64, vec_loops = u64, cycles = u64, cycle_aborts = u64,
+    ns = u64, splits = u64, vobj_new = u64, vobj_mat = u64, fused = u64, vec_loops = u64, cycles = u64,
     gtrees = u64, promotes = u64, bounds_elided = u64, ovf_elided = u64,
-    sbbv_blocks = u64, sbbv_merges = u64, sbbv_pruned = u64
+    sbbv_blocks = u64, sbbv_merges = u64, sbbv_pruned = u64,
+    lm_agree = u64, lm_heur_only = u64, lm_mark_only = u64, lm_nomark = u64, lm_nomark_back = u64
   ]
 
   struct Fact = [ kind = u8, tag = u8, rinfo = u16, aux = u32 ]
@@ -165,99 +193,80 @@ fun emit_ctx () = c.within do
     depth = u8, idepth = u8, bias = u8, vspill = u8, fp_hwm = u8,
     entry = u8, nksh = u8, nkf = u8, nvobjs = u8, last_nrets = i8,
     ksh = arr KShape MAX_KSHAPES,
-    kf = arr KField MAX_KFIELDS,
     proto = ptr Proto, pc = u32,
-    ngs = u8, gs_dirty = u8,
     loc = arr VVal NLOC,
-    gs = arr VVal MAX_GSLOTS,
+    kf = arr KField MAX_KFIELDS,
     vobjs = arr VObj MAX_VOBJS,
     istack = arr IFrame MAX_INLINE_DEPTH
   ]
 
-  struct PeekObs = [
-    next   = ptr void,
-    proto  = ptr Proto,
-    pc     = u32,
-    slot   = u8,
-    kind   = u8,
-    tag    = u8,
-    idepth = u8,
-    val    = u64
+  struct UopMeta = [
+    tpl_idx = u16, cls = u8, flags = u8,
+    dst = i8, s0 = i8, s1 = i8, s2 = i8,
+    dst_rep = u8, s0_dem = u8, s1_dem = u8, s2_dem = u8,
+    sym_kind = u8, sym_aux = i8, sym_flags = u8, _sym_pad = u8
   ]
 
-  struct RegLeaf = [
-    code = ptr u8,
-    snap = ptr u8,
-    next = ptr void
+  struct RecOp = [
+    id      = i32,
+    pc      = u32,
+    qhint   = u8,
+    t_kind  = u8,
+    b_kind  = u8,
+    b2_kind = u8,
+    _pad    = u32,
+    a       = u64,
+    b       = u64,
+    c       = u64,
+    k64     = u64,
+    k64b    = u64,
+    t_ptr   = ptr void,
+    b_ptr   = ptr void,
+    b2_ptr  = ptr void
   ]
 
   struct VEntry = [
     code       = ptr u8,
+    cycle_code = ptr u8,
     proto      = ptr Proto,
     pc         = u32,
     idepth     = u8,
     flags      = u8,
-    nleaves    = u8,
     in_nsites  = u8,
-    leaves     = ptr RegLeaf,
-    next_fall  = ptr void,
-    next_taken = ptr void,
+    _pad1      = u8,
+    ops        = ptr RecOp,
+    nops       = u16,
+    loop_ver   = u16,
+    cyc_si     = ptr void,         -- one-shot SK_REVISIT stub shared by closing edges of this entry/header
     in_sites   = arr Site VE_MAX_IN_SITES,
-    peeks      = ptr PeekObs,
+    in_src_ve  = arr (ptr void) VE_MAX_IN_SITES,
     snap       = arr u8 1
   ]
 
-  struct RegNode = [
-    ve      = ptr VEntry,
-    proto   = ptr Proto,
-    pc      = u32,
-    idepth  = u8,
-    has_js  = u8,
-    joins   = u8,
-    in_deg  = u8,
-    fall_u  = i16,
-    taken_u = i16,
-    _pad    = i16,
-    code    = ptr u8
-  ]
-
-  struct RegFixup = [
-    site     = Site,
-    target_u = i16,
-    _pad     = u16
-  ]
-
-  struct RegGSlot = [
-    gid     = u8,
-    gkind   = u8,
-    active  = u8,
-    written = u8,
-    idx     = u32,
-    g_aux   = u32
-  ]
-
   struct StubInfo = [
-    kind = u8, nsites = u8, aux = u8, aux2 = u8, has_js = u8, src_dir = u8,
+    kind = u8, nsites = u8, aux = u8, aux2 = u8, has_js = u8, rec_slot = u8, rec_idx = u16,
     code = ptr u8, result = ptr u8, site0 = Site, more_sites = ptr Site,
     entry_proto = ptr Proto, proto = ptr Proto, pc = u32, aux_val = Val,
-    vhead = ptr void, src_ve = ptr void, fallback = ptr u8, snap = arr u8 1
+    vhead = ptr void, fallback = ptr u8, rec_ve = ptr VEntry, snap = arr u8 1
   ]
 
   struct GuardTree = [
-    root_site = Site,
-    reg       = u8,
-    is_p      = u8,
-    tag       = u8,
-    force_dbl = u8,
-    n         = u8,
-    kind      = u8,
-    green     = u8,
-    slot      = u8,
-    keys      = arr u64 GTREE_MAX,
-    targets   = arr (ptr u8) GTREE_MAX,
-    miss_stub = ptr StubInfo,
-    snap_len  = u32,
-    snap      = arr u8 1
+    root_site  = Site,
+    reg        = u8,
+    is_p       = u8,
+    tag        = u8,
+    force_dbl  = u8,
+    n          = u8,
+    kind       = u8,
+    green      = u8,
+    slot       = u8,
+    keys       = arr u64 GTREE_MAX,
+    targets    = arr (ptr u8) GTREE_MAX,
+    target_ves = arr (ptr VEntry) GTREE_MAX,
+    miss_stub  = ptr StubInfo,
+    code       = ptr u8,
+    snap_len   = u32,
+    snap       = arr u8 1
   ]
 
   fun pending_fields () =
@@ -267,23 +276,6 @@ fun emit_ctx () = c.within do
     fs
   end
   struct PendingOp = pending_fields ()
-
-  struct TraceOp = [
-    kind = u8, dst = i8, a = i8, b = i8, _pad = u32,
-    imm = u64, imm2 = u64
-  ]
-
-  struct VHead = [
-    addr = ptr u8,
-    head_stub = ptr void,
-    head_js = JitState,
-    iv = i8,
-    end_r = i8,
-    end_k = i32,
-    done = u8,
-    nhops = u8,
-    hops = arr TraceOp VHOP_CAP
-  ]
 
   struct Ctx = [
     js = ptr JitState,
@@ -388,57 +380,36 @@ fun emit_ctx () = c.within do
     prof_last_idx = i32,
     prof_last_fell = int,
     has_avx2 = int,
-    vh_pend_active = int, vh_pend_nops = int, vh_pend_addr = ptr u8, vh_pend_stub = ptr StubInfo,
-    vh_pend_js = JitState,
-    vh_pend_ops = arr TraceOp VHOP_CAP,
-    vrec_active = int, vrec_ok = int, vrec_n = int, vrec_vh = ptr VHead, vrec_wait_stub = ptr StubInfo,
-    vrec = arr TraceOp VREC_CAP,
-    vec_entry = ptr u8,
-    cur_ve = ptr VEntry, last_ve = ptr VEntry,
+    last_ve = ptr VEntry,
+    rec_ve = ptr VEntry, rec_n = int, rec_vec_only = u8, rec_buf = arr RecOp REC_BUF_CAP,
+    vec_entry = ptr u8, vec_ve = ptr VEntry, vec_b1_ve = ptr VEntry,
     compile_mode = u8, region_kind = u8,
-    cycle_head_js = JitState,
-    cycle_cur_ve = ptr VEntry,
     pins = ptr Val, npins = u32, cap_pins = u32,
-    emit_target = u8
-  ]
-
-  struct RegCtx = [
-    n          = int,
-    cur_u      = int,
-    hit0       = int,
-    failed     = int,
-    rpo_next_u = int,
-    rpo_n      = int,
-    nfixups    = int,
-    wq_head    = int,
-    wq_tail    = int,
-    ngslots    = int,
-    peel_mode  = u8,
-    has_back   = u8,
-    gslot_phase = u8,
-    gkind_bad  = u8,
-    cur_js     = ptr (const JitState),
-    back_js    = JitState,
-    nodes      = arr RegNode REG_MAX_NODES,
-    js         = arr JitState REG_MAX_NODES,
-    rpo        = arr i16 REG_MAX_NODES,
-    in_wq      = arr u8 REG_MAX_NODES,
-    wq         = arr i16 512,
-    fixups     = arr RegFixup REG_MAX_FIXUPS,
-    gslots          = arr RegGSlot MAX_GSLOTS,
-    gkind_read_gids = arr u8 8,
-    gkind_mut_gids  = arr u8 8,
-    gkind_dyn_read  = arr u8 8
+    emit_target = u8,
+    vstack = ptr QVerFrame,
+    vsp = u32,
+    vstack_cap = u32,
+    non_tail_calls = u32
   ]
 
   var pthread_mutex_t g_jit_mu = PTHREAD_MUTEX_INITIALIZER
   var JitCtx g_jit = zero
-  var RegCtx g_reg = zero
 
   inline static fun is_lazy(): int = int (g_jit.compile_mode == u8 CM_LAZY)
   inline static fun is_region(): int = int (g_jit.compile_mode != u8 CM_LAZY)
   inline static fun is_unit_region(): int = int (g_jit.compile_mode != u8 CM_LAZY and g_jit.region_kind == u8 RK_UNIT)
-  inline static fun is_scc_region(): int = int (g_jit.compile_mode != u8 CM_LAZY and g_jit.region_kind == u8 RK_SCC)
+  static fun js_in_loop(js: ptr (const JitState), target: u32): int =
+    if js.proto != null and js.proto.clo_live != null and (js.proto.clo_live[target] & u8 PCF_IN_LOOP) != u8 0 then
+      return 1
+    end
+    for fi in range(0, int (js.idepth)) do
+      let fr = (ptr (const IFrame)) (ref (js.istack[fi]))
+      if fr.proto != null and fr.proto.clo_live != null and (fr.proto.clo_live[fr.call_pc] & u8 PCF_IN_LOOP) != u8 0 then
+        return 1
+      end
+    end
+    0
+  end
   inline static fun is_analyze(): int = int (g_jit.compile_mode == u8 CM_ANALYZE)
   inline static fun is_emit(): int = int (g_jit.compile_mode == u8 CM_EMIT)
   inline static fun set_region_mode(cm: int, rk: int): void =
@@ -514,39 +485,7 @@ fun emit_ctx () = c.within do
     p
   end
 
-  static fun ve_record_peek(js: ptr (const JitState), slot: int, kind: int, tag: int, val: u64): void =
-    if is_scc_region() != 0 or g_jit.cur_ve == null or js == null then return end
-    let ve = g_jit.cur_ve
-    var int n = 0
-    var (ptr PeekObs) cur = ve.peeks
-    for cur != null do
-      if cur.proto == js.proto and cur.pc == js.pc and cur.idepth == js.idepth and
-         int (cur.slot) == slot and int (cur.kind) == kind then
-        return
-      end
-      n = n + 1
-      cur = (ptr PeekObs) (cur.next)
-    end
-    if n >= 16 then return end
-    let obs = (ptr PeekObs) (jit_alloc (sizeof PeekObs))
-    obs.proto = js.proto; obs.pc = js.pc; obs.slot = u8 slot; obs.kind = u8 kind
-    obs.tag = u8 tag; obs.idepth = js.idepth; obs.val = val
-    obs.next = (ptr void) (ve.peeks)
-    ve.peeks = obs
-  end
-
-  static fun cycle_find_peek(js: ptr (const JitState), slot: int, kind: int): ptr (const PeekObs) =
-    if is_scc_region() == 0 or g_jit.cycle_cur_ve == null or js == null then return null end
-    var (ptr (const PeekObs)) cur = g_jit.cycle_cur_ve.peeks
-    for cur != null do
-      if cur.proto == js.proto and cur.pc == js.pc and cur.idepth == js.idepth and
-         int (cur.slot) == slot and int (cur.kind) == kind then
-        return cur
-      end
-      cur = (ptr (const PeekObs)) (cur.next)
-    end
-    null
-  end
+  -- (PeekObs / cycle_find_peek removed: PE_HOT/PE_FROZEN compile online with live peeking!)
 
   inline static fun jit_may_pin_val(v: Val): int =
     if not (is_ptr v) then return 1 end
@@ -574,39 +513,53 @@ fun emit_ctx () = c.within do
     for i in range(u32 0, g_jit.npins) do
       mark (g_jit.pins[i])
     end
+    if g_jit.vstack != null then
+      for i in range(u32 0, g_jit.vsp) do
+        let c = g_jit.vstack[i].ctx
+        if c != null then
+          for k in range(0, int (c.nslots)) do
+            if c.slots[k].kind == u8 QCTX_GREEN_CONST and is_ptr (c.slots[k].val) then mark (c.slots[k].val) end
+          end
+          for k in range(0, int (c.nupv)) do
+            if c.upvs[k].kind == u8 QCTX_GREEN_CONST and is_ptr (c.upvs[k].val) then mark (c.upvs[k].val) end
+          end
+        end
+      end
+    end
+    if g_prog != null then
+      for i in range(0, g_prog.nprotos) do
+        let pq = g_prog.protos[i]
+        if pq != null and pq.qpe_cache != null then qpe_cache_visit_roots(pq, mark) end
+      end
+    end
   end
 
   raw.decl "static void ubuf_flush(void);"
-  raw.decl "static uint8_t* vec_try_emit(VHead* vh);"
+  raw.decl "static uint8_t* loop_try_vec_plain(VEntry* v0);"
+  raw.decl "static uint8_t* loop_try_vec_sbbv(VEntry* v0);"
   raw.decl "static uint32_t sbbv_cur_ver_ord(void);"
   raw.decl "static void sbbv_record_edge(JitState* dst_js, int kind);"
   raw.decl "static void sbbv_record_entry(const JitState* ek);"
   raw.decl "static int sbbv_want_tag(Ctx* cx, int idx, uint32_t pin_mask);"
   raw.decl "static void sbbv_emit_jump_to(Ctx* cx, JitState* dst_js);"
-  raw.decl "static uint8_t* sbbv_emit_branch_target(JitState* dst_js, StubInfo** out_si);"
+  raw.decl "static uint8_t* sbbv_emit_branch_target(JitState* dst_js, StubInfo** out_si, VEntry** out_ve);"
   raw.decl "static void sbbv_bind_site(Ctx* cx, JitState* dst_js, int site_kind);"
   raw.decl "static void sbbv_bind_entry_edge(const JitState* ek, int site_kind);"
   raw.decl "static void sbbv_compile_program(Program* p);"
   raw.decl "static uint8_t** sbbv_cold_cur(void);"
   raw.decl "static uint8_t** sbbv_cold_end(void);"
   raw.decl "static int sbbv_is_main_buf(void);"
-  raw.decl "static void sbbv_attach_vhead(const JitState* dst_js, VHead* vh);"
   raw.decl "static int qbin_is_recording(void);"
   raw.decl "static void qbin_on_emit_jit(const uint8_t* dst, int id, const uint64_t* hv, uint8_t qhint);"
   raw.decl "static void qbin_on_patch_site(const Site* s, const void* target);"
   raw.decl "static void qbin_on_stub_site(const StubInfo* si, const Site* s);"
   raw.decl "static void qbin_record_span(uintptr_t lo, uintptr_t hi);"
   raw.decl "static int has_any_green(const JitState* js);"
-  raw.decl "static void js_join(JitState* out, const JitState* a, const JitState* b, int is_scc);"
-  raw.decl "static void reg_flush_gslots(Ctx* cx);"
-  raw.decl "static void reg_flush_gslots_ex(Ctx* cx, const JitState* alt_js);"
-  raw.decl "static uint8_t* reg_emit_bail_flush_tramp(const JitState* cur_js, StubInfo* si);"
-  raw.decl "static void reg_gslot_note(JitState* js, int g_slot, uint32_t ek, uint32_t g_aux, uint32_t idx, int is_write);"
-  raw.decl "static void reg_gslot_ban_dyn(JitState* js, int g_slot, uint32_t ek, int is_write);"
-  raw.decl "static void reg_gslot_ban_kind(uint32_t ek);"
-  raw.decl "static void reg_gslot_ban_all(void);"
-  raw.decl "static int reg_gslot_find_active(const JitState* js, int g_slot, uint32_t ek, uint32_t idx);"
+  raw.decl "static void js_join(JitState* out, const JitState* a, const JitState* b);"
   raw.decl "static void recount_phys(JitState* js);"
+  raw.decl "static Site emit_jmp(const void* target);"
+  raw.decl "static void stub_site(StubInfo* si, Site s);"
+  raw.decl "static void* resolve_revisit(StubInfo* si, Val* regs, Val* fp, double* fregs, uint64_t t0_);"
 
   fun copy_frames_to js dst_n dst_arr =
     var u8 idep = js.idepth

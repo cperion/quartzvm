@@ -121,7 +121,7 @@ fun build_cli cfg =
         jit_sbbv = jit_sbbv, jit_sbbv_limit = jit_sbbv_limit, jit_aot_strict = jit_aot_strict,
         gc_stress = gc_stress, gc_audit = gc_audit, lang_nope = lang_nope,
         lang_check_mode = lang_check_mode, diag_pretty = diag_pretty,
-        sym_pe_budget = sym_pe_budget,
+        pe_budget = pe_budget,
         atoi = atoi, atol = atol
       ]
 
@@ -140,6 +140,7 @@ fun build_cli cfg =
           else if strcmp(argv[first_arg], "aot") == 0 then mode = 3; first_arg = first_arg + 1
           else if strcmp(argv[first_arg], "aot-prelude") == 0 then mode = 4; first_arg = first_arg + 1
           else if strcmp(argv[first_arg], "check") == 0 then mode = 2; first_arg = first_arg + 1
+          else if strcmp(argv[first_arg], "qir-test") == 0 then mode = 7; first_arg = first_arg + 1
           else if strcmp(argv[first_arg], "lsp") == 0 then mode = 0; first_arg = first_arg + 1; path = resolve_lsp_path(lsp_buf, sizeof lsp_buf) end
         end
       end
@@ -182,7 +183,7 @@ fun build_cli cfg =
         path = a
       end
 
-      if path == null and (not cfg.is_quartz or st.mode != 4) then show_usage stderr; return 2 end
+      if path == null and (not cfg.is_quartz or (st.mode != 4 and st.mode != 7)) then show_usage stderr; return 2 end
 
       if cfg.is_quartz then
         var (ptr FILE) qasm_out = null
@@ -200,6 +201,9 @@ fun build_cli cfg =
 
       bc_init ()
       gc_init ()
+      if cfg.is_quartz and st.mode == 7 then
+        return select(qir_selftest () != 0, 0, 1)
+      end
       if cfg.is_quartz then
         if st.mode == 0 or st.mode == 3 or st.mode == 4 or st.mode == 5 or st.mode == 6 then jit_init () end
       else
@@ -230,7 +234,7 @@ fun build_cli cfg =
         else if st.pe_override == 0 then lang_nope = 1
         else lang_nope = select(st.mode == 2, 1, 0) end
         if lang_nope == 0 and st.mode != 2 and st.pe_budget_set == 0 then
-          sym_pe_budget = 8
+          pe_budget = 8
         end
         let plen = strlen path
         let is_qasm = int (st.mode == 3 and plen >= usize 5 and strcmp(path + plen - usize 5, ".qasm") == 0)
@@ -238,7 +242,7 @@ fun build_cli cfg =
         if st.qasm_out != null and st.qasm_out != stdout then fclose (st.qasm_out) end
         if st.mode == 2 then
           if prog != null and st.pe_override != 0 then
-            let _ = sym_check prog
+            let _ = qir_pe_check prog
             raw.stmt ("(void)" .. _._c .. ";")
           end
           diag_end_collect ()
@@ -274,7 +278,7 @@ fun build_cli cfg =
       else if is_qb != 0 then
         if cfg.is_quartz then
           if st.pe_override == 0 then lang_nope = 1 else lang_nope = 0 end
-          if lang_nope == 0 and st.pe_budget_set == 0 then sym_pe_budget = 8 end
+          if lang_nope == 0 and st.pe_budget_set == 0 then pe_budget = 8 end
         end
         asm_begin path
         if cfg.is_quartz then lang_init_runtime () end
@@ -290,10 +294,11 @@ fun build_cli cfg =
       gc_enabled = 1
 
       let t0 = now_s ()
+      var Val rv = V_NIL
       if use_stack != 0 then svm_load prog
       else if is_qb == 0 then jit_load prog end
-      let _ = jit_run prog
-      raw.stmt ("(void)" .. _._c .. ";")
+      rv = jit_run prog
+      raw.stmt ("(void)" .. rv._c .. ";")
       let t1 = now_s ()
 
       if show_time != 0 then fprintf(stderr, "time: %.3f s\n", t1 - t0) end

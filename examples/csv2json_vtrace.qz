@@ -1,0 +1,740 @@
+-- examples/csv2json_vtrace.qz — VM-OOP RFC 4180 CSV -> JSON compiler built on `lib/vtrace`
+--
+-- Architecture (collaborating VM-objects inside one `vtrace.machine:`):
+--   1. `CsvReader`  : owns byte cursor `(pos, src, len)`, 256-byte classifiers, specialized field
+--                     scanners (`probe_kind`, `emit_plain`, `emit_int`, `emit_num`, `emit_bool`,
+--                     `emit_general`), and strict RFC 4180 delimiter checks (`expect_comma`,
+--                     `expect_eol`).
+--   2. `JsonWriter` : owns mutable `out` buffer (`string:new`), emitting keys/delimiters/values
+--                     via native `send` method calls.
+--   3. `RowSchema`  : parent coordinator owning compile-time column profile `fact prof`,
+--                     row states (`row_first`, `row_next`), and per-column CPS `label` ring
+--                     `col_states[0..ncols-1]`.
+--
+-- Row 0 learns each column's type profile (`? -> P|I|B|G`, downgrading `I -> N -> G` or
+-- `P|B -> G` on mismatch via `re_guard`); steady-state rows fuse into a single flat
+-- unrolled native loop over all columns with baked key prefixes and zero dispatch overhead.
+
+import lib.vtrace
+
+let HEX = "0123456789abcdef"
+
+fun fail(what: str, i: int) = @error ("csv2json: " .. what .. " at byte " .. str i)
+
+fun count_line(s: str, pos: int): int =
+  var line = 1
+  var p = 0
+  let lim = if pos < s.len then pos else s.len end
+  for p < lim do
+    let c = s[p]
+    if c == 13 then
+      line = line + 1
+      if p + 1 < lim and s[p + 1] == 10 then p = p + 1 end
+    else if c == 10 then
+      line = line + 1
+    end
+    p = p + 1
+  end
+  line
+end
+
+fun fail_expect_comma(s: str, i: int, n: int, got_cols: int, ncols: int) =
+  if i >= n or s[i] == 10 or s[i] == 13 then
+    let line = count_line(s, i)
+    @error ("csv2json: row " .. str line .. " has " .. str got_cols .. " fields, the header " .. str ncols .. " at byte 0")
+  else
+    fail("unexpected byte after a quoted field", i)
+  end
+end
+
+fun fail_more_fields(s: str, i: int) =
+  let line = count_line(s, i)
+  @error ("csv2json: row " .. str line .. " has more fields than the header at byte " .. str i)
+end
+
+fun make_safe_plain() =
+  let t = grow.u8 256
+  var b = 0
+  for b < 256 do
+    if b == 44 or b == 10 or b == 13 then
+      t[b] = 1
+    else if b < 32 or b == 34 or b == 92 then
+      t[b] = 2
+    else
+      t[b] = 0
+    end
+    b = b + 1
+  end
+  @.freeze t
+end
+
+-- First-byte field classifier: 0=plain str, 1=delimiter(null), 2=quote, 3=digit/'-', 4='t', 5='f'
+fun make_first_cls() =
+  let t = grow.u8 256
+  var b = 0
+  for b < 256 do
+    if b == 44 or b == 10 or b == 13 then
+      t[b] = 1
+    else if b == 34 then
+      t[b] = 2
+    else if (b >= 48 and b <= 57) or b == 45 then
+      t[b] = 3
+    else if b == 116 then
+      t[b] = 4
+    else if b == 102 then
+      t[b] = 5
+    else
+      t[b] = 0
+    end
+    b = b + 1
+  end
+  @.freeze t
+end
+
+let SAFE_PLAIN = make_safe_plain ()
+let FIRST_CLS  = make_first_cls ()
+
+fun put_escaped(out, c: int) =
+  if c == 34 then out:put "\\\""
+  else if c == 92 then out:put "\\\\"
+  else if c == 10 then out:put "\\n"
+  else if c == 13 then out:put "\\r"
+  else if c == 9 then out:put "\\t"
+  else if c == 8 then out:put "\\b"
+  else if c == 12 then out:put "\\f"
+  else
+    out:put "\\u00"
+    out:byte (HEX[c >> 4])
+    out:byte (HEX[c & 15])
+  end
+end
+
+fun put_string(out, s: str, a: int, b: int, quoted: bool) =
+  out:byte 34
+  var j = a
+  for j < b do
+    let c = s[j]
+    if c == 34 then
+      out:put "\\\""
+      if quoted then j = j + 1 end
+    else if c >= 32 and c != 92 then
+      out:byte c
+    else
+      put_escaped(out, c)
+    end
+    j = j + 1
+  end
+  out:byte 34
+end
+
+fun finish_plain_escaped(out, s: str, start: int, n: int): int =
+  var j = start
+  var done = false
+  for j < n and not done do
+    let c = s[j]
+    let cls = SAFE_PLAIN[c]
+    if cls == 0 then
+      out:byte c
+      j = j + 1
+    else if cls == 1 then
+      done = true
+    else
+      put_escaped(out, c)
+      j = j + 1
+    end
+  end
+  j
+end
+
+fun emit_plain_str(out, s: str, start: int, n: int): int =
+  out:byte 34
+  var j = start
+  for j < n and SAFE_PLAIN[s[j]] == 0 do
+    out:byte (s[j])
+    j = j + 1
+  end
+  if j < n and SAFE_PLAIN[s[j]] == 2 then
+    j = finish_plain_escaped(out, s, j, n)
+  end
+  out:byte 34
+  j
+end
+
+fun is_digit(c: int): bool = c >= 48 and c <= 57
+
+fun scan_number_end(s: str, i: int, n: int): int =
+  var j = i
+  if j < n and s[j] == 45 then j = j + 1 end
+  if j >= n or not is_digit (s[j]) then return -1 end
+  if s[j] == 48 then j = j + 1
+  else
+    for j < n and is_digit (s[j]) do j = j + 1 end
+  end
+  if j < n and s[j] == 46 then
+    j = j + 1
+    if j >= n or not is_digit (s[j]) then return -1 end
+    for j < n and is_digit (s[j]) do j = j + 1 end
+  end
+  if j < n and (s[j] == 101 or s[j] == 69) then
+    j = j + 1
+    if j < n and (s[j] == 43 or s[j] == 45) then j = j + 1 end
+    if j >= n or not is_digit (s[j]) then return -1 end
+    for j < n and is_digit (s[j]) do j = j + 1 end
+  end
+  if j == n then return j end
+  let c = s[j]
+  if c == 44 or c == 10 or c == 13 then j else -1 end
+end
+
+fun is_number(s: str, a: int, b: int): bool =
+  var j = a
+  if j < b and s[j] == 45 then j = j + 1 end
+  if j >= b or not is_digit (s[j]) then return false end
+  if s[j] == 48 then j = j + 1
+  else
+    for j < b and is_digit (s[j]) do j = j + 1 end
+  end
+  if j < b and s[j] == 46 then
+    j = j + 1
+    if j >= b or not is_digit (s[j]) then return false end
+    for j < b and is_digit (s[j]) do j = j + 1 end
+  end
+  if j < b and (s[j] == 101 or s[j] == 69) then
+    j = j + 1
+    if j < b and (s[j] == 43 or s[j] == 45) then j = j + 1 end
+    if j >= b or not is_digit (s[j]) then return false end
+    for j < b and is_digit (s[j]) do j = j + 1 end
+  end
+  j == b
+end
+
+fun is_word(s: str, a: int, b: int, w: str): bool =
+  if b - a != w.len then return false end
+  var k = 0
+  for k < w.len do
+    if s[a + k] != w[k] then return false end
+    k = k + 1
+  end
+  true
+end
+
+fun put_bytes(out, s: str, a: int, b: int) =
+  var j = a
+  for j < b do
+    out:byte (s[j])
+    j = j + 1
+  end
+end
+
+fun put_value(out, s: str, a: int, b: int, quoted: bool) =
+  if a == b then out:put "null"
+  else if is_word(s, a, b, "true") or is_word(s, a, b, "false") or is_number(s, a, b) then put_bytes(out, s, a, b)
+  else put_string(out, s, a, b, quoted) end
+end
+
+fun emit_field(out, s: str, i: int, n: int): int =
+  if i >= n then
+    out:put "null"
+    return i
+  end
+  let cls = FIRST_CLS[s[i]]
+  if cls == 0 then
+    return emit_plain_str(out, s, i, n)
+  else if cls == 1 then
+    out:put "null"
+    return i
+  else if cls == 2 then
+    var j = i + 1
+    var go = true
+    for go do
+      if j >= n then fail("unterminated quoted field", i) end
+      if s[j] == 34 then
+        if j + 1 < n and s[j + 1] == 34 then j = j + 2 else go = false end
+      else
+        j = j + 1
+      end
+    end
+    put_value(out, s, i + 1, j, true)
+    return j + 1
+  else if cls == 3 then
+    let j = scan_number_end(s, i, n)
+    if j >= 0 then
+      put_bytes(out, s, i, j)
+      return j
+    else
+      return emit_plain_str(out, s, i, n)
+    end
+  else if cls == 4 then
+    if i + 4 <= n and s[i + 1] == 114 and s[i + 2] == 117 and s[i + 3] == 101 and
+       (i + 4 == n or s[i + 4] == 44 or s[i + 4] == 10 or s[i + 4] == 13) then
+      out:put "true"
+      return i + 4
+    end
+    return emit_plain_str(out, s, i, n)
+  else
+    if i + 5 <= n and s[i + 1] == 97 and s[i + 2] == 108 and s[i + 3] == 115 and s[i + 4] == 101 and
+       (i + 5 == n or s[i + 5] == 44 or s[i + 5] == 10 or s[i + 5] == 13) then
+      out:put "false"
+      return i + 5
+    end
+    return emit_plain_str(out, s, i, n)
+  end
+end
+
+-- ── Header parser (returns data start byte offset and grow of pre-quoted `"k": ` strings) ──
+fun parse_header(s: str) =
+  let n = s.len
+  let raw_k = grow ()
+  var i = 0
+  var done = false
+  for i < n and not done do
+    var a = 0
+    var b = 0
+    var quoted = false
+    if s[i] == 34 then
+      var j = i + 1
+      var go = true
+      for go do
+        if j >= n then fail("unterminated quoted field", i) end
+        if s[j] == 34 then
+          if j + 1 < n and s[j + 1] == 34 then j = j + 2 else go = false end
+        else
+          j = j + 1
+        end
+      end
+      a = i + 1
+      b = j
+      quoted = true
+      i = j + 1
+    else
+      var j = i
+      for j < n and s[j] != 44 and s[j] != 10 and s[j] != 13 do j = j + 1 end
+      a = i
+      b = j
+      i = j
+    end
+
+    let k = string:new (b - a + 4)
+    put_string(k, s, a, b, quoted)
+    k:put ": "
+    raw_k:push k
+
+    if i >= n then
+      done = true
+    else
+      let c = s[i]
+      if c == 44 then
+        i = i + 1
+        if i == n then
+          raw_k:push "\"\": "
+          done = true
+        end
+      else if c == 10 or c == 13 then
+        if c == 13 then i = i + 1 end
+        if i < n and s[i] == 10 then i = i + 1 end
+        done = true
+      else
+        fail("unexpected byte after a quoted field", i)
+      end
+    end
+  end
+  if raw_k.len == 0 then return n, nil end
+  i, raw_k
+end
+
+fun repeat_char(ch: str, n: int): str =
+  let s = string:new n
+  var i = 0
+  for i < n do s:put ch; i = i + 1 end
+  s
+end
+
+fun replace_char(s: str, idx: int, ch: str): str =
+  let n = s.len
+  let out = string:new n
+  var i = 0
+  for i < n do
+    if i == idx then out:put ch else out:byte (s[i]) end
+    i = i + 1
+  end
+  out
+end
+
+-- ── VM-OOP CSV-to-JSON Compiler ──────────────────────────────────────────────────────────
+fun compile_csv_machine(raw_k: grow) =
+  let ncols = raw_k.len
+  let init_prof = repeat_char(if ncols <= 24 then "?" else "G" end, ncols)
+  let entry_ref = [ nil ]
+
+  let mach =
+    vtrace.with [ cap = 64, arity = 4, warmup = 1, max_nodes = 2048 ]:
+    machine:
+      -- Object 1: CsvReader — owns cursor `(pos, src, len)`, lookup tables, scanners, delimiters
+      fun mk_reader () =
+        reg pos = 0
+        reg src = 0
+        reg len = 0
+        let h_first_cls  = frozen_host FIRST_CLS
+        let h_safe_plain = frozen_host SAFE_PLAIN
+        let h_finish_esc = host finish_plain_escaped
+        let h_emit_field = host emit_field
+        let h_fail_comma = host fail_expect_comma
+        let h_fail_more  = host fail_more_fields
+        let h_fail       = host fail
+
+        fun probe_kind(target, on_kind) =
+          branch_to (pos >= len) target (fun _ do on_kind "G" end)
+          local cls = h_first_cls[src[pos]]
+          branch_to (cls == 0) target (fun _ do on_kind "P" end)
+          branch_to (cls == 3) target (fun _ do on_kind "I" end)
+          branch_to (cls == 4 or cls == 5) target (fun _ do on_kind "B" end)
+          on_kind "G"
+          goto target
+        end
+
+        fun emit_plain(writer, on_fail) =
+          re_guard (pos < len and h_first_cls[src[pos]] == 0):
+            on_fail ()
+          end
+          writer.put_byte 34
+          local j = pos
+          for j < len and h_safe_plain[src[j]] == 0 do
+            writer.put_byte (src[j])
+            j = j + 1
+          end
+          if j < len and h_safe_plain[src[j]] == 2 then
+            j = h_finish_esc(writer.raw (), src, j, len)
+          end
+          writer.put_byte 34
+          pos = j
+        end
+
+        fun emit_int(writer, on_fail) =
+          local j = pos
+          local ok = 1
+          if j < len and src[j] == 45 then j = j + 1 end
+          if j < len and src[j] == 48 then
+            j = j + 1
+          else if j < len and src[j] >= 49 and src[j] <= 57 then
+            j = j + 1
+            for j < len and src[j] >= 48 and src[j] <= 57 do j = j + 1 end
+          else
+            ok = 0
+          end
+          if ok == 1 and not (j == len or src[j] == 44 or src[j] == 10 or src[j] == 13) then
+            ok = 0
+          end
+          re_guard (ok == 1):
+            on_fail ()
+          end
+          local p = pos
+          for p < j do
+            writer.put_byte (src[p])
+            p = p + 1
+          end
+          pos = j
+        end
+
+        fun emit_num(writer, on_fail) =
+          local j = pos
+          local ok = 1
+          if j < len and src[j] == 45 then j = j + 1 end
+          if j < len and src[j] == 48 then
+            j = j + 1
+          else if j < len and src[j] >= 49 and src[j] <= 57 then
+            j = j + 1
+            for j < len and src[j] >= 48 and src[j] <= 57 do j = j + 1 end
+          else
+            ok = 0
+          end
+          if ok == 1 and j < len and src[j] == 46 then
+            j = j + 1
+            if j < len and src[j] >= 48 and src[j] <= 57 then
+              for j < len and src[j] >= 48 and src[j] <= 57 do j = j + 1 end
+            else
+              ok = 0
+            end
+          end
+          if ok == 1 and not (j == len or src[j] == 44 or src[j] == 10 or src[j] == 13) then
+            ok = 0
+          end
+          re_guard (ok == 1):
+            on_fail ()
+          end
+          local p = pos
+          for p < j do
+            writer.put_byte (src[p])
+            p = p + 1
+          end
+          pos = j
+        end
+
+        fun emit_bool(writer, on_fail) =
+          local is_t = pos + 4 <= len and src[pos] == 116 and src[pos + 1] == 114 and
+            src[pos + 2] == 117 and src[pos + 3] == 101 and
+            (pos + 4 == len or src[pos + 4] == 44 or src[pos + 4] == 10 or src[pos + 4] == 13)
+          local is_f = (not is_t) and pos + 5 <= len and src[pos] == 102 and src[pos + 1] == 97 and
+            src[pos + 2] == 108 and src[pos + 3] == 115 and src[pos + 4] == 101 and
+            (pos + 5 == len or src[pos + 5] == 44 or src[pos + 5] == 10 or src[pos + 5] == 13)
+          re_guard (is_t or is_f):
+            on_fail ()
+          end
+          local np = pos
+          if is_t then
+            writer.put_true ()
+            np = np + 4
+          else
+            writer.put_false ()
+            np = np + 5
+          end
+          pos = np
+        end
+
+        fun emit_general(writer) =
+          pos = h_emit_field(writer.raw (), src, pos, len)
+        end
+
+        fun expect_comma(col_after: int, total_cols: int) =
+          if pos >= len or src[pos] != 44 then
+            h_fail_comma(src, pos, len, col_after, total_cols)
+          end
+          pos = pos + 1
+        end
+
+        fun expect_eol(next_row_state) =
+          halt_if(pos >= len, 0)
+          local ch = src[pos]
+          local j  = pos
+          if ch == 13 then
+            j = j + 1
+            if j < len and src[j] == 10 then j = j + 1 end
+          else if ch == 10 then
+            j = j + 1
+          else if ch == 44 then
+            h_fail_more(src, j)
+          else
+            h_fail("unexpected byte after a quoted field", j)
+          end
+          pos = j
+          halt_if(pos >= len, 0)
+          goto next_row_state
+        end
+
+        def .probe_kind .emit_plain .emit_int .emit_num .emit_bool .emit_general .expect_comma .expect_eol end
+      end
+
+      -- Object 2: JsonWriter — owns output string buffer (4th entry arg)
+      fun mk_writer () =
+        reg out = 0
+        fun put_lit(s: str) = out:send("put", s)
+        fun put_byte b      = out:send("byte", b)
+        fun put_true ()     = out:send("put", "true")
+        fun put_false ()    = out:send("put", "false")
+        fun raw ()          = out
+        def .put_lit .put_byte .put_true .put_false .raw end
+      end
+
+      -- Object 3: RowSchema — parent coordinator wiring CPS column states & `fact prof`
+      fun mk_schema(keys: grow, rdr, wr) =
+        fact prof = init_prof
+        fun set_col_kind(c: int, nk: str) =
+          prof = replace_char(prof:get (), c, nk)
+        end
+
+        let k0_first = "[\n  {" .. keys[0]
+        let k0_next  = "},\n  {" .. keys[0]
+
+        label row_first = ()
+        label row_next  = ()
+        let col_states  = grow ()
+        var ci = 0
+        for ci < keys.len do col_states:push (label ()); ci = ci + 1 end
+
+        row_first:define fun () do
+          wr.put_lit k0_first
+          goto (col_states[0])
+        end
+
+        row_next:define fun () do
+          wr.put_lit k0_next
+          goto (col_states[0])
+        end
+
+        var c = 0
+        for c < keys.len do
+          let col = c
+          let cs  = col_states[col]
+          let has_next = col + 1 < keys.len
+          let next_cs  = if has_next then col_states[col + 1] else nil end
+          let next_k   = if has_next then ", " .. keys[col + 1] else "" end
+
+          cs:define fun () do
+            let p = prof:get ()
+            let k = p[col]
+            if k == 63 then        -- '?' : first-row column type probe (retries same column)
+              rdr.probe_kind(cs, fun nk do set_col_kind(col, nk) end)
+              return nil
+            else if k == 80 then   -- 'P' : plain unquoted string
+              rdr.emit_plain(wr, fun () do set_col_kind(col, "G") end)
+            else if k == 73 then   -- 'I' : JSON integer
+              rdr.emit_int(wr, fun () do set_col_kind(col, "N") end)
+            else if k == 78 then   -- 'N' : JSON decimal number
+              rdr.emit_num(wr, fun () do set_col_kind(col, "G") end)
+            else if k == 66 then   -- 'B' : JSON boolean
+              rdr.emit_bool(wr, fun () do set_col_kind(col, "G") end)
+            else                   -- 'G' : general RFC 4180 field
+              rdr.emit_general wr
+            end
+
+            if has_next then
+              rdr.expect_comma(col + 1, ncols)
+              wr.put_lit next_k
+              goto next_cs
+            else
+              rdr.expect_eol row_next
+            end
+          end
+
+          c = c + 1
+        end
+
+        row_first
+      end
+
+      let reader = mk_reader ()
+      let writer = mk_writer ()
+      entry_ref[0] = mk_schema(raw_k, reader, writer)
+    end
+    end
+
+  [ fn = mach:func (entry_ref[0]), machine = mach ]
+end
+
+-- ── Converter API ─────────────────────────────────────────────────────────────────────────
+fun csv_to_json(s: str): str =
+  let n = s.len
+  let out = string:new (n * 3 + 16)
+  let start, raw_k = parse_header s
+  if raw_k == nil or start >= n then
+    out:put "[]\n"
+    return out
+  end
+  let comp = compile_csv_machine raw_k
+  let fn = comp.fn
+  fn(start, s, n, out)
+  out:put "}\n]\n"
+  out
+end
+
+let HEADER_CACHE = []
+
+fun csv_to_json_cached(s: str): str =
+  let n = s.len
+  let out = string:new (n * 3 + 16)
+  let start, raw_k = parse_header s
+  if raw_k == nil or start >= n then
+    out:put "[]\n"
+    return out
+  end
+  let hkey = s:sub(0, start)
+  var comp = HEADER_CACHE[hkey]
+  if comp == nil then
+    comp = compile_csv_machine raw_k
+    HEADER_CACHE[hkey] = comp
+  end
+  let fn = comp.fn
+  fn(start, s, n, out)
+  out:put "}\n]\n"
+  out
+end
+
+-- ── Self-test & Inspection ────────────────────────────────────────────────────────────────
+fun run_selftest () =
+  var ok = 0
+  fun check(name: str, csv: str, expected: str) =
+    let got = csv_to_json csv
+    if got != expected then
+      @.error ("csv2json_vtrace selftest FAILED [" .. name .. "]:\ngot:\n" .. got .. "\nexpected:\n" .. expected)
+    end
+    let got_c = csv_to_json_cached csv
+    if got_c != expected then
+      @.error ("csv2json_vtrace cached selftest FAILED [" .. name .. "]")
+    end
+    ok = ok + 1
+  end
+
+  check("empty", "", "[]\n")
+  check("header_only_lf", "a,b,c\n", "[]\n")
+  check("header_only_eof", "a,b", "[]\n")
+  check("single_col", "id\n1\n-0\n42\n", "[\n  {\"id\": 1},\n  {\"id\": -0},\n  {\"id\": 42}\n]\n")
+  check("trailing_comma_eof", "a,b,\n1,2,", "[\n  {\"a\": 1, \"b\": 2, \"\": null}\n]\n")
+  check("crlf_trailing_empty", "a,b\r\n1,\r\n,2\r\n", "[\n  {\"a\": 1, \"b\": null},\n  {\"a\": null, \"b\": 2}\n]\n")
+  check("numbers_and_downgrade",
+    "k,v\nint,10\ndec,10.5\nsci,1e-5\nneg,-2.5E+3\nlead0,007\ndot0,0.\npdot,.5\ndash,2026-01-01\n",
+    "[\n  {\"k\": \"int\", \"v\": 10},\n  {\"k\": \"dec\", \"v\": 10.5},\n  {\"k\": \"sci\", \"v\": 1e-5},\n  {\"k\": \"neg\", \"v\": -2.5E+3},\n  {\"k\": \"lead0\", \"v\": \"007\"},\n  {\"k\": \"dot0\", \"v\": \"0.\"},\n  {\"k\": \"pdot\", \"v\": \".5\"},\n  {\"k\": \"dash\", \"v\": \"2026-01-01\"}\n]\n")
+  check("bools_and_downgrade",
+    "b,s\ntrue,hello\nfalse,\"world, ok\"\ntrueish,true\nfalsely,false\n",
+    "[\n  {\"b\": true, \"s\": \"hello\"},\n  {\"b\": false, \"s\": \"world, ok\"},\n  {\"b\": \"trueish\", \"s\": true},\n  {\"b\": \"falsely\", \"s\": false}\n]\n")
+  check("quoted_and_escapes",
+    "a,b\r\n\"\",\"\"\"hi\"\"\"\r\n\"line1\nline2\",\"123\"\r\n\"true\",\"\t\\x\"\r\n",
+    "[\n  {\"a\": null, \"b\": \"\\\"hi\\\"\"},\n  {\"a\": \"line1\\nline2\", \"b\": 123},\n  {\"a\": true, \"b\": \"\\t\\\\x\"}\n]\n")
+
+  print ("selftest passed: " .. str ok .. " cases (fresh + cached)")
+end
+
+-- ── CLI dispatch ──────────────────────────────────────────────────────────────────────────
+if @sys.args.len >= 1 then
+  let cmd = @sys.args[0]
+  if cmd == "show" then
+    let sample = "id,name,score,active,note\r\n1,Alice,9.5,true,\"vip\"\r\n2,Bob,10,false,\"multi\nline\"\r\n3,Chloé,7.25,true,\r\n4,Dmitri,8.5,false,ok\r\n5,Eve,11.0,true,ok\r\n"
+    let start, raw_k = parse_header sample
+    let comp = compile_csv_machine raw_k
+    let out = string:new 256
+    (comp.fn)(start, sample, sample.len, out)
+    out:put "}\n]\n"
+    print out
+    print ((comp.machine):show ())
+  else if cmd == "selftest" then
+    run_selftest ()
+  else if cmd == "bench" and @sys.args.len >= 2 then
+    let path = @sys.args[1]
+    let src = (@io.read_file path) def
+      fun Ok s = s
+      fun Err e = @error ("csv2json_vtrace: cannot read " .. path .. ": " .. str e)
+    end
+    var best_fresh = 1.0e9
+    var i = 0
+    for i < 5 do
+      let t = @sys.clock ()
+      let out = csv_to_json src
+      let dt = @sys.clock () - t
+      if dt < best_fresh then best_fresh = dt end
+      i = i + 1
+    end
+    var best_cached = 1.0e9
+    var out_c = ""
+    i = 0
+    for i < 5 do
+      let t = @sys.clock ()
+      out_c = csv_to_json_cached src
+      let dt = @sys.clock () - t
+      if dt < best_cached then best_cached = dt end
+      i = i + 1
+    end
+    let start, _ = parse_header src
+    let st = (HEADER_CACHE[src:sub(0, start)].machine):stats
+    print ("vtrace-fresh : " .. str (best_fresh * 1000.0) .. " ms, " .. str (dbl src.len / 1048576.0 / best_fresh) .. " MB/s")
+    print ("vtrace-cached: " .. str (best_cached * 1000.0) .. " ms, " .. str (dbl src.len / 1048576.0 / best_cached) .. " MB/s [out=" .. str out_c.len .. "B v=" .. str st.versions .. " fuse=" .. str st.fusions .. " refuse=" .. str st.refusions .. " flat=" .. str st.flat_fallbacks .. "]")
+  else if @sys.args.len >= 2 then
+    let src = (@io.read_file (@sys.args[0])) def
+      fun Ok s = s
+      fun Err e = @error ("csv2json_vtrace: cannot read " .. @sys.args[0] .. ": " .. str e)
+    end
+    let _ = @io.write_file (@sys.args[1]) (csv_to_json src)
+    nil
+  else
+    def .csv_to_json .csv_to_json_cached .compile_csv_machine end
+  end
+else
+  def .csv_to_json .csv_to_json_cached .compile_csv_machine end
+end

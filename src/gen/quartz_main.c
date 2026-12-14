@@ -58,42 +58,47 @@ int main(int argc, char **argv) {
               mode = 2;
               first_arg = first_arg + 1;
             } else {
-              if (strcmp(argv[first_arg], "lsp") == 0) {
-                mode = 0;
+              if (strcmp(argv[first_arg], "qir-test") == 0) {
+                mode = 7;
                 first_arg = first_arg + 1;
-                char *bp = lsp_buf;
-                size_t bz = sizeof(lsp_buf);
-                const char *out = "lib/lsp.qz";
-                FILE *probe = fopen(out, "rb");
-                if (probe != NULL) {
-                  fclose(probe);
-                } else {
-                  ptrdiff_t n = readlink("/proc/self/exe", bp, (size_t)(bz - 64));
-                  if (n > (ptrdiff_t)0) {
-                    bp[n] = (char)0;
-                    char *slash = strrchr(bp, (int)'/');
-                    if (slash != NULL) {
-                      slash[0] = (char)0;
-                      char tmp[1024] = {0};
-                      snprintf(tmp, sizeof(tmp), "%s/lib/lsp.qz", bp);
-                      FILE *p1 = fopen(tmp, "rb");
-                      if (p1 != NULL) {
-                        fclose(p1);
-                        snprintf(bp, (size_t)bz, "%s", tmp);
-                        out = bp;
-                      } else {
-                        snprintf(tmp, sizeof(tmp), "%s/../lib/lsp.qz", bp);
-                        FILE *p2 = fopen(tmp, "rb");
-                        if (p2 != NULL) {
-                          fclose(p2);
+              } else {
+                if (strcmp(argv[first_arg], "lsp") == 0) {
+                  mode = 0;
+                  first_arg = first_arg + 1;
+                  char *bp = lsp_buf;
+                  size_t bz = sizeof(lsp_buf);
+                  const char *out = "lib/lsp.qz";
+                  FILE *probe = fopen(out, "rb");
+                  if (probe != NULL) {
+                    fclose(probe);
+                  } else {
+                    ptrdiff_t n = readlink("/proc/self/exe", bp, (size_t)(bz - 64));
+                    if (n > (ptrdiff_t)0) {
+                      bp[n] = (char)0;
+                      char *slash = strrchr(bp, (int)'/');
+                      if (slash != NULL) {
+                        slash[0] = (char)0;
+                        char tmp[1024] = {0};
+                        snprintf(tmp, sizeof(tmp), "%s/lib/lsp.qz", bp);
+                        FILE *p1 = fopen(tmp, "rb");
+                        if (p1 != NULL) {
+                          fclose(p1);
                           snprintf(bp, (size_t)bz, "%s", tmp);
                           out = bp;
+                        } else {
+                          snprintf(tmp, sizeof(tmp), "%s/../lib/lsp.qz", bp);
+                          FILE *p2 = fopen(tmp, "rb");
+                          if (p2 != NULL) {
+                            fclose(p2);
+                            snprintf(bp, (size_t)bz, "%s", tmp);
+                            out = bp;
+                          }
                         }
                       }
                     }
                   }
+                  path = out;
                 }
-                path = out;
               }
             }
           }
@@ -166,7 +171,7 @@ int main(int argc, char **argv) {
       continue;
     }
     if (strncmp(a, "--pe-budget=", (size_t)12) == 0) {
-      sym_pe_budget = atoi(a + 12);
+      pe_budget = atoi(a + 12);
       pe_budget_set = 1;
       if (pe_override < 0) {
         pe_override = 1;
@@ -282,7 +287,7 @@ int main(int argc, char **argv) {
     }
     path = a;
   }
-  if ((path == NULL) && (mode != 4)) {
+  if ((path == NULL) && (mode != 4) && (mode != 7)) {
     show_usage(stderr);
     return 2;
   }
@@ -301,6 +306,9 @@ int main(int argc, char **argv) {
   }
   bc_init();
   gc_init();
+  if (mode == 7) {
+    return (qir_selftest() != 0) ? 0 : 1;
+  }
   if ((mode == 0) || (mode == 3) || (mode == 4) || (mode == 5) || (mode == 6)) {
     jit_init();
   }
@@ -335,7 +343,7 @@ int main(int argc, char **argv) {
       }
     }
     if ((lang_nope == 0) && (mode != 2) && (pe_budget_set == 0)) {
-      sym_pe_budget = 8;
+      pe_budget = 8;
     }
     size_t plen = strlen(path);
     int is_qasm = (int)((mode == 3) && (plen >= (size_t)5) && (strcmp(path + plen - (size_t)5, ".qasm") == 0));
@@ -351,7 +359,7 @@ int main(int argc, char **argv) {
     }
     if (mode == 2) {
       if ((prog != NULL) && (pe_override != 0)) {
-        int _ = sym_check(prog);
+        int _ = qir_pe_check(prog);
         (void)_;
       }
       diag_end_collect();
@@ -398,7 +406,7 @@ int main(int argc, char **argv) {
         lang_nope = 0;
       }
       if ((lang_nope == 0) && (pe_budget_set == 0)) {
-        sym_pe_budget = 8;
+        pe_budget = 8;
       }
       asm_begin(path);
       lang_init_runtime();
@@ -414,6 +422,7 @@ int main(int argc, char **argv) {
   gc_set_loading(0);
   gc_enabled = 1;
   double t0 = now_s();
+  Val rv = V_NIL;
   if (use_stack != 0) {
     svm_load(prog);
   } else {
@@ -421,8 +430,8 @@ int main(int argc, char **argv) {
       jit_load(prog);
     }
   }
-  Val _ = jit_run(prog);
-  (void)_;
+  rv = jit_run(prog);
+  (void)rv;
   double t1 = now_s();
   if (show_time != 0) {
     fprintf(stderr, "time: %.3f s\n", t1 - t0);

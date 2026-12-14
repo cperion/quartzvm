@@ -129,6 +129,9 @@ fun emit_lang_lex () = c.within do
       let tfid = src_intern_path fpath
       if tfid != u16 0 then obs_add_ref(imp_sp, mk_span(tfid, u32 0, u16 1), u32 0, u8 0) end
     end
+    let target_file = intern_file fpath
+    L.imp_from:push cur_file
+    L.imp_to:push target_file
     if already_imported fpath == 0 then
       L.imported:put(str_intern fpath, i32 1)
       lex_file_into fpath
@@ -425,13 +428,47 @@ fun emit_lang_lex () = c.within do
     push_tok eof
   end
 
+  static fun file_hook_mask(file: cstr): u32 =
+    if file == null then return u32 0 end
+    let p = L.file_hooks:get_ptr file
+    select(p != null, u32 (p[0]), u32 0)
+  end
+
+  static fun set_active_hooks(mask: u32): void =
+    L.active_hk = mask
+    LANG_SPEC.emit_apply_hook_mask L mask
+  end
+
   static fun scan_hooks(): void =
     for i in range(i32 0, L.toks.len) do
       if L.toks[i].k != TK_META then continue () end
+      var u32 bit = u32 0
       let m = L.toks[i].s
-      LANG_SPEC.emit_scan_hooks L m
+      LANG_SPEC.emit_hook_bit m bit
+      if bit != u32 0 then
+        let f = L.toks[i].file
+        if f != null then
+          let cur = file_hook_mask f
+          if (cur & bit) == u32 0 then L.file_hooks:put(f, i32 (cur | bit)) end
+        end
+      end
     end
-    LANG_SPEC.emit_hk_any L
+    var int changed = 1
+    for changed != 0 do
+      changed = 0
+      for e in range(i32 0, L.imp_from.len) do
+        let ff = L.imp_from[e]
+        let ft = L.imp_to[e]
+        let fm = file_hook_mask ff
+        let tm = file_hook_mask ft
+        let nm = fm | tm
+        if nm != fm then
+          L.file_hooks:put(ff, i32 nm)
+          changed = 1
+        end
+      end
+    end
+    set_active_hooks (file_hook_mask (L.path))
   end
 
   -- ==========================================================================

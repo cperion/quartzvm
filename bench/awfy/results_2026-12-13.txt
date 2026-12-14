@@ -1,0 +1,42 @@
+# AWFY, 2026-12-13 08:14:48; Design A (Lasso LBBV + SCC regions); best of up to 5 runs per cell, 1 s budget; ms
+# quartz 2625e32+uncommitted, PE budget 8; LuaJIT 2.1.1785763465; node v22.22.2; power profile low-power
+
+## scale 1 (standard sizes)
+benchmark   |  int-no int-sup   sup |  lj-off int/ljo ||  jit-no jit-sup   sup |  luajit  jit/lj ||     aot  aot/lj ||    node  jit/nd  aot/nd
+----------------------------------------------------------------------------------------------------------------------------------------------
+bounce      |   27.3m   27.3m 1.00x |   43.3m   1.59x ||   11.7m   11.3m 1.03x |    8.8m   0.78x ||   10.0m   0.88x ||  113.2m   9.99x  11.31x
+list        |   42.4m   33.3m 1.27x |   33.6m   1.01x ||   15.6m   15.0m 1.04x |   15.4m   1.03x ||   15.4m   1.00x ||  110.2m   7.35x   7.16x
+mandelbrot  |  142.3m  126.3m 1.13x |  212.9m   1.69x ||   52.1m   52.2m 1.00x |   46.7m   0.89x ||   51.5m   0.91x ||  149.6m   2.86x   2.90x
+nbody       |  272.4m  253.3m 1.08x |  425.5m   1.68x ||   37.8m   37.9m 1.00x |   43.1m   1.14x ||   36.0m   1.20x ||  137.7m   3.63x   3.82x
+permute     |   27.7m   25.7m 1.08x |   53.8m   2.09x ||    9.6m    9.5m 1.00x |    6.4m   0.67x ||    8.1m   0.79x ||  109.6m  11.48x  13.47x
+queens      |   28.4m   27.3m 1.04x |   34.0m   1.25x ||    8.3m    8.8m 0.94x |   10.8m   1.23x ||    8.4m   1.28x ||  112.1m  12.71x  13.30x
+sieve       |   26.7m   28.3m 0.94x |   39.1m   1.38x ||   10.3m   11.1m 0.93x |   11.4m   1.03x ||   11.0m   1.04x ||  111.5m  10.02x  10.18x
+storage     |   26.8m   24.7m 1.09x |  100.2m   4.06x ||   13.8m   14.0m 0.99x |   63.4m   4.54x ||   13.0m   4.87x ||  120.6m   8.64x   9.27x
+towers      |   57.2m   51.1m 1.12x |   94.0m   1.84x ||   16.6m   16.8m 0.99x |   21.8m   1.30x ||   16.3m   1.34x ||  116.9m   6.98x   7.16x
+richards    |   31.9m   28.1m 1.13x |   50.3m   1.79x ||   15.0m   14.9m 1.01x |   21.3m   1.43x ||   12.7m   1.69x ||  114.0m   7.65x   9.01x
+deltablue   |   49.4m   46.1m 1.07x |   17.3m   0.37x ||   40.1m   42.0m 0.95x |   16.2m   0.38x ||   33.5m   0.48x ||  118.0m   2.81x   3.53x
+json        |   31.8m   30.7m 1.04x |   28.8m   0.94x ||   24.5m   24.8m 0.99x |   23.4m   0.95x ||   21.1m   1.11x ||  112.2m   4.53x   5.33x
+cd          |  287.3m  251.3m 1.14x |  428.3m   1.70x ||  112.5m  113.9m 0.99x |  242.5m   2.13x ||  103.9m   2.33x ||  159.7m   1.40x   1.54x
+havlak      | 1133.8m 1050.7m 1.08x | 2613.9m   2.49x ||  543.0m  542.5m 1.00x | 2069.3m   3.81x ||  518.7m   3.99x ||  303.3m   0.56x   0.58x
+----------------------------------------------------------------------------------------------------------------------------------------------
+geomean     |                 1.08x |           1.51x ||                 0.99x |           1.23x ||           1.33x ||           4.94x   5.37x
+
+## scale 10 (steady state)
+benchmark   |  int-no int-sup   sup |  lj-off int/ljo ||  jit-no jit-sup   sup |  luajit  jit/lj ||     aot  aot/lj ||    node  jit/nd  aot/nd
+----------------------------------------------------------------------------------------------------------------------------------------------
+bounce      |    nanm    nanm  nanx |    nanm    nanx ||   50.8m   50.8m 1.00x |   54.9m   1.08x ||   49.2m   1.11x ||  129.3m   2.54x   2.63x
+list        |    nanm    nanm  nanx |    nanm    nanx ||   81.3m   76.6m 1.06x |  134.4m   1.75x ||   75.4m   1.78x ||  136.7m   1.78x   1.81x
+mandelbrot  |    nanm    nanm  nanx |    nanm    nanx ||  477.8m  477.6m 1.00x |  454.8m   0.95x ||  477.8m   0.95x ||  532.7m   1.12x   1.12x
+nbody       |    nanm    nanm  nanx |    nanm    nanx ||  334.2m  331.7m 1.01x |  417.9m   1.26x ||  331.8m   1.26x ||  336.0m   1.01x   1.01x
+permute     |    nanm    nanm  nanx |    nanm    nanx ||   53.2m   52.8m 1.01x |   34.0m   0.64x ||   52.8m   0.64x ||  151.0m   2.86x   2.86x
+queens      |    nanm    nanm  nanx |    nanm    nanx ||   39.8m   39.9m 1.00x |   70.4m   1.76x ||   39.8m   1.77x ||  144.6m   3.62x   3.63x
+sieve       |    nanm    nanm  nanx |    nanm    nanx ||   62.4m   63.8m 0.98x |   76.8m   1.20x ||   63.2m   1.21x ||  152.1m   2.38x   2.41x
+storage     |    nanm    nanm  nanx |    nanm    nanx ||   89.2m   88.7m 1.01x |  585.7m   6.60x ||   88.4m   6.63x ||  209.7m   2.36x   2.37x
+towers      |    nanm    nanm  nanx |    nanm    nanx ||   97.9m   93.7m 1.05x |  176.1m   1.88x ||   92.6m   1.90x ||  185.7m   1.98x   2.01x
+richards    |    nanm    nanm  nanx |    nanm    nanx ||   65.0m   63.6m 1.02x |  192.2m   3.02x ||   60.0m   3.20x ||  133.2m   2.09x   2.22x
+deltablue   |    nanm    nanm  nanx |    nanm    nanx ||   52.5m   53.8m 0.98x |   97.1m   1.80x ||   45.3m   2.14x ||  132.7m   2.47x   2.93x
+json        |    nanm    nanm  nanx |    nanm    nanx ||   41.4m   42.4m 0.98x |   91.2m   2.15x ||   38.5m   2.37x ||  143.6m   3.39x   3.73x
+cd          |    nanm    nanm  nanx |    nanm    nanx ||  502.9m  506.2m 0.99x | 2096.2m   4.14x ||  498.8m   4.20x ||  431.2m   0.85x   0.86x
+havlak      |    nanm    nanm  nanx |    nanm    nanx || 4898.5m 4886.6m 1.00x | 21345.2m   4.37x || 4771.1m   4.47x || 1535.2m   0.31x   0.32x
+----------------------------------------------------------------------------------------------------------------------------------------------
+geomean     |                  nanx |            nanx ||                 1.01x |           1.90x ||           1.96x ||           1.76x   1.82x

@@ -34,6 +34,7 @@ c.unit bc_verify = do
   include std.string
 
   grow_vec VecU8  = u8
+  grow_vec VecI32 = i32
   grow_vec VecU32 = u32
   grow_vec VecU64 = u64
 
@@ -261,7 +262,8 @@ c.unit bc_verify = do
           if cls_where cls (do(k) k.jump == "cond") then succ[ns] = next; ns = ns + 1 end
         else
           if isstart[t] == u8 0 then vfail_fn(pv, pc, "bad branch target") end
-          if u32 t <= pc then
+          let is_back = select(pv.lmark != null, int ((pv.lmark[pc] & u8 LMARK_BACK) != u8 0), int (u32 t <= pc))
+          if is_back != 0 then
             var int has_idx = 0
             var u32 q = u32 t
             for q <= pc do
@@ -321,18 +323,18 @@ c.unit bc_verify = do
         var u8 cout = 0
         if cls_where cls (do(k) k.jump != nil) then
           let t = u32 (i64 next + i64 (ins.a))
-          out = out | pv.live[t]; rout = rout | pv.ret_live[t]; lout = lout | pv.loc_live[t]; cout = cout | pv.clo_live[t]
+          out = out | pv.live[t]; rout = rout | pv.ret_live[t]; lout = lout | pv.loc_live[t]; cout = cout | (pv.clo_live[t] & u8 1)
           if cls_where cls (do(k) k.jump == "cond") then
             out = out | pv.live[next]; rout = rout | pv.ret_live[next]; lout = lout | pv.loc_live[next]
-            cout = cout | pv.clo_live[next]
+            cout = cout | (pv.clo_live[next] & u8 1)
           end
         else if not (cls_where cls (do(k) k.ret != nil or k.tail == true or k.name == "patch")) then
-          out = pv.live[next]; rout = pv.ret_live[next]; lout = pv.loc_live[next]; cout = pv.clo_live[next]
+          out = pv.live[next]; rout = pv.ret_live[next]; lout = pv.loc_live[next]; cout = pv.clo_live[next] & u8 1
         end
 
-        -- the running closure is live while a GETU can still be reached
-        let cin = cout | u8 (select(cls == CLS_GETU, 1, 0))
-        if cin != pv.clo_live[pc] then pv.clo_live[pc] = cin; changed = 1 end
+        -- the running closure is live while a GETU can still be reached (bit 0 of clo_live)
+        let cin = (cout & u8 1) | u8 (select(cls == CLS_GETU, 1, 0))
+        if cin != (pv.clo_live[pc] & u8 1) then pv.clo_live[pc] = (pv.clo_live[pc] & u8 (~1)) | cin; changed = 1 end
 
         var u8 use_m = 0
         var u8 def_m = 0
@@ -387,6 +389,74 @@ c.unit bc_verify = do
     nil
   end
 
+  -- Natural-loop membership & headers stored in `clo_live[pc]` bits 1 (`PCF_IN_LOOP`) & 2 (`PCF_LOOP_HDR`).
+  fun verify_loops(p, start_pc, n, sc) = c.within do
+    let pv = p; let spv = start_pc; let nv = n; let scv = sc
+    let seen = scv.seen; let isstart = scv.isstart; let work = scv.work
+    let cnt = i32 (nv + u32 1)
+    let ecap = cnt * i32 2 + i32 4
+    var phead = grow_on S0 VecI32 cnt;  phead:resize_zero cnt
+    for i in range(0, cnt) do phead.data[i] = i32 (-1) end
+    var pfrom = grow_on S0 VecU32 ecap; pfrom:resize_zero ecap
+    var pnext = grow_on S0 VecI32 ecap; pnext:resize_zero ecap
+    var bsrc  = grow_on S0 VecU32 cnt;  bsrc:resize_zero cnt
+    var bdst  = grow_on S0 VecU32 cnt;  bdst:resize_zero cnt
+    var vis   = grow_on S0 VecI32 cnt;  vis:resize_zero cnt
+    var i32 ne = i32 0; var i32 nb = i32 0
+    for pc in range(spv, nv) do
+      if isstart[pc] == u8 0 or seen[pc] == u8 0 then continue () end
+      let ins = bc_decode(pv.code, pc)
+      let cls = int (bc_info[ins.op].cls)
+      let next = pc + u32 (ins.len)
+      if cls_where cls (do(k) k.jump != nil) then
+        let t = u32 (i64 next + i64 (ins.a))
+        let is_back = select(pv.lmark != null, int ((pv.lmark[pc] & u8 LMARK_BACK) != u8 0), int (t <= pc))
+        if is_back != 0 then
+          if nb < cnt then bsrc.data[nb] = pc; bdst.data[nb] = t; nb = nb + i32 1 end
+        end
+        if t >= spv and t < nv and ne < ecap then
+          pfrom.data[ne] = pc; pnext.data[ne] = phead.data[t]; phead.data[t] = ne; ne = ne + i32 1
+        end
+        if cls_where cls (do(k) k.jump == "cond") and next < nv and ne < ecap then
+          pfrom.data[ne] = pc; pnext.data[ne] = phead.data[next]; phead.data[next] = ne; ne = ne + i32 1
+        end
+      else if cls == CLS_TAILCALL_STATIC then
+        if spv == u32 0 and is_obj (pv.consts[ins.a]) OBJ_CLOSURE and (as_ptr ObjClosure (pv.consts[ins.a])).proto == pv then
+          if nb < cnt then bsrc.data[nb] = pc; bdst.data[nb] = u32 0; nb = nb + i32 1 end
+        end
+      else if not (cls_where cls (do(k) k.ret != nil or k.tail == true or k.name == "patch")) then
+        if next < nv and ne < ecap then
+          pfrom.data[ne] = pc; pnext.data[ne] = phead.data[next]; phead.data[next] = ne; ne = ne + i32 1
+        end
+      end
+    end
+    for k in range(i32 0, nb) do
+      let b = bsrc.data[k]; let h = bdst.data[k]; let mark = k + i32 1
+      pv.clo_live[h] = pv.clo_live[h] | u8 6
+      pv.clo_live[b] = pv.clo_live[b] | u8 2
+      if h >= spv and h < nv then vis.data[h] = mark end
+      if b != h then
+        var int nw = 1
+        work[0] = b; vis.data[b] = mark
+        for nw != 0 do
+          nw = nw - 1
+          let u = work[nw]
+          var i32 e = phead.data[u]
+          for e >= i32 0 do
+            let pr = pfrom.data[e]
+            if vis.data[pr] != mark then
+              vis.data[pr] = mark
+              pv.clo_live[pr] = pv.clo_live[pr] | u8 2
+              work[nw] = pr; nw = nw + 1
+            end
+            e = pnext.data[e]
+          end
+        end
+      end
+    end
+    nil
+  end
+
   export fun bc_verify_proto(p: ptr Proto, nglobals: u32): void =
     let n = p.ncode
     free_proto_verify_arrays p
@@ -423,6 +493,7 @@ c.unit bc_verify = do
       ]
       verify_forward(p, u32 0, n, nglobals, u8 ((u32 1 << p.nargs) - u32 1), ref sc)
       verify_liveness(p, u32 0, n, ref sc)
+      verify_loops(p, u32 0, n, ref sc)
     end
   end
 
@@ -458,6 +529,7 @@ c.unit bc_verify = do
       ]
       verify_forward(p, start_pc, n, nglobals, def0, ref sc)
       verify_liveness(p, start_pc, n, ref sc)
+      verify_loops(p, start_pc, n, ref sc)
     end
   end
 end

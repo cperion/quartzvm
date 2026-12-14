@@ -47,8 +47,8 @@ let JIT_GLOBALS = [
   [ "str_at_eq",   ABI.T_BuiltinFn ],         -- `string`'s @eq / @ne: inline compares (string_cmp)
   [ "str_at_ne",   ABI.T_BuiltinFn ],
   [ "vm_freeze_builtin",    ABI.T_BuiltinFn ],
-  [ "vm_jit_merge_builtin", ABI.T_BuiltinFn ],
-  [ "vm_promote_builtin",   ABI.T_BuiltinFn ]
+  [ "vm_interpret_builtin", ABI.T_BuiltinFn ],
+  [ "vm_stable_builtin",   ABI.T_BuiltinFn ]
 ]
 
 let INTRINSICS = OP_SPEC.INTRINSICS
@@ -57,6 +57,8 @@ for g in JIT_GLOBALS do jbind (g[0]) (c.ext_var(g[0], g[1])) end
 
 let JIT_FNS = [
   [ "prim_select",   fun (c.int, c.int, c.int, c.int, c.ptr T_PrimSel): c.int ],
+  [ "prim_fold1",    fun (c.int, T_VAL, c.ptr T_VAL): c.int ],
+  [ "prim_fold2",    fun (c.int, T_VAL, T_VAL, c.ptr T_VAL): c.int ],
   [ "prim_mirror",   fun (c.int): c.int ],
   [ "prim_ineg",     fun (c.int): c.int ],
   [ "uop_format",    fun (c.int, c.ptr c.char, c.usize): c.void ],
@@ -101,6 +103,7 @@ fun UFG b f g            = b + f * NREGS_I + g
 fun UGF b g f            = b + g * NFREGS_I + f
 fun UFF b f h            = b + f * NFREGS_I + h
 fun UFFF b d a x         = b + (d * NFREGS_I + a) * NFREGS_I + x
+fun UGFF b d a x         = b + (d * NFREGS_I + a) * NFREGS_I + x
 fun UFGG b f a x         = b + (f * NREGS_I + a) * NREGS_I + x
 fun UGGF b d a f         = b + (d * NREGS_I + a) * NFREGS_I + f
 fun UFFG b d a s         = b + (d * NFREGS_I + a) * NREGS_I + s
@@ -148,7 +151,7 @@ end
 -- ============================================================================
 let FU_SHAPE = [
   u0 = grow (), u1 = ["R"], u2 = ["R", "R"], u3 = ["R", "R", "R"], u1f = ["F"], uff = ["F", "F"], ufff = ["F", "F", "F"],
-  ufg = ["F", "R"], ugf = ["R", "F"], ufgg = ["F", "R", "R"], uggf = ["R", "R", "F"], uffg = ["F", "F", "R"],
+  ugff = ["R", "F", "F"], ufg = ["F", "R"], ugf = ["R", "F"], ufgg = ["F", "R", "R"], uggf = ["R", "R", "F"], uffg = ["F", "F", "R"],
   ugfff = ["R", "F", "F", "F"] ]
 fun fu_radix d = if d == "R" then NREGS_I else NFREGS_I end
 fun fu_prod ds from =
@@ -415,109 +418,6 @@ let FUSION = fusion_rules do
 end
 
 -- ============================================================================
--- Declarative `TraceOp` Decoder for Loop Vectorizer (`vm/jit/vec.qz`)
--- ============================================================================
-let TRACE_OPS = [
-  [ op = "MOV_RR",         shape = "u2",   kind = "TK_MOV_RR",         imm = nil   ],
-  [ op = "FMOV",           shape = "uff",  kind = "TK_FMOV",           imm = nil   ],
-  [ op = "MOV_IMM",        shape = "u1",   kind = "TK_MOV_IMM",        imm = "K64" ],
-  [ op = "FMOV_IMM",       shape = "u1f",  kind = "TK_FMOV_IMM",       imm = "K64" ],
-  [ op = "UNBOX_PTR",      shape = "u1",   kind = "TK_UNBOX_PTR",      imm = nil   ],
-  [ op = "GUARD_INT",      shape = "u1",   kind = "TK_GUARD_INT",      imm = nil   ],
-  [ op = "GUARD_GROW",     shape = "u1",   kind = "TK_GUARD_GROW",     imm = nil   ],
-  [ op = "GUARD_SHAPE",    shape = "u1",   kind = "TK_GUARD_SHAPE",    imm = "A"   ],
-  [ op = "GUARD_SHAPE_P",  shape = "u1",   kind = "TK_GUARD_SHAPE",    imm = "A"   ],
-  [ op = "GROW_LEN",       shape = "u2",   kind = "TK_GROW_LEN",       imm = nil   ],
-  [ op = "STORE_FP",       shape = "u1",   kind = "TK_STORE_FP",       imm = "A"   ],
-  [ op = "STORE_FP_I",     shape = "u1",   kind = "TK_STORE_FP",       imm = "A"   ],
-  [ op = "STORE_FP_P",     shape = "u1",   kind = "TK_STORE_FP",       imm = "A"   ],
-  [ op = "STORE_FP_F",     shape = "u1f",  kind = "TK_STORE_FP_F",     imm = "A"   ],
-  [ op = "STORE_FP_IMM",   shape = "u0",   kind = "TK_STORE_FP_IMM",   imm = "AK"  ],
-  [ op = "LOAD_FP",        shape = "u1",   kind = "TK_LOAD_FP",        imm = "A"   ],
-  [ op = "LOAD_FP_P",      shape = "u1",   kind = "TK_LOAD_FP",        imm = "A"   ],
-  [ op = "LOAD_FP_F",      shape = "u1f",  kind = "TK_LOAD_FP_F",      imm = "A"   ],
-  [ op = "G2F",            shape = "ufg",  kind = "TK_G2F",            imm = nil   ],
-  [ op = "F2G",            shape = "ugf",  kind = "TK_F2G",            imm = nil   ],
-  [ op = "BGE_RR",         shape = "u2",   kind = "TK_BGE_RR",         imm = nil   ],
-  [ op = "BGE_RI",         shape = "u1",   kind = "TK_BGE_RI",         imm = "A"   ],
-  [ op = "GROW_GET_F64",   shape = "ufgg", kind = "TK_GROW_GET_F64",   imm = nil   ],
-  [ op = "GROW_GET_I32",   shape = "u3",   kind = "TK_GROW_GET_I32",   imm = nil   ],
-  [ op = "GROW_GET_U8",    shape = "u3",   kind = "TK_GROW_GET_U8",    imm = nil   ],
-  [ op = "GROW_SET_F64",   shape = "uggf", kind = "TK_GROW_SET_F64",   imm = nil   ],
-  [ op = "GROW_SET_I32",   shape = "u3",   kind = "TK_GROW_SET_I32",   imm = nil   ],
-  [ op = "GROW_SET_U8",    shape = "u3",   kind = "TK_GROW_SET_U8",    imm = nil   ],
-  [ op = "GROW_SET_I32_K",    shape = "u2",   kind = "TK_GROW_SET_I32_K", imm = "A"   ],
-  [ op = "GROW_SET_U8_K",     shape = "u2",   kind = "TK_GROW_SET_U8_K",  imm = "A"   ],
-  [ op = "GROW_GET_F64_NB",   shape = "ufgg", kind = "TK_GROW_GET_F64",   imm = nil   ],
-  [ op = "GROW_GET_I32_NB",   shape = "u3",   kind = "TK_GROW_GET_I32",   imm = nil   ],
-  [ op = "GROW_GET_U8_NB",    shape = "u3",   kind = "TK_GROW_GET_U8",    imm = nil   ],
-  [ op = "GROW_SET_F64_NB",   shape = "uggf", kind = "TK_GROW_SET_F64",   imm = nil   ],
-  [ op = "GROW_SET_I32_NB",   shape = "u3",   kind = "TK_GROW_SET_I32",   imm = nil   ],
-  [ op = "GROW_SET_U8_NB",    shape = "u3",   kind = "TK_GROW_SET_U8",    imm = nil   ],
-  [ op = "GROW_SET_I32_K_NB", shape = "u2",   kind = "TK_GROW_SET_I32_K", imm = "A"   ],
-  [ op = "GROW_SET_U8_K_NB",  shape = "u2",   kind = "TK_GROW_SET_U8_K",  imm = "A"   ],
-  [ op = "XADD_FFF",       shape = "ufff", kind = "TK_FADD",           imm = nil   ],
-  [ op = "XSUB_FFF",       shape = "ufff", kind = "TK_FSUB",           imm = nil   ],
-  [ op = "XMUL_FFF",       shape = "ufff", kind = "TK_FMUL",           imm = nil   ],
-  [ op = "XDIV_FFF",       shape = "ufff", kind = "TK_FDIV",           imm = nil   ],
-  [ op = "XADD_FFK",       shape = "uff",  kind = "TK_FADD_K",         imm = "K64" ],
-  [ op = "XSUB_FFK",       shape = "uff",  kind = "TK_FSUB_K",         imm = "K64" ],
-  [ op = "XMUL_FFK",       shape = "uff",  kind = "TK_FMUL_K",         imm = "K64" ],
-  [ op = "XDIV_FFK",       shape = "uff",  kind = "TK_FDIV_K",         imm = "K64" ],
-  [ op = "XNEG_FF",        shape = "uff",  kind = "TK_FNEG",           imm = nil   ],
-  [ op = "ADD_RR",         shape = "u3",   kind = "TK_IADD",           imm = nil   ],
-  [ op = "SUB_RR",         shape = "u3",   kind = "TK_ISUB",           imm = nil   ],
-  [ op = "MUL_RR",         shape = "u3",   kind = "TK_IMUL",           imm = nil   ],
-  [ op = "WADD_RR",        shape = "u3",   kind = "TK_IWADD",          imm = nil   ],
-  [ op = "WSUB_RR",        shape = "u3",   kind = "TK_IWSUB",          imm = nil   ],
-  [ op = "WMUL_RR",        shape = "u3",   kind = "TK_IWMUL",          imm = nil   ],
-  [ op = "BAND_RR",        shape = "u3",   kind = "TK_IBAND",          imm = nil   ],
-  [ op = "BOR_RR",         shape = "u3",   kind = "TK_IBOR",           imm = nil   ],
-  [ op = "BXOR_RR",        shape = "u3",   kind = "TK_IBXOR",          imm = nil   ],
-  [ op = "ADD_RI",         shape = "u2",   kind = "TK_IADD_K",         imm = "A"   ],
-  [ op = "SUB_RI",         shape = "u2",   kind = "TK_ISUB_K",         imm = "A"   ],
-  [ op = "MUL_RI",         shape = "u2",   kind = "TK_IMUL_K",         imm = "A"   ],
-  [ op = "WADD_RI",        shape = "u2",   kind = "TK_IWADD_K",        imm = "A"   ],
-  [ op = "WSUB_RI",        shape = "u2",   kind = "TK_IWSUB_K",        imm = "A"   ],
-  [ op = "WMUL_RI",        shape = "u2",   kind = "TK_IWMUL_K",        imm = "A"   ],
-  [ op = "BAND_RI",        shape = "u2",   kind = "TK_IBAND_K",        imm = "A"   ],
-  [ op = "BOR_RI",         shape = "u2",   kind = "TK_IBOR_K",         imm = "A"   ],
-  [ op = "BXOR_RI",        shape = "u2",   kind = "TK_IBXOR_K",        imm = "A"   ],
-  [ op = "SHL_RI",         shape = "u2",   kind = "TK_ISHL_K",         imm = "A"   ],
-  [ op = "SHR_RI",         shape = "u2",   kind = "TK_ISHR_K",         imm = "A"   ]
-]
-
-fun emit_trace_decode op out = c.within do
-  out.kind = u8 TK_OTHER; out.dst = i8 (-1); out.a = i8 (-1); out.b = i8 (-1)
-  out.imm = u64 0; out.imm2 = u64 0
-  switch (op.id):
-    for t in TRACE_OPS do
-      let ds = FU_SHAPE[t.shape]
-      case (if ds.len == 0 then fu_op (t.op) else span(fu_op (t.op), fu_op (t.op) + fu_prod ds 0 - 1) end) do
-        out.kind = u8 (c.name (t.kind))
-        if ds.len > 0 then
-          let rel = c.bind("tr", op.id - fu_op (t.op))
-          if ds.len >= 1 then out.dst = i8 (fu_digit rel ds 0) end
-          if ds.len >= 2 then out.a   = i8 (fu_digit rel ds 1) end
-          if ds.len >= 3 then out.b   = i8 (fu_digit rel ds 2) end
-        end
-        if t.imm == "A" then
-          out.imm = op.hv[H_A]
-        else if t.imm == "K64" then
-          out.imm = op.hv[H_K64]
-        else if t.imm == "AK" then
-          out.imm = op.hv[H_A]; out.imm2 = op.hv[H_K64]
-        else if t.imm == "AB" then
-          out.imm = op.hv[H_A]; out.imm2 = op.hv[H_B]
-        end
-      end
-    end
-    default do nil end
-  end
-  nil
-end
-
--- ============================================================================
 -- Unified JitState / IFrame / VObj Schema & Active-VVal Walker
 -- ============================================================================
 let JSTATE_HDR_FIELDS = [
@@ -589,9 +489,6 @@ fun visit_vvals js env opts fn = c.within do
     let fnl = env.proto_nloc(fr.proto, env.INLOC)
     for l in range(0, fnl) do emit_vp (ref (fr.loc[l])) end
   end
-  if js.ngs != u8 0 then
-    for gi in range(0, int (js.ngs)) do emit_vp (ref (js.gs[gi])) end
-  end
   nil
 end
 
@@ -649,9 +546,6 @@ fun visit_vvals_pair a b env opts fn = c.within do
         for l in range(0, fnl) do emit_pair (ref (fa.loc[l])) (ref (fb.loc[l])) "flocal" l fi end
       end
     end
-  end
-  if a.ngs != u8 0 and a.ngs == b.ngs then
-    for gi in range(0, int (a.ngs)) do emit_pair (ref (a.gs[gi])) (ref (b.gs[gi])) "gslot" gi (-1) end
   end
   nil
 end
@@ -929,20 +823,459 @@ fun emit_js_unpack d b n env codec = c.within do
     for l in range(0, fnl) do f.loc[l] = emit_vval_unpack b n env codec end
   end
   for i in range(0, int (d.nkf)) do codec.get_kf(b, n, ref (d.kf[i])) end
-  d.ngs = u8 0; d.gs_dirty = u8 0
+  if int (d.nkf) < int (env.MAX_KFIELDS) then
+    memset(ref (d.kf[int (d.nkf)]), 0, usize (int (env.MAX_KFIELDS) - int (d.nkf)) * sizeof (env.KField))
+  end
+  nil
+end
+
+-- ============================================================================
+-- Exhaustive Scalar `UOP` Semantics Classifier & Normalizer (Derived from `SEM.T`)
+-- Fails at staging time (`@.error`) if ANY scalar template in `SEM.T` is unclassified!
+-- ============================================================================
+fun uop_shape_of_args a =
+  if a == "" then "u0"
+  else if a == "d" then "u1"
+  else if a == "Df" then "u1f"
+  else if a == "da" or a == "ds" then "u2"
+  else if a == "das" then "u3"
+  else if a == "Df Af" or a == "Df Sf" then "uff"
+  else if a == "Df Af Bf" then "ufff"
+  else if a == "D Af Bf" then "ugff"
+  else if a == "Df S" then "ufg"
+  else if a == "D Sf" then "ugf"
+  else if a == "Df A B" then "ufgg"
+  else if a == "D A Bf" then "uggf"
+  else @.error ("uop_shape_of_args: unknown SEM.T args '" .. a .. "'") end
+end
+
+fun in_list(nm, xs) =
+  var hit = false
+  for x in xs do if x == nm then hit = true end end
+  hit
+end
+
+fun has_any_pfx(nm, pfxs) =
+  var hit = false
+  for p in pfxs do if nm:starts_with p then hit = true end end
+  hit
+end
+
+fun uop_rule(ops, cls, role, d_rep, d0_dem, d1_dem, d2_dem, hoist) =
+  [ ops = ops, pfx = nil, cls = cls, role = role, d_rep = d_rep, d0_dem = d0_dem, d1_dem = d1_dem, d2_dem = d2_dem, hoist = hoist ]
+end
+fun uop_pfx_rule(pfx, cls, role, d_rep, d0_dem, d1_dem, d2_dem, hoist) =
+  [ ops = nil, pfx = pfx, cls = cls, role = role, d_rep = d_rep, d0_dem = d0_dem, d1_dem = d1_dem, d2_dem = d2_dem, hoist = hoist ]
+end
+
+let SCALAR_UOP_RULES = [
+  uop_rule(["MOV_RR"],   "UC_MOV",  "da_out", "REP_BOX", "DEM_BOX",  "DEM_NONE", "DEM_NONE", false),
+  uop_rule(["FMOV"],     "UC_MOV",  "da_out", "REP_F",   "DEM_F64",  "DEM_NONE", "DEM_NONE", false),
+  uop_rule(["MOV_IMM"],  "UC_MOV",  "d_out",  "REP_BOX", "DEM_NONE", "DEM_NONE", "DEM_NONE", true),
+  uop_rule(["FMOV_IMM"], "UC_MOV",  "d_out",  "REP_F",   "DEM_NONE", "DEM_NONE", "DEM_NONE", true),
+  uop_rule(["BOX_INT"],   "UC_CONV", "d_rmw",  "REP_BOX", "DEM_INT", "DEM_NONE", "DEM_NONE", true),
+  uop_rule(["BOX_PTR"],   "UC_CONV", "d_rmw",  "REP_BOX", "DEM_PTR", "DEM_NONE", "DEM_NONE", true),
+  uop_rule(["UNBOX_PTR"], "UC_CONV", "d_rmw",  "REP_PTR", "DEM_BOX", "DEM_NONE", "DEM_NONE", true),
+  uop_rule(["ZX_U32_64"], "UC_CONV", "da_out", "REP_INT", "DEM_INT", "DEM_NONE", "DEM_NONE", true),
+  uop_rule(["G2F"],       "UC_CONV", "da_out", "REP_F",   "DEM_BOX", "DEM_NONE", "DEM_NONE", true),
+  uop_rule(["F2G"],       "UC_CONV", "da_out", "REP_BOX", "DEM_F64", "DEM_NONE", "DEM_NONE", true),
+  uop_rule(["I2F"],       "UC_CONV", "da_out", "REP_F",   "DEM_INT", "DEM_NONE", "DEM_NONE", true),
+  uop_rule(["F2I"],       "UC_CONV", "da_out", "REP_INT", "DEM_F64", "DEM_NONE", "DEM_NONE", true),
+  uop_rule(["BOX_CPTR", "BOX_BOOL", "BOX_I64", "BOX_U64"], "UC_CONV", "d_rmw", "REP_BOX", "DEM_BOX", "DEM_NONE", "DEM_NONE", false),
+  uop_rule(["LOAD_FP"],      "UC_FP_LD", "d_out", "REP_BOX", "DEM_NONE", "DEM_NONE", "DEM_NONE", false),
+  uop_rule(["LOAD_FP_F"],    "UC_FP_LD", "d_out", "REP_F",   "DEM_NONE", "DEM_NONE", "DEM_NONE", false),
+  uop_rule(["LOAD_FP_P"],    "UC_FP_LD", "d_out", "REP_PTR", "DEM_NONE", "DEM_NONE", "DEM_NONE", false),
+  uop_rule(["STORE_FP"],     "UC_FP_ST", "d_in",  "REP_BOX", "DEM_BOX",  "DEM_NONE", "DEM_NONE", false),
+  uop_rule(["STORE_FP_I"],   "UC_FP_ST", "d_in",  "REP_BOX", "DEM_INT",  "DEM_NONE", "DEM_NONE", false),
+  uop_rule(["STORE_FP_P"],   "UC_FP_ST", "d_in",  "REP_BOX", "DEM_PTR",  "DEM_NONE", "DEM_NONE", false),
+  uop_rule(["STORE_FP_F"],   "UC_FP_ST", "d_in",  "REP_BOX", "DEM_F64",  "DEM_NONE", "DEM_NONE", false),
+  uop_rule(["STORE_FP_IMM"], "UC_FP_ST", "none",  "REP_BOX", "DEM_NONE", "DEM_NONE", "DEM_NONE", false),
+  uop_rule(["GET_FIELD"],     "UC_FLD_LD", "da_out", "REP_BOX", "DEM_PTR", "DEM_NONE", "DEM_NONE", false),
+  uop_rule(["GET_FIELD_G2F"], "UC_FLD_LD", "da_out", "REP_F",   "DEM_PTR", "DEM_NONE", "DEM_NONE", false),
+  uop_rule(["SET_FIELD"],     "UC_FLD_ST", "ds_in",  "REP_BOX", "DEM_PTR", "DEM_BOX",  "DEM_NONE", false),
+  uop_rule(["SET_FIELD_I"],   "UC_FLD_ST", "ds_in",  "REP_BOX", "DEM_PTR", "DEM_INT",  "DEM_NONE", false),
+  uop_rule(["SET_FIELD_P"],   "UC_FLD_ST", "ds_in",  "REP_BOX", "DEM_PTR", "DEM_PTR",  "DEM_NONE", false),
+  uop_rule(["SET_FIELD_F"],   "UC_FLD_ST", "ds_in",  "REP_BOX", "DEM_PTR", "DEM_F64",  "DEM_NONE", false),
+  uop_rule(["SET_FIELD_K"],   "UC_FLD_ST", "d_in",   "REP_BOX", "DEM_PTR", "DEM_NONE", "DEM_NONE", false),
+  uop_rule(["GROW_LEN"], "UC_GROW_LD", "da_out", "REP_INT", "DEM_PTR", "DEM_NONE", "DEM_NONE", true),
+  uop_rule(["GROW_GET_U8", "GROW_GET_I32", "GROW_GET_U8_NB", "GROW_GET_I32_NB"], "UC_GROW_LD", "dab_out", "REP_INT", "DEM_PTR", "DEM_INT", "DEM_NONE", false),
+  uop_rule(["GROW_GET_F64", "GROW_GET_F64_NB"], "UC_GROW_LD", "dab_out", "REP_F",   "DEM_PTR", "DEM_INT", "DEM_NONE", false),
+  uop_rule(["GROW_GET_VAL", "GROW_GET_VAL_NB"], "UC_GROW_LD", "dab_out", "REP_BOX", "DEM_PTR", "DEM_INT", "DEM_NONE", false),
+  uop_rule(["GROW_SET_U8", "GROW_SET_I32", "GROW_SET_U8_NB", "GROW_SET_I32_NB"], "UC_GROW_ST", "dab_in", "REP_BOX", "DEM_PTR", "DEM_INT", "DEM_INT", false),
+  uop_rule(["GROW_SET_F64", "GROW_SET_F64_NB"], "UC_GROW_ST", "dab_in", "REP_BOX", "DEM_PTR", "DEM_INT", "DEM_F64", false),
+  uop_rule(["GROW_SET_VAL", "GROW_SET_VAL_NB"], "UC_GROW_ST", "dab_in", "REP_BOX", "DEM_PTR", "DEM_INT", "DEM_BOX", false),
+  uop_rule(["GROW_SET_U8_K", "GROW_SET_I32_K", "GROW_SET_VAL_K", "GROW_SET_U8_K_NB", "GROW_SET_I32_K_NB", "GROW_SET_VAL_K_NB"], "UC_GROW_ST", "ds_in", "REP_BOX", "DEM_PTR", "DEM_INT", "DEM_NONE", false),
+  uop_rule(["GUARD_SHAPE_K"],  "UC_GUARD", "none", "REP_BOX", "DEM_NONE", "DEM_NONE", "DEM_NONE", true),
+  uop_rule(["CHECK_EPOCH_FP"], "UC_GUARD", "none", "REP_BOX", "DEM_NONE", "DEM_NONE", "DEM_NONE", false),
+  uop_pfx_rule(["GUARD_", "TEST_VAL_BIT", "TEST_SHAPE_BIT"], "UC_GUARD", "d_in", "REP_BOX", "AUTO_P", "DEM_NONE", "DEM_NONE", true),
+  uop_rule(["JMP"],       "UC_JMP",     "none", "REP_BOX", "DEM_NONE", "DEM_NONE", "DEM_NONE", false),
+  uop_rule(["BLT_RI", "BLE_RI", "BGT_RI", "BGE_RI", "BEQ_RI", "BNE_RI"], "UC_BRANCH", "d_in",  "REP_BOX", "DEM_INT", "DEM_NONE", "DEM_NONE", false),
+  uop_rule(["BLT_RR", "BLE_RR", "BGT_RR", "BGE_RR", "BEQ_RR", "BNE_RR"], "UC_BRANCH", "ds_in", "REP_BOX", "DEM_INT", "DEM_INT",  "DEM_NONE", false),
+  uop_pfx_rule(["FBLT_", "FBLE_", "FBGT_", "FBGE_", "FBEQ_", "FBNE_", "FBNLT_", "FBNLE_", "FBNGT_", "FBNGE_"], "UC_BRANCH", "ds_in", "REP_BOX", "DEM_BOX", "DEM_BOX", "DEM_NONE", false),
+  uop_pfx_rule(["XBLT_", "XBLE_", "XBGT_", "XBGE_", "XBEQ_", "XBNE_", "XBNLT_", "XBNLE_", "XBNGT_", "XBNGE_"], "UC_BRANCH", "ds_in", "REP_BOX", "DEM_F64", "DEM_F64", "DEM_NONE", false),
+  uop_pfx_rule(["BR_"], "UC_BRANCH", "d_in", "REP_BOX", "AUTO_P", "DEM_NONE", "DEM_NONE", false),
+  uop_pfx_rule(["CALL_SYSV_"], "UC_CALL_SYSV", "none", "REP_BOX", "DEM_NONE", "DEM_NONE", "DEM_NONE", false),
+  uop_rule(["ADD_RR", "SUB_RR", "MUL_RR", "MOD_RR", "BAND_RR", "BOR_RR", "BXOR_RR", "SHL_RR", "SHR_RR", "WADD_RR", "WSUB_RR", "WMUL_RR"], "UC_PURE", "dab_out", "REP_INT", "DEM_INT", "DEM_INT", "DEM_NONE", true),
+  uop_rule(["ADD_RI", "SUB_RI", "MUL_RI", "MOD_RI", "BAND_RI", "BOR_RI", "BXOR_RI", "SHL_RI", "SHR_RI", "WADD_RI", "WSUB_RI", "WMUL_RI", "NEG_R", "BNOT_R", "WNEG_R"], "UC_PURE", "da_out", "REP_INT", "DEM_INT", "DEM_NONE", "DEM_NONE", true),
+  uop_rule(["XADD_FFF", "XSUB_FFF", "XMUL_FFF", "XDIV_FFF"], "UC_PURE", "dab_out", "REP_F", "DEM_F64", "DEM_F64", "DEM_NONE", true),
+  uop_rule(["XADD_FFK", "XSUB_FFK", "XMUL_FFK", "XDIV_FFK", "XNEG_FF", "F64_TO_F32_BITS"], "UC_PURE", "da_out", "REP_F", "DEM_F64", "DEM_NONE", "DEM_NONE", true),
+  uop_rule(["XLT_GFF", "XLE_GFF", "XGT_GFF", "XGE_GFF", "XEQ_GFF", "XNE_GFF"], "UC_PURE", "dab_out", "REP_BOX", "DEM_F64", "DEM_F64", "DEM_NONE", true),
+  uop_rule(["LT_RR", "LE_RR", "GT_RR", "GE_RR", "EQ_RR", "NE_RR"], "UC_PURE", "dab_out", "REP_BOX", "DEM_INT", "DEM_INT", "DEM_NONE", true),
+  uop_rule(["LT_RI", "LE_RI", "GT_RI", "GE_RI", "EQ_RI", "NE_RI"], "UC_PURE", "da_out", "REP_BOX", "DEM_INT", "DEM_NONE", "DEM_NONE", true),
+  uop_rule(["FADD_RR", "FSUB_RR", "FMUL_RR", "FDIV_RR", "DADD_RR", "DSUB_RR", "DMUL_RR", "DDIV_RR", "FLT_RR", "FLE_RR", "FGT_RR", "FGE_RR", "FEQ_RR", "FNE_RR", "EQ_BITS_RR", "NE_BITS_RR"], "UC_PURE", "dab_out", "REP_BOX", "DEM_BOX", "DEM_BOX", "DEM_NONE", true),
+  uop_rule(["FADD_RK", "FSUB_RK", "FMUL_RK", "FDIV_RK", "DADD_RK", "DSUB_RK", "DMUL_RK", "DDIV_RK", "FNEG_R", "NOT_R", "UNBOX_BOOL", "UNBOX_I64_NUM", "UNBOX_U64_NUM"], "UC_PURE", "da_out", "REP_BOX", "DEM_BOX", "DEM_NONE", "DEM_NONE", true),
+  uop_rule(["SX_I8", "ZX_U8", "SX_I16", "ZX_U16"], "UC_PURE", "da_out", "REP_INT", "DEM_INT", "DEM_NONE", "DEM_NONE", true),
+  uop_rule(["SX_I32_64"], "UC_PURE", "da_out", "REP_BOX", "DEM_INT", "DEM_NONE", "DEM_NONE", true),
+  uop_rule(["STR_EQ", "STR_NE"], "UC_PURE", "dab_out", "REP_BOX", "DEM_PTR", "DEM_PTR", "DEM_NONE", false),
+  uop_rule(["GROW_DATA"],   "UC_PURE", "da_out", "REP_PTR", "DEM_PTR", "DEM_NONE", "DEM_NONE", false),
+  uop_rule(["ACTOR_STATE"], "UC_PURE", "da_out", "REP_PTR", "DEM_BOX", "DEM_NONE", "DEM_NONE", false),
+  uop_pfx_rule(["CGET_", "PGET_"], "UC_BARRIER", "da_out", "AUTO_CGET", "DEM_PTR", "DEM_NONE", "DEM_NONE", false),
+  uop_pfx_rule(["CSET_", "PSET_"], "UC_BARRIER", "ds_in",  "REP_BOX",   "DEM_PTR", "AUTO_F1",  "DEM_NONE", false),
+  uop_rule(["CPTR_GET_U8", "CPTR_GET_I32", "CPTR_GET_F64", "CPTR_ADD"], "UC_BARRIER", "dab_out", "AUTO_CPTR", "DEM_BOX", "DEM_INT", "DEM_NONE", false),
+  uop_rule(["GROW_GET_CSTRUCT", "GROW_GET_ELEM_PTR"], "UC_BARRIER", "dab_out", "REP_PTR", "DEM_PTR", "DEM_INT", "DEM_NONE", false),
+  uop_rule(["MAT_CVIEW"], "UC_BARRIER", "d_rmw", "REP_PTR", "DEM_PTR", "DEM_NONE", "DEM_NONE", false),
+  uop_rule(["ALLOC_GROW", "ALLOC_GROW_S0", "ALLOC_GROW_S1", "ALLOC_TABLE", "ALLOC_TABLE_S0", "ALLOC_TABLE_S1", "ALLOC_CLOSURE", "ALLOC_CLOSURE_S0", "ALLOC_CLOSURE_S1"], "UC_BARRIER", "d_out", "REP_PTR", "DEM_NONE", "DEM_NONE", "DEM_NONE", false),
+  uop_rule(["ALLOC_GVAL_H", "ALLOC_GRAW_H", "ALLOC_GVAL_S0", "ALLOC_GRAW_S0", "ALLOC_GVAL_S1", "ALLOC_GRAW_S1"], "UC_BARRIER", "da_out", "REP_PTR", "DEM_INT", "DEM_NONE", "DEM_NONE", false),
+  uop_rule(["CARRAY_PUSH_PTR"], "UC_BARRIER", "da_out", "REP_PTR", "DEM_PTR", "DEM_NONE", "DEM_NONE", false),
+  uop_rule(["GROW_PUSH_U8", "GROW_PUSH_I32", "GROW_PUSH_F64", "GROW_PUSH_VAL", "GROW_APPEND_U8"], "UC_BARRIER", "ds_in", "REP_BOX", "DEM_PTR", "AUTO_F1", "DEM_NONE", false),
+  uop_rule(["GROW_PUSH_VAL_K", "GROW_PUSH_VAL_FP", "GROW_CLEAR_U8", "SET_SHAPE", "SET_GROW_META", "COPY_FP_FIELD"], "UC_BARRIER", "d_in", "REP_BOX", "DEM_PTR", "DEM_NONE", "DEM_NONE", false),
+  uop_rule(["GET_FIELD_EXT"], "UC_BARRIER", "da_out", "REP_BOX", "DEM_PTR", "DEM_NONE", "DEM_NONE", false),
+  uop_rule(["SET_FIELD_EXT", "SET_FIELD_ADD"], "UC_BARRIER", "ds_in", "REP_BOX", "DEM_PTR", "DEM_BOX", "DEM_NONE", false),
+  uop_rule(["LOAD_UPV", "LOAD_FP_UPV", "LOAD_GLOBAL", "LOAD_GLOBAL_MUT", "LOAD_RET"], "UC_BARRIER", "d_out", "REP_BOX", "DEM_NONE", "DEM_NONE", "DEM_NONE", false),
+  uop_rule(["LOAD_NRETS"], "UC_BARRIER", "d_out", "REP_INT", "DEM_NONE", "DEM_NONE", "DEM_NONE", false),
+  uop_rule(["STORE_GLOBAL", "STORE_RET", "STORE_RET_I", "STORE_RET_P", "STORE_RET_F", "PRINT", "CALL_META", "CALL_CLO", "CALL_DYN", "TAILCALL_CLO", "TAILCALL_DYN"], "UC_BARRIER", "d_in", "REP_BOX", "AUTO_F0", "DEM_NONE", "DEM_NONE", false),
+  uop_rule(["GENERIC_GETI", "GENERIC_CHECK", "GENERIC_IS", "GENERIC2"], "UC_BARRIER", "dab_out", "REP_BOX", "DEM_BOX", "DEM_BOX", "DEM_NONE", false),
+  uop_rule(["GENERIC_SETI"], "UC_BARRIER", "dab_in", "REP_BOX", "DEM_BOX", "DEM_BOX", "DEM_BOX", false),
+  uop_rule(["GENERIC2_K", "GENERIC1", "GENERIC_GETF", "GENERIC_ITER"], "UC_BARRIER", "da_out", "REP_BOX", "DEM_BOX", "DEM_NONE", "DEM_NONE", false),
+  uop_rule(["GENERIC_PUSH", "GENERIC_SETU", "GENERIC_SETF", "SWAP_RR"], "UC_BARRIER", "ds_in", "REP_BOX", "DEM_BOX", "DEM_BOX", "DEM_NONE", false),
+  uop_rule(["BUMP_EPOCH", "SAVE_EPOCH_FP", "SCOPE_ENTER_0", "SCOPE_EXIT_0", "SCOPE_EXIT_AUD_0", "SCOPE_ENTER_1", "SCOPE_EXIT_1", "SCOPE_EXIT_AUD_1", "ERROR_BOUNDS", "STORE_GLOBAL_K", "CALL_CFUNC", "CALL_STATIC", "TAILCALL_STATIC", "RET", "RET_0", "RET_PASS", "RET_2", "RET_3", "RET_4", "RET_5", "RET_6", "RET_7", "RET_8", "STORE_RET_K", "STORE_NRETS", "CALL_C", "ERROR_TYPE", "ERROR_HOLE", "PROLOGUE_0", "PROLOGUE_1", "PROLOGUE_2", "PROLOGUE_3", "PROLOGUE_4", "PROLOGUE_5", "PROLOGUE_6", "PROLOGUE_7", "PROLOGUE_8", "PROLOGUE", "LAZY_STUB", "ERROR_STACK"], "UC_BARRIER", "none", "REP_BOX", "DEM_NONE", "DEM_NONE", "DEM_NONE", false)
+]
+
+fun sym_prim_id_of p =
+  var hit = nil
+  for pr in SEM.PRIMS do if pr.name == p then hit = "PRIM_" .. p end end
+  if hit == nil then @.error ("sym_prim_id_of: unknown prim '" .. p .. "' in SEM.PRIMS") end
+  hit
+end
+
+let SYM_EXACT = [
+  MOV_RR = [ sk = "SYM_MOV" ], FMOV = [ sk = "SYM_MOV" ],
+  MOV_IMM = [ sk = "SYM_MOV_IMM" ], FMOV_IMM = [ sk = "SYM_FMOV_IMM" ],
+  SWAP_RR = [ sk = "SYM_SWAP" ],
+  BOX_INT = [ sk = "SYM_CONV", aux_e = "CONV_BOX_INT" ],
+  BOX_PTR = [ sk = "SYM_CONV", aux_e = "CONV_BOX_PTR" ],
+  UNBOX_PTR = [ sk = "SYM_CONV", aux_e = "CONV_UNBOX_PTR" ],
+  ZX_U32_64 = [ sk = "SYM_CONV", aux_e = "CONV_ZX_I32" ],
+  G2F = [ sk = "SYM_CONV", aux_e = "CONV_G2F" ],
+  F2G = [ sk = "SYM_CONV", aux_e = "CONV_F2G" ],
+  I2F = [ sk = "SYM_CONV", aux_e = "CONV_I2F" ],
+  F2I = [ sk = "SYM_CONV", aux_e = "CONV_F2I" ],
+  BOX_CPTR = [ sk = "SYM_CONV", aux_e = "CONV_BOX_CPTR" ],
+  BOX_BOOL = [ sk = "SYM_CONV", aux_e = "CONV_BOX_BOOL" ],
+  BOX_I64 = [ sk = "SYM_CONV", aux_e = "CONV_BOX_I64" ],
+  BOX_U64 = [ sk = "SYM_CONV", aux_e = "CONV_BOX_U64" ],
+  LOAD_FP = [ sk = "SYM_FP_LD", aux_e = "REP_BOX" ],
+  LOAD_FP_F = [ sk = "SYM_FP_LD", aux_e = "REP_F" ],
+  LOAD_FP_P = [ sk = "SYM_FP_LD", aux_e = "REP_PTR" ],
+  STORE_FP = [ sk = "SYM_FP_ST", aux_e = "REP_BOX" ],
+  STORE_FP_I = [ sk = "SYM_FP_ST", aux_e = "REP_INT" ],
+  STORE_FP_P = [ sk = "SYM_FP_ST", aux_e = "REP_PTR" ],
+  STORE_FP_F = [ sk = "SYM_FP_ST", aux_e = "REP_F" ],
+  STORE_FP_IMM = [ sk = "SYM_FP_ST_IMM" ],
+  SAVE_EPOCH_FP = [ sk = "SYM_SAVE_EPOCH_FP" ],
+  CHECK_EPOCH_FP = [ sk = "SYM_CHECK_EPOCH_FP" ],
+  BUMP_EPOCH = [ sk = "SYM_BUMP_EPOCH" ],
+  JMP = [ sk = "SYM_JMP" ],
+  GUARD_INT = [ sk = "SYM_GUARD_TAG", aux_e = "TG_INT" ],
+  GUARD_DBL = [ sk = "SYM_GUARD_TAG", aux_e = "TG_DBL" ],
+  GUARD_NIL = [ sk = "SYM_GUARD_TAG", aux_e = "TG_NIL" ],
+  GUARD_BOOL = [ sk = "SYM_GUARD_TAG", aux_e = "TG_BOOL" ],
+  GUARD_CLOSURE = [ sk = "SYM_GUARD_TAG", aux_e = "TG_CLOSURE" ],
+  GUARD_TABLE = [ sk = "SYM_GUARD_TAG", aux_e = "TG_TABLE" ],
+  GUARD_GROW = [ sk = "SYM_GUARD_TAG", aux_e = "TG_GROW" ],
+  GUARD_ACTOR = [ sk = "SYM_GUARD_TAG", aux_e = "TG_ACTOR" ],
+  GUARD_CPTR = [ sk = "SYM_GUARD_TAG", aux_e = "TG_CPTR" ],
+  GUARD_SHAPE_K = [ sk = "SYM_GUARD_SHAPE_K" ],
+  GUARD_ARITY = [ sk = "SYM_GUARD_ARITY" ],
+  GUARD_EQ_K = [ sk = "SYM_GUARD_EQ_K" ],
+  GUARD_ACTOR_K = [ sk = "SYM_GUARD_ACTOR_K" ],
+  TEST_VAL_BIT = [ sk = "SYM_TEST_VAL_BIT" ],
+  GET_FIELD = [ sk = "SYM_FLD_LD", aux_e = "REP_BOX" ],
+  GET_FIELD_G2F = [ sk = "SYM_FLD_LD", aux_e = "REP_F" ],
+  SET_FIELD = [ sk = "SYM_FLD_ST", aux_e = "REP_BOX" ],
+  SET_FIELD_I = [ sk = "SYM_FLD_ST", aux_e = "REP_INT" ],
+  SET_FIELD_P = [ sk = "SYM_FLD_ST", aux_e = "REP_PTR" ],
+  SET_FIELD_F = [ sk = "SYM_FLD_ST", aux_e = "REP_F" ],
+  SET_FIELD_K = [ sk = "SYM_FLD_ST_K" ],
+  GROW_LEN = [ sk = "SYM_GROW_LEN" ],
+  ALLOC_TABLE = [ sk = "SYM_ALLOC_TABLE", aux_i = -1 ],
+  ALLOC_TABLE_S0 = [ sk = "SYM_ALLOC_TABLE", aux_i = 0 ],
+  ALLOC_TABLE_S1 = [ sk = "SYM_ALLOC_TABLE", aux_i = 1 ],
+  ALLOC_GROW = [ sk = "SYM_ALLOC_GROW", aux_i = -1 ],
+  ALLOC_GROW_S0 = [ sk = "SYM_ALLOC_GROW", aux_i = 0 ],
+  ALLOC_GROW_S1 = [ sk = "SYM_ALLOC_GROW", aux_i = 1 ],
+  CALL_STATIC = [ sk = "SYM_CALL_STATIC" ],
+  TAILCALL_STATIC = [ sk = "SYM_TAILCALL_STATIC" ],
+  PROLOGUE = [ sk = "SYM_PROLOGUE", aux_i = -1 ],
+  RET = [ sk = "SYM_RET", aux_i = 1 ],
+  RET_0 = [ sk = "SYM_RET", aux_i = 0 ],
+  RET_PASS = [ sk = "SYM_RET", aux_i = -1 ],
+  LOAD_UPV = [ sk = "SYM_LOAD_UPV" ],
+  WNEG_R = [ sk = "SYM_WRAPPED_INT", aux_e = "PRIM_NEG" ],
+  EQ_BITS_RR = [ sk = "SYM_PRIM2", aux_e = "PRIM_EQ" ],
+  NE_BITS_RR = [ sk = "SYM_PRIM2", aux_e = "PRIM_NE" ]
+]
+
+fun sym_classify nm =
+  var sk = nil; var aux_e = nil; var aux_i = 0; var fl = grow ()
+  fun strip_sfx(s, sfx) = if s:ends_with sfx then s:sub 0 (s.len - sfx.len) else s end
+
+  let exact = SYM_EXACT[nm]
+  if exact != nil then
+    sk = exact.sk; aux_e = exact.aux_e
+    if exact.aux_i != nil then aux_i = exact.aux_i end
+  end
+  if sk == nil then
+    if nm == "GUARD_SHAPE" or nm == "GUARD_SHAPE_P" then sk = "SYM_GUARD_SHAPE"; if nm:ends_with "_P" then fl:push "SF_IS_P" end
+    else if nm == "GUARD_GKIND" or nm == "GUARD_GKIND_P" then sk = "SYM_GUARD_GKIND"; if nm:ends_with "_P" then fl:push "SF_IS_P" end
+    else if nm == "GUARD_META" or nm == "GUARD_META_P" then sk = "SYM_GUARD_META"; if nm:ends_with "_P" then fl:push "SF_IS_P" end
+    else if nm == "GUARD_PROTO" or nm == "GUARD_PROTO_P" then sk = "SYM_GUARD_PROTO"; if nm:ends_with "_P" then fl:push "SF_IS_P" end
+    else if nm == "TEST_SHAPE_BIT" or nm == "TEST_SHAPE_BIT_P" then sk = "SYM_TEST_SHAPE_BIT"; if nm:ends_with "_P" then fl:push "SF_IS_P" end
+    else if nm == "BR_TRUTHY" or nm == "BR_FALSY" then sk = "SYM_BR_TRUTHY"; if nm == "BR_TRUTHY" then fl:push "SF_IS_TRUTHY" end
+    else if nm == "BR_TAG" or nm == "BR_NTAG" then sk = "SYM_BR_TAG"; if nm == "BR_NTAG" then fl:push "SF_IS_NEG" end
+    else if nm:starts_with "BR_GKIND" or nm:starts_with "BR_NGKIND" then
+      sk = "SYM_BR_GKIND"; if nm:ends_with "_P" then fl:push "SF_IS_P" end; if nm:find "NGKIND" >= 0 then fl:push "SF_IS_NEG" end
+    else if nm:starts_with "BR_META" or nm:starts_with "BR_NMETA" then
+      sk = "SYM_BR_META"; if nm:ends_with "_P" then fl:push "SF_IS_P" end; if nm:find "NMETA" >= 0 then fl:push "SF_IS_NEG" end
+    end
+  end
+  if sk == nil then
+    if nm:starts_with "GROW_GET_" and not (nm:starts_with "GROW_GET_CSTRUCT") and not (nm:starts_with "GROW_GET_ELEM") then
+      sk = "SYM_GROW_LD"
+      if nm:ends_with "_NB" then fl:push "SF_IS_NB" end
+      aux_e = "GK_" .. strip_sfx(nm:sub 9 (nm.len - 9), "_NB")
+    else if nm:starts_with "GROW_SET_" then
+      sk = "SYM_GROW_ST"
+      if nm:ends_with "_NB" then fl:push "SF_IS_NB" end
+      let mid0 = strip_sfx(nm:sub 9 (nm.len - 9), "_NB")
+      if mid0:ends_with "_K" then fl:push "SF_IS_K" end
+      aux_e = "GK_" .. strip_sfx(mid0, "_K")
+    else if nm:starts_with "ALLOC_CLOSURE" then
+      sk = "SYM_ALLOC_CLO"
+      aux_i = if nm:ends_with "_S0" then 0 else if nm:ends_with "_S1" then 1 else -1 end
+    else if nm:starts_with "CALL_SYSV_" then sk = "SYM_CALL_SYSV"
+    else if nm:starts_with "PROLOGUE_" then sk = "SYM_PROLOGUE"; aux_i = nm[9] - 48
+    else if nm:starts_with "RET_" and nm.len == 5 then sk = "SYM_RET"; aux_i = nm[4] - 48
+    else if nm == "LOAD_GLOBAL" or nm == "LOAD_GLOBAL_MUT" then sk = "SYM_LOAD_GLOBAL"; if nm == "LOAD_GLOBAL_MUT" then fl:push "SF_IS_MUT" end
+    else if nm == "STORE_GLOBAL" or nm == "STORE_GLOBAL_K" then sk = "SYM_STORE_GLOBAL"; if nm == "STORE_GLOBAL_K" then fl:push "SF_IS_K" end
+    else if nm == "STR_EQ" or nm == "STR_NE" then sk = "SYM_STR_EQ"; if nm == "STR_NE" then fl:push "SF_IS_NEG" end
+    end
+  end
+  if sk == nil then
+    if nm == "WADD_RR" or nm == "WSUB_RR" or nm == "WMUL_RR" then
+      sk = "SYM_WRAPPED_INT"; aux_e = sym_prim_id_of (nm:sub 1 3)
+    else if nm == "WADD_RI" or nm == "WSUB_RI" or nm == "WMUL_RI" then
+      sk = "SYM_WRAPPED_INT"; aux_e = sym_prim_id_of (nm:sub 1 3); fl:push "SF_IS_IMM"
+    else if nm == "NEG_R" or nm == "BNOT_R" or nm == "NOT_R" or nm == "FNEG_R" or nm == "XNEG_FF" then
+      sk = "SYM_PRIM1"
+      if nm == "XNEG_FF" then fl:push "SF_IS_F64" end
+      let pn = if nm == "FNEG_R" or nm == "XNEG_FF" then "NEG" else strip_sfx(nm, "_R") end
+      aux_e = sym_prim_id_of pn
+    else if nm:starts_with "XBLT_" or nm:starts_with "XBLE_" or nm:starts_with "XBGT_" or nm:starts_with "XBGE_" or nm:starts_with "XBEQ_" or nm:starts_with "XBNE_" or
+            nm:starts_with "XBNLT_" or nm:starts_with "XBNLE_" or nm:starts_with "XBNGT_" or nm:starts_with "XBNGE_" then
+      sk = "SYM_BR_CMP"; fl:push "SF_IS_F64"
+      let base = strip_sfx(nm, "_FF")
+      if base.len >= 5 and base:starts_with "XBN" then fl:push "SF_IS_NEG"; aux_e = sym_prim_id_of (base:sub 3 (base.len - 3))
+      else aux_e = sym_prim_id_of (base:sub 2 (base.len - 2)) end
+    else if nm:starts_with "FBLT_" or nm:starts_with "FBLE_" or nm:starts_with "FBGT_" or nm:starts_with "FBGE_" or nm:starts_with "FBEQ_" or nm:starts_with "FBNE_" or
+            nm:starts_with "FBNLT_" or nm:starts_with "FBNLE_" or nm:starts_with "FBNGT_" or nm:starts_with "FBNGE_" then
+      sk = "SYM_BR_CMP"
+      let base = strip_sfx(nm, "_RR")
+      if base.len >= 5 and base:starts_with "FBN" then fl:push "SF_IS_NEG"; aux_e = sym_prim_id_of (base:sub 3 (base.len - 3))
+      else aux_e = sym_prim_id_of (base:sub 2 (base.len - 2)) end
+    else if nm == "BLT_RI" or nm == "BLE_RI" or nm == "BGT_RI" or nm == "BGE_RI" or nm == "BEQ_RI" or nm == "BNE_RI" then
+      sk = "SYM_BR_CMP"; fl:push "SF_IS_IMM"; aux_e = sym_prim_id_of (nm:sub 1 2)
+    else if nm == "BLT_RR" or nm == "BLE_RR" or nm == "BGT_RR" or nm == "BGE_RR" or nm == "BEQ_RR" or nm == "BNE_RR" then
+      sk = "SYM_BR_CMP"; aux_e = sym_prim_id_of (nm:sub 1 2)
+    end
+  end
+  if sk == nil then
+    if nm:ends_with "_FFF" then
+      sk = "SYM_PRIM2"; fl:push "SF_IS_F64"; aux_e = sym_prim_id_of (nm:sub 1 (nm.len - 5))
+    else if nm:ends_with "_FFK" then
+      sk = "SYM_PRIM2_K"; fl:push "SF_IS_F64"; aux_e = sym_prim_id_of (nm:sub 1 (nm.len - 5))
+    else if nm:ends_with "_GFF" then
+      sk = "SYM_PRIM2"; fl:push "SF_IS_F64"; aux_e = sym_prim_id_of (nm:sub 1 (nm.len - 5))
+    else if nm:ends_with "_RR" then
+      let stem = nm:sub 0 (nm.len - 3)
+      let pnm = if (stem:starts_with "F" or stem:starts_with "D") and stem.len >= 3 and stem != "DIV" then stem:sub 1 (stem.len - 1) else stem end
+      sk = "SYM_PRIM2"; aux_e = sym_prim_id_of pnm
+    else if nm:ends_with "_RI" then
+      sk = "SYM_PRIM2_I"; aux_e = sym_prim_id_of (nm:sub 0 (nm.len - 3))
+    else if nm:ends_with "_RK" then
+      let stem = nm:sub 0 (nm.len - 3)
+      let pnm = if (stem:starts_with "F" or stem:starts_with "D") and stem.len >= 4 then stem:sub 1 (stem.len - 1) else stem end
+      sk = "SYM_PRIM2_K"; aux_e = sym_prim_id_of pnm
+    else
+      sk = "SYM_OPAQUE"
+    end
+  end
+  [ sk = sk, aux_e = aux_e, aux_i = aux_i, fl = fl ]
+end
+
+fun classify_scalar_uop(idx, t) =
+  let nm = t.name; let sh = uop_shape_of_args (t.args); let body = t.body
+  let has_bail = body:find "BAIL(" >= 0
+  let has_gc   = body:find "SPILL" >= 0
+  let ds = FU_SHAPE[sh]
+  let f0 = ds.len >= 1 and ds[0] == "F"
+  let f1 = ds.len >= 2 and ds[1] == "F"
+  let f2 = ds.len >= 3 and ds[2] == "F"
+  var hit = nil
+  for r in SCALAR_UOP_RULES do
+    if hit == nil then
+      if r.ops != nil and in_list(nm, r.ops) then hit = r end
+      if r.pfx != nil and has_any_pfx(nm, r.pfx) then hit = r end
+    end
+  end
+  if hit == nil then
+    @.error ("classify_scalar_uop: unclassified SEM.T scalar template '" .. nm .. "' (args='" .. t.args .. "')")
+  end
+  var d_rep = hit.d_rep; var d0_dem = hit.d0_dem; var d1_dem = hit.d1_dem
+  if d0_dem == "AUTO_P" then d0_dem = if nm:ends_with "_P" then "DEM_PTR" else "DEM_BOX" end end
+  if d0_dem == "AUTO_F0" then d0_dem = if f0 then "DEM_F64" else "DEM_BOX" end end
+  if d1_dem == "AUTO_F1" then d1_dem = if f1 then "DEM_F64" else "DEM_BOX" end end
+  if d_rep == "AUTO_CGET" then
+    d_rep = if f0 then "REP_F" else if nm:ends_with "_U32" or nm:ends_with "_I64" or nm:ends_with "_U64" or nm:ends_with "_CPTR" then "REP_BOX" else "REP_INT" end
+  end
+  if d_rep == "AUTO_CPTR" then
+    d_rep = if f0 then "REP_F" else if nm == "CPTR_ADD" then "REP_BOX" else "REP_INT" end
+  end
+  let sc = sym_classify nm
+  [ idx = idx, name = nm, shape = sh, ds = ds, cls = hit.cls, role = hit.role,
+    f0 = f0, f1 = f1, f2 = f2, has_bail = has_bail, has_gc = has_gc, hoist = hit.hoist,
+    d_rep = d_rep, d0_dem = d0_dem, d1_dem = d1_dem, d2_dem = hit.d2_dem,
+    sym_kind = sc.sk, sym_aux_e = sc.aux_e, sym_aux_i = sc.aux_i, sym_fl = sc.fl ]
+end
+
+let SCALAR_UOPS = grow ()
+var _su_idx = 0; var _su_stop = false
+for t in SEM.T do
+  if t.name == "GUARD_TABLE_SHAPE_UNBOX" then _su_stop = true end
+  if not _su_stop then SCALAR_UOPS:push (classify_scalar_uop(_su_idx, t)); _su_idx = _su_idx + 1 end
+end
+
+fun emit_uop_decode id_e out = c.within do
+  out.tpl_idx = u16 65535; out.cls = u8 UC_BARRIER; out.flags = u8 0
+  out.dst = i8 (-1); out.s0 = i8 (-1); out.s1 = i8 (-1); out.s2 = i8 (-1)
+  out.dst_rep = u8 REP_BOX; out.s0_dem = u8 DEM_NONE; out.s1_dem = u8 DEM_NONE; out.s2_dem = u8 DEM_NONE
+  out.sym_kind = u8 SYM_OPAQUE; out.sym_aux = i8 0; out.sym_flags = u8 0; out._sym_pad = u8 0
+  switch (id_e):
+    for u in SCALAR_UOPS do
+      let ds = u.ds
+      case (if ds.len == 0 then fu_op (u.name) else span(fu_op (u.name), fu_op (u.name) + fu_prod ds 0 - 1) end) do
+        out.tpl_idx = u16 (u.idx)
+        out.cls = u8 (c.name (u.cls))
+        out.dst_rep = u8 (c.name (u.d_rep))
+        out.s0_dem = u8 (c.name (u.d0_dem))
+        out.s1_dem = u8 (c.name (u.d1_dem))
+        out.s2_dem = u8 (c.name (u.d2_dem))
+        out.sym_kind = u8 (c.name (u.sym_kind))
+        if u.sym_aux_e != nil then out.sym_aux = i8 (c.name (u.sym_aux_e))
+        else out.sym_aux = i8 (u.sym_aux_i) end
+        var u8 sfl = u8 0
+        for sf in u.sym_fl do sfl = sfl | u8 (c.name sf) end
+        out.sym_flags = sfl
+        var u8 fl = u8 0
+        if u.has_bail then fl = fl | u8 UF_HAS_BAIL end
+        if u.has_gc then fl = fl | u8 UF_HAS_GC end
+        if u.hoist then fl = fl | u8 UF_HOIST end
+        if ds.len > 0 then
+          let rel = c.bind("ur", id_e - fu_op (u.name))
+          let r0 = c.bind("d0", i8 (fu_digit rel ds 0))
+          if u.role == "d_out" then
+            out.dst = r0; if u.f0 then fl = fl | u8 UF_DST_F end
+          else if u.role == "d_rmw" then
+            out.dst = r0; out.s0 = r0; fl = fl | u8 UF_RMW; if u.f0 then fl = fl | u8 (UF_DST_F | UF_S0_F) end
+          else if u.role == "d_in" then
+            out.s0 = r0; if u.f0 then fl = fl | u8 UF_S0_F end
+          else if u.role == "da_out" then
+            let r1 = i8 (fu_digit rel ds 1)
+            out.dst = r0; out.s0 = r1
+            if u.f0 then fl = fl | u8 UF_DST_F end; if u.f1 then fl = fl | u8 UF_S0_F end
+          else if u.role == "ds_in" then
+            let r1 = i8 (fu_digit rel ds 1)
+            out.s0 = r0; out.s1 = r1
+            if u.f0 then fl = fl | u8 UF_S0_F end; if u.f1 then fl = fl | u8 UF_S1_F end
+          else if u.role == "dab_out" then
+            let r1 = i8 (fu_digit rel ds 1); let r2 = i8 (fu_digit rel ds 2)
+            out.dst = r0; out.s0 = r1; out.s1 = r2
+            if u.f0 then fl = fl | u8 UF_DST_F end; if u.f1 then fl = fl | u8 UF_S0_F end; if u.f2 then fl = fl | u8 UF_S1_F end
+          else if u.role == "dab_in" then
+            let r1 = i8 (fu_digit rel ds 1); let r2 = i8 (fu_digit rel ds 2)
+            out.s0 = r0; out.s1 = r1; out.s2 = r2
+            if u.f0 then fl = fl | u8 UF_S0_F end; if u.f1 then fl = fl | u8 UF_S1_F end; if u.f2 then fl = fl | u8 UF_S2_F end
+          end
+        end
+        out.flags = fl
+      end
+    end
+    default do nil end
+  end
+  nil
+end
+
+fun emit_uop_encode tpl_e dst_e s0_e s1_e s2_e out_id = c.within do
+  switch (int tpl_e):
+    for u in SCALAR_UOPS do
+      case (u.idx) do
+        let ds = u.ds; let base = fu_op (u.name)
+        if ds.len == 0 then out_id = base
+        else if u.role == "d_out" or u.role == "d_rmw" then out_id = base + int dst_e
+        else if u.role == "d_in" then out_id = base + int s0_e
+        else if u.role == "da_out" then out_id = base + int dst_e * fu_radix (ds[1]) + int s0_e
+        else if u.role == "ds_in" then out_id = base + int s0_e * fu_radix (ds[1]) + int s1_e
+        else if u.role == "dab_out" then out_id = base + (int dst_e * fu_radix (ds[1]) + int s0_e) * fu_radix (ds[2]) + int s1_e
+        else if u.role == "dab_in" then out_id = base + (int s0_e * fu_radix (ds[1]) + int s1_e) * fu_radix (ds[2]) + int s2_e
+        else out_id = base end
+      end
+    end
+    default do out_id = -1 end
+  end
+  nil
+end
+
+fun emit_rec_op_blocks_vec id_e out_b = c.within do
+  out_b = 0
+  switch (id_e):
+    for u in SCALAR_UOPS do
+      if u.cls == "UC_CALL_SYSV" or u.cls == "UC_FLD_LD" or u.cls == "UC_FLD_ST" or
+         u.cls == "UC_BARRIER" or
+         u.name:starts_with "GROW_GET_VAL" or u.name:starts_with "GROW_SET_VAL" then
+        let ds = u.ds
+        case (if ds.len == 0 then fu_op (u.name) else span(fu_op (u.name), fu_op (u.name) + fu_prod ds 0 - 1) end) do
+          out_b = 1
+        end
+      end
+    end
+    default do nil end
+  end
   nil
 end
 
 let JIT_SPEC = [
   VOCAB = JIT_ENTRIES,
-  U1 = U1, U2 = U2, U3 = U3, UFG = UFG, UGF = UGF, UFF = UFF, UFFF = UFFF,
+  U1 = U1, U2 = U2, U3 = U3, UFG = UFG, UGF = UGF, UFF = UFF, UFFF = UFFF, UGFF = UGFF,
   UFGG = UFGG, UGGF = UGGF, UFFG = UFFG, UGFFF = UGFFF,
   FBIT = FBIT, TOS = TOS,
   is_eternal_shape = is_eternal_shape,
   is_mut_shape = is_mut_shape,
   emit_store_rep = emit_store_rep,
   emit_fusion = emit_fusion,
-  emit_trace_decode = emit_trace_decode,
+  emit_uop_decode = emit_uop_decode,
+  emit_uop_encode = emit_uop_encode,
+  emit_rec_op_blocks_vec = emit_rec_op_blocks_vec,
+  SCALAR_UOPS = SCALAR_UOPS,
   JSTATE_HDR_FIELDS = JSTATE_HDR_FIELDS,
   IFRAME_HDR_FIELDS = IFRAME_HDR_FIELDS,
   VOBJ_HDR_FIELDS = VOBJ_HDR_FIELDS,

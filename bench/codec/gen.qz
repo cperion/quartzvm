@@ -1,0 +1,28 @@
+-- bench/codec/gen.qz — writes /tmp/codec/trades.bin: 300,000 framed Trade records (i32 length + message)
+import lib.codec
+let Price = codec.message("Price", [ mantissa = codec.zigzag, exponent = codec.u8 ])
+let Trade = codec.message("Trade", [ id = codec.varint, ts = codec.i32, venue = codec.text, qty = codec.varint,
+                                     price = codec.msg Price, fee = codec.f64, curve = codec.f64s ])
+let N = 300000
+let venues = [ "XNAS", "XNYS", "BATS", "ARCX", "IEXG" ]
+let out = string:new ()
+var seed = 42
+fun rnd n =
+  seed = (seed * 1597 + 51749) % 244944              -- small LCG: stays within int32
+  (seed * 8761) % n
+end
+var i = 0
+for i < N do
+  let c = grow.f64 4
+  var k = 0
+  for k < 4 do c[k] = dbl (rnd 100000) / 7.0; k = k + 1 end
+  let t = [ id = i, ts = 1700000000 + rnd 86400, venue = venues[rnd 5], qty = rnd 100000,
+            price = [ mantissa = rnd 2000000 - 1000000, exponent = rnd 8 ], fee = dbl (rnd 1000) / 100.0, curve = c ]
+  let b = Trade:encode t
+  let n = b.len
+  out:byte (n & 255); out:byte ((n >> 8) & 255); out:byte ((n >> 16) & 255); out:byte ((n >> 24) & 255)
+  out:put b
+  i = i + 1
+end
+let w = @io.write_file("/tmp/codec/trades.bin", out)
+print ("wrote " .. str N .. " trades, " .. str out.len .. " bytes")

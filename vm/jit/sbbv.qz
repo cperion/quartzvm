@@ -62,7 +62,7 @@ fun emit_sbbv () = c.within do
     rpo_mark  = u8,
     ver_ord   = u8,
     _pad2     = arr u8 2,
-    vhead     = ptr VHead
+    ve        = ptr VEntry
   ]
 
   struct SbbvPC = [
@@ -125,10 +125,7 @@ fun emit_sbbv () = c.within do
     adap_base   = ptr u8,
     adap_cur    = ptr u8,
     adap_end    = ptr u8,
-    vobs_hit    = int,
-    pend_vbody  = u32,
-    pend_vhead_bid = u32,
-    pend_vh     = ptr VHead
+    need_vec_rec = int
   ]
 
   var SbbvCtx g_sbbv = zero
@@ -155,10 +152,7 @@ fun emit_sbbv () = c.within do
     g_sbbv.pcmap      = map_on HEAP SbbvPCMap 1024
     g_sbbv.entry_map  = map_on HEAP SbbvPCMap 256
     g_sbbv.need_prune = 0
-    g_sbbv.vobs_hit = 0
-    g_sbbv.pend_vbody = u32 0
-    g_sbbv.pend_vhead_bid = u32 0
-    g_sbbv.pend_vh = null
+    g_sbbv.need_vec_rec = 0
   end
 
   static fun sbbv_block_live(id: u32): u32 =
@@ -205,7 +199,7 @@ fun emit_sbbv () = c.within do
     if lim > 255 then lim = 255 end
     if js.entry != u8 0 and lim < SBBV_ENTRY_LIMIT + 1 then
       lim = SBBV_ENTRY_LIMIT + 1
-    else if js.proto != null and js.proto.leader[js.pc] == u8 2 and lim < SBBV_HEADER_LIMIT then
+    else if proto_is_loop_hdr(js.proto, js.pc) != 0 and lim < SBBV_HEADER_LIMIT then
       lim = SBBV_HEADER_LIMIT
     end
     var SbbvPC npc = zero
@@ -245,7 +239,7 @@ fun emit_sbbv () = c.within do
     memcpy(sp, g_jit.pack_buf, plen)
     let pc_idx = sbbv_get_pc js
     var u8 fl = u8 SB_REACHABLE
-    if js.entry == u8 0 and js.proto != null and js.proto.leader[js.pc] == u8 2 then
+    if js.entry == u8 0 and proto_is_loop_hdr(js.proto, js.pc) != 0 then
       fl = fl | u8 SB_HEADER
     end
     let pc_p = ref (g_sbbv.pcs.data[pc_idx])
@@ -422,7 +416,7 @@ fun emit_sbbv () = c.within do
     js_unpack(ref s1, g_sbbv.blocks.data[cand[best_i]].snap)
     js_unpack(ref s2, g_sbbv.blocks.data[cand[best_j]].snap)
     var JitState mjs = undef
-    js_join(ref mjs, ref s1, ref s2, 0)
+    js_join(ref mjs, ref s1, ref s2)
     let mb = sbbv_new_version(ref mjs, 0)
     sbbv_merge_replace(cand[best_i], mb)
     sbbv_merge_replace(cand[best_j], mb)
@@ -518,7 +512,7 @@ fun emit_sbbv () = c.within do
 
   -- ── Phase 2: Edge Reconciliation, Adapters & Fixup Backpatching ────────────
 
-  static fun sbbv_emit_adapter_to(src_js: ptr (const JitState), tid: u32): ptr u8 =
+  static fun sbbv_emit_adapter_to(src_js: ptr (const JitState), tid: u32, out_ve: ptr (ptr VEntry)): ptr u8 =
     let bp = ref (g_sbbv.blocks.data[tid])
     var JitState djs = undef; js_unpack(ref djs, bp.snap)
     var JitState src = undef; js_copy(ref src, src_js)
@@ -534,19 +528,38 @@ fun emit_sbbv () = c.within do
     g_jit.uhead = 0; g_jit.unbuf = 0; g_jit.nsites = 0
 
     var (ptr u8) adapter = null
+    let need_rec = needs_edge_reconcile(ref src, ref djs)
+    let rec_adap = int (need_rec != 0 and out_ve != null and bp.ve != null and g_jit.rec_ve != null)
+    let saved_rec = g_jit.rec_ve
+    let sub_start = g_jit.rec_n
+    var (ptr VEntry) ave = null
+    if rec_adap != 0 then
+      ave = rec_alloc_anon_ve src_js
+    else
+      g_jit.rec_ve = null
+    end
     let acur_p = select(g_sbbv.qbin_rec != 0, ref (g_sbbv.adap_cur), ref (g_jit.stub_cur))
     let aend_p = select(g_sbbv.qbin_rec != 0, ref (g_sbbv.adap_end), ref (g_jit.stub_end))
     with_code_buf acur_p aend_p:
       adapter = deref acur_p
-      if needs_edge_reconcile(ref src, ref djs) != 0 then
+      if need_rec != 0 then
         emit_edge_reconcile(ref src, ref djs)
       end
       if bp.code != null then
-        void (emit_jmp (bp.code))
+        let s = emit_jmp (bp.code)
+        if ave != null then rec_set_last_target(u8 RL_VE, (ptr void) (bp.ve)) end
+        if bp.ve != null and (bp.ve.flags & u8 VE_IS_VEC) == u8 0 then ve_add_in_site(bp.ve, s) end
       else
         let s = emit_jmp null
+        if ave != null then rec_set_last_target(u8 RL_VE, (ptr void) (bp.ve)) end
         g_sbbv.fixups:push (SbbvFixup [ site = s, target_bs = tid ])
       end
+    end
+    g_jit.rec_ve = saved_rec
+    if ave != null then
+      ave.code = adapter; rec_commit_slice(ave, sub_start); out_ve[0] = ave
+    else if rec_adap == 0 and need_rec == 0 and out_ve != null and bp.ve != null then
+      out_ve[0] = bp.ve
     end
 
     g_jit.uhead = saved_uhead
@@ -561,75 +574,34 @@ fun emit_sbbv () = c.within do
     int (g_jit.ecur == ref (g_sbbv.main_cur))
   end
 
-  static fun sbbv_attach_vhead(dst_js: ptr (const JitState), vh: ptr VHead): void =
-    if vh == null then return end
-    let tid = sbbv_lookup_live dst_js
-    if tid >= i32 0 then
-      let bp = ref (g_sbbv.blocks.data[tid])
-      var JitState djs = undef; js_unpack(ref djs, bp.snap)
-      if needs_edge_reconcile(dst_js, ref djs) != 0 then return end
-      if bp.vhead == null then bp.vhead = vh end
-      if bp.code != null and vh.done == u8 0 then
-        g_sbbv.pend_vbody = u32 tid
-        g_sbbv.pend_vhead_bid = g_sbbv.cur_bs
-        g_sbbv.pend_vh = vh
-      end
-    end
-  end
-
   static fun sbbv_emit_jump_to(cx: ptr Ctx, src_js: ptr JitState): void =
     raw.stmt "(void)cx;"
     let tid = sbbv_lookup_live src_js
-    if g_jit.emit_target == u8 EMIT_RECORD then
-      if tid >= i32 0 then
-        let bp = ref (g_sbbv.blocks.data[tid])
-        if bp.code != null and g_jit.vrec_active != 0 and g_jit.vrec_ok != 0 and
-           g_jit.vrec_vh != null and bp.code == g_jit.vrec_vh.addr then
-          var JitState djs = undef; js_unpack(ref djs, bp.snap)
-          if needs_edge_reconcile(src_js, ref djs) != 0 then
-            emit_edge_reconcile(src_js, ref djs)
-          end
-          g_sbbv.vobs_hit = 1
-        end
-      end
-      g_jit.vrec_active = 0
-      return
-    end
     if tid < i32 0 then
-      g_jit.vrec_active = 0
       stub_site(new_stub(SK_EDGE, src_js), emit_jmp null)
       return
     end
     let bp = ref (g_sbbv.blocks.data[tid])
-    let was_vrec = int (bp.code != null and g_jit.vrec_active != 0 and g_jit.vrec_ok != 0 and
-                        g_jit.vrec_vh != null and bp.code == g_jit.vrec_vh.addr)
     var JitState djs = undef; js_unpack(ref djs, bp.snap)
     if needs_edge_reconcile(src_js, ref djs) != 0 then
       emit_edge_reconcile(src_js, ref djs)
     end
-    g_jit.vrec_active = 0
     if bp.code != null then
-      void (emit_jmp (bp.code))
-      if was_vrec != 0 then
-        g_jit.vrec_wait_stub = null
-        let ve_code = vec_try_emit (g_jit.vrec_vh)
-        if ve_code != null then
-          g_jit.vrec_vh.done = u8 1
-          bp.code = ve_code
-        end
+      let js_site = emit_jmp (bp.code)
+      if bp.ve != null then
+        rec_set_last_target(u8 RL_VE, (ptr void) (bp.ve))
+        if (bp.ve.flags & u8 VE_IS_VEC) == u8 0 then ve_add_in_site(bp.ve, js_site) end
       end
     else
       let s = emit_jmp null
+      if bp.ve != null then rec_set_last_target(u8 RL_VE, (ptr void) (bp.ve)) end
       g_sbbv.fixups:push (SbbvFixup [ site = s, target_bs = u32 tid ])
     end
   end
 
-  static fun sbbv_emit_branch_target(dst_js: ptr JitState, out_si: ptr (ptr StubInfo)): ptr u8 =
+  static fun sbbv_emit_branch_target(dst_js: ptr JitState, out_si: ptr (ptr StubInfo), out_ve: ptr (ptr VEntry)): ptr u8 =
     out_si[0] = null
-    if g_jit.emit_target == u8 EMIT_RECORD then
-      g_jit.vrec_ok = 0
-      return null
-    end
+    if out_ve != null then out_ve[0] = null end
     let tid = sbbv_lookup_live dst_js
     if tid < i32 0 then
       out_si[0] = new_stub(SK_EDGE, dst_js)
@@ -637,10 +609,11 @@ fun emit_sbbv () = c.within do
     end
     let bp = ref (g_sbbv.blocks.data[tid])
     var JitState djs = undef; js_unpack(ref djs, bp.snap)
-    if needs_edge_reconcile(dst_js, ref djs) == 0 and bp.code != null then
-      return bp.code
+    if needs_edge_reconcile(dst_js, ref djs) == 0 then
+      if out_ve != null and bp.ve != null then out_ve[0] = bp.ve end
+      if bp.code != null then return bp.code end
     end
-    sbbv_emit_adapter_to(dst_js, u32 tid)
+    sbbv_emit_adapter_to(dst_js, u32 tid, out_ve)
   end
 
   static fun sbbv_bind_target(site_sym: int, code: ptr u8, si: ptr StubInfo): void =
@@ -666,12 +639,11 @@ fun emit_sbbv () = c.within do
   static fun sbbv_bind_site(cx: ptr Ctx, dst_js: ptr JitState, site_sym: int): void =
     raw.stmt "(void)cx;"
     var (ptr StubInfo) si = null
-    let code = sbbv_emit_branch_target(dst_js, ref si)
+    let code = sbbv_emit_branch_target(dst_js, ref si, null)
     sbbv_bind_target(site_sym, code, si)
   end
 
   static fun sbbv_bind_entry_edge(ek: ptr (const JitState), site_sym: int): void =
-    if g_jit.emit_target == u8 EMIT_RECORD then g_jit.vrec_ok = 0; return end
     var JitState tmp = undef; js_copy(ref tmp, ek)
     var i32 tid = sbbv_lookup_live (ref tmp)
     if tid < i32 0 and ek.entry != u8 0 and ek.proto != null and ek.clo.loc == u8 LOC_DEAD then
@@ -684,37 +656,12 @@ fun emit_sbbv () = c.within do
       var JitState djs = undef; js_unpack(ref djs, bp.snap)
       var (ptr u8) code = bp.code
       if needs_edge_reconcile(ek, ref djs) != 0 or code == null then
-        code = sbbv_emit_adapter_to(ek, u32 tid)
+        code = sbbv_emit_adapter_to(ek, u32 tid, null)
       end
       sbbv_bind_target(site_sym, code, null)
     else
       sbbv_bind_target(site_sym, null, new_stub(SK_EDGE, ek))
     end
-  end
-
-  static fun sbbv_observe_and_vec(body_bid: u32, head_bid: u32, vh: ptr VHead): void =
-    let saved_bs = g_sbbv.cur_bs
-    g_jit.emit_target = u8 EMIT_RECORD
-    g_sbbv.vobs_hit = 0
-    g_sbbv.cur_bs = body_bid
-    g_jit.vrec_active = 1
-    g_jit.vrec_ok = 1
-    g_jit.vrec_n = 0
-    g_jit.vrec_vh = vh
-    var JitState body_js = undef; js_unpack(ref body_js, g_sbbv.blocks.data[body_bid].snap)
-    compile(ref body_js, null, null, null, 0)
-    ubuf_flush ()
-    g_jit.emit_target = u8 EMIT_REAL
-    g_sbbv.cur_bs = saved_bs
-    g_jit.vrec_active = 0
-    if g_sbbv.vobs_hit != 0 and g_jit.vrec_ok != 0 and g_jit.vrec_n > 0 then
-      let ve_code = vec_try_emit vh
-      if ve_code != null then
-        vh.done = u8 1
-        g_sbbv.blocks.data[head_bid].code = ve_code
-      end
-    end
-    g_jit.vrec_vh = null
   end
 
   static fun sbbv_dfs_rpo(id: u32): void =
@@ -803,6 +750,27 @@ fun emit_sbbv () = c.within do
     let out_end = select(is_qbin != 0, ref (g_sbbv.main_end), ref (g_jit.code_end))
     g_jit.ecur = out_cur
     g_jit.eend = out_end
+    g_sbbv.need_vec_rec = int (g_jit.has_avx2 != 0 and jit_novec == 0 and jit_nofacts == 0 and jit_profile == 0)
+    if g_sbbv.need_vec_rec != 0 then
+      for k in down(int (g_sbbv.rpo.len), 0) do
+        let bid = g_sbbv.rpo.data[k]
+        let bp = ref (g_sbbv.blocks.data[bid])
+        if (bp.flags & u8 SB_MERGED) != u8 0 or (bp.flags & u8 SB_REACHABLE) == u8 0 then continue () end
+        var JitState js = undef; js_unpack(ref js, bp.snap)
+        if js_in_loop(ref js, js.pc) != 0 then
+          if is_qbin == 0 then
+            bp.ve = vinsert_entry(ref js, null)
+          else
+            let slen = usize (bp.snap_len)
+            let nve = (ptr VEntry) (jit_alloc (offsetof (VEntry.snap) + slen))
+            memset(nve, 0, offsetof (VEntry.snap))
+            nve.proto = js.proto; nve.pc = js.pc; nve.idepth = js.idepth
+            memcpy(nve.snap, bp.snap, slen)
+            bp.ve = nve
+          end
+        end
+      end
+    end
     for k in down(int (g_sbbv.rpo.len), 0) do
       let bid = g_sbbv.rpo.data[k]
       let bp = ref (g_sbbv.blocks.data[bid])
@@ -812,25 +780,40 @@ fun emit_sbbv () = c.within do
       if bp.pc == u32 0 or (bp.flags & u8 SB_HEADER) != u8 0 then align_code(out_cur, deref out_end) end
       bp.code = deref out_cur
       var JitState js = undef; js_unpack(ref js, bp.snap)
-      if is_qbin == 0 then void (vinsert_entry(ref js, bp.code)) end
-      if js.entry == u8 0 and js.proto.leader[js.pc] == u8 2 and g_jit.has_avx2 != 0 and
-         jit_novec == 0 and jit_nofacts == 0 and jit_profile == 0 and js.proto.code != null then
-        g_jit.vh_pend_active = 1; g_jit.vh_pend_nops = 0; g_jit.vh_pend_addr = bp.code; g_jit.vh_pend_stub = null
-        js_copy(ref (g_jit.vh_pend_js), ref js)
-      else if bp.vhead != null and bp.vhead.done == u8 0 then
-        g_jit.vrec_active = 1; g_jit.vrec_ok = 1; g_jit.vrec_n = 0; g_jit.vrec_vh = bp.vhead
+      if is_qbin == 0 and bp.ve == null then void (vinsert_entry(ref js, bp.code)) end
+      if bp.ve != null then
+        bp.ve.code = bp.code
+        rec_begin_mode(bp.ve, 1)
       end
       compile(ref js, null, null, null, 0)
       ubuf_flush ()
-      g_jit.vh_pend_active = 0
-      g_jit.vrec_active = 0
-      g_jit.vrec_vh = null
-      if g_sbbv.pend_vh != null then
-        let pb = g_sbbv.pend_vbody
-        let ph = g_sbbv.pend_vhead_bid
-        let pvh = g_sbbv.pend_vh
-        g_sbbv.pend_vh = null
-        sbbv_observe_and_vec(pb, ph, pvh)
+      rec_commit ()
+      if bp.ve != null and bp.ve.nops > u16 0 then
+        for oi in range(0, int (bp.ve.nops)) do
+          let rop = ref (bp.ve.ops[oi])
+          if rop.t_kind == u8 RL_VE and rop.t_ptr != null then
+            let tve = (ptr VEntry) (rop.t_ptr)
+            if tve.code != null then
+              var (ptr VEntry) cand = tve
+              var int hdr_idx = -1
+              for hop in range(0, 2) do
+                for bj in down(int (g_sbbv.rpo.len), k) do
+                  let ob = ref (g_sbbv.blocks.data[g_sbbv.rpo.data[bj]])
+                  if ob.ve == cand then hdr_idx = bj; break () end
+                end
+                if hdr_idx >= 0 or cand.nops == u16 0 then break () end
+                let last_r = ref (cand.ops[int (cand.nops) - 1])
+                if last_r.t_kind == u8 RL_VE and last_r.t_ptr != null then
+                  cand = (ptr VEntry) (last_r.t_ptr)
+                else break () end
+              end
+              if hdr_idx >= 0 and (cand.flags & u8 (VE_IS_VEC | VE_VEC_TRIED)) == u8 0 then
+                let ve_code = loop_try_vec_sbbv cand
+                if ve_code != null then g_sbbv.blocks.data[g_sbbv.rpo.data[hdr_idx]].code = ve_code end
+              end
+            end
+          end
+        end
       end
     end
 

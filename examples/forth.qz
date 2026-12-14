@@ -442,7 +442,7 @@ let PROG_COLLATZ =
 fun forth_fn(name, src) =
   let entry = compile_forth src
   let code = "fun " .. name .. "(x) = _run(_entry, x)\n" .. name .. "\n"
-  (@.loadstring(code, "forth:" .. name, [_run = run_forth, _entry = entry])) ()
+  (@.loadstring(code, "forth:" .. name, [_run = run_forth, _entry = entry], true)) ()
 end
 
 let sum_sq      = forth_fn("sum_sq",      PROG_SUM_SQ)

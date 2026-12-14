@@ -5,6 +5,7 @@
 
 import lib.c
 import vm.spec.abi
+import vm.spec.qir_spec
 
 -- Declarations of the VM's globals / functions (`ABI.VM_VARS`, `ABI.VM_FNS`) that belong in header `hdr`
 fun emit_decls(entries, hdr, is_var) =
@@ -96,6 +97,9 @@ c.header objs = do
     "#define NREGS       " .. str (ABI.LIMITS.NREGS) .. "\n" ..
     "#define REG_T0      " .. str (ABI.LIMITS.REG_T0) .. "\n" ..
     "#define MAX_LOCALS  " .. str (ABI.LIMITS.MAX_LOCALS) .. "\n" ..
+    "#define LMARK_BACK    " .. str (ABI.LMARK.BACK) .. "\n" ..
+    "#define LMARK_HDR     " .. str (ABI.LMARK.HDR) .. "\n" ..
+    "#define LMARK_COUNTED " .. str (ABI.LMARK.COUNTED) .. "\n" ..
     "#define VM_FARGS    double f0, double f1, double f2, double f3, double f4, double f5, double f6, double f7\n" ..
     "#define VM_FPASS    f0, f1, f2, f3, f4, f5, f6, f7\n" ..
     "#define VM_ARGS     Val* fp, Val r0, Val r1, Val r2, Val r3, Val r4, Val r5, Val r6, Val r7, Val t0, Val t1, Val t2, VM_FARGS\n" ..
@@ -222,7 +226,6 @@ c.header objs = do
     "Val VM_CC vm_dispatch(VM_IARGS);\n" ..
     "Val VM_CC vm_tailcall_dyn(VM_ARGS);\n" ..
     "Val VM_CC vm_resolve_tramp(VM_ARGS);\n" ..
-    "Val VM_CC vm_sym_jmp(VM_ARGS);\n" ..
     emit_decls(ABI.VM_FNS, "objs", false)
   )
 
@@ -268,6 +271,13 @@ c.header vm = do
   raw.types (
     c.struct_text ABI.T_FieldSpec .. "\n" ..
     c.struct_text ABI.T_Ins .. "\n" ..
+    QIR_SPEC.emit_qir_enums () .. "\n" ..
+    c.struct_text ABI.T_QirNode .. "\n" ..
+    "_Static_assert(sizeof(QirNode) == 16, \"QirNode must be 16 bytes\");\n" ..
+    c.struct_text ABI.T_QirInfo .. "\n" ..
+    c.struct_text ABI.T_QBuilder .. "\n" ..
+    c.struct_text ABI.T_ProtoQir .. "\n" ..
+    c.struct_text ABI.T_QPeBudget .. "\n" ..
     "enum { SYMC_LEADER = 0x80000000u };\n" ..
     "enum { HOLE_ERR = 0, HOLE_DOT = 1, HOLE_COLON = 2, HOLE_SCOPE = 3 };\n" ..
     "enum { SEV_ERR = 1, SEV_WARN = 2, SEV_INFO = 3, SEV_HINT = 4 };\n" ..
@@ -281,6 +291,9 @@ c.header vm = do
   -- Complete Proto (forward-typedef'd in objs.h)
   raw.types (
     c.struct_text ABI.T_Proto .. "\n" ..
+    c.struct_text ABI.T_QPeCtxSlot .. "\n" ..
+    c.struct_text ABI.T_QPeCtx .. "\n" ..
+    c.struct_text ABI.T_QVerFrame .. "\n" ..
     c.struct_text ABI.T_Diag .. "\n" ..
     c.struct_text ABI.T_FrameLoc .. "\n" ..
     "_Static_assert(offsetof(Proto, entry) == offsetof(ProtoHead, entry) && offsetof(Proto, nargs) == offsetof(ProtoHead, nargs) && offsetof(Proto, vararg) == offsetof(ProtoHead, vararg), \"Proto must share ProtoHead prefix\");"
@@ -317,16 +330,21 @@ c.header vm = do
     c.struct_text ABI.T_CatchFrame .. "\n"
   )
 
-  raw.decl (emit_decls(ABI.VM_VARS, "vm", true) .. emit_decls(ABI.VM_FNS, "vm", false))
+  raw.decl ("extern const QirInfo qir_info[QIR_OP_COUNT];\n" .. emit_decls(ABI.VM_VARS, "vm", true) .. emit_decls(ABI.VM_FNS, "vm", false))
 
   raw.decl (
     "static inline Ins bc_decode(const uint16_t* code, uint32_t pc) {\n" ..
-    "  Ins in; uint16_t w = code[pc]; int ext = -1; in.len = 1;\n" ..
-    "  if ((w >> 8) == BC_EXT) { ext = w & 0xFF; w = code[pc + 1]; in.len = 2; }\n" ..
+    "  Ins in; uint16_t w = code[pc]; uint32_t v = 0; uint8_t n = 0;\n" ..
+    "  while ((w >> 8) == BC_EXT && n < 3) { v = (v << 8) | (uint32_t)(w & 0xFFu); n++; w = code[pc + n]; }\n" ..
+    "  in.len = (uint8_t)(n + 1);\n" ..
     "  int op = w >> 8; in.op = bc_base[op]; in.k = op - in.op;\n" ..
-    "  int kind = bc_info[in.op].kind; uint32_t raw = w & 0xFF;\n" ..
-    "  if (ext >= 0) { uint32_t v = ((uint32_t)ext << 8) | raw; in.a = (kind == ARG_I || kind == ARG_J) ? (int16_t)v : (int32_t)v; }\n" ..
-    "  else in.a = (kind == ARG_I || kind == ARG_J) ? (int8_t)raw : (int32_t)raw;\n" ..
+    "  int kind = bc_info[in.op].kind; v = (v << 8) | (uint32_t)(w & 0xFFu);\n" ..
+    "  if (kind == ARG_I || kind == ARG_J) {\n" ..
+    "    uint32_t sh = (uint32_t)(32 - 8 * in.len);\n" ..
+    "    in.a = (int32_t)(v << sh) >> sh;\n" ..
+    "  } else {\n" ..
+    "    in.a = (int32_t)v;\n" ..
+    "  }\n" ..
     "  return in;\n" ..
     "}\n" ..
     "static inline uint32_t sym_of_prim(int p) {\n" ..
@@ -334,6 +352,13 @@ c.header vm = do
     "  if (p == PRIM_NOT)    return SYM_AT_NOT;\n" ..
     "  if (p >= PRIM_MOD)    return (uint32_t)(SYM_AT_MOD + (p - PRIM_MOD));\n" ..
     "  return (uint32_t)(SYM_AT_ADD + p);\n" ..
+    "}\n" ..
+    "static inline uint32_t qir_if_else(QirNode n) {\n" ..
+    "  return ((uint32_t)n.dst << 16) | (uint32_t)n.b;\n" ..
+    "}\n" ..
+    "static inline void qir_if_set_else(QirNode* n, uint32_t eid) {\n" ..
+    "  n->dst = (uint16_t)(eid >> 16);\n" ..
+    "  n->b = (uint16_t)(eid & 0xFFFFu);\n" ..
     "}"
   )
 end

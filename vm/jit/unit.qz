@@ -15,6 +15,7 @@ import vm.jit.inline
 import vm.jit.ffi
 import vm.jit.ops
 import vm.jit.region
+import vm.jit.loop
 import vm.jit.sbbv
 import vm.jit.qbin
 import vm.jit.rt
@@ -29,13 +30,20 @@ c.unit jit = do
   emit_emit ()
   emit_state ()
   emit_edges ()
-  emit_vec ()
   emit_inline ()
   emit_ffi ()
   emit_ops_helpers ()
   emit_ops_calls ()
+  emit_ops_common ()
   emit_ops ()
   emit_region ()
+  emit_loop_types ()
+  emit_loop_dag ()
+  emit_loop_vals ()
+  emit_loop_state ()
+  emit_loop_build ()
+  emit_vec ()
+  emit_loop_vec ()
   emit_sbbv ()
   emit_qbin ()
   emit_rt_gtree ()

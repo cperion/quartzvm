@@ -17,6 +17,13 @@ typedef struct VecU8 {
   int stk;
 } VecU8;
 
+typedef struct VecI32 {
+  int32_t *data;
+  int32_t len;
+  int32_t cap;
+  int stk;
+} VecI32;
+
 typedef struct VecU32 {
   uint32_t *data;
   int32_t len;
@@ -61,9 +68,12 @@ static inline VecU64 VecU64_new(int stk, int32_t cap);
 static inline void VecU64_resize_zero(VecU64 *g, int32_t n);
 static inline VecU32 VecU32_new(int stk, int32_t cap);
 static inline void VecU32_resize_zero(VecU32 *g, int32_t n);
+static inline VecI32 VecI32_new(int stk, int32_t cap);
+static inline void VecI32_resize_zero(VecI32 *g, int32_t n);
 __attribute__((noinline)) static void VecU8_grow(VecU8 *g, int32_t need);
 __attribute__((noinline)) static void VecU64_grow(VecU64 *g, int32_t need);
 __attribute__((noinline)) static void VecU32_grow(VecU32 *g, int32_t need);
+__attribute__((noinline)) static void VecI32_grow(VecI32 *g, int32_t need);
 
 static inline size_t cstk_used_id(int id) {
   CStack *s = &t_cstk[id];
@@ -534,7 +544,8 @@ void bc_verify_proto(Proto *p, uint32_t nglobals) {
         if (isstart_1[t] == (uint8_t)0) {
           vfail_fn(pv_1, pc, "bad branch target");
         }
-        if ((uint32_t)t <= pc) {
+        int is_back = (pv_1->lmark != NULL) ? (int)((pv_1->lmark[pc] & (uint8_t)LMARK_BACK) != (uint8_t)0) : (int)((uint32_t)t <= pc);
+        if (is_back != 0) {
           int has_idx = 0;
           uint32_t q = (uint32_t)t;
           while (q <= pc) {
@@ -625,24 +636,24 @@ void bc_verify_proto(Proto *p, uint32_t nglobals) {
         out = out | pv_2->live[t];
         rout = rout | pv_2->ret_live[t];
         lout = lout | pv_2->loc_live[t];
-        cout = cout | pv_2->clo_live[t];
+        cout = cout | (pv_2->clo_live[t] & (uint8_t)1);
         if ((cls == CLS_JF) || (cls == CLS_JT)) {
           out = out | pv_2->live[next];
           rout = rout | pv_2->ret_live[next];
           lout = lout | pv_2->loc_live[next];
-          cout = cout | pv_2->clo_live[next];
+          cout = cout | (pv_2->clo_live[next] & (uint8_t)1);
         }
       } else {
         if (!((cls == CLS_TAILCALL_STATIC) || (cls == CLS_TAILCALL_S) || (cls == CLS_RET) || (cls == CLS_RET_N) || (cls == CLS_RET_PASS) || (cls == CLS_PATCH))) {
           out = pv_2->live[next];
           rout = pv_2->ret_live[next];
           lout = pv_2->loc_live[next];
-          cout = pv_2->clo_live[next];
+          cout = pv_2->clo_live[next] & (uint8_t)1;
         }
       }
-      uint8_t cin = cout | (uint8_t)((cls == CLS_GETU) ? 1 : 0);
-      if (cin != pv_2->clo_live[i]) {
-        pv_2->clo_live[i] = cin;
+      uint8_t cin = (cout & (uint8_t)1) | (uint8_t)((cls == CLS_GETU) ? 1 : 0);
+      if (cin != (pv_2->clo_live[i] & (uint8_t)1)) {
+        pv_2->clo_live[i] = (pv_2->clo_live[i] & (uint8_t)-2) | cin;
         changed = 1;
       }
       uint8_t use_m = 0;
@@ -737,6 +748,111 @@ void bc_verify_proto(Proto *p, uint32_t nglobals) {
       if (lin != pv_2->loc_live[i]) {
         pv_2->loc_live[i] = lin;
         changed = 1;
+      }
+    }
+  }
+  Proto *pv_3 = p;
+  uint32_t spv_2 = (uint32_t)0;
+  VScratch *scv_2 = &sc;
+  uint8_t *seen_3 = scv_2->seen;
+  uint8_t *isstart_3 = scv_2->isstart;
+  uint32_t *work_2 = scv_2->work;
+  int32_t cnt_1 = (int32_t)(n + (uint32_t)1);
+  int32_t ecap = cnt_1 * (int32_t)2 + (int32_t)4;
+  VecI32 phead = VecI32_new(0, cnt_1);
+  VecI32_resize_zero(&phead, (int32_t)cnt_1);
+  for (int i = 0; i < cnt_1; i++) {
+    phead.data[i] = (int32_t)-1;
+  }
+  VecU32 pfrom = VecU32_new(0, ecap);
+  VecU32_resize_zero(&pfrom, (int32_t)ecap);
+  VecI32 pnext = VecI32_new(0, ecap);
+  VecI32_resize_zero(&pnext, (int32_t)ecap);
+  VecU32 bsrc = VecU32_new(0, cnt_1);
+  VecU32_resize_zero(&bsrc, (int32_t)cnt_1);
+  VecU32 bdst = VecU32_new(0, cnt_1);
+  VecU32_resize_zero(&bdst, (int32_t)cnt_1);
+  VecI32 vis = VecI32_new(0, cnt_1);
+  VecI32_resize_zero(&vis, (int32_t)cnt_1);
+  int32_t ne = (int32_t)0;
+  int32_t nb = (int32_t)0;
+  for (uint32_t i = spv_2; i < n; i++) {
+    if ((isstart_3[i] == (uint8_t)0) || (seen_3[i] == (uint8_t)0)) {
+      continue;
+    }
+    Ins ins = bc_decode(pv_3->code, i);
+    int cls = (int)bc_info[ins.op].cls;
+    uint32_t next = i + (uint32_t)ins.len;
+    if ((cls == CLS_JMP) || (cls == CLS_JF) || (cls == CLS_JT)) {
+      uint32_t t = (uint32_t)((int64_t)next + (int64_t)ins.a);
+      int is_back = (pv_3->lmark != NULL) ? (int)((pv_3->lmark[i] & (uint8_t)LMARK_BACK) != (uint8_t)0) : (int)(t <= i);
+      if (is_back != 0) {
+        if (nb < cnt_1) {
+          bsrc.data[nb] = i;
+          bdst.data[nb] = t;
+          nb = nb + (int32_t)1;
+        }
+      }
+      if ((t >= spv_2) && (t < n) && (ne < ecap)) {
+        pfrom.data[ne] = i;
+        pnext.data[ne] = phead.data[t];
+        phead.data[t] = ne;
+        ne = ne + (int32_t)1;
+      }
+      if (((cls == CLS_JF) || (cls == CLS_JT)) && (next < n) && (ne < ecap)) {
+        pfrom.data[ne] = i;
+        pnext.data[ne] = phead.data[next];
+        phead.data[next] = ne;
+        ne = ne + (int32_t)1;
+      }
+    } else {
+      if (cls == CLS_TAILCALL_STATIC) {
+        if ((spv_2 == (uint32_t)0) && IS_PTR(pv_3->consts[ins.a]) && (((ObjHeader *)AS_PTR(pv_3->consts[ins.a]))->type == OBJ_CLOSURE) && (((ObjClosure *)AS_PTR(pv_3->consts[ins.a]))->proto == pv_3)) {
+          if (nb < cnt_1) {
+            bsrc.data[nb] = i;
+            bdst.data[nb] = (uint32_t)0;
+            nb = nb + (int32_t)1;
+          }
+        }
+      } else {
+        if (!((cls == CLS_TAILCALL_STATIC) || (cls == CLS_TAILCALL_S) || (cls == CLS_RET) || (cls == CLS_RET_N) || (cls == CLS_RET_PASS) || (cls == CLS_PATCH))) {
+          if ((next < n) && (ne < ecap)) {
+            pfrom.data[ne] = i;
+            pnext.data[ne] = phead.data[next];
+            phead.data[next] = ne;
+            ne = ne + (int32_t)1;
+          }
+        }
+      }
+    }
+  }
+  for (int32_t i = (int32_t)0; i < nb; i++) {
+    uint32_t b = bsrc.data[i];
+    uint32_t h = bdst.data[i];
+    int32_t mark_1 = i + (int32_t)1;
+    pv_3->clo_live[h] = pv_3->clo_live[h] | (uint8_t)6;
+    pv_3->clo_live[b] = pv_3->clo_live[b] | (uint8_t)2;
+    if ((h >= spv_2) && (h < n)) {
+      vis.data[h] = mark_1;
+    }
+    if (b != h) {
+      int nw_1 = 1;
+      work_2[0] = b;
+      vis.data[b] = mark_1;
+      while (nw_1 != 0) {
+        nw_1 = nw_1 - 1;
+        uint32_t u = work_2[nw_1];
+        int32_t e = phead.data[u];
+        while (e >= (int32_t)0) {
+          uint32_t pr = pfrom.data[e];
+          if (vis.data[pr] != mark_1) {
+            vis.data[pr] = mark_1;
+            pv_3->clo_live[pr] = pv_3->clo_live[pr] | (uint8_t)2;
+            work_2[nw_1] = pr;
+            nw_1 = nw_1 + 1;
+          }
+          e = pnext.data[e];
+        }
       }
     }
   }
@@ -1087,7 +1203,8 @@ void bc_verify_slice(Proto *p, uint32_t start_pc, uint32_t nglobals, int is_loop
         if (isstart_1[t] == (uint8_t)0) {
           vfail_fn(pv, pc, "bad branch target");
         }
-        if ((uint32_t)t <= pc) {
+        int is_back = (pv->lmark != NULL) ? (int)((pv->lmark[pc] & (uint8_t)LMARK_BACK) != (uint8_t)0) : (int)((uint32_t)t <= pc);
+        if (is_back != 0) {
           int has_idx = 0;
           uint32_t q = (uint32_t)t;
           while (q <= pc) {
@@ -1178,24 +1295,24 @@ void bc_verify_slice(Proto *p, uint32_t start_pc, uint32_t nglobals, int is_loop
         out = out | pv_1->live[t];
         rout = rout | pv_1->ret_live[t];
         lout = lout | pv_1->loc_live[t];
-        cout = cout | pv_1->clo_live[t];
+        cout = cout | (pv_1->clo_live[t] & (uint8_t)1);
         if ((cls == CLS_JF) || (cls == CLS_JT)) {
           out = out | pv_1->live[next];
           rout = rout | pv_1->ret_live[next];
           lout = lout | pv_1->loc_live[next];
-          cout = cout | pv_1->clo_live[next];
+          cout = cout | (pv_1->clo_live[next] & (uint8_t)1);
         }
       } else {
         if (!((cls == CLS_TAILCALL_STATIC) || (cls == CLS_TAILCALL_S) || (cls == CLS_RET) || (cls == CLS_RET_N) || (cls == CLS_RET_PASS) || (cls == CLS_PATCH))) {
           out = pv_1->live[next];
           rout = pv_1->ret_live[next];
           lout = pv_1->loc_live[next];
-          cout = pv_1->clo_live[next];
+          cout = pv_1->clo_live[next] & (uint8_t)1;
         }
       }
-      uint8_t cin = cout | (uint8_t)((cls == CLS_GETU) ? 1 : 0);
-      if (cin != pv_1->clo_live[i]) {
-        pv_1->clo_live[i] = cin;
+      uint8_t cin = (cout & (uint8_t)1) | (uint8_t)((cls == CLS_GETU) ? 1 : 0);
+      if (cin != (pv_1->clo_live[i] & (uint8_t)1)) {
+        pv_1->clo_live[i] = (pv_1->clo_live[i] & (uint8_t)-2) | cin;
         changed = 1;
       }
       uint8_t use_m = 0;
@@ -1293,6 +1410,111 @@ void bc_verify_slice(Proto *p, uint32_t start_pc, uint32_t nglobals, int is_loop
       }
     }
   }
+  Proto *pv_2 = p;
+  uint32_t spv_2 = start_pc;
+  VScratch *scv_2 = &sc;
+  uint8_t *seen_3 = scv_2->seen;
+  uint8_t *isstart_3 = scv_2->isstart;
+  uint32_t *work_2 = scv_2->work;
+  int32_t cnt_1 = (int32_t)(n + (uint32_t)1);
+  int32_t ecap = cnt_1 * (int32_t)2 + (int32_t)4;
+  VecI32 phead = VecI32_new(0, cnt_1);
+  VecI32_resize_zero(&phead, (int32_t)cnt_1);
+  for (int i = 0; i < cnt_1; i++) {
+    phead.data[i] = (int32_t)-1;
+  }
+  VecU32 pfrom = VecU32_new(0, ecap);
+  VecU32_resize_zero(&pfrom, (int32_t)ecap);
+  VecI32 pnext = VecI32_new(0, ecap);
+  VecI32_resize_zero(&pnext, (int32_t)ecap);
+  VecU32 bsrc = VecU32_new(0, cnt_1);
+  VecU32_resize_zero(&bsrc, (int32_t)cnt_1);
+  VecU32 bdst = VecU32_new(0, cnt_1);
+  VecU32_resize_zero(&bdst, (int32_t)cnt_1);
+  VecI32 vis = VecI32_new(0, cnt_1);
+  VecI32_resize_zero(&vis, (int32_t)cnt_1);
+  int32_t ne = (int32_t)0;
+  int32_t nb = (int32_t)0;
+  for (uint32_t i = spv_2; i < n; i++) {
+    if ((isstart_3[i] == (uint8_t)0) || (seen_3[i] == (uint8_t)0)) {
+      continue;
+    }
+    Ins ins = bc_decode(pv_2->code, i);
+    int cls = (int)bc_info[ins.op].cls;
+    uint32_t next = i + (uint32_t)ins.len;
+    if ((cls == CLS_JMP) || (cls == CLS_JF) || (cls == CLS_JT)) {
+      uint32_t t = (uint32_t)((int64_t)next + (int64_t)ins.a);
+      int is_back = (pv_2->lmark != NULL) ? (int)((pv_2->lmark[i] & (uint8_t)LMARK_BACK) != (uint8_t)0) : (int)(t <= i);
+      if (is_back != 0) {
+        if (nb < cnt_1) {
+          bsrc.data[nb] = i;
+          bdst.data[nb] = t;
+          nb = nb + (int32_t)1;
+        }
+      }
+      if ((t >= spv_2) && (t < n) && (ne < ecap)) {
+        pfrom.data[ne] = i;
+        pnext.data[ne] = phead.data[t];
+        phead.data[t] = ne;
+        ne = ne + (int32_t)1;
+      }
+      if (((cls == CLS_JF) || (cls == CLS_JT)) && (next < n) && (ne < ecap)) {
+        pfrom.data[ne] = i;
+        pnext.data[ne] = phead.data[next];
+        phead.data[next] = ne;
+        ne = ne + (int32_t)1;
+      }
+    } else {
+      if (cls == CLS_TAILCALL_STATIC) {
+        if ((spv_2 == (uint32_t)0) && IS_PTR(pv_2->consts[ins.a]) && (((ObjHeader *)AS_PTR(pv_2->consts[ins.a]))->type == OBJ_CLOSURE) && (((ObjClosure *)AS_PTR(pv_2->consts[ins.a]))->proto == pv_2)) {
+          if (nb < cnt_1) {
+            bsrc.data[nb] = i;
+            bdst.data[nb] = (uint32_t)0;
+            nb = nb + (int32_t)1;
+          }
+        }
+      } else {
+        if (!((cls == CLS_TAILCALL_STATIC) || (cls == CLS_TAILCALL_S) || (cls == CLS_RET) || (cls == CLS_RET_N) || (cls == CLS_RET_PASS) || (cls == CLS_PATCH))) {
+          if ((next < n) && (ne < ecap)) {
+            pfrom.data[ne] = i;
+            pnext.data[ne] = phead.data[next];
+            phead.data[next] = ne;
+            ne = ne + (int32_t)1;
+          }
+        }
+      }
+    }
+  }
+  for (int32_t i = (int32_t)0; i < nb; i++) {
+    uint32_t b = bsrc.data[i];
+    uint32_t h = bdst.data[i];
+    int32_t mark_1 = i + (int32_t)1;
+    pv_2->clo_live[h] = pv_2->clo_live[h] | (uint8_t)6;
+    pv_2->clo_live[b] = pv_2->clo_live[b] | (uint8_t)2;
+    if ((h >= spv_2) && (h < n)) {
+      vis.data[h] = mark_1;
+    }
+    if (b != h) {
+      int nw_1 = 1;
+      work_2[0] = b;
+      vis.data[b] = mark_1;
+      while (nw_1 != 0) {
+        nw_1 = nw_1 - 1;
+        uint32_t u = work_2[nw_1];
+        int32_t e = phead.data[u];
+        while (e >= (int32_t)0) {
+          uint32_t pr = pfrom.data[e];
+          if (vis.data[pr] != mark_1) {
+            vis.data[pr] = mark_1;
+            pv_2->clo_live[pr] = pv_2->clo_live[pr] | (uint8_t)2;
+            work_2[nw_1] = pr;
+            nw_1 = nw_1 + 1;
+          }
+          e = pnext.data[e];
+        }
+      }
+    }
+  }
   cstk_rewind(0, mark);
 }
 
@@ -1382,6 +1604,36 @@ static inline void VecU32_resize_zero(VecU32 *g, int32_t n) {
   }
   if (n > g->len) {
     memset(g->data + g->len, 0, (size_t)(n - g->len) * sizeof(uint32_t));
+  }
+  g->len = n;
+}
+
+static inline VecI32 VecI32_new(int stk, int32_t cap) {
+  if (cap <= (int32_t)0) {
+    return (VecI32){ .data = NULL, .len = (int32_t)0, .cap = (int32_t)0, .stk = stk };
+  }
+  const size_t nbytes = (size_t)cap * sizeof(int32_t);
+  int32_t *data = NULL;
+  if (stk < 0) {
+    data = (int32_t *)malloc(nbytes);
+    if ((data == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+  } else {
+    data = (int32_t *)cstk_alloc(stk, nbytes);
+  }
+  return (VecI32){ .data = data, .len = (int32_t)0, .cap = cap, .stk = stk };
+}
+
+static inline void VecI32_resize_zero(VecI32 *g, int32_t n) {
+  if (n < (int32_t)0) {
+    abort();
+  }
+  if (n > g->cap) {
+    VecI32_grow(g, n);
+  }
+  if (n > g->len) {
+    memset(g->data + g->len, 0, (size_t)(n - g->len) * sizeof(int32_t));
   }
   g->len = n;
 }
@@ -1534,6 +1786,57 @@ __attribute__((noinline)) static void VecU32_grow(VecU32 *g, int32_t need) {
   uint32_t *nd = (uint32_t *)cstk_alloc(g->stk, nbytes);
   if (g->len > (int32_t)0) {
     memcpy(nd, g->data, (size_t)g->len * sizeof(uint32_t));
+  }
+  g->data = nd;
+  g->cap = ncap;
+}
+
+__attribute__((noinline)) static void VecI32_grow(VecI32 *g, int32_t need) {
+  if (need < (int32_t)0) {
+    abort();
+  }
+  if (need <= g->cap) {
+    return;
+  }
+  int32_t ncap = (g->cap > (int32_t)0) ? g->cap : (int32_t)4;
+  while (ncap < need) {
+    if (ncap > (int32_t)1073741823) {
+      ncap = need;
+      break;
+    }
+    ncap = ncap * (int32_t)2;
+  }
+  const size_t nbytes = (size_t)ncap * sizeof(int32_t);
+  if (g->stk < 0) {
+    int32_t *nd = (int32_t *)realloc(g->data, nbytes);
+    if ((nd == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+    g->data = nd;
+    g->cap = ncap;
+    return;
+  }
+  CStack *s = &t_cstk[g->stk];
+  size_t new_aligned = (nbytes + (size_t)15) & ~(size_t)15;
+  if (new_aligned == (size_t)0) {
+    new_aligned = (size_t)16;
+  }
+  if ((g->data != NULL) && (g->cap > (int32_t)0) && (s->slab != NULL)) {
+    size_t old_aligned = ((size_t)g->cap * sizeof(int32_t) + (size_t)15) & ~(size_t)15;
+    if (old_aligned == (size_t)0) {
+      old_aligned = (size_t)16;
+    }
+    const uintptr_t d_addr = (uintptr_t)g->data;
+    const uintptr_t slab_base = (uintptr_t)((uint8_t *)s->slab + sizeof(CSlab));
+    if ((d_addr >= slab_base) && ((d_addr + (uintptr_t)old_aligned) == (uintptr_t)s->cur) && (((uintptr_t)s->endp - d_addr) >= (uintptr_t)new_aligned)) {
+      s->cur = (uint8_t *)g->data + new_aligned;
+      g->cap = ncap;
+      return;
+    }
+  }
+  int32_t *nd = (int32_t *)cstk_alloc(g->stk, nbytes);
+  if (g->len > (int32_t)0) {
+    memcpy(nd, g->data, (size_t)g->len * sizeof(int32_t));
   }
   g->data = nd;
   g->cap = ncap;

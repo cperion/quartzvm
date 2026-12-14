@@ -1,0 +1,993 @@
+-- examples/minilang_ast_jit.qz — End-to-End Guest Language: Source -> Parser -> Direct AST-Walking JIT
+--
+-- A complete, self-contained guest scripting language ("MiniLang") demonstrating that
+-- AST walking with `lib/vtrace_ast.qz` needs ZERO bytecode compiler and ZERO flat IR:
+--   1. Lexer + recursive-descent parser compiles MiniLang source text directly into plain
+--      nested Quartz AST tables with lexical variable slots (`0..nlocals-1`).
+--   2. A reference tree-walking AST interpreter runs those AST tables directly.
+--   3. `lib/vtrace_ast.qz` compiles functions directly over those same AST tables on demand
+--      (with nested `For`/`While`/`Break`/`Continue`, `spec_type` polymorphism, arrays,
+--      recursion, and mutual recursion via `vtrace_ast.slot`).
+--
+-- Usage:
+--   ./quartz examples/minilang_ast_jit.qz              # parse, verify & benchmark
+--   ./quartz examples/minilang_ast_jit.qz show primes  # also dump emitted Quartz trace
+--   ./quartz examples/minilang_ast_jit.qz run <file.ml> <fn> [args...]
+
+import lib.vtrace_ast
+
+-- ============================================================================
+-- 1. Lexer
+-- ============================================================================
+
+let TK_EOF   = 0
+let TK_ID    = 1
+let TK_INT   = 2
+let TK_DBL   = 3
+let TK_STR   = 4
+let TK_EQ    = 200 -- '=='
+let TK_NE    = 201 -- '!='
+let TK_LE    = 202 -- '<='
+let TK_GE    = 203 -- '>='
+let TK_AND   = 204 -- '&&'
+let TK_OR    = 205 -- '||'
+let TK_IDIV  = 206 -- '//'
+
+fun lex_minilang(src: str): grow =
+  let toks = grow ()
+  let n = src.len
+  var i = 0
+  var line = 1
+
+  fun push(k: int, val, ln: int) =
+    toks:push [ k = k, val = val, line = ln ]
+  end
+
+  for i < n do
+    let c = src[i]
+    if c == 32 or c == 9 or c == 13 then
+      i = i + 1
+    else if c == 10 then
+      line = line + 1
+      i = i + 1
+    else if c == 47 and i + 1 < n and src[i + 1] == 47 then
+      -- Could be '//' integer division OR '// ' comment? Use '#' for line comments?
+      -- Wait: distinguish '//' only if we check comment syntax: support `#` for line comments
+      -- and '//' for integer division!
+      push(TK_IDIV, "//", line)
+      i = i + 2
+    else if c == 35 then
+      for i < n and src[i] != 10 do i = i + 1 end
+    else if c == 34 then
+      i = i + 1
+      let sb = string:new ()
+      for i < n and src[i] != 34 do
+        if src[i] == 92 and i + 1 < n then
+          i = i + 1
+          let e = src[i]
+          if e == 110 then sb:byte 10
+          else if e == 116 then sb:byte 9
+          else if e == 114 then sb:byte 13
+          else sb:byte e end
+        else
+          if src[i] == 10 then line = line + 1 end
+          sb:byte (src[i])
+        end
+        i = i + 1
+      end
+      if i >= n then @.error ("minilang line " .. str line .. ": unterminated string") end
+      i = i + 1
+      push(TK_STR, str sb, line)
+    else if (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 95 then
+      var j = i + 1
+      for j < n and ((src[j] >= 65 and src[j] <= 90) or (src[j] >= 97 and src[j] <= 122) or
+                     (src[j] >= 48 and src[j] <= 57) or src[j] == 95) do
+        j = j + 1
+      end
+      push(TK_ID, src:sub(i, j - i), line)
+      i = j
+    else if c >= 48 and c <= 57 then
+      var iv = 0
+      for i < n and src[i] >= 48 and src[i] <= 57 do
+        iv = iv * 10 + (int (src[i]) - 48)
+        i = i + 1
+      end
+      if i + 1 < n and src[i] == 46 and src[i + 1] >= 48 and src[i + 1] <= 57 then
+        i = i + 1
+        var fv = dbl iv
+        var scale = 10.0
+        for i < n and src[i] >= 48 and src[i] <= 57 do
+          fv = fv + dbl (int (src[i]) - 48) / scale
+          scale = scale * 10.0
+          i = i + 1
+        end
+        push(TK_DBL, fv, line)
+      else
+        push(TK_INT, iv, line)
+      end
+    else if c == 61 and i + 1 < n and src[i + 1] == 61 then push(TK_EQ,  "==", line); i = i + 2
+    else if c == 33 and i + 1 < n and src[i + 1] == 61 then push(TK_NE,  "!=", line); i = i + 2
+    else if c == 60 and i + 1 < n and src[i + 1] == 61 then push(TK_LE,  "<=", line); i = i + 2
+    else if c == 62 and i + 1 < n and src[i + 1] == 61 then push(TK_GE,  ">=", line); i = i + 2
+    else if c == 38 and i + 1 < n and src[i + 1] == 38 then push(TK_AND, "&&", line); i = i + 2
+    else if c == 124 and i + 1 < n and src[i + 1] == 124 then push(TK_OR, "||", line); i = i + 2
+    else
+      push(c, src:sub(i, 1), line)
+      i = i + 1
+    end
+  end
+  push(TK_EOF, "", line)
+  toks
+end
+
+-- ============================================================================
+-- 2. Nested AST Node Constructors & Parser (No Bytecode, No Flat IR)
+-- ============================================================================
+
+let S_SEQ   = 1
+let S_SET   = 2
+let S_ASET  = 3
+let S_IF    = 4
+let S_WHILE = 5
+let S_FOR   = 6
+let S_BREAK = 7
+let S_CONT  = 8
+let S_RET   = 9
+let S_EXPR  = 10
+
+let E_LIT   = 20
+let E_VAR   = 21
+let E_BIN   = 22
+let E_UN    = 23
+let E_AND   = 24
+let E_OR    = 25
+let E_AGET  = 26
+let E_CALL  = 27
+let E_LEN   = 28
+let E_NEWU8 = 29
+
+fun Seq(ss: grow)            = [ k = S_SEQ, stmts = ss ]
+fun Set(slot: int, expr)     = [ k = S_SET, slot = slot, expr = expr ]
+fun ASet(arr, idx, val)      = [ k = S_ASET, arr = arr, idx = idx, val = val ]
+fun If(cond, th, el)         = [ k = S_IF, cond = cond, th = th, el = el ]
+fun While(cond, body)        = [ k = S_WHILE, cond = cond, body = body ]
+fun For(cond, step_nd, body) = [ k = S_FOR, cond = cond, step_nd = step_nd, body = body ]
+fun Break ()                 = [ k = S_BREAK ]
+fun Cont ()                  = [ k = S_CONT ]
+fun Ret expr                 = [ k = S_RET, expr = expr ]
+fun ExprStmt expr            = [ k = S_EXPR, expr = expr ]
+
+fun Lit v                    = [ k = E_LIT, val = v ]
+fun Var(slot: int)           = [ k = E_VAR, slot = slot ]
+fun Bin(op: str, l, r)       = [ k = E_BIN, op = op, l = l, r = r ]
+fun Un(op: str, x)           = [ k = E_UN, op = op, x = x ]
+fun And(l, r)                = [ k = E_AND, l = l, r = r ]
+fun Or(l, r)                 = [ k = E_OR, l = l, r = r ]
+fun AGet(arr, idx)           = [ k = E_AGET, arr = arr, idx = idx ]
+fun Call(name: str, args)    = [ k = E_CALL, name = name, args = args ]
+fun Len expr                 = [ k = E_LEN, expr = expr ]
+fun NewU8 expr               = [ k = E_NEWU8, expr = expr ]
+
+fun parse_program(src: str) =
+  let toks = lex_minilang src
+  var ti = 0
+
+  fun cur () = toks[ti]
+  fun peek_k (): int = (toks[ti]).k
+  fun peek_s (): str = str ((toks[ti]).val)
+
+  fun syntax_err(msg: str) =
+    @.error ("minilang line " .. str ((cur ()).line) .. ": " .. msg .. " (got '" .. peek_s () .. "')")
+  end
+
+  fun is_kw(w: str): bool = peek_k () == TK_ID and peek_s () == w
+
+  fun expect_k(k: int, what: str) =
+    let t = cur ()
+    if t.k != k then syntax_err ("expected " .. what) end
+    ti = ti + 1
+    t
+  end
+
+  fun expect_kw(w: str) =
+    if not (is_kw w) then syntax_err ("expected '" .. w .. "'") end
+    ti = ti + 1
+  end
+
+  fun eat_k(k: int): bool =
+    if peek_k () == k then ti = ti + 1; true else false end
+  end
+
+  -- Active function lexical scope state (slot allocation only)
+  var scopes = grow ()
+  var nlocals = 0
+
+  fun push_scope () = scopes:push []
+  fun pop_scope ()  = scopes:pop ()
+
+  fun decl_var(name: str): int =
+    let top = scopes[scopes.len - 1]
+    if top[name] != nil then return top[name] end
+    let slot = nlocals
+    nlocals = nlocals + 1
+    top[name] = slot
+    slot
+  end
+
+  fun resolve_var(name: str): int =
+    var i = scopes.len - 1
+    for i >= 0 do
+      let s = scopes[i][name]
+      if s != nil then return s end
+      i = i - 1
+    end
+    syntax_err ("unknown variable '" .. name .. "'")
+    0
+  end
+
+  var parse_expr = nil
+  var parse_stmt = nil
+  var parse_block = nil
+
+  fun parse_arg_list () =
+    let args = grow ()
+    let _ = expect_k(40, "'('")
+    if peek_k () != 41 then
+      args:push (parse_expr ())
+      for eat_k 44 do args:push (parse_expr ()) end
+    end
+    let _ = expect_k(41, "')'")
+    args
+  end
+
+  fun parse_primary () =
+    let k = peek_k ()
+    if k == TK_INT or k == TK_DBL or k == TK_STR then
+      let v = (cur ()).val; ti = ti + 1; return Lit v
+    else if is_kw "true" then
+      ti = ti + 1; return Lit true
+    else if is_kw "false" then
+      ti = ti + 1; return Lit false
+    else if k == 40 then
+      ti = ti + 1
+      let e = parse_expr ()
+      let _ = expect_k(41, "')'")
+      return e
+    else if k == TK_ID then
+      let nm = peek_s (); ti = ti + 1
+      if peek_k () == 40 then
+        let args = parse_arg_list ()
+        if nm == "len" and args.len == 1 then return Len (args[0])
+        else if nm == "u8_buf" and args.len == 1 then return NewU8 (args[0])
+        else return Call(nm, args) end
+      end
+      return Var (resolve_var nm)
+    end
+    syntax_err "expected expression"
+    nil
+  end
+
+  fun parse_postfix () =
+    var e = parse_primary ()
+    for peek_k () == 91 do
+      ti = ti + 1
+      let idx = parse_expr ()
+      let _ = expect_k(93, "']'")
+      e = AGet(e, idx)
+    end
+    e
+  end
+
+  fun parse_unary () =
+    if eat_k 45 then Un("-", parse_unary ())
+    else if eat_k 33 then Un("!", parse_unary ())
+    else parse_postfix () end
+  end
+
+  fun parse_mul () =
+    var e = parse_unary ()
+    for true do
+      let k = peek_k ()
+      if k == 42 then ti = ti + 1; e = Bin("*", e, parse_unary ())
+      else if k == 47 then ti = ti + 1; e = Bin("/", e, parse_unary ())
+      else if k == TK_IDIV then ti = ti + 1; e = Bin("idiv", e, parse_unary ())
+      else if k == 37 then ti = ti + 1; e = Bin("%", e, parse_unary ())
+      else return e end
+    end
+    e
+  end
+
+  fun parse_add () =
+    var e = parse_mul ()
+    for true do
+      let k = peek_k ()
+      if k == 43 then ti = ti + 1; e = Bin("+", e, parse_mul ())
+      else if k == 45 then ti = ti + 1; e = Bin("-", e, parse_mul ())
+      else return e end
+    end
+    e
+  end
+
+  fun parse_rel () =
+    var e = parse_add ()
+    for true do
+      let k = peek_k ()
+      if k == 60 then ti = ti + 1; e = Bin("<", e, parse_add ())
+      else if k == 62 then ti = ti + 1; e = Bin(">", e, parse_add ())
+      else if k == TK_LE then ti = ti + 1; e = Bin("<=", e, parse_add ())
+      else if k == TK_GE then ti = ti + 1; e = Bin(">=", e, parse_add ())
+      else return e end
+    end
+    e
+  end
+
+  fun parse_eq () =
+    var e = parse_rel ()
+    for true do
+      let k = peek_k ()
+      if k == TK_EQ then ti = ti + 1; e = Bin("==", e, parse_rel ())
+      else if k == TK_NE then ti = ti + 1; e = Bin("!=", e, parse_rel ())
+      else return e end
+    end
+    e
+  end
+
+  fun parse_and () =
+    var e = parse_eq ()
+    for eat_k TK_AND do e = And(e, parse_eq ()) end
+    e
+  end
+
+  parse_expr = fun () do
+    var e = parse_and ()
+    for eat_k TK_OR do e = Or(e, parse_and ()) end
+    e
+  end
+
+  fun parse_simple_stmt () =
+    if is_kw "let" then
+      ti = ti + 1
+      let nm = str ((expect_k(TK_ID, "variable name")).val)
+      let slot = decl_var nm
+      let rhs = if eat_k 61 then parse_expr () else Lit 0 end
+      return Set(slot, rhs)
+    end
+    let lhs = parse_expr ()
+    if eat_k 61 then
+      let rhs = parse_expr ()
+      if lhs.k == E_VAR then return Set(lhs.slot, rhs)
+      else if lhs.k == E_AGET then return ASet(lhs.arr, lhs.idx, rhs)
+      else syntax_err "invalid assignment target" end
+    end
+    ExprStmt lhs
+  end
+
+  parse_block = fun () do
+    let _ = expect_k(123, "'{'")
+    push_scope ()
+    let ss = grow ()
+    for peek_k () != 125 and peek_k () != TK_EOF do
+      ss:push (parse_stmt ())
+    end
+    let _ = expect_k(125, "'}'")
+    pop_scope ()
+    Seq ss
+  end
+
+  parse_stmt = fun () do
+    if peek_k () == 123 then return parse_block () end
+    if is_kw "if" then
+      ti = ti + 1
+      let _ = expect_k(40, "'('")
+      let cond = parse_expr ()
+      let _ = expect_k(41, "')'")
+      let th = parse_block ()
+      var el = nil
+      if is_kw "else" then
+        ti = ti + 1
+        el = if is_kw "if" then parse_stmt () else parse_block () end
+      end
+      return If(cond, th, el)
+    end
+    if is_kw "while" then
+      ti = ti + 1
+      let _ = expect_k(40, "'('")
+      let cond = parse_expr ()
+      let _ = expect_k(41, "')'")
+      return While(cond, parse_block ())
+    end
+    if is_kw "for" then
+      ti = ti + 1
+      let _ = expect_k(40, "'('")
+      push_scope ()
+      let has_init = peek_k () != 59
+      let init = if has_init then parse_simple_stmt () else nil end
+      let _ = expect_k(59, "';'")
+      let cond = if peek_k () != 59 then parse_expr () else Lit true end
+      let _ = expect_k(59, "';'")
+      let step_nd = if peek_k () != 41 then parse_simple_stmt () else Seq (grow ()) end
+      let _ = expect_k(41, "')'")
+      let body = parse_block ()
+      pop_scope ()
+      let f = For(cond, step_nd, body)
+      if init != nil then return Seq [ init, f ] else return f end
+    end
+    if is_kw "break" then
+      ti = ti + 1; let _ = expect_k(59, "';'"); return Break ()
+    end
+    if is_kw "continue" then
+      ti = ti + 1; let _ = expect_k(59, "';'"); return Cont ()
+    end
+    if is_kw "return" then
+      ti = ti + 1
+      let e = if peek_k () != 59 then parse_expr () else Lit nil end
+      let _ = expect_k(59, "';'")
+      return Ret e
+    end
+    let st = parse_simple_stmt ()
+    let _ = expect_k(59, "';'")
+    st
+  end
+
+  let fns = grow ()
+  let by_name = []
+  for peek_k () != TK_EOF do
+    expect_kw "fn"
+    let fname = str ((expect_k(TK_ID, "function name")).val)
+    scopes = grow ()
+    nlocals = 0
+    push_scope ()
+    let _ = expect_k(40, "'('")
+    var arity = 0
+    if peek_k () != 41 then
+      let _ = decl_var (str ((expect_k(TK_ID, "parameter name")).val))
+      arity = arity + 1
+      for eat_k 44 do
+        let _ = decl_var (str ((expect_k(TK_ID, "parameter name")).val))
+        arity = arity + 1
+      end
+    end
+    let _ = expect_k(41, "')'")
+    let body = parse_block ()
+    let fdef = [ name = fname, arity = arity, nlocals = nlocals, body = body ]
+    fns:push fdef
+    by_name[fname] = fdef
+  end
+  [ fns = fns, by_name = by_name ]
+end
+
+-- ============================================================================
+-- 3. Reference Tree-Walking AST Interpreter (Same AST, Zero Bytecode)
+-- ============================================================================
+
+fun eval_bin_val(op: str, l, r) =
+  if op == "+" then
+    if (l is str) or (r is str) then str l .. str r else l + r end
+  else if op == "-" then l - r
+  else if op == "*" then l * r
+  else if op == "/" then l / r
+  else if op == "idiv" then int (l / r)
+  else if op == "%" then l % r
+  else if op == "<" then l < r
+  else if op == "<=" then l <= r
+  else if op == ">" then l > r
+  else if op == ">=" then l >= r
+  else if op == "==" then l == r
+  else l != r end
+end
+
+fun interp_program(prog) =
+  var run_fn = nil
+
+  run_fn = fun(fdef, args: grow) do
+    let locals = grow.val (if fdef.nlocals > 0 then fdef.nlocals else 1 end)
+    var ai = 0
+    for ai < args.len and ai < locals.len do
+      locals[ai] = args[ai]
+      ai = ai + 1
+    end
+    let ctrl = [ ret = false, brk = false, cont = false, val = 0 ]
+    var exec_stmt = nil
+
+    fun stopped (): bool = ctrl.ret or ctrl.brk or ctrl.cont
+
+    fun eval_e nd =
+      let k = nd.k
+      if k == E_LIT then nd.val
+      else if k == E_VAR then locals[nd.slot]
+      else if k == E_LEN then (eval_e (nd.expr)).len
+      else if k == E_NEWU8 then grow.u8 (eval_e (nd.expr))
+      else if k == E_AGET then (eval_e (nd.arr))[eval_e (nd.idx)]
+      else if k == E_UN then
+        let x = eval_e (nd.x)
+        if nd.op == "-" then -x else not x end
+      else if k == E_AND then
+        let l = eval_e (nd.l)
+        if l then eval_e (nd.r) else l end
+      else if k == E_OR then
+        let l = eval_e (nd.l)
+        if l then l else eval_e (nd.r) end
+      else if k == E_BIN then
+        eval_bin_val(nd.op, eval_e (nd.l), eval_e (nd.r))
+      else
+        let callee = prog.by_name[nd.name]
+        if callee == nil then @.error ("minilang interp: unknown function '" .. nd.name .. "'") end
+        let cargs = grow ()
+        var i = 0
+        for i < nd.args.len do cargs:push (eval_e (nd.args[i])); i = i + 1 end
+        run_fn(callee, cargs)
+      end
+    end
+
+    exec_stmt = fun nd do
+      if stopped () or nd == nil then return nil end
+      let k = nd.k
+      if k == S_SEQ then
+        var i = 0
+        let ss = nd.stmts
+        for i < ss.len and not stopped () do
+          exec_stmt (ss[i])
+          i = i + 1
+        end
+      else if k == S_SET then
+        locals[nd.slot] = eval_e (nd.expr)
+      else if k == S_ASET then
+        let a = eval_e (nd.arr); let idx = eval_e (nd.idx)
+        a[idx] = eval_e (nd.val)
+      else if k == S_EXPR then
+        let _ = eval_e (nd.expr)
+      else if k == S_IF then
+        if eval_e (nd.cond) then exec_stmt (nd.th)
+        else if nd.el != nil then exec_stmt (nd.el) end
+      else if k == S_WHILE then
+        for not ctrl.ret and eval_e (nd.cond) do
+          exec_stmt (nd.body)
+          if ctrl.brk then ctrl.brk = false; return nil end
+          if ctrl.cont then ctrl.cont = false end
+        end
+      else if k == S_FOR then
+        for not ctrl.ret and eval_e (nd.cond) do
+          exec_stmt (nd.body)
+          if ctrl.brk then ctrl.brk = false; return nil end
+          if ctrl.cont then ctrl.cont = false end
+          exec_stmt (nd.step_nd)
+        end
+      else if k == S_BREAK then ctrl.brk = true
+      else if k == S_CONT then ctrl.cont = true
+      else
+        ctrl.val = eval_e (nd.expr)
+        ctrl.ret = true
+      end
+      nil
+    end
+
+    exec_stmt (fdef.body)
+    ctrl.val
+  end
+
+  let fns = []
+  var i = 0
+  for i < prog.fns.len do
+    let f = prog.fns[i]
+    fns[f.name] = fun (args...) do
+      let alist = if args is grow then args else [args] end
+      run_fn(f, alist)
+    end
+    i = i + 1
+  end
+  fns
+end
+
+-- ============================================================================
+-- 4. Direct AST-Walking JIT (`lib/vtrace_ast.qz`, Zero Bytecode, Zero Flat IR)
+-- ============================================================================
+
+fun ml_is_loop_ast(nd): bool = nd.k == S_WHILE or nd.k == S_FOR
+fun ml_new_u8(n: int) = grow.u8 n
+fun ml_add_dyn(a, b) = if (a is str) or (b is str) then str a .. str b else a + b end
+
+fun ml_has_loops(nd): bool =
+  if nd == nil then return false end
+  let k = nd.k
+  if k == S_WHILE or k == S_FOR then return true end
+  if k == S_SEQ then
+    var i = 0
+    for i < nd.stmts.len do if ml_has_loops (nd.stmts[i]) then return true end; i = i + 1 end
+  else if k == S_IF then
+    if ml_has_loops (nd.th) then return true end
+    if ml_has_loops (nd.el) then return true end
+  end
+  false
+end
+
+fun jit_program(prog, opts) =
+  let o = if opts != nil then opts else [] end
+  let slots = []
+  var i = 0
+  for i < prog.fns.len do
+    let f = prog.fns[i]
+    slots[f.name] = vtrace_ast.slot (f.arity)
+    i = i + 1
+  end
+
+  fun make_walk(poly_on: bool) =
+    fun ml_walk w =
+      let ..w
+      let h_u8  = host ml_new_u8
+      let h_add = host ml_add_dyn
+
+      fun guard_vars nd =
+        let k = nd.k
+        if k == E_VAR then let _ = spec_type (locals[nd.slot])
+        else if k == E_BIN or k == E_AND or k == E_OR then guard_vars (nd.l); guard_vars (nd.r)
+        else if k == E_UN or k == E_LEN or k == E_NEWU8 then guard_vars (nd.x != nil and nd.x or nd.expr)
+        else if k == E_AGET then guard_vars (nd.arr); guard_vars (nd.idx)
+        else if k == E_CALL then
+          var j = 0
+          for j < nd.args.len do guard_vars (nd.args[j]); j = j + 1 end
+        end
+      end
+
+      fun eval nd =
+        let k = nd.k
+        if k == E_LIT then nd.val
+        else if k == E_VAR then locals[nd.slot]
+        else if k == E_LEN then (eval (nd.expr)).len
+        else if k == E_NEWU8 then h_u8 (eval (nd.expr))
+        else if k == E_AGET then (eval (nd.arr))[eval (nd.idx)]
+        else if k == E_UN then
+          let x = eval (nd.x)
+          if nd.op == "-" then -x else not x end
+        else if k == E_AND then
+          var local r = eval (nd.l)
+          if r then r = eval (nd.r) end
+          r
+        else if k == E_OR then
+          var local r = eval (nd.l)
+          if not r then r = eval (nd.r) end
+          r
+        else if k == E_BIN then
+          let l = eval (nd.l); let r = eval (nd.r); let op = nd.op
+          if op == "+" then
+            if poly_on then
+              if (not is_const l and l:tag == "dyn") or (not is_const r and r:tag == "dyn") then
+                h_add(l, r)
+              else
+                l + r
+              end
+            else
+              l + r
+            end
+          else if op == "-" then l - r
+          else if op == "*" then l * r
+          else if op == "/" then l / r
+          else if op == "idiv" then idiv(l, r)
+          else if op == "%" then l % r
+          else if op == "<" then l < r
+          else if op == "<=" then l <= r
+          else if op == ">" then l > r
+          else if op == ">=" then l >= r
+          else if op == "==" then l == r
+          else l != r end
+        else
+          let target = slots[nd.name]
+          if target == nil then @.error ("minilang jit: unknown function '" .. nd.name .. "'") end
+          let ev_args = grow ()
+          var j = 0
+          for j < nd.args.len do ev_args:push (eval (nd.args[j])); j = j + 1 end
+          call(target, ev_args)
+        end
+      end
+
+      step fun nd do
+        let k = nd.k
+        if k == S_SEQ then seq (nd.stmts)
+        else if k == S_SET then
+          if poly_on then guard_vars (nd.expr) end
+          locals[nd.slot] = eval (nd.expr)
+        else if k == S_ASET then
+          if poly_on then guard_vars (nd.arr); guard_vars (nd.idx); guard_vars (nd.val) end
+          let a = eval (nd.arr); let idx = eval (nd.idx)
+          a[idx] = eval (nd.val)
+        else if k == S_EXPR then
+          if poly_on then guard_vars (nd.expr) end
+          let _ = eval (nd.expr)
+        else if k == S_IF then
+          if poly_on then guard_vars (nd.cond) end
+          branch(eval (nd.cond), nd.th, nd.el)
+        else if k == S_WHILE then
+          if poly_on then guard_vars (nd.cond) end
+          loop(eval (nd.cond), nd.body)
+        else if k == S_FOR then
+          if poly_on then guard_vars (nd.cond) end
+          loop_for(eval (nd.cond), nd.step_nd, nd.body)
+        else if k == S_BREAK then break_loop ()
+        else if k == S_CONT then continue_loop ()
+        else
+          if poly_on then guard_vars (nd.expr) end
+          let ex = nd.expr
+          if ex.k == E_CALL then
+            let target = slots[ex.name]
+            if target == nil then @.error ("minilang jit: unknown function '" .. ex.name .. "'") end
+            let ev_args = grow ()
+            var j = 0
+            for j < ex.args.len do ev_args:push (eval (ex.args[j])); j = j + 1 end
+            tailcall(target, ev_args)
+          else
+            ret (eval ex)
+          end
+        end
+      end
+    end
+    ml_walk
+  end
+
+  i = 0
+  for i < prog.fns.len do
+    let f = prog.fns[i]
+    let poly_fn = if o.poly != nil and o.poly[f.name] != nil then o.poly[f.name] else false end
+    let has_lp = ml_has_loops (f.body)
+    let f_cap = if poly_fn then 12 else if has_lp then 8 else 4 end
+    let f_warm = if has_lp then 2 else 0 end
+    let f_opts = [
+      root      = f.body,
+      nlocals   = if f.nlocals > 0 then f.nlocals else 1 end,
+      cap       = f_cap,
+      warmup    = f_warm,
+      is_loop   = ml_is_loop_ast
+    ]
+    let _ = vtrace_ast.define(slots[f.name], f_opts, make_walk poly_fn)
+    i = i + 1
+  end
+  slots
+end
+
+-- ============================================================================
+-- 5. Demo Guest Program Written in Real MiniLang Source Text
+-- ============================================================================
+
+let PROGRAM_SRC =
+  "# Nested loops + `for` + `while` + `break`\n" ..
+  "fn primes(lim) {\n" ..
+  "  let cnt = 0;\n" ..
+  "  for (let n = 2; n < lim; n = n + 1) {\n" ..
+  "    let ok = 1;\n" ..
+  "    let d = 2;\n" ..
+  "    while (d * d <= n) {\n" ..
+  "      if (n % d == 0) { ok = 0; break; }\n" ..
+  "      d = d + 1;\n" ..
+  "    }\n" ..
+  "    if (ok == 1) { cnt = cnt + 1; }\n" ..
+  "  }\n" ..
+  "  return cnt;\n" ..
+  "}\n\n" ..
+  "# Byte-array Sieve of Eratosthenes with local `u8_buf` + `continue`\n" ..
+  "fn sieve(sz, niters) {\n" ..
+  "  let flags = u8_buf(sz);\n" ..
+  "  let count = 0;\n" ..
+  "  for (let it = 0; it < niters; it = it + 1) {\n" ..
+  "    for (let i = 0; i < sz; i = i + 1) { flags[i] = 1; }\n" ..
+  "    count = 0;\n" ..
+  "    for (let i = 0; i < sz; i = i + 1) {\n" ..
+  "      if (flags[i] == 0) { continue; }\n" ..
+  "      let p = i * 2 + 3;\n" ..
+  "      for (let k = i + p; k < sz; k = k + p) { flags[k] = 0; }\n" ..
+  "      count = count + 1;\n" ..
+  "    }\n" ..
+  "  }\n" ..
+  "  return count;\n" ..
+  "}\n\n" ..
+  "# 3-tier polymorphic loop (`int` / `dbl` / `str`)\n" ..
+  "fn poly_sum(acc, n, x) {\n" ..
+  "  let i = 0;\n" ..
+  "  while (i < n) {\n" ..
+  "    acc = acc + x;\n" ..
+  "    i = i + 1;\n" ..
+  "  }\n" ..
+  "  return acc;\n" ..
+  "}\n\n" ..
+  "# Recursive functions on Quartz's native call stack\n" ..
+  "fn fib(n) {\n" ..
+  "  if (n < 2) { return n; }\n" ..
+  "  return fib(n - 1) + fib(n - 2);\n" ..
+  "}\n\n" ..
+  "fn ack(m, n) {\n" ..
+  "  if (m == 0) { return n + 1; }\n" ..
+  "  if (n == 0) { return ack(m - 1, 1); }\n" ..
+  "  return ack(m - 1, ack(m, n - 1));\n" ..
+  "}\n\n" ..
+  "# Mutual recursion\n" ..
+  "fn is_even(n) {\n" ..
+  "  if (n == 0) { return 1; }\n" ..
+  "  return is_odd(n - 1);\n" ..
+  "}\n\n" ..
+  "fn is_odd(n) {\n" ..
+  "  if (n == 0) { return 0; }\n" ..
+  "  return is_even(n - 1);\n" ..
+  "}\n\n" ..
+  "fn sum_even_odd(niters, lim) {\n" ..
+  "  let acc = 0;\n" ..
+  "  for (let it = 0; it < niters; it = it + 1) {\n" ..
+  "    for (let i = 0; i <= lim; i = i + 1) {\n" ..
+  "      acc = acc + is_even(i);\n" ..
+  "    }\n" ..
+  "  }\n" ..
+  "  return acc;\n" ..
+  "}\n"
+
+-- Native Quartz equivalents for baseline comparison
+fun q_primes lim =
+  var cnt = 0; var n = 2
+  for n < lim do
+    var d = 2; var ok = 1
+    for d * d <= n do if n % d == 0 then ok = 0; d = n end; d = d + 1 end
+    if ok == 1 then cnt = cnt + 1 end
+    n = n + 1
+  end
+  cnt
+end
+
+fun q_sieve(sz, niters) =
+  let flags = grow.u8 sz
+  var count = 0; var it = 0
+  for it < niters do
+    var i = 0
+    for i < sz do flags[i] = 1; i = i + 1 end
+    count = 0; i = 0
+    for i < sz do
+      if flags[i] == 1 then
+        let p = i * 2 + 3
+        var k = i + p
+        for k < sz do flags[k] = 0; k = k + p end
+        count = count + 1
+      end
+      i = i + 1
+    end
+    it = it + 1
+  end
+  count
+end
+
+fun q_poly_i(acc0, n, x) =
+  var a = acc0; var i = 0; for i < n do a = a + x; i = i + 1 end; a
+end
+fun q_poly_d(acc0, n, x) =
+  var a = acc0; var i = 0; for i < n do a = a + x; i = i + 1 end; a
+end
+fun q_fib n = if n < 2 then n else q_fib (n - 1) + q_fib (n - 2) end
+fun q_ack(m, n) =
+  if m == 0 then n + 1 else if n == 0 then q_ack(m - 1, 1) else q_ack(m - 1, q_ack(m, n - 1)) end
+end
+var q_eo_even = nil
+var q_eo_odd = nil
+q_eo_even = fun n do if n == 0 then 1 else q_eo_odd (n - 1) end end
+q_eo_odd  = fun n do if n == 0 then 0 else q_eo_even (n - 1) end end
+fun q_sum_eo(niters, lim) =
+  var acc = 0; var it = 0
+  for it < niters do var i = 0; for i <= lim do acc = acc + q_eo_even i; i = i + 1 end; it = it + 1 end
+  acc
+end
+
+fun ms_str(sec: dbl): str =
+  let tenths = int (sec * 10000.0 + 0.5)
+  let whole = int (tenths / 10)
+  str whole .. "." .. str (tenths - whole * 10) .. " ms"
+end
+
+fun ratio_str(a: dbl, b: dbl): str =
+  if b <= 0.0 then "inf"
+  else
+    let x10 = int ((a / b) * 10.0 + 0.5)
+    let whole = int (x10 / 10)
+    str whole .. "." .. str (x10 - whole * 10) .. "x"
+  end
+end
+
+fun run_demo show_fn =
+  print "=== MiniLang: Source -> Nested AST -> Direct AST-Walking JIT (Zero Bytecode) ==="
+  let t_parse0 = @sys.clock ()
+  let prog = parse_program PROGRAM_SRC
+  let t_parse = @sys.clock () - t_parse0
+  print ("  parsed " .. str (prog.fns.len) .. " MiniLang functions straight to AST in " .. ms_str t_parse)
+
+  let interp = interp_program prog
+  let jit    = jit_program(prog, [ poly = [ poly_sum = true ] ])
+
+  -- 1. primes
+  let t0 = @sys.clock (); let ri = (interp.primes) 100000; let ti = @sys.clock () - t0
+  let tn0 = @sys.clock (); let rn = q_primes 100000; let tn = @sys.clock () - tn0
+  let tc0 = @sys.clock (); let rc = (jit.primes) 100000; let tc = @sys.clock () - tc0
+  let tw0 = @sys.clock (); let rw = (jit.primes) 100000; let tw = @sys.clock () - tw0
+  if ri != 9592 or rn != 9592 or rc != 9592 or rw != 9592 then @.error "minilang primes mismatch" end
+  let sp = (jit.primes):stats ()
+  print ("  primes(100000)      = " .. str rw .. " | interp=" .. ms_str ti .. " | cold=" .. ms_str tc .. " | warm=" .. ms_str tw .. " | native=" .. ms_str tn .. " (" .. ratio_str(ti, tw) .. " vs interp, " .. ratio_str(tw, tn) .. " of native) [v=" .. str (sp.versions) .. ", fuse=" .. str (sp.fusions) .. ", flat=" .. str (sp.flat_fallbacks) .. "]")
+
+  -- 2. sieve
+  let ti_s0 = @sys.clock (); let si_check = (interp.sieve)(8192, 5); let ti_s = (@sys.clock () - ti_s0) * 100.0
+  let tn_s0 = @sys.clock (); let rn_s = q_sieve(8192, 500); let tn_s = @sys.clock () - tn_s0
+  let tc_s0 = @sys.clock (); let rc_s = (jit.sieve)(8192, 500); let tc_s = @sys.clock () - tc_s0
+  let tw_s0 = @sys.clock (); let rw_s = (jit.sieve)(8192, 500); let tw_s = @sys.clock () - tw_s0
+  if si_check != 1899 or rn_s != 1899 or rc_s != 1899 or rw_s != 1899 then @.error "minilang sieve mismatch" end
+  let ss = (jit.sieve):stats ()
+  print ("  sieve(8192 x 500)   = " .. str rw_s .. " | interp~=" .. ms_str ti_s .. " | cold=" .. ms_str tc_s .. " | warm=" .. ms_str tw_s .. " | native=" .. ms_str tn_s .. " (" .. ratio_str(ti_s, tw_s) .. " vs interp, " .. ratio_str(tw_s, tn_s) .. " of native) [v=" .. str (ss.versions) .. ", fuse=" .. str (ss.fusions) .. ", flat=" .. str (ss.flat_fallbacks) .. "]")
+
+  -- 3. poly_sum (`int` / `dbl` / `str`)
+  let ti_p0 = @sys.clock (); let pi_chk = (interp.poly_sum)(0, 200000, 3); let ti_p = (@sys.clock () - ti_p0) * 100.0
+  let p_ci = (jit.poly_sum)(0, 20000000, 3)
+  let p_cd = (jit.poly_sum)(0.0, 20000000, 0.5)
+  let p_cs = (jit.poly_sum)("dyn_", 1, "ok")
+  if pi_chk != 600000 or p_ci != 60000000 or p_cd != 10000000.0 or p_cs != "dyn_ok" then @.error "minilang poly_sum mismatch" end
+  -- untimed warm calls: the polymorphic entry trace fuses after its warmup hits, outside the timed runs
+  let _wu1 = (jit.poly_sum)(0, 1000, 3); let _wu2 = (jit.poly_sum)(0.0, 1000, 0.5)
+  let _wu3 = (jit.poly_sum)(0, 1000, 3); let _wu4 = (jit.poly_sum)(0.0, 1000, 0.5)
+  let tw_pi0 = @sys.clock (); let _pwi = (jit.poly_sum)(0, 20000000, 3); let tw_pi = @sys.clock () - tw_pi0
+  let tw_pd0 = @sys.clock (); let _pwd = (jit.poly_sum)(0.0, 20000000, 0.5); let tw_pd = @sys.clock () - tw_pd0
+  let tn_pi0 = @sys.clock (); let _npi = q_poly_i(0, 20000000, 3); let tn_pi = @sys.clock () - tn_pi0
+  let tn_pd0 = @sys.clock (); let _npd = q_poly_d(0.0, 20000000, 0.5); let tn_pd = @sys.clock () - tn_pd0
+  let s_po = (jit.poly_sum):stats ()
+  print ("  poly_sum(20M i+d+s) = " .. str p_ci .. "/" .. str p_cd .. "/" .. str p_cs .. " | interp~=" .. ms_str ti_p .. " | warm=" .. ms_str tw_pi .. "+" .. ms_str tw_pd .. " | native=" .. ms_str tn_pi .. "+" .. ms_str tn_pd .. " (" .. ratio_str(tw_pi + tw_pd, tn_pi + tn_pd) .. " of native) [v=" .. str (s_po.versions) .. ", fuse=" .. str (s_po.fusions) .. ", flat=" .. str (s_po.flat_fallbacks) .. "]")
+
+  -- 4. fib(35)
+  if (interp.fib) 20 != 6765 then @.error "minilang fib interp mismatch" end
+  let tn_f0 = @sys.clock (); let _nf = q_fib 35; let tn_f = @sys.clock () - tn_f0
+  let tc_f0 = @sys.clock (); let rc_f = (jit.fib) 35; let tc_f = @sys.clock () - tc_f0
+  let tw_f0 = @sys.clock (); let rw_f = (jit.fib) 35; let tw_f = @sys.clock () - tw_f0
+  if rc_f != 9227465 or rw_f != 9227465 then @.error "minilang fib jit mismatch" end
+  let sf = (jit.fib):stats ()
+  print ("  fib(35)             = " .. str rw_f .. " | native=" .. ms_str tn_f .. " | cold=" .. ms_str tc_f .. " | warm=" .. ms_str tw_f .. " (" .. ratio_str(tw_f, tn_f) .. " of native) [v=" .. str (sf.versions) .. ", fuse=" .. str (sf.fusions) .. ", flat=" .. str (sf.flat_fallbacks) .. "]")
+
+  -- 5. ack(3, 9)
+  if (interp.ack)(3, 4) != 125 then @.error "minilang ack interp mismatch" end
+  let tn_a0 = @sys.clock (); let _na = q_ack(3, 9); let tn_a = @sys.clock () - tn_a0
+  let tc_a0 = @sys.clock (); let rc_a = (jit.ack)(3, 9); let tc_a = @sys.clock () - tc_a0
+  let tw_a0 = @sys.clock (); let rw_a = (jit.ack)(3, 9); let tw_a = @sys.clock () - tw_a0
+  if rc_a != 4093 or rw_a != 4093 then @.error "minilang ack jit mismatch" end
+  let sa = (jit.ack):stats ()
+  print ("  ack(3, 9)           = " .. str rw_a .. " | native=" .. ms_str tn_a .. " | cold=" .. ms_str tc_a .. " | warm=" .. ms_str tw_a .. " (" .. ratio_str(tw_a, tn_a) .. " of native) [v=" .. str (sa.versions) .. ", fuse=" .. str (sa.fusions) .. ", flat=" .. str (sa.flat_fallbacks) .. "]")
+
+  -- 6. Mutual recursion (`is_even` / `is_odd` + `sum_even_odd`)
+  if (interp.sum_even_odd)(2, 10) != 12 then @.error "minilang even/odd interp mismatch" end
+  let ti_e0 = @sys.clock (); let _ie = (interp.sum_even_odd)(4, 20); let ti_e = (@sys.clock () - ti_e0) * 50.0
+  let tn_e0 = @sys.clock (); let rn_e = q_sum_eo(200, 20); let tn_e = @sys.clock () - tn_e0
+  let tc_e0 = @sys.clock (); let rc_e = (jit.sum_even_odd)(200, 20); let tc_e = @sys.clock () - tc_e0
+  let tw_e0 = @sys.clock (); let rw_e = (jit.sum_even_odd)(200, 20); let tw_e = @sys.clock () - tw_e0
+  if rn_e != 2200 or rc_e != 2200 or rw_e != 2200 then @.error "minilang even/odd jit mismatch" end
+  let se1 = (jit.is_even):stats (); let se2 = (jit.is_odd):stats (); let se3 = (jit.sum_even_odd):stats ()
+  print ("  even/odd(200 x 20)  = " .. str rw_e .. " | interp~=" .. ms_str ti_e .. " | cold=" .. ms_str tc_e .. " | warm=" .. ms_str tw_e .. " | native=" .. ms_str tn_e .. " (" .. ratio_str(ti_e, tw_e) .. " vs interp, " .. ratio_str(tw_e, tn_e) .. " of native) [v=" .. str (se1.versions + se2.versions + se3.versions) .. ", fuse=" .. str (se1.fusions + se2.fusions + se3.fusions) .. ", flat=" .. str (se1.flat_fallbacks + se2.flat_fallbacks + se3.flat_fallbacks) .. "]")
+
+  if show_fn != nil then
+    let tf = jit[show_fn]
+    if tf == nil then @.error ("minilang show: unknown function '" .. show_fn .. "'") end
+    print ("\n--- Fused Trace for MiniLang `" .. show_fn .. "` ---")
+    print (tf:show ())
+  end
+end
+
+-- ============================================================================
+-- 6. CLI Entry
+-- ============================================================================
+
+if @sys.args.len >= 1 and @sys.args[0] == "show" then
+  let target = if @sys.args.len >= 2 then @sys.args[1] else "primes" end
+  run_demo target
+else if @sys.args.len >= 3 and @sys.args[0] == "run" then
+  let path = @sys.args[1]
+  let entry = @sys.args[2]
+  let src = (@io.read_file path) def
+    fun Ok s = s
+    fun Err e = @error ("minilang: cannot read " .. path .. ": " .. str e)
+  end
+  let prog = parse_program src
+  let jit = jit_program(prog, nil)
+  let f = jit[entry]
+  if f == nil then @.error ("minilang: unknown entry '" .. entry .. "'") end
+  let args = grow ()
+  var ai = 3
+  for ai < @sys.args.len do
+    args:push ((@sys.args[ai]):to_int ())
+    ai = ai + 1
+  end
+  print (str (f:invoke args))
+else
+  run_demo nil
+end

@@ -349,6 +349,8 @@ fun emit_lang_lower () = c.within do
     let fp = fn_of F
     if fp.state != 0 then return end
     fp.state = 1
+    let prev_hk = L.active_hk
+    set_active_hooks (file_hook_mask (fp.file))
     for i in range(0, fp.nparams) do
       let pv = fp.params[i]
       if vr(pv).type != NO_ID then vr(pv).type = lower(F, vr(pv).type) end
@@ -358,6 +360,7 @@ fun emit_lang_lower () = c.within do
     convert F
     self_fix F
     fp.state = 2
+    set_active_hooks prev_hk
   end
 
   -- A top-level `var` is mutable state. When no other function references it, only its own root function can

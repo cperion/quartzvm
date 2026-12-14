@@ -5,6 +5,7 @@
 
 import lib.c
 import vm.spec.bc_spec
+import vm.spec.qir_spec
 
 let T_VAL    = c.raw.type "Val"
 let T_FILE   = c.raw.type "FILE"
@@ -49,6 +50,10 @@ let LIMITS = [
 -- Frame slots are addressed by a byte (0..254). A function's locals leave NREGS of them free, so the JIT can
 -- always spill every register of a frame; every bytecode producer (lowering, PE, the assembler) checks this.
 LIMITS.MAX_LOCALS = 255 - LIMITS.NREGS
+
+-- Per-pc loop marks (`Proto.lmark`), written by whoever creates the loop (codegen, PE): the jump at a
+-- `LMARK_BACK` pc closes a loop; its target pc carries `LMARK_HDR`. See AST_WALK.md §3, §9 (S1).
+let LMARK = [ BACK = 1, HDR = 2, COUNTED = 4 ]
 
 -- ============================================================================
 -- 2. Canonical Enums, Symbols & C FFI Type Table (`CT_INFO`)
@@ -334,6 +339,66 @@ let T_FrameLoc = c.ext_struct("FrameLoc", [
   has_pc = c.u32
 ])
 
+let T_QirNode   = c.ext_struct("QirNode",   [ op = c.u8, flags = c.u8, dst = c.u16, a = c.u16, b = c.u16, c = c.u32, next = c.u32 ])
+let T_QirInfo = c.ext_struct("QirInfo", [ name = c.cstr, flags = c.u16, _pad = c.u16 ])
+let T_QBuilder = c.ext_struct("QBuilder", [
+  nodes = c.ptr T_QirNode, spans = c.ptr c.u64, nnodes = c.u32, cap_nodes = c.u32,
+  args = c.ptr c.u16, nargs = c.u32, cap_args = c.u32,
+  nslots = c.u16, nloops = c.u16, ctrl_depth = c.u16, scope_depth = c.u16, brk_depth = c.u16, _pad = c.u16,
+  ctrl_id = c.arr c.u32 256, ctrl_kind = c.arr c.u8 256,
+  brk_id = c.arr c.u32 256, brk_is_loop = c.arr c.u8 256, brk_sdepth = c.arr c.u16 256,
+  scope_mark = c.arr c.u16 256, scope_sid = c.arr c.u8 256
+])
+
+let T_ProtoQir = c.ext_struct("ProtoQir", [
+  nodes      = c.ptr T_QirNode,
+  args       = c.ptr c.u16,
+  spans      = c.ptr c.u64,
+  nnodes     = c.u32,
+  nargs_pool = c.u32,
+  nslots     = c.u16,
+  nfixed     = c.u16,
+  nparams    = c.u8,
+  flags      = c.u8
+])
+let T_QPeBudget = c.ext_struct("QPeBudget", [
+  max_nodes    = c.i32,
+  inline_depth = c.i32,
+  unroll_limit = c.i32,
+  ver_cap      = c.i32,
+  call_steps   = c.i32,
+  stack_cap    = c.i32
+])
+let T_QPeCtxSlot = c.ext_struct("QPeCtxSlot", [
+  kind  = c.u8,
+  tag   = c.u8,
+  aux8  = c.u8,
+  _pad  = c.u8,
+  shape = c.u32,
+  val   = T_VAL,
+  proto = c.ptr T_Proto
+])
+let T_QPeCtx = c.ext_struct("QPeCtx", [
+  hash      = c.u64,
+  nslots    = c.u8,
+  nupv      = c.u8,
+  has_green = c.u8,
+  _pad      = c.u8,
+  slots     = c.arr T_QPeCtxSlot 16,
+  upvs      = c.arr T_QPeCtxSlot 16
+])
+let T_QVerFrame = c.ext_struct("QVerFrame", [
+  proto     = c.ptr T_Proto,
+  ve        = c.ptr c.void,
+  ctx       = c.ptr T_QPeCtx,
+  ctx_hash  = c.u64,
+  code_mark = c.ptr c.u8,
+  call_mark = c.u32,
+  ext_refs  = c.u8,
+  fused     = c.u8,
+  _pad      = c.u16
+])
+
 -- Complete Proto fields (first three match ProtoHead exactly, locked by _Static_assert in vm.h)
 let PROTO_FIELDS = [
   [ name = "entry",       ty = c.ptr c.void ],
@@ -361,7 +426,9 @@ let PROTO_FIELDS = [
   [ name = "over",        ty = c.u8 ],
   [ name = "dbg",         ty = c.ptr T_ProtoDbg ],
   [ name = "clo_live",    ty = c.ptr c.u8 ],      -- per pc: 1 if a GETU (the running closure) is still reachable
-  [ name = "sym",         ty = c.ptr T_SymCode ],
+  [ name = "lmark",       ty = c.ptr c.u8 ],      -- per pc: `LMARK_BACK` / `LMARK_HDR` (null: no producer marks)
+  [ name = "qir",         ty = c.ptr T_ProtoQir ],
+  [ name = "qpe_cache",   ty = c.ptr c.void ],
   [ name = "svm",         ty = c.ptr T_SymCode ],
   [ name = "pure",        ty = c.u8 ],
   [ name = "arena_id",    ty = c.i32 ]
@@ -376,7 +443,7 @@ let T_Program = c.ext_struct("Program", [
   has_meta = c.u8, has_meta_root = c.u8, upv_immutable = c.u8, has_vararg = c.u8
 ])
 let T_Ins     = c.ext_struct("Ins",     [ op = c.int, k = c.int, a = c.i32, len = c.int ])
-let T_PbItem  = c.ext_struct("PbItem",  [ op = c.int, a = c.i32, kind = c.int, lbl = c.int, is_long = c.int, pos = c.u32, span = c.u64, gen_span = c.u64 ])
+let T_PbItem  = c.ext_struct("PbItem",  [ op = c.int, a = c.i32, kind = c.int, lbl = c.int, is_long = c.int, pos = c.u32, span = c.u64, gen_span = c.u64, lm = c.int ])
 let T_MetaObj = c.ext_struct("MetaObj", [ h = c.ptr T_ObjHeader, parent = c.int, sym = c.u32, shape0 = c.u32 ])
 let T_CFnSpec = c.ext_struct("CFnSpec", [ nargs = c.u8, ret = c.u8, ngpr = c.u8, nxmm = c.u8, jit_ok = c.u8, args = c.arr c.u8 8 ])
 let T_GcStats = c.ext_struct("GcStats", [ collections = c.u64, bytes_alloc = c.u64, blocks = c.u64, max_blocks = c.u64, large = c.u64 ])
@@ -500,6 +567,7 @@ let PRIM_TYPES = [
 -- ============================================================================
 -- 6. VM Vocabulary (`use VM` inside any `vm/*.qz` C unit)
 -- ============================================================================
+let _ABI2 = (fun () do
 let VM_ENTRIES = grow ()
 fun vm_bind nm val = VM_ENTRIES:push [ name = nm, val = val ]
 
@@ -511,7 +579,10 @@ let TYPE_BINDS = [
   ObjTable = T_ObjTable, ObjClosure = T_ObjClosure, ObjGrow = T_ObjGrow,
   ObjActor = T_ObjActor, CallFrame = T_CallFrame, ProtoHead = T_ProtoHead,
   VmGlobals = T_VmGlobals, AllocState = T_AllocState, GcRoots = T_GcRoots,
-  Proto = T_Proto, SymCode = T_SymCode, Program = T_Program, Ins = T_Ins, PbItem = T_PbItem, MetaObj = T_MetaObj, Site = T_Site,
+  Proto = T_Proto, SymCode = T_SymCode, Program = T_Program, Ins = T_Ins,
+  QirNode = T_QirNode, QirInfo = T_QirInfo, QBuilder = T_QBuilder, ProtoQir = T_ProtoQir,
+  QPeBudget = T_QPeBudget, QPeCtxSlot = T_QPeCtxSlot, QPeCtx = T_QPeCtx, QVerFrame = T_QVerFrame,
+  PbItem = T_PbItem, MetaObj = T_MetaObj, Site = T_Site,
   SrcFile = T_SrcFile, LocalDbg = T_LocalDbg, ProtoDbg = T_ProtoDbg, Diag = T_Diag, FrameLoc = T_FrameLoc,
   GcStats = T_GcStats, BcInfo = T_BcInfo, PrimSel = T_PrimSel,
   CFnSpec = T_CFnSpec, CField = T_CField, CStructMeta = T_CStructMeta, FieldSpec = T_FieldSpec,
@@ -531,9 +602,10 @@ let U32_CONSTS = [
   "OF_LARGE", "OF_IMMORTAL", "OF_S0", "OF_S1", "OF_SEALED", "OF_SCHEMA", "GROW_AUX_SEALED",
   "GK_EMPTY", "GK_U8", "GK_I32", "GK_F64", "GK_VAL", "GK_RAW", "GK_CARRAY",
   "SYM__META_COUNT", "SYM__PREINTERN_COUNT", "SYMC_LEADER", "SYM_TAG_U", "SYM_TAG_V", "SYM_RETS",
-  "UF_NONE", "UF_POISON"
+  "UF_NONE", "UF_POISON", "LMARK_BACK", "LMARK_HDR", "LMARK_COUNTED", "Q_END"
 ]
 for n in U32_CONSTS do vm_bind n (c.lit(c.u32, n)) end
+vm_bind "Q_NO_SLOT" (c.lit(c.u16, "Q_NO_SLOT"))
 for s in META_SYMS  do vm_bind (s.id) (c.lit(c.u32, s.id)) end
 for s in FIELD_SYMS do vm_bind (s.id) (c.lit(c.u32, s.id)) end
 
@@ -563,6 +635,17 @@ for n in enum_names "SVK" SVM_KINDS do vm_bind n (c.lit(c.int, n)) end
 for n in enum_names "SVS" SVM_SELS  do vm_bind n (c.lit(c.int, n)) end
 for b in BC_OPS      do vm_bind ("BC_" .. b.name) (c.lit(c.int, "BC_" .. b.name)) end
 vm_bind "BC__COUNT" (c.lit(c.int, "BC__COUNT"))
+for op in QIR_SPEC.QIR_OPS      do vm_bind (op.id) (c.lit(c.int, op.id)) end
+vm_bind "QIR_OP_COUNT" (c.lit(c.int, "QIR_OP_COUNT"))
+for n in QIR_SPEC.QLIT_KINDS    do vm_bind n (c.lit(c.int, n)) end
+for n in QIR_SPEC.QSC_KINDS     do vm_bind n (c.lit(c.int, n)) end
+for f in QIR_SPEC.QLF_FLAGS     do vm_bind (f.name) (c.lit(c.int, f.name)) end
+for f in QIR_SPEC.QBUILDER_KINDS do vm_bind (f.name) (c.lit(c.int, f.name)) end
+for f in QIR_SPEC.QINFO_FLAGS   do vm_bind (f.name) (c.lit(c.int, f.name)) end
+for f in QIR_SPEC.PQIR_FLAGS    do vm_bind (f.name) (c.lit(c.int, f.name)) end
+for n in QIR_SPEC.QCTX_KINDS    do vm_bind n (c.lit(c.int, n)) end
+vm_bind "QPE_MAX_CTX_SLOTS" (c.lit(c.int, "QPE_MAX_CTX_SLOTS"))
+vm_bind "QPE_MAX_CTX_UPVS"  (c.lit(c.int, "QPE_MAX_CTX_UPVS"))
 
 vm_bind "MAP_FAILED" (c.lit(c.ptr c.void, "MAP_FAILED"))
 vm_bind "RTLD_DEFAULT" (c.lit(c.ptr c.void, "RTLD_DEFAULT"))
@@ -630,9 +713,10 @@ let VM_VARS = [
   [ "lang_nope", c.int ],
   [ "lang_check_mode", c.int ],
   [ "diag_pretty", c.int ],
-  [ "sym_pe_budget", c.int ],
+  [ "pe_budget", c.int ],
   [ "bc_base", c.arr c.u8 256 ],
-  [ "bc_info", c.ptr (c.const T_BcInfo), [ hdr = "none" ] ]
+  [ "bc_info", c.ptr (c.const T_BcInfo), [ hdr = "none" ] ],
+  [ "qir_info", c.ptr (c.const T_QirInfo), [ hdr = "none" ] ]
 ]
 let LIBC_VARS = [
   [ "stdin", c.ptr T_FILE ],
@@ -883,8 +967,8 @@ let VM_FNS_RT = [
   [ "str_at_eq",         fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
   [ "vm_apply_builtin",     fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
   [ "vm_freeze_builtin",    fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
-  [ "vm_jit_merge_builtin", fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
-  [ "vm_promote_builtin",   fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
+  [ "vm_interpret_builtin", fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
+  [ "vm_stable_builtin",   fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
   [ "meta_of_fn",        fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
   [ "vm_arity_fn",       fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
   [ "vm_call_cfunc",     fun (c.ptr c.void, c.u32, c.ptr T_VAL, c.ptr T_VAL, c.u32, c.u32, c.u32): T_VAL, [ hdr = "objs" ] ],
@@ -903,8 +987,6 @@ let VM_FNS_RT = [
   [ "vm_salloc",        fun (c.u32, c.u32): c.ptr c.void, [ hdr = "objs", pre = "__attribute__((preserve_all))" ] ],
   [ "vm_sexit_audit",   fun (c.u32, c.ptr c.u8): c.void, [ hdr = "objs" ] ],
   [ "jit_resolve",      fun (c.ptr c.void, c.ptr T_VAL, c.ptr T_VAL, c.ptr c.f64): c.ptr c.void, [ hdr = "objs" ] ],
-  [ "sym_rt",           fun (c.ptr T_VAL, c.ptr T_VAL, c.ptr (c.const c.u64)): c.ptr (c.const c.u64), [ hdr = "objs" ] ],
-  [ "sym_rt_k",         fun (c.ptr T_VAL, c.ptr T_VAL, c.uintptr): c.ptr c.void, [ hdr = "objs" ] ],
   [ "vm_error_stack",   fun (): c.void, [ hdr = "objs", pre = "__attribute__((noreturn))" ] ],
   [ "vm_error_type",    fun (): c.void, [ hdr = "objs", pre = "__attribute__((noreturn))" ] ],
   [ "vm_error_hole",    fun (): c.void, [ hdr = "objs", pre = "__attribute__((noreturn))" ] ]
@@ -925,6 +1007,7 @@ let VM_FNS_UPPER = [
   [ "asm_fn_opr",    fun (c.int, c.int, c.int, c.i32): c.void ],
   [ "asm_fn_jmp",    fun (c.int, c.int, c.int): c.void ],
   [ "asm_fn_bind",   fun (c.int, c.int): c.void ],
+  [ "asm_fn_jmp_back", fun (c.int, c.int, c.int): c.void ],
   [ "asm_fn_const_val", fun (c.int, T_VAL): c.u32 ],
   [ "asm_fn_const_fn",  fun (c.int, c.cstr): c.u32 ],
   [ "asm_fn_reopen", fun (c.ptr T_Proto): c.int ],
@@ -938,6 +1021,7 @@ let VM_FNS_UPPER = [
   [ "asm_fn_mark",   fun (c.int): c.int ],
   [ "asm_fn_rewind", fun (c.int, c.int): c.void ],
   [ "asm_fn_finish", fun (c.int, c.int): c.ptr T_Proto ],
+  [ "asm_fn_jmp_lm", fun (c.int, c.int, c.int, c.int): c.void ],
   [ "asm_dump",      fun (c.ptr T_Program, c.ptr T_FILE): c.void ],
   [ "asm_text",      fun (c.cstr): c.ptr T_Proto ],
   [ "asm_prelude",   fun (c.cstr): c.void ],
@@ -951,6 +1035,9 @@ let VM_FNS_UPPER = [
   [ "asm_set_gen_span",      fun (c.u64): c.void ],
   [ "asm_get_gen_span",      fun (): c.u64 ],
   [ "asm_fn_set_dbg",        fun (c.int, c.u64, c.u32, c.ptr T_LocalDbg, c.int): c.void ],
+  [ "asm_fn_update_locals",  fun (c.int, c.ptr T_LocalDbg, c.int): c.void ],
+  [ "asm_fn_seal_qir",       fun (c.int, c.u64, c.u32, c.ptr T_LocalDbg, c.int): c.ptr T_Proto ],
+  [ "asm_fn_name",           fun (c.int): c.cstr ],
   [ "src_from_mem",          fun (c.cstr, c.cstr, c.u32, c.int): c.u16 ],
   [ "src_load_disk",         fun (c.cstr): c.u16 ],
   [ "src_intern_path",       fun (c.cstr): c.u16 ],
@@ -998,12 +1085,12 @@ let VM_FNS_UPPER = [
   [ "obs_get_mod_env_fp",    fun (c.u32): c.u64 ],
   [ "obs_set_field_fp",      fun (c.uintptr, c.u32, c.u64): c.void ],
   [ "jit_dump_shapes",       fun (T_VAL, c.ptr T_GcRoots): c.void ],
-  [ "sym_check_obs",         fun (c.ptr T_Program, c.u16): c.int ],
+  [ "qir_pe_check_obs",      fun (c.ptr T_Program, c.u16): c.int ],
   [ "svm_pc_of_ip",          fun (c.ptr (c.const T_Proto), c.uintptr, c.ptr c.u32): c.int ],
   [ "jit_resolve_frame",     fun (c.ptr (c.const c.void), c.ptr c.int, c.uintptr, c.ptr (c.const T_Proto), c.ptr T_FrameLoc, c.int): c.int ],
   [ "vm_last_error",         fun (): c.cstr ],
-  [ "sym_check",             fun (c.ptr T_Program): c.int ],
-  [ "sym_active_trace",      fun (c.ptr T_FrameLoc, c.int): c.int ],
+  [ "qir_pe_check",          fun (c.ptr T_Program): c.int ],
+  [ "qir_pe_active_trace",   fun (c.ptr T_FrameLoc, c.int): c.int ],
   [ "asm_find_global",       fun (c.cstr): c.int ],
   [ "asm_add_global",        fun (c.cstr, c.int): c.u32 ],
   [ "asm_nfns",              fun (): c.int ],
@@ -1031,7 +1118,6 @@ let VM_FNS_UPPER = [
   [ "lang_init_runtime", fun (): c.void ],
   [ "vm_set_args",   fun (c.int, c.ptr (c.ptr c.char)): c.void ],
   [ "svm_thread",    fun (c.ptr T_Proto): c.ptr c.void ],
-  [ "svm_thread_sym", fun (c.ptr T_Proto): c.ptr T_SymCode ],
   [ "svm_load",      fun (c.ptr T_Program): c.void ],
   [ "svm_patch_resolve", fun (c.ptr T_Proto, c.u32, c.ptr T_VAL, c.ptr T_VAL): c.ptr c.void ],
   [ "micro_init",    fun (): c.ptr T_ObjTable ],
@@ -1060,12 +1146,10 @@ let VM_FNS_UPPER = [
   [ "vm_mk_builtin", fun (c.cstr, c.int, T_BuiltinFn, c.int): c.ptr T_ObjClosure ],
   [ "vm_builtin_protos", fun (c.ptr c.int): c.ptr (c.ptr T_Proto) ],
   [ "ffi_parse_clayout_c", fun (c.cstr, c.ptr c.u32, c.ptr c.u8, c.ptr c.u32, c.ptr c.u32, c.int): c.int ],
-  [ "sym_run",       fun (c.ptr T_Program): c.void ],
-  [ "sym_run_chunk", fun (c.ptr T_Proto, c.int): c.void ],
-  [ "sym_nl_save",   fun (): c.ptr c.void ],
-  [ "sym_nl_restore", fun (c.ptr c.void): c.void ],
-  [ "vm_nl_mark",    fun (): c.ptr c.void ],
-  [ "vm_nl_reset",   fun (c.ptr c.void): c.void ],
+  [ "qir_pe_program",  fun (c.ptr T_Program): c.void ],
+  [ "qir_pe_chunk",    fun (c.ptr T_Proto, c.int): c.void ],
+  [ "vm_nl_mark",      fun (): c.ptr c.void ],
+  [ "vm_nl_reset",     fun (c.ptr c.void): c.void ],
   [ "vm_set_field",  fun (c.ptr T_ObjTable, c.cstr, T_VAL): c.void ],
   [ "rt_init_addrs", fun (): c.void ],
   [ "jit_init",      fun (): c.void ],
@@ -1086,7 +1170,38 @@ let VM_FNS_UPPER = [
   [ "qbin_try_load_prelude", fun (): c.int ],
   [ "qbin_load_file",        fun (c.cstr, c.ptr (c.ptr T_Program), c.ptr c.char, c.usize): c.ptr T_ObjClosure ],
   [ "qbin_loadbin_fn",   fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
-  [ "qbin_savebin_fn",   fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ]
+  [ "qbin_savebin_fn",   fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
+  [ "qir_if_else",       fun (T_QirNode): c.u32, [ hdr = "none" ] ],
+  [ "qir_if_set_else",   fun (c.ptr T_QirNode, c.u32): c.void, [ hdr = "none" ] ],
+  [ "qir_b_init",        fun (c.ptr T_QBuilder, c.u16): c.void ],
+  [ "qir_b_free",        fun (c.ptr T_QBuilder): c.void ],
+  [ "qir_b_emit",        fun (c.ptr T_QBuilder, c.u8, c.u8, c.u16, c.u16, c.u16, c.u32): c.u32 ],
+  [ "qir_b_push_args",   fun (c.ptr T_QBuilder, c.ptr (c.const c.u16), c.u16): c.u16 ],
+  [ "qir_b_begin_if",    fun (c.ptr T_QBuilder, c.u16): c.u32 ],
+  [ "qir_b_else",        fun (c.ptr T_QBuilder, c.u32): c.void ],
+  [ "qir_b_end_if",      fun (c.ptr T_QBuilder, c.u32): c.void ],
+  [ "qir_b_begin_loop",  fun (c.ptr T_QBuilder, c.u8): c.u32 ],
+  [ "qir_b_end_loop",    fun (c.ptr T_QBuilder, c.u32): c.void ],
+  [ "qir_b_begin_block", fun (c.ptr T_QBuilder): c.u32 ],
+  [ "qir_b_end_block",   fun (c.ptr T_QBuilder, c.u32): c.void ],
+  [ "qir_b_emit_break",  fun (c.ptr T_QBuilder, c.u16): c.u32 ],
+  [ "qir_b_emit_cont",   fun (c.ptr T_QBuilder, c.u16): c.u32 ],
+  [ "qir_b_begin_scope", fun (c.ptr T_QBuilder, c.u8, c.u16): c.u32 ],
+  [ "qir_b_end_scope",   fun (c.ptr T_QBuilder, c.u32): c.void ],
+  [ "qir_thread_next",   fun (c.ptr T_QBuilder): c.int ],
+  [ "qir_verify",        fun (c.ptr (c.const T_QBuilder), c.u32, c.u8, c.u32, c.ptr c.char, c.usize): c.int ],
+  [ "qir_dump",          fun (c.ptr (c.const T_QBuilder), c.cstr, c.u8, c.ptr T_FILE): c.void ],
+  [ "qir_detach_proto",  fun (c.ptr T_QBuilder, c.u8, c.u16, c.ptr (c.const T_VAL), c.u32): c.ptr T_ProtoQir ],
+  [ "qir_free_proto",    fun (c.ptr T_ProtoQir): c.void ],
+  [ "qir_mark_counted",  fun (c.ptr T_QBuilder): c.int ],
+  [ "qir_budget_from",   fun (c.int): T_QPeBudget ],
+  [ "qir_lower_qb",      fun (c.int, c.int, c.ptr T_QBuilder, c.ptr (c.const c.u8), c.u64, c.ptr T_LocalDbg, c.int): c.ptr T_Proto ],
+  [ "qir_fuse_cycle",    fun (c.ptr T_Proto, c.ptr (c.const T_QPeCtx), c.ptr (c.const T_QVerFrame), c.u32, c.u32, T_QPeBudget): c.ptr T_Proto ],
+  [ "qpe_ctx_eq",        fun (c.ptr (c.const T_QPeCtx), c.ptr (c.const T_QPeCtx)): c.int ],
+  [ "qpe_cache_lookup",  fun (c.ptr T_Proto, c.ptr (c.const T_QPeCtx)): c.ptr T_Proto ],
+  [ "qpe_cache_insert",  fun (c.ptr T_Proto, c.ptr (c.const T_QPeCtx), c.ptr T_Proto, c.int): c.void ],
+  [ "qpe_cache_visit_roots", fun (c.ptr T_Proto, c.ptr (fun (T_VAL): c.void)): c.void ],
+  [ "qir_selftest",      fun (): c.int ]
 ]
 let VM_FNS = grow ()
 for f in VM_FNS_RT do VM_FNS:push f end
@@ -1113,11 +1228,13 @@ let HELPER_BINDS = [
   sym_u_fac = sym_u_fac, sym_ufac = sym_ufac
 ]
 for f in @.fields HELPER_BINDS do vm_bind (f.name) (f.val) end
+[ VM = VM_ENTRIES, VM_VARS = VM_VARS, VM_FNS = VM_FNS ]
+end) ()
 
-let VM = VM_ENTRIES
+let VM = _ABI2.VM
 let ABI = [
-  VM = VM_ENTRIES,
-  NANBOX = NANBOX, LIMITS = LIMITS,
+  VM = _ABI2.VM,
+  NANBOX = NANBOX, LIMITS = LIMITS, LMARK = LMARK,
   OBJ_KINDS = OBJ_KINDS, GROW_KINDS = GROW_KINDS, ACT_KINDS = ACT_KINDS,
   FFI_KINDS = FFI_KINDS, TG_KINDS = TG_KINDS, FTK_KINDS = FTK_KINDS, TY_KINDS = TY_KINDS,
   ARG_KINDS = ARG_KINDS, OBJ_FLAGS = OBJ_FLAGS,
@@ -1135,14 +1252,15 @@ let ABI = [
   T_CallFrame = T_CallFrame, T_ProtoHead = T_ProtoHead, T_VmGlobals = T_VmGlobals,
   T_AllocState = T_AllocState, T_GcRoots = T_GcRoots,
   T_Proto = T_Proto, T_SymCode = T_SymCode, T_Program = T_Program,
+  T_ProtoQir = T_ProtoQir, T_QPeBudget = T_QPeBudget, T_QPeCtxSlot = T_QPeCtxSlot, T_QPeCtx = T_QPeCtx, T_QVerFrame = T_QVerFrame,
   T_SrcFile = T_SrcFile, T_LocalDbg = T_LocalDbg, T_ProtoDbg = T_ProtoDbg, T_Diag = T_Diag, T_FrameLoc = T_FrameLoc,
-  T_Ins = T_Ins, T_PbItem = T_PbItem, T_MetaObj = T_MetaObj, T_Site = T_Site, T_CFnSpec = T_CFnSpec,
+  T_Ins = T_Ins, T_QirNode = T_QirNode, T_QirInfo = T_QirInfo, T_QBuilder = T_QBuilder, T_PbItem = T_PbItem, T_MetaObj = T_MetaObj, T_Site = T_Site, T_CFnSpec = T_CFnSpec,
   T_GcStats = T_GcStats, T_BcInfo = T_BcInfo, T_PrimSel = T_PrimSel,
   T_CSlab = T_CSlab, T_CStack = T_CStack, T_CStackMark = T_CStackMark,
   T_UnwindNode = T_UnwindNode, T_SavedInt = T_SavedInt, T_SavedPtr = T_SavedPtr,
   T_UnwindFnRec = T_UnwindFnRec, T_CatchFrame = T_CatchFrame,
   T_BuiltinFn = T_BuiltinFn, T_HookCallFn = T_HookCallFn,
-  VM_VARS = VM_VARS, VM_FNS = VM_FNS
+  VM_VARS = _ABI2.VM_VARS, VM_FNS = _ABI2.VM_FNS
 ]
 
 fun write_cli_unit unit =

@@ -1,0 +1,192 @@
+-- vm/spec/qir_spec.qz — Single Source of Truth for QIR Opcodes, Metadata & Constants
+--
+-- Drives `vm.h` enums (`QirOp`, `QLIT_*`, `QSC_*`, `QLF_*`, `QF_*`) and `vm/qir/qir.qz`
+-- (`qir_info[]` metadata table, verifier, liveness, and disassembler).
+
+import lib.c
+
+let Q_NO_SLOT = 65535
+let Q_END_HEX = "0xFFFFFFFFu"
+
+let QLIT_KINDS = [ "QLIT_NIL", "QLIT_FALSE", "QLIT_TRUE" ]
+let QSC_KINDS  = [ "QSC_HEAP", "QSC_S0", "QSC_S1" ]
+let QLF_FLAGS  = [
+  [ name = "QLF_NONE",    val = 0 ],
+  [ name = "QLF_COUNTED", val = 1 ]
+]
+
+let QBUILDER_KINDS = [
+  [ name = "QBK_IF",    val = 1 ],
+  [ name = "QBK_LOOP",  val = 2 ],
+  [ name = "QBK_SCOPE", val = 3 ],
+  [ name = "QBK_BLOCK", val = 4 ]
+]
+
+let QINFO_FLAGS = [
+  [ name = "QF_CTRL",         val = 1 ],
+  [ name = "QF_TERM",         val = 2 ],
+  [ name = "QF_WRITES_DST",   val = 4 ],
+  [ name = "QF_WRITES_MULTI", val = 8 ],
+  [ name = "QF_DST_OPT",      val = 16 ],
+  [ name = "QF_A_SLOT",       val = 32 ],
+  [ name = "QF_B_SLOT",       val = 64 ],
+  [ name = "QF_C_SLOT",       val = 128 ],
+  [ name = "QF_USES_ARGS",    val = 256 ],
+  [ name = "QF_C_CONST",      val = 512 ],
+  [ name = "QF_C_GLOBAL",     val = 1024 ],
+  [ name = "QF_C_SYM",        val = 2048 ],
+  [ name = "QF_A_UPV",        val = 4096 ],
+  [ name = "QF_B_DST_OPT",    val = 8192 ]
+]
+
+let PQIR_FLAGS = [
+  [ name = "PQIR_HAS_LOOP",   val = 1 ],
+  [ name = "PQIR_HAS_GREEN",  val = 2 ],
+  [ name = "PQIR_FUSED",      val = 4 ]
+]
+
+let QCTX_KINDS = [
+  "QCTX_TOP", "QCTX_TAG", "QCTX_GREEN_CONST", "QCTX_CLO", "QCTX_SHAPE", "QCTX_GROW"
+]
+
+let QPE_LIMITS = [
+  MAX_CTX_SLOTS = 16,
+  MAX_CTX_UPVS  = 16
+]
+
+fun qop id name t =
+  t.id = id
+  t.name = name
+  t
+end
+
+-- Canonical 37 QIR opcodes in exact enum order (0..36)
+let QIR_OPS = [
+  -- Control (9)
+  qop "Q_IF"        "if"        [ eff = "ctrl", ctrl = true, a_slot = true ],
+  qop "Q_LOOP"      "loop"      [ eff = "ctrl", ctrl = true ],
+  qop "Q_BLOCK"     "block"     [ eff = "ctrl", ctrl = true ],
+  qop "Q_SCOPE"     "scope"     [ eff = "ctrl", ctrl = true, dst = true ],
+  qop "Q_SCOPE_END" "scope.end" [ eff = "ctrl", ctrl = true, a_slot = true ],
+  qop "Q_BREAK"     "break"     [ eff = "ctrl", ctrl = true, term = true ],
+  qop "Q_CONT"      "cont"      [ eff = "ctrl", ctrl = true, term = true ],
+  qop "Q_RET"       "ret"       [ eff = "ctrl", ctrl = true, term = true, uses_args = true ],
+  qop "Q_RET_PASS"  "ret.pass"  [ eff = "ctrl", ctrl = true, term = true ],
+
+  -- Values (4)
+  qop "Q_LIT"       "lit"       [ eff = "pure", dst = true ],
+  qop "Q_INT"       "int"       [ eff = "pure", dst = true ],
+  qop "Q_CONST"     "const"     [ eff = "pure", dst = true, c_const = true ],
+  qop "Q_MOV"       "mov"       [ eff = "pure", dst = true, a_slot = true ],
+
+  -- Primitives (3)
+  qop "Q_BIN"       "bin"       [ eff = "prim", dst = true, a_slot = true, b_slot = true ],
+  qop "Q_BINI"      "bini"      [ eff = "prim", dst = true, a_slot = true ],
+  qop "Q_UN"        "un"        [ eff = "prim", dst = true, a_slot = true ],
+
+  -- Calls (4)
+  qop "Q_CALL_S"    "call.s"    [ eff = "call", multi_dst = true, uses_args = true, c_const = true ],
+  qop "Q_CALL"      "call"      [ eff = "call", multi_dst = true, uses_args = true, c_slot = true ],
+  qop "Q_TAIL_S"    "tail.s"    [ eff = "call", ctrl = true, term = true, uses_args = true, c_const = true ],
+  qop "Q_TAIL"      "tail"      [ eff = "call", ctrl = true, term = true, uses_args = true, c_slot = true ],
+
+  -- Bindings & Closures (4)
+  qop "Q_GETG"      "getg"      [ eff = "read",  dst = true, c_global = true ],
+  qop "Q_SETG"      "setg"      [ eff = "write", a_slot = true, c_global = true ],
+  qop "Q_GETU"      "getu"      [ eff = "read",  dst = true, a_upv = true ],
+  qop "Q_NEWCLO"    "newclo"    [ eff = "alloc", dst = true, uses_args = true, c_const = true ],
+
+  -- Tables & Grows (7)
+  qop "Q_NEWOBJ"    "newobj"    [ eff = "alloc", dst = true ],
+  qop "Q_GETF"      "getf"      [ eff = "read",  dst = true, a_slot = true, c_sym = true ],
+  qop "Q_SETF"      "setf"      [ eff = "write", a_slot = true, b_slot = true, c_sym = true ],
+  qop "Q_NEWGROW"   "newgrow"   [ eff = "alloc", dst = true ],
+  qop "Q_GETI"      "geti"      [ eff = "read",  dst = true, a_slot = true, b_slot = true ],
+  qop "Q_SETI"      "seti"      [ eff = "write", a_slot = true, b_slot = true, c_slot = true ],
+  qop "Q_PUSH"      "push"      [ eff = "write", a_slot = true, b_slot = true ],
+
+  -- Types, Iter & Misc (6)
+  qop "Q_CHECK"     "check"     [ eff = "err",   dst_opt = true, a_slot = true, b_slot = true ],
+  qop "Q_IS"        "is"        [ eff = "pure",  dst = true, a_slot = true, b_slot = true ],
+  qop "Q_ITER"      "iter"      [ eff = "call",  dst = true, b_dst_opt = true, a_slot = true ],
+  qop "Q_NRETS"     "nrets"     [ eff = "read",  dst = true ],
+  qop "Q_HOLE"      "hole"      [ eff = "world", dst = true, a_slot = true, c_sym = true ],
+  qop "Q_PRINT"     "print"     [ eff = "world", a_slot = true ]
+]
+
+fun qir_op_flags_val op =
+  var m = 0
+  if op.ctrl == true      then m = m + 1 end
+  if op.term == true      then m = m + 2 end
+  if op.dst == true       then m = m + 4 end
+  if op.multi_dst == true then m = m + 8 end
+  if op.dst_opt == true   then m = m + 16 end
+  if op.a_slot == true    then m = m + 32 end
+  if op.b_slot == true    then m = m + 64 end
+  if op.c_slot == true    then m = m + 128 end
+  if op.uses_args == true then m = m + 256 end
+  if op.c_const == true   then m = m + 512 end
+  if op.c_global == true  then m = m + 1024 end
+  if op.c_sym == true     then m = m + 2048 end
+  if op.a_upv == true     then m = m + 4096 end
+  if op.b_dst_opt == true then m = m + 8192 end
+  m
+end
+
+fun emit_seq_enum_lines names =
+  var s = "enum {\n"
+  var i = 0
+  for nm in names do
+    s = s .. "  " .. nm .. " = " .. str i .. (if i + 1 < names.len then "," else "" end) .. "\n"
+    i = i + 1
+  end
+  s .. "};"
+end
+
+fun emit_val_enum_lines items =
+  var s = "enum {\n"
+  var i = 0
+  for it in items do
+    s = s .. "  " .. it.name .. " = " .. str (it.val) .. (if i + 1 < items.len then "," else "" end) .. "\n"
+    i = i + 1
+  end
+  s .. "};"
+end
+
+fun emit_qir_enums () =
+  var s = "enum {\n"
+  var i = 0
+  for op in QIR_OPS do
+    s = s .. "  " .. op.id .. " = " .. str i .. ",\n"
+    i = i + 1
+  end
+  s = s .. "  QIR_OP_COUNT = " .. str i .. "\n};\n"
+  s = s .. "#define Q_NO_SLOT ((uint16_t)0xFFFFu)\n"
+  s = s .. "#define Q_END     ((uint32_t)0xFFFFFFFFu)\n"
+  s = s .. emit_seq_enum_lines QLIT_KINDS .. "\n"
+  s = s .. emit_seq_enum_lines QSC_KINDS .. "\n"
+  s = s .. emit_val_enum_lines QLF_FLAGS .. "\n"
+  s = s .. emit_val_enum_lines QBUILDER_KINDS .. "\n"
+  s = s .. emit_val_enum_lines QINFO_FLAGS .. "\n"
+  s = s .. emit_val_enum_lines PQIR_FLAGS .. "\n"
+  s = s .. emit_seq_enum_lines QCTX_KINDS .. "\n"
+  s = s .. "#define QPE_MAX_CTX_SLOTS " .. str (QPE_LIMITS.MAX_CTX_SLOTS) .. "\n"
+  s = s .. "#define QPE_MAX_CTX_UPVS  " .. str (QPE_LIMITS.MAX_CTX_UPVS)
+  s
+end
+
+let QIR_SPEC = [
+  Q_NO_SLOT = Q_NO_SLOT,
+  Q_END_HEX = Q_END_HEX,
+  QLIT_KINDS = QLIT_KINDS,
+  QSC_KINDS = QSC_KINDS,
+  QLF_FLAGS = QLF_FLAGS,
+  QBUILDER_KINDS = QBUILDER_KINDS,
+  QINFO_FLAGS = QINFO_FLAGS,
+  PQIR_FLAGS = PQIR_FLAGS,
+  QCTX_KINDS = QCTX_KINDS,
+  QPE_LIMITS = QPE_LIMITS,
+  QIR_OPS = QIR_OPS,
+  qir_op_flags_val = qir_op_flags_val,
+  emit_qir_enums = emit_qir_enums
+]

@@ -34,9 +34,13 @@ fun emit_lang_load () = c.within do
     L.reach = grow_on S0 Ids (i32 0)
     L.imported = map_on S0 StrMap (i32 16)
     L.fn_names = map_on S0 StrMap (i32 64)
+    L.file_hooks = map_on S0 StrMap (i32 16)
+    L.imp_from = grow_on S0 CStrs (i32 0)
+    L.imp_to = grow_on S0 CStrs (i32 0)
     L.hk_if = 0; L.hk_while = 0; L.hk_for = 0; L.hk_not = 0
     L.hk_let = 0; L.hk_assign = 0; L.hk_discard = 0
     L.hk_and = 0; L.hk_or = 0; L.hk_sig = 0; L.hk_any = 0
+    L.active_hk = u32 0
     L.endall_seen = 0
     L.pos = 0
     L.scope = NO_ID; L.cur = NO_ID; L.lines_depth = 0; L.nlabels = 0
@@ -84,7 +88,7 @@ fun emit_lang_load () = c.within do
     end
   end
 
-  static fun lang_compile_chunk(src: cstr, chunk_name: cstr, env: Val): ptr ObjClosure =
+  static fun lang_compile_chunk(src: cstr, chunk_name: cstr, env: Val, run_pe: int): ptr ObjClosure =
     if g_is_actor != u8 0 then vm_error "load is not available inside actors" end
     if L.compiling != 0 then vm_error "@loadstring cannot run during compilation" end
     if env != V_NIL and not (is_obj env OBJ_TABLE) then
@@ -95,6 +99,7 @@ fun emit_lang_load () = c.within do
       var int chunk_p0 = 0
       with_saved_int (ref L.compiling) 1:
         with_saved_int (ref L.runtime) 1:
+          with_saved_int (ref L.chunk_run_pe) run_pe:
           with_saved_int (ref gc_enabled) 0:
             L.load_id = L.load_id + 1
             scoped(S0, S1):
@@ -137,9 +142,10 @@ fun emit_lang_load () = c.within do
               m_proto = fn_of(m).proto
             end
           end
+          end
         end
       end
-      if lang_nope == 0 then sym_run_chunk(m_proto, chunk_p0) end
+      if run_pe != 0 and lang_nope == 0 then qir_pe_chunk(m_proto, chunk_p0) end
     end
     m_proto.closure
   end
@@ -157,22 +163,23 @@ fun emit_lang_load () = c.within do
 
   static fun lang_loadstring_fn(a: ptr Val, n: int, roots: ptr GcRoots): Val =
     raw.stmt "(void)roots;"
-    if n < 1 then vm_error "@loadstring expects (src[, name[, env]])" end
+    if n < 1 then vm_error "@loadstring expects (src[, name[, env[, pe]]])" end
     var (arr char 128) cnm = zero
     let cname = opt_chunk_name(a, n, 1, "<loadstring>", cnm, sizeof cnm)
     let env = select(n >= 3, a[2], V_NIL)
+    let run_pe = select(n >= 4 and a[3] == V_TRUE, 1, 0)
     if not (is_str (a[0])) then vm_error("%s expects a string", "@loadstring") end
     let g = as_ptr ObjGrow (a[0])
     var (ptr ObjClosure) clo = null
     with_heap_grow Chars (int (g.len) + 1):
       vec:push_slice(cstr (g.data), i32 (g.len))
       vec:push (char 0)
-      clo = lang_compile_chunk(vec.data, cname, env)
+      clo = lang_compile_chunk(vec.data, cname, env, run_pe)
     end
     mk_ptr clo
   end
 
-  static fun read_file_and_compile(path: cstr, env: Val): ptr ObjClosure =
+  static fun read_file_and_compile(path: cstr, env: Val, run_pe: int): ptr ObjClosure =
     var (ptr ObjClosure) clo = null
     with_file path "rb":
       if fp == null then
@@ -191,7 +198,7 @@ fun emit_lang_load () = c.within do
           vm_error "@loadfile: read error"
         end
         vec[i32 len] = char 0
-        clo = lang_compile_chunk(vec.data, nm, env)
+        clo = lang_compile_chunk(vec.data, nm, env, run_pe)
       end
     end
     clo
@@ -199,31 +206,33 @@ fun emit_lang_load () = c.within do
 
   static fun lang_loadfile_fn(a: ptr Val, n: int, roots: ptr GcRoots): Val =
     raw.stmt "(void)roots;"
-    if n < 1 then vm_error "@loadfile expects (path[, env])" end
+    if n < 1 then vm_error "@loadfile expects (path[, env[, pe]])" end
     let env = select(n >= 2, a[1], V_NIL)
+    let run_pe = select(n >= 3 and a[2] == V_TRUE, 1, 0)
     if not (is_str (a[0])) then vm_error("%s expects a string", "@loadfile") end
     let g = as_ptr ObjGrow (a[0])
     var (ptr ObjClosure) clo = null
     with_heap_grow Chars (int (g.len) + 1):
       vec:push_slice(cstr (g.data), i32 (g.len))
       vec:push (char 0)
-      clo = read_file_and_compile(vec.data, env)
+      clo = read_file_and_compile(vec.data, env, run_pe)
     end
     mk_ptr clo
   end
 
   static fun lang_load_fn(a: ptr Val, n: int, roots: ptr GcRoots): Val =
-    if n < 1 then vm_error "@load expects (reader_or_str[, name[, env]])" end
+    if n < 1 then vm_error "@load expects (reader_or_str[, name[, env[, pe]]])" end
     var (arr char 128) cnm = zero
     let cname = opt_chunk_name(a, n, 1, "<load>", cnm, sizeof cnm)
     let env = select(n >= 3, a[2], V_NIL)
+    let run_pe = select(n >= 4 and a[3] == V_TRUE, 1, 0)
     if is_str (a[0]) then
       let g = as_ptr ObjGrow (a[0])
       var (ptr ObjClosure) clo = null
       with_heap_grow Chars (int (g.len) + 1):
         vec:push_slice(cstr (g.data), i32 (g.len))
         vec:push (char 0)
-        clo = lang_compile_chunk(vec.data, cname, env)
+        clo = lang_compile_chunk(vec.data, cname, env, run_pe)
       end
       return mk_ptr clo
     end
@@ -242,7 +251,7 @@ fun emit_lang_load () = c.within do
         vec:push_slice(cstr (cg.data), i32 (cg.len))
       end
       vec:push (char 0)
-      clo = lang_compile_chunk(vec.data, cname, env)
+      clo = lang_compile_chunk(vec.data, cname, env, run_pe)
     end
     mk_ptr clo
   end
@@ -362,7 +371,7 @@ fun emit_lang_load () = c.within do
               emit_compile_pipeline(pv, obsv, ref io_fail, ihp, nip)
               if io_fail == 0 then
                 p = asm_finish "main"
-                if lang_nope == 0 then sym_run p; p = asm_finish "main" end
+                if lang_nope == 0 then qir_pe_program p; p = asm_finish "main" end
               end
             end
           end

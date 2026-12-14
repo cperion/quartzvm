@@ -1,0 +1,13 @@
+encoded 71 bytes, size 71
+300 -12345 200 -1 héllo
+1.5 -2.25 1e+300 -7 2147483647
+3.0 4.5
+byte-identical: true
+truncations failing: 71 of 71
+rejected: trailing bytes
+77 5 deep 0.5
+byte-identical: true
+fail at 20 path a.a.a.a.a.v: bad varint
+{"id":7,"ts":100,"venue":"X\"N\\AS","qty":3,"price":{"mantissa":-12,"exponent":2},"fee":0.25,"curve":[1.5,-2.0]}
+
+109

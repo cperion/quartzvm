@@ -1,8 +1,9 @@
--- vm/jit/vec.qz — LBBV "Run and Observe" Loop Vectorizer (AVX2 + FMA) over Typed `TraceOp`
+-- vm/jit/vec.qz — Unified LBBV Loop Vectorizer (AVX2 + FMA) over `LoopCtx` / `RecOp`
 --
--- Observes closed single-block loop traces recorded as typed `TraceOp`s in `g_jit.vrec[]`,
--- validates loop-invariant bases/scalars/induction/overflow ordering, fuses FMA,
--- allocates GPRs & YMMs, and emits [preheader] -> [vector loop] -> [epilogue] -> `vh.addr`.
+-- Analyzes a straight-line counted `LoopCtx` (`nback == 1`, single cycle) built from pre-fusion
+-- `RecOp` slices (`loop_extract_dag` + `loop_build`), matches IV / exit bound / affine indices /
+-- single reduction over the hash-consed `LVal` DAG, fuses FMA, allocates GPRs & YMMs, and emits
+-- [preheader] -> [vector loop] -> [epilogue -> v0.code] for JIT, metatraced, and AOT SBBV loops.
 
 import lib.c
 import vm.spec.abi
@@ -11,11 +12,6 @@ import vm.jit.ctx
 import vm.jit.emit
 
 fun emit_vec () = c.within do
-  enum VSymKind = [
-    SV_DEAD = 0, SV_AFF = 1, SV_CONST = 2,
-    SV_INV_GPR = 3, SV_INV_FPR = 4, SV_INV_FP = 5,
-    SV_NODE = 6, SV_RED_F64 = 7, SV_RED_I32 = 8, SV_GROW_LEN = 9
-  ]
   enum VBaseOrig = [ VO_GPR = 0, VO_FP = 1, VO_CONST = 2 ]
   enum VEndKind  = [ VEND_CONST = 0, VEND_GPR = 1, VEND_FP = 2, VEND_GROW_LEN = 3 ]
   enum VAffKind  = [ AF_NONE = 0, AF_GPR = 1, AF_FP = 2 ]
@@ -36,19 +32,14 @@ fun emit_vec () = c.within do
   ]
   enum VRedKind = [ RED_NONE = 0, RED_F64_ADD = 1, RED_F64_MUL = 2, RED_I32_ADD = 3, RED_I32_WADD = 4 ]
 
-  struct VSym = [
-    kind = u8, id = i16, unboxed = u8, has_grow = u8, has_shape = u8,
-    is_f = u8, arr_orig = u8, arr_reg = i8,
-    shape = u32, val = u64, arr_off = u64
-  ]
   struct VAff = [
     off_kind = u8, off_reg = i8, used_mem = u8, phys_g = i8,
     k32 = i32, fp_off = u64
   ]
   struct VBase = [
-    orig = u8, reg = i8, need_grow = u8, need_shape = u8, need_unbox = u8,
-    is_read = u8, is_write = u8, multi_off = u8, phys_g = i8, has_shape = u8,
-    aff_mask = u16, shape = u32, off = u64
+    orig = u8, reg = i8, need_grow = u8, need_shape = u8, need_gkind = u8, need_unbox = u8,
+    is_read = u8, is_write = u8, multi_off = u8, phys_g = i8, has_shape = u8, has_gkind = u8,
+    has_grow = u8, _pad = u8, aff_mask = u16, vn = u16, _pad2 = u16, shape = u32, off = u64
   ]
   struct VBcast = [ kind = u8, src = i8, off = u64, k64 = u64, k32 = i32, vreg = i8 ]
   struct VNode = [
@@ -56,24 +47,31 @@ fun emit_vec () = c.within do
     k64 = u64, k32 = i32, pin = i8, last_use = i16, uses = i16,
     dead = u8, is_ovf = u8
   ]
+  struct VBaseFacts = [
+    grow = arr u8 256, has_sh = arr u8 256, sh = arr u32 256, has_gk = arr u8 256
+  ]
+  struct VPureOp = [
+    op = u8, is_rr = u8, is_ovf = u8, _pad = u8, k32 = i32, k64 = u64
+  ]
   struct VPlan = [
-    vh = ptr VHead, elem_kind = u8, vl = i32, head_live = u8,
-    iv_reg = i8, iv_need_int = u8,
+    lc = ptr LoopCtx, scalar_addr = ptr u8,
+    elem_kind = u8, vl = i32, head_live = u8,
+    iv_reg = i8, iv_is_fp = u8, iv_need_int = u8, iv_rebox = u8, iv_fp_off = u64,
+    iv_vn = u16, iv_next_vn = u16,
     end_kind = u8, end_reg = i8, end_arr_orig = u8,
-    end_need_grow = u8, end_need_unbox = u8, end_need_int = u8, end_phys_g = i8,
-    end_k = i32, end_off = u64,
+    end_need_grow = u8, end_need_unbox = u8, end_need_int = u8, end_phys_g = i8, is_bottom = u8,
+    end_k = i32, end_delta = i32, end_off = u64, end_vn = u16, _pad3 = u16,
     red_kind = u8, red_reg = i8, red_vf = i8,
-    red_from_fp = u8, has_red_fp = u8, red_fp_off = u64,
+    red_from_fp = u8, has_red_fp = u8, red_rebox = u8, red_need_int = u8, red_need_dbl = u8,
+    red_is_f64 = u8, has_vsave = u8, red_fp_off = u64, red_in_vn = u16, red_back_vn = u16,
     tmp_g = i8, has_store = u8, first_store = i16, last_ovf = i16,
+    tpl_add_rr = u16, tpl_wadd_rr = u16, tpl_sub_rr = u16, tpl_wsub_rr = u16,
+    tpl_add_ri = u16, tpl_wadd_ri = u16, tpl_sub_ri = u16, tpl_wsub_ri = u16,
+    tpl_grow_len = u16, _pad4 = u16,
     naffs = int, affs = arr VAff 12,
     nbases = int, bases = arr VBase 8,
     nbcasts = int, bcasts = arr VBcast 16,
     nnodes = int, nodes = arr VNode 48
-  ]
-  struct VState = [
-    gpr = arr VSym 11, fpr = arr VSym 8,
-    fp_off = arr u64 8, fp_sym = arr VSym 8, fp_isf = arr u8 8,
-    inv_need_int = arr u8 8, nfp = int
   ]
 
   fun v_emit_h(id, hv, qh) = c.within do void (emit_at(g_jit.ecur, deref (g_jit.eend), id, hv, 0, qh)); nil end
@@ -102,17 +100,6 @@ fun emit_vec () = c.within do
     v_emit_site_h(id, hv, target, bail, ovf_sites, novf, u8 QH_DEFAULT)
   end
 
-  static fun dead_fp_loc_idx(js: ptr (const JitState), fp_off: u64, pc: u32): int =
-    if (fp_off & u64 7) != u64 0 or js.proto == null or js.proto.loc_live == null then return -1 end
-    let ps = i64 (fp_off >> 3)
-    let ext = i64 (js.bias) + i64 (js.proto.nlocals) + i64 (js.vspill)
-    if ps >= ext then return int ps end
-    let slot = ps - i64 (js.bias)
-    if slot < i64 0 or slot >= i64 (js.proto.nlocals) or slot >= i64 NLOC then return -1 end
-    if (js.proto.loc_live[pc] & (u64 1 << u64 slot)) != u64 0 then return -1 end
-    int slot
-  end
-
   static fun const_grow_hdr(v: u64): ptr ObjHeader =
     if is_obj v OBJ_GROW then return as_hdr v end
     if v != u64 0 and (v >> 48) == u64 0 then
@@ -122,37 +109,106 @@ fun emit_vec () = c.within do
     null
   end
 
-  fun set_elem_kind(vp, k) = c.within do
-    var int ok = 1
-    if vp.elem_kind != u8 0 and vp.elem_kind != k then ok = 0
-    else vp.elem_kind = k; vp.vl = select(k == u8 GK_F64, 4, select(k == u8 GK_I32, 8, 32)) end
-    ok
+  static fun phys_live_mask(hjs: ptr (const JitState)): u8 =
+    var u32 m = u32 0
+    for k in range(0, 8) do if hjs.phys[k].refs > u8 0 then m = m | (u32 1 << k) end end
+    u8 m
   end
 
-  static fun find_or_add_base(vp: ptr VPlan, s: ptr (const VSym), is_w: int): int =
-    var u8 orig = u8 0; var i8 reg = i8 (-1); var u64 off = u64 0
-    if s.kind == u8 SV_INV_GPR then orig = u8 VO_GPR; reg = i8 (s.id)
-    else if s.kind == u8 SV_INV_FP then orig = u8 VO_FP; off = s.val
-    else if s.kind == u8 SV_CONST then orig = u8 VO_CONST; off = s.val
-    else return -1 end
-    var int idx = -1
-    for i in range(0, vp.nbases) do
-      let b = ref (vp.bases[i])
-      if b.orig == orig and b.reg == reg and b.off == off then idx = i; break () end
+  static fun phys_reg_fact(hjs: ptr (const JitState), r: int): Fact =
+    let vlim = int REG_T0 + int (hjs.depth)
+    for i in range(0, vlim) do
+      if (hjs.v[i].loc == u8 LOC_REG or hjs.v[i].loc == u8 LOC_VVIEW) and int (hjs.v[i].reg) == r then
+        return hjs.v[i].fact
+      end
     end
-    if idx < 0 then
-      if vp.nbases >= 8 then return -1 end
-      idx = vp.nbases; vp.nbases = vp.nbases + 1
-      let b = ref (vp.bases[idx]); memset(b, 0, sizeof VBase)
-      b.orig = orig; b.reg = reg; b.off = off; b.phys_g = i8 (-1)
+    if hjs.entry == u8 0 and hjs.proto != null then
+      let nl = select(int (hjs.proto.nlocals) < int NLOC, int (hjs.proto.nlocals), int NLOC)
+      for l in range(0, nl) do
+        if (hjs.loc[l].loc == u8 LOC_REG or hjs.loc[l].loc == u8 LOC_VVIEW) and int (hjs.loc[l].reg) == r then
+          return hjs.loc[l].fact
+        end
+      end
     end
-    let b = ref (vp.bases[idx])
-    if is_w != 0 then b.is_write = u8 1 else b.is_read = u8 1 end
-    if s.has_shape != u8 0 then
-      if b.has_shape != u8 0 and b.shape != s.shape then return -1 end
-      b.has_shape = u8 1; b.shape = s.shape
+    for fi in range(0, int (hjs.idepth)) do
+      let fr = (ptr (const IFrame)) (ref (hjs.istack[fi]))
+      for k in range(0, 8) do
+        if (fr.saved[k].loc == u8 LOC_REG or fr.saved[k].loc == u8 LOC_VVIEW) and int (fr.saved[k].reg) == r then
+          return fr.saved[k].fact
+        end
+      end
+      if fr.proto != null then
+        let fnl = select(int (fr.proto.nlocals) < int INLOC, int (fr.proto.nlocals), int INLOC)
+        for l in range(0, fnl) do
+          if (fr.loc[l].loc == u8 LOC_REG or fr.loc[l].loc == u8 LOC_VVIEW) and int (fr.loc[l].reg) == r then
+            return fr.loc[l].fact
+          end
+        end
+      end
     end
-    idx
+    if hjs.nvobjs != u8 0 then
+      for v in range(0, MAX_VOBJS) do
+        if hjs.vobjs[v].used != u8 0 then
+          for i in range(0, int (hjs.vobjs[v].n)) do
+            let el = (ptr (const VVal)) (ref (hjs.vobjs[v].el[i]))
+            if el.loc == u8 LOC_REG and int (el.reg) == r then return el.fact end
+          end
+        end
+      end
+    end
+    if hjs.last_nrets >= i8 2 then
+      for j in range(1, int (hjs.last_nrets)) do
+        if hjs.ret[j].loc == u8 LOC_REG and int (hjs.ret[j].reg) == r then return hjs.ret[j].fact end
+      end
+    end
+    fk_any ()
+  end
+
+  static fun fp_slot_fact(hjs: ptr (const JitState), ps: i64): Fact =
+    let slot = ps - i64 (hjs.bias)
+    if slot >= i64 0 and slot < i64 NLOC and (hjs.loc[slot].loc == u8 LOC_FP or hjs.loc[slot].loc == u8 LOC_VVIEW) then
+      return hjs.loc[slot].fact
+    end
+    let vlim = int REG_T0 + int (hjs.depth)
+    for b in range(0, vlim) do
+      if hjs.v[b].loc == u8 LOC_FP and i64 (u32 (hjs.v[b].fp_slot)) == ps then return hjs.v[b].fact end
+    end
+    for fi in range(0, int (hjs.idepth)) do
+      let fr = (ptr (const IFrame)) (ref (hjs.istack[fi]))
+      for k in range(0, 8) do
+        if fr.saved[k].loc == u8 LOC_FP and i64 (u32 (fr.saved[k].fp_slot)) == ps then return fr.saved[k].fact end
+      end
+      if fr.proto != null then
+        let fnl = select(int (fr.proto.nlocals) < int INLOC, int (fr.proto.nlocals), int INLOC)
+        let fsl = ps - i64 (fr.bias)
+        if fsl >= i64 0 and fsl < i64 fnl and fr.loc[fsl].loc == u8 LOC_FP then return fr.loc[fsl].fact end
+      end
+    end
+    for v in range(0, int MAX_VOBJS) do
+      if hjs.vobjs[v].used == u8 0 then continue () end
+      for k in range(0, int (hjs.vobjs[v].n)) do
+        let el = (ptr (const VVal)) (ref (hjs.vobjs[v].el[k]))
+        if el.loc == u8 LOC_FP and i64 (u32 (el.fp_slot)) == ps then return el.fact end
+      end
+    end
+    fk_any ()
+  end
+
+  static fun is_int_reg(hjs: ptr (const JitState), r: int): int =
+    let rep = hjs.phys[r].rep
+    if rep == u8 REP_INT then return 1 end
+    if rep == u8 REP_BOX then
+      let f = phys_reg_fact(hjs, r)
+      return int ((f.kind == u8 FK_TYPED or f.kind == u8 FK_RANGE) and f.tag == u8 TG_INT)
+    end
+    0
+  end
+
+  static fun set_elem_kind(vp: ptr VPlan, k: u8): int =
+    if vp.elem_kind != u8 0 and vp.elem_kind != k then return 0 end
+    vp.elem_kind = k
+    vp.vl = select(k == u8 GK_F64, 4, select(k == u8 GK_I32, 8, 32))
+    1
   end
 
   static fun find_or_add_bcast(vp: ptr VPlan, kind: u8, src: int, off: u64, k64: u64, k32: i32): i16 =
@@ -179,14 +235,12 @@ fun emit_vec () = c.within do
     i16 idx
   end
 
-  fun record_base_aff(vp, bid, aid) = c.within do
-    var int ok = 0
-    if bid >= 0 and aid >= 0 and aid < 12 then
-      let b = ref (vp.bases[bid]); let bit = u16 (1 << aid)
-      if b.aff_mask != u16 0 and (b.aff_mask & ~bit) != u16 0 then b.multi_off = u8 1 end
-      b.aff_mask = b.aff_mask | bit; vp.affs[aid].used_mem = u8 1; ok = 1
-    end
-    ok
+  static fun record_base_aff(vp: ptr VPlan, bid: int, aid: int): int =
+    if bid < 0 or aid < 0 or aid >= 12 then return 0 end
+    let b = ref (vp.bases[bid]); let bit = u16 (1 << aid)
+    if b.aff_mask != u16 0 and (b.aff_mask & ~bit) != u16 0 then b.multi_off = u8 1 end
+    b.aff_mask = b.aff_mask | bit; vp.affs[aid].used_mem = u8 1
+    1
   end
 
   static fun add_node(vp: ptr VPlan, op: u8, a: i16, b: i16, base_id: int, is_ovf: int): i16 =
@@ -205,634 +259,840 @@ fun emit_vec () = c.within do
     i16 idx
   end
 
-  static fun phys_reg_fact(hjs: ptr (const JitState), r: int): Fact =
-    let vlim = int REG_T0 + int (hjs.depth)
-    for i in range(0, vlim) do
-      if (hjs.v[i].loc == u8 LOC_REG or hjs.v[i].loc == u8 LOC_VVIEW) and int (hjs.v[i].reg) == r then
-        return hjs.v[i].fact
-      end
+  -- ── Fast Structural Gate & `LoopCtx -> VPlan` Lowering ──────────────────────
+
+  static fun loop_is_vec_shape(lc: ptr LoopCtx): int =
+    if lc.nb < 1 or lc.nops <= 0 or lc.nops > 128 then return 0 end
+    for rk in range(0, lc.nb) do
+      let b = int (lc.rpo[rk])
+      let bl = ref (lc.blocks[b])
+      if bl.depth != u8 1 or bl.dom_back == u8 0 or bl.npreds != u8 1 then return 0 end
+      let fb = int (bl.fall_b); let tb = int (bl.taken_b)
+      if int (fb >= 0) + int (tb >= 0) != 1 then return 0 end
+      let succ = select(fb >= 0, fb, tb)
+      let want = select(rk + 1 < lc.nb, int (lc.rpo[rk + 1]), 0)
+      if succ != want then return 0 end
     end
-    for fi in range(0, int (hjs.idepth)) do
-      let fr = (ptr (const IFrame)) (ref (hjs.istack[fi]))
-      for k in range(0, 8) do
-        if (fr.saved[k].loc == u8 LOC_REG or fr.saved[k].loc == u8 LOC_VVIEW) and int (fr.saved[k].reg) == r then
-          return fr.saved[k].fact
+    var int has_elem = 0
+    var int nbr = 0
+    var u8 ek = u8 0
+    for rk in range(0, lc.nb) do
+      let b = int (lc.rpo[rk])
+      let o0 = int (lc.blocks[b].op0); let on = int (lc.blocks[b].nop)
+      for oi in range(o0, o0 + on) do
+        let op = ref (lc.ops[oi]); let m = ref (op.meta); let cls = int (m.cls); let id = int (op.rec.id)
+        if m.tpl_idx == u16 65535 or cls == UC_CALL_SYSV or cls == UC_BARRIER or cls == UC_FLD_LD or cls == UC_FLD_ST then
+          return 0
         end
-      end
-    end
-    if hjs.nvobjs != u8 0 then
-      for v in range(0, MAX_VOBJS) do
-        if hjs.vobjs[v].used != u8 0 then
-          for i in range(0, int (hjs.vobjs[v].n)) do
-            let el = (ptr (const VVal)) (ref (hjs.vobjs[v].el[i]))
-            if el.loc == u8 LOC_REG and int (el.reg) == r then return el.fact end
+        if cls == UC_GROW_LD or cls == UC_GROW_ST then
+          let gk = grow_gk id
+          if gk >= 0 then
+            if gk != GK_F64 and gk != GK_I32 and gk != GK_U8 then return 0 end
+            if ek != u8 0 and ek != u8 gk then return 0 end
+            ek = u8 gk; has_elem = 1
+          end
+        end
+        if cls == UC_BRANCH then
+          nbr = nbr + 1
+          if nbr > 1 then return 0 end
+          if not ((id >= UOP_BGE_RR and id < UOP_BGE_RR + NREGS_SQ) or (id >= UOP_BGE_RI and id < UOP_BGE_RI + NREGS) or
+                  (id >= UOP_BLT_RR and id < UOP_BLT_RR + NREGS_SQ) or (id >= UOP_BLT_RI and id < UOP_BLT_RI + NREGS) or
+                  (id >= UOP_BLE_RR and id < UOP_BLE_RR + NREGS_SQ) or (id >= UOP_BLE_RI and id < UOP_BLE_RI + NREGS) or
+                  (id >= UOP_BGT_RR and id < UOP_BGT_RR + NREGS_SQ) or (id >= UOP_BGT_RI and id < UOP_BGT_RI + NREGS)) then
+            return 0
           end
         end
       end
     end
-    if hjs.last_nrets >= i8 2 then
-      for j in range(1, int (hjs.last_nrets)) do
-        if hjs.ret[j].loc == u8 LOC_REG and int (hjs.ret[j].reg) == r then return hjs.ret[j].fact end
-      end
-    end
-    fk_any ()
+    int (has_elem != 0 and nbr == 1)
   end
 
-  fun is_int_reg(hjs, r) = c.within do
-    let rep = hjs.phys[r].rep
-    var int ok = int (rep == u8 REP_INT)
-    if ok == 0 and rep == u8 REP_BOX then
-      let f = phys_reg_fact(hjs, r)
-      ok = int (f.kind == u8 FK_TYPED and f.tag == u8 TG_INT)
+  static fun lv_strip_int(lc: ptr LoopCtx, vn0: u16): u16 =
+    var u16 v = vn0
+    for step in range(0, 4) do
+      if v == u16 0 then return u16 0 end
+      let vv = ref (lc.vals[int v])
+      if vv.kind == u8 VK_OP and (vv.tpl == lc.tpl_box_int or vv.tpl == lc.tpl_zx) then v = vv.c0
+      else return v end
     end
-    ok
+    v
   end
 
-  static fun sym_to_vref(vp: ptr VPlan, s: ptr (const VSym)): i16 =
-    if s.kind == u8 SV_NODE then return s.id end
-    if s.is_f != u8 0 then return i16 (-1) end
-    if vp.elem_kind == u8 GK_F64 then
-      if s.kind == u8 SV_INV_FPR then
-        if vp.red_from_fp == u8 0 and vp.red_kind != u8 RED_NONE and int (s.id) == int (vp.red_reg) then return i16 (-1) end
-        return find_or_add_bcast(vp, u8 VB_F64_FPR, int (s.id), u64 0, u64 0, i32 0)
+  static fun lv_strip_f64(lc: ptr LoopCtx, vn0: u16): u16 =
+    var u16 v = vn0
+    for step in range(0, 4) do
+      if v == u16 0 then return u16 0 end
+      let vv = ref (lc.vals[int v])
+      if vv.kind == u8 VK_OP and (vv.tpl == lc.tpl_f2g or vv.tpl == lc.tpl_g2f) then v = vv.c0
+      else return v end
+    end
+    v
+  end
+
+  static fun lv_as_i32(lc: ptr LoopCtx, vn0: u16, out: ptr i32): int =
+    let v = lv_strip_int(lc, vn0)
+    if v == u16 0 then return 0 end
+    let vv = ref (lc.vals[int v])
+    if vv.kind != u8 VK_CONST then return 0 end
+    if vv.rep == u8 REP_INT then out[0] = i32 (u32 (vv.k)); return 1 end
+    if vv.rep == u8 REP_BOX and is_int (vv.k) then out[0] = as_int (vv.k); return 1 end
+    0
+  end
+
+  static fun lv_as_f64(lc: ptr LoopCtx, vn0: u16, out_bits: ptr u64): int =
+    let v = lv_strip_f64(lc, vn0)
+    if v == u16 0 then return 0 end
+    let vv = ref (lc.vals[int v])
+    if vv.kind != u8 VK_CONST then return 0 end
+    if vv.rep == u8 REP_F or (vv.rep == u8 REP_BOX and is_dbl (vv.k)) then out_bits[0] = vv.k; return 1 end
+    0
+  end
+
+  static fun lv_same_int(lc: ptr LoopCtx, a: u16, b: u16): int =
+    let sa = lv_strip_int(lc, a); let sb = lv_strip_int(lc, b)
+    int (sa != u16 0 and sa == sb)
+  end
+
+  static fun lv_same_f64(lc: ptr LoopCtx, a: u16, b: u16): int =
+    let sa = lv_strip_f64(lc, a); let sb = lv_strip_f64(lc, b)
+    int (sa != u16 0 and sa == sb)
+  end
+
+  static fun lv_match_inc1(lc: ptr LoopCtx, vp: ptr (const VPlan), back_vn: u16, in_vn: u16): int =
+    let bv = lv_strip_int(lc, back_vn); let iv = lv_strip_int(lc, in_vn)
+    if bv == u16 0 or iv == u16 0 then return 0 end
+    let bval = ref (lc.vals[int bv])
+    if bval.kind != u8 VK_OP then return 0 end
+    let t = bval.tpl
+    if t == vp.tpl_add_ri or t == vp.tpl_wadd_ri then
+      return int (lv_same_int(lc, bval.c0, iv) != 0 and i32 (i64 (bval.a)) == i32 1)
+    end
+    if t == vp.tpl_sub_ri or t == vp.tpl_wsub_ri then
+      return int (lv_same_int(lc, bval.c0, iv) != 0 and i32 (i64 (bval.a)) == i32 (-1))
+    end
+    if t == vp.tpl_add_rr or t == vp.tpl_wadd_rr then
+      var i32 kv = i32 0
+      if lv_same_int(lc, bval.c0, iv) != 0 and lv_as_i32(lc, bval.c1, ref kv) != 0 and kv == i32 1 then return 1 end
+      if lv_same_int(lc, bval.c1, iv) != 0 and lv_as_i32(lc, bval.c0, ref kv) != 0 and kv == i32 1 then return 1 end
+    end
+    0
+  end
+
+  static fun vec_find_inv_gpr(lc: ptr LoopCtx, vp: ptr (const VPlan), vn0: u16): int =
+    let v = lv_strip_int(lc, vn0)
+    if v == u16 0 then return -1 end
+    let hjs = ref (lc.v0_js)
+    for r in range(0, 8) do
+      if hjs.phys[r].refs == u8 0 or hjs.phys[r].rep == u8 REP_F or lc.inv_reg[r] == u8 0 then continue () end
+      if lv_strip_int(lc, lc.in_vn[r]) == v or lc.in_vn[r] == vn0 then
+        if r == int (vp.iv_reg) and vp.iv_is_fp == u8 0 then continue () end
+        if vp.red_kind != u8 RED_NONE and vp.red_from_fp == u8 0 and vp.red_is_f64 == u8 0 and r == int (vp.red_reg) then continue () end
+        return r
       end
-      if s.kind == u8 SV_CONST then return find_or_add_bcast(vp, u8 VB_F64_K, -1, u64 0, s.val, i32 0) end
-      if s.kind == u8 SV_INV_FP then return find_or_add_bcast(vp, u8 VB_F64_FP, -1, s.val, u64 0, i32 0) end
-    else if vp.elem_kind == u8 GK_I32 then
-      if s.kind == u8 SV_INV_GPR then
-        if is_int_reg(ref (vp.vh.head_js), int (s.id)) == 0 then return i16 (-1) end
-        if vp.red_kind != u8 RED_NONE and int (s.id) == int (vp.red_reg) then return i16 (-1) end
-        return find_or_add_bcast(vp, u8 VB_I32_GPR, int (s.id), u64 0, u64 0, i32 0)
+    end
+    -1
+  end
+
+  static fun vec_find_inv_fpr(lc: ptr LoopCtx, vp: ptr (const VPlan), vn0: u16): int =
+    let v = lv_strip_f64(lc, vn0)
+    if v == u16 0 then return -1 end
+    let hjs = ref (lc.v0_js)
+    for r in range(0, 8) do
+      if hjs.phys[r].refs == u8 0 or hjs.phys[r].rep != u8 REP_F or FHOME[r] < i8 0 then continue () end
+      let f = int (FHOME[r]); let L = int NREGS + f
+      if lc.inv_reg[L] == u8 0 then continue () end
+      if lv_strip_f64(lc, lc.in_vn[L]) == v or lc.in_vn[L] == vn0 then
+        if vp.red_kind != u8 RED_NONE and vp.red_from_fp == u8 0 and vp.red_is_f64 != u8 0 and f == int (vp.red_reg) then continue () end
+        return f
       end
-      if s.kind == u8 SV_CONST then return find_or_add_bcast(vp, u8 VB_I32_K, -1, u64 0, u64 0, i32 (i64 (s.val))) end
-    else if vp.elem_kind == u8 GK_U8 then
-      if s.kind == u8 SV_INV_GPR then
-        if is_int_reg(ref (vp.vh.head_js), int (s.id)) == 0 then return i16 (-1) end
-        return find_or_add_bcast(vp, u8 VB_U8_GPR, int (s.id), u64 0, u64 0, i32 0)
+    end
+    -1
+  end
+
+  static fun vec_find_inv_fp(lc: ptr LoopCtx, vn0: u16, is_f64: int): int =
+    let vs = select(is_f64 != 0, lv_strip_f64(lc, vn0), lv_strip_int(lc, vn0))
+    if vs == u16 0 then return -1 end
+    for s in range(0, lc.max_fp) do
+      if lc.inv_slot[s] == u8 0 then continue () end
+      let siv = lc.slot_in_vn[s]
+      if siv == vn0 or siv == vs then return s end
+    end
+    -1
+  end
+
+  static fun vec_is_aff_vn(lc: ptr LoopCtx, vp: ptr (const VPlan), vn0: u16, depth: int): int =
+    if depth > 4 then return 0 end
+    let v = lv_strip_int(lc, vn0)
+    if v == u16 0 then return 0 end
+    if lv_same_int(lc, v, vp.iv_vn) != 0 then return 1 end
+    let vv = ref (lc.vals[int v])
+    if vv.kind != u8 VK_OP then return 0 end
+    let t = vv.tpl
+    if t == vp.tpl_add_ri or t == vp.tpl_wadd_ri or t == vp.tpl_sub_ri or t == vp.tpl_wsub_ri then
+      return vec_is_aff_vn(lc, vp, vv.c0, depth + 1)
+    end
+    if t == vp.tpl_add_rr or t == vp.tpl_wadd_rr then
+      return int (vec_is_aff_vn(lc, vp, vv.c0, depth + 1) != 0 or vec_is_aff_vn(lc, vp, vv.c1, depth + 1) != 0)
+    end
+    if t == vp.tpl_sub_rr or t == vp.tpl_wsub_rr then
+      return vec_is_aff_vn(lc, vp, vv.c0, depth + 1)
+    end
+    0
+  end
+
+  static fun vec_match_aff_ex(lc: ptr LoopCtx, vp: ptr VPlan, vn0: u16, out: ptr VAff, depth: int): int =
+    if depth > 4 then return 0 end
+    let v = lv_strip_int(lc, vn0)
+    if v == u16 0 then return 0 end
+    if lv_same_int(lc, v, vp.iv_vn) != 0 then
+      out.off_kind = u8 AF_NONE; out.off_reg = i8 (-1); out.fp_off = u64 0; out.k32 = i32 0
+      return 1
+    end
+    let vv = ref (lc.vals[int v])
+    if vv.kind != u8 VK_OP then return 0 end
+    let t = vv.tpl
+    if t == vp.tpl_add_ri or t == vp.tpl_wadd_ri or t == vp.tpl_sub_ri or t == vp.tpl_wsub_ri then
+      let sub = int (t == vp.tpl_sub_ri or t == vp.tpl_wsub_ri)
+      let imm = i64 (i32 (i64 (vv.a)))
+      if vec_match_aff_ex(lc, vp, vv.c0, out, depth + 1) != 0 then
+        let s64 = i64 (out.k32) + select(sub != 0, -imm, imm)
+        if s64 < i64 (-2147483648) or s64 > i64 2147483647 then return 0 end
+        out.k32 = i32 s64; return 1
       end
-      if s.kind == u8 SV_CONST then return find_or_add_bcast(vp, u8 VB_U8_K, -1, u64 0, u64 0, i32 (i64 (s.val))) end
+      return 0
+    end
+    if t == vp.tpl_add_rr or t == vp.tpl_wadd_rr or t == vp.tpl_sub_rr or t == vp.tpl_wsub_rr then
+      let is_sub = int (t == vp.tpl_sub_rr or t == vp.tpl_wsub_rr)
+      for pass in range(0, 2) do
+        if pass == 1 and is_sub != 0 then break () end
+        let av = select(pass == 0, vv.c0, vv.c1)
+        let bv = select(pass == 0, vv.c1, vv.c0)
+        if vec_match_aff_ex(lc, vp, av, out, depth + 1) == 0 then continue () end
+        var i32 kv = i32 0
+        if lv_as_i32(lc, bv, ref kv) != 0 then
+          let s64 = i64 (out.k32) + select(is_sub != 0, -(i64 kv), i64 kv)
+          if s64 < i64 (-2147483648) or s64 > i64 2147483647 then return 0 end
+          out.k32 = i32 s64; return 1
+        end
+        if is_sub == 0 and out.off_kind == u8 AF_NONE then
+          let gr = vec_find_inv_gpr(lc, vp, bv)
+          if gr >= 0 then out.off_kind = u8 AF_GPR; out.off_reg = i8 gr; out.fp_off = u64 0; return 1 end
+          let fs = vec_find_inv_fp(lc, bv, 0)
+          if fs >= 0 then out.off_kind = u8 AF_FP; out.off_reg = i8 (-1); out.fp_off = u64 (u32 fs) * u64 8; return 1 end
+        end
+      end
+    end
+    0
+  end
+
+  static fun vec_match_aff(lc: ptr LoopCtx, vp: ptr VPlan, vn0: u16): i16 =
+    var VAff a = zero
+    a.off_reg = i8 (-1)
+    if vec_match_aff_ex(lc, vp, vn0, ref a, 0) == 0 then return i16 (-1) end
+    find_or_add_aff(vp, a.off_kind, int (a.off_reg), a.fp_off, a.k32)
+  end
+
+  static fun vec_resolve_base(lc: ptr LoopCtx, vp: ptr VPlan, bvn: u16, is_w: int, bf: ptr (const VBaseFacts)): int =
+    if bvn == u16 0 then return -1 end
+    let hjs = ref (lc.v0_js)
+    var u8 orig = u8 0; var i8 reg = i8 (-1); var u64 off = u64 0; var u16 box_vn = bvn
+    var int has_grow = 0; var int has_shape = 0; var u32 shape = u32 0; var int has_gkind = 0
+
+    let bv = ref (lc.vals[int bvn])
+    if bv.kind == u8 VK_CONST then
+      let hdr = const_grow_hdr (bv.k)
+      if hdr == null then return -1 end
+      orig = u8 VO_CONST; off = u64 (uintptr hdr); shape = hdr.aux; has_shape = 1; has_grow = 1
+    else
+      var int found = 0
+      -- 1) Live invariant PTR register
+      for r in range(0, 8) do
+        if hjs.phys[r].refs > u8 0 and hjs.phys[r].rep == u8 REP_PTR and lc.inv_reg[r] != u8 0 and lc.in_vn[r] == bvn then
+          orig = u8 VO_GPR; reg = i8 r; found = 1
+          let rf = phys_reg_fact(hjs, r)
+          let rtag = select(rf.kind == u8 FK_CLOSURE, TG_CLOSURE, int (rf.tag))
+          if rtag == TG_GROW then has_grow = 1 end
+          if rf.kind == u8 FK_SHAPE and rtag == TG_GROW then has_shape = 1; shape = rf.aux
+          else if rf.kind == u8 FK_GKIND and fact_gkind rf == int (vp.elem_kind) then has_gkind = 1 end
+          break ()
+        end
+      end
+      -- 2) Unboxed invariant BOX register or FP slot or boxed constant
+      if found == 0 and bv.kind == u8 VK_OP and bv.tpl == lc.tpl_unbox_ptr then
+        box_vn = bv.c0
+        let cr = vec_find_inv_gpr(lc, vp, box_vn)
+        if cr >= 0 then
+          orig = u8 VO_GPR; reg = i8 cr; found = 1
+          let rf = phys_reg_fact(hjs, cr)
+          let rtag = select(rf.kind == u8 FK_CLOSURE, TG_CLOSURE, int (rf.tag))
+          if rtag == TG_GROW then has_grow = 1 end
+          if rf.kind == u8 FK_SHAPE and rtag == TG_GROW then has_shape = 1; shape = rf.aux
+          else if rf.kind == u8 FK_GKIND and fact_gkind rf == int (vp.elem_kind) then has_gkind = 1 end
+        else
+          let fs = vec_find_inv_fp(lc, box_vn, 0)
+          if fs >= 0 then
+            orig = u8 VO_FP; off = u64 (u32 fs) * u64 8; found = 1
+            let ff = fp_slot_fact(hjs, i64 fs)
+            let ftag = select(ff.kind == u8 FK_CLOSURE, TG_CLOSURE, int (ff.tag))
+            if ftag == TG_GROW then has_grow = 1 end
+            if ff.kind == u8 FK_SHAPE and ftag == TG_GROW then has_shape = 1; shape = ff.aux
+            else if ff.kind == u8 FK_GKIND and fact_gkind ff == int (vp.elem_kind) then has_gkind = 1 end
+          end
+        end
+      end
+      if found == 0 then return -1 end
+    end
+
+    if int bvn >= 256 or int box_vn >= 256 then return -1 end
+    if bf.grow[int bvn] != u8 0 or bf.grow[int box_vn] != u8 0 then has_grow = 1 end
+    if bf.has_sh[int bvn] != u8 0 then
+      if has_shape != 0 and shape != bf.sh[int bvn] then return -1 end
+      has_shape = 1; shape = bf.sh[int bvn]
+    end
+    if bf.has_sh[int box_vn] != u8 0 then
+      if has_shape != 0 and shape != bf.sh[int box_vn] then return -1 end
+      has_shape = 1; shape = bf.sh[int box_vn]
+    end
+    if bf.has_gk[int bvn] != u8 0 or bf.has_gk[int box_vn] != u8 0 then has_gkind = 1 end
+
+    var int idx = -1
+    for i in range(0, vp.nbases) do
+      let b = ref (vp.bases[i])
+      if b.orig == orig and b.reg == reg and b.off == off then idx = i; break () end
+    end
+    if idx < 0 then
+      if vp.nbases >= 8 then return -1 end
+      idx = vp.nbases; vp.nbases = vp.nbases + 1
+      let b = ref (vp.bases[idx]); memset(b, 0, sizeof VBase)
+      b.orig = orig; b.reg = reg; b.off = off; b.phys_g = i8 (-1); b.vn = bvn
+    end
+    let b = ref (vp.bases[idx])
+    if is_w != 0 then b.is_write = u8 1 else b.is_read = u8 1 end
+    if has_grow != 0 then b.has_grow = u8 1 end
+    if has_gkind != 0 then b.has_gkind = u8 1 end
+    if has_shape != 0 then
+      if b.has_shape != u8 0 and b.shape != shape then return -1 end
+      b.has_shape = u8 1; b.shape = shape
+    end
+    idx
+  end
+
+  static fun vec_resolve_end(lc: ptr LoopCtx, vp: ptr VPlan, end_vn0: u16, has_grow_len: int): int =
+    var u16 ev = lv_strip_int(lc, end_vn0)
+    var i64 d64 = i64 (vp.end_delta)
+    for step in range(0, 4) do
+      if ev == u16 0 then return 0 end
+      let vv = ref (lc.vals[int ev])
+      if vv.kind == u8 VK_OP and (vv.tpl == vp.tpl_add_ri or vv.tpl == vp.tpl_wadd_ri or vv.tpl == vp.tpl_sub_ri or vv.tpl == vp.tpl_wsub_ri) then
+        let sub = int (vv.tpl == vp.tpl_sub_ri or vv.tpl == vp.tpl_wsub_ri)
+        let imm = i64 (i32 (i64 (vv.a)))
+        d64 = d64 + select(sub != 0, -imm, imm)
+        ev = lv_strip_int(lc, vv.c0)
+      else break () end
+    end
+    if d64 < i64 (-2147483648) or d64 > i64 2147483647 then return 0 end
+    vp.end_vn = ev
+
+    var i32 ek = i32 0
+    if lv_as_i32(lc, ev, ref ek) != 0 then
+      let s64 = i64 ek + d64
+      if s64 < i64 (-2147483648) or s64 > i64 2147483647 then return 0 end
+      vp.end_kind = u8 VEND_CONST; vp.end_k = i32 s64; vp.end_delta = i32 0
+      return 1
+    end
+    vp.end_delta = i32 d64
+
+    let hjs = ref (lc.v0_js)
+    let eval = ref (lc.vals[int ev])
+    if eval.kind == u8 VK_OP and eval.tpl == vp.tpl_grow_len and has_grow_len != 0 then
+      let avn = eval.c0
+      let av = ref (lc.vals[int avn])
+      vp.end_kind = u8 VEND_GROW_LEN
+      if av.kind == u8 VK_CONST then
+        let hdr = const_grow_hdr (av.k); if hdr == null then return 0 end
+        vp.end_arr_orig = u8 VO_CONST; vp.end_off = u64 (uintptr hdr); return 1
+      end
+      for r in range(0, 8) do
+        if hjs.phys[r].refs > u8 0 and hjs.phys[r].rep == u8 REP_PTR and lc.inv_reg[r] != u8 0 and lc.in_vn[r] == avn then
+          let rf = phys_reg_fact(hjs, r)
+          if rf.tag != u8 TG_GROW then return 0 end
+          vp.end_arr_orig = u8 VO_GPR; vp.end_reg = i8 r; vp.end_need_unbox = u8 0; vp.end_need_grow = u8 0; return 1
+        end
+      end
+      if av.kind == u8 VK_OP and av.tpl == lc.tpl_unbox_ptr then
+        let gr = vec_find_inv_gpr(lc, vp, av.c0)
+        if gr >= 0 then
+          let rf = phys_reg_fact(hjs, gr)
+          let rtag = select(rf.kind == u8 FK_CLOSURE, TG_CLOSURE, int (rf.tag))
+          vp.end_arr_orig = u8 VO_GPR; vp.end_reg = i8 gr
+          vp.end_need_unbox = u8 1; vp.end_need_grow = u8 (rtag != TG_GROW); return 1
+        end
+        let fs = vec_find_inv_fp(lc, av.c0, 0)
+        if fs >= 0 then
+          vp.end_arr_orig = u8 VO_FP; vp.end_off = u64 (u32 fs) * u64 8
+          vp.end_need_unbox = u8 1; vp.end_need_grow = u8 1; return 1
+        end
+      end
+      return 0
+    end
+
+    let gr = vec_find_inv_gpr(lc, vp, ev)
+    if gr >= 0 then
+      vp.end_kind = u8 VEND_GPR; vp.end_reg = i8 gr; vp.end_need_int = u8 (is_int_reg(hjs, gr) == 0)
+      return 1
+    end
+    let fs = vec_find_inv_fp(lc, ev, 0)
+    if fs >= 0 then
+      vp.end_kind = u8 VEND_FP; vp.end_off = u64 (u32 fs) * u64 8
+      return 1
+    end
+    0
+  end
+
+  static fun vec_vn_to_vref(lc: ptr LoopCtx, vp: ptr VPlan, vmap: ptr (const i16), vn0: u16): i16 =
+    if vn0 == u16 0 then return i16 (-1) end
+    let isf = int (vp.elem_kind == u8 GK_F64)
+    let vs = select(isf != 0, lv_strip_f64(lc, vn0), lv_strip_int(lc, vn0))
+    if vmap[int vn0] >= i16 0 then return vmap[int vn0] end
+    if vs != u16 0 and vmap[int vs] >= i16 0 then return vmap[int vs] end
+
+    if isf != 0 then
+      var u64 fb = u64 0
+      if lv_as_f64(lc, vn0, ref fb) != 0 then return find_or_add_bcast(vp, u8 VB_F64_K, -1, u64 0, fb, i32 0) end
+      let fr = vec_find_inv_fpr(lc, vp, vn0)
+      if fr >= 0 then return find_or_add_bcast(vp, u8 VB_F64_FPR, fr, u64 0, u64 0, i32 0) end
+      let fs = vec_find_inv_fp(lc, vn0, 1)
+      if fs >= 0 then return find_or_add_bcast(vp, u8 VB_F64_FP, -1, u64 (u32 fs) * u64 8, u64 0, i32 0) end
+      return i16 (-1)
+    end
+    var i32 ik = i32 0
+    if lv_as_i32(lc, vn0, ref ik) != 0 then
+      return find_or_add_bcast(vp, select(vp.elem_kind == u8 GK_U8, u8 VB_U8_K, u8 VB_I32_K), -1, u64 0, u64 0, ik)
+    end
+    let gr = vec_find_inv_gpr(lc, vp, vn0)
+    if gr >= 0 and is_int_reg(ref (lc.v0_js), gr) != 0 then
+      return find_or_add_bcast(vp, select(vp.elem_kind == u8 GK_U8, u8 VB_U8_GPR, u8 VB_I32_GPR), gr, u64 0, u64 0, i32 0)
     end
     i16 (-1)
   end
 
-  fun vs_find_fp(st, off) = c.within do
-    var int idx = -1
-    for j in range(0, st.nfp) do if st.fp_off[j] == off then idx = j; break () end end
-    idx
-  end
-
-  static fun vs_store_fp(vp: ptr VPlan, st: ptr VState, off: u64, sym: ptr (const VSym), isf: int, in_hdr: int): int =
-    let hjs = ref (vp.vh.head_js)
-    if in_hdr == 0 and sym.kind != u8 SV_RED_F64 and dead_fp_loc_idx(hjs, off, hjs.pc) < 0 then return 0 end
-    var int k = vs_find_fp(st, off)
-    if k < 0 and st.nfp < 8 then k = st.nfp; st.nfp = st.nfp + 1; st.fp_off[k] = off end
-    if k < 0 then return 0 end
-    st.fp_sym[k] = deref sym; st.fp_isf[k] = u8 isf
-    1
-  end
-
-  static fun vs_init(vp: ptr VPlan, st: ptr VState, iv_mode: int): void =
-    let hjs = ref (vp.vh.head_js)
-    memset(st, 0, sizeof VState)
-    for r in range(0, 8) do
-      if (u32 (vp.head_live) & (u32 1 << r)) == u32 0 then continue () end
-      if iv_mode >= 0 and r == iv_mode then
-        st.gpr[r].kind = u8 SV_AFF; st.gpr[r].id = i16 0
-      else
-        let rep  = hjs.phys[r].rep
-        let rf   = phys_reg_fact(hjs, r)
-        let rtag = select(rf.kind == u8 FK_CLOSURE, TG_CLOSURE, int (rf.tag))
-        st.gpr[r].kind = u8 SV_INV_GPR; st.gpr[r].id = i16 r
-        if rep == u8 REP_PTR then st.gpr[r].unboxed = u8 1 end
-        if rtag == TG_GROW then st.gpr[r].has_grow = u8 1 end
-        if rf.kind == u8 FK_SHAPE and rtag == TG_GROW then
-          st.gpr[r].has_shape = u8 1; st.gpr[r].shape = rf.aux
-        end
-        if rep == u8 REP_F and FHOME[r] >= i8 0 then
-          let f = int (FHOME[r])
-          st.fpr[f].kind = u8 SV_INV_FPR; st.fpr[f].id = i16 f
-        end
-      end
+  static fun vec_match_pure_vop(id: int, elem_kind: u8, op: ptr (const LOp), out: ptr VPureOp): int =
+    out.is_rr = u8 0; out.is_ovf = u8 0; out.k64 = u64 0; out.k32 = i32 0
+    if id >= UOP_XADD_FFF and id < UOP_XADD_FFF + NFREGS * NFREGS * NFREGS then
+      if elem_kind != u8 GK_F64 then return 0 end
+      out.op = u8 VN_ADD_F64; out.is_rr = u8 1; return 1
+    else if id >= UOP_XSUB_FFF and id < UOP_XSUB_FFF + NFREGS * NFREGS * NFREGS then
+      if elem_kind != u8 GK_F64 then return 0 end
+      out.op = u8 VN_SUB_F64; out.is_rr = u8 1; return 1
+    else if id >= UOP_XMUL_FFF and id < UOP_XMUL_FFF + NFREGS * NFREGS * NFREGS then
+      if elem_kind != u8 GK_F64 then return 0 end
+      out.op = u8 VN_MUL_F64; out.is_rr = u8 1; return 1
+    else if id >= UOP_XDIV_FFF and id < UOP_XDIV_FFF + NFREGS * NFREGS * NFREGS then
+      if elem_kind != u8 GK_F64 then return 0 end
+      out.op = u8 VN_DIV_F64; out.is_rr = u8 1; return 1
+    else if id >= UOP_XADD_FFK and id < UOP_XADD_FFK + NFREGS * NFREGS then
+      if elem_kind != u8 GK_F64 then return 0 end
+      out.op = u8 VN_ADD_F64K; out.k64 = op.rec.k64; return 1
+    else if id >= UOP_XSUB_FFK and id < UOP_XSUB_FFK + NFREGS * NFREGS then
+      if elem_kind != u8 GK_F64 then return 0 end
+      out.op = u8 VN_SUB_F64K; out.k64 = op.rec.k64; return 1
+    else if id >= UOP_XMUL_FFK and id < UOP_XMUL_FFK + NFREGS * NFREGS then
+      if elem_kind != u8 GK_F64 then return 0 end
+      out.op = u8 VN_MUL_F64K; out.k64 = op.rec.k64; return 1
+    else if id >= UOP_XDIV_FFK and id < UOP_XDIV_FFK + NFREGS * NFREGS then
+      if elem_kind != u8 GK_F64 then return 0 end
+      out.op = u8 VN_DIV_F64K; out.k64 = op.rec.k64; return 1
+    else if id >= UOP_XNEG_FF and id < UOP_XNEG_FF + NFREGS * NFREGS then
+      if elem_kind != u8 GK_F64 then return 0 end
+      out.op = u8 VN_NEG_F64; return 1
     end
-  end
 
-  static fun vs_load_fp_gpr(vp: ptr (const VPlan), st: ptr VState, d: int, off: u64): void =
-    let fk = vs_find_fp(st, off)
-    if fk >= 0 then
-      st.gpr[d] = st.fp_sym[fk]; st.gpr[d].is_f = st.fp_isf[fk]; return
-    end
-    let g = ref (st.gpr[d]); memset(g, 0, sizeof VSym)
-    g.kind = u8 SV_INV_FP; g.id = i16 (-1); g.val = off
-    if (off & u64 7) == u64 0 then
-      let hjs = ref (vp.vh.head_js); let ps = i64 (off >> 3)
-      let slot = ps - i64 (hjs.bias)
-      if slot >= i64 0 and slot < i64 NLOC and
-         (hjs.loc[slot].loc == u8 LOC_FP or hjs.loc[slot].loc == u8 LOC_VVIEW) and
-         hjs.loc[slot].fact.kind == u8 FK_SHAPE and hjs.loc[slot].fact.tag == u8 TG_GROW then
-        g.has_grow = u8 1; g.has_shape = u8 1; g.shape = hjs.loc[slot].fact.aux
-      else
-        for b in range(0, 8) do
-          if hjs.v[b].loc == u8 LOC_FP and i64 (u32 (hjs.v[b].fp_slot)) == ps and
-             hjs.v[b].fact.kind == u8 FK_SHAPE and hjs.v[b].fact.tag == u8 TG_GROW then
-            g.has_grow = u8 1; g.has_shape = u8 1; g.shape = hjs.v[b].fact.aux; break ()
-          end
-        end
-        if g.has_shape == u8 0 then
-          for fi in range(0, int (hjs.idepth)) do
-            let fr = (ptr (const IFrame)) (ref (hjs.istack[fi]))
-            for k in range(0, 8) do
-              if fr.saved[k].loc == u8 LOC_FP and i64 (u32 (fr.saved[k].fp_slot)) == ps and
-                 fr.saved[k].fact.kind == u8 FK_SHAPE and fr.saved[k].fact.tag == u8 TG_GROW then
-                g.has_grow = u8 1; g.has_shape = u8 1; g.shape = fr.saved[k].fact.aux; break ()
-              end
-            end
-            if g.has_shape != u8 0 then break () end
-          end
-        end
-        if g.has_shape == u8 0 then
-          for v in range(0, int MAX_VOBJS) do
-            if hjs.vobjs[v].used == u8 0 then continue () end
-            for k in range(0, int (hjs.vobjs[v].n)) do
-              let el = (ptr (const VVal)) (ref (hjs.vobjs[v].el[k]))
-              if el.loc == u8 LOC_FP and i64 (u32 (el.fp_slot)) == ps and
-                 el.fact.kind == u8 FK_SHAPE and el.fact.tag == u8 TG_GROW then
-                g.has_grow = u8 1; g.has_shape = u8 1; g.shape = el.fact.aux; break ()
-              end
-            end
-            if g.has_shape != u8 0 then break () end
-          end
-        end
-      end
-    end
-  end
-
-  fun vs_g2f(st, df, sr, pass1) = c.within do
-    let src = ref (st.gpr[sr])
-    var int rc = 1
-    if src.kind != u8 SV_CONST and src.kind != u8 SV_INV_FPR and src.kind != u8 SV_INV_FP and
-       (pass1 != 0 or (src.kind != u8 SV_NODE and src.kind != u8 SV_RED_F64)) then
-      rc = -1
-    else
-      st.fpr[df] = deref src; st.fpr[df].is_f = u8 0
-    end
-    rc
-  end
-
-  -- ── Typed `TraceOp` Observation (Zero Stencil-ID Division!) ─────────────────
-
-  static fun observe_common(vp: ptr VPlan, st: ptr VState, op: ptr (const TraceOp), pass1: int, in_hdr: int): int =
-    let d = int (op.dst); let a = int (op.a)
-    switch (int (op.kind)):
-      case(TK_MOV_RR) do st.gpr[d] = st.gpr[a]; return 1 end
-      case(TK_FMOV)   do st.fpr[d] = st.fpr[a]; return 1 end
-      case(TK_MOV_IMM) do
-        let g = ref (st.gpr[d]); memset(g, 0, sizeof VSym)
-        g.kind = u8 SV_CONST; g.id = i16 (-1); g.val = op.imm; return 1
-      end
-      case(TK_FMOV_IMM) do
-        let f = ref (st.fpr[d]); memset(f, 0, sizeof VSym)
-        f.kind = u8 SV_CONST; f.id = i16 (-1); f.val = op.imm; return 1
-      end
-      case(TK_UNBOX_PTR) do st.gpr[d].unboxed = u8 1; return 1 end
-      case(TK_GUARD_INT) do
-        let sym = ref (st.gpr[d])
-        if pass1 != 0 then
-          if sym.kind == u8 SV_INV_GPR and int (sym.id) >= 0 and int (sym.id) < 8 then st.inv_need_int[sym.id] = u8 1 end
-        else
-          if sym.kind != u8 SV_INV_GPR and sym.kind != u8 SV_INV_FP and sym.kind != u8 SV_AFF then return -1 end
-        end
-        return 1
-      end
-      case(TK_GUARD_GROW) do
-        let sym = ref (st.gpr[d])
-        if sym.kind != u8 SV_INV_GPR and sym.kind != u8 SV_INV_FP then return -1 end
-        sym.has_grow = u8 1; return 1
-      end
-      case(TK_GUARD_SHAPE) do
-        let sym = ref (st.gpr[d])
-        if sym.kind != u8 SV_INV_GPR and sym.kind != u8 SV_INV_FP then return -1 end
-        let sh = u32 (op.imm)
-        if sym.has_shape != u8 0 and sym.shape != sh then return -1 end
-        sym.has_shape = u8 1; sym.shape = sh; return 1
-      end
-      case(TK_GROW_LEN) do
-        if pass1 == 0 then return select(in_hdr != 0, 1, -1) end
-        let src = ref (st.gpr[a])
-        var VSym gs = zero; gs.kind = u8 SV_GROW_LEN; gs.id = i16 (-1)
-        if src.kind == u8 SV_INV_GPR then
-          gs.arr_orig = u8 VO_GPR; gs.arr_reg = i8 (src.id)
-          gs.has_grow = u8 (src.has_grow == u8 0); gs.unboxed = u8 (src.unboxed == u8 0)
-        else if src.kind == u8 SV_INV_FP then
-          gs.arr_orig = u8 VO_FP; gs.arr_reg = i8 (-1); gs.arr_off = src.val
-          gs.has_grow = u8 1; gs.unboxed = u8 1
-        else if src.kind == u8 SV_CONST then
-          gs.arr_orig = u8 VO_CONST; gs.arr_reg = i8 (-1); gs.arr_off = src.val
-        else return -1 end
-        st.gpr[d] = gs; return 1
-      end
-      case(TK_STORE_FP) do
-        if vs_store_fp(vp, st, op.imm, ref (st.gpr[d]), int (st.gpr[d].is_f), in_hdr) == 0 then return -1 end
-        return 1
-      end
-      case(TK_STORE_FP_F) do
-        let off = op.imm
-        if pass1 == 0 and in_hdr == 0 and st.fpr[d].kind == u8 SV_RED_F64 then
-          if vp.has_red_fp != u8 0 and vp.red_fp_off != off then return -1 end
-          vp.has_red_fp = u8 1; vp.red_fp_off = off
-        end
-        if vs_store_fp(vp, st, off, ref (st.fpr[d]), 1, in_hdr) == 0 then return -1 end
-        return 1
-      end
-      case(TK_STORE_FP_IMM) do
-        var VSym cs = zero; cs.kind = u8 SV_CONST; cs.id = i16 (-1); cs.val = op.imm2
-        if vs_store_fp(vp, st, op.imm, ref cs, 0, in_hdr) == 0 then return -1 end
-        return 1
-      end
-      case(TK_LOAD_FP)  do vs_load_fp_gpr(vp, st, d, op.imm); return 1 end
-      case(TK_LOAD_FP_F) do
-        let off = op.imm; let fk = vs_find_fp(st, off)
-        if fk >= 0 then
-          if st.fp_isf[fk] == u8 0 then return -1 end
-          st.fpr[d] = st.fp_sym[fk]; st.fpr[d].is_f = u8 0
-        else
-          memset(ref (st.fpr[d]), 0, sizeof VSym)
-          st.fpr[d].kind = u8 SV_INV_FP; st.fpr[d].id = i16 (-1); st.fpr[d].val = off
-        end
-        return 1
-      end
-      case(TK_G2F)        do return vs_g2f(st, d, a, pass1) end
-      case(TK_F2G)        do st.gpr[d] = st.fpr[a]; st.gpr[d].is_f = u8 1; return 1 end
-      default do nil end
-    end
-    0
-  end
-
-  static fun observe_header(vp: ptr VPlan, st: ptr VState): int =
-    let vh = vp.vh; let hjs = ref (vh.head_js); let nh = int (vh.nhops)
-    vs_init(vp, st, -1)
-    for hi in range(0, nh - 1) do
-      if observe_common(vp, st, ref (vh.hops[hi]), 1, 1) <= 0 then return 0 end
-    end
-    let bge_iv = int (vh.iv); let bge_er = int (vh.end_r)
-    if bge_iv < 0 or bge_iv >= int NREGS or st.gpr[bge_iv].kind != u8 SV_INV_GPR then return 0 end
-    let iv = int (st.gpr[bge_iv].id)
-    if iv < 0 or iv >= 8 then return 0 end
-    if hjs.phys[iv].rep != u8 REP_INT then
-      if st.inv_need_int[iv] == u8 0 then return 0 end
-      vp.iv_need_int = u8 1
-    end
-    vp.iv_reg = i8 iv
-
-    if bge_er < 0 then vp.end_kind = u8 VEND_CONST; vp.end_k = vh.end_k; return 1 end
-    if bge_er >= int NREGS then return 0 end
-    let es = ref (st.gpr[bge_er])
-    if es.kind == u8 SV_INV_GPR then
-      let er = int (es.id)
-      if er < 0 or er >= 8 or er == iv then return 0 end
-      if is_int_reg(hjs, er) == 0 then
-        if st.inv_need_int[er] == u8 0 then return 0 end
-        vp.end_need_int = u8 1
-      end
-      vp.end_kind = u8 VEND_GPR; vp.end_reg = i8 er
-    else if es.kind == u8 SV_INV_FP then
-      vp.end_kind = u8 VEND_FP; vp.end_off = es.val
-    else if es.kind == u8 SV_GROW_LEN then
-      vp.end_kind = u8 VEND_GROW_LEN
-      vp.end_arr_orig = es.arr_orig; vp.end_reg = es.arr_reg; vp.end_off = es.arr_off
-      if es.arr_orig == u8 VO_GPR then
-        let er_rep = hjs.phys[es.arr_reg].rep
-        let er_f   = phys_reg_fact(hjs, int (es.arr_reg))
-        let er_tag = select(er_f.kind == u8 FK_CLOSURE, TG_CLOSURE, int (er_f.tag))
-        if er_rep == u8 REP_PTR and er_tag != TG_GROW then return 0 end
-        vp.end_need_unbox = u8 (er_rep != u8 REP_PTR); vp.end_need_grow = u8 (er_tag != TG_GROW)
-      else if es.arr_orig == u8 VO_CONST then
-        let hdr = const_grow_hdr (es.arr_off); if hdr == null then return 0 end
-        vp.end_off = u64 (uintptr hdr)
-      else
-        vp.end_need_grow = u8 1; vp.end_need_unbox = u8 1
-      end
-    else if es.kind == u8 SV_CONST then
-      vp.end_kind = u8 VEND_CONST; vp.end_k = i32 (i64 (es.val))
+    if elem_kind != u8 GK_I32 and elem_kind != u8 GK_U8 then return 0 end
+    var int need_i32 = 0
+    if id >= UOP_ADD_RR and id < UOP_ADD_RR + NREGS * NREGS_SQ then out.op = u8 VN_ADD_I32; out.is_rr = u8 1; out.is_ovf = u8 1
+    else if id >= UOP_SUB_RR and id < UOP_SUB_RR + NREGS * NREGS_SQ then out.op = u8 VN_SUB_I32; out.is_rr = u8 1; out.is_ovf = u8 1
+    else if id >= UOP_MUL_RR and id < UOP_MUL_RR + NREGS * NREGS_SQ then out.op = u8 VN_MUL_I32; out.is_rr = u8 1; out.is_ovf = u8 1; need_i32 = 1
+    else if id >= UOP_WADD_RR and id < UOP_WADD_RR + NREGS * NREGS_SQ then out.op = u8 VN_WADD_I32; out.is_rr = u8 1
+    else if id >= UOP_WSUB_RR and id < UOP_WSUB_RR + NREGS * NREGS_SQ then out.op = u8 VN_WSUB_I32; out.is_rr = u8 1
+    else if id >= UOP_WMUL_RR and id < UOP_WMUL_RR + NREGS * NREGS_SQ then out.op = u8 VN_WMUL_I32; out.is_rr = u8 1; need_i32 = 1
+    else if id >= UOP_BAND_RR and id < UOP_BAND_RR + NREGS * NREGS_SQ then out.op = u8 VN_AND; out.is_rr = u8 1
+    else if id >= UOP_BOR_RR and id < UOP_BOR_RR + NREGS * NREGS_SQ then out.op = u8 VN_OR; out.is_rr = u8 1
+    else if id >= UOP_BXOR_RR and id < UOP_BXOR_RR + NREGS * NREGS_SQ then out.op = u8 VN_XOR; out.is_rr = u8 1
+    else if id >= UOP_ADD_RI and id < UOP_ADD_RI + NREGS_SQ then out.op = u8 VN_ADD_I32; out.is_ovf = u8 1; out.k32 = i32 (i64 (op.rec.a))
+    else if id >= UOP_SUB_RI and id < UOP_SUB_RI + NREGS_SQ then out.op = u8 VN_SUB_I32; out.is_ovf = u8 1; out.k32 = i32 (i64 (op.rec.a))
+    else if id >= UOP_MUL_RI and id < UOP_MUL_RI + NREGS_SQ then out.op = u8 VN_MUL_I32; out.is_ovf = u8 1; out.k32 = i32 (i64 (op.rec.a)); need_i32 = 1
+    else if id >= UOP_WADD_RI and id < UOP_WADD_RI + NREGS_SQ then out.op = u8 VN_WADD_I32; out.k32 = i32 (i64 (op.rec.a))
+    else if id >= UOP_WSUB_RI and id < UOP_WSUB_RI + NREGS_SQ then out.op = u8 VN_WSUB_I32; out.k32 = i32 (i64 (op.rec.a))
+    else if id >= UOP_WMUL_RI and id < UOP_WMUL_RI + NREGS_SQ then out.op = u8 VN_WMUL_I32; out.k32 = i32 (i64 (op.rec.a)); need_i32 = 1
+    else if id >= UOP_BAND_RI and id < UOP_BAND_RI + NREGS_SQ then out.op = u8 VN_AND; out.k32 = i32 (i64 (op.rec.a))
+    else if id >= UOP_BOR_RI and id < UOP_BOR_RI + NREGS_SQ then out.op = u8 VN_OR; out.k32 = i32 (i64 (op.rec.a))
+    else if id >= UOP_BXOR_RI and id < UOP_BXOR_RI + NREGS_SQ then out.op = u8 VN_XOR; out.k32 = i32 (i64 (op.rec.a))
+    else if id >= UOP_SHL_RI and id < UOP_SHL_RI + NREGS_SQ then out.op = u8 VN_SHL_K; out.k32 = i32 (i64 (op.rec.a)); need_i32 = 1
+    else if id >= UOP_SHR_RI and id < UOP_SHR_RI + NREGS_SQ then out.op = u8 VN_SHR_K; out.k32 = i32 (i64 (op.rec.a)); need_i32 = 1
     else return 0 end
-    1
-  end
 
-  static fun observe_mem_fp(vp: ptr VPlan, st: ptr VState, op: ptr (const TraceOp)): int =
-    let d = int (op.dst); let a = int (op.a); let b = int (op.b)
-    switch (int (op.kind)):
-      case(TK_GROW_GET_F64) do
-        if set_elem_kind(vp, u8 GK_F64) == 0 or st.gpr[b].kind != u8 SV_AFF then return -1 end
-        let bid = find_or_add_base(vp, ref (st.gpr[a]), 0)
-        if bid < 0 or record_base_aff(vp, bid, int (st.gpr[b].id)) == 0 then return -1 end
-        let nid = add_node(vp, u8 VN_LOAD, i16 (-1), i16 (-1), bid, 0); if nid < i16 0 then return -1 end
-        vp.nodes[nid].aff_id = i8 (st.gpr[b].id)
-        memset(ref (st.fpr[d]), 0, sizeof VSym); st.fpr[d].kind = u8 SV_NODE; st.fpr[d].id = nid
-        return 1
-      end
-      case(TK_GROW_GET_I32, TK_GROW_GET_U8) do
-        let ek = select(op.kind == u8 TK_GROW_GET_U8, u8 GK_U8, u8 GK_I32)
-        if set_elem_kind(vp, ek) == 0 or st.gpr[b].kind != u8 SV_AFF then return -1 end
-        let bid = find_or_add_base(vp, ref (st.gpr[a]), 0)
-        if bid < 0 or record_base_aff(vp, bid, int (st.gpr[b].id)) == 0 then return -1 end
-        let nid = add_node(vp, u8 VN_LOAD, i16 (-1), i16 (-1), bid, 0); if nid < i16 0 then return -1 end
-        vp.nodes[nid].aff_id = i8 (st.gpr[b].id)
-        memset(ref (st.gpr[d]), 0, sizeof VSym); st.gpr[d].kind = u8 SV_NODE; st.gpr[d].id = nid
-        return 1
-      end
-      case(TK_GROW_SET_F64) do
-        if set_elem_kind(vp, u8 GK_F64) == 0 or st.gpr[a].kind != u8 SV_AFF then return -1 end
-        let bid = find_or_add_base(vp, ref (st.gpr[d]), 1)
-        if bid < 0 or record_base_aff(vp, bid, int (st.gpr[a].id)) == 0 then return -1 end
-        let vr = sym_to_vref(vp, ref (st.fpr[b])); if vr == i16 (-1) then return -1 end
-        let nid = add_node(vp, u8 VN_STORE, vr, i16 (-1), bid, 0); if nid < i16 0 then return -1 end
-        vp.nodes[nid].aff_id = i8 (st.gpr[a].id)
-        return 1
-      end
-      case(TK_GROW_SET_I32, TK_GROW_SET_U8) do
-        let ek = select(op.kind == u8 TK_GROW_SET_U8, u8 GK_U8, u8 GK_I32)
-        if set_elem_kind(vp, ek) == 0 or st.gpr[a].kind != u8 SV_AFF then return -1 end
-        let bid = find_or_add_base(vp, ref (st.gpr[d]), 1)
-        if bid < 0 or record_base_aff(vp, bid, int (st.gpr[a].id)) == 0 then return -1 end
-        let vr = sym_to_vref(vp, ref (st.gpr[b])); if vr == i16 (-1) then return -1 end
-        let nid = add_node(vp, u8 VN_STORE, vr, i16 (-1), bid, 0); if nid < i16 0 then return -1 end
-        vp.nodes[nid].aff_id = i8 (st.gpr[a].id)
-        return 1
-      end
-      case(TK_GROW_SET_I32_K, TK_GROW_SET_U8_K) do
-        let isu8 = int (op.kind == u8 TK_GROW_SET_U8_K)
-        if set_elem_kind(vp, select(isu8 != 0, u8 GK_U8, u8 GK_I32)) == 0 or st.gpr[a].kind != u8 SV_AFF then return -1 end
-        let bid = find_or_add_base(vp, ref (st.gpr[d]), 1)
-        if bid < 0 or record_base_aff(vp, bid, int (st.gpr[a].id)) == 0 then return -1 end
-        let vr = find_or_add_bcast(vp, select(isu8 != 0, u8 VB_U8_K, u8 VB_I32_K), -1, u64 0, u64 0, i32 (i64 (op.imm)))
-        if vr == i16 (-1) then return -1 end
-        let nid = add_node(vp, u8 VN_STORE, vr, i16 (-1), bid, 0); if nid < i16 0 then return -1 end
-        vp.nodes[nid].aff_id = i8 (st.gpr[a].id)
-        return 1
-      end
-      case(TK_FADD, TK_FSUB, TK_FMUL, TK_FDIV) do
-        if set_elem_kind(vp, u8 GK_F64) == 0 then return -1 end
-        let nop = select(op.kind == u8 TK_FADD, u8 VN_ADD_F64, select(op.kind == u8 TK_FSUB, u8 VN_SUB_F64,
-                  select(op.kind == u8 TK_FMUL, u8 VN_MUL_F64, u8 VN_DIV_F64)))
-        let sa = ref (st.fpr[a]); let sb = ref (st.fpr[b])
-        let is_add = int (nop == u8 VN_ADD_F64); let is_mul = int (nop == u8 VN_MUL_F64)
-        var int did_red = 0
-        if is_add != 0 or is_mul != 0 then
-          let want_rk = select(is_add != 0, u8 RED_F64_ADD, u8 RED_F64_MUL)
-          let acc_is_a = int ((sa.kind == u8 SV_INV_FPR and int (sa.id) == d) or
-                              (sa.kind == u8 SV_RED_F64 and int (vp.red_reg) == d) or
-                              (sa.kind == u8 SV_INV_FP and st.fpr[d].kind == u8 SV_INV_FP and sa.val == st.fpr[d].val))
-          let acc_is_b = int ((sb.kind == u8 SV_INV_FPR and int (sb.id) == d) or
-                              (sb.kind == u8 SV_RED_F64 and int (vp.red_reg) == d) or
-                              (sb.kind == u8 SV_INV_FP and st.fpr[d].kind == u8 SV_INV_FP and sb.val == st.fpr[d].val))
-          if (acc_is_a != 0 or acc_is_b != 0) and acc_is_a != acc_is_b then
-            if vp.red_kind != u8 RED_NONE and (vp.red_kind != want_rk or int (vp.red_reg) != d) then return -1 end
-            let df_ok = int ((st.fpr[d].kind == u8 SV_INV_FPR and int (st.fpr[d].id) == d) or
-                             (st.fpr[d].kind == u8 SV_RED_F64 and int (vp.red_reg) == d) or
-                             (st.fpr[d].kind == u8 SV_INV_FP and vp.red_kind == u8 RED_NONE))
-            if df_ok != 0 then
-              let acc_src = select(acc_is_a != 0, sa, sb); let other = select(acc_is_a != 0, sb, sa)
-              if acc_src.kind == u8 SV_INV_FP then vp.red_from_fp = u8 1; vp.has_red_fp = u8 1; vp.red_fp_off = acc_src.val end
-              let vr = sym_to_vref(vp, other); if vr == i16 (-1) then return -1 end
-              vp.red_kind = want_rk; vp.red_reg = i8 d
-              if add_node(vp, select(is_add != 0, u8 VN_RED_F64_ADD, u8 VN_RED_F64_MUL), vr, i16 (-1), -1, 0) < i16 0 then return -1 end
-              memset(ref (st.fpr[d]), 0, sizeof VSym); st.fpr[d].kind = u8 SV_RED_F64; st.fpr[d].id = i16 d; did_red = 1
-            end
-          end
-        end
-        if did_red == 0 then
-          let va = sym_to_vref(vp, sa); let vb = sym_to_vref(vp, sb)
-          if va == i16 (-1) or vb == i16 (-1) then return -1 end
-          let nid = add_node(vp, nop, va, vb, -1, 0); if nid < i16 0 then return -1 end
-          memset(ref (st.fpr[d]), 0, sizeof VSym); st.fpr[d].kind = u8 SV_NODE; st.fpr[d].id = nid
-        end
-        return 1
-      end
-      case(TK_FADD_K, TK_FSUB_K, TK_FMUL_K, TK_FDIV_K, TK_FNEG) do
-        if set_elem_kind(vp, u8 GK_F64) == 0 then return -1 end
-        let nop = select(op.kind == u8 TK_FADD_K, u8 VN_ADD_F64K, select(op.kind == u8 TK_FSUB_K, u8 VN_SUB_F64K,
-                  select(op.kind == u8 TK_FMUL_K, u8 VN_MUL_F64K, select(op.kind == u8 TK_FDIV_K, u8 VN_DIV_F64K, u8 VN_NEG_F64))))
-        let va = sym_to_vref(vp, ref (st.fpr[a])); if va == i16 (-1) then return -1 end
-        let nid = add_node(vp, nop, va, i16 (-1), -1, 0); if nid < i16 0 then return -1 end
-        vp.nodes[nid].k64 = op.imm
-        memset(ref (st.fpr[d]), 0, sizeof VSym); st.fpr[d].kind = u8 SV_NODE; st.fpr[d].id = nid
-        return 1
-      end
-      default do nil end
-    end
-    0
-  end
-
-  static fun observe_alu(vp: ptr VPlan, st: ptr VState, op: ptr (const TraceOp), in_hdr: int): int =
-    let d = int (op.dst); let a = int (op.a); let b = int (op.b)
-    let iv = int (vp.iv_reg); let hjs = ref (vp.vh.head_js); let k = int (op.kind)
-    if k == TK_IADD or k == TK_IWADD or k == TK_ISUB or k == TK_IWSUB then
-      let is_sub = int (k == TK_ISUB or k == TK_IWSUB)
-      let sa = ref (st.gpr[a]); let sb = ref (st.gpr[b])
-      if sa.kind == u8 SV_AFF or sb.kind == u8 SV_AFF then
-        if sa.kind == u8 SV_AFF and sb.kind == u8 SV_AFF then return 0 end
-        if is_sub != 0 and sa.kind != u8 SV_AFF then return 0 end
-        let afs = select(sa.kind == u8 SV_AFF, sa, sb); let oth = select(sa.kind == u8 SV_AFF, sb, sa)
-        if oth.is_f != u8 0 then return 0 end
-        let cur = ref (vp.affs[afs.id]); var i16 aid = i16 (-1)
-        if oth.kind == u8 SV_CONST then
-          let kv = i64 (oth.val)
-          if kv < i64 (-2147483648) or kv > i64 2147483647 then return 0 end
-          let s64 = i64 (cur.k32) + select(is_sub != 0, -kv, kv)
-          if s64 < i64 (-2147483648) or s64 > i64 2147483647 then return 0 end
-          aid = find_or_add_aff(vp, cur.off_kind, int (cur.off_reg), cur.fp_off, i32 s64)
-        else if is_sub == 0 and oth.kind == u8 SV_INV_GPR and cur.off_kind == u8 AF_NONE then
-          aid = find_or_add_aff(vp, u8 AF_GPR, int (oth.id), u64 0, cur.k32)
-        else if is_sub == 0 and oth.kind == u8 SV_INV_FP and cur.off_kind == u8 AF_NONE then
-          aid = find_or_add_aff(vp, u8 AF_FP, -1, oth.val, cur.k32)
-        else return 0 end
-        if aid < i16 0 then return 0 end
-        memset(ref (st.gpr[d]), 0, sizeof VSym); st.gpr[d].kind = u8 SV_AFF; st.gpr[d].id = aid
-        return 1
-      end
-    end
-    if k == TK_IADD_K or k == TK_IWADD_K or k == TK_ISUB_K or k == TK_IWSUB_K then
-      let is_sub = int (k == TK_ISUB_K or k == TK_IWSUB_K)
-      if st.gpr[a].kind == u8 SV_AFF then
-        let cur = ref (vp.affs[st.gpr[a].id]); let imm = i64 (i32 (i64 (op.imm)))
-        let s64 = i64 (cur.k32) + select(is_sub != 0, -imm, imm)
-        if s64 < i64 (-2147483648) or s64 > i64 2147483647 then return 0 end
-        let aid = find_or_add_aff(vp, cur.off_kind, int (cur.off_reg), cur.fp_off, i32 s64)
-        if aid < i16 0 then return 0 end
-        memset(ref (st.gpr[d]), 0, sizeof VSym); st.gpr[d].kind = u8 SV_AFF; st.gpr[d].id = aid
-        return 1
-      end
-    end
-
-    if in_hdr != 0 then return 0 end
-    var int is_rr = 0; var u8 nop = u8 0; var int is_ovf = 0; var int need_i32 = 0; var int matched = 1
-    switch k:
-      case(TK_IADD)    do nop = u8 VN_ADD_I32;  is_rr = 1; is_ovf = 1 end
-      case(TK_ISUB)    do nop = u8 VN_SUB_I32;  is_rr = 1; is_ovf = 1 end
-      case(TK_IMUL)    do nop = u8 VN_MUL_I32;  is_rr = 1; is_ovf = 1; need_i32 = 1 end
-      case(TK_IWADD)   do nop = u8 VN_WADD_I32; is_rr = 1 end
-      case(TK_IWSUB)   do nop = u8 VN_WSUB_I32; is_rr = 1 end
-      case(TK_IWMUL)   do nop = u8 VN_WMUL_I32; is_rr = 1; need_i32 = 1 end
-      case(TK_IBAND)   do nop = u8 VN_AND;      is_rr = 1 end
-      case(TK_IBOR)    do nop = u8 VN_OR;       is_rr = 1 end
-      case(TK_IBXOR)   do nop = u8 VN_XOR;      is_rr = 1 end
-      case(TK_IADD_K)  do nop = u8 VN_ADD_I32;  is_ovf = 1 end
-      case(TK_ISUB_K)  do nop = u8 VN_SUB_I32;  is_ovf = 1 end
-      case(TK_IMUL_K)  do nop = u8 VN_MUL_I32;  is_ovf = 1; need_i32 = 1 end
-      case(TK_IWADD_K) do nop = u8 VN_WADD_I32 end
-      case(TK_IWSUB_K) do nop = u8 VN_WSUB_I32 end
-      case(TK_IWMUL_K) do nop = u8 VN_WMUL_I32; need_i32 = 1 end
-      case(TK_IBAND_K) do nop = u8 VN_AND end
-      case(TK_IBOR_K)  do nop = u8 VN_OR end
-      case(TK_IBXOR_K) do nop = u8 VN_XOR end
-      case(TK_ISHL_K)  do nop = u8 VN_SHL_K;    need_i32 = 1 end
-      case(TK_ISHR_K)  do nop = u8 VN_SHR_K;    need_i32 = 1 end
-      default          do matched = 0 end
-    end
-    if matched == 0 then return 0 end
-    if vp.elem_kind != u8 GK_I32 and vp.elem_kind != u8 GK_U8 then return 0 end
-    if need_i32 != 0 and vp.elem_kind != u8 GK_I32 then return 0 end
-    if vp.elem_kind == u8 GK_U8 then
-      if nop == u8 VN_ADD_I32 or nop == u8 VN_WADD_I32 then nop = u8 VN_ADD_U8; is_ovf = 0
-      else if nop == u8 VN_SUB_I32 or nop == u8 VN_WSUB_I32 then nop = u8 VN_SUB_U8; is_ovf = 0 end
-    end
-    if d == iv or (vp.end_kind == u8 VEND_GPR and d == int (vp.end_reg)) then return 0 end
-
-    if is_rr != 0 then
-      let sa = ref (st.gpr[a]); let sb = ref (st.gpr[b])
-      var int did_red = 0
-      if vp.elem_kind == u8 GK_I32 and (nop == u8 VN_ADD_I32 or nop == u8 VN_WADD_I32) and
-         ((sa.kind == u8 SV_INV_GPR and int (sa.id) == d) or (sb.kind == u8 SV_INV_GPR and int (sb.id) == d) or
-          sa.kind == u8 SV_RED_I32 or sb.kind == u8 SV_RED_I32) then
-        let want_rk = select(nop == u8 VN_ADD_I32, u8 RED_I32_ADD, u8 RED_I32_WADD)
-        let acc_is_a = int ((sa.kind == u8 SV_INV_GPR and int (sa.id) == d) or (sa.kind == u8 SV_RED_I32 and int (vp.red_reg) == d))
-        let acc_is_b = int ((sb.kind == u8 SV_INV_GPR and int (sb.id) == d) or (sb.kind == u8 SV_RED_I32 and int (vp.red_reg) == d))
-        if d < 8 and hjs.phys[d].rep == u8 REP_INT and (acc_is_a != 0 or acc_is_b != 0) and acc_is_a != acc_is_b then
-          if vp.red_kind != u8 RED_NONE and (vp.red_kind != want_rk or int (vp.red_reg) != d) then return 0 end
-          if (st.gpr[d].kind == u8 SV_INV_GPR and int (st.gpr[d].id) == d) or st.gpr[d].kind == u8 SV_RED_I32 then
-            let vr = sym_to_vref(vp, select(acc_is_a != 0, sb, sa)); if vr == i16 (-1) then return 0 end
-            vp.red_kind = want_rk; vp.red_reg = i8 d
-            if add_node(vp, select(nop == u8 VN_ADD_I32, u8 VN_RED_I32_ADD, u8 VN_RED_I32_WADD), vr, i16 (-1), -1, int (nop == u8 VN_ADD_I32)) < i16 0 then return 0 end
-            memset(ref (st.gpr[d]), 0, sizeof VSym); st.gpr[d].kind = u8 SV_RED_I32; st.gpr[d].id = i16 d; did_red = 1
-          end
-        end
-      end
-      if did_red == 0 then
-        let va = sym_to_vref(vp, sa); let vb = sym_to_vref(vp, sb)
-        if va == i16 (-1) or vb == i16 (-1) then return 0 end
-        let nid = add_node(vp, nop, va, vb, -1, is_ovf); if nid < i16 0 then return 0 end
-        memset(ref (st.gpr[d]), 0, sizeof VSym); st.gpr[d].kind = u8 SV_NODE; st.gpr[d].id = nid
-      end
-    else
-      let imm = i32 (i64 (op.imm))
-      let va = sym_to_vref(vp, ref (st.gpr[a])); if va == i16 (-1) then return 0 end
-      var i16 vb = i16 (-1)
-      if nop != u8 VN_SHL_K and nop != u8 VN_SHR_K then
-        vb = find_or_add_bcast(vp, select(vp.elem_kind == u8 GK_U8, u8 VB_U8_K, u8 VB_I32_K), -1, u64 0, u64 0, imm)
-        if vb == i16 (-1) then return 0 end
-      end
-      let nid = add_node(vp, nop, va, vb, -1, is_ovf); if nid < i16 0 then return 0 end
-      vp.nodes[nid].k32 = imm
-      memset(ref (st.gpr[d]), 0, sizeof VSym); st.gpr[d].kind = u8 SV_NODE; st.gpr[d].id = nid
+    if need_i32 != 0 and elem_kind != u8 GK_I32 then return 0 end
+    if elem_kind == u8 GK_U8 then
+      if out.op == u8 VN_ADD_I32 or out.op == u8 VN_WADD_I32 then out.op = u8 VN_ADD_U8; out.is_ovf = u8 0
+      else if out.op == u8 VN_SUB_I32 or out.op == u8 VN_WSUB_I32 then out.op = u8 VN_SUB_U8; out.is_ovf = u8 0 end
     end
     1
   end
 
-  fun phys_live_mask hjs = c.within do
-    var u32 m = u32 0
-    for k in range(0, 8) do if hjs.phys[k].refs > u8 0 then m = m | (u32 1 << k) end end
-    u8 m
-  end
+  static fun vec_build_plan(lc: ptr LoopCtx, vp: ptr VPlan): int =
+    if lc.nback != 1 or lc.overflow != 0 or lc.nvals >= 256 then return 0 end
+    let hjs = ref (lc.v0_js)
+    for r in range(8, int NREGS) do if hjs.phys[r].refs > u8 0 then return 0 end end
 
-  static fun observe_body(vp: ptr VPlan): int =
-    let vh = vp.vh; let hjs = ref (vh.head_js); let nh = int (vh.nhops)
-    if nh < 1 or nh > VHOP_CAP then return 0 end
+    var UopMeta tm = zero
+    decode_uop(UOP_ADD_RR, ref tm); vp.tpl_add_rr = tm.tpl_idx
+    decode_uop(UOP_WADD_RR, ref tm); vp.tpl_wadd_rr = tm.tpl_idx
+    decode_uop(UOP_SUB_RR, ref tm); vp.tpl_sub_rr = tm.tpl_idx
+    decode_uop(UOP_WSUB_RR, ref tm); vp.tpl_wsub_rr = tm.tpl_idx
+    decode_uop(UOP_ADD_RI, ref tm); vp.tpl_add_ri = tm.tpl_idx
+    decode_uop(UOP_WADD_RI, ref tm); vp.tpl_wadd_ri = tm.tpl_idx
+    decode_uop(UOP_SUB_RI, ref tm); vp.tpl_sub_ri = tm.tpl_idx
+    decode_uop(UOP_WSUB_RI, ref tm); vp.tpl_wsub_ri = tm.tpl_idx
+    decode_uop(UOP_GROW_LEN, ref tm); vp.tpl_grow_len = tm.tpl_idx
+
+    vp.lc = lc; vp.scalar_addr = lc.v0.code
     vp.head_live = phys_live_mask hjs
     vp.first_store = i16 (-1); vp.last_ovf = i16 (-1)
-    vp.red_reg = i8 (-1); vp.red_vf = i8 (-1)
-    vp.iv_reg = i8 (-1); vp.end_reg = i8 (-1); vp.end_phys_g = i8 (-1); vp.tmp_g = i8 (-1)
+    vp.iv_reg = i8 (-1); vp.end_reg = i8 (-1); vp.end_phys_g = i8 (-1)
+    vp.red_reg = i8 (-1); vp.red_vf = i8 (-1); vp.tmp_g = i8 (-1)
     vp.naffs = 1
     vp.affs[0] = VAff [ off_kind = u8 AF_NONE, off_reg = i8 (-1), used_mem = u8 0, phys_g = i8 (-1), k32 = i32 0, fp_off = u64 0 ]
 
-    var VState st = zero
-    if observe_header(vp, ref st) == 0 then return 0 end
-    let iv = int (vp.iv_reg)
+    -- Live FP slots from `v0_js` (not raw `loc_live` bitmask, which includes `LOC_REG`/`LOC_CONST` locals)
+    var (arr u8 MAX_FP_SLOTS) fp_live = zero
+    let mfp = lc.max_fp
+    var int has_vview = 0
+    each_vval hjs (fun (ep) do
+      if ep.loc == u8 LOC_FP and int (ep.fp_slot) < mfp then fp_live[int (ep.fp_slot)] = u8 1 end
+      if ep.loc == u8 LOC_VVIEW then has_vview = 1 end
+    end)
+    if has_vview != 0 then return 0 end
 
-    vs_init(vp, ref st, iv)
-    let total_ops = (nh - 1) + g_jit.vrec_n
-    for ti in range(0, total_ops) do
-      let in_hdr = int (ti < (nh - 1))
-      let op = select(in_hdr != 0, ref (vh.hops[ti]), ref (g_jit.vrec[ti - (nh - 1)]))
-      let c_rc = observe_common(vp, ref st, op, 0, in_hdr)
-      if c_rc < 0 then return 0 end
-      if c_rc > 0 then continue () end
-      if in_hdr == 0 then
-        let m_rc = observe_mem_fp(vp, ref st, op)
-        if m_rc < 0 then return 0 end
-        if m_rc > 0 then continue () end
+    -- 1. Classify live header GPRs, XMMs, and FP slots into {invariant, IV (+1), reduction candidate}
+    var int has_iv = 0
+    var int has_red_cand = 0
+    for r in range(0, 8) do
+      if hjs.phys[r].refs == u8 0 then continue () end
+      if hjs.phys[r].rep == u8 REP_F then
+        let f = int (FHOME[r])
+        if f < 0 or f >= 5 then return 0 end
+        let L = int NREGS + f
+        let inv = lc.in_vn[L]; let bvn = def_vn(lc, lc.back_g[0][L])
+        if lv_same_f64(lc, inv, bvn) != 0 or inv == bvn then continue () end
+        if has_red_cand != 0 then return 0 end
+        has_red_cand = 1; vp.red_from_fp = u8 0; vp.red_is_f64 = u8 1; vp.red_reg = i8 f
+        vp.red_in_vn = inv; vp.red_back_vn = bvn
+      else
+        let inv = lc.in_vn[r]; let bvn = def_vn(lc, lc.back_g[0][r])
+        if lv_same_int(lc, inv, bvn) != 0 or inv == bvn then continue () end
+        if lv_match_inc1(lc, vp, bvn, inv) != 0 then
+          if has_iv != 0 then return 0 end
+          has_iv = 1; vp.iv_is_fp = u8 0; vp.iv_reg = i8 r
+          vp.iv_vn = lv_strip_int(lc, inv); vp.iv_next_vn = lv_strip_int(lc, bvn)
+          vp.iv_need_int = u8 (is_int_reg(hjs, r) == 0)
+          vp.iv_rebox = u8 (hjs.phys[r].rep == u8 REP_BOX)
+        else
+          if has_red_cand != 0 then return 0 end
+          has_red_cand = 1; vp.red_from_fp = u8 0; vp.red_is_f64 = u8 0; vp.red_reg = i8 r
+          vp.red_in_vn = inv; vp.red_back_vn = bvn
+          vp.red_need_int = u8 (is_int_reg(hjs, r) == 0)
+          vp.red_rebox = u8 (hjs.phys[r].rep == u8 REP_BOX)
+        end
       end
-      if observe_alu(vp, ref st, op, in_hdr) == 0 then return 0 end
+    end
+    for s in range(0, mfp) do
+      if fp_live[s] == u8 0 then continue () end
+      let inv = lc.slot_in_vn[s]; let bvn = lc.back_sv[0][s]
+      if inv == bvn or lv_same_int(lc, inv, bvn) != 0 or lv_same_f64(lc, inv, bvn) != 0 then continue () end
+      if lv_match_inc1(lc, vp, bvn, inv) != 0 then
+        if has_iv != 0 then return 0 end
+        has_iv = 1; vp.iv_is_fp = u8 1; vp.iv_fp_off = u64 (u32 s) * u64 8
+        vp.iv_vn = lv_strip_int(lc, inv); vp.iv_next_vn = lv_strip_int(lc, bvn)
+        let ff = fp_slot_fact(hjs, i64 s)
+        vp.iv_need_int = u8 (not ((ff.kind == u8 FK_TYPED or ff.kind == u8 FK_RANGE) and ff.tag == u8 TG_INT))
+        vp.iv_rebox = u8 1
+      else
+        if has_red_cand != 0 then return 0 end
+        has_red_cand = 1; vp.red_from_fp = u8 1; vp.has_red_fp = u8 1
+        vp.red_fp_off = u64 (u32 s) * u64 8
+        vp.red_in_vn = inv; vp.red_back_vn = bvn
+        let ff = fp_slot_fact(hjs, i64 s)
+        vp.red_is_f64 = u8 (ff.tag == u8 TG_DBL or lv_strip_f64(lc, bvn) != bvn)
+        if vp.red_is_f64 != u8 0 then vp.red_need_dbl = u8 (ff.tag != u8 TG_DBL)
+        else vp.red_need_int = u8 (not ((ff.kind == u8 FK_TYPED or ff.kind == u8 FK_RANGE) and ff.tag == u8 TG_INT)) end
+      end
+    end
+    if has_iv == 0 then return 0 end
+
+    -- 2. Match the unique counted exit branch (top-tested or bottom-tested)
+    var int exit_oi = -1
+    var int saw_store = 0; var int store_before_exit = 0; var int has_grow_len = 0
+    for rk in range(0, lc.nb) do
+      let b = int (lc.rpo[rk])
+      let o0 = int (lc.blocks[b].op0); let on = int (lc.blocks[b].nop)
+      for oi in range(o0, o0 + on) do
+        let cls = int (lc.ops[oi].meta.cls); let id = int (lc.ops[oi].rec.id)
+        if cls == UC_GROW_ST then saw_store = 1 end
+        if cls == UC_GROW_LD and grow_gk id < 0 then has_grow_len = 1 end
+        if cls == UC_BRANCH then exit_oi = oi; store_before_exit = saw_store end
+      end
+    end
+    if exit_oi < 0 then return 0 end
+
+    let bop = ref (lc.ops[exit_oi]); let bid = int (bop.rec.id)
+    let is_back_br = int (internal_taken(lc, bop) == 0)
+    let bs0 = lv_strip_int(lc, def_vn(lc, bop.in_def[0]))
+    var int is_ri = 0; var u16 bs1 = u16 0; var i32 bk32 = i32 0
+    var int bkind = 0   -- 1: BLT, 2: BLE, 3: BGE, 4: BGT
+    if bid >= UOP_BLT_RR and bid < UOP_BLT_RR + NREGS_SQ then bkind = 1
+    else if bid >= UOP_BLT_RI and bid < UOP_BLT_RI + NREGS then bkind = 1; is_ri = 1
+    else if bid >= UOP_BLE_RR and bid < UOP_BLE_RR + NREGS_SQ then bkind = 2
+    else if bid >= UOP_BLE_RI and bid < UOP_BLE_RI + NREGS then bkind = 2; is_ri = 1
+    else if bid >= UOP_BGE_RR and bid < UOP_BGE_RR + NREGS_SQ then bkind = 3
+    else if bid >= UOP_BGE_RI and bid < UOP_BGE_RI + NREGS then bkind = 3; is_ri = 1
+    else if bid >= UOP_BGT_RR and bid < UOP_BGT_RR + NREGS_SQ then bkind = 4
+    else if bid >= UOP_BGT_RI and bid < UOP_BGT_RI + NREGS then bkind = 4; is_ri = 1
+    else return 0 end
+    if is_ri != 0 then bk32 = i32 (i64 (bop.rec.a)) else bs1 = lv_strip_int(lc, def_vn(lc, bop.in_def[1])) end
+
+    var u16 raw_end_vn = u16 0
+    var int end_is_const = 0; var i32 end_ck = i32 0
+    if is_back_br == 0 then
+      if (bkind == 3 or bkind == 4) and bs0 == vp.iv_vn then
+        if store_before_exit != 0 then return 0 end
+        vp.is_bottom = u8 0; vp.end_delta = select(bkind == 4, i32 1, i32 0)
+        if is_ri != 0 then end_is_const = 1; end_ck = bk32 else raw_end_vn = bs1 end
+      else if (bkind == 3 or bkind == 4) and bs0 == vp.iv_next_vn then
+        vp.is_bottom = u8 1; vp.end_delta = select(bkind == 4, i32 0, i32 (-1))
+        if is_ri != 0 then end_is_const = 1; end_ck = bk32 else raw_end_vn = bs1 end
+      else if is_ri == 0 and (bkind == 1 or bkind == 2) and bs1 == vp.iv_vn then
+        if store_before_exit != 0 then return 0 end
+        vp.is_bottom = u8 0; vp.end_delta = select(bkind == 1, i32 1, i32 0); raw_end_vn = bs0
+      else if is_ri == 0 and (bkind == 1 or bkind == 2) and bs1 == vp.iv_next_vn then
+        vp.is_bottom = u8 1; vp.end_delta = select(bkind == 1, i32 0, i32 (-1)); raw_end_vn = bs0
+      else return 0 end
+    else
+      if (bkind == 1 or bkind == 2) and bs0 == vp.iv_next_vn then
+        vp.is_bottom = u8 1; vp.end_delta = select(bkind == 2, i32 0, i32 (-1))
+        if is_ri != 0 then end_is_const = 1; end_ck = bk32 else raw_end_vn = bs1 end
+      else if (bkind == 1 or bkind == 2) and bs0 == vp.iv_vn then
+        if store_before_exit != 0 then return 0 end
+        vp.is_bottom = u8 0; vp.end_delta = select(bkind == 2, i32 1, i32 0)
+        if is_ri != 0 then end_is_const = 1; end_ck = bk32 else raw_end_vn = bs1 end
+      else return 0 end
     end
 
-    if vp.elem_kind == u8 0 or vp.nbases == 0 then return 0 end
-    if st.gpr[iv].kind != u8 SV_AFF then return 0 end
-    let end_aff = ref (vp.affs[st.gpr[iv].id])
-    if end_aff.off_kind != u8 AF_NONE or end_aff.k32 != i32 1 then return 0 end
-    if vp.red_kind != u8 RED_NONE and (vp.red_kind == u8 RED_I32_ADD or vp.red_kind == u8 RED_I32_WADD) and vp.has_store != u8 0 then
-      return 0
+    if end_is_const != 0 then
+      let s64 = i64 end_ck + i64 (vp.end_delta)
+      if s64 < i64 (-2147483648) or s64 > i64 2147483647 then return 0 end
+      vp.end_kind = u8 VEND_CONST; vp.end_k = i32 s64; vp.end_delta = i32 0
+    else
+      if vec_resolve_end(lc, vp, raw_end_vn, has_grow_len) == 0 then return 0 end
     end
+
+    -- 3. Linear lowering pass over `lc.ops` in RPO order
+    if lc.nvals >= 256 then return 0 end
+    var (arr i16 256) vmap = zero
+    for k in range(0, 256) do vmap[k] = i16 (-1) end
+    var VBaseFacts bf = zero
+    var u16 cur_red_vn = select(has_red_cand != 0,
+      select(vp.red_is_f64 != u8 0, lv_strip_f64(lc, vp.red_in_vn), lv_strip_int(lc, vp.red_in_vn)), u16 0)
+
+    for rk in range(0, lc.nb) do
+      let b = int (lc.rpo[rk])
+      let o0 = int (lc.blocks[b].op0); let on = int (lc.blocks[b].nop)
+      for oi in range(o0, o0 + on) do
+        if oi == exit_oi then continue () end
+        let op = ref (lc.ops[oi]); let m = ref (op.meta); let cls = int (m.cls); let id = int (op.rec.id)
+        if op.action == u8 LA_DROP then continue () end
+        if cls == UC_JMP or cls == UC_MOV or cls == UC_CONV or cls == UC_FP_LD or cls == UC_FP_ST then continue () end
+        if cls == UC_GUARD then
+          let gv = op.in_vn0
+          if gv == u16 0 or int gv >= 256 then return 0 end
+          if (id >= UOP_GUARD_INT and id < UOP_GUARD_INT + NREGS) or (id >= UOP_GUARD_DBL and id < UOP_GUARD_DBL + NREGS) then
+            continue ()
+          else if id >= UOP_GUARD_GROW and id < UOP_GUARD_GROW + NREGS then
+            bf.grow[int gv] = u8 1
+          else if ((id >= UOP_GUARD_SHAPE and id < UOP_GUARD_SHAPE + NREGS) or
+                   (id >= UOP_GUARD_SHAPE_P and id < UOP_GUARD_SHAPE_P + NREGS)) and
+                  op.rec.qhint == u8 QH_GROW_AUX then
+            let sh = u32 (op.rec.a)
+            if bf.has_sh[int gv] != u8 0 and bf.sh[int gv] != sh then return 0 end
+            bf.has_sh[int gv] = u8 1; bf.sh[int gv] = sh; bf.grow[int gv] = u8 1
+          else if (id >= UOP_GUARD_GKIND and id < UOP_GUARD_GKIND + NREGS) or
+                  (id >= UOP_GUARD_GKIND_P and id < UOP_GUARD_GKIND_P + NREGS) then
+            if vp.elem_kind != u8 0 and u8 (op.rec.a) != vp.elem_kind then return 0 end
+            bf.has_gk[int gv] = u8 1; bf.grow[int gv] = u8 1
+          else
+            return 0
+          end
+          continue ()
+        end
+
+        let out_vn = def_vn(lc, op.out_def)
+        if cls == UC_GROW_LD then
+          let gk = grow_gk id
+          if gk < 0 then
+            if vp.end_kind != u8 VEND_GROW_LEN or out_vn != vp.end_vn then return 0 end
+            continue ()
+          end
+          if set_elem_kind(vp, u8 gk) == 0 then return 0 end
+          let bid_b = vec_resolve_base(lc, vp, op.in_vn0, 0, ref bf)
+          let aid = vec_match_aff(lc, vp, def_vn(lc, op.in_def[1]))
+          if bid_b < 0 or aid < i16 0 or record_base_aff(vp, bid_b, int aid) == 0 then return 0 end
+          if out_vn == u16 0 then return 0 end
+          if vmap[int out_vn] < i16 0 then
+            let nid = add_node(vp, u8 VN_LOAD, i16 (-1), i16 (-1), bid_b, 0)
+            if nid < i16 0 then return 0 end
+            vp.nodes[nid].aff_id = i8 aid
+            vmap[int out_vn] = nid
+            let vs = select(gk == GK_F64, lv_strip_f64(lc, out_vn), lv_strip_int(lc, out_vn))
+            if vs != u16 0 and vmap[int vs] < i16 0 then vmap[int vs] = nid end
+          end
+          continue ()
+        end
+
+        if cls == UC_GROW_ST then
+          let gk = grow_gk id
+          if gk < 0 or set_elem_kind(vp, u8 gk) == 0 then return 0 end
+          let bid_b = vec_resolve_base(lc, vp, op.in_vn0, 1, ref bf)
+          let aid = vec_match_aff(lc, vp, def_vn(lc, op.in_def[1]))
+          if bid_b < 0 or aid < i16 0 or record_base_aff(vp, bid_b, int aid) == 0 then return 0 end
+          var i16 vr = i16 (-1)
+          if m.s2 < i8 0 then
+            vr = find_or_add_bcast(vp, select(gk == GK_U8, u8 VB_U8_K, u8 VB_I32_K), -1, u64 0, u64 0, i32 (i64 (op.rec.a)))
+          else
+            vr = vec_vn_to_vref(lc, vp, vmap, def_vn(lc, op.in_def[2]))
+          end
+          if vr == i16 (-1) then return 0 end
+          let nid = add_node(vp, u8 VN_STORE, vr, i16 (-1), bid_b, 0)
+          if nid < i16 0 then return 0 end
+          vp.nodes[nid].aff_id = i8 aid
+          continue ()
+        end
+
+        if cls == UC_PURE then
+          if out_vn == u16 0 then return 0 end
+          let os = select(vp.elem_kind == u8 GK_F64, lv_strip_f64(lc, out_vn), lv_strip_int(lc, out_vn))
+          if os == vp.iv_next_vn or out_vn == vp.end_vn or os == vp.end_vn then continue () end
+          if vp.elem_kind != u8 GK_F64 and vec_is_aff_vn(lc, vp, out_vn, 0) != 0 then continue () end
+          if vmap[int out_vn] >= i16 0 or (os != u16 0 and vmap[int os] >= i16 0) then continue () end
+
+          var VPureOp po = zero
+          if vec_match_pure_vop(id, vp.elem_kind, op, ref po) == 0 then
+            return 0
+          end
+          let nop = po.op; let is_rr = int (po.is_rr); let is_ovf = int (po.is_ovf)
+          let k64 = po.k64; let k32 = po.k32
+          let v0 = def_vn(lc, op.in_def[0]); let v1 = def_vn(lc, op.in_def[1])
+
+          if has_red_cand != 0 and is_rr != 0 then
+            let s0 = select(vp.red_is_f64 != u8 0, lv_strip_f64(lc, v0), lv_strip_int(lc, v0))
+            let s1 = select(vp.red_is_f64 != u8 0, lv_strip_f64(lc, v1), lv_strip_int(lc, v1))
+            let acc_a = int (s0 != u16 0 and s0 == cur_red_vn)
+            let acc_b = int (s1 != u16 0 and s1 == cur_red_vn)
+            if (acc_a != 0 or acc_b != 0) and acc_a != acc_b then
+              var int ok_r = 0; var u8 want_rk = u8 RED_NONE; var u8 red_vop = u8 0
+              if vp.red_is_f64 != u8 0 and (nop == u8 VN_ADD_F64 or nop == u8 VN_MUL_F64) then
+                want_rk = select(nop == u8 VN_ADD_F64, u8 RED_F64_ADD, u8 RED_F64_MUL)
+                red_vop = select(nop == u8 VN_ADD_F64, u8 VN_RED_F64_ADD, u8 VN_RED_F64_MUL); ok_r = 1
+              else if vp.red_is_f64 == u8 0 and vp.elem_kind == u8 GK_I32 and (nop == u8 VN_ADD_I32 or nop == u8 VN_WADD_I32) then
+                want_rk = select(nop == u8 VN_ADD_I32, u8 RED_I32_ADD, u8 RED_I32_WADD)
+                red_vop = select(nop == u8 VN_ADD_I32, u8 VN_RED_I32_ADD, u8 VN_RED_I32_WADD); ok_r = 1
+              end
+              if ok_r == 0 then return 0 end
+              if vp.red_kind != u8 RED_NONE and vp.red_kind != want_rk then return 0 end
+              let oth = select(acc_a != 0, v1, v0)
+              let vr = vec_vn_to_vref(lc, vp, vmap, oth); if vr == i16 (-1) then return 0 end
+              vp.red_kind = want_rk
+              if add_node(vp, red_vop, vr, i16 (-1), -1, int (red_vop == u8 VN_RED_I32_ADD)) < i16 0 then return 0 end
+              cur_red_vn = select(vp.red_is_f64 != u8 0, lv_strip_f64(lc, out_vn), lv_strip_int(lc, out_vn))
+              continue ()
+            end
+          end
+
+          if is_rr != 0 then
+            let va = vec_vn_to_vref(lc, vp, vmap, v0); let vb = vec_vn_to_vref(lc, vp, vmap, v1)
+            if va == i16 (-1) or vb == i16 (-1) then return 0 end
+            let nid = add_node(vp, nop, va, vb, -1, is_ovf); if nid < i16 0 then return 0 end
+            vmap[int out_vn] = nid
+            if os != u16 0 and vmap[int os] < i16 0 then vmap[int os] = nid end
+          else
+            let va = vec_vn_to_vref(lc, vp, vmap, v0); if va == i16 (-1) then return 0 end
+            var i16 vb = i16 (-1)
+            if vp.elem_kind != u8 GK_F64 and nop != u8 VN_SHL_K and nop != u8 VN_SHR_K then
+              vb = find_or_add_bcast(vp, select(vp.elem_kind == u8 GK_U8, u8 VB_U8_K, u8 VB_I32_K), -1, u64 0, u64 0, k32)
+              if vb == i16 (-1) then return 0 end
+            end
+            let nid = add_node(vp, nop, va, vb, -1, is_ovf); if nid < i16 0 then return 0 end
+            vp.nodes[nid].k64 = k64; vp.nodes[nid].k32 = k32
+            vmap[int out_vn] = nid
+            if os != u16 0 and vmap[int os] < i16 0 then vmap[int os] = nid end
+          end
+          continue ()
+        end
+
+        return 0
+      end
+    end
+
+    -- 4. Post-walk validation
+    if vp.elem_kind == u8 0 or vp.nbases == 0 or vp.nnodes == 0 then return 0 end
+    if has_red_cand != 0 then
+      if vp.red_kind == u8 RED_NONE then return 0 end
+      let want_back = select(vp.red_is_f64 != u8 0, lv_strip_f64(lc, vp.red_back_vn), lv_strip_int(lc, vp.red_back_vn))
+      if cur_red_vn == u16 0 or cur_red_vn != want_back then return 0 end
+    end
+    if (vp.red_kind == u8 RED_I32_ADD or vp.red_kind == u8 RED_I32_WADD) and vp.has_store != u8 0 then return 0 end
     if vp.first_store >= i16 0 and vp.last_ovf > vp.first_store then return 0 end
     for i in range(0, vp.nbases) do
-      if vp.bases[i].is_write != u8 0 and vp.bases[i].multi_off != u8 0 then return 0 end
-    end
-    if vp.red_from_fp != u8 0 then
-      let fk = vs_find_fp(ref st, vp.red_fp_off)
-      if fk < 0 or st.fp_sym[fk].kind != u8 SV_RED_F64 then return 0 end
-    end
-
-    for r in range(0, 8) do
-      if (u32 (vp.head_live) & (u32 1 << r)) == u32 0 then continue () end
-      if hjs.phys[r].rep == u8 REP_F and FHOME[r] >= i8 0 then
-        let f = int (FHOME[r])
-        if vp.red_from_fp == u8 0 and (vp.red_kind == u8 RED_F64_ADD or vp.red_kind == u8 RED_F64_MUL) and f == int (vp.red_reg) then
-          if st.fpr[f].kind != u8 SV_RED_F64 then return 0 end
-        else
-          if st.fpr[f].kind != u8 SV_INV_FPR or int (st.fpr[f].id) != f then return 0 end
-        end
-      else if r == iv then
-        if st.gpr[r].kind != u8 SV_AFF then return 0 end
-      else if (vp.red_kind == u8 RED_I32_ADD or vp.red_kind == u8 RED_I32_WADD) and r == int (vp.red_reg) then
-        if st.gpr[r].kind != u8 SV_RED_I32 then return 0 end
-      else
-        if st.gpr[r].kind != u8 SV_INV_GPR or int (st.gpr[r].id) != r then return 0 end
-      end
-    end
-
-    for i in range(0, vp.nbases) do
       let b = ref (vp.bases[i])
+      if b.is_write != u8 0 and b.multi_off != u8 0 then return 0 end
       if b.orig == u8 VO_GPR then
-        let brep = hjs.phys[b.reg].rep
-        let bf   = phys_reg_fact(hjs, int (b.reg))
-        let btag = select(bf.kind == u8 FK_CLOSURE, TG_CLOSURE, int (bf.tag))
-        if brep == u8 REP_PTR and btag != TG_GROW then return 0 end
-        b.need_unbox = u8 (brep != u8 REP_PTR)
-        if bf.kind == u8 FK_SHAPE and btag == TG_GROW and (bf.aux & u32 255) == u32 (vp.elem_kind) then
-          b.shape = bf.aux; b.has_shape = u8 1
-        else
-          b.need_grow = u8 (btag != TG_GROW); b.need_shape = u8 1
-          if b.has_shape == u8 0 or (b.shape & u32 255) != u32 (vp.elem_kind) then return 0 end
-        end
+        let br = int (b.reg)
+        b.need_unbox = u8 (hjs.phys[br].rep != u8 REP_PTR)
+        if b.has_shape != u8 0 then
+          if (b.shape & u32 255) != u32 (vp.elem_kind) then return 0 end
+          if b.is_write != u8 0 and (b.shape & GROW_AUX_SEALED) != u32 0 then return 0 end
+          let rf = phys_reg_fact(hjs, br)
+          if not (rf.kind == u8 FK_SHAPE and rf.tag == u8 TG_GROW and rf.aux == b.shape) then
+            b.need_grow = u8 (b.has_grow == u8 0 or not (rf.tag == u8 TG_GROW))
+            if rf.tag == u8 TG_GROW then b.need_grow = u8 0 end
+            b.need_shape = u8 1
+          end
+        else if b.is_write == u8 0 and b.has_gkind != u8 0 then
+          let rf = phys_reg_fact(hjs, br)
+          b.need_grow = u8 (rf.tag != u8 TG_GROW)
+          if fact_gkind rf != int (vp.elem_kind) then b.need_gkind = u8 1 end
+        else return 0 end
       else if b.orig == u8 VO_FP then
-        b.need_grow = u8 1; b.need_shape = u8 1; b.need_unbox = u8 1
-        if b.has_shape == u8 0 or (b.shape & u32 255) != u32 (vp.elem_kind) then return 0 end
+        b.need_unbox = u8 1
+        let ff = fp_slot_fact(hjs, i64 (b.off >> 3))
+        if b.has_shape != u8 0 then
+          if (b.shape & u32 255) != u32 (vp.elem_kind) then return 0 end
+          if b.is_write != u8 0 and (b.shape & GROW_AUX_SEALED) != u32 0 then return 0 end
+          if not (ff.kind == u8 FK_SHAPE and ff.tag == u8 TG_GROW and ff.aux == b.shape) then
+            b.need_grow = u8 (ff.tag != u8 TG_GROW); b.need_shape = u8 1
+          end
+        else if b.is_write == u8 0 and b.has_gkind != u8 0 then
+          b.need_grow = u8 (ff.tag != u8 TG_GROW)
+          if fact_gkind ff != int (vp.elem_kind) then b.need_gkind = u8 1 end
+        else return 0 end
       else
-        let hdr = const_grow_hdr (b.off); if hdr == null then return 0 end
-        let sh = hdr.aux
-        if (sh & u32 255) != u32 (vp.elem_kind) then return 0 end
-        b.off = u64 (uintptr hdr); b.shape = sh; b.has_shape = u8 1; b.need_shape = u8 1
+        if b.has_shape == u8 0 or (b.shape & u32 255) != u32 (vp.elem_kind) then return 0 end
+        if b.is_write != u8 0 and (b.shape & GROW_AUX_SEALED) != u32 0 then return 0 end
+        b.need_shape = u8 1
       end
     end
     1
   end
+
+  -- ── Vector Optimizer, Register Allocator & AVX2+FMA Codegen Backend ─────────
 
   static fun compute_uses(vp: ptr VPlan): void =
     for i in range(0, vp.nnodes) do vp.nodes[i].uses = i16 0; vp.nodes[i].last_use = i16 (-1) end
@@ -944,15 +1204,21 @@ fun emit_vec () = c.within do
   end
 
   static fun alloc_regs(vp: ptr VPlan): int =
+    let hjs = ref (vp.lc.v0_js)
     var u32 gmask = u32 (vp.head_live) & u32 255
     for r in range(0, 8) do
-      if (gmask & (u32 1 << r)) != u32 0 and vp.vh.head_js.phys[r].rep == u8 REP_F and FHOME[r] >= i8 0 then
+      if (gmask & (u32 1 << r)) != u32 0 and hjs.phys[r].rep == u8 REP_F and FHOME[r] >= i8 0 then
         gmask = gmask ^ (u32 1 << r)
       end
     end
 
+    if vp.iv_is_fp != u8 0 then
+      let g = alloc_gpr (ref gmask); if g < 0 then return 0 end
+      vp.iv_reg = i8 g
+    end
+
     if vp.end_kind == u8 VEND_CONST then vp.end_phys_g = i8 (-1)
-    else if vp.end_kind == u8 VEND_GPR then vp.end_phys_g = vp.end_reg
+    else if vp.end_kind == u8 VEND_GPR and vp.end_delta == i32 0 then vp.end_phys_g = vp.end_reg
     else
       let g = alloc_gpr (ref gmask); if g < 0 then return 0 end
       vp.end_phys_g = i8 g
@@ -982,7 +1248,7 @@ fun emit_vec () = c.within do
 
     var u32 pmask = u32 0
     for r in range(0, 8) do
-      if (u32 (vp.head_live) & (u32 1 << r)) != u32 0 and vp.vh.head_js.phys[r].rep == u8 REP_F and FHOME[r] >= i8 0 then
+      if (u32 (vp.head_live) & (u32 1 << r)) != u32 0 and hjs.phys[r].rep == u8 REP_F and FHOME[r] >= i8 0 then
         let p = int (FHOME[r])
         if p >= 5 then return 0 end
         pmask = pmask | (u32 1 << p)
@@ -998,8 +1264,15 @@ fun emit_vec () = c.within do
       end
     end
     if vp.red_kind == u8 RED_I32_ADD or vp.red_kind == u8 RED_I32_WADD then
+      if vp.red_from_fp != u8 0 then
+        let g = alloc_gpr (ref gmask); if g < 0 then return 0 end
+        vp.red_reg = i8 g
+      end
       let p = pick_free_bit(pmask, 5); if p < 0 then return 0 end
       pmask = pmask | (u32 1 << p); vp.red_vf = i8 p
+      if vp.red_kind == u8 RED_I32_ADD and (vp.iv_is_fp == u8 0 or vp.red_from_fp == u8 0) then
+        vp.has_vsave = u8 1
+      end
     end
     for i in range(0, vp.nbcasts) do
       let bc = ref (vp.bcasts[i])
@@ -1192,19 +1465,31 @@ fun emit_vec () = c.within do
   end
 
   static fun emit_preheader(vp: ptr VPlan, scalar_addr: ptr (const void)): void =
-    let vh = vp.vh; let iv = int (vp.iv_reg); let ep = int (vp.end_phys_g)
+    let hjs = ref (vp.lc.v0_js)
+    let iv = int (vp.iv_reg); let ep = int (vp.end_phys_g)
     var (arr u64 9) hv = zero
 
+    if vp.iv_is_fp != u8 0 then
+      memset(hv, 0, sizeof hv); hv[H_A] = vp.iv_fp_off; v_emit(U1 UOP_LOAD_FP iv, hv)
+    end
     if vp.iv_need_int != u8 0 then
       memset(hv, 0, sizeof hv); v_emit_site(U1 UOP_GUARD_INT iv, hv, null, scalar_addr, null, null)
     end
     if vp.end_kind == u8 VEND_GPR then
       if vp.end_need_int != u8 0 then
-        memset(hv, 0, sizeof hv); v_emit_site(U1 UOP_GUARD_INT ep, hv, null, scalar_addr, null, null)
+        memset(hv, 0, sizeof hv); v_emit_site(U1 UOP_GUARD_INT (int (vp.end_reg)), hv, null, scalar_addr, null, null)
+      end
+      if vp.end_delta != i32 0 then
+        memset(hv, 0, sizeof hv); hv[H_A] = u64 (i64 (vp.end_delta))
+        v_emit_site(U2 UOP_ADD_RI ep (int (vp.end_reg)), hv, null, scalar_addr, null, null)
       end
     else if vp.end_kind == u8 VEND_FP then
       memset(hv, 0, sizeof hv); hv[H_A] = vp.end_off; v_emit(U1 UOP_LOAD_FP ep, hv)
       memset(hv, 0, sizeof hv); v_emit_site(U1 UOP_GUARD_INT ep, hv, null, scalar_addr, null, null)
+      if vp.end_delta != i32 0 then
+        memset(hv, 0, sizeof hv); hv[H_A] = u64 (i64 (vp.end_delta))
+        v_emit_site(U2 UOP_ADD_RI ep ep, hv, null, scalar_addr, null, null)
+      end
     else if vp.end_kind == u8 VEND_GROW_LEN then
       if vp.end_arr_orig == u8 VO_GPR then
         let er = int (vp.end_reg)
@@ -1227,6 +1512,10 @@ fun emit_vec () = c.within do
         memset(hv, 0, sizeof hv); hv[H_K64] = vp.end_off; v_emit_h(U1 UOP_MOV_IMM ep, hv, u8 QH_PTR)
         memset(hv, 0, sizeof hv); v_emit(U2 UOP_GROW_LEN ep ep, hv)
       end
+      if vp.end_delta != i32 0 then
+        memset(hv, 0, sizeof hv); hv[H_A] = u64 (i64 (vp.end_delta))
+        v_emit_site(U2 UOP_ADD_RI ep ep, hv, null, scalar_addr, null, null)
+      end
     end
 
     memset(hv, 0, sizeof hv); hv[H_A] = u64 (vp.vl)
@@ -1244,12 +1533,19 @@ fun emit_vec () = c.within do
         if b.need_shape != u8 0 then
           memset(hv, 0, sizeof hv); hv[H_A] = u64 (b.shape)
           v_emit_site_h(U1 (select(b.need_unbox != u8 0, UOP_GUARD_SHAPE, UOP_GUARD_SHAPE_P)) pg, hv, null, scalar_addr, null, null, u8 QH_GROW_AUX)
+        else if b.need_gkind != u8 0 then
+          memset(hv, 0, sizeof hv); hv[H_A] = u64 (vp.elem_kind)
+          v_emit_site(U1 (select(b.need_unbox != u8 0, UOP_GUARD_GKIND, UOP_GUARD_GKIND_P)) pg, hv, null, scalar_addr, null, null)
         end
         if b.need_unbox != u8 0 then memset(hv, 0, sizeof hv); v_emit(U1 UOP_UNBOX_PTR pg, hv) end
       else if b.orig == u8 VO_FP then
         memset(hv, 0, sizeof hv); hv[H_A] = b.off; v_emit(U1 UOP_LOAD_FP pg, hv)
-        memset(hv, 0, sizeof hv); v_emit_site(U1 UOP_GUARD_GROW pg, hv, null, scalar_addr, null, null)
-        memset(hv, 0, sizeof hv); hv[H_A] = u64 (b.shape); v_emit_site_h(U1 UOP_GUARD_SHAPE pg, hv, null, scalar_addr, null, null, u8 QH_GROW_AUX)
+        if b.need_grow != u8 0 then memset(hv, 0, sizeof hv); v_emit_site(U1 UOP_GUARD_GROW pg, hv, null, scalar_addr, null, null) end
+        if b.need_shape != u8 0 then
+          memset(hv, 0, sizeof hv); hv[H_A] = u64 (b.shape); v_emit_site_h(U1 UOP_GUARD_SHAPE pg, hv, null, scalar_addr, null, null, u8 QH_GROW_AUX)
+        else if b.need_gkind != u8 0 then
+          memset(hv, 0, sizeof hv); hv[H_A] = u64 (vp.elem_kind); v_emit_site(U1 UOP_GUARD_GKIND pg, hv, null, scalar_addr, null, null)
+        end
         memset(hv, 0, sizeof hv); v_emit(U1 UOP_UNBOX_PTR pg, hv)
       else
         memset(hv, 0, sizeof hv); hv[H_A] = u64 (b.shape); hv[H_K64] = b.off
@@ -1297,7 +1593,7 @@ fun emit_vec () = c.within do
         if af.off_kind == u8 AF_GPR then
           let oreg = int (af.off_reg)
           if tg != oreg then memset(hv, 0, sizeof hv); v_emit(U2 UOP_MOV_RR tg oreg, hv) end
-          if is_int_reg(ref (vh.head_js), oreg) == 0 then
+          if is_int_reg(hjs, oreg) == 0 then
             memset(hv, 0, sizeof hv); v_emit_site(U1 UOP_GUARD_INT tg, hv, null, scalar_addr, null, null)
           end
         else
@@ -1333,13 +1629,25 @@ fun emit_vec () = c.within do
         memset(hv, 0, sizeof hv); v_emit_site(U2 UOP_VGUARD_NOALIAS pw (int (vp.bases[j].phys_g)), hv, null, scalar_addr, null, null)
       end
     end
-    if vp.red_kind == u8 RED_I32_ADD then
-      memset(hv, 0, sizeof hv); v_emit(U2 UOP_VSAVE_R2 iv (int (vp.red_reg)), hv)
+
+    if (vp.red_kind == u8 RED_I32_ADD or vp.red_kind == u8 RED_I32_WADD) and vp.red_from_fp != u8 0 then
+      let rr = int (vp.red_reg)
+      memset(hv, 0, sizeof hv); hv[H_A] = vp.red_fp_off; v_emit(U1 UOP_LOAD_FP rr, hv)
+      if vp.red_need_int != u8 0 then
+        memset(hv, 0, sizeof hv); v_emit_site(U1 UOP_GUARD_INT rr, hv, null, scalar_addr, null, null)
+      end
+    else if (vp.red_kind == u8 RED_I32_ADD or vp.red_kind == u8 RED_I32_WADD) and vp.red_need_int != u8 0 then
+      memset(hv, 0, sizeof hv); v_emit_site(U1 UOP_GUARD_INT (int (vp.red_reg)), hv, null, scalar_addr, null, null)
+    end
+    if vp.has_vsave != u8 0 then
+      let s0 = select(vp.iv_is_fp == u8 0, iv, int (vp.red_reg))
+      let s1 = select(vp.red_from_fp == u8 0, int (vp.red_reg), iv)
+      memset(hv, 0, sizeof hv); v_emit(U2 UOP_VSAVE_R2 s0 s1, hv)
     end
   end
 
   static fun emit_vec_loop(vp: ptr VPlan): ptr u8 =
-    let vh = vp.vh; let scalar_addr = vh.addr
+    let scalar_addr = vp.scalar_addr
     let iv = int (vp.iv_reg); let ep = int (vp.end_phys_g)
     var (arr Site 48) ovf_sites = zero; var int novf = 0
     var (arr u64 9) hv = zero
@@ -1437,15 +1745,34 @@ fun emit_vec () = c.within do
       v_emit(UGP UOP_VHADD_I32_W (int (vp.red_reg)) (int (vp.red_vf)), hv)
     end
     memset(hv, 0, sizeof hv); v_emit(UOP_VZEROUPPER, hv)
-    if vp.has_red_fp != u8 0 and (vp.red_kind == u8 RED_F64_ADD or vp.red_kind == u8 RED_F64_MUL) then
-      memset(hv, 0, sizeof hv); hv[H_A] = vp.red_fp_off; v_emit(U1 UOP_STORE_FP_F (int (vp.red_reg)), hv)
+    if vp.iv_is_fp != u8 0 then
+      memset(hv, 0, sizeof hv); hv[H_A] = vp.iv_fp_off; v_emit(U1 UOP_STORE_FP_I iv, hv)
+    else if vp.iv_rebox != u8 0 then
+      memset(hv, 0, sizeof hv); v_emit(U1 UOP_BOX_INT iv, hv)
+    end
+    if vp.has_red_fp != u8 0 then
+      if vp.red_kind == u8 RED_F64_ADD or vp.red_kind == u8 RED_F64_MUL then
+        memset(hv, 0, sizeof hv); hv[H_A] = vp.red_fp_off; v_emit(U1 UOP_STORE_FP_F (int (vp.red_reg)), hv)
+      else if vp.red_kind == u8 RED_I32_ADD or vp.red_kind == u8 RED_I32_WADD then
+        memset(hv, 0, sizeof hv); hv[H_A] = vp.red_fp_off; v_emit(U1 UOP_STORE_FP_I (int (vp.red_reg)), hv)
+      end
+    else if (vp.red_kind == u8 RED_I32_ADD or vp.red_kind == u8 RED_I32_WADD) and vp.red_rebox != u8 0 then
+      memset(hv, 0, sizeof hv); v_emit(U1 UOP_BOX_INT (int (vp.red_reg)), hv)
     end
     memset(hv, 0, sizeof hv); v_emit_site(UOP_JMP, hv, scalar_addr, null, null, null)
 
     if novf > 0 then
       let ovf_bail = deref (g_jit.ecur)
-      if vp.red_kind == u8 RED_I32_ADD then
-        memset(hv, 0, sizeof hv); v_emit(U2 UOP_VRESTORE_R2 iv (int (vp.red_reg)), hv)
+      if vp.has_vsave != u8 0 then
+        let s0 = select(vp.iv_is_fp == u8 0, iv, int (vp.red_reg))
+        let s1 = select(vp.red_from_fp == u8 0, int (vp.red_reg), iv)
+        memset(hv, 0, sizeof hv); v_emit(U2 UOP_VRESTORE_R2 s0 s1, hv)
+      else if vp.red_kind != u8 RED_I32_ADD then
+        if vp.iv_is_fp != u8 0 then
+          memset(hv, 0, sizeof hv); hv[H_A] = vp.iv_fp_off; v_emit(U1 UOP_STORE_FP_I iv, hv)
+        else if vp.iv_rebox != u8 0 then
+          memset(hv, 0, sizeof hv); v_emit(U1 UOP_BOX_INT iv, hv)
+        end
       end
       memset(hv, 0, sizeof hv); v_emit(UOP_VZEROUPPER, hv)
       v_emit_site(UOP_JMP, hv, scalar_addr, null, null, null)
@@ -1456,11 +1783,10 @@ fun emit_vec () = c.within do
     vec_entry
   end
 
-  static fun vec_try_emit(vh: ptr VHead): ptr u8 =
-    if vh == null or g_jit.vrec_n <= 0 then return null end
+  static fun vec_try_emit_loop(lc: ptr LoopCtx): ptr u8 =
+    if lc == null or lc.v0 == null or lc.v0.code == null then return null end
     var VPlan plan = zero
-    plan.vh = vh
-    if observe_body (ref plan) == 0 then return null end
+    if vec_build_plan(lc, ref plan) == 0 then return null end
     fma_peephole (ref plan)
     if alloc_regs (ref plan) == 0 then return null end
     emit_vec_loop (ref plan)

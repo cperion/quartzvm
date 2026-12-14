@@ -680,7 +680,7 @@ uint64_t proto_pc_span(const Proto *p, uint32_t pc) {
     return (uint64_t)0;
   }
   ProtoDbg *d = p->dbg;
-  if ((d->pc_rel != NULL) && (pc < p->ncode)) {
+  if ((d->pc_rel != NULL) && (p->code != NULL) && (pc < p->ncode)) {
     uint32_t r = d->pc_rel[pc];
     if ((r & (uint32_t)4095) == (uint32_t)4095) {
       uint32_t idx = r >> 12;
@@ -700,7 +700,7 @@ uint64_t proto_pc_span(const Proto *p, uint32_t pc) {
 }
 
 uint64_t proto_pc_gen_span(const Proto *p, uint32_t pc) {
-  if ((p == NULL) || (p->dbg == NULL) || (p->dbg->gen_span == NULL) || (pc >= p->ncode)) {
+  if ((p == NULL) || (p->code == NULL) || (p->dbg == NULL) || (p->dbg->gen_span == NULL) || (pc >= p->ncode)) {
     return (uint64_t)0;
   }
   return p->dbg->gen_span[pc];
@@ -904,7 +904,7 @@ void diag_emit(uint8_t sev, uint8_t kind, uint64_t span, uint64_t gen_span, uint
   d.msg = mcopy;
   d.note_msg = ncopy;
   FrameLoc fl[8];
-  int ntr = sym_active_trace(fl, 8);
+  int ntr = qir_pe_active_trace(fl, 8);
   uint8_t k = (uint8_t)0;
   for (int i = 0; i < ntr; i++) {
     if ((k < (uint8_t)8) && (fl[i].proto != NULL)) {

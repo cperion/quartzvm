@@ -10,7 +10,7 @@ RTFLAGS = $(CFLAGS) -fno-pic -fno-stack-protector -fcf-protection=none -Ibuild -
 LDFLAGS = -no-pie -rdynamic -lm -pthread -ldl
 # The VM and Quartz front end are generated from vm/*.qz (lib/c.qz + lib/c_arena.qz + vm/kit/c_kit.qz)
 # into src/gen/ for cold-start builds; run `make bootstrap` to regenerate src/gen/*.c from vm/.
-VM_MODS = gc shape symtab diag obs value grow types control io actor ffi bc_build bc_verify bc_qasm micro runtime svm sym jit
+VM_MODS = gc shape symtab diag obs value grow types control io actor ffi bc_build bc_verify bc_qasm qir micro runtime svm jit
 BOOT_MODS = $(VM_MODS) lang qvm_main quartz_main
 VM_OBJS = $(patsubst %,build/vm_%.o,$(VM_MODS)) build/sem_gen.o build/int_table.o build/svm_gen.o
 CHUNKS  = $(shell seq 0 $$(($(NCHUNK)-1)))
@@ -20,8 +20,8 @@ INTO    = $(foreach i,$(CHUNKS),build/st_int_$(i).o) build/st_vec_int.o
 VM_SRCS = \
 	vm/rt/gc.qz vm/rt/shape.qz vm/rt/symtab.qz vm/rt/diag.qz vm/rt/obs.qz vm/rt/value.qz vm/rt/grow.qz \
 	vm/rt/types.qz vm/rt/control.qz vm/rt/io.qz vm/rt/actor.qz vm/rt/ffi.qz \
-	vm/bc/build.qz vm/bc/verify.qz vm/bc/qasm.qz vm/bc/micro.qz \
-	vm/exec/runtime.qz vm/exec/svm.qz vm/sym/unit.qz vm/jit/unit.qz \
+	vm/bc/build.qz vm/bc/verify.qz vm/bc/qasm.qz vm/qir/unit.qz vm/bc/micro.qz \
+	vm/exec/runtime.qz vm/exec/svm.qz vm/jit/unit.qz \
 	vm/lang/unit.qz vm/main/qvm.qz vm/main/quartz.qz
 
 all: quartzvm qvm quartz build/c_actor_plugin.so
@@ -37,7 +37,7 @@ QZGEN = $(firstword $(wildcard build/quartz.gen) $(wildcard ./quartz))
 
 # Headers, stencils, and semantic tables: generated from vm/spec/ + vm/gen/semantics.qz,
 # or copied from src/gen/seed/ when there is no generator yet (cold-start bootstrap).
-build/.gen: vm/spec/gen_headers.qz vm/spec/abi.qz vm/gen/semantics.qz vm/spec/bc_spec.qz lib/c.qz
+build/.gen: vm/spec/gen_headers.qz vm/spec/abi.qz vm/gen/semantics.qz vm/spec/bc_spec.qz vm/spec/qir_spec.qz lib/c.qz
 	@mkdir -p build
 	@if [ -n "$(QZGEN)" ]; then \
 		$(QZGEN) vm/spec/gen_headers.qz build && \

@@ -1537,7 +1537,7 @@ fun emit_lang_parse () = c.within do
     var int i = nw - 1
     for i >= 0 do
       let cid = mk(N_CALL, line); nd(cid).a = named_head(words[i], nm, line); nd(cid).juxt = 1
-      if L.hk_sig != 0 and L.deco_fn != NO_ID then
+      if (file_hook_mask (peek().file) & u32 (LANG_SPEC.hook_bit "@sig")) != u32 0 and L.deco_fn != NO_ID then
         nd(cid).a = sig_head(nd(cid).a, sig_node(L.deco_fn, nm, line), line)
       end
       nd(cid).n = 1
@@ -1787,7 +1787,8 @@ fun emit_lang_parse () = c.within do
       let s = mk(N_SETI, line); nd(s).a = nd(e).a; nd(s).b = nd(e).b; nd(s).c_ = parse_expr ()
       return s
     end
-    if nd(e).k == N_VAR and vr(nd(e).vr).is_var != 0 and (vr(nd(e).vr).worded == 0 or L.hk_assign == 0) then
+    let has_asg = (file_hook_mask (peek().file) & u32 (LANG_SPEC.hook_bit "@assign")) != u32 0
+    if nd(e).k == N_VAR and vr(nd(e).vr).is_var != 0 and (vr(nd(e).vr).worded == 0 or not has_asg) then
       L.pos = L.pos + 1; skip_nl ()
       var i32 rhs = parse_expr ()
       let v = nd(e).vr
@@ -1795,7 +1796,7 @@ fun emit_lang_parse () = c.within do
       let s = mk(N_ASSIGN, line); nd(s).vr = v; nd(s).a = rhs
       return s
     end
-    if nd(e).k == N_VAR and vr(nd(e).vr).kind != V_NONE and L.hk_assign != 0 then
+    if nd(e).k == N_VAR and vr(nd(e).vr).kind != V_NONE and has_asg then
       let v = nd(e).vr
       L.pos = L.pos + 1; skip_nl ()
       let s = mk(N_HASSIGN, line); nd(s).vr = v; nd(s).a = e; nd(s).b = parse_expr ()

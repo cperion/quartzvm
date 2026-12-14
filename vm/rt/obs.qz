@@ -528,7 +528,7 @@ fun emit_obs_builtins ot = c.within do
                 end
               end
               if prog.entry != null and prog.entry.dbg != null then top_hash = prog.entry.dbg.code_hash end
-              let _ = sym_check_obs(prog, fid)
+              let _ = qir_pe_check_obs(prog, fid)
               raw.stmt ("(void)" .. _._c .. ";")
             end
           end)
@@ -1192,7 +1192,7 @@ fun emit_obs_builtins ot = c.within do
         [ name = "symbols",           nargs = 1, fn = obs_symbols_fn,           world = true ],
         [ name = "inlay_hints",       nargs = 3, fn = obs_inlay_hints_fn,       world = true ],
         [ name = "workspace_symbols", nargs = 1, fn = obs_workspace_symbols_fn, world = true ],
-        [ name = "stats",             nargs = 0, fn = obs_stats_fn ],
+        [ name = "stats",             nargs = 0, fn = obs_stats_fn,             world = true ],
         [ name = "jit_shapes",        nargs = 0, fn = obs_jit_shapes_fn,        world = true ]
       ]
     end

@@ -1,0 +1,444 @@
+-- lib/codec.qz — Schema-driven binary codec as a metatraced opcode machine (CODEC.md)
+--
+-- A message type compiles to a program: one frozen `grow.val` of 3-slot instructions `op, key, child` (the field name
+-- and, for `MSG`, the child's program). One dispatch loop runs any program; with the program frozen and
+-- `@.interpret(code, pc)` keeping `pc` green, every operand folds to a constant, so a record decodes as straight-line
+-- loads and constant-key field stores. Nested messages are machines inside the machine: the parent gives a child a
+-- slice of its bytes and attaches the child's record (`ATTACH`) only when the child finishes; all of them run in the
+-- same loop on one frame stack.
+--
+-- Wire format (little-endian): u8 1 byte, i32 4, f64 8; varint LEB128 (0..2^31-1); zigzag = signed varint;
+-- text = varint length + bytes; f64s / i32s = varint count + packed elements; msg = i32 length + the child's bytes.
+--
+--   import lib.codec
+--   let Point = codec.message "Point" [ x = codec.f64, y = codec.f64 ]
+--   let Path  = codec.message "Path"  [ id = codec.varint, name = codec.text, pts = codec.f64s, head = codec.msg Point ]
+--   (Path:decode bytes) def fun Ok rec = …; fun Fail e = … end
+--   let bytes = Path:encode rec
+
+-- Opcodes: module-level constants, so they fold in every specialized version.
+let C_U8     = 0
+let C_I32    = 1
+let C_F64    = 2
+let C_VARINT = 3
+let C_ZIGZAG = 4
+let C_STR    = 5
+let C_F64S   = 6
+let C_I32S   = 7
+let C_MSG    = 8
+let C_ATTACH = 9    -- after MSG: store the finished child's record under `key` (the parent resumes here)
+let C_END    = 10
+let C_BEGIN  = 11   -- first instruction of a bound root program: the sink's root accumulator
+
+-- C type ids for `@actor.c_read` / `c_write` (the JIT lowers a constant-typed read to one load)
+let CT_U8  = 3
+let CT_I32 = 6
+let CT_F64 = 11
+
+let ACT = @actor
+
+fun codec_module () =
+  union Outcome = def
+    Ok   = val          -- the decoded record
+    Fail = val          -- [ at = byte offset, msg = str, path = "field.field" ]
+  end
+
+  meta Message = []
+
+  -- field types: an opcode, plus the child message for `msg`
+  let u8     = [ op = C_U8 ]
+  let i32    = [ op = C_I32 ]
+  let f64    = [ op = C_F64 ]
+  let varint = [ op = C_VARINT ]
+  let zigzag = [ op = C_ZIGZAG ]
+  let text   = [ op = C_STR ]      -- named `text`, not `str`, so `let ..codec` does not shadow `str`
+  let f64s   = [ op = C_F64S ]
+  let i32s   = [ op = C_I32S ]
+  fun msg child = [ op = C_MSG, child = child ]
+
+  -- compile a message type: one instruction per field, then END
+  fun message(name, fields) =
+    let code = grow.val 0
+    var nf = 0
+    for f in @.fields fields do
+      let ty = f.val
+      if ty.op == nil then @.error ("codec: field " .. f.name .. " of " .. name .. " has no codec type") end
+      code:push (ty.op); code:push (f.name); code:push (ty.child)
+      if ty.op == C_MSG then code:push C_ATTACH; code:push (f.name); code:push nil end
+      nf = nf + 1
+    end
+    code:push C_END; code:push nil; code:push nil
+    Message [ name = name, code = @.freeze code, nfields = nf, bound = grow () ]
+  end
+
+  -- Frames: the innermost parent in locals (`p_code`, `p_pc`), outer ones 4 slots each in `frames` (program, resume
+  -- pc, limit, record), `sp` slots in use. A parent's resume pc is its ATTACH, which names the field.
+  fun outer_path(frames, sp, path) =
+    var p = path
+    var k = sp - 4
+    for k >= 0 do
+      let pcode = frames[k]
+      p = pcode[frames[k + 1] + 1] .. "." .. p
+      k = k - 4
+    end
+    p
+  end
+
+  fun fail_here(frames, sp, depth, p_code, p_pc, key, at, what) =
+    let inner = if depth > 0 then p_code[p_pc + 1] .. "." .. key else key end
+    Outcome.Fail [ at = at, msg = what, path = outer_path(frames, sp, inner) ]
+  end
+
+  fun fail_in(frames, sp, p_code, p_pc, at, what) =
+    Outcome.Fail [ at = at, msg = what, path = outer_path(frames, sp, p_code[p_pc + 1]) ]
+  end
+
+  -- ── decode: one loop for every program ─────────────────────────────────────
+  -- A varint at `pos` (at most 5 bytes, below `lim`): its value and the position after it, or -1 when malformed.
+  -- A separate function, so the dispatch loop's body has no inner loop: an inner loop's back edge would widen the
+  -- constants (`key`) folded from the frozen program.
+  fun varint_at(s, pos, lim) =
+    var v = 0
+    var sh = 0
+    var p = pos
+    var more = true
+    for more do
+      if p >= lim or sh > 28 then return 0, -1 end
+      let byte = s[p]
+      v = v | ((byte & 127) << sh)
+      sh = sh + 7; p = p + 1
+      more = byte >= 128
+    end
+    v, p
+  end
+
+  fun read_f64s(base, pos, n) =
+    let g = grow.f64 n
+    var i = 0
+    for i < n do g[i] = ACT.c_read(base, pos + i * 8, CT_F64); i = i + 1 end
+    g
+  end
+
+  fun read_i32s(base, pos, n) =
+    let g = grow.i32 n
+    var i = 0
+    for i < n do g[i] = ACT.c_read(base, pos + i * 4, CT_I32); i = i + 1 end
+    g
+  end
+
+  fun grow_frames(old, sp) =
+    let g = grow.val (old.len * 2)
+    var i = 0
+    for i < sp do g[i] = old[i]; i = i + 1 end
+    g
+  end
+
+  -- A program bound to a sink: slot 0 holds the sink, then 4-slot instructions `op, key, child, i` (`child` the bound
+  -- child program for MSG, `i` the field's position). Binding puts the sink in the frozen program, so it is a
+  -- constant in every specialized version and its handlers inline.
+  fun bind(m, sink) =
+    for e in m.bound do if e[0] == sink then return e[1] end end
+    let src = m.code
+    let code = grow.val 0
+    code:push sink
+    code:push C_BEGIN; code:push nil; code:push nil; code:push 0
+    var pc = 0
+    var i = 0
+    for src[pc] != C_END do
+      let op = src[pc]
+      code:push op; code:push (src[pc + 1])
+      code:push (if op == C_MSG then bind(src[pc + 2], sink) else nil end)
+      code:push i
+      if op != C_MSG then i = i + 1 end         -- MSG and its ATTACH describe one field
+      pc = pc + 3
+    end
+    code:push C_END; code:push nil; code:push nil; code:push i
+    let b = @.freeze code
+    m.bound:push [ sink, b ]
+    b
+  end
+
+  -- The machine. It reads; the sink decides what a value becomes (a record field, JSON text, a checksum term).
+  -- `acc` is the sink's accumulator for the message being read; parents keep theirs in the frames.
+  fun read_with(prog, s, start, len) =
+    let base = cptr s
+    -- the innermost parent lives in locals (most schemas nest one level); outer parents spill to `frames`
+    var depth = 0
+    var p_code = nil
+    var p_pc = 0
+    var p_lim = 0
+    var p_acc = nil
+    var frames = nil          -- allocated when nesting passes one level, doubled when it gets deeper
+    var sp = 0
+    var code = prog
+    var pc = 1
+    var pos = start
+    var lim = start + len
+    var acc = nil             -- set by BEGIN, once `code` (and so the sink) is a constant
+    var done = nil
+    for true do
+      pc = @.interpret(code, pc)
+      let sink = code[0]
+      let op = code[pc]; let key = code[pc + 1]; let fi = code[pc + 3]
+      if op == C_F64 then
+        if pos + 8 > lim then return fail_here(frames, sp, depth, p_code, p_pc, key, pos, "truncated f64") end
+        acc = sink.num(acc, fi, key, ACT.c_read(base, pos, CT_F64))
+        pos = pos + 8; pc = pc + 4
+      else if op == C_I32 then
+        if pos + 4 > lim then return fail_here(frames, sp, depth, p_code, p_pc, key, pos, "truncated i32") end
+        acc = sink.int(acc, fi, key, ACT.c_read(base, pos, CT_I32))
+        pos = pos + 4; pc = pc + 4
+      else if op == C_U8 then
+        if pos >= lim then return fail_here(frames, sp, depth, p_code, p_pc, key, pos, "truncated u8") end
+        acc = sink.int(acc, fi, key, s[pos])
+        pos = pos + 1; pc = pc + 4
+      else if op == C_VARINT or op == C_ZIGZAG or op == C_STR or op == C_F64S or op == C_I32S then
+        let v, after = varint_at(s, pos, lim)
+        if after < 0 then return fail_here(frames, sp, depth, p_code, p_pc, key, pos, "bad varint") end
+        pos = after
+        if op == C_VARINT then acc = sink.int(acc, fi, key, v)
+        else if op == C_ZIGZAG then acc = sink.int(acc, fi, key, (v >> 1) ^ (0 - (v & 1)))
+        else if op == C_STR then
+          if pos + v > lim then return fail_here(frames, sp, depth, p_code, p_pc, key, pos, "text past end") end
+          acc = sink.text(acc, fi, key, s, pos, v)
+          pos = pos + v
+        else if op == C_F64S then
+          -- coarse op: one dispatch hands the sink the whole packed array, still in the input
+          if pos + v * 8 > lim then return fail_here(frames, sp, depth, p_code, p_pc, key, pos, "array past end") end
+          acc = sink.f64s(acc, fi, key, base, pos, v)
+          pos = pos + v * 8
+        else
+          if pos + v * 4 > lim then return fail_here(frames, sp, depth, p_code, p_pc, key, pos, "array past end") end
+          acc = sink.i32s(acc, fi, key, base, pos, v)
+          pos = pos + v * 4
+        end
+        pc = pc + 4
+      else if op == C_MSG then
+        -- a child machine: its own program, a slice of our bytes, its own accumulator from the sink
+        if pos + 4 > lim then return fail_here(frames, sp, depth, p_code, p_pc, key, pos, "truncated length") end
+        let n = ACT.c_read(base, pos, CT_I32)
+        if n < 0 or pos + 4 + n > lim then return fail_here(frames, sp, depth, p_code, p_pc, key, pos, "message past end") end
+        if depth > 0 then
+          if frames == nil then frames = grow.val 8
+          else if sp + 4 > frames.len then frames = grow_frames(frames, sp) end
+          frames[sp] = p_code; frames[sp + 1] = p_pc; frames[sp + 2] = p_lim; frames[sp + 3] = p_acc
+          sp = sp + 4
+        end
+        p_code = code; p_pc = pc + 4; p_lim = lim; p_acc = acc
+        depth = depth + 1
+        pos = pos + 4
+        lim = pos + n
+        acc = sink.open(acc, fi, key)
+        code = code[pc + 2]; pc = 5             -- skip the child's BEGIN: its accumulator comes from `open`
+      else if op == C_BEGIN then
+        acc = sink.root ()
+        pc = pc + 4
+      else if op == C_ATTACH then
+        acc = sink.close(acc, fi, key, done)
+        done = nil
+        pc = pc + 4
+      else
+        -- END: a machine must consume exactly its slice; then its owner resumes at ATTACH
+        if pos != lim then
+          return if depth == 0 then Outcome.Fail [ at = pos, msg = "trailing bytes", path = "" ]
+                 else fail_in(frames, sp, p_code, p_pc, pos, "message has trailing bytes") end
+        end
+        if depth == 0 then return Outcome.Ok (sink.done acc) end
+        done = acc
+        code = p_code; pc = p_pc; lim = p_lim; acc = p_acc
+        depth = depth - 1
+        if depth > 0 then
+          sp = sp - 4
+          p_code = frames[sp]; p_pc = frames[sp + 1]; p_lim = frames[sp + 2]; p_acc = frames[sp + 3]
+          frames[sp + 3] = nil
+        else
+          p_acc = nil
+        end
+      end
+    end
+    nil
+  end
+
+  -- ── sinks ──────────────────────────────────────────────────────────────────
+  -- `records`: the default; a message becomes a table with one field per schema field
+  let records = [
+    root  = fun () do [] end,
+    int   = fun (acc, i, key, v) do acc[key] = v; acc end,
+    num   = fun (acc, i, key, v) do acc[key] = v; acc end,
+    text  = fun (acc, i, key, s, pos, n) do acc[key] = s:sub(pos, n); acc end,
+    f64s  = fun (acc, i, key, base, pos, n) do acc[key] = read_f64s(base, pos, n); acc end,
+    i32s  = fun (acc, i, key, base, pos, n) do acc[key] = read_i32s(base, pos, n); acc end,
+    open  = fun (acc, i, key) do [] end,
+    close = fun (acc, i, key, child) do acc[key] = child; acc end,
+    done  = fun acc do acc end
+  ]
+
+  -- `sum`: folds every value into one number without building anything (int and text length, truncated floats,
+  -- array length plus its first element); a nested message contributes its own sum
+  let sum = [
+    root  = fun () do 0 end,
+    int   = fun (acc, i, key, v) do acc + v end,
+    num   = fun (acc, i, key, v) do acc + int v end,
+    text  = fun (acc, i, key, s, pos, n) do acc + n end,
+    f64s  = fun (acc, i, key, base, pos, n) do
+      acc + n + (if n > 0 then int (ACT.c_read(base, pos, CT_F64)) else 0 end)
+    end,
+    i32s  = fun (acc, i, key, base, pos, n) do
+      acc + n + (if n > 0 then ACT.c_read(base, pos, CT_I32) else 0 end)
+    end,
+    open  = fun (acc, i, key) do 0 end,
+    close = fun (acc, i, key, child) do acc + child end,
+    done  = fun acc do acc end
+  ]
+
+  -- `json out`: writes each message as one JSON object (and a newline after the root) into the string `out`,
+  -- straight from the input bytes
+  fun json_text(out, s, pos, n) =
+    out:byte 34
+    var k = 0
+    for k < n do
+      let c = s[pos + k]
+      if c == 34 or c == 92 then out:byte 92; out:byte c
+      else if c < 32 then out:put "\\u00"; out:byte (48 + (c >> 4)); out:byte (if (c & 15) < 10 then 48 + (c & 15) else 87 + (c & 15) end)
+      else out:byte c end
+      k = k + 1
+    end
+    out:byte 34
+  end
+
+  fun json_key(out, i, key) =
+    if i > 0 then out:byte 44 end
+    out:byte 34; out:put key; out:byte 34; out:byte 58
+  end
+
+  fun json out = [
+    root  = fun () do out:byte 123; out end,
+    int   = fun (acc, i, key, v) do json_key(out, i, key); out:put (str v); acc end,
+    num   = fun (acc, i, key, v) do json_key(out, i, key); out:put (str v); acc end,
+    text  = fun (acc, i, key, s, pos, n) do json_key(out, i, key); json_text(out, s, pos, n); acc end,
+    f64s  = fun (acc, i, key, base, pos, n) do
+      json_key(out, i, key); out:byte 91
+      var k = 0
+      for k < n do
+        if k > 0 then out:byte 44 end
+        out:put (str (ACT.c_read(base, pos + k * 8, CT_F64)))
+        k = k + 1
+      end
+      out:byte 93; acc
+    end,
+    i32s  = fun (acc, i, key, base, pos, n) do
+      json_key(out, i, key); out:byte 91
+      var k = 0
+      for k < n do
+        if k > 0 then out:byte 44 end
+        out:put (str (ACT.c_read(base, pos + k * 4, CT_I32)))
+        k = k + 1
+      end
+      out:byte 93; acc
+    end,
+    open  = fun (acc, i, key) do json_key(out, i, key); out:byte 123; acc end,
+    close = fun (acc, i, key, child) do out:byte 125; acc end,
+    done  = fun acc do out:byte 125; out:byte 10; acc end
+  ]
+
+  -- ── size and encode: the same programs, two more interpretations ───────────
+  fun varint_len v =
+    var n = 1
+    var x = v
+    for x >= 128 do x = x >> 7; n = n + 1 end
+    n
+  end
+
+  fun size_of(m, rec) =
+    let code = m.code
+    var total = 0
+    var pc = 0
+    for code[pc] != C_END do
+      let op = code[pc]; let v = rec[code[pc + 1]]
+      if op == C_U8 then total = total + 1
+      else if op == C_I32 then total = total + 4
+      else if op == C_F64 then total = total + 8
+      else if op == C_VARINT then total = total + varint_len v
+      else if op == C_ZIGZAG then total = total + varint_len (if v < 0 then ((0 - v) << 1) - 1 else v << 1 end)
+      else if op == C_STR then total = total + varint_len (v.len) + v.len
+      else if op == C_F64S then total = total + varint_len (v.len) + v.len * 8
+      else if op == C_I32S then total = total + varint_len (v.len) + v.len * 4
+      else if op == C_MSG then total = total + 4 + size_of(code[pc + 2], v) end
+      pc = pc + 3
+    end
+    total
+  end
+
+  fun put_varint(buf, pos, v) =
+    var p = pos
+    var x = v
+    for x >= 128 do ACT.c_write(buf, p, CT_U8, (x & 127) | 128); x = x >> 7; p = p + 1 end
+    ACT.c_write(buf, p, CT_U8, x)
+    p + 1
+  end
+
+  -- write `rec` as message `m` at `pos` in `buf`; returns the position after it
+  fun encode_at(m, rec, buf, pos) =
+    let code = m.code
+    var p = pos
+    var pc = 0
+    for code[pc] != C_END do
+      let op = code[pc]; let v = rec[code[pc + 1]]
+      if op == C_F64 then ACT.c_write(buf, p, CT_F64, v); p = p + 8
+      else if op == C_I32 then ACT.c_write(buf, p, CT_I32, v); p = p + 4
+      else if op == C_U8 then ACT.c_write(buf, p, CT_U8, v); p = p + 1
+      else if op == C_VARINT then p = put_varint(buf, p, v)
+      else if op == C_ZIGZAG then p = put_varint(buf, p, if v < 0 then ((0 - v) << 1) - 1 else v << 1 end)
+      else if op == C_STR then
+        p = put_varint(buf, p, v.len)
+        var i = 0
+        for i < v.len do ACT.c_write(buf, p + i, CT_U8, v[i]); i = i + 1 end
+        p = p + v.len
+      else if op == C_F64S then
+        p = put_varint(buf, p, v.len)
+        var i = 0
+        for i < v.len do ACT.c_write(buf, p + i * 8, CT_F64, v[i]); i = i + 1 end
+        p = p + v.len * 8
+      else if op == C_I32S then
+        p = put_varint(buf, p, v.len)
+        var i = 0
+        for i < v.len do ACT.c_write(buf, p + i * 4, CT_I32, v[i]); i = i + 1 end
+        p = p + v.len * 4
+      else if op == C_MSG then
+        let end_p = encode_at(code[pc + 2], v, buf, p + 4)
+        ACT.c_write(buf, p, CT_I32, end_p - p - 4)
+        p = end_p
+      end
+      pc = pc + 3
+    end
+    p
+  end
+
+  Message.decode    = fun (self, s: str) do read_with(bind(self, records), s, 0, s.len) end
+  -- decode the `len` bytes at `pos` (one message of a framed stream), without copying them out
+  Message.decode_at = fun (self, s: str, pos: int, len: int) do
+    if pos < 0 or len < 0 or pos + len > s.len then return Outcome.Fail [ at = pos, msg = "slice outside input", path = "" ] end
+    read_with(bind(self, records), s, pos, len)
+  end
+  -- read with any sink: `sink` is a table of handlers (see `records`); the result is `sink.done` of the root
+  Message.read    = fun (self, s: str, sink) do read_with(bind(self, sink), s, 0, s.len) end
+  Message.read_at = fun (self, s: str, pos: int, len: int, sink) do
+    if pos < 0 or len < 0 or pos + len > s.len then return Outcome.Fail [ at = pos, msg = "slice outside input", path = "" ] end
+    read_with(bind(self, sink), s, pos, len)
+  end
+  Message.size   = fun (self, rec) do size_of(self, rec) end
+  Message.encode = fun (self, rec) do
+    let n = size_of(self, rec)
+    let buf = ACT.c_new_raw(n, nil)
+    let end_p = encode_at(self, rec, buf, 0)
+    if end_p != n then @.error "codec: size and encode disagree" end
+    ACT.c_str(cptr buf, n)
+  end
+
+  [
+    Outcome = Outcome, Message = Message, message = message, records = records, sum = sum, json = json,
+    u8 = u8, i32 = i32, f64 = f64, varint = varint, zigzag = zigzag, text = text, f64s = f64s, i32s = i32s, msg = msg
+  ]
+end
+
+let codec = codec_module ()

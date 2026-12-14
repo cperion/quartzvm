@@ -1233,11 +1233,12 @@ c.unit bc_qasm = do
         if dd.kind == DK_TABLE then g_globals[dd.g] = mk_ptr (table_new_unrooted ())
         else if dd.kind == DK_GROW then g_globals[dd.g] = mk_ptr (grow_new(u8 (dd.arg), u32 0, null, null))
         else if dd.kind == DK_CLO then
-          let fi = asm_find_fn (dd.base.name)
+          let fnm = select(dd.base.name != null, cstr (dd.base.name), select(is_str (dd.base.v), cstr ((as_ptr ObjGrow (dd.base.v)).data), cstr ""))
+          let fi = asm_find_fn fnm
           var (ptr Proto) qp = null
           if fi >= 0 then qp = asm_fn_proto fi
-          else qp = asm_find_base_proto (dd.base.name) end
-          if qp == null then asm_die("unknown function '%s' in data clo", dd.base.name) end
+          else qp = asm_find_base_proto fnm end
+          if qp == null then asm_die("unknown function '%s' in data clo", fnm) end
           g_globals[dd.g] = mk_ptr (closure_new_upv qp)
         else
           g_globals[dd.g] = vm_getf(dd.sym, resolve_qlit (ref (dd.base)))
@@ -1513,7 +1514,10 @@ c.unit bc_qasm = do
         fprintf(op, " sym.%s\n", sym_name (dp.metas[dp.objs.data[i].mi].sym))
       else if h.type == u8 OBJ_TABLE then fputs("table ()\n", op)
       else if h.type == u8 OBJ_GROW then let gk = h.aux & u32 255; fprintf(op, "grow %s\n", gk_names[select(gk < u32 5, gk, u32 0)])
-      else if h.type == u8 OBJ_CLOSURE then fprintf(op, "clo %s\n", (obj_as ObjClosure h).proto.name)
+      else if h.type == u8 OBJ_CLOSURE then
+        let pnm = (obj_as ObjClosure h).proto.name
+        if strchr(pnm, char ".") != null then fprintf(op, "clo \"%s\"\n", pnm)
+        else fprintf(op, "clo %s\n", pnm) end
       else fputs("table ()\n", op) end
     end
     for i in range(i32 0, dp.objs.len) do

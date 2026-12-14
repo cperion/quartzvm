@@ -1,0 +1,1743 @@
+-- vm/jit/loop.qz — Version-Loop Compiler: one value model, demand-driven residual
+--
+-- The region is the cycle of already-emitted versions (`RecOp`s). One forward walk gives every register and
+-- frame slot a def with a hash-consed value number (CSE and load forwarding are lookups); frame-slot stores stay
+-- pending until something demands them (a real read, a barrier, the back edge, an exit — in its trampoline — or
+-- the clobber of their source when a later demand needs them). A backward walk from the roots (effects, exit
+-- snapshots, loop-carried inputs) marks what is needed; emission replays the decisions with the recorded registers.
+
+import lib.c
+import vm.spec.abi
+import vm.spec.jit_spec
+import vm.jit.ctx
+import vm.jit.emit
+import vm.jit.state
+
+fun emit_loop_types () = c.within do
+  define LOOP_MAX_BLOCKS = 64
+  define LOOP_MAX_OPS    = 1024
+  define LOOP_MAX_DEFS   = 4096
+  define LOOP_MAX_DEPS   = 16384
+  define LOOP_MAX_VALS   = 4096
+  define LOOP_MAX_EXITS  = 256
+  define LOOP_MAX_EXST   = 4096
+  define LOOP_MAX_ROOTS  = 8192
+  define LOOP_MAX_MATS   = 1024
+  define LOOP_MAX_FIXUPS = 256
+  define LOOP_MAX_BACK   = 16
+  define LOOP_MAX_HOIST  = 64
+  define LOOP_NLR        = 19      -- register locations: GPR `0..NREGS-1`, then XMM `NREGS..NREGS+NFREGS-1`
+
+  -- what emission does with a recorded op
+  enum LAction = [ LA_ORIG = 0, LA_HOIST = 1, LA_FWD = 2, LA_PEND = 3, LA_HOME_ST = 4, LA_HOME_LD = 5, LA_DROP = 6 ]
+  -- `DK_LPHI`: a location at an inner-loop header; its incoming defs are read from the preds' out states on demand
+  enum DefKind = [ DK_NONE = 0, DK_IN = 1, DK_OP = 2, DK_PHI = 3, DK_LPHI = 4 ]
+  enum ValKind = [ VK_NONE = 0, VK_IN = 1, VK_CONST = 2, VK_OP = 3, VK_FRESH = 4 ]
+  -- how a value is rebuilt into a register from one that already holds it (or a constant)
+  enum PlanKind = [ PK_NONE = 0, PK_MOV = 1, PK_CONST = 2, PK_BOX_INT = 3, PK_BOX_PTR = 4, PK_UNBOX_PTR = 5, PK_ZX = 6, PK_G2F = 7, PK_F2G = 8 ]
+
+  struct LBlock = [
+    ve       = ptr VEntry,
+    op0      = u16,
+    nop      = u16,
+    rpo_ord  = u8,
+    depth    = u8,
+    dom_back = u8,
+    in_deg   = u8,
+    npreds   = u8,
+    _pad     = arr u8 3,
+    preds    = arr i8 8,
+    fall_b   = i16,
+    taken_b  = i16,
+    dom      = u64,
+    code     = ptr u8
+  ]
+
+  struct LOp = [
+    rec      = RecOp,
+    meta     = UopMeta,
+    blk      = u8,
+    action   = u8,
+    plan     = u8,
+    eff      = u8,
+    src_loc  = i8,
+    src_home = u8,
+    heap     = i8,
+    _pad0    = u8,
+    mat_head = i16,
+    in_def   = arr u16 3,
+    out_def  = u16,
+    in_vn0   = u16,
+    st_vn    = u16,
+    id2      = i32,
+    gc_lm    = u32,
+    gc_rm    = u32,
+    k_plan   = u64
+  ]
+
+  -- `cp_*`: the def is a copy of the value in `cp_loc`; `pl_*`: it boxes the payload held in `pl_loc` (a home when `*_home`)
+  struct LDef = [
+    kind = u8, need = u8, loc = u8, _pad = u8, op = i16, vn = u16, dep0 = u16, ndep = u16,
+    cp_loc = i8, cp_home = u8, pl_loc = i8, pl_home = u8, cp_def = u16, pl_def = u16
+  ]
+
+  struct LVal = [
+    kind = u8, rep = u8, tpl = u16, c0 = u16, c1 = u16, c2 = u16, _pad = u16,
+    a = u64, b = u64, c = u64, k = u64, k2 = u64, ep = u32, _pad2 = u32
+  ]
+
+  -- per-path state: the def in each register, each slot's content, its pending store and the clobber point
+  -- of that store's source (`sc >= 0`: the source register was overwritten at op `sc`)
+  struct LState = [
+    g     = arr u16 LOOP_NLR,
+    _pad  = u16,
+    epoch = u32,
+    sv    = arr u16 MAX_FP_SLOTS,
+    sp    = arr i16 MAX_FP_SLOTS,
+    sc    = arr i16 MAX_FP_SLOTS
+  ]
+
+  -- a heap location: element `idx` of a grow (kind `gk`) whose base is an invariant header value
+  struct LHeap = [
+    gk = u8, rep = u8, home = i8, base_reg = i8,
+    proven = u8, _pad = u8, guard_op = i16,
+    base_vn = u16, base_slot = i16, idx = u32, w = u32
+  ]
+  define LOOP_MAX_HEAP = 32
+
+  struct LExit = [ site = Site, tptr = ptr void, tramp = ptr u8, op = i16, kind = u8, tkind = u8, st0 = u16, nst = u16, r0 = u16, nr = u16 ]
+  -- trampoline work: a pending store (`op >= 0`), a home flush (`op == -1`), or rebuilding `loc` by `plan` (`op == -2`)
+  struct LExSt = [ op = i16, slot = i16, loc = i8, plan = u8, src = i8, _pad = u8, k = u64 ]
+  struct LMat  = [ op = i16, next = i16 ]
+  struct LHoist = [ op = i16, reg = i8, ld_ptr = u8, slot = i16, fld_off = i32 ]
+  struct LFixup = [ site = Site, target_b = i16, _pad = u16 ]
+
+  struct LoopCtx = [
+    v0            = ptr VEntry,
+    v0_js         = JitState,
+    nb            = int,
+    nops          = int,
+    ndefs         = int,
+    ndeps         = int,
+    nvals         = int,
+    nexits        = int,
+    nexst         = int,
+    nroots_ex     = int,
+    nroots        = int,
+    nmats         = int,
+    nfixups       = int,
+    nback         = int,
+    nhoist        = int,
+    max_fp        = int,
+    overflow      = int,
+    homes_ok      = int,
+    epoch_ctr     = u32,
+    tpl_box_int   = u16,
+    tpl_box_ptr   = u16,
+    tpl_unbox_ptr = u16,
+    tpl_zx        = u16,
+    tpl_g2f       = u16,
+    tpl_f2g       = u16,
+    tpl_get_field = u16,
+    hdr_code      = ptr u8,
+    blocks        = arr LBlock LOOP_MAX_BLOCKS,
+    rpo           = arr u8 LOOP_MAX_BLOCKS,
+    ops           = arr LOp LOOP_MAX_OPS,
+    defs          = arr LDef LOOP_MAX_DEFS,
+    deps          = arr u16 LOOP_MAX_DEPS,
+    vals          = arr LVal LOOP_MAX_VALS,
+    exits         = arr LExit LOOP_MAX_EXITS,
+    exst          = arr LExSt LOOP_MAX_EXST,
+    roots_ex      = arr u16 LOOP_MAX_ROOTS,
+    roots         = arr u16 LOOP_MAX_ROOTS,
+    mats          = arr LMat LOOP_MAX_MATS,
+    fixups        = arr LFixup LOOP_MAX_FIXUPS,
+    hoists        = arr LHoist LOOP_MAX_HOIST,
+    st            = LState,
+    fall_out      = arr LState LOOP_MAX_BLOCKS,
+    tk_out        = arr LState LOOP_MAX_BLOCKS,
+    has_out       = arr u8 LOOP_MAX_BLOCKS,
+    has_tk        = arr u8 LOOP_MAX_BLOCKS,
+    valid_out     = arr u32 LOOP_MAX_BLOCKS,
+    valid_tk      = arr u32 LOOP_MAX_BLOCKS,
+    lphi0         = arr u16 LOOP_MAX_BLOCKS,
+    wreg          = arr u8 LOOP_NLR,
+    wslot         = arr u8 MAX_FP_SLOTS,
+    back_g        = arr (arr u16 LOOP_NLR) LOOP_MAX_BACK,
+    back_sv       = arr (arr u16 MAX_FP_SLOTS) LOOP_MAX_BACK,
+    v0_fp_live    = arr u8 MAX_FP_SLOTS,
+    home          = arr i8 MAX_FP_SLOTS,
+    home_rep      = arr u8 MAX_FP_SLOTS,
+    is_home_reg   = arr u8 LOOP_NLR,
+    home_slot     = arr i16 LOOP_NLR,
+    box_homes     = u32,
+    in_vn         = arr u16 LOOP_NLR,
+    slot_in_vn    = arr u16 MAX_FP_SLOTS,
+    inv_reg       = arr u8 LOOP_NLR,
+    inv_slot      = arr u8 MAX_FP_SLOTS,
+    slot_rep_hint = arr u8 MAX_FP_SLOTS,
+    alias_slot    = arr i16 LOOP_NLR,
+    wl            = arr u16 LOOP_MAX_DEFS,
+    nwl           = int,
+    heap          = arr LHeap LOOP_MAX_HEAP,
+    nheap         = int,
+    is_func       = u8,
+    has_call      = u8,
+    has_self_rec  = u8,
+    is_pure       = u8,
+    can_compact   = u8,
+    _fpad         = arr u8 3,
+    orig_nlocals  = u16,
+    orig_ext      = u16,
+    compact_n     = u16,
+    _fpad2        = u16,
+    slot_map          = arr i16 MAX_FP_SLOTS,
+    compact_orig      = arr i16 MAX_FP_SLOTS,
+    orig_ves          = arr (ptr VEntry) LOOP_MAX_BLOCKS,
+    norig_ves         = int
+  ]
+
+  static fun is_prologue_id(id: int): int =
+    if id == UOP_PROLOGUE then return 1 end
+    let st = UOP_PROLOGUE_1 - UOP_PROLOGUE_0
+    int (id >= UOP_PROLOGUE_0 and id <= UOP_PROLOGUE_8 and (id - UOP_PROLOGUE_0) % st == 0)
+  end
+
+  static fun is_ret_id(id: int): int =
+    int (id == UOP_RET or id == UOP_RET_0 or id == UOP_RET_PASS)
+  end
+
+  static fun is_func_call_id(id: int): int =
+    int (id == UOP_CALL_STATIC or id == UOP_TAILCALL_STATIC)
+  end
+
+  static fun is_epoch_fp(id: int): int =
+    int (id == UOP_SAVE_EPOCH_FP or id == UOP_CHECK_EPOCH_FP)
+  end
+
+  static fun is_err_only_stub(tk: u8, tp: ptr void): int =
+    if tk != u8 RL_STUB or tp == null then return 0 end
+    let k = int (((ptr StubInfo) tp).kind)
+    int (k == SK_ERR_STACK or k == SK_ERR_BOUNDS or k == SK_ERR_HOLE or k == SK_ERR_NULL)
+  end
+
+  static fun is_ext_a_gc_op(id: int): int =
+    int ((id >= UOP_ALLOC_TABLE and id < UOP_ALLOC_TABLE + NREGS) or
+         (id >= UOP_ALLOC_TABLE_S0 and id < UOP_ALLOC_TABLE_S0 + NREGS) or
+         (id >= UOP_ALLOC_TABLE_S1 and id < UOP_ALLOC_TABLE_S1 + NREGS) or
+         (id >= UOP_ALLOC_GROW and id < UOP_ALLOC_GROW + NREGS) or
+         (id >= UOP_ALLOC_GROW_S0 and id < UOP_ALLOC_GROW_S0 + NREGS) or
+         (id >= UOP_ALLOC_GROW_S1 and id < UOP_ALLOC_GROW_S1 + NREGS))
+  end
+
+  var (ptr LoopCtx) g_lctx = null
+  var (ptr LoopCtx) g_tmp_blocks_owner = null
+
+  static fun get_lctx(): ptr LoopCtx =
+    if NREGS + NFREGS != LOOP_NLR then fatal "loop: LOOP_NLR != NREGS + NFREGS" end
+    if g_lctx == null then
+      g_lctx = (ptr LoopCtx) (jit_alloc (sizeof LoopCtx))
+    end
+    memset(g_lctx, 0, sizeof LoopCtx)
+    g_lctx
+  end
+
+  static fun ensure_tmp_bufs(): void =
+    if g_tmp_blocks_owner == null then
+      g_tmp_blocks_owner = (ptr LoopCtx) (jit_alloc (sizeof LoopCtx))
+    end
+  end
+
+  static fun get_tmp_blocks(): ptr LBlock =
+    ensure_tmp_bufs ()
+    g_tmp_blocks_owner.blocks
+  end
+  static fun get_tmp_ops(): ptr LOp =
+    ensure_tmp_bufs ()
+    g_tmp_blocks_owner.ops
+  end
+
+  static fun decode_uop(id: int, out: ptr UopMeta): void =
+    JIT_SPEC.emit_uop_decode id out
+  end
+
+  static fun encode_uop(tpl_idx: u16, dst: int, s0: int, s1: int, s2: int): int =
+    var int res = -1
+    JIT_SPEC.emit_uop_encode tpl_idx dst s0 s1 s2 res
+    res
+  end
+end
+fun emit_loop_dag () = c.within do
+  static fun is_special_fp(id: int): int =
+    int ((id >= UOP_LOAD_FP_UPV and id < UOP_LOAD_FP_UPV + NREGS) or
+         (id >= UOP_COPY_FP_FIELD and id < UOP_COPY_FP_FIELD + NREGS) or
+         (id >= UOP_GROW_PUSH_VAL_FP and id < UOP_GROW_PUSH_VAL_FP + NREGS) or
+         id == UOP_CHECK_EPOCH_FP or id == UOP_SAVE_EPOCH_FP)
+  end
+
+  static fun region_in_scope(v0: ptr VEntry, v0_green: int, nxt: ptr VEntry, is_func: int): int =
+    if nxt == null or nxt.ops == null or nxt.nops == u16 0 then
+      if is_func == 0 and nxt == v0 then return 1 end
+      return 0
+    end
+    if is_func != 0 then
+      if (nxt.flags & u8 VE_IS_ENTRY) != u8 0 then return 0 end
+      if nxt.proto == null or v0_green != 0 or nxt.idepth > v0.idepth or nxt.proto == v0.proto then return 1 end
+      return 0
+    end
+    if nxt == v0 then return 1 end
+    if nxt.proto == null then return 1 end
+    if v0_green != 0 then return 1 end
+    if nxt.idepth > v0.idepth then return 1 end
+    if nxt.proto.clo_live != null and (nxt.proto.clo_live[nxt.pc] & u8 PCF_IN_LOOP) != u8 0 then return 1 end
+    0
+  end
+
+  static fun region_op_allowed(sid: int, is_func: int): int =
+    if is_func == 0 then
+      if sid == UOP_CALL_STATIC or sid == UOP_CALL_C or sid == UOP_CALL_CFUNC or sid == UOP_TAILCALL_STATIC or
+         (sid >= UOP_CALL_CLO and sid < UOP_CALL_CLO + NREGS) or (sid >= UOP_CALL_DYN and sid < UOP_CALL_DYN + NREGS) or
+         (sid >= UOP_CALL_META and sid < UOP_CALL_META + NREGS) or (sid >= UOP_TAILCALL_CLO and sid < UOP_TAILCALL_CLO + NREGS) or
+         (sid >= UOP_TAILCALL_DYN and sid < UOP_TAILCALL_DYN + NREGS) or sid == UOP_RET or sid == UOP_RET_0 then return 0 end
+      return 1
+    end
+    if sid == UOP_CALL_C or sid == UOP_CALL_CFUNC or
+       (sid >= UOP_CALL_CLO and sid < UOP_CALL_CLO + NREGS) or (sid >= UOP_CALL_DYN and sid < UOP_CALL_DYN + NREGS) or
+       (sid >= UOP_CALL_META and sid < UOP_CALL_META + NREGS) or (sid >= UOP_TAILCALL_CLO and sid < UOP_TAILCALL_CLO + NREGS) or
+       (sid >= UOP_TAILCALL_DYN and sid < UOP_TAILCALL_DYN + NREGS) or
+       (sid >= UOP_RET_2 and sid <= UOP_RET_8) then return 0 end
+    if is_special_fp sid != 0 and is_epoch_fp sid == 0 then return 0 end
+    1
+  end
+
+  static fun loop_add_pred(lc: ptr LoopCtx, dst_b: int, src_b: int): void =
+    if dst_b < 0 or dst_b >= lc.nb then return end
+    let bd = ref (lc.blocks[dst_b])
+    for i in range(0, int (bd.npreds)) do
+      if int (bd.preds[i]) == src_b then return end
+    end
+    if int (bd.npreds) < 8 then
+      bd.preds[int (bd.npreds)] = i8 src_b
+      bd.npreds = bd.npreds + u8 1
+    end
+    bd.in_deg = bd.in_deg + u8 1
+  end
+
+  static fun loop_dfs_rpo(lc: ptr LoopCtx, b: int, vis: ptr u8, post: ptr u8, np: ptr int): void =
+    if b < 0 or b >= lc.nb or vis[b] != u8 0 then return end
+    vis[b] = u8 1
+    let tb = int (lc.blocks[b].taken_b)
+    let fb = int (lc.blocks[b].fall_b)
+    if tb >= 0 then loop_dfs_rpo(lc, tb, vis, post, np) end
+    if fb >= 0 then loop_dfs_rpo(lc, fb, vis, post, np) end
+    -- Also visit any `RL_VE` guard bail target inside `b` (desugared GuardTree arms)
+    let o0 = int (lc.blocks[b].op0); let on = int (lc.blocks[b].nop)
+    for k in range(o0, o0 + on) do
+      let op = ref (lc.ops[k])
+      if op.rec.b_kind == u8 RL_VE and op.rec.b_ptr != null then
+        let gb = int (uintptr (op.rec.b_ptr)) - 1
+        if gb >= 0 and gb < lc.nb then loop_dfs_rpo(lc, gb, vis, post, np) end
+      end
+    end
+    post[np[0]] = u8 b
+    np[0] = np[0] + 1
+  end
+
+  static fun region_rebuild_cfg(lc: ptr LoopCtx): int =
+    for b in range(0, lc.nb) do
+      let bl = ref (lc.blocks[b])
+      bl.npreds = u8 0; bl.in_deg = u8 0; bl.depth = u8 1; bl.dom_back = u8 0; bl.code = null
+      let o0 = int (bl.op0); let on = int (bl.nop)
+      for oi in range(o0, o0 + on) do lc.ops[oi].blk = u8 b end
+    end
+    for b in range(0, lc.nb) do
+      let fb = int (lc.blocks[b].fall_b)
+      let tb = int (lc.blocks[b].taken_b)
+      if fb >= 0 then loop_add_pred(lc, fb, b) end
+      if tb >= 0 then loop_add_pred(lc, tb, b) end
+    end
+    var (arr u8 LOOP_MAX_BLOCKS) vis = zero
+    var (arr u8 LOOP_MAX_BLOCKS) post = zero
+    var int np = 0
+    loop_dfs_rpo(lc, 0, vis, post, ref np)
+    if np <= 0 then return 0 end
+    for k in range(0, np) do
+      let b = int (post[np - 1 - k])
+      lc.rpo[k] = u8 b
+      lc.blocks[b].rpo_ord = u8 k
+    end
+    if np != lc.nb then return 0 end
+
+    let all_mask = select(lc.nb == 64, ~u64 0, (u64 1 << u64 (lc.nb)) - u64 1)
+    lc.blocks[0].dom = u64 1
+    for b in range(1, lc.nb) do lc.blocks[b].dom = all_mask end
+    var int changed = 1
+    for iter in range(0, 16) do
+      if changed == 0 then break () end
+      changed = 0
+      for k in range(1, lc.nb) do
+        let b = int (lc.rpo[k])
+        var u64 nd = all_mask
+        for p in range(0, int (lc.blocks[b].npreds)) do
+          let pb = int (lc.blocks[b].preds[p])
+          nd = nd & lc.blocks[pb].dom
+        end
+        nd = nd | (u64 1 << u64 b)
+        if nd != lc.blocks[b].dom then lc.blocks[b].dom = nd; changed = 1 end
+      end
+    end
+    var u64 db_mask = all_mask
+    var int nback = 0
+    for b in range(0, lc.nb) do
+      if lc.blocks[b].fall_b == i16 0 or lc.blocks[b].taken_b == i16 0 then
+        db_mask = db_mask & lc.blocks[b].dom
+        nback = nback + 1
+      end
+      let fb = int (lc.blocks[b].fall_b); let tb = int (lc.blocks[b].taken_b)
+      if fb > 0 and lc.blocks[b].rpo_ord >= lc.blocks[fb].rpo_ord then
+        lc.blocks[b].depth = u8 8; lc.blocks[fb].depth = u8 8
+      end
+      if tb > 0 and lc.blocks[b].rpo_ord >= lc.blocks[tb].rpo_ord then
+        lc.blocks[b].depth = u8 8; lc.blocks[tb].depth = u8 8
+      end
+    end
+    if lc.is_func == u8 0 and nback == 0 then return 0 end
+    if nback == 0 then db_mask = u64 0 end
+    for b in range(0, lc.nb) do
+      lc.blocks[b].dom_back = u8 (int ((db_mask & (u64 1 << u64 b)) != u64 0))
+    end
+    1
+  end
+
+  static fun region_coalesce_linear(lc: ptr LoopCtx): void =
+    if lc.nb <= 1 then return end
+    var (arr u8 LOOP_MAX_BLOCKS) no_merge = zero
+    for oi in range(0, lc.nops) do
+      let op = ref (lc.ops[oi])
+      if op.rec.b_kind == u8 RL_VE and op.rec.b_ptr != null then
+        let gb = int (uintptr (op.rec.b_ptr)) - 1
+        if gb >= 0 and gb < lc.nb then no_merge[gb] = u8 1 end
+      end
+    end
+    var (arr u8 LOOP_MAX_BLOCKS) is_merged = zero
+    var int any = 0
+    for b in range(0, lc.nb) do
+      if lc.blocks[b].nop == u16 0 then continue () end
+      let last = ref (lc.ops[int (lc.blocks[b].op0) + int (lc.blocks[b].nop) - 1])
+      if last.meta.cls == u8 UC_JMP and lc.blocks[b].taken_b < i16 0 then
+        let fb = int (lc.blocks[b].fall_b)
+        if fb > 0 and fb != b and lc.blocks[fb].npreds == u8 1 and lc.blocks[fb].in_deg == u8 1 and
+           no_merge[fb] == u8 0 and lc.blocks[fb].nop > u16 0 then
+          is_merged[fb] = u8 1
+          any = 1
+        end
+      end
+    end
+    if any == 0 then return end
+    let tb_buf = get_tmp_blocks ()
+    let to_buf = get_tmp_ops ()
+    var (arr i16 LOOP_MAX_BLOCKS) old_to_new = zero
+    for i in range(0, LOOP_MAX_BLOCKS) do old_to_new[i] = i16 (-1) end
+    var int new_nb = 0; var int new_nops = 0
+    for head in range(0, lc.nb) do
+      if is_merged[head] != u8 0 then continue () end
+      let nbi = new_nb; new_nb = new_nb + 1
+      old_to_new[head] = i16 nbi
+      tb_buf[nbi] = lc.blocks[head]
+      tb_buf[nbi].op0 = u16 new_nops
+      var int cur = head
+      var int cnt = 0
+      for step in range(0, LOOP_MAX_BLOCKS) do
+        let co0 = int (lc.blocks[cur].op0); let con = int (lc.blocks[cur].nop)
+        let nxt = int (lc.blocks[cur].fall_b)
+        let tail_merge = int (con > 0 and lc.blocks[cur].taken_b < i16 0 and lc.ops[co0 + con - 1].meta.cls == u8 UC_JMP and nxt >= 0 and nxt < lc.nb and is_merged[nxt] != u8 0)
+        let copy_n = select(tail_merge != 0, con - 1, con)
+        for oi in range(co0, co0 + copy_n) do
+          to_buf[new_nops] = lc.ops[oi]
+          to_buf[new_nops].blk = u8 nbi
+          new_nops = new_nops + 1
+          cnt = cnt + 1
+        end
+        if tail_merge != 0 then
+          old_to_new[nxt] = i16 nbi
+          cur = nxt
+        else
+          tb_buf[nbi].fall_b = lc.blocks[cur].fall_b
+          tb_buf[nbi].taken_b = lc.blocks[cur].taken_b
+          break ()
+        end
+      end
+      tb_buf[nbi].nop = u16 cnt
+    end
+    for nbi in range(0, new_nb) do
+      let fb = int (tb_buf[nbi].fall_b)
+      let tb = int (tb_buf[nbi].taken_b)
+      if fb >= 0 then tb_buf[nbi].fall_b = old_to_new[fb] end
+      if tb >= 0 then tb_buf[nbi].taken_b = old_to_new[tb] end
+      let o0 = int (tb_buf[nbi].op0); let on = int (tb_buf[nbi].nop)
+      for oi in range(o0, o0 + on) do
+        let op = ref (to_buf[oi])
+        let cls = int (op.meta.cls)
+        if op.rec.t_kind == u8 RL_VE and op.rec.t_ptr != null and is_func_call_id (int (op.rec.id)) == 0 then
+          if (cls == UC_JMP and tb_buf[nbi].fall_b >= i16 0) or (cls == UC_BRANCH and tb_buf[nbi].taken_b >= i16 0) then
+            let ob = int (uintptr (op.rec.t_ptr)) - 1
+            if ob >= 0 and ob < lc.nb and old_to_new[ob] >= i16 0 then
+              op.rec.t_ptr = (ptr void) (uintptr (int (old_to_new[ob]) + 1))
+            end
+          end
+        end
+      end
+    end
+    lc.nb = new_nb; lc.nops = new_nops
+    memcpy(lc.blocks, tb_buf, usize new_nb * sizeof LBlock)
+    memcpy(lc.ops, to_buf, usize new_nops * sizeof LOp)
+    void (region_rebuild_cfg lc)
+  end
+
+  static fun region_extract_dag(lc: ptr LoopCtx, v0: ptr VEntry, is_func: int): int =
+    if v0 == null or v0.ops == null or v0.nops == u16 0 then return 0 end
+    lc.is_func = u8 is_func
+    lc.has_call = u8 0; lc.has_self_rec = u8 0; lc.is_pure = u8 1; lc.can_compact = u8 0
+    lc.orig_nlocals = u16 0; lc.orig_ext = u16 0; lc.compact_n = u16 0
+    lc.norig_ves = 0
+    lc.v0 = v0
+    js_unpack(ref (lc.v0_js), v0.snap)
+    let v0_green = has_any_green (ref (lc.v0_js))
+
+    -- Forward BFS over `VEntry`s reachable from `v0` (intra-function only when `is_func != 0`)
+    var (arr (ptr VEntry) LOOP_MAX_BLOCKS) fwd = zero
+    var int nfwd = 1
+    fwd[0] = v0
+    var int qh = 0
+    for qh < nfwd do
+      let u = fwd[qh]; qh = qh + 1
+      if u.ops == null then continue () end
+      for i in range(0, int (u.nops)) do
+        let rop = ref (u.ops[i])
+        let sid = int (rop.id)
+        if rop.t_kind == u8 RL_VE and rop.t_ptr != null and is_func_call_id sid == 0 then
+          let nxt = (ptr VEntry) (rop.t_ptr)
+          if region_in_scope(v0, v0_green, nxt, is_func) != 0 then
+            var int seen = 0
+            for k in range(0, nfwd) do if fwd[k] == nxt then seen = 1; break () end end
+            if seen == 0 and nfwd < LOOP_MAX_BLOCKS then fwd[nfwd] = nxt; nfwd = nfwd + 1 end
+          end
+        end
+        if rop.b_kind == u8 RL_GTREE and rop.b_ptr != null then
+          let gt = (ptr GuardTree) (rop.b_ptr)
+          for g in range(0, int (gt.n)) do
+            let nxt = gt.target_ves[g]
+            if region_in_scope(v0, v0_green, nxt, is_func) != 0 then
+              var int seen = 0
+              for k in range(0, nfwd) do if fwd[k] == nxt then seen = 1; break () end end
+              if seen == 0 and nfwd < LOOP_MAX_BLOCKS then fwd[nfwd] = nxt; nfwd = nfwd + 1 end
+            end
+          end
+        end
+      end
+    end
+
+    -- Backward BFS over `fwd[0..nfwd-1]` from `v0` (loops) or hot exits `RET*` / `TAILCALL_STATIC` (functions)
+    var (arr u8 LOOP_MAX_BLOCKS) can_ret = zero
+    var (arr u8 LOOP_MAX_BLOCKS) rq = zero
+    var int rh = 0; var int rt = 0
+    for i in range(0, nfwd) do
+      let u = fwd[i]
+      if u.ops == null then continue () end
+      if is_func != 0 then
+        for k in range(0, int (u.nops)) do
+          let rop = ref (u.ops[k])
+          if rop.t_kind == u8 RL_STUB and rop.t_ptr != null and
+             ((ptr StubInfo) (rop.t_ptr)).kind == u8 SK_RETURN then
+            return 0
+          end
+        end
+      end
+      var int seed = 0
+      for k in range(0, int (u.nops)) do
+        let rop = ref (u.ops[k])
+        let sid = int (rop.id)
+        if is_func != 0 then
+          if is_ret_id sid != 0 or sid == UOP_TAILCALL_STATIC then seed = 1; break () end
+        else
+          if rop.t_kind == u8 RL_VE and (ptr VEntry) (rop.t_ptr) == v0 then seed = 1; break () end
+          if rop.b_kind == u8 RL_GTREE and rop.b_ptr != null then
+            let gt = (ptr GuardTree) (rop.b_ptr)
+            for g in range(0, int (gt.n)) do if gt.target_ves[g] == v0 then seed = 1; break () end end
+            if seed != 0 then break () end
+          end
+        end
+      end
+      if seed != 0 then can_ret[i] = u8 1; rq[rt] = u8 i; rt = rt + 1 end
+    end
+    if rt == 0 then return 0 end
+    for rh < rt do
+      let w_ve = fwd[int (rq[rh])]; rh = rh + 1
+      for i in range(0, nfwd) do
+        if can_ret[i] != u8 0 then continue () end
+        let u = fwd[i]
+        if u.ops == null then continue () end
+        var int hits_w = 0
+        for k in range(0, int (u.nops)) do
+          let rop = ref (u.ops[k])
+          let sid = int (rop.id)
+          if rop.t_kind == u8 RL_VE and (ptr VEntry) (rop.t_ptr) == w_ve and is_func_call_id sid == 0 then
+            hits_w = 1; break ()
+          end
+          if rop.b_kind == u8 RL_GTREE and rop.b_ptr != null then
+            let gt = (ptr GuardTree) (rop.b_ptr)
+            for g in range(0, int (gt.n)) do if gt.target_ves[g] == w_ve then hits_w = 1; break () end end
+            if hits_w != 0 then break () end
+          end
+        end
+        if hits_w != 0 then can_ret[i] = u8 1; rq[rt] = u8 i; rt = rt + 1 end
+      end
+    end
+    if can_ret[0] == u8 0 then return 0 end
+
+    -- Materialize closed `LBlock`s and flatten `RecOp`s (mapping `VEntry* -> block_idx`)
+    var (arr i16 LOOP_MAX_BLOCKS) fwd_to_blk = zero
+    lc.nb = 0
+    for i in range(0, nfwd) do
+      if can_ret[i] != u8 0 then
+        fwd_to_blk[i] = i16 (lc.nb)
+        lc.orig_ves[lc.nb] = fwd[i]
+        lc.blocks[lc.nb].ve = fwd[i]
+        lc.blocks[lc.nb].fall_b = i16 (-1)
+        lc.blocks[lc.nb].taken_b = i16 (-1)
+        lc.blocks[lc.nb].depth = u8 1
+        lc.nb = lc.nb + 1
+      else
+        fwd_to_blk[i] = i16 (-1)
+      end
+    end
+    lc.norig_ves = lc.nb
+
+    lc.nops = 0
+    for b in range(0, lc.nb) do
+      let ve = lc.blocks[b].ve
+      lc.blocks[b].op0 = u16 (lc.nops)
+      var int cnt = 0
+      for i in range(0, int (ve.nops)) do
+        let src_r = ref (ve.ops[i])
+        let sid = int (src_r.id)
+        if region_op_allowed(sid, is_func) == 0 then return 0 end
+        if lc.nops >= LOOP_MAX_OPS then return 0 end
+        let op = ref (lc.ops[lc.nops])
+        op.rec = src_r[0]
+        decode_uop(sid, ref (op.meta))
+        op.blk = u8 b; op.action = u8 LA_ORIG
+        if is_func_call_id sid != 0 then
+          lc.has_call = u8 1
+          if op.rec.t_kind == u8 RL_VE and (ptr VEntry) (op.rec.t_ptr) == v0 then lc.has_self_rec = u8 1 end
+        else if op.rec.t_kind == u8 RL_VE and op.rec.t_ptr != null then
+          -- Resolve internal `RL_VE` targets (never rewrite CALL_STATIC/TAILCALL_STATIC callee links)
+          var int tb = -1
+          for j in range(0, nfwd) do
+            if fwd[j] == (ptr VEntry) (op.rec.t_ptr) then tb = int (fwd_to_blk[j]); break () end
+          end
+          if tb >= 0 then
+            if op.meta.cls == u8 UC_JMP then lc.blocks[b].fall_b = i16 tb
+            else if op.meta.cls == u8 UC_BRANCH then lc.blocks[b].taken_b = i16 tb end
+            op.rec.t_ptr = (ptr void) (uintptr (tb + 1))
+          end
+        end
+        lc.nops = lc.nops + 1
+        cnt = cnt + 1
+      end
+      lc.blocks[b].nop = u16 cnt
+    end
+
+    if region_rebuild_cfg lc == 0 then return 0 end
+    region_coalesce_linear lc
+    1
+  end
+
+  static fun loop_extract_dag(lc: ptr LoopCtx, v0: ptr VEntry): int =
+    region_extract_dag(lc, v0, 0)
+  end
+
+end
+fun emit_loop_vals () = c.within do
+  -- ── Values: hash-consed, so equal computations get equal numbers (0 = unknown, never equal) ──
+  static fun lv_key(lc: ptr LoopCtx, key: ptr LVal): u16 =
+    if key.kind != u8 VK_FRESH then
+      for i in range(1, lc.nvals) do
+        let v = ref (lc.vals[i])
+        if v.kind == key.kind and v.rep == key.rep and v.tpl == key.tpl and v.c0 == key.c0 and v.c1 == key.c1 and v.c2 == key.c2 and
+           v.a == key.a and v.b == key.b and v.c == key.c and v.k == key.k and v.k2 == key.k2 and v.ep == key.ep then return u16 i end
+      end
+    end
+    if lc.nvals >= LOOP_MAX_VALS then return u16 0 end
+    if lc.nvals == 0 then lc.nvals = 1 end
+    let id = lc.nvals
+    lc.nvals = lc.nvals + 1
+    memcpy(ref (lc.vals[id]), key, sizeof LVal)
+    u16 id
+  end
+
+  static fun lv_simple(lc: ptr LoopCtx, kind: u8, rep: u8, tpl: u16, x: u16, k: u64): u16 =
+    var LVal key = zero
+    key.kind = kind; key.rep = rep; key.tpl = tpl; key.c0 = x; key.k = k
+    lv_key(lc, ref key)
+  end
+
+  static fun lv_fresh(lc: ptr LoopCtx, rep: u8): u16 = lv_simple(lc, u8 VK_FRESH, rep, u16 0, u16 0, u64 0)
+
+  static fun lv_const(lc: ptr LoopCtx, k: u64, rep: u8): u16 = lv_simple(lc, u8 VK_CONST, rep, u16 0, u16 0, k)
+
+  static fun lv_op1(lc: ptr LoopCtx, tpl: u16, x: u16, rep: u8): u16 = lv_simple(lc, u8 VK_OP, rep, tpl, x, u64 0)
+
+  -- Representation changes, with the inverse pairs and constants folded
+  static fun lv_conv(lc: ptr LoopCtx, tpl: u16, x: u16): u16 =
+    if x == u16 0 then return u16 0 end
+    let xv = ref (lc.vals[int x])
+    if tpl == lc.tpl_zx then
+      if xv.kind == u8 VK_OP and xv.tpl == lc.tpl_box_int then return xv.c0 end
+      if xv.kind == u8 VK_CONST and xv.rep == u8 REP_BOX and is_int (xv.k) then return lv_const(lc, u64 (u32 (as_int (xv.k))), u8 REP_INT) end
+      return lv_op1(lc, tpl, x, u8 REP_INT)
+    else if tpl == lc.tpl_unbox_ptr then
+      if xv.kind == u8 VK_OP and xv.tpl == lc.tpl_box_ptr then return xv.c0 end
+      if xv.kind == u8 VK_CONST and xv.rep == u8 REP_BOX and is_ptr (xv.k) then return lv_const(lc, u64 (uintptr (as_hdr (xv.k))), u8 REP_PTR) end
+      return lv_op1(lc, tpl, x, u8 REP_PTR)
+    else if tpl == lc.tpl_g2f then
+      if xv.kind == u8 VK_OP and xv.tpl == lc.tpl_f2g then return xv.c0 end
+      if xv.kind == u8 VK_CONST and xv.rep == u8 REP_BOX and is_dbl (xv.k) then return lv_const(lc, xv.k, u8 REP_F) end
+      return lv_op1(lc, tpl, x, u8 REP_F)
+    else if tpl == lc.tpl_box_int then
+      if xv.kind == u8 VK_CONST and xv.rep == u8 REP_BOX then return lv_const(lc, mk_int (i32 (u32 (xv.k))), u8 REP_BOX) end
+      return lv_op1(lc, tpl, x, u8 REP_BOX)
+    else if tpl == lc.tpl_box_ptr then
+      if xv.kind == u8 VK_OP and xv.tpl == lc.tpl_unbox_ptr then return xv.c0 end
+      return lv_op1(lc, tpl, x, u8 REP_BOX)
+    end
+    lv_op1(lc, tpl, x, u8 REP_BOX)
+  end
+
+  -- ── Defs: one per value instance in a location; `deps` are what emitting it reads ──
+  static fun ld_new(lc: ptr LoopCtx, kind: u8, loc: int, op: int, vn: u16): u16 =
+    if lc.ndefs >= LOOP_MAX_DEFS then lc.overflow = 1; return u16 0 end
+    if lc.ndefs == 0 then lc.ndefs = 1 end
+    let id = lc.ndefs
+    lc.ndefs = lc.ndefs + 1
+    let d = ref (lc.defs[id])
+    d.kind = kind; d.need = u8 0; d.loc = u8 loc; d.op = i16 op; d.vn = vn
+    d.dep0 = u16 (lc.ndeps); d.ndep = u16 0
+    d.cp_loc = i8 (-1); d.cp_home = u8 0; d.pl_loc = i8 (-1); d.pl_home = u8 0; d.cp_def = u16 0; d.pl_def = u16 0
+    u16 id
+  end
+
+  -- deps of a def must be added right after `ld_new` (they are a contiguous range)
+  static fun ld_dep(lc: ptr LoopCtx, d: u16, dep: u16): void =
+    if d == u16 0 or dep == u16 0 then return end
+    if lc.ndeps >= LOOP_MAX_DEPS then lc.overflow = 1; return end
+    lc.deps[lc.ndeps] = dep
+    lc.ndeps = lc.ndeps + 1
+    lc.defs[int d].ndep = lc.defs[int d].ndep + u16 1
+  end
+
+  static fun lroot(lc: ptr LoopCtx, d: u16): void =
+    if d == u16 0 then return end
+    if lc.nroots >= LOOP_MAX_ROOTS then lc.overflow = 1; return end
+    lc.roots[lc.nroots] = d
+    lc.nroots = lc.nroots + 1
+  end
+
+  static fun lroot_ex(lc: ptr LoopCtx, d: u16): void =
+    if d == u16 0 then return end
+    if lc.nroots_ex >= LOOP_MAX_ROOTS then lc.overflow = 1; return end
+    lc.roots_ex[lc.nroots_ex] = d
+    lc.nroots_ex = lc.nroots_ex + 1
+  end
+
+  static fun loc_of(r: i8, flags: u8, fbit: u8): int =
+    if r < i8 0 then return -1 end
+    select((flags & fbit) != u8 0, int NREGS + int r, int r)
+  end
+
+  static fun def_vn(lc: ptr LoopCtx, d: u16): u16 =
+    if d == u16 0 then return u16 0 end
+    lc.defs[int d].vn
+  end
+
+  static fun is_fp_store_id(id: int, base: int, n: int): int = int (id >= base and id < base + n)
+
+  static fun reg_of(L: int): int = select(L >= int NREGS, L - int NREGS, L)
+
+  static fun max0(x: int): int = select(x < 0, 0, x)
+
+  -- element kind of a grow access (-1: not an element access)
+  static fun grow_gk(id: int): int =
+    if id >= UOP_GROW_LEN and id < UOP_GROW_LEN + NREGS_SQ then return -1 end
+    if (id >= UOP_GROW_GET_I32 and id < UOP_GROW_GET_I32 + NREGS * NREGS_SQ) or
+       (id >= UOP_GROW_GET_I32_NB and id < UOP_GROW_GET_I32_NB + NREGS * NREGS_SQ) or
+       (id >= UOP_GROW_SET_I32 and id < UOP_GROW_SET_I32 + NREGS * NREGS_SQ) or
+       (id >= UOP_GROW_SET_I32_NB and id < UOP_GROW_SET_I32_NB + NREGS * NREGS_SQ) or
+       (id >= UOP_GROW_SET_I32_K and id < UOP_GROW_SET_I32_K + NREGS_SQ) or
+       (id >= UOP_GROW_SET_I32_K_NB and id < UOP_GROW_SET_I32_K_NB + NREGS_SQ) then return GK_I32 end
+    if (id >= UOP_GROW_GET_F64 and id < UOP_GROW_GET_F64 + NFREGS * NREGS_SQ) or
+       (id >= UOP_GROW_GET_F64_NB and id < UOP_GROW_GET_F64_NB + NFREGS * NREGS_SQ) or
+       (id >= UOP_GROW_SET_F64 and id < UOP_GROW_SET_F64 + NREGS_SQ * NFREGS) or
+       (id >= UOP_GROW_SET_F64_NB and id < UOP_GROW_SET_F64_NB + NREGS_SQ * NFREGS) then return GK_F64 end
+    if (id >= UOP_GROW_GET_U8 and id < UOP_GROW_GET_U8 + NREGS * NREGS_SQ) or
+       (id >= UOP_GROW_GET_U8_NB and id < UOP_GROW_GET_U8_NB + NREGS * NREGS_SQ) or
+       (id >= UOP_GROW_SET_U8 and id < UOP_GROW_SET_U8 + NREGS * NREGS_SQ) or
+       (id >= UOP_GROW_SET_U8_NB and id < UOP_GROW_SET_U8_NB + NREGS * NREGS_SQ) or
+       (id >= UOP_GROW_SET_U8_K and id < UOP_GROW_SET_U8_K + NREGS_SQ) or
+       (id >= UOP_GROW_SET_U8_K_NB and id < UOP_GROW_SET_U8_K_NB + NREGS_SQ) then return GK_U8 end
+    GK_VAL
+  end
+end
+
+fun emit_loop_state () = c.within do
+  -- the value a slot's home register holds: its content in the home's representation
+  static fun home_vn(lc: ptr LoopCtx, st: ptr LState, s: int): u16 =
+    let rep = lc.home_rep[s]
+    if rep == u8 REP_INT then return lv_conv(lc, lc.tpl_zx, st.sv[s]) end
+    if rep == u8 REP_F then return lv_conv(lc, lc.tpl_g2f, st.sv[s]) end
+    st.sv[s]
+  end
+
+  static fun home_reg_vn(lc: ptr LoopCtx, st: ptr LState, h: int): u16 =
+    let s = int (lc.home_slot[h])
+    if s >= 0 then return home_vn(lc, st, s) end
+    def_vn(lc, st.g[h])
+  end
+
+  -- a location holding value `v` in the given bank right now (`pref` first), or -1
+  static fun loop_avail(lc: ptr LoopCtx, st: ptr LState, v: u16, fbank: int, pref: int, out_home: ptr u8): int =
+    out_home[0] = u8 0
+    if v == u16 0 or lc.vals[int v].kind == u8 VK_FRESH then return -1 end
+    if pref >= 0 and lc.is_home_reg[pref] == u8 0 and def_vn(lc, st.g[pref]) == v then return pref end
+    let lo = select(fbank != 0, int NREGS, 0)
+    let hi = select(fbank != 0, LOOP_NLR, int NREGS)
+    for L in range(lo, hi) do
+      if lc.is_home_reg[L] == u8 0 and def_vn(lc, st.g[L]) == v then return L end
+    end
+    if lc.homes_ok != 0 then
+      for s in range(0, lc.max_fp) do
+        let h = int (lc.home[s])
+        if h >= lo and h < hi and home_vn(lc, st, s) == v then out_home[0] = u8 1; return h end
+      end
+      for k in range(0, lc.nheap) do
+        let h = int (lc.heap[k].home)
+        if h >= lo and h < hi and def_vn(lc, st.g[h]) == v then out_home[0] = u8 1; return h end
+      end
+    end
+    -1
+  end
+
+  -- How to put value `v` into location `d` from what is live now; fills `op.plan/src_loc/src_home/k_plan`
+  static fun loop_plan(lc: ptr LoopCtx, st: ptr LState, v: u16, d: int, op: ptr LOp): int =
+    if v == u16 0 then return 0 end
+    let fb = int (d >= int NREGS)
+    var u8 hm = u8 0
+    let q = loop_avail(lc, st, v, fb, d, ref hm)
+    if q >= 0 then op.plan = u8 PK_MOV; op.src_loc = i8 q; op.src_home = hm; return 1 end
+    let vv = ref (lc.vals[int v])
+    if vv.kind == u8 VK_CONST and int (vv.rep == u8 REP_F) == fb then op.plan = u8 PK_CONST; op.k_plan = vv.k; return 1 end
+    if vv.kind == u8 VK_OP then
+      var int pk = PK_NONE; var int sb = 0
+      if fb == 0 then
+        if vv.tpl == lc.tpl_box_int then pk = PK_BOX_INT
+        else if vv.tpl == lc.tpl_box_ptr then pk = PK_BOX_PTR
+        else if vv.tpl == lc.tpl_unbox_ptr then pk = PK_UNBOX_PTR
+        else if vv.tpl == lc.tpl_zx then pk = PK_ZX
+        else if vv.tpl == lc.tpl_f2g then pk = PK_F2G; sb = 1 end
+      else if vv.tpl == lc.tpl_g2f then pk = PK_G2F end
+      if pk != PK_NONE then
+        let q2 = loop_avail(lc, st, vv.c0, sb, -1, ref hm)
+        if q2 >= 0 then op.plan = u8 pk; op.src_loc = i8 q2; op.src_home = hm; return 1 end
+      end
+    end
+    -- a slot's boxed content whose typed home holds it unboxed
+    if fb == 0 and lc.homes_ok != 0 then
+      for s in range(0, lc.max_fp) do
+        if lc.home[s] >= i8 0 and st.sv[s] == v then
+          if lc.home_rep[s] == u8 REP_INT then op.plan = u8 PK_BOX_INT; op.src_loc = lc.home[s]; op.src_home = u8 1; return 1 end
+          if lc.home_rep[s] == u8 REP_F then op.plan = u8 PK_F2G; op.src_loc = lc.home[s]; op.src_home = u8 1; return 1 end
+        end
+      end
+    end
+    0
+  end
+
+  -- does `loc` still hold what was there (def `d`, or value `v` for a home)?
+  static fun loc_holds(lc: ptr LoopCtx, st: ptr LState, loc: int, home: u8, d: u16, v: u16): int =
+    if loc < 0 then return 0 end
+    if home != u8 0 then return int (v != u16 0 and home_reg_vn(lc, st, loc) == v) end
+    int (d != u16 0 and st.g[loc] == d)
+  end
+
+  -- The best location to read the value now in `L` for a consumer with demand `dem`: the original of a copy,
+  -- and for int/ptr consumers the payload of a box
+  static fun loop_better_src(lc: ptr LoopCtx, st: ptr LState, L: int, dem: u8, out_home: ptr u8): int =
+    out_home[0] = u8 0
+    var int cur = L
+    var u16 d = st.g[L]
+    var u16 v = def_vn(lc, d)
+    for hop in range(0, 4) do
+      if d == u16 0 then break () end
+      let dd = ref (lc.defs[int d])
+      if (dem == u8 DEM_INT or dem == u8 DEM_PTR) and dd.pl_loc >= i8 0 and v != u16 0 then
+        -- a home still holds this box's payload when its slot still holds the box's value
+        var int ok = 0
+        if dd.pl_home != u8 0 then ok = int (lc.home_slot[int (dd.pl_loc)] >= i16 0 and st.sv[max0(int (lc.home_slot[int (dd.pl_loc)]))] == v)
+        else ok = int (st.g[int (dd.pl_loc)] == dd.pl_def) end
+        if ok != 0 then out_home[0] = dd.pl_home; return int (dd.pl_loc) end
+      end
+      if dd.cp_loc >= i8 0 and loc_holds(lc, st, int (dd.cp_loc), dd.cp_home, dd.cp_def, v) != 0 then
+        cur = int (dd.cp_loc)
+        if dd.cp_home != u8 0 then out_home[0] = u8 1; return cur end
+        d = st.g[cur]
+      else break () end
+    end
+    cur
+  end
+
+  static fun mat_add(lc: ptr LoopCtx, at: int, j: int): void =
+    var int m = int (lc.ops[at].mat_head)
+    var int last = -1
+    for m >= 0 do
+      if int (lc.mats[m].op) == j then return end
+      last = m; m = int (lc.mats[m].next)
+    end
+    if lc.nmats >= LOOP_MAX_MATS then lc.overflow = 1; return end
+    let k = lc.nmats
+    lc.nmats = lc.nmats + 1
+    lc.mats[k].op = i16 j; lc.mats[k].next = i16 (-1)
+    if last < 0 then lc.ops[at].mat_head = i16 k else lc.mats[last].next = i16 k end
+    lroot(lc, lc.ops[j].in_def[0])
+  end
+
+  -- slot `s` must be in memory before op `pos`: its pending store lands there, or where its source was clobbered
+  static fun st_need_mem(lc: ptr LoopCtx, st: ptr LState, s: int, pos: int): void =
+    let j = int (st.sp[s])
+    if j < 0 then return end
+    mat_add(lc, select(st.sc[s] >= i16 0, int (st.sc[s]), pos), j)
+    st.sp[s] = i16 (-1); st.sc[s] = i16 (-1)
+  end
+
+  static fun st_need_all(lc: ptr LoopCtx, st: ptr LState, pos: int): void =
+    for s in range(0, lc.max_fp) do st_need_mem(lc, st, s, pos) end
+  end
+
+  -- op `pos` overwrites `L`: pending stores still reading `L` lose their source at `pos`
+  static fun st_clobber(lc: ptr LoopCtx, st: ptr LState, L: int, pos: int): void =
+    for s in range(0, lc.max_fp) do
+      if st.sp[s] >= i16 0 and st.sc[s] < i16 0 and int (lc.ops[int (st.sp[s])].src_loc) == L then st.sc[s] = i16 pos end
+    end
+  end
+
+  -- Exit liveness from the target's snapshot (all, when there is none)
+  static fun loop_exit_live(lc: ptr LoopCtx, tk: u8, tp: ptr void, slots: ptr u8): u32 =
+    if is_err_only_stub(tk, tp) != 0 then
+      for s in range(0, lc.max_fp) do slots[s] = u8 0 end
+      return u32 0
+    end
+    var JitState xjs = undef
+    var int have = 0
+    if tk == u8 RL_STUB and tp != null then
+      let si = (ptr StubInfo) tp
+      if si.has_js != u8 0 then js_unpack(ref xjs, si.snap); have = 1 end
+    else if tk == u8 RL_VE and tp != null then
+      js_unpack(ref xjs, ((ptr VEntry) tp).snap); have = 1
+    end
+    if have == 0 then
+      for s in range(0, lc.max_fp) do slots[s] = u8 1 end
+      return (u32 1 << u32 LOOP_NLR) - u32 1
+    end
+    var u32 rm = u32 0
+    for r in range(0, int NREGS) do
+      if xjs.phys[r].refs > u8 0 then
+        if xjs.phys[r].rep == u8 REP_F and FHOME[r] >= i8 0 then rm = rm | (u32 1 << u32 (int NREGS + int (FHOME[r])))
+        else rm = rm | (u32 1 << u32 r) end
+      end
+    end
+    for s in range(0, lc.max_fp) do slots[s] = u8 0 end
+    let mfp = lc.max_fp
+    each_vval (ref xjs) (fun (vp) do
+      if vp.loc == u8 LOC_FP and int (vp.fp_slot) < mfp then slots[int (vp.fp_slot)] = u8 1 end
+      if vp.loc == u8 LOC_VVIEW then
+        for s2 in range(0, mfp) do slots[s2] = u8 1 end
+      end
+    end)
+    rm
+  end
+
+  static fun loop_exit_new(lc: ptr LoopCtx, st: ptr LState, oi: int, kind: int, tk: u8, tp: ptr void): void =
+    if lc.nexits >= LOOP_MAX_EXITS then lc.overflow = 1; return end
+    let ex = ref (lc.exits[lc.nexits])
+    lc.nexits = lc.nexits + 1
+    ex.op = i16 oi; ex.kind = u8 kind; ex.tkind = tk; ex.tptr = tp; ex.tramp = null
+    var (arr u8 MAX_FP_SLOTS) live = zero
+    let rm = loop_exit_live(lc, tk, tp, live)
+    ex.r0 = u16 (lc.nroots_ex)
+    ex.st0 = u16 (lc.nexst)
+    for L in range(0, LOOP_NLR) do
+      if (rm & (u32 1 << u32 L)) == u32 0 or lc.is_home_reg[L] != u8 0 then continue () end
+      -- a value the exit can rebuild from what still holds its source is rebuilt there, not kept on the hot path
+      let d = st.g[L]
+      var int pk = PK_NONE; var int src = -1; var u8 sh = u8 0; var u16 sdef = u16 0; var u64 kk = u64 0
+      var u16 cd = d
+      for hop in range(0, 4) do
+        if cd == u16 0 or lc.defs[int cd].kind != u8 DK_OP then break () end
+        let dd = ref (lc.defs[int cd])
+        let dop = ref (lc.ops[int (dd.op)])
+        if dd.cp_loc >= i8 0 and loc_holds(lc, st, int (dd.cp_loc), dd.cp_home, dd.cp_def, dd.vn) != 0 then
+          pk = PK_MOV; src = int (dd.cp_loc); sh = dd.cp_home; sdef = dd.cp_def
+          -- follow the copy: its original may itself be rebuildable
+          if sh != u8 0 then break () end
+          cd = sdef
+          continue ()
+        else if dd.pl_loc >= i8 0 and dop.action == u8 LA_FWD then
+          var int ok = 0
+          if dd.pl_home != u8 0 then ok = int (lc.home_slot[int (dd.pl_loc)] >= i16 0 and st.sv[max0(int (lc.home_slot[int (dd.pl_loc)]))] == dd.vn)
+          else ok = int (st.g[int (dd.pl_loc)] == dd.pl_def) end
+          if ok != 0 then pk = int (dop.plan); src = int (dd.pl_loc); sh = dd.pl_home; sdef = dd.pl_def end
+        else if dop.action == u8 LA_FWD and dop.plan == u8 PK_CONST then
+          pk = PK_CONST; kk = dop.k_plan
+        end
+        break ()
+      end
+      if pk != PK_NONE and src != L then
+        if lc.nexst >= LOOP_MAX_EXST then lc.overflow = 1; return end
+        lc.exst[lc.nexst] = LExSt [ op = i16 (-2), slot = i16 (-1), loc = i8 L, plan = u8 pk, src = i8 src, _pad = u8 0, k = kk ]
+        lc.nexst = lc.nexst + 1
+        if sh == u8 0 then lroot_ex(lc, sdef) end
+      else
+        lroot_ex(lc, d)
+      end
+    end
+    for s in range(0, lc.max_fp) do
+      if live[s] == u8 0 then continue () end
+      if (lc.homes_ok != 0 and lc.home[s] >= i8 0) or st.sp[s] >= i16 0 then
+        let sv = st.sv[s]
+        if sv != u16 0 then
+          let svv = ref (lc.vals[int sv])
+          if svv.kind == u8 VK_CONST and svv.rep == u8 REP_BOX then
+            if lc.nexst >= LOOP_MAX_EXST then lc.overflow = 1; return end
+            lc.exst[lc.nexst] = LExSt [ op = i16 (-5), slot = i16 s, loc = i8 (-1), plan = u8 0, src = i8 (-1), _pad = u8 0, k = svv.k ]
+            lc.nexst = lc.nexst + 1
+            continue ()
+          end
+          if lc.homes_ok != 0 and (lc.home[s] < i8 0 or lc.home_rep[s] == u8 REP_BOX) then
+            var int s2 = -1
+            for cand in range(0, lc.max_fp) do
+              if cand != s and lc.home[cand] >= i8 0 and st.sv[cand] == sv and
+                 (lc.home[s] < i8 0 or lc.home_rep[cand] != u8 REP_BOX) then
+                s2 = cand
+                if lc.home_rep[cand] != u8 REP_BOX then break () end
+              end
+            end
+            if s2 >= 0 then
+              if lc.nexst >= LOOP_MAX_EXST then lc.overflow = 1; return end
+              lroot_ex(lc, st.g[int (lc.home[s2])])
+              lc.exst[lc.nexst] = LExSt [ op = i16 (-6), slot = i16 s, loc = i8 (-1), plan = u8 0, src = i8 (-1), _pad = u8 0, k = u64 s2 ]
+              lc.nexst = lc.nexst + 1
+              continue ()
+            end
+          end
+          if lc.home[s] < i8 0 or lc.home_rep[s] == u8 REP_BOX then
+            var int s2 = -1
+            for cand in range(0, lc.max_fp) do
+              if cand != s and lc.wslot[cand] == u8 0 and lc.slot_in_vn[cand] == sv then
+                s2 = cand; break ()
+              end
+            end
+            if s2 >= 0 then
+              if lc.nexst >= LOOP_MAX_EXST then lc.overflow = 1; return end
+              lc.exst[lc.nexst] = LExSt [ op = i16 (-7), slot = i16 s, loc = i8 (-1), plan = u8 0, src = i8 (-1), _pad = u8 0, k = u64 s2 ]
+              lc.nexst = lc.nexst + 1
+              continue ()
+            end
+          end
+        end
+      end
+      if lc.homes_ok != 0 and lc.home[s] >= i8 0 then
+        if lc.nexst >= LOOP_MAX_EXST then lc.overflow = 1; return end
+        -- the slot's value straight from the home store's source when that still holds it (the home itself may die)
+        let hd = st.g[int (lc.home[s])]
+        var int j = -1
+        if hd != u16 0 and lc.defs[int hd].kind == u8 DK_OP and lc.defs[int hd].op >= i16 0 then
+          let hop = ref (lc.ops[int (lc.defs[int hd].op)])
+          let hrep = lc.home_rep[s]
+          let hid = int (hop.rec.id)
+          if hop.action == u8 LA_HOME_ST and (hop.rec.id == i32 UOP_STORE_FP_IMM or
+             (hop.src_loc >= i8 0 and lc.is_home_reg[int (hop.src_loc)] == u8 0 and st.g[int (hop.src_loc)] == hop.in_def[0] and
+              is_fp_store_id(hid, UOP_STORE_FP_I, int NREGS) == int (hrep == u8 REP_INT) and
+              is_fp_store_id(hid, UOP_STORE_FP_F, int NFREGS) == int (hrep == u8 REP_F))) then
+            j = int (lc.defs[int hd].op)
+          end
+        end
+        if j >= 0 then
+          lroot_ex(lc, lc.ops[j].in_def[0])
+          lc.exst[lc.nexst] = LExSt [ op = i16 (-3), slot = i16 s, loc = i8 (lc.ops[j].src_loc), plan = u8 0, src = i8 (-1), _pad = u8 0, k = u64 j ]
+        else
+          lroot_ex(lc, hd)
+          lc.exst[lc.nexst] = LExSt [ op = i16 (-1), slot = i16 s, loc = i8 (-1), plan = u8 0, src = i8 (-1), _pad = u8 0, k = u64 0 ]
+        end
+        lc.nexst = lc.nexst + 1
+      else if st.sp[s] >= i16 0 then
+        if st.sc[s] < i16 0 then
+          -- the trampoline writes it: off the hot path
+          if lc.nexst >= LOOP_MAX_EXST then lc.overflow = 1; return end
+          let j = int (st.sp[s])
+          lc.exst[lc.nexst] = LExSt [ op = i16 j, slot = i16 s, loc = i8 (-1), plan = u8 0, src = i8 (-1), _pad = u8 0, k = u64 0 ]; lc.nexst = lc.nexst + 1
+          lroot_ex(lc, lc.ops[j].in_def[0])
+        else
+          st_need_mem(lc, st, s, oi)
+        end
+      end
+    end
+    -- heap homes are written back through their base (the heap has no liveness: always)
+    for k in range(0, lc.nheap) do
+      let hp = ref (lc.heap[k])
+      lroot_ex(lc, st.g[int (hp.home)])
+      var u8 hm = u8 0
+      var int bl = loop_avail(lc, st, hp.base_vn, 0, int (hp.base_reg), ref hm)
+      if bl >= 0 then lroot_ex(lc, st.g[bl])
+      else if hp.base_slot >= i16 0 then
+        let bs = int (hp.base_slot)
+        if not (lc.home[bs] >= i8 0 or (st.sp[bs] < i16 0 and st.sv[bs] == lc.slot_in_vn[bs])) then lc.overflow = 1; return end
+      else
+        lc.overflow = 1; return
+      end
+      if lc.nexst >= LOOP_MAX_EXST then lc.overflow = 1; return end
+      lc.exst[lc.nexst] = LExSt [ op = i16 (-4), slot = i16 k, loc = i8 bl, plan = u8 0, src = i8 (-1), _pad = u8 0, k = u64 0 ]
+      lc.nexst = lc.nexst + 1
+    end
+    ex.nst = u16 (lc.nexst - int (ex.st0))
+    ex.nr = u16 (lc.nroots_ex - int (ex.r0))
+  end
+
+  static fun st_copy(dst: ptr LState, src: ptr LState): void = memcpy(dst, src, sizeof LState)
+
+  static fun gdef(st: ptr LState, L: int): u16 =
+    if L < 0 then return u16 0 end
+    st.g[L]
+  end
+end
+
+fun emit_loop_build () = c.within do
+  static fun is_alloc_only(id: int): int =
+    int ((id >= UOP_ALLOC_TABLE and id < UOP_ALLOC_TABLE + NREGS) or
+         (id >= UOP_ALLOC_GROW and id < UOP_ALLOC_GROW + NREGS) or
+         (id >= UOP_LOAD_GLOBAL and id < UOP_LOAD_GLOBAL + NREGS))
+  end
+
+  static fun internal_taken(lc: ptr LoopCtx, op: ptr LOp): int =
+    let tb = int (lc.blocks[int (op.blk)].taken_b)
+    if tb < 0 or op.rec.t_kind != u8 RL_VE then return -1 end
+    if int (uintptr (op.rec.t_ptr)) - 1 == tb then return tb end
+    -1
+  end
+
+  static fun back_edge(lc: ptr LoopCtx, st: ptr LState, pos: int): void =
+    for s in range(0, lc.max_fp) do
+      if lc.v0_fp_live[s] != u8 0 then st_need_mem(lc, st, s, pos) end
+    end
+    if lc.nback >= LOOP_MAX_BACK then lc.overflow = 1; return end
+    for L in range(0, LOOP_NLR) do lc.back_g[lc.nback][L] = st.g[L] end
+    for s in range(0, lc.max_fp) do lc.back_sv[lc.nback][s] = st.sv[s] end
+    lc.nback = lc.nback + 1
+  end
+
+  -- the promoted heap location op `op` accesses (base value + constant index), or -1
+  static fun heap_of(lc: ptr LoopCtx, op: ptr LOp, base_vn: u16, idx_vn: u16): int =
+    let gk = grow_gk(int (op.rec.id))
+    if gk < 0 or base_vn == u16 0 or idx_vn == u16 0 then return -1 end
+    let iv = ref (lc.vals[int idx_vn])
+    if iv.kind != u8 VK_CONST then return -1 end
+    for k in range(0, lc.nheap) do
+      let hp = ref (lc.heap[k])
+      if int (hp.gk) == gk and hp.base_vn == base_vn and u64 (hp.idx) == u64 (u32 (iv.k)) then return k end
+    end
+    -1
+  end
+
+  -- one op of the forward walk
+  static fun loop_build_op(lc: ptr LoopCtx, st: ptr LState, oi: int): void =
+    let op = ref (lc.ops[oi]); let m = ref (op.meta)
+    let cls = int (m.cls); let id = int (op.rec.id); let b = int (op.blk)
+    op.action = u8 LA_ORIG; op.out_def = u16 0; op.src_loc = i8 (-1); op.src_home = u8 0; op.plan = u8 PK_NONE
+    op.eff = u8 0; op.gc_lm = u32 0; op.gc_rm = u32 0
+    let L1 = loc_of(m.s0, m.flags, u8 UF_S0_F); let L2 = loc_of(m.s1, m.flags, u8 UF_S1_F); let L3 = loc_of(m.s2, m.flags, u8 UF_S2_F)
+    let Ld = loc_of(m.dst, m.flags, u8 UF_DST_F)
+    op.in_def[0] = gdef(st, L1); op.in_def[1] = gdef(st, L2); op.in_def[2] = gdef(st, L3)
+    let v0 = def_vn(lc, op.in_def[0]); let v1 = def_vn(lc, op.in_def[1]); let v2 = def_vn(lc, op.in_def[2])
+    op.in_vn0 = v0
+    op.id2 = op.rec.id
+    op.heap = i8 (-1)
+    if lc.nheap > 0 and (cls == UC_GROW_LD or cls == UC_GROW_ST) then op.heap = i8 (heap_of(lc, op, v0, v1)) end
+
+    -- registers a GC point must see that the recording kept in memory: pending sources and boxed homes
+    if (m.flags & u8 UF_HAS_GC) != u8 0 then
+      for s in range(0, lc.max_fp) do
+        if st.sp[s] >= i16 0 and st.sc[s] < i16 0 then
+          let j = int (st.sp[s]); let sl = int (lc.ops[j].src_loc); let jid = int (lc.ops[j].rec.id)
+          if sl >= 0 and sl < int NREGS then
+            if is_fp_store_id(jid, UOP_STORE_FP, int NREGS) != 0 then op.gc_lm = op.gc_lm | (u32 1 << u32 sl)
+            else if is_fp_store_id(jid, UOP_STORE_FP_P, int NREGS) != 0 then op.gc_rm = op.gc_rm | (u32 1 << u32 sl) end
+          end
+        end
+      end
+    end
+
+    let is_bar = int (cls == UC_BARRIER and is_alloc_only id == 0)
+    let is_func_ctrl = int (lc.is_func != u8 0 and (is_prologue_id id != 0 or is_ret_id id != 0 or is_func_call_id id != 0 or is_epoch_fp id != 0))
+    let opaque = int (m.tpl_idx == u16 65535)
+    -- 1. memory the op reads directly
+    if is_func_ctrl == 0 and (cls == UC_CALL_SYSV or is_bar != 0 or is_special_fp id != 0) then st_need_all(lc, st, oi) end
+    var u16 V = u16 0
+    var int fwd = 0
+    var int fp_s = -1
+    if cls == UC_FP_LD or cls == UC_FP_ST then
+      let s = int (op.rec.a >> u64 3)
+      if s >= 0 and s < lc.max_fp then fp_s = s end
+    end
+    if op.heap >= i8 0 and cls == UC_GROW_LD then
+      -- the element lives in its home
+      let h = int (lc.heap[int (op.heap)].home)
+      V = def_vn(lc, st.g[h])
+      op.plan = u8 PK_MOV; op.src_loc = i8 h; op.src_home = u8 1; fwd = 1
+    else if cls == UC_FP_LD and fp_s >= 0 then
+      let sv = st.sv[fp_s]
+      if is_fp_store_id(id, UOP_LOAD_FP_F, int NFREGS) != 0 then V = lv_conv(lc, lc.tpl_g2f, sv)
+      else if is_fp_store_id(id, UOP_LOAD_FP_P, int NREGS) != 0 then V = lv_conv(lc, lc.tpl_unbox_ptr, sv)
+      else V = sv end
+      if loop_plan(lc, st, V, Ld, op) != 0 then fwd = 1
+      else if lc.homes_ok != 0 and lc.home[fp_s] >= i8 0 then
+        op.action = u8 LA_HOME_LD
+        lroot(lc, st.g[int (lc.home[fp_s])])
+      else st_need_mem(lc, st, fp_s, oi) end
+      if V == u16 0 then V = lv_fresh(lc, m.dst_rep) end
+    else if cls == UC_MOV or cls == UC_CONV or cls == UC_PURE or cls == UC_FLD_LD or cls == UC_GROW_LD then
+      if cls == UC_MOV then
+        if m.s0 >= i8 0 then V = v0
+        else V = lv_const(lc, op.rec.k64, select((m.flags & u8 UF_DST_F) != u8 0, u8 REP_F, u8 REP_BOX)) end
+      else if cls == UC_CONV and (m.tpl_idx == lc.tpl_box_int or m.tpl_idx == lc.tpl_box_ptr or m.tpl_idx == lc.tpl_unbox_ptr or
+                                  m.tpl_idx == lc.tpl_zx or m.tpl_idx == lc.tpl_g2f or m.tpl_idx == lc.tpl_f2g) then
+        V = lv_conv(lc, m.tpl_idx, v0)
+      else
+        let mem = int (cls == UC_FLD_LD or cls == UC_GROW_LD)
+        let known = int ((L1 < 0 or v0 != u16 0) and (L2 < 0 or v1 != u16 0) and (L3 < 0 or v2 != u16 0))
+        if known != 0 and (mem != 0 or (m.flags & u8 UF_HOIST) != u8 0) then
+          let rep = select((m.flags & u8 UF_DST_F) != u8 0, u8 REP_F, m.dst_rep)
+          var LVal key = zero
+          key.kind = u8 VK_OP; key.rep = rep; key.tpl = m.tpl_idx; key.c0 = v0; key.c1 = v1; key.c2 = v2
+          key.a = op.rec.a; key.b = op.rec.b; key.c = op.rec.c; key.k = op.rec.k64; key.k2 = op.rec.k64b
+          key.ep = select(mem != 0, st.epoch, u32 0)
+          V = lv_key(lc, ref key)
+        end
+      end
+      if Ld >= 0 and V != u16 0 then
+        var u8 hm = u8 0
+        let q = loop_avail(lc, st, V, int (Ld >= int NREGS), Ld, ref hm)
+        if q >= 0 then op.plan = u8 PK_MOV; op.src_loc = i8 q; op.src_home = hm; fwd = 1 end
+      end
+      if V == u16 0 then V = lv_fresh(lc, m.dst_rep) end
+    end
+    if fwd != 0 then op.action = u8 LA_FWD end
+    if op.heap >= i8 0 and cls == UC_GROW_ST then op.action = u8 LA_HOME_ST; op.src_loc = i8 L3 end
+    if cls == UC_FP_ST and fp_s >= 0 then
+      op.src_loc = i8 L1
+      if lc.homes_ok != 0 and lc.home[fp_s] >= i8 0 then op.action = u8 LA_HOME_ST else op.action = u8 LA_PEND end
+    end
+    -- operands read their best holder (copies collapse, int/ptr consumers take the payload)
+    if op.action == u8 LA_ORIG or op.action == u8 LA_HOME_ST or op.action == u8 LA_PEND then
+      var (arr int 3) nl = [ L1, L2, L3 ]
+      var (arr u8 3) dm = [ m.s0_dem, m.s1_dem, m.s2_dem ]
+      var int changed = 0
+      for k in range(0, 3) do
+        if nl[k] < 0 then continue () end
+        let is_st = int (op.action == u8 LA_HOME_ST or op.action == u8 LA_PEND)
+        if is_st != 0 and k != select(op.heap >= i8 0, 2, 0) then continue () end
+        var u8 hm = u8 0
+        let dem = select(op.action == u8 LA_HOME_ST and op.heap < i8 0 and lc.home_rep[fp_s] == u8 REP_INT, u8 DEM_INT,
+                         select(is_st != 0, u8 DEM_BOX, dm[k]))
+        let q = loop_better_src(lc, st, nl[k], dem, ref hm)
+        if q != nl[k] then
+          nl[k] = q; changed = 1
+          op.in_def[k] = st.g[q]
+        end
+      end
+      if changed != 0 then
+        if op.action == u8 LA_HOME_ST or op.action == u8 LA_PEND then op.src_loc = i8 (nl[select(op.heap >= i8 0, 2, 0)])
+        else
+          let nid = encode_uop(m.tpl_idx, select(Ld >= 0, reg_of Ld, -1), select(nl[0] >= 0, reg_of (nl[0]), -1),
+                               select(nl[1] >= 0, reg_of (nl[1]), -1), select(nl[2] >= 0, reg_of (nl[2]), -1))
+          -- keep it only if the template really has those operand slots
+          var UopMeta nm = zero
+          if nid >= 0 then decode_uop(nid, ref nm) end
+          if nid >= 0 and nm.tpl_idx == m.tpl_idx and nm.dst == m.dst and
+             int (nm.s0) == select(nl[0] >= 0, reg_of (nl[0]), -1) and int (nm.s1) == select(nl[1] >= 0, reg_of (nl[1]), -1) and
+             int (nm.s2) == select(nl[2] >= 0, reg_of (nl[2]), -1) then op.id2 = i32 nid
+          else
+            op.in_def[0] = gdef(st, L1); op.in_def[1] = gdef(st, L2); op.in_def[2] = gdef(st, L3)
+          end
+        end
+      end
+    end
+    -- effects: always emitted
+    if cls == UC_GUARD or cls == UC_BRANCH or cls == UC_JMP or cls == UC_BARRIER or cls == UC_CALL_SYSV or
+       cls == UC_FLD_ST or (cls == UC_GROW_ST and op.heap < i8 0) or (cls == UC_FP_ST and fp_s < 0) or
+       (op.action == u8 LA_ORIG and (m.flags & u8 UF_HAS_BAIL) != u8 0) then op.eff = u8 1 end
+
+    -- 2. overwritten registers lose pending sources (before exits: a bail may follow the write)
+    let reuse = int (op.action == u8 LA_FWD and op.plan == u8 PK_MOV and int (op.src_loc) == Ld and op.src_home == u8 0)
+    if is_func_ctrl != 0 then
+      if id == UOP_CALL_STATIC then
+        for L in range(0, LOOP_NLR) do st_clobber(lc, st, L, oi) end
+      end
+    else if cls == UC_CALL_SYSV then
+      for L in range(3, LOOP_NLR) do st_clobber(lc, st, L, oi) end
+      st_clobber(lc, st, 0, oi)
+    else if opaque != 0 then
+      for L in range(0, LOOP_NLR) do st_clobber(lc, st, L, oi) end
+    else if Ld >= 0 and reuse == 0 then st_clobber(lc, st, Ld, oi) end
+
+    -- a guard the value numbers already prove
+    if cls == UC_GUARD and op.action == u8 LA_ORIG and v0 != u16 0 and m.dst < i8 0 then
+      let gv = ref (lc.vals[int v0])
+      var int proven = 0
+      if id >= UOP_GUARD_EQ_K and id < UOP_GUARD_EQ_K + NREGS and gv.kind == u8 VK_CONST and gv.rep == u8 REP_BOX and gv.k == op.rec.k64 then proven = 1 end
+      if id >= UOP_GUARD_INT and id < UOP_GUARD_INT + NREGS and
+         ((gv.kind == u8 VK_OP and gv.tpl == lc.tpl_box_int) or (gv.kind == u8 VK_CONST and gv.rep == u8 REP_BOX and is_int (gv.k))) then proven = 1 end
+      if id >= UOP_GUARD_DBL and id < UOP_GUARD_DBL + NREGS and
+         ((gv.kind == u8 VK_OP and gv.tpl == lc.tpl_f2g) or (gv.kind == u8 VK_CONST and gv.rep == u8 REP_BOX and is_dbl (gv.k))) then proven = 1 end
+      if proven != 0 then op.action = u8 LA_DROP; op.eff = u8 0; return end
+    end
+
+    -- 3. exits
+    let emits = int (op.action == u8 LA_ORIG or op.action == u8 LA_HOME_LD)
+    if emits != 0 and (m.flags & u8 UF_HAS_BAIL) != u8 0 and op.rec.b_kind != u8 RL_NONE then loop_exit_new(lc, st, oi, 0, op.rec.b_kind, op.rec.b_ptr) end
+    if emits != 0 and op.rec.b2_kind != u8 RL_NONE then loop_exit_new(lc, st, oi, 1, op.rec.b2_kind, op.rec.b2_ptr) end
+    if cls == UC_BRANCH and internal_taken(lc, op) < 0 then
+      if op.rec.t_kind == u8 RL_NONE then lc.overflow = 1; return end
+      loop_exit_new(lc, st, oi, 2, op.rec.t_kind, op.rec.t_ptr)
+    end
+    if cls == UC_JMP and lc.blocks[b].fall_b < i16 0 then loop_exit_new(lc, st, oi, 2, op.rec.t_kind, op.rec.t_ptr) end
+
+    -- 4. the op's own writes
+    if is_func_ctrl != 0 then
+      if id == UOP_CALL_STATIC or id == UOP_TAILCALL_STATIC then
+        var u32 arg_m = (u32 1 << u32 8) - u32 1
+        if op.rec.t_kind == u8 RL_VE and op.rec.t_ptr != null then
+          var JitState cjs = undef
+          js_unpack(ref cjs, ((ptr VEntry) (op.rec.t_ptr)).snap)
+          if cjs.proto != null then
+            arg_m = u32 0
+            for r in range(0, 8) do
+              if cjs.phys[r].refs > u8 0 then
+                if cjs.phys[r].rep == u8 REP_F and FHOME[r] >= i8 0 then
+                  arg_m = arg_m | (u32 1 << u32 (int NREGS + int (FHOME[r])))
+                else
+                  arg_m = arg_m | (u32 1 << u32 r)
+                end
+              end
+            end
+          end
+        end
+        for L in range(0, LOOP_NLR) do
+          if (arg_m & (u32 1 << u32 L)) != u32 0 then lroot(lc, st.g[L]) end
+        end
+        if id == UOP_CALL_STATIC then
+          let d0 = ld_new(lc, u8 DK_OP, 0, oi, lv_fresh(lc, u8 REP_BOX))
+          st.g[0] = d0; op.out_def = d0
+          for L in range(1, LOOP_NLR) do st.g[L] = ld_new(lc, u8 DK_OP, L, oi, lv_fresh(lc, u8 REP_BOX)) end
+          st.epoch = lc.epoch_ctr; lc.epoch_ctr = lc.epoch_ctr + u32 1
+        end
+      else if is_ret_id id != 0 then
+        if id == UOP_RET or id == UOP_RET_PASS then lroot(lc, st.g[0]) end
+      else if id == UOP_SAVE_EPOCH_FP then
+        let es = int (op.rec.a >> u64 3)
+        if es >= 0 and es < lc.max_fp then
+          st.sv[es] = lv_fresh(lc, u8 REP_BOX)
+          st.sp[es] = i16 (-1); st.sc[es] = i16 (-1)
+        end
+      end
+    else
+    if cls == UC_CALL_SYSV or is_bar != 0 then
+      for L in range(0, LOOP_NLR) do if lc.is_home_reg[L] == u8 0 then lroot(lc, st.g[L]) end end
+    end
+    if cls == UC_CALL_SYSV then
+      for L in range(3, LOOP_NLR) do st.g[L] = ld_new(lc, u8 DK_OP, L, oi, lv_fresh(lc, u8 REP_BOX)) end
+      let rf = int (id == UOP_CALL_SYSV_F or id == UOP_CALL_SYSV_F32)
+      let Lr = select(rf != 0, int NREGS, 0)
+      let d = ld_new(lc, u8 DK_OP, Lr, oi, lv_fresh(lc, select(rf != 0, u8 REP_F, u8 REP_BOX)))
+      st.g[Lr] = d; op.out_def = d
+      st.epoch = lc.epoch_ctr; lc.epoch_ctr = lc.epoch_ctr + u32 1
+    else if opaque != 0 then
+      for L in range(0, LOOP_NLR) do st.g[L] = ld_new(lc, u8 DK_OP, L, oi, lv_fresh(lc, u8 REP_BOX)) end
+    else if Ld >= 0 then
+      if reuse != 0 then op.out_def = st.g[Ld]
+      else
+        let d = ld_new(lc, u8 DK_OP, Ld, oi, V)
+        let sdef = select(op.src_loc < i8 0, u16 0, gdef(st, int (op.src_loc)))
+        if op.action == u8 LA_FWD then
+          ld_dep(lc, d, sdef)
+          let dd = ref (lc.defs[int d])
+          if op.plan == u8 PK_MOV then dd.cp_loc = op.src_loc; dd.cp_home = op.src_home; dd.cp_def = sdef
+          else if op.plan == u8 PK_BOX_INT or op.plan == u8 PK_BOX_PTR then dd.pl_loc = op.src_loc; dd.pl_home = op.src_home; dd.pl_def = sdef end
+        else
+          ld_dep(lc, d, op.in_def[0]); ld_dep(lc, d, op.in_def[1]); ld_dep(lc, d, op.in_def[2])
+          if cls == UC_MOV and m.s0 >= i8 0 and op.id2 == op.rec.id then
+            let dd = ref (lc.defs[int d]); dd.cp_loc = i8 L1; dd.cp_def = op.in_def[0]
+          end
+        end
+        op.out_def = d
+        st.g[Ld] = d
+      end
+    end
+    if fp_s >= 0 and cls == UC_FP_ST then
+      let s = fp_s
+      var u16 cv = u16 0
+      if id == UOP_STORE_FP_IMM then cv = lv_const(lc, op.rec.k64, u8 REP_BOX)
+      else if is_fp_store_id(id, UOP_STORE_FP_I, int NREGS) != 0 then cv = lv_conv(lc, lc.tpl_box_int, v0)
+      else if is_fp_store_id(id, UOP_STORE_FP_P, int NREGS) != 0 then cv = lv_conv(lc, lc.tpl_box_ptr, v0)
+      else if is_fp_store_id(id, UOP_STORE_FP_F, int NFREGS) != 0 then cv = lv_conv(lc, lc.tpl_f2g, v0)
+      else cv = v0 end
+      op.st_vn = cv
+      if op.action == u8 LA_PEND and st.sp[s] < i16 0 and st.sv[s] == cv and cv != u16 0 then
+        op.action = u8 LA_DROP
+      else
+        st.sv[s] = cv
+        if op.action == u8 LA_PEND then st.sp[s] = i16 oi; st.sc[s] = i16 (-1) end
+      end
+      if op.action == u8 LA_HOME_ST then
+        let h = int (lc.home[s])
+        st_clobber(lc, st, h, oi)
+        let d = ld_new(lc, u8 DK_OP, h, oi, home_vn(lc, st, s))
+        ld_dep(lc, d, op.in_def[0])
+        op.out_def = d
+        st.g[h] = d
+      end
+    end
+    if op.heap >= i8 0 and cls == UC_GROW_ST then
+      let hp = ref (lc.heap[int (op.heap)])
+      let h = int (hp.home)
+      var u16 cv = v2
+      if m.s2 < i8 0 then
+        cv = select(hp.gk == u8 GK_VAL, lv_const(lc, op.rec.k64, u8 REP_BOX), lv_const(lc, u64 (u32 (op.rec.a)), u8 REP_INT))
+      end
+      st_clobber(lc, st, h, oi)
+      let d = ld_new(lc, u8 DK_OP, h, oi, cv)
+      ld_dep(lc, d, op.in_def[2])
+      op.out_def = d
+      st.g[h] = d
+    end
+    end
+    if is_bar != 0 or cls == UC_FLD_ST or (cls == UC_GROW_ST and op.heap < i8 0) then
+      if is_func_ctrl == 0 or id == UOP_CALL_STATIC then
+        st.epoch = lc.epoch_ctr; lc.epoch_ctr = lc.epoch_ctr + u32 1
+      end
+    end
+    if is_func_ctrl == 0 and (is_bar != 0 or (is_special_fp id != 0 and cls != UC_GUARD)) then
+      for s in range(0, lc.max_fp) do st.sv[s] = u16 0 end
+    end
+
+    -- 5. control transfer inside the region
+    if cls == UC_BRANCH then
+      let tb = internal_taken(lc, op)
+      if tb == 0 then back_edge(lc, st, oi)
+      else if tb > 0 then
+        if lc.blocks[tb].npreds > u8 1 then st_need_all(lc, st, oi) end
+        st_copy(ref (lc.tk_out[b]), st); lc.has_tk[b] = u8 1
+      end
+    else if cls == UC_JMP then
+      let fb = int (lc.blocks[b].fall_b)
+      if fb == 0 then back_edge(lc, st, oi)
+      else if fb > 0 then
+        if lc.blocks[fb].npreds > u8 1 then st_need_all(lc, st, oi) end
+        st_copy(ref (lc.fall_out[b]), st); lc.has_out[b] = u8 1
+      end
+    end
+  end
+
+  static fun loop_build(lc: ptr LoopCtx): int =
+    var UopMeta tm = zero
+    decode_uop(UOP_BOX_INT, ref tm); lc.tpl_box_int = tm.tpl_idx
+    decode_uop(UOP_BOX_PTR, ref tm); lc.tpl_box_ptr = tm.tpl_idx
+    decode_uop(UOP_UNBOX_PTR, ref tm); lc.tpl_unbox_ptr = tm.tpl_idx
+    decode_uop(UOP_ZX_U32_64, ref tm); lc.tpl_zx = tm.tpl_idx
+    decode_uop(UOP_G2F, ref tm); lc.tpl_g2f = tm.tpl_idx
+    decode_uop(UOP_F2G, ref tm); lc.tpl_f2g = tm.tpl_idx
+    decode_uop(UOP_GET_FIELD, ref tm); lc.tpl_get_field = tm.tpl_idx
+    lc.nvals = 1; lc.ndefs = 1; lc.epoch_ctr = u32 1
+    for oi in range(0, lc.nops) do lc.ops[oi].mat_head = i16 (-1) end
+    -- locations the region writes at all (the rest keep their header def across every merge)
+    for L in range(0, LOOP_NLR) do lc.wreg[L] = u8 0 end
+    for sl in range(0, MAX_FP_SLOTS) do lc.wslot[sl] = u8 0 end
+    for oi in range(0, lc.nops) do
+      let m = ref (lc.ops[oi].meta); let cls = int (m.cls); let id = int (lc.ops[oi].rec.id)
+      let Ld = loc_of(m.dst, m.flags, u8 UF_DST_F)
+      if Ld >= 0 then lc.wreg[Ld] = u8 1 end
+      if cls == UC_CALL_SYSV or m.tpl_idx == u16 65535 or id == UOP_CALL_STATIC then
+        for L in range(0, LOOP_NLR) do lc.wreg[L] = u8 1 end
+      end
+      if not (lc.is_func != u8 0 and (is_prologue_id id != 0 or is_ret_id id != 0 or is_func_call_id id != 0 or is_epoch_fp id != 0)) then
+        if (cls == UC_BARRIER and is_alloc_only id == 0) or is_special_fp id != 0 or cls == UC_CALL_SYSV then
+          for sl in range(0, MAX_FP_SLOTS) do lc.wslot[sl] = u8 1 end
+        end
+      end
+      if lc.is_func != u8 0 and id == UOP_SAVE_EPOCH_FP then
+        let sl = int (lc.ops[oi].rec.a >> u64 3)
+        if sl >= 0 and sl < MAX_FP_SLOTS then lc.wslot[sl] = u8 1 end
+      end
+      if cls == UC_FP_ST then
+        let sl = int (lc.ops[oi].rec.a >> u64 3)
+        if sl >= 0 and sl < MAX_FP_SLOTS then
+          lc.wslot[sl] = u8 1
+          if lc.homes_ok != 0 and lc.home[sl] >= i8 0 then lc.wreg[int (lc.home[sl])] = u8 1 end
+        end
+      end
+      if cls == UC_GROW_ST then
+        for k in range(0, lc.nheap) do
+          if int (lc.heap[k].gk) == grow_gk(id) then lc.wreg[int (lc.heap[k].home)] = u8 1 end
+        end
+      end
+    end
+
+    -- header inputs
+    let hjs = ref (lc.v0_js)
+    for s in range(0, lc.max_fp) do
+      if lc.is_func != u8 0 then
+        lc.slot_in_vn[s] = lv_const(lc, V_NIL, u8 REP_BOX)
+      else
+        lc.slot_in_vn[s] = lv_simple(lc, u8 VK_IN, u8 REP_BOX, u16 0, u16 0, u64 (1000 + s))
+      end
+    end
+    for L in range(0, LOOP_NLR) do
+      var u8 rep = u8 REP_F
+      if L < int NREGS then rep = hjs.phys[L].rep end
+      if L < int NREGS and lc.alias_slot[L] >= i16 0 then
+        let aslot = int (lc.alias_slot[L])
+        lc.in_vn[L] = select(rep == u8 REP_PTR, lv_conv(lc, lc.tpl_unbox_ptr, lc.slot_in_vn[aslot]), lc.slot_in_vn[aslot])
+      else
+        lc.in_vn[L] = lv_simple(lc, u8 VK_IN, rep, u16 0, u16 0, u64 L)
+      end
+      let d = ld_new(lc, u8 DK_IN, L, -1, lc.in_vn[L])
+      if int d != L + 1 then fatal "loop: header def numbering" end
+    end
+
+    let st = ref (lc.st)
+    for rk in range(0, lc.nb) do
+      let b = int (lc.rpo[rk])
+      if b == 0 then
+        for L in range(0, LOOP_NLR) do st.g[L] = u16 (L + 1) end
+        for s in range(0, lc.max_fp) do st.sv[s] = lc.slot_in_vn[s]; st.sp[s] = i16 (-1); st.sc[s] = i16 (-1) end
+        st.epoch = u32 0
+      else
+        let bl = ref (lc.blocks[b])
+        if int (bl.in_deg) != int (bl.npreds) then return 0 end
+        var (arr (ptr LState) 8) ps = zero
+        let np = int (bl.npreds)
+        var int nfw = 0
+        var int retreat = 0
+        for pi in range(0, np) do
+          let p = int (bl.preds[pi])
+          if lc.blocks[p].rpo_ord >= bl.rpo_ord then retreat = 1; continue () end
+          if int (lc.blocks[p].taken_b) == b and lc.has_tk[p] != u8 0 then ps[nfw] = ref (lc.tk_out[p])
+          else if lc.has_out[p] != u8 0 then ps[nfw] = ref (lc.fall_out[p])
+          else return 0 end
+          nfw = nfw + 1
+        end
+        if nfw == 0 then return 0 end
+        st_copy(st, ps[0])
+        if retreat != 0 then
+          -- inner-loop header: every location becomes a loop phi, slot contents unknown
+          for pi in range(0, nfw) do
+            for sl in range(0, lc.max_fp) do if ps[pi].sp[sl] >= i16 0 then return 0 end end
+          end
+          for L in range(0, LOOP_NLR) do
+            let ph = ld_new(lc, u8 DK_LPHI, L, b, lv_fresh(lc, u8 REP_BOX))
+            if L == 0 then lc.lphi0[b] = ph end
+            if lc.wreg[L] != u8 0 then st.g[L] = ph end
+          end
+          for sl in range(0, lc.max_fp) do
+            if lc.wslot[sl] == u8 0 then continue () end
+            st.sv[sl] = lv_fresh(lc, u8 REP_BOX)
+            if lc.homes_ok != 0 and lc.home[sl] >= i8 0 then
+              let hd = st.g[int (lc.home[sl])]
+              if hd != u16 0 then lc.defs[int hd].vn = home_vn(lc, st, sl) end
+            end
+          end
+          st.epoch = lc.epoch_ctr; lc.epoch_ctr = lc.epoch_ctr + u32 1
+        else if np > 1 then
+          -- one phi per location whose incoming defs differ
+          for L in range(0, LOOP_NLR) do
+            var int same_d = 1; var int same_v = 1
+            for pi in range(1, np) do
+              if ps[pi].g[L] != ps[0].g[L] then same_d = 0 end
+              if def_vn(lc, ps[pi].g[L]) != def_vn(lc, ps[0].g[L]) then same_v = 0 end
+            end
+            if same_d == 0 then
+              let pv = def_vn(lc, ps[0].g[L])
+              let ph = ld_new(lc, u8 DK_PHI, L, -1, select(same_v != 0 and pv != u16 0, pv, lv_fresh(lc, u8 REP_BOX)))
+              for pi in range(0, np) do ld_dep(lc, ph, ps[pi].g[L]) end
+              st.g[L] = ph
+            end
+          end
+          for sl in range(0, lc.max_fp) do
+            var int differ = 0
+            for pi in range(0, np) do
+              if ps[pi].sp[sl] >= i16 0 then return 0 end
+              if ps[pi].sv[sl] != ps[0].sv[sl] then differ = 1 end
+            end
+            if differ != 0 then
+              st.sv[sl] = u16 0
+              if lc.homes_ok != 0 and lc.home[sl] >= i8 0 then
+                let hd = st.g[int (lc.home[sl])]
+                if hd != u16 0 and lc.defs[int hd].kind == u8 DK_PHI then
+                  st.sv[sl] = lv_fresh(lc, u8 REP_BOX)
+                  lc.defs[int hd].vn = home_vn(lc, st, sl)
+                end
+              end
+            end
+          end
+          for pi in range(1, np) do
+            if ps[pi].epoch != ps[0].epoch then st.epoch = lc.epoch_ctr; lc.epoch_ctr = lc.epoch_ctr + u32 1 end
+          end
+        end
+      end
+      let o0 = int (lc.blocks[b].op0); let on = int (lc.blocks[b].nop)
+      for oi in range(o0, o0 + on) do
+        loop_build_op(lc, st, oi)
+        if lc.overflow != 0 then return 0 end
+      end
+    end
+    if lc.is_func == u8 0 and lc.nback == 0 then return 0 end
+
+    -- loop-carried invariance (for hoisting)
+    for L in range(0, LOOP_NLR) do
+      var int inv = 1
+      for k in range(0, lc.nback) do if def_vn(lc, lc.back_g[k][L]) != lc.in_vn[L] then inv = 0 end end
+      lc.inv_reg[L] = u8 inv
+    end
+    for s in range(0, lc.max_fp) do
+      var int inv = 1
+      for k in range(0, lc.nback) do if lc.back_sv[k][s] != lc.slot_in_vn[s] then inv = 0 end end
+      lc.inv_slot[s] = u8 inv
+    end
+    1
+  end
+end
+
+
+fun emit_loop_vec () = c.within do
+  static fun loop_init_v0_live(lc: ptr LoopCtx): void =
+    for L in range(0, LOOP_NLR) do lc.alias_slot[L] = i16 (-1) end
+    for s in range(0, MAX_FP_SLOTS) do lc.slot_rep_hint[s] = u8 0 end
+    let hjs = ref (lc.v0_js)
+    if lc.is_func != u8 0 then
+      var int mfp = select(hjs.proto != null, int (hjs.proto.nlocals), 0)
+      for oi in range(0, lc.nops) do
+        let op = ref (lc.ops[oi]); let cls = int (op.meta.cls); let id = int (op.rec.id)
+        if cls == UC_FP_LD or cls == UC_FP_ST or is_epoch_fp id != 0 then
+          let sl = int (op.rec.a >> u64 3)
+          if sl + 1 > mfp then mfp = sl + 1 end
+        else if id == UOP_CALL_STATIC then
+          let ext_s = int (op.rec.a >> u64 3)
+          if ext_s > mfp then mfp = ext_s end
+        else if (op.meta.flags & u8 UF_HAS_GC) != u8 0 and is_ext_a_gc_op id != 0 then
+          let ext_s = int (op.rec.a)
+          if ext_s > mfp then mfp = ext_s end
+        end
+      end
+      if mfp > MAX_FP_SLOTS then mfp = MAX_FP_SLOTS end
+      lc.orig_nlocals = u16 mfp
+      lc.max_fp = mfp
+      lc.orig_ext = u16 mfp
+      return
+    end
+    lc.max_fp = int (extent hjs)
+    for oi in range(0, lc.nops) do
+      let cls = int (lc.ops[oi].meta.cls)
+      if cls == UC_FP_LD or cls == UC_FP_ST then
+        let sl = int (lc.ops[oi].rec.a >> u64 3)
+        if sl + 1 > lc.max_fp then lc.max_fp = sl + 1 end
+      end
+    end
+    if lc.max_fp > MAX_FP_SLOTS then lc.max_fp = MAX_FP_SLOTS end
+    if hjs.entry == u8 0 and hjs.proto != null and hjs.proto.loc_live != null then
+      let ll = hjs.proto.loc_live[hjs.pc]
+      for l in range(0, js_nloc hjs) do
+        let sl = int (hjs.bias) + l
+        if sl < MAX_FP_SLOTS and (ll & (u64 1 << u64 l)) != u64 0 then lc.v0_fp_live[sl] = u8 1 end
+      end
+    end
+    each_vval hjs (fun (vp) do
+      if vp.loc == u8 LOC_FP and int (vp.fp_slot) < MAX_FP_SLOTS then lc.v0_fp_live[int (vp.fp_slot)] = u8 1 end
+      if vp.loc == u8 LOC_VVIEW then
+        for s in range(0, MAX_FP_SLOTS) do lc.v0_fp_live[s] = u8 1 end
+      end
+    end)
+  end
+
+  static fun loop_patch_external_in_sites(lc: ptr LoopCtx, v0: ptr VEntry, target: ptr u8): void =
+    for i in range(0, int (v0.in_nsites)) do
+      let src = v0.in_src_ve[i]
+      var int internal = 0
+      if src != null then
+        for b in range(0, lc.norig_ves) do
+          if lc.orig_ves[b] == src then internal = 1; break () end
+        end
+      end
+      if internal == 0 then patch_site(ref (v0.in_sites[i]), target) end
+    end
+  end
+
+  static fun loop_header_is_pure(lc: ptr LoopCtx): int =
+    if lc.nb < 2 then return 0 end
+    let b0 = ref (lc.blocks[0])
+    let hjs = ref (lc.v0_js)
+    var u32 live_regs = u32 0
+    for r in range(0, int NREGS) do
+      if hjs.phys[r].refs > u8 0 then
+        live_regs = live_regs | (u32 1 << u32 r)
+        if hjs.phys[r].rep == u8 REP_F and FHOME[r] >= i8 0 then
+          live_regs = live_regs | (u32 1 << u32 (int NREGS + int (FHOME[r])))
+        end
+      end
+    end
+    let o0 = int (b0.op0)
+    for oi in range(o0, o0 + int (b0.nop)) do
+      let op = ref (lc.ops[oi]); let m = ref (op.meta); let cls = int (m.cls); let id = int (op.rec.id)
+      if cls == UC_FP_ST or cls == UC_GROW_ST or cls == UC_FLD_ST or cls == UC_BARRIER or
+         cls == UC_CALL_SYSV or is_special_fp id != 0 or m.tpl_idx == u16 65535 then
+        return 0
+      end
+      let Ld = loc_of(m.dst, m.flags, u8 UF_DST_F)
+      if Ld >= 0 and (live_regs & (u32 1 << u32 Ld)) != u32 0 then return 0 end
+    end
+    1
+  end
+
+  static fun loop_try_vec_core(v0: ptr VEntry, check_b1: int): ptr u8 =
+    v0.flags = v0.flags | u8 VE_VEC_TRIED
+    let lc = get_lctx ()
+    if loop_extract_dag(lc, v0) == 0 or loop_is_vec_shape lc == 0 then return null end
+    loop_init_v0_live lc
+    lc.homes_ok = 0
+    if loop_build lc == 0 then return null end
+    let entry = vec_try_emit_loop lc
+    if entry == null then return null end
+    v0.flags = v0.flags | u8 VE_IS_VEC
+    v0.cycle_code = entry
+    v0.loop_ver = u16 LOOP_MAX_VER
+    loop_patch_external_in_sites(lc, v0, entry)
+    if check_b1 != 0 and loop_header_is_pure lc != 0 then
+      g_jit.vec_b1_ve = lc.blocks[int (lc.rpo[1])].ve
+    end
+    entry
+  end
+
+  static fun loop_try_vec_plain(v0: ptr VEntry): ptr u8 =
+    loop_try_vec_core(v0, 1)
+  end
+
+  static fun loop_try_vec_sbbv(v0: ptr VEntry): ptr u8 =
+    loop_try_vec_core(v0, 0)
+  end
+end

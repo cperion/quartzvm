@@ -1,0 +1,955 @@
+-- vm/qir/qir.qz — Compile-Time QIR Builder, Continuation Threading, Verifier, Disassembler & Self-Test
+
+import lib.c
+import vm.kit.c_kit
+import vm.spec.abi
+import vm.spec.qir_spec
+
+fun emit_qir_info_table () =
+  var s = "const QirInfo qir_info[QIR_OP_COUNT] = {\n"
+  var i = 0
+  for op in QIR_SPEC.QIR_OPS do
+    let fl = QIR_SPEC.qir_op_flags_val op
+    s = s .. "  { \"" .. op.name .. "\", " .. str fl .. "u, 0 }" .. (if i + 1 < QIR_SPEC.QIR_OPS.len then "," else "" end) .. "\n"
+    i = i + 1
+  end
+  s .. "};"
+end
+
+fun emit_qir_core () = c.within do
+  raw.decl (emit_qir_info_table ())
+
+  noreturn static fun qfatal(m: cstr): void =
+    fprintf(stderr, "qir: %s\n", m)
+    exit 2
+  end
+
+  let QIR_MAX_SLOTS = 4096
+
+  static fun qb_grow_nodes(qb: ptr QBuilder, need: u32): void =
+    if need <= qb.cap_nodes then return end
+    var u32 nc = select(qb.cap_nodes == u32 0, u32 32, qb.cap_nodes * u32 2)
+    for nc < need do nc = nc * u32 2 end
+    qb.nodes = (ptr QirNode) (realloc(qb.nodes, usize nc * sizeof QirNode))
+    oom_check (qb.nodes)
+    qb.spans = (ptr u64) (realloc(qb.spans, usize nc * sizeof u64))
+    oom_check (qb.spans)
+    qb.cap_nodes = nc
+  end
+
+  static fun qb_grow_args(qb: ptr QBuilder, need: u32): void =
+    if need <= qb.cap_args then return end
+    var u32 nc = select(qb.cap_args == u32 0, u32 32, qb.cap_args * u32 2)
+    for nc < need do nc = nc * u32 2 end
+    qb.args = (ptr u16) (realloc(qb.args, usize nc * sizeof u16))
+    oom_check (qb.args)
+    qb.cap_args = nc
+  end
+
+  -- ==========================================================================
+  -- QBuilder API (Compile-Time Ephemeral)
+  -- ==========================================================================
+  export fun qir_b_init(qb: ptr QBuilder, nslots: u16): void =
+    memset(qb, 0, sizeof QBuilder)
+    if int nslots > QIR_MAX_SLOTS then qfatal "qir_b_init: nslots exceeds QIR_MAX_SLOTS" end
+    qb.nslots = nslots
+  end
+
+  export fun qir_b_free(qb: ptr QBuilder): void =
+    if qb == null then return end
+    if qb.nodes != null then free (qb.nodes) end
+    if qb.spans != null then free (qb.spans) end
+    if qb.args != null then free (qb.args) end
+    memset(qb, 0, sizeof QBuilder)
+  end
+
+  export fun qir_b_emit(qb: ptr QBuilder, op: u8, flags: u8, dst: u16, a: u16, b: u16, c: u32): u32 =
+    let idx = qb.nnodes
+    qb_grow_nodes(qb, idx + u32 1)
+    let p = ref (qb.nodes[idx])
+    p.op = op
+    p.flags = flags
+    p.dst = dst
+    p.a = a
+    p.b = b
+    p.c = c
+    p.next = Q_END
+    qb.spans[idx] = asm_get_span ()
+    qb.nnodes = idx + u32 1
+    idx
+  end
+
+  export fun qir_b_push_args(qb: ptr QBuilder, slots: ptr (const u16), n: u16): u16 =
+    let off = qb.nargs
+    let need = off + u32 n
+    if need > u32 65535 then qfatal "qir_b_push_args: args pool overflow" end
+    if n > u16 0 then
+      qb_grow_args(qb, need)
+      memcpy(qb.args + off, slots, usize n * sizeof u16)
+      qb.nargs = need
+    end
+    u16 off
+  end
+
+  export fun qir_b_begin_if(qb: ptr QBuilder, cond_slot: u16): u32 =
+    if qb.ctrl_depth >= u16 256 then qfatal "qir_b_begin_if: control nesting > 256" end
+    let nid = qir_b_emit(qb, u8 Q_IF, u8 0, u16 0, cond_slot, u16 0, u32 0)
+    let cd = int (qb.ctrl_depth)
+    qb.ctrl_id[cd] = nid
+    qb.ctrl_kind[cd] = u8 QBK_IF
+    qb.ctrl_depth = u16 (cd + 1)
+    nid
+  end
+
+  export fun qir_b_else(qb: ptr QBuilder, if_id: u32): void =
+    if if_id >= qb.nnodes or qb.nodes[if_id].op != u8 Q_IF then qfatal "qir_b_else: invalid if_id" end
+    qir_if_set_else(ref (qb.nodes[if_id]), qb.nnodes)
+  end
+
+  export fun qir_b_end_if(qb: ptr QBuilder, if_id: u32): void =
+    if qb.ctrl_depth == u16 0 then qfatal "qir_b_end_if: empty control stack" end
+    let cd = int (qb.ctrl_depth) - 1
+    if qb.ctrl_id[cd] != if_id or qb.ctrl_kind[cd] != u8 QBK_IF then qfatal "qir_b_end_if: mismatched block" end
+    qb.ctrl_depth = u16 cd
+    let np = ref (qb.nodes[if_id])
+    if qir_if_else np[0] == u32 0 then qir_if_set_else(np, qb.nnodes) end
+    np.c = qb.nnodes
+  end
+
+  export fun qir_b_begin_loop(qb: ptr QBuilder, flags: u8): u32 =
+    if qb.ctrl_depth >= u16 256 or qb.brk_depth >= u16 256 then qfatal "qir_b_begin_loop: nesting > 256" end
+    let nid = qir_b_emit(qb, u8 Q_LOOP, flags, u16 0, u16 0, u16 0, u32 0)
+    qb.nloops = qb.nloops + u16 1
+    let cd = int (qb.ctrl_depth)
+    qb.ctrl_id[cd] = nid
+    qb.ctrl_kind[cd] = u8 QBK_LOOP
+    qb.ctrl_depth = u16 (cd + 1)
+    let bd = int (qb.brk_depth)
+    qb.brk_id[bd] = nid
+    qb.brk_is_loop[bd] = u8 1
+    qb.brk_sdepth[bd] = qb.scope_depth
+    qb.brk_depth = u16 (bd + 1)
+    nid
+  end
+
+  export fun qir_b_end_loop(qb: ptr QBuilder, loop_id: u32): void =
+    if qb.ctrl_depth == u16 0 or qb.brk_depth == u16 0 then qfatal "qir_b_end_loop: empty stack" end
+    let cd = int (qb.ctrl_depth) - 1
+    if qb.ctrl_id[cd] != loop_id or qb.ctrl_kind[cd] != u8 QBK_LOOP then qfatal "qir_b_end_loop: mismatched block" end
+    qb.ctrl_depth = u16 cd
+    qb.brk_depth = qb.brk_depth - u16 1
+    qb.nodes[loop_id].c = qb.nnodes
+  end
+
+  export fun qir_b_begin_block(qb: ptr QBuilder): u32 =
+    if qb.ctrl_depth >= u16 256 or qb.brk_depth >= u16 256 then qfatal "qir_b_begin_block: nesting > 256" end
+    let nid = qir_b_emit(qb, u8 Q_BLOCK, u8 0, u16 0, u16 0, u16 0, u32 0)
+    let cd = int (qb.ctrl_depth)
+    qb.ctrl_id[cd] = nid
+    qb.ctrl_kind[cd] = u8 QBK_BLOCK
+    qb.ctrl_depth = u16 (cd + 1)
+    let bd = int (qb.brk_depth)
+    qb.brk_id[bd] = nid
+    qb.brk_is_loop[bd] = u8 0
+    qb.brk_sdepth[bd] = qb.scope_depth
+    qb.brk_depth = u16 (bd + 1)
+    nid
+  end
+
+  export fun qir_b_end_block(qb: ptr QBuilder, blk_id: u32): void =
+    if qb.ctrl_depth == u16 0 or qb.brk_depth == u16 0 then qfatal "qir_b_end_block: empty stack" end
+    let cd = int (qb.ctrl_depth) - 1
+    if qb.ctrl_id[cd] != blk_id or qb.ctrl_kind[cd] != u8 QBK_BLOCK then qfatal "qir_b_end_block: mismatched block" end
+    qb.ctrl_depth = u16 cd
+    qb.brk_depth = qb.brk_depth - u16 1
+    qb.nodes[blk_id].c = qb.nnodes
+  end
+
+  export fun qir_b_emit_break(qb: ptr QBuilder, depth: u16): u32 =
+    if depth >= qb.brk_depth then qfatal "qir_b_emit_break: ctrl depth out of range" end
+    let tidx = int (qb.brk_depth) - 1 - int depth
+    let unw = u8 (qb.scope_depth - qb.brk_sdepth[tidx])
+    qir_b_emit(qb, u8 Q_BREAK, unw, Q_NO_SLOT, depth, u16 0, u32 0)
+  end
+
+  export fun qir_b_emit_cont(qb: ptr QBuilder, depth: u16): u32 =
+    if depth >= qb.brk_depth then qfatal "qir_b_emit_cont: ctrl depth out of range" end
+    let tidx = int (qb.brk_depth) - 1 - int depth
+    if qb.brk_is_loop[tidx] == u8 0 then qfatal "qir_b_emit_cont: cannot continue a Q_BLOCK" end
+    let unw = u8 (qb.scope_depth - qb.brk_sdepth[tidx])
+    qir_b_emit(qb, u8 Q_CONT, unw, Q_NO_SLOT, depth, u16 0, u32 0)
+  end
+
+  export fun qir_b_begin_scope(qb: ptr QBuilder, sid: u8, mark_slot: u16): u32 =
+    if qb.ctrl_depth >= u16 256 or qb.scope_depth >= u16 256 then qfatal "qir_b_begin_scope: nesting > 256" end
+    let nid = qir_b_emit(qb, u8 Q_SCOPE, sid, mark_slot, u16 0, u16 0, u32 0)
+    let cd = int (qb.ctrl_depth)
+    qb.ctrl_id[cd] = nid
+    qb.ctrl_kind[cd] = u8 QBK_SCOPE
+    qb.ctrl_depth = u16 (cd + 1)
+    let sd = int (qb.scope_depth)
+    qb.scope_mark[sd] = mark_slot
+    qb.scope_sid[sd] = sid
+    qb.scope_depth = u16 (sd + 1)
+    nid
+  end
+
+  export fun qir_b_end_scope(qb: ptr QBuilder, sc_id: u32): void =
+    if qb.ctrl_depth == u16 0 or qb.scope_depth == u16 0 then qfatal "qir_b_end_scope: empty stack" end
+    let cd = int (qb.ctrl_depth) - 1
+    if qb.ctrl_id[cd] != sc_id or qb.ctrl_kind[cd] != u8 QBK_SCOPE then qfatal "qir_b_end_scope: mismatched block" end
+    qb.ctrl_depth = u16 cd
+    let sd = int (qb.scope_depth) - 1
+    qb.scope_depth = u16 sd
+    let sid = qb.scope_sid[sd]
+    let ms = qb.scope_mark[sd]
+    void (qir_b_emit(qb, u8 Q_SCOPE_END, sid, Q_NO_SLOT, ms, u16 0, u32 0))
+    qb.nodes[sc_id].c = qb.nnodes
+  end
+
+  -- ==========================================================================
+  -- Threaded Continuation Pass (`qir_thread_next`)
+  -- ==========================================================================
+  struct QWalkEnv = [
+    qb      = ptr (const QBuilder),
+    nc      = u32,
+    nu      = u8,
+    ng      = u32,
+    eb      = ptr char,
+    ec      = usize,
+    b_ids   = arr u32 256,
+    b_falls = arr u32 256,
+    b_sdeps = arr int 256,
+    b_loop  = arr u8 256
+  ]
+
+  static fun thread_range(ir: ptr QirNode, env: ptr QWalkEnv, lo: u32, hi: u32, fall: u32,
+                          bdepth: int, depth: int): int =
+    if depth > 256 then return 0 end
+    var u32 i = lo
+    for i < hi do
+      let np = ref (ir[i])
+      let op = int (np.op)
+      if op >= QIR_OP_COUNT then return 0 end
+      if op == Q_IF then
+        let eid = qir_if_else np[0]
+        let end_id = np.c
+        if eid < i + u32 1 or eid > end_id or end_id > hi then return 0 end
+        let arm_fall = select(end_id < hi, end_id, fall)
+        np.next = arm_fall
+        if eid > i + u32 1 then
+          if thread_range(ir, env, i + u32 1, eid, arm_fall, bdepth, depth + 1) == 0 then return 0 end
+        end
+        if eid < end_id then
+          if thread_range(ir, env, eid, end_id, arm_fall, bdepth, depth + 1) == 0 then return 0 end
+        end
+        i = end_id
+      else if op == Q_LOOP then
+        let end_id = np.c
+        if end_id <= i or end_id > hi or bdepth >= 256 then return 0 end
+        let loop_fall = select(end_id < hi, end_id, fall)
+        np.next = select(i + u32 1 < end_id, i + u32 1, i)
+        env.b_ids[bdepth] = i
+        env.b_falls[bdepth] = loop_fall
+        env.b_loop[bdepth] = u8 1
+        if i + u32 1 < end_id then
+          if thread_range(ir, env, i + u32 1, end_id, i, bdepth + 1, depth + 1) == 0 then return 0 end
+        end
+        i = end_id
+      else if op == Q_BLOCK then
+        let end_id = np.c
+        if end_id <= i or end_id > hi or bdepth >= 256 then return 0 end
+        let blk_fall = select(end_id < hi, end_id, fall)
+        np.next = select(i + u32 1 < end_id, i + u32 1, blk_fall)
+        env.b_ids[bdepth] = i
+        env.b_falls[bdepth] = blk_fall
+        env.b_loop[bdepth] = u8 0
+        if i + u32 1 < end_id then
+          if thread_range(ir, env, i + u32 1, end_id, blk_fall, bdepth + 1, depth + 1) == 0 then return 0 end
+        end
+        i = end_id
+      else if op == Q_SCOPE then
+        let end_id = np.c
+        if end_id < i + u32 2 or end_id > hi then return 0 end
+        if int (ir[end_id - u32 1].op) != Q_SCOPE_END then return 0 end
+        let sc_fall = select(end_id < hi, end_id, fall)
+        np.next = i + u32 1
+        ir[end_id - u32 1].next = sc_fall
+        if i + u32 1 < end_id - u32 1 then
+          if thread_range(ir, env, i + u32 1, end_id - u32 1, end_id - u32 1, bdepth, depth + 1) == 0 then return 0 end
+        end
+        i = end_id
+      else if op == Q_SCOPE_END then
+        return 0
+      else if op == Q_BREAK then
+        if int (np.a) >= bdepth then return 0 end
+        np.next = env.b_falls[bdepth - 1 - int (np.a)]
+        i = i + u32 1
+      else if op == Q_CONT then
+        if int (np.a) >= bdepth then return 0 end
+        let tidx = bdepth - 1 - int (np.a)
+        if env.b_loop[tidx] == u8 0 then return 0 end
+        np.next = env.b_ids[tidx]
+        i = i + u32 1
+      else if op == Q_RET or op == Q_RET_PASS or op == Q_TAIL_S or op == Q_TAIL then
+        np.next = Q_END
+        i = i + u32 1
+      else
+        if (qir_info[op].flags & u16 QF_CTRL) != u16 0 then return 0 end
+        np.next = select(i + u32 1 < hi, i + u32 1, fall)
+        i = i + u32 1
+      end
+    end
+    1
+  end
+
+  export fun qir_thread_next(qb: ptr QBuilder): int =
+    if qb == null then return 0 end
+    if qb.nnodes == u32 0 then return 1 end
+    if qb.nodes == null then return 0 end
+    var QWalkEnv env = zero
+    thread_range(qb.nodes, ref env, u32 0, qb.nnodes, Q_END, 0, 0)
+  end
+
+  -- ==========================================================================
+  -- Structural Verifier (`qir_verify`)
+  -- ==========================================================================
+  attr("format(printf, 3, 4)") variadic static fun qfail(ebuf: ptr char, ecap: usize, fmt: cstr): int =
+    if ebuf != null and ecap > usize 0 then
+      var va_list ap = undef
+      raw.stmt "va_start(ap, fmt);"
+      vsnprintf(ebuf, ecap, fmt, ap)
+      raw.stmt "va_end(ap);"
+    end
+    0
+  end
+
+  static fun verify_atom(qb: ptr (const QBuilder), nc: u32, nu: u8, ng: u32, nid: u32, eb: ptr char, ec: usize): int =
+    let n = ref (qb.nodes[nid])
+    let op = int (n.op)
+    let fl = int (qir_info[op].flags)
+    let ns = qb.nslots
+    let sc = sym_count ()
+
+    if (fl & QF_WRITES_DST) != 0 and n.dst >= ns then
+      return qfail(eb, ec, "node %u (%s): dst %u out of range", nid, qir_info[op].name, u32 (n.dst))
+    end
+    if (fl & QF_DST_OPT) != 0 and n.dst != Q_NO_SLOT and n.dst >= ns then
+      return qfail(eb, ec, "node %u (%s): dst %u out of range", nid, qir_info[op].name, u32 (n.dst))
+    end
+    if (fl & QF_WRITES_MULTI) != 0 then
+      let nw = int (n.flags)
+      if nw > 8 then return qfail(eb, ec, "node %u (%s): nwant %d > 8", nid, qir_info[op].name, nw) end
+      if nw > 0 then
+        if n.dst == Q_NO_SLOT or int (n.dst) + nw > int ns then
+          return qfail(eb, ec, "node %u (%s): multi-dst %u+%d out of range", nid, qir_info[op].name, u32 (n.dst), nw)
+        end
+      end
+    end
+    if (fl & QF_A_SLOT) != 0 and n.a >= ns then
+      return qfail(eb, ec, "node %u (%s): a slot %u out of range", nid, qir_info[op].name, u32 (n.a))
+    end
+    if (fl & QF_B_SLOT) != 0 and n.b >= ns then
+      return qfail(eb, ec, "node %u (%s): b slot %u out of range", nid, qir_info[op].name, u32 (n.b))
+    end
+    if (fl & QF_B_DST_OPT) != 0 and n.b != Q_NO_SLOT and n.b >= ns then
+      return qfail(eb, ec, "node %u (%s): b_dst %u out of range", nid, qir_info[op].name, u32 (n.b))
+    end
+    if (fl & QF_C_SLOT) != 0 and n.c >= u32 ns then
+      return qfail(eb, ec, "node %u (%s): c slot %u out of range", nid, qir_info[op].name, n.c)
+    end
+    if (fl & QF_USES_ARGS) != 0 then
+      if u32 (n.a) + u32 (n.b) > qb.nargs then
+        return qfail(eb, ec, "node %u: args [%u+%u) oob", nid, u32 (n.a), u32 (n.b))
+      end
+      if n.b > u16 0 and qb.args == null then
+        return qfail(eb, ec, "node %u (%s): null args pool", nid, qir_info[op].name)
+      end
+      for k in range(u32 0, u32 (n.b)) do
+        let sl = qb.args[u32 (n.a) + k]
+        if op == Q_NEWCLO and sl == Q_NO_SLOT then continue () end
+        if sl >= ns then
+          return qfail(eb, ec, "node %u (%s): arg[%u] slot %u out of range", nid, qir_info[op].name, k, u32 sl)
+        end
+      end
+    end
+    if (fl & QF_C_CONST) != 0 and not (op == Q_TAIL_S and n.c == Q_END) and n.c >= nc then
+      return qfail(eb, ec, "node %u (%s): const %u out of range", nid, qir_info[op].name, n.c)
+    end
+    if (fl & QF_C_GLOBAL) != 0 and n.c >= ng then
+      return qfail(eb, ec, "node %u (%s): global %u out of range", nid, qir_info[op].name, n.c)
+    end
+    if (fl & QF_A_UPV) != 0 and n.a >= u16 nu then
+      return qfail(eb, ec, "node %u (%s): upv %u out of range", nid, qir_info[op].name, u32 (n.a))
+    end
+    if (fl & QF_C_SYM) != 0 and sc > u32 0 and n.c >= sc then
+      return qfail(eb, ec, "node %u (%s): sym %u out of range", nid, qir_info[op].name, n.c)
+    end
+    if op == Q_LIT and int (n.flags) > QLIT_TRUE then
+      return qfail(eb, ec, "node %u: bad QLIT kind %d", nid, int (n.flags))
+    end
+    if (op == Q_NEWOBJ or op == Q_NEWCLO or op == Q_NEWGROW) and int (n.flags) > QSC_S1 then
+      return qfail(eb, ec, "node %u: bad QSC scope %d", nid, int (n.flags))
+    end
+    if (op == Q_BIN or op == Q_BINI or op == Q_UN) and int (n.flags) >= PRIM__COUNT then
+      return qfail(eb, ec, "node %u: bad PRIM %d", nid, int (n.flags))
+    end
+    1
+  end
+
+  static fun verify_range(env: ptr QWalkEnv, lo: u32, hi: u32, fall: u32,
+                          bdepth: int, sdepth: int, depth: int): int =
+    let qb = env.qb; let eb = env.eb; let ec = env.ec
+    if depth > 256 then return qfail(eb, ec, "control nesting > 256") end
+    var u32 i = lo
+    for i < hi do
+      let n = ref (qb.nodes[i])
+      let op = int (n.op)
+      if op >= QIR_OP_COUNT then return qfail(eb, ec, "node %u: bad op %d", i, op) end
+      if verify_atom(qb, env.nc, env.nu, env.ng, i, eb, ec) == 0 then return 0 end
+
+      if op == Q_IF then
+        let eid = qir_if_else n[0]
+        let end_id = n.c
+        if eid < i + u32 1 or eid > end_id or end_id > hi then
+          return qfail(eb, ec, "node %u (if): invalid else=%u end=%u hi=%u", i, eid, end_id, hi)
+        end
+        let arm_fall = select(end_id < hi, end_id, fall)
+        if n.next != arm_fall then
+          return qfail(eb, ec, "node %u (if): next=%u expected=%u", i, n.next, arm_fall)
+        end
+        if eid > i + u32 1 then
+          if verify_range(env, i + u32 1, eid, arm_fall, bdepth, sdepth, depth + 1) == 0 then return 0 end
+        end
+        if eid < end_id then
+          if verify_range(env, eid, end_id, arm_fall, bdepth, sdepth, depth + 1) == 0 then return 0 end
+        end
+        i = end_id
+      else if op == Q_LOOP then
+        let end_id = n.c
+        if end_id <= i or end_id > hi or bdepth >= 256 then
+          return qfail(eb, ec, "node %u (loop): invalid end=%u hi=%u", i, end_id, hi)
+        end
+        let exp_next = select(i + u32 1 < end_id, i + u32 1, i)
+        if n.next != exp_next then
+          return qfail(eb, ec, "node %u (loop): next=%u expected=%u", i, n.next, exp_next)
+        end
+        let loop_fall = select(end_id < hi, end_id, fall)
+        env.b_ids[bdepth] = i
+        env.b_falls[bdepth] = loop_fall
+        env.b_sdeps[bdepth] = sdepth
+        env.b_loop[bdepth] = u8 1
+        if i + u32 1 < end_id then
+          if verify_range(env, i + u32 1, end_id, i, bdepth + 1, sdepth, depth + 1) == 0 then return 0 end
+        end
+        i = end_id
+      else if op == Q_BLOCK then
+        let end_id = n.c
+        if end_id <= i or end_id > hi or bdepth >= 256 then
+          return qfail(eb, ec, "node %u (block): invalid end=%u hi=%u", i, end_id, hi)
+        end
+        let blk_fall = select(end_id < hi, end_id, fall)
+        let exp_next = select(i + u32 1 < end_id, i + u32 1, blk_fall)
+        if n.next != exp_next then
+          return qfail(eb, ec, "node %u (block): next=%u expected=%u", i, n.next, exp_next)
+        end
+        env.b_ids[bdepth] = i
+        env.b_falls[bdepth] = blk_fall
+        env.b_sdeps[bdepth] = sdepth
+        env.b_loop[bdepth] = u8 0
+        if i + u32 1 < end_id then
+          if verify_range(env, i + u32 1, end_id, blk_fall, bdepth + 1, sdepth, depth + 1) == 0 then return 0 end
+        end
+        i = end_id
+      else if op == Q_SCOPE then
+        let end_id = n.c
+        if end_id < i + u32 2 or end_id > hi then
+          return qfail(eb, ec, "node %u (scope): invalid end=%u hi=%u", i, end_id, hi)
+        end
+        if int (n.flags) > 1 then
+          return qfail(eb, ec, "node %u (scope): invalid sid %d", i, int (n.flags))
+        end
+        let ep = ref (qb.nodes[end_id - u32 1])
+        if int (ep.op) != Q_SCOPE_END or ep.flags != n.flags or ep.a != n.dst then
+          return qfail(eb, ec, "node %u (scope): mismatched scope.end at %u", i, end_id - u32 1)
+        end
+        let sc_fall = select(end_id < hi, end_id, fall)
+        if n.next != i + u32 1 or ep.next != sc_fall then
+          return qfail(eb, ec, "node %u (scope): bad next link", i)
+        end
+        if i + u32 1 < end_id - u32 1 then
+          if verify_range(env, i + u32 1, end_id - u32 1, end_id - u32 1, bdepth, sdepth + 1, depth + 1) == 0 then return 0 end
+        end
+        i = end_id
+      else if op == Q_SCOPE_END then
+        return qfail(eb, ec, "node %u: stray scope.end", i)
+      else if op == Q_BREAK or op == Q_CONT then
+        if int (n.a) >= bdepth then
+          return qfail(eb, ec, "node %u (%s): depth %u >= brk_depth %d", i, qir_info[op].name, u32 (n.a), bdepth)
+        end
+        let tidx = bdepth - 1 - int (n.a)
+        if op == Q_CONT and env.b_loop[tidx] == u8 0 then
+          return qfail(eb, ec, "node %u (cont): cannot target Q_BLOCK %u", i, env.b_ids[tidx])
+        end
+        let exp_unw = sdepth - env.b_sdeps[tidx]
+        if int (n.flags) != exp_unw then
+          return qfail(eb, ec, "node %u (%s): unwind=%d expected=%d", i, qir_info[op].name, int (n.flags), exp_unw)
+        end
+        let exp_next = select(op == Q_BREAK, env.b_falls[tidx], env.b_ids[tidx])
+        if n.next != exp_next then
+          return qfail(eb, ec, "node %u (%s): next=%u expected=%u", i, qir_info[op].name, n.next, exp_next)
+        end
+        i = i + u32 1
+      else if op == Q_RET or op == Q_RET_PASS or op == Q_TAIL_S or op == Q_TAIL then
+        if int (n.flags) != sdepth then
+          return qfail(eb, ec, "node %u (%s): unwind=%d expected=%d", i, qir_info[op].name, int (n.flags), sdepth)
+        end
+        if n.next != Q_END then
+          return qfail(eb, ec, "node %u (%s): next=%u expected Q_END", i, qir_info[op].name, n.next)
+        end
+        i = i + u32 1
+      else
+        if (qir_info[op].flags & u16 QF_CTRL) != u16 0 then
+          return qfail(eb, ec, "node %u: unexpected ctrl op %s", i, qir_info[op].name)
+        end
+        let exp_next = select(i + u32 1 < hi, i + u32 1, fall)
+        if n.next != exp_next then
+          return qfail(eb, ec, "node %u (%s): next=%u expected=%u", i, qir_info[op].name, n.next, exp_next)
+        end
+        i = i + u32 1
+      end
+    end
+    1
+  end
+
+  export fun qir_verify(qb: ptr (const QBuilder), nconsts: u32, nupv: u8, nglobals: u32, errbuf: ptr char, errcap: usize): int =
+    if errbuf != null and errcap > usize 0 then errbuf[0] = char 0 end
+    if qb == null then return qfail(errbuf, errcap, "null builder") end
+    if int (qb.nslots) > QIR_MAX_SLOTS then
+      return qfail(errbuf, errcap, "nslots %u > QIR_MAX_SLOTS %u", u32 (qb.nslots), u32 QIR_MAX_SLOTS)
+    end
+    if qb.ctrl_depth != u16 0 or qb.brk_depth != u16 0 or qb.scope_depth != u16 0 then
+      return qfail(errbuf, errcap, "unclosed control/scope blocks")
+    end
+    if qb.nnodes == u32 0 then return 1 end
+    if qb.nodes == null then return qfail(errbuf, errcap, "nnodes > 0 with null nodes") end
+    var QWalkEnv env = zero
+    env.qb = qb; env.nc = nconsts; env.nu = nupv; env.ng = nglobals; env.eb = errbuf; env.ec = errcap
+    verify_range(ref env, u32 0, qb.nnodes, Q_END, 0, 0, 0)
+  end
+
+  -- ==========================================================================
+  -- Disassembler (`qir_dump`)
+  -- ==========================================================================
+  static fun dump_args(qb: ptr (const QBuilder), fp: ptr FILE, off: u16, n: u16): void =
+    fputc(40, fp)
+    for k in range(u32 0, u32 n) do
+      if k > u32 0 then fputs(", ", fp) end
+      fprintf(fp, "s%u", u32 (qb.args[u32 off + k]))
+    end
+    fputc(41, fp)
+  end
+
+  export fun qir_dump(qb: ptr (const QBuilder), name: cstr, nargs: u8, fp: ptr FILE): void =
+    if qb == null or fp == null then return end
+    let pname = select(name != null and name[0] != char 0, name, cstr "<anon>")
+    fprintf(fp, "qir %s (nargs=%u nslots=%u nir=%u nloops=%u):\n",
+            pname, u32 nargs, u32 (qb.nslots), qb.nnodes, u32 (qb.nloops))
+    if qb.nnodes == u32 0 or qb.nodes == null then return end
+    for i in range(u32 0, qb.nnodes) do
+      let n = ref (qb.nodes[i])
+      let op = int (n.op)
+      let nm = select(op < QIR_OP_COUNT, qir_info[op].name, cstr "?")
+      fprintf(fp, "  %4u: %-10s", i, nm)
+      if op == Q_IF then
+        fprintf(fp, " s%u else=%u end=%u next=%u", u32 (n.a), qir_if_else n[0], n.c, n.next)
+      else if op == Q_LOOP then
+        fprintf(fp, " fl=%u end=%u next=%u", u32 (n.flags), n.c, n.next)
+      else if op == Q_BLOCK then
+        fprintf(fp, " end=%u next=%u", n.c, n.next)
+      else if op == Q_SCOPE then
+        fprintf(fp, " S%u mark=s%u end=%u next=%u", u32 (n.flags), u32 (n.dst), n.c, n.next)
+      else if op == Q_SCOPE_END then
+        fprintf(fp, " S%u mark=s%u next=%u", u32 (n.flags), u32 (n.a), n.next)
+      else if op == Q_BREAK or op == Q_CONT then
+        fprintf(fp, " depth=%u unw=%u next=%u", u32 (n.a), u32 (n.flags), n.next)
+      else if op == Q_RET then
+        fprintf(fp, " unw=%u ", u32 (n.flags))
+        dump_args(qb, fp, n.a, n.b)
+      else if op == Q_CALL_S or op == Q_CALL then
+        if n.flags > u8 0 then fprintf(fp, " s%u..s%u =", u32 (n.dst), u32 (n.dst) + u32 (n.flags) - u32 1) end
+        if op == Q_CALL_S then fprintf(fp, " k%u", n.c) else fprintf(fp, " s%u", n.c) end
+        dump_args(qb, fp, n.a, n.b)
+        fprintf(fp, " next=%u", n.next)
+      else if op == Q_ITER then
+        if n.b != Q_NO_SLOT then fprintf(fp, " s%u, s%u = s%u next=%u", u32 (n.dst), u32 (n.b), u32 (n.a), n.next)
+        else fprintf(fp, " s%u = s%u next=%u", u32 (n.dst), u32 (n.a), n.next) end
+      else
+        if n.dst != Q_NO_SLOT then fprintf(fp, " s%u =", u32 (n.dst)) end
+        fprintf(fp, " fl=%u a=%u b=%u c=%u next=%u", u32 (n.flags), u32 (n.a), u32 (n.b), n.c, n.next)
+      end
+      fputc(10, fp)
+    end
+  end
+
+  -- ==========================================================================
+  -- Compact Retained QIR (`ProtoQir`) & Counted Loop Marking (`qir_mark_counted`)
+  -- ==========================================================================
+  export fun qir_detach_proto(qb: ptr QBuilder, nparams: u8, nfixed: u16, consts: ptr (const Val), nconsts: u32): ptr ProtoQir =
+    if qb == null then return null end
+    let pq = (ptr ProtoQir) (calloc(usize 1, sizeof ProtoQir))
+    oom_check pq
+    pq.nnodes = qb.nnodes
+    pq.nargs_pool = qb.nargs
+    pq.nslots = qb.nslots
+    pq.nfixed = nfixed
+    pq.nparams = nparams
+    var u8 fl = u8 0
+    let sym_interp = sym_intern "interpret"
+    let sym_stable = sym_intern "stable"
+    for i in range(u32 0, qb.nnodes) do
+      let np = ref (qb.nodes[i])
+      let op = int (np.op)
+      if op == Q_LOOP then fl = fl | u8 PQIR_HAS_LOOP end
+      if op == Q_GETF and (np.c == sym_interp or np.c == sym_stable) then fl = fl | u8 PQIR_HAS_GREEN end
+      if (op == Q_CALL_S or op == Q_TAIL_S) and consts != null and np.c < nconsts then
+        let cv = consts[np.c]
+        if is_obj cv OBJ_CLOSURE then
+          let cf = (as_ptr ObjClosure cv).proto.cfunc
+          if cf == vm_interpret_builtin or cf == vm_stable_builtin then fl = fl | u8 PQIR_HAS_GREEN end
+        end
+      end
+    end
+    pq.flags = fl
+    if qb.nnodes > u32 0 and qb.nodes != null then
+      pq.nodes = (ptr QirNode) (malloc (usize (qb.nnodes) * sizeof QirNode))
+      oom_check (pq.nodes)
+      memcpy(pq.nodes, qb.nodes, usize (qb.nnodes) * sizeof QirNode)
+    end
+    if qb.nargs > u32 0 and qb.args != null then
+      pq.args = (ptr u16) (malloc (usize (qb.nargs) * sizeof u16))
+      oom_check (pq.args)
+      memcpy(pq.args, qb.args, usize (qb.nargs) * sizeof u16)
+    end
+    if qb.nnodes > u32 0 and qb.spans != null then
+      pq.spans = (ptr u64) (malloc (usize (qb.nnodes) * sizeof u64))
+      oom_check (pq.spans)
+      memcpy(pq.spans, qb.spans, usize (qb.nnodes) * sizeof u64)
+    end
+    pq
+  end
+
+  export fun qir_free_proto(pq: ptr ProtoQir): void =
+    if pq == null then return end
+    if pq.nodes != null then free (pq.nodes) end
+    if pq.args != null then free (pq.args) end
+    if pq.spans != null then free (pq.spans) end
+    free pq
+  end
+
+  static fun mc_scan_exits(nodes: ptr (const QirNode), lo: u32, hi: u32, bdepth: int,
+                           ex_cnt: ptr int, ex_brk: ptr u32, bad: ptr int): void =
+    var u32 i = lo
+    for i < hi do
+      if bad[0] != 0 then return end
+      let np = ref (nodes[i])
+      let op = int (np.op)
+      if op == Q_IF then
+        let eid = qir_if_else np[0]
+        if eid > i + u32 1 then mc_scan_exits(nodes, i + u32 1, eid, bdepth, ex_cnt, ex_brk, bad) end
+        if eid < np.c then mc_scan_exits(nodes, eid, np.c, bdepth, ex_cnt, ex_brk, bad) end
+        i = np.c
+      else if op == Q_LOOP or op == Q_BLOCK then
+        if i + u32 1 < np.c then mc_scan_exits(nodes, i + u32 1, np.c, bdepth + 1, ex_cnt, ex_brk, bad) end
+        i = np.c
+      else if op == Q_SCOPE then
+        if i + u32 1 < np.c - u32 1 then mc_scan_exits(nodes, i + u32 1, np.c - u32 1, bdepth, ex_cnt, ex_brk, bad) end
+        i = np.c
+      else if op == Q_RET or op == Q_RET_PASS or op == Q_TAIL_S or op == Q_TAIL then
+        bad[0] = 1; return
+      else if op == Q_CONT then
+        if int (np.a) > bdepth then bad[0] = 1; return end
+        i = i + u32 1
+      else if op == Q_BREAK then
+        if int (np.a) > bdepth then bad[0] = 1; return end
+        if int (np.a) == bdepth then
+          if bdepth != 0 then bad[0] = 1; return end
+          ex_cnt[0] = ex_cnt[0] + 1
+          ex_brk[0] = i
+        end
+        i = i + u32 1
+      else
+        i = i + u32 1
+      end
+    end
+  end
+
+  static fun mc_is_cmp(pr: int): int =
+    int (pr == PRIM_LT or pr == PRIM_LE or pr == PRIM_GT or pr == PRIM_GE or pr == PRIM_EQ or pr == PRIM_NE)
+  end
+
+  static fun mc_is_invar(s: u16, ns: int, wcnt: ptr (const u32), def_nid: ptr (const u32), nodes: ptr (const QirNode)): int =
+    if int s >= ns then return 0 end
+    if wcnt[s] == u32 0 then return 1 end
+    if wcnt[s] == u32 1 then
+      let op = int (nodes[def_nid[s]].op)
+      if op == Q_LIT or op == Q_INT or op == Q_CONST then return 1 end
+    end
+    0
+  end
+
+  static fun mc_check_iv_step(iv: u16, step_nid: u32, ns: int, wcnt: ptr (const u32), def_nid: ptr (const u32), nodes: ptr (const QirNode)): int =
+    let sn = ref (nodes[step_nid])
+    let sop = int (sn.op)
+    if sop == Q_BINI and (int (sn.flags) == PRIM_ADD or int (sn.flags) == PRIM_SUB) and sn.a == iv and i32 (sn.c) != i32 0 then
+      return 1
+    end
+    if sop == Q_BIN and (int (sn.flags) == PRIM_ADD or int (sn.flags) == PRIM_SUB) then
+      if sn.a == iv and mc_is_invar(sn.b, ns, wcnt, def_nid, nodes) != 0 then return 1 end
+      if int (sn.flags) == PRIM_ADD and sn.b == iv and mc_is_invar(sn.a, ns, wcnt, def_nid, nodes) != 0 then return 1 end
+    end
+    if sop == Q_MOV and int (sn.a) < ns and wcnt[sn.a] == u32 1 then
+      let tn = ref (nodes[def_nid[sn.a]])
+      let top = int (tn.op)
+      if top == Q_BINI and (int (tn.flags) == PRIM_ADD or int (tn.flags) == PRIM_SUB) and tn.a == iv and i32 (tn.c) != i32 0 then
+        return 1
+      end
+      if top == Q_BIN and (int (tn.flags) == PRIM_ADD or int (tn.flags) == PRIM_SUB) then
+        if tn.a == iv and mc_is_invar(tn.b, ns, wcnt, def_nid, nodes) != 0 then return 1 end
+        if int (tn.flags) == PRIM_ADD and tn.b == iv and mc_is_invar(tn.a, ns, wcnt, def_nid, nodes) != 0 then return 1 end
+      end
+    end
+    0
+  end
+
+  export fun qir_mark_counted(qb: ptr QBuilder): int =
+    if qb == null or qb.nodes == null or qb.nnodes == u32 0 or qb.nloops == u16 0 then return 0 end
+    let ns = int (qb.nslots)
+    if ns <= 0 then return 0 end
+    let wcnt = (ptr u32) (malloc (usize ns * sizeof u32))
+    let def_nid = (ptr u32) (malloc (usize ns * sizeof u32))
+    if wcnt == null or def_nid == null then
+      if wcnt != null then free wcnt end
+      if def_nid != null then free def_nid end
+      return 0
+    end
+    var int marked = 0
+    for L in range(u32 0, qb.nnodes) do
+      let ln = ref (qb.nodes[L])
+      if int (ln.op) != Q_LOOP then continue () end
+      let end_id = ln.c
+      if end_id <= L + u32 1 or end_id > qb.nnodes then continue () end
+      var int ex_cnt = 0; var u32 ex_brk = u32 0; var int bad = 0
+      mc_scan_exits(qb.nodes, L + u32 1, end_id, 0, ref ex_cnt, ref ex_brk, ref bad)
+      if bad != 0 or ex_cnt != 1 then continue () end
+
+      -- Find enclosing Q_IF whose single-node arm is `[ex_brk .. ex_brk + 1)`
+      var i32 if_id = -1
+      var u32 cur = L + u32 1
+      for cur < end_id do
+        let cn = ref (qb.nodes[cur])
+        let cop = int (cn.op)
+        if cop == Q_IF then
+          let eid = qir_if_else cn[0]
+          if (cur + u32 1 == ex_brk and eid == ex_brk + u32 1) or (eid == ex_brk and cn.c == ex_brk + u32 1) then
+            if_id = int cur
+            break ()
+          end
+          cur = cn.c
+        else if cop == Q_LOOP or cop == Q_BLOCK or cop == Q_SCOPE then
+          cur = cn.c
+        else
+          cur = cur + u32 1
+        end
+      end
+      if if_id < 0 then continue () end
+
+      memset(wcnt, 0, usize ns * sizeof u32)
+      for s in range(0, ns) do def_nid[s] = Q_END end
+      for k in range(L + u32 1, end_id) do
+        let np = ref (qb.nodes[k])
+        let fl = int (qir_info[int (np.op)].flags)
+        if (fl & QF_WRITES_MULTI) != 0 then
+          let nw = int (np.flags)
+          if np.dst != Q_NO_SLOT and nw > 0 then
+            for m in range(0, nw) do
+              let sl = int (np.dst) + m
+              if sl < ns then wcnt[sl] = wcnt[sl] + u32 1; def_nid[sl] = k end
+            end
+          end
+        else if ((fl & QF_WRITES_DST) != 0 or ((fl & QF_DST_OPT) != 0 and np.dst != Q_NO_SLOT)) and int (np.dst) < ns then
+          wcnt[np.dst] = wcnt[np.dst] + u32 1; def_nid[np.dst] = k
+        end
+        if (fl & QF_B_DST_OPT) != 0 and np.b != Q_NO_SLOT and int (np.b) < ns then
+          wcnt[np.b] = wcnt[np.b] + u32 1; def_nid[np.b] = k
+        end
+      end
+
+      let cslot = qb.nodes[if_id].a
+      if int cslot >= ns or wcnt[cslot] != u32 1 then continue () end
+      var u32 cmp_nid = def_nid[cslot]
+      if cmp_nid <= L or cmp_nid >= u32 if_id then continue () end
+      if int (qb.nodes[cmp_nid].op) == Q_UN and int (qb.nodes[cmp_nid].flags) == PRIM_NOT then
+        let inner = qb.nodes[cmp_nid].a
+        if int inner >= ns or wcnt[inner] != u32 1 then continue () end
+        cmp_nid = def_nid[inner]
+        if cmp_nid <= L or cmp_nid >= u32 if_id then continue () end
+      end
+      let cm = ref (qb.nodes[cmp_nid])
+      if (int (cm.op) != Q_BIN and int (cm.op) != Q_BINI) or mc_is_cmp (int (cm.flags)) == 0 then continue () end
+
+      var u16 iv = Q_NO_SLOT
+      if int (cm.op) == Q_BINI then
+        if int (cm.a) < ns and wcnt[cm.a] == u32 1 then iv = cm.a end
+      else
+        if int (cm.a) < ns and int (cm.b) < ns then
+          if wcnt[cm.a] == u32 1 and mc_is_invar(cm.b, ns, wcnt, def_nid, qb.nodes) != 0 then iv = cm.a
+          else if wcnt[cm.b] == u32 1 and mc_is_invar(cm.a, ns, wcnt, def_nid, qb.nodes) != 0 then iv = cm.b end
+        end
+      end
+      if iv == Q_NO_SLOT then continue () end
+      let iv_step = def_nid[iv]
+      if iv_step <= L or iv_step >= end_id then continue () end
+      if mc_check_iv_step(iv, iv_step, ns, wcnt, def_nid, qb.nodes) != 0 then
+        ln.flags = ln.flags | u8 QLF_COUNTED
+        marked = marked + 1
+      end
+    end
+    free wcnt; free def_nid
+    marked
+  end
+
+  -- ==========================================================================
+  -- Self-Test (`qir_selftest`)
+  -- ==========================================================================
+  static fun fail_msg(msg: cstr, err: cstr): int =
+    if err != null and err[0] != char 0 then fprintf(stderr, "qir selftest FAIL: %s (%s)\n", msg, err)
+    else fprintf(stderr, "qir selftest FAIL: %s\n", msg) end
+    0
+  end
+
+  export fun qir_selftest(): int =
+    var (arr char 256) err = zero
+    var (arr u16 4) args_buf = zero
+    var QBuilder qb = undef
+
+    -- Test 1: straight-line arithmetic + multi-arg Q_CALL_S + Q_RET
+    qir_b_init(ref qb, u16 4)
+    let n0 = qir_b_emit(ref qb, u8 Q_INT, u8 0, u16 2, u16 0, u16 0, u32 7)
+    let n1 = qir_b_emit(ref qb, u8 Q_BIN, u8 PRIM_ADD, u16 2, u16 0, u16 2, u32 0)
+    args_buf[0] = u16 2; args_buf[1] = u16 1
+    let a0 = qir_b_push_args(ref qb, args_buf, u16 2)
+    let n2 = qir_b_emit(ref qb, u8 Q_CALL_S, u8 1, u16 3, a0, u16 2, u32 0)
+    args_buf[0] = u16 3
+    let a1 = qir_b_push_args(ref qb, args_buf, u16 1)
+    let n3 = qir_b_emit(ref qb, u8 Q_RET, u8 0, Q_NO_SLOT, a1, u16 1, u32 0)
+    if qir_thread_next (ref qb) == 0 then qir_b_free (ref qb); return fail_msg("qb1 thread", null) end
+    if qir_verify(ref qb, u32 1, u8 0, u32 0, err, sizeof err) == 0 then qir_b_free (ref qb); return fail_msg("qb1 verify", err) end
+    if qb.nodes[n0].next != n1 or qb.nodes[n1].next != n2 or qb.nodes[n2].next != n3 or qb.nodes[n3].next != Q_END then
+      qir_b_free (ref qb); return fail_msg("qb1 next links", null)
+    end
+    qir_b_free (ref qb)
+
+    -- Test 2: loop + nested Q_BLOCK + scope + if/else + break + cont
+    qir_b_init(ref qb, u16 5)
+    let lid = qir_b_begin_loop(ref qb, u8 QLF_COUNTED)
+    let blkid = qir_b_begin_block (ref qb)
+    let scid = qir_b_begin_scope(ref qb, u8 QSC_S0 - u8 1, u16 3)
+    let if_brk = qir_b_begin_if(ref qb, u16 2)
+    let brk_blk = qir_b_emit_break(ref qb, u16 0) -- breaks Q_BLOCK
+    qir_b_else(ref qb, if_brk)
+    let cont_id = qir_b_emit_cont(ref qb, u16 1)  -- continues outer Q_LOOP
+    qir_b_end_if(ref qb, if_brk)
+    let add_id = qir_b_emit(ref qb, u8 Q_BIN, u8 PRIM_ADD, u16 1, u16 1, u16 0, u32 0)
+    qir_b_end_scope(ref qb, scid)
+    qir_b_end_block(ref qb, blkid)
+    let after_blk = qir_b_emit(ref qb, u8 Q_BINI, u8 PRIM_ADD, u16 4, u16 1, u16 0, u32 1)
+    qir_b_end_loop(ref qb, lid)
+    args_buf[0] = u16 1
+    let ra = qir_b_push_args(ref qb, args_buf, u16 1)
+    let ret_id = qir_b_emit(ref qb, u8 Q_RET, u8 0, Q_NO_SLOT, ra, u16 1, u32 0)
+    if qir_thread_next (ref qb) == 0 then qir_b_free (ref qb); return fail_msg("qb2 thread", null) end
+    if qir_verify(ref qb, u32 0, u8 0, u32 0, err, sizeof err) == 0 then qir_b_free (ref qb); return fail_msg("qb2 verify", err) end
+    if qb.nloops != u16 1 then qir_b_free (ref qb); return fail_msg("qb2 nloops != 1", null) end
+    if qb.nodes[brk_blk].flags != u8 1 or qb.nodes[brk_blk].next != after_blk then
+      qir_b_free (ref qb); return fail_msg("qb2 block break unwind/next", null)
+    end
+    if qb.nodes[cont_id].flags != u8 1 or qb.nodes[cont_id].next != lid then
+      qir_b_free (ref qb); return fail_msg("qb2 cont unwind/next", null)
+    end
+    if qb.nodes[add_id].next != add_id + u32 1 or qb.nodes[after_blk].next != lid then
+      qir_b_free (ref qb); return fail_msg("qb2 loop next", null)
+    end
+    if qb.nodes[ret_id].next != Q_END then
+      qir_b_free (ref qb); return fail_msg("qb2 ret next", null)
+    end
+
+    -- Test 3: Negative verifier checks
+    -- (a) corrupted next link
+    qb.nodes[after_blk].next = u32 99
+    if qir_verify(ref qb, u32 0, u8 0, u32 0, err, sizeof err) != 0 then qir_b_free (ref qb); return fail_msg("neg bad next", null) end
+    if qir_thread_next (ref qb) == 0 then qir_b_free (ref qb); return fail_msg("re-thread qb2", null) end
+    -- (b) Q_CONT targeting Q_BLOCK
+    qb.nodes[cont_id].a = u16 0
+    if qir_verify(ref qb, u32 0, u8 0, u32 0, err, sizeof err) != 0 then qir_b_free (ref qb); return fail_msg("neg cont to Q_BLOCK", null) end
+    qir_b_free (ref qb)
+
+    -- (c) out-of-range slot
+    qir_b_init(ref qb, u16 2)
+    void (qir_b_emit(ref qb, u8 Q_INT, u8 0, u16 5, u16 0, u16 0, u32 1))
+    void (qir_thread_next (ref qb))
+    if qir_verify(ref qb, u32 0, u8 0, u32 0, err, sizeof err) != 0 then qir_b_free (ref qb); return fail_msg("neg bad slot", null) end
+    qir_b_free (ref qb)
+
+    -- (d) args pool overflow
+    qir_b_init(ref qb, u16 2)
+    void (qir_b_emit(ref qb, u8 Q_CALL_S, u8 1, u16 0, u16 0, u16 3, u32 0))
+    void (qir_thread_next (ref qb))
+    if qir_verify(ref qb, u32 1, u8 0, u32 0, err, sizeof err) != 0 then qir_b_free (ref qb); return fail_msg("neg bad args", null) end
+    qir_b_free (ref qb)
+
+    -- (e) break outside block/loop fails
+    qir_b_init(ref qb, u16 2)
+    void (qir_b_emit(ref qb, u8 Q_BREAK, u8 0, Q_NO_SLOT, u16 0, u16 0, u32 0))
+    if qir_thread_next (ref qb) != 0 then qir_b_free (ref qb); return fail_msg("neg stray break thread", null) end
+    if qir_verify(ref qb, u32 0, u8 0, u32 0, err, sizeof err) != 0 then qir_b_free (ref qb); return fail_msg("neg stray break verify", null) end
+    qir_b_free (ref qb)
+
+    -- Test 4: qir_mark_counted positive & negative
+    qir_b_init(ref qb, u16 4)
+    let ml = qir_b_begin_loop(ref qb, u8 0)
+    let mc = qir_b_emit(ref qb, u8 Q_BIN, u8 PRIM_LT, u16 2, u16 0, u16 1, u32 0)
+    let mif = qir_b_begin_if(ref qb, u16 2)
+    qir_b_else(ref qb, mif)
+    void (qir_b_emit_break(ref qb, u16 0))
+    qir_b_end_if(ref qb, mif)
+    void (qir_b_emit(ref qb, u8 Q_BINI, u8 PRIM_ADD, u16 0, u16 0, u16 0, u32 1))
+    qir_b_end_loop(ref qb, ml)
+    raw.stmt ("(void)" .. mc._c .. ";")
+    if qir_thread_next (ref qb) == 0 then qir_b_free (ref qb); return fail_msg("mc pos thread", null) end
+    if qir_mark_counted (ref qb) != 1 or (qb.nodes[ml].flags & u8 QLF_COUNTED) == u8 0 then
+      qir_b_free (ref qb); return fail_msg("mc pos not counted", null)
+    end
+    qir_b_free (ref qb)
+
+    qir_b_init(ref qb, u16 4)
+    let nl = qir_b_begin_loop(ref qb, u8 0)
+    void (qir_b_emit(ref qb, u8 Q_BIN, u8 PRIM_LT, u16 2, u16 0, u16 1, u32 0))
+    let nif1 = qir_b_begin_if(ref qb, u16 2)
+    void (qir_b_emit_break(ref qb, u16 0))
+    qir_b_end_if(ref qb, nif1)
+    let nif2 = qir_b_begin_if(ref qb, u16 3)
+    void (qir_b_emit_break(ref qb, u16 0))
+    qir_b_end_if(ref qb, nif2)
+    void (qir_b_emit(ref qb, u8 Q_BINI, u8 PRIM_ADD, u16 0, u16 0, u16 0, u32 1))
+    qir_b_end_loop(ref qb, nl)
+    if qir_thread_next (ref qb) == 0 then qir_b_free (ref qb); return fail_msg("mc neg thread", null) end
+    if qir_mark_counted (ref qb) != 0 or (qb.nodes[nl].flags & u8 QLF_COUNTED) != u8 0 then
+      qir_b_free (ref qb); return fail_msg("mc neg falsely counted", null)
+    end
+    qir_b_free (ref qb)
+
+    fprintf(stdout, "qir selftest: all checks passed\n")
+    1
+  end
+end

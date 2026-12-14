@@ -247,8 +247,6 @@ fun emit_ffi () = c.within do
     rewind_spill js
 
     -- Step 4: Emit SysV C call and coerce return into `r0` / `f0`
-    if is_scc_region() != 0 and is_analyze() != 0 and g_reg.gslot_phase == u8 0 then reg_gslot_ban_all () end
-    if js.ngs != u8 0 then reg_flush_gslots cx end
     let rt = int (sp.ret)
     var Fact res_fact = fk_any (); var u8 res_rep = u8 REP_BOX
     if rt == CT_VOID then

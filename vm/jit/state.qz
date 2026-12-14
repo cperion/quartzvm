@@ -887,9 +887,6 @@ fun emit_state () = c.within do
     if js.nkf > u8 MAX_KFIELDS then
       fprintf(stderr, "verify_js(%s): nkf=%u > MAX_KFIELDS\n", where, u32 (js.nkf)); exit 3
     end
-    if js.ngs > u8 MAX_GSLOTS then
-      fprintf(stderr, "verify_js(%s): ngs=%u > MAX_GSLOTS\n", where, u32 (js.ngs)); exit 3
-    end
     for i in range(0, int (js.nkf)) do
       let kf = ref (js.kf[i])
       if int (kf.reg) >= int NREGS or js.phys[int (kf.reg)].refs == u8 0 then
@@ -937,6 +934,14 @@ fun emit_state () = c.within do
     let nloc = js_nloc js
     for l in range(0, nloc) do
       if js.loc[l].loc == u8 LOC_CONST and (js.loc[l].flags & u8 VF_GREEN) != u8 0 then return 1 end
+    end
+    for fi in range(0, int (js.idepth)) do
+      for k in range(0, 8) do
+        if js.istack[fi].saved[k].loc == u8 LOC_CONST and (js.istack[fi].saved[k].flags & u8 VF_GREEN) != u8 0 then return 1 end
+      end
+      for l in range(0, proto_nloc(js.istack[fi].proto, INLOC)) do
+        if js.istack[fi].loc[l].loc == u8 LOC_CONST and (js.istack[fi].loc[l].flags & u8 VF_GREEN) != u8 0 then return 1 end
+      end
     end
     0
   end
@@ -1463,6 +1468,42 @@ fun emit_state () = c.within do
     end
     for r in down(5, 0) do
       if (pin_mask & (u32 1 << r)) == u32 0 and js.phys[r].refs == u8 0 then return r end
+    end
+    -1
+  end
+
+  static fun evict_outer_bank_gpr(cx: ptr Ctx, want_f: int, pin_mask: u32): int =
+    let js = cx.js
+    if js.idepth == u8 0 then return -1 end
+    var u32 cur_used = pin_mask
+    for i in range(0, int REG_T0 + int (js.depth)) do
+      if vval_uses_reg (ref (js.v[i])) != 0 then cur_used = cur_used | (u32 1 << int (js.v[i].reg)) end
+    end
+    for l in range(0, js_nloc js) do
+      if vval_uses_reg (ref (js.loc[l])) != 0 then cur_used = cur_used | (u32 1 << int (js.loc[l].reg)) end
+    end
+    if vval_uses_reg (ref (js.clo)) != 0 then cur_used = cur_used | (u32 1 << int (js.clo.reg)) end
+    if js.last_nrets >= i8 2 then
+      for j in range(1, int (js.last_nrets)) do
+        if vval_uses_reg (ref (js.ret[j])) != 0 then cur_used = cur_used | (u32 1 << int (js.ret[j].reg)) end
+      end
+    end
+    if js.nvobjs != u8 0 then
+      for v in range(0, MAX_VOBJS) do
+        if js.vobjs[v].used != u8 0 then
+          for k in range(0, int (js.vobjs[v].n)) do
+            if vval_uses_reg (ref (js.vobjs[v].el[k])) != 0 then
+              cur_used = cur_used | (u32 1 << int (js.vobjs[v].el[k].reg))
+            end
+          end
+        end
+      end
+    end
+    for r in down(8, 0) do
+      if (cur_used & (u32 1 << r)) == u32 0 and (want_f == 0 or FHOME[r] >= i8 0) and js.phys[r].refs > u8 0 then
+        flush_loc_reg_to_home(cx, r)
+        if js.phys[r].refs == u8 0 then return r end
+      end
     end
     -1
   end
@@ -2326,9 +2367,6 @@ fun emit_state () = c.within do
       let f = l.fact
       let want_f = int (f.kind == u8 FK_TYPED and f.tag == u8 TG_DBL)
       var int d = -1
-      if is_scc_region() != 0 and dst_idx >= 8 then
-        d = pick_free_bank_gpr(js, -1, want_f, u32 0)
-      end
       if d < 0 then d = alloc_for_slot(cx, dst_idx, want_f, u32 0) end
       touch_state cx
       kfield_drop_reg(js, d)
@@ -2339,12 +2377,8 @@ fun emit_state () = c.within do
       else
         tA (U1 UOP_LOAD_FP d) (fpoff(js, loc_idx))
         js.phys[d].rep = u8 REP_BOX
-        js.phys[d].sloc = select(is_scc_region() == 0 and f.kind != u8 FK_SHAPE and f.kind != u8 FK_CLOSURE, u8 (loc_idx + u32 1), u8 0)
+        js.phys[d].sloc = u8 (loc_idx + u32 1)
         vval_set(js, ref (js.v[dst_idx]), v_with_gid(v_reg(d, f), l.flags))
-      end
-      if is_scc_region() != 0 and d < 8 then
-        vval_set(js, ref (js.loc[loc_idx]), js.v[dst_idx])
-        js.phys[d].sloc = u8 0
       end
       return
     end
@@ -2388,29 +2422,6 @@ fun emit_state () = c.within do
       end
       if do_pop != 0 then pop_slot js end
       return
-    end
-    if is_scc_region() != 0 and jit_nofacts == 0 and loc_idx < NLOC and sv.loc == u8 LOC_REG then
-      let sr = int (sv.reg)
-      if sr < 8 then
-        vval_set(js, ref (js.loc[loc_idx]), v_with_gid(v_reg(sr, sv.fact), sv.flags & u8 (~VF_FRESH)))
-        if do_pop != 0 then pop_slot js end
-        return
-      end
-      let want_f = int (js.phys[sr].rep == u8 REP_F)
-      let pref = select(js.loc[loc_idx].loc == u8 LOC_REG, int (js.loc[loc_idx].reg), -1)
-      var int bd = -1
-      if pref >= 0 and pref < 8 and js.phys[pref].refs == u8 1 and (want_f == 0 or FHOME[pref] >= i8 0) then
-        bd = pref
-      else
-        bd = pick_free_bank_gpr(js, -1, want_f, u32 1 << sr)
-      end
-      if bd >= 0 then
-        vval_set(js, ref (js.loc[loc_idx]), v_dead ())
-        copy_phys_reg(cx, bd, sr)
-        vval_set(js, ref (js.loc[loc_idx]), v_with_gid(v_reg(bd, sv.fact), sv.flags & u8 (~VF_FRESH)))
-        if do_pop != 0 then pop_slot js end
-        return
-      end
     end
     if sv.loc == u8 LOC_VOBJ then materialize_vobj_tree(cx, u32 (sv.reg), src_idx, u32 0) end
     if js.v[src_idx].loc == u8 LOC_VVIEW and (jit_nofacts != 0 or loc_idx >= NLOC) then
@@ -2523,29 +2534,21 @@ fun emit_state () = c.within do
   fun bail_stub cx = c.within do
     if cx.bail == null then
       cx.bail = new_stub(SK_PEEK, cx.js)
-      if cx.bail != null then cx.bail.aux = u8 (cx.force_dbl); cx.bail.src_ve = (ptr void) (g_jit.cur_ve) end
+      if cx.bail != null then cx.bail.aux = u8 (cx.force_dbl) end
     end
     cx.bail
   end
 
   fun ovf_stub cx = c.within do
-    let si = new_stub(SK_OVERFLOW, cx.js)
-    if si != null then si.src_ve = (ptr void) (g_jit.cur_ve) end
-    si
+    new_stub(SK_OVERFLOW, cx.js)
   end
 
   fun defer_compile cx = c.within do
     if is_analyze() != 0 then
-      if is_scc_region() != 0 then g_reg.failed = 1 end
       cx.ended = 1
     else
       let si = new_stub(SK_PEEK, cx.js)
-      if si != null then
-        si.aux = u8 (cx.force_dbl); si.src_ve = (ptr void) (g_jit.cur_ve)
-        if g_jit.vrec_active != 0 and g_jit.vrec_ok != 0 then
-          g_jit.vrec_wait_stub = si; g_jit.vrec_active = 0
-        end
-      end
+      if si != null then si.aux = u8 (cx.force_dbl) end
       stub_site(si, emit_jmp null); cx.ended = 1
     end
     nil
@@ -2602,11 +2605,6 @@ fun emit_state () = c.within do
     if peek_slot_val(cx, idx, ref pv, ref is_p) != 0 then
       let pt0 = peek_val_tag(pv, is_p)
       t = select(is_p != 0 and pt0 == 0, TG_TABLE, pt0)
-      ve_record_peek(js, idx, PK_TAG, t, u64 0)
-    else if is_scc_region() != 0 then
-      let obs = cycle_find_peek(js, idx, PK_TAG)
-      if obs == null or obs.tag == u8 0 then defer_compile cx; return 0 end
-      t = int (obs.tag)
     else
       defer_compile cx; return 0
     end
@@ -2673,9 +2671,14 @@ fun emit_state () = c.within do
       if vp.loc == u8 LOC_REG and int (vp.reg) == r then vval_set(js, vp, cv) end
     end)
     if sl != u8 0 then
+      -- `r` holds local `li`'s current value (the link is block-local: `store_local` and `normalize` clear it), so
+      -- every value that reads `li`'s slot is the same value: promote them all, aliases included
       let li = int sl - 1
       if li >= 0 and li < js_nloc js and js.loc[li].loc == u8 LOC_FP then
-        vval_set(js, ref (js.loc[li]), cv)
+        let fsl = js.loc[li].fp_slot
+        each_vval js (fun (vp) do
+          if vp.loc == u8 LOC_FP and vp.fp_slot == fsl then vval_set(js, vp, cv) end
+        end)
       end
       js.phys[r].sloc = u8 0
     end
@@ -2694,14 +2697,12 @@ fun emit_state () = c.within do
     let js = cx.js
     let is_p = int (js.phys[r].rep == u8 REP_PTR)
     tA_h (U1 (select(is_p != 0, UOP_GUARD_SHAPE_P, UOP_GUARD_SHAPE)) r) (u64 sh) (u8 (select(tag_const == TG_GROW, QH_GROW_AUX, QH_DEFAULT)))
-    if jit_nofacts == 0 and jit_profile == 0 and g_jit.vrec_active == 0 and
-       is_unit_region() == 0 and qbin_is_recording() == 0 and
-       not (is_scc_region() != 0 and js.ngs != u8 0 and js.gs_dirty != u8 0) then
+    if jit_nofacts == 0 and jit_profile == 0 and
+       is_unit_region() == 0 and qbin_is_recording() == 0 then
       let si = new_stub(SK_GTREE, js)
       if si != null then
         si.aux  = u8 (cx.force_dbl & 1)
         si.aux2 = u8 ((r & 15) | ((is_p & 1) << 4) | (int (tag_const == TG_GROW) << 5))
-        si.src_ve = (ptr void) (g_jit.cur_ve)
         bind_stub BAIL si
       end
     else
@@ -2713,21 +2714,20 @@ fun emit_state () = c.within do
   static fun emit_val_guard(cx: ptr Ctx, slot: int, r: int, val: Val, green: int): void =
     let js = cx.js
     tK_h (U1 UOP_GUARD_EQ_K r) val (u8 QH_DEFAULT)
-    if jit_nofacts == 0 and jit_profile == 0 and g_jit.vrec_active == 0 and
-       is_unit_region() == 0 and qbin_is_recording() == 0 and
-       not (is_scc_region() != 0 and js.ngs != u8 0 and js.gs_dirty != u8 0) then
+    if jit_nofacts == 0 and jit_profile == 0 and
+       is_unit_region() == 0 and qbin_is_recording() == 0 then
       let si = new_stub(SK_GTREE, js)
       if si != null then
         si.aux = u8 ((cx.force_dbl & 1) | ((green & 1) << 1) | 4)
         si.aux2 = u8 (r & 15)
         si.aux_val = u64 slot
-        si.src_ve = (ptr void) (g_jit.cur_ve)
         bind_stub BAIL si
       end
     else
       bind_stub BAIL (bail_stub cx)
     end
     promote_reg_const(js, r, val, green)
+    if green != 0 then g_jit.rec_vec_only = u8 0 end
     g_jit.st.promotes = g_jit.st.promotes + u64 1
   end
 
@@ -2755,11 +2755,6 @@ fun emit_state () = c.within do
     if peek_slot_val(cx, idx, ref pv, ref is_p) != 0 then
       let o = select(is_p != 0, (ptr ObjHeader) (uintptr pv), as_hdr pv)
       out_aux[0] = o.aux
-      ve_record_peek(js, idx, PK_AUX, tag_const, u64 (out_aux[0]))
-    else if is_scc_region() != 0 then
-      let obs = cycle_find_peek(js, idx, PK_AUX)
-      if obs == null or int (obs.tag) != tag_const then defer_compile cx; return 0 end
-      out_aux[0] = u32 (obs.val)
     else
       defer_compile cx; return 0
     end

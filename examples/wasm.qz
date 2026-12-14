@@ -1,0 +1,542 @@
+-- examples/wasm.qz — WebAssembly Showcase & Metatraced vs Baseline Benchmarks (`lib/wasm.qz`)
+--
+-- Demonstrates that any domain modeled as a flat frozen bytecode loop (`@.freeze` + `@.interpret` +
+-- `LHeap` homing) becomes a high-speed JIT/Tier-1 VM automatically — here running full WebAssembly
+-- (i32/f64, linear memory, globals, `br_table`, and recursive `call`) purely in Quartz:
+--
+--   1. Collatz Sum (`i32` nested loops + bitwise branches)
+--   2. Mandelbrot Set (`f64` arithmetic loop in XMM `LHeap` homes)
+--   3. Sieve of Eratosthenes (100 KB linear memory `i32.load8_u`/`store8`)
+--   4. Recursive `fib(28)` (in-loop guest call stack + `GuardTree` return dispatch)
+--   5. `br_table` Dispatch VM + Globals + `f64.load`/`store` + Cross-Function Call
+--
+-- Usage:
+--   ./quartz examples/wasm.qz
+--   ./quartz --stats examples/wasm.qz
+--   ./quartz --tier=interp examples/wasm.qz
+--   ./quartz examples/wasm.qz path/to/module.wasm export_name [arg0 ...]
+
+import lib.wasm
+
+let ACT_W    = @actor
+let W_CT_U8  = ACT_W.c_ctype [ k = "prim", cname = "uint8_t" ]
+let W_CT_F64 = ACT_W.c_ctype dbl
+let F64_SCR  = ACT_W.c_new_raw(8, nil)
+
+fun ensure(ok: bool, msg: str) =
+  if not ok then @.error ("examples/wasm.qz failed: " .. msg) end
+end
+
+fun fmt_ms dt = str (int (dt * 10000.0) / 10.0) .. " ms"
+
+fun fmt_speedup(slow, fast) =
+  let d = if fast <= 0.000001 then 0.000001 else fast end
+  str (int (slow / d * 10.0) / 10.0) .. "x"
+end
+
+-- ── CLI mode: `./quartz examples/wasm.qz file.wasm export [args...]` ────────
+if @.args.len >= 2 then
+  let path = @.args[0]
+  let exp  = @.args[1]
+  let inst = wasm.load path
+  let fn   = inst.export exp
+  let nargs = @.args.len - 2
+  fun parse_arg(s: str) =
+    var has_dot = false
+    var i = 0
+    for i < s.len do
+      if s[i] == 46 or s[i] == 101 or s[i] == 69 then has_dot = true end
+      i = i + 1
+    end
+    if has_dot then s:to_dbl () else s:to_int () end
+  end
+  var res = nil
+  if nargs == 0 then res = fn ()
+  else if nargs == 1 then res = fn (parse_arg (@.args[2]))
+  else if nargs == 2 then res = fn(parse_arg (@.args[2]), parse_arg (@.args[3]))
+  else if nargs == 3 then res = fn(parse_arg (@.args[2]), parse_arg (@.args[3]), parse_arg (@.args[4]))
+  else if nargs == 4 then res = fn(parse_arg (@.args[2]), parse_arg (@.args[3]), parse_arg (@.args[4]), parse_arg (@.args[5]))
+  else
+    let av = grow.val nargs
+    var k = 0
+    for k < nargs do av[k] = parse_arg (@.args[k + 2]); k = k + 1 end
+    res = fn(av...)
+  end
+  print res
+else
+  -- ── Compact `.wasm` binary builder for self-contained showcase benchmarks ─
+  let WT_I32 = 127
+  let WT_F64 = 124
+  let WT_VOID = 64
+
+  fun put_uleb(buf: grow.u8, v_in: int) =
+    var v = v_in
+    var more = true
+    for more do
+      var b = v & 127
+      v = v >> 7
+      more = v != 0
+      if more then b = b | 128 end
+      buf:push b
+    end
+  end
+
+  fun put_sleb(buf: grow.u8, v_in: int) =
+    var v = v_in
+    var more = true
+    for more do
+      var b = v & 127
+      let neg = v < 0
+      v = if neg then (v >> 7) | (-1 << 25) else v >> 7 end
+      let sign = (b & 64) != 0
+      if (v == 0 and not sign) or (v == -1 and sign) then
+        more = false
+      else
+        b = b | 128
+      end
+      buf:push b
+    end
+  end
+
+  fun put_f64(buf: grow.u8, x: dbl) =
+    ACT_W.c_write(F64_SCR, 0, W_CT_F64, x)
+    var i = 0
+    for i < 8 do buf:push (ACT_W.c_read(F64_SCR, i, W_CT_U8)); i = i + 1 end
+  end
+
+  fun put_sec(out: grow.u8, id: int, body: grow.u8) =
+    out:push id
+    put_uleb(out, body.len)
+    var i = 0
+    for i < body.len do out:push (body[i]); i = i + 1 end
+  end
+
+  -- Instruction emitters
+  fun op_unreachable b = b:push 0
+  fun op_block(b, ty) =
+    b:push 2; b:push ty
+  end
+  fun op_loop(b, ty) =
+    b:push 3; b:push ty
+  end
+  fun op_if(b, ty) =
+    b:push 4; b:push ty
+  end
+  fun op_else b = b:push 5
+  fun op_end b = b:push 11
+  fun op_br(b, d) =
+    b:push 12; put_uleb(b, d)
+  end
+  fun op_br_if(b, d) =
+    b:push 13; put_uleb(b, d)
+  end
+  fun op_br_table(b, ls, def_l) =
+    b:push 14; put_uleb(b, ls.len)
+    for l in ls do put_uleb(b, l) end
+    put_uleb(b, def_l)
+  end
+  fun op_ret b = b:push 15
+  fun op_call(b, fidx) =
+    b:push 16; put_uleb(b, fidx)
+  end
+  fun op_drop b = b:push 26
+  fun op_lget(b, x) =
+    b:push 32; put_uleb(b, x)
+  end
+  fun op_lset(b, x) =
+    b:push 33; put_uleb(b, x)
+  end
+  fun op_ltee(b, x) =
+    b:push 34; put_uleb(b, x)
+  end
+  fun op_gget(b, x) =
+    b:push 35; put_uleb(b, x)
+  end
+  fun op_gset(b, x) =
+    b:push 36; put_uleb(b, x)
+  end
+  fun op_f64_ld(b, off) =
+    b:push 43; put_uleb(b, 3); put_uleb(b, off)
+  end
+  fun op_ld8_u(b, off) =
+    b:push 45; put_uleb(b, 0); put_uleb(b, off)
+  end
+  fun op_f64_st(b, off) =
+    b:push 57; put_uleb(b, 3); put_uleb(b, off)
+  end
+  fun op_st8(b, off) =
+    b:push 58; put_uleb(b, 0); put_uleb(b, off)
+  end
+  fun op_i32_k(b, k) =
+    b:push 65; put_sleb(b, k)
+  end
+  fun op_f64_k(b, x) =
+    b:push 68; put_f64(b, x)
+  end
+
+  -- Build benchmark module:
+  -- Types: 0=(i32)->i32
+  -- Globals: 0=i32 mut 0
+  -- Memory: init=2 pages (128 KB)
+  -- Funcs: 0=collatz_sum, 1=mandelbrot, 2=sieve, 3=fib, 4=step_acc, 5=state_vm
+  let types_s = grow.u8 0
+  put_uleb(types_s, 1)
+  types_s:push 96; put_uleb(types_s, 1); types_s:push WT_I32; put_uleb(types_s, 1); types_s:push WT_I32
+
+  let fn_s = grow.u8 0
+  put_uleb(fn_s, 6)
+  put_uleb(fn_s, 0); put_uleb(fn_s, 0); put_uleb(fn_s, 0)
+  put_uleb(fn_s, 0); put_uleb(fn_s, 0); put_uleb(fn_s, 0)
+
+  let mem_s = grow.u8 0
+  put_uleb(mem_s, 1); mem_s:push 0; put_uleb(mem_s, 2)
+
+  let glob_s = grow.u8 0
+  put_uleb(glob_s, 1)
+  glob_s:push WT_I32; glob_s:push 1; glob_s:push 65; put_sleb(glob_s, 0); glob_s:push 11
+
+  let exp_s = grow.u8 0
+  let export_names = [ "collatz_sum", "mandelbrot", "sieve", "fib", "step_acc", "state_vm" ]
+  put_uleb(exp_s, export_names.len)
+  var ei = 0
+  for ei < export_names.len do
+    let nm = export_names[ei]
+    put_uleb(exp_s, nm.len)
+    var ci = 0
+    for ci < nm.len do exp_s:push (nm[ci]); ci = ci + 1 end
+    exp_s:push 0
+    put_uleb(exp_s, ei)
+    ei = ei + 1
+  end
+
+  fun make_body(loc_groups, gen_fn) =
+    let b = grow.u8 0
+    put_uleb(b, loc_groups.len)
+    for lg in loc_groups do
+      put_uleb(b, lg.n); b:push (lg.t)
+    end
+    gen_fn b
+    op_end b
+    b
+  end
+
+  -- 0. collatz_sum(n: i32) -> i32; locals: 1=i, 2=x, 3=total
+  let f0 = make_body([ [ n = 3, t = WT_I32 ] ], fun b do
+    op_i32_k(b, 1); op_lset(b, 1)
+    op_block(b, WT_VOID)
+      op_loop(b, WT_VOID)
+        op_lget(b, 1); op_lget(b, 0); b:push 74; op_br_if(b, 1) -- if i > n break
+        op_lget(b, 1); op_lset(b, 2)
+        op_block(b, WT_VOID)
+          op_loop(b, WT_VOID)
+            op_lget(b, 2); op_i32_k(b, 1); b:push 76; op_br_if(b, 1) -- if x <= 1 break
+            op_lget(b, 2); op_i32_k(b, 1); b:push 113 -- x & 1
+            op_if(b, WT_VOID)
+              op_lget(b, 2); op_i32_k(b, 3); b:push 108; op_i32_k(b, 1); b:push 106; op_lset(b, 2)
+            op_else b
+              op_lget(b, 2); op_i32_k(b, 1); b:push 117; op_lset(b, 2)
+            op_end b
+            op_lget(b, 3); op_i32_k(b, 1); b:push 106; op_lset(b, 3)
+            op_br(b, 0)
+          op_end b
+        op_end b
+        op_lget(b, 1); op_i32_k(b, 1); b:push 106; op_lset(b, 1)
+        op_br(b, 0)
+      op_end b
+    op_end b
+    op_lget(b, 3)
+  end)
+
+  -- 1. mandelbrot(size: i32) -> i32
+  -- i32 locals: 0=size, 1=y, 2=x, 3=iter, 4=inside
+  -- f64 locals: 5=cr, 6=ci, 7=zr, 8=zi, 9=zr2, 10=zi2, 11=inv_size
+  let f1 = make_body([ [ n = 4, t = WT_I32 ], [ n = 7, t = WT_F64 ] ], fun b do
+    op_f64_k(b, 2.0); op_lget(b, 0); b:push 183; b:push 163; op_lset(b, 11) -- inv = 2.0 / size
+    op_i32_k(b, 0); op_lset(b, 1)
+    op_block(b, WT_VOID)
+      op_loop(b, WT_VOID)
+        op_lget(b, 1); op_lget(b, 0); b:push 78; op_br_if(b, 1) -- y >= size break
+        op_lget(b, 1); b:push 183; op_lget(b, 11); b:push 162; op_f64_k(b, 1.0); b:push 161; op_lset(b, 6)
+        op_i32_k(b, 0); op_lset(b, 2)
+        op_block(b, WT_VOID)
+          op_loop(b, WT_VOID)
+            op_lget(b, 2); op_lget(b, 0); b:push 78; op_br_if(b, 1) -- x >= size break
+            op_lget(b, 2); b:push 183; op_lget(b, 11); b:push 162; op_f64_k(b, 1.5); b:push 161; op_lset(b, 5)
+            op_f64_k(b, 0.0); op_lset(b, 7)
+            op_f64_k(b, 0.0); op_lset(b, 8)
+            op_i32_k(b, 0); op_lset(b, 3)
+            op_block(b, WT_VOID)
+              op_loop(b, WT_VOID)
+                op_lget(b, 7); op_lget(b, 7); b:push 162; op_ltee(b, 9)
+                op_lget(b, 8); op_lget(b, 8); b:push 162; op_ltee(b, 10)
+                b:push 160; op_f64_k(b, 4.0); b:push 100; op_br_if(b, 1) -- zr2 + zi2 > 4.0 -> escaped
+                op_lget(b, 3); op_i32_k(b, 50); b:push 78; op_br_if(b, 1) -- iter >= 50 -> escaped
+                -- zi = 2.0 * zr * zi + ci; zr = zr2 - zi2 + cr
+                op_f64_k(b, 2.0); op_lget(b, 7); b:push 162; op_lget(b, 8); b:push 162; op_lget(b, 6); b:push 160; op_lset(b, 8)
+                op_lget(b, 9); op_lget(b, 10); b:push 161; op_lget(b, 5); b:push 160; op_lset(b, 7)
+                op_lget(b, 3); op_i32_k(b, 1); b:push 106; op_lset(b, 3)
+                op_br(b, 0)
+              op_end b
+            op_end b
+            op_lget(b, 3); op_i32_k(b, 50); b:push 70 -- iter == 50
+            op_if(b, WT_VOID)
+              op_lget(b, 4); op_i32_k(b, 1); b:push 106; op_lset(b, 4)
+            op_end b
+            op_lget(b, 2); op_i32_k(b, 1); b:push 106; op_lset(b, 2)
+            op_br(b, 0)
+          op_end b
+        op_end b
+        op_lget(b, 1); op_i32_k(b, 1); b:push 106; op_lset(b, 1)
+        op_br(b, 0)
+      op_end b
+    op_end b
+    op_lget(b, 4)
+  end)
+
+  -- 2. sieve(limit: i32) -> i32; locals: 1=i, 2=j, 3=count
+  let f2 = make_body([ [ n = 3, t = WT_I32 ] ], fun b do
+    op_i32_k(b, 2); op_lset(b, 1)
+    op_block(b, WT_VOID)
+      op_loop(b, WT_VOID)
+        op_lget(b, 1); op_lget(b, 0); b:push 74; op_br_if(b, 1)
+        op_lget(b, 1); op_i32_k(b, 1); op_st8(b, 0)
+        op_lget(b, 1); op_i32_k(b, 1); b:push 106; op_lset(b, 1)
+        op_br(b, 0)
+      op_end b
+    op_end b
+    op_i32_k(b, 2); op_lset(b, 1)
+    op_block(b, WT_VOID)
+      op_loop(b, WT_VOID)
+        op_lget(b, 1); op_lget(b, 1); b:push 108; op_lget(b, 0); b:push 74; op_br_if(b, 1)
+        op_lget(b, 1); op_ld8_u(b, 0)
+        op_if(b, WT_VOID)
+          op_lget(b, 1); op_lget(b, 1); b:push 108; op_lset(b, 2)
+          op_block(b, WT_VOID)
+            op_loop(b, WT_VOID)
+              op_lget(b, 2); op_lget(b, 0); b:push 74; op_br_if(b, 1)
+              op_lget(b, 2); op_i32_k(b, 0); op_st8(b, 0)
+              op_lget(b, 2); op_lget(b, 1); b:push 106; op_lset(b, 2)
+              op_br(b, 0)
+            op_end b
+          op_end b
+        op_end b
+        op_lget(b, 1); op_i32_k(b, 1); b:push 106; op_lset(b, 1)
+        op_br(b, 0)
+      op_end b
+    op_end b
+    op_i32_k(b, 2); op_lset(b, 1)
+    op_block(b, WT_VOID)
+      op_loop(b, WT_VOID)
+        op_lget(b, 1); op_lget(b, 0); b:push 74; op_br_if(b, 1)
+        op_lget(b, 3); op_lget(b, 1); op_ld8_u(b, 0); b:push 106; op_lset(b, 3)
+        op_lget(b, 1); op_i32_k(b, 1); b:push 106; op_lset(b, 1)
+        op_br(b, 0)
+      op_end b
+    op_end b
+    op_lget(b, 3)
+  end)
+
+  -- 3. fib(n: i32) -> i32
+  let f3 = make_body(grow (), fun b do
+    op_lget(b, 0); op_i32_k(b, 2); b:push 72 -- n < 2
+    op_if(b, WT_I32)
+      op_lget(b, 0)
+    op_else b
+      op_lget(b, 0); op_i32_k(b, 1); b:push 107; op_call(b, 3)
+      op_lget(b, 0); op_i32_k(b, 2); b:push 107; op_call(b, 3)
+      b:push 106
+    op_end b
+  end)
+
+  -- 4. step_acc(x: i32) -> i32
+  let f4 = make_body(grow (), fun b do
+    op_gget(b, 0); op_lget(b, 0); b:push 106; op_gset(b, 0)
+    op_gget(b, 0)
+  end)
+
+  -- 5. state_vm(steps: i32) -> i32 (br_table 4-way dispatch + globals + f64 linear mem + call)
+  -- locals: 1=i, 2=st, 3=acc, 4=fv(f64)
+  let f5 = make_body([ [ n = 3, t = WT_I32 ], [ n = 1, t = WT_F64 ] ], fun b do
+    op_i32_k(b, 0); op_gset(b, 0)
+    op_i32_k(b, 102400); op_f64_k(b, 1.5); op_f64_st(b, 0)
+    op_block(b, WT_VOID)
+      op_loop(b, WT_VOID)
+        op_lget(b, 1); op_lget(b, 0); b:push 78; op_br_if(b, 1) -- i >= steps -> exit
+        op_block(b, WT_VOID)
+          op_block(b, WT_VOID)
+            op_block(b, WT_VOID)
+              op_block(b, WT_VOID)
+                op_lget(b, 2)
+                op_br_table(b, [ 0, 1, 2, 3 ], 3)
+              op_end b -- case 0
+              op_lget(b, 3); op_i32_k(b, 7); b:push 106; op_lset(b, 3)
+              op_i32_k(b, 1); op_lset(b, 2)
+              op_br(b, 3)
+            op_end b -- case 1
+            op_lget(b, 3); op_i32_k(b, 102400); op_f64_ld(b, 0); b:push 170; b:push 106; op_lset(b, 3)
+            op_i32_k(b, 102400); op_i32_k(b, 102400); op_f64_ld(b, 0); op_f64_k(b, 0.25); b:push 160; op_f64_st(b, 0)
+            op_i32_k(b, 2); op_lset(b, 2)
+            op_br(b, 2)
+          op_end b -- case 2
+          op_lget(b, 3); op_lget(b, 1); op_call(b, 4); b:push 106; op_lset(b, 3)
+          op_i32_k(b, 3); op_lset(b, 2)
+          op_br(b, 1)
+        op_end b -- case 3 / default
+        op_i32_k(b, 102400); op_f64_k(b, 1.5); op_f64_st(b, 0)
+        op_lget(b, 3); op_i32_k(b, 1); b:push 108; op_i32_k(b, 3); b:push 107; op_lset(b, 3)
+        op_i32_k(b, 0); op_lset(b, 2)
+        op_lget(b, 1); op_i32_k(b, 1); b:push 106; op_lset(b, 1)
+        op_br(b, 0)
+      op_end b
+    op_end b
+    op_lget(b, 3)
+  end)
+
+  let code_s = grow.u8 0
+  let bodies = [ f0, f1, f2, f3, f4, f5 ]
+  put_uleb(code_s, bodies.len)
+  for bd in bodies do
+    put_uleb(code_s, bd.len)
+    var k = 0
+    for k < bd.len do code_s:push (bd[k]); k = k + 1 end
+  end
+
+  let wbin = grow.u8 0
+  wbin:push 0; wbin:push 97; wbin:push 115; wbin:push 109 -- \0asm
+  wbin:push 1; wbin:push 0; wbin:push 0; wbin:push 0     -- version 1
+  put_sec(wbin, 1, types_s)
+  put_sec(wbin, 3, fn_s)
+  put_sec(wbin, 5, mem_s)
+  put_sec(wbin, 6, glob_s)
+  put_sec(wbin, 7, exp_s)
+  put_sec(wbin, 10, code_s)
+
+  -- Reference implementations in pure Quartz
+  fun ref_collatz(n: int): int =
+    var tot = 0
+    var i = 1
+    for i <= n do
+      var x = i
+      for x > 1 do
+        if (x & 1) != 0 then x = x * 3 + 1 else x = x >> 1 end
+        tot = tot + 1
+      end
+      i = i + 1
+    end
+    tot
+  end
+
+  fun ref_mandelbrot(sz: int): int =
+    let inv = 2.0 / dbl sz
+    var inside = 0
+    var y = 0
+    for y < sz do
+      let ci = dbl y * inv - 1.0
+      var x = 0
+      for x < sz do
+        let cr = dbl x * inv - 1.5
+        var zr = 0.0
+        var zi = 0.0
+        var it = 0
+        var escaped = false
+        for it < 50 and not escaped do
+          let zr2 = zr * zr
+          let zi2 = zi * zi
+          if zr2 + zi2 > 4.0 then
+            escaped = true
+          else
+            zi = 2.0 * zr * zi + ci
+            zr = zr2 - zi2 + cr
+            it = it + 1
+          end
+        end
+        if it == 50 then inside = inside + 1 end
+        x = x + 1
+      end
+      y = y + 1
+    end
+    inside
+  end
+
+  fun ref_sieve(lim: int): int =
+    let p = grow.u8 (lim + 1)
+    var i = 2
+    for i <= lim do p[i] = 1; i = i + 1 end
+    i = 2
+    for i * i <= lim do
+      if p[i] != 0 then
+        var j = i * i
+        for j <= lim do p[j] = 0; j = j + i end
+      end
+      i = i + 1
+    end
+    var cnt = 0
+    i = 2
+    for i <= lim do cnt = cnt + p[i]; i = i + 1 end
+    cnt
+  end
+
+  fun ref_fib(n: int): int =
+    if n < 2 then n else ref_fib (n - 1) + ref_fib (n - 2) end
+  end
+
+  fun ref_state_vm(steps: int): int =
+    var i = 0; var st = 0; var acc = 0; var g0 = 0; var mv = 1.5
+    for i < steps do
+      if st == 0 then
+        acc = wasm.I32.wrap32 (acc + 7); st = 1
+      else if st == 1 then
+        acc = wasm.I32.wrap32 (acc + int mv); mv = mv + 0.25; st = 2
+      else if st == 2 then
+        g0 = wasm.I32.wrap32 (g0 + i); acc = wasm.I32.wrap32 (acc + g0); st = 3
+      else
+        mv = 1.5; acc = wasm.I32.wrap32 (acc - 3); st = 0
+        i = i + 1
+      end
+    end
+    acc
+  end
+
+  let inst = wasm.instantiate (wasm.decode wbin)
+
+  print ("=== WebAssembly on Metatraced Quartz (" .. str wbin.len .. " bytes .wasm) ===")
+
+  fun bench(label: str, exp_name: str, arg: int, expected: int, interp_arg: int, interp_expected: int, warm_reps: int) =
+    let f_base = inst.interpret exp_name
+    let f_meta = inst.export exp_name
+
+    -- Reference interpreter time (scale to full arg if interp_arg < arg for responsiveness)
+    let tb0 = @sys.clock ()
+    let r_base = f_base interp_arg
+    let dt_base_raw = @sys.clock () - tb0
+    ensure(r_base == interp_expected, label .. " interp mismatch: got " .. str r_base .. " vs " .. str interp_expected)
+    let dt_base = dt_base_raw * (dbl arg / dbl interp_arg)
+
+    -- Cold compile + first run
+    let tc0 = @sys.clock ()
+    let r_cold = f_meta arg
+    let dt_cold = @sys.clock () - tc0
+    ensure(r_cold == expected, label .. " meta cold mismatch: got " .. str r_cold .. " vs " .. str expected)
+
+    -- Warm metatraced run
+    let tw0 = @sys.clock ()
+    var r_warm = 0
+    var k = 0
+    for k < warm_reps do
+      r_warm = f_meta arg
+      k = k + 1
+    end
+    let dt_warm = (@sys.clock () - tw0) / dbl warm_reps
+    ensure(r_warm == expected, label .. " meta warm mismatch")
+
+    print ("  " .. label .. " = " .. str r_warm .. " (ok=true)")
+    print ("    interp: " .. fmt_ms dt_base .. "   cold: " .. fmt_ms dt_cold ..
+           "   warm: " .. fmt_ms dt_warm .. "   (" .. fmt_speedup(dt_base, dt_warm) .. " interpreter)")
+  end
+
+  bench("1. collatz_sum(50000)", "collatz_sum", 50000, ref_collatz 50000, 50000, ref_collatz 50000, 3)
+  bench("2. mandelbrot(150)",    "mandelbrot",  150,   ref_mandelbrot 150, 150,   ref_mandelbrot 150, 3)
+  bench("3. sieve(100000)",      "sieve",       100000, ref_sieve 100000, 100000, ref_sieve 100000, 3)
+  bench("4. fib(28)",            "fib",         28,    ref_fib 28,         28,    ref_fib 28,         3)
+  bench("5. state_vm(100000)",   "state_vm",    100000, ref_state_vm 100000, 100000, ref_state_vm 100000, 3)
+end

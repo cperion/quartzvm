@@ -1,4 +1,4 @@
--- t154: Guest-VM Metatracing (@.freeze, @.promote, @.jit_merge, GuardTree(GT_VAL), VF_GREEN, Version Cycles)
+-- t154: Guest-VM Metatracing (@.freeze, @.stable, @.interpret, GuardTree(GT_VAL), VF_GREEN, Version Cycles)
 
 fun helper_step(x: int, d: int): int =
   if (x & 1) == 0 then x + d * 2 else x + d end
@@ -36,9 +36,9 @@ fun test_frozen_reads(): int =
   acc
 end
 
--- 2. @.promote on scalars, bool, nil, dbl, frozen ptrs, and >128 chained promotions (no cap)
+-- 2. @.stable on scalars, bool, nil, dbl, frozen ptrs, and >128 chained promotions (no cap)
 fun prom_poly(k, x: int): int =
-  let pk = @.promote k
+  let pk = @.stable k
   if pk == nil then x + 1000
   else if pk == true then x + 2000
   else if pk == false then x + 3000
@@ -46,20 +46,20 @@ fun prom_poly(k, x: int): int =
 end
 
 fun prom_dbl(d: dbl, x: dbl): dbl =
-  (@.promote d) + x
+  (@.stable d) + x
 end
 
 fun prom_cap_test(n: int): int =
   var s = 0
   var i = 0
   for i < n do
-    s = s + @.promote i
+    s = s + @.stable i
     i = i + 1
   end
   s
 end
 
--- 3. Flat-pc Guest Bytecode VM (1-arg @.jit_merge pc and 2-arg @.jit_merge(code, pc))
+-- 3. Flat-pc Guest Bytecode VM (1-arg @.interpret pc and 2-arg @.interpret(code, pc))
 -- Instruction encoding (4 ints per insn): [op, a, b, c]
 let OP_LOADI  = 1
 let OP_ADD    = 2
@@ -70,7 +70,7 @@ let OP_HELPER = 6
 let OP_HALT   = 7
 
 fun vm_run_1arg(raw_code, n: int): int =
-  let code = @.promote (@.freeze raw_code)
+  let code = @.stable (@.freeze raw_code)
   let r = grow.i32 4
   r[0] = 0
   r[1] = n
@@ -78,7 +78,7 @@ fun vm_run_1arg(raw_code, n: int): int =
   r[3] = 0
   var pc = 0
   for true do
-    pc = @.jit_merge pc
+    pc = @.interpret pc
     let op = code[pc]
     let a  = code[pc + 1]
     let b  = code[pc + 2]
@@ -117,7 +117,7 @@ fun vm_run_2arg(code, n: int): int =
   r[3] = 0
   var pc = 0
   for true do
-    pc = @.jit_merge(code, pc)
+    pc = @.interpret(code, pc)
     let op = code[pc]
     let a  = code[pc + 1]
     let b  = code[pc + 2]
@@ -157,7 +157,7 @@ let p1 = mk_i32_prog [
   OP_HALT, 0, 0, 0         -- pc 24: halt r0
 ]
 
--- Two distinct guest programs sharing vm_run_2arg via @.jit_merge(code, pc)
+-- Two distinct guest programs sharing vm_run_2arg via @.interpret(code, pc)
 let p2a_ok = mk_i32_prog [
   OP_ADDI, 1, 1, 10,       -- pc 0: r1 += 10
   OP_ADDI, 2, 2, 1,        -- pc 4: r2 += 1

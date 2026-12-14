@@ -199,6 +199,7 @@ uint64_t asm_get_span(void);
 void asm_set_gen_span(uint64_t sp);
 uint64_t asm_get_gen_span(void);
 void asm_fn_set_dbg(int fid, uint64_t decl_span, uint32_t body_len, LocalDbg *locals, int nlocals);
+void asm_fn_update_locals(int fid, LocalDbg *locals, int nlocals);
 int asm_find_global(const char *s);
 uint32_t asm_add_global(const char *s, int isconst);
 uint32_t asm_global(const char *name);
@@ -210,6 +211,8 @@ void pb_layout(PbItem *items, int nitems, const int *lbl_item, int nlbl, uint16_
 void asm_fn_make_proto(int i);
 Proto *asm_find_base_proto(const char *name);
 Val asm_resolve_name(const char *nm);
+const char *asm_fn_name(int fid);
+Proto *asm_fn_seal_qir(int fid, uint64_t decl_span, uint32_t body_len, LocalDbg *ldbg, int nldbg);
 void asm_fn_link(int i);
 int asm_meta_obj_find(ObjHeader *h);
 const MetaObj *asm_meta_objs(int *out_n);
@@ -238,6 +241,8 @@ void asm_fn_opr(int fid, int op, int reg, int32_t a);
 void asm_lock(void);
 void asm_unlock(void *p);
 void asm_fn_jmp(int fid, int op, int lbl);
+void asm_fn_jmp_lm(int fid, int op, int lbl, int lm);
+void asm_fn_jmp_back(int fid, int op, int lbl);
 void asm_fn_jmp_name(int fid, int op, const char *lbl);
 void asm_fn_bind(int fid, int lbl);
 void asm_fn_bind_name(int fid, const char *lbl);
@@ -491,6 +496,25 @@ void asm_fn_set_dbg(int fid, uint64_t decl_span, uint32_t body_len, LocalDbg *lo
   }
 }
 
+void asm_fn_update_locals(int fid, LocalDbg *locals, int nlocals) {
+  FnSrc *f = &g_fns.data[fid];
+  if (f->loc_dbg != NULL) {
+    free(f->loc_dbg);
+    f->loc_dbg = NULL;
+    f->nloc_dbg = 0;
+  }
+  if ((locals != NULL) && (nlocals > 0)) {
+    LocalDbg *copy = (LocalDbg *)malloc((size_t)nlocals * sizeof(LocalDbg));
+    if (copy == NULL) {
+      fprintf(stderr, "out of memory\n");
+      exit(3);
+    }
+    memcpy(copy, locals, (size_t)nlocals * sizeof(LocalDbg));
+    f->loc_dbg = copy;
+    f->nloc_dbg = nlocals;
+  }
+}
+
 int asm_find_global(const char *s) {
   uint32_t *vp = GlobalIndex_get_ptr(&g_gl.index, s);
   return (vp != NULL) ? (int)vp[0] : -1;
@@ -567,7 +591,7 @@ void pb_layout(PbItem *items, int nitems, const int *lbl_item, int nlbl, uint16_
     uint32_t pos = 0;
     for (int i = 0; i < nitems; i++) {
       items[i].pos = pos;
-      pos = pos + ((items[i].is_long != 0) ? (uint32_t)2 : (uint32_t)1);
+      pos = pos + (uint32_t)(1 + items[i].is_long);
     }
     int changed = 0;
     for (int i = 0; i < nitems; i++) {
@@ -580,13 +604,11 @@ void pb_layout(PbItem *items, int nitems, const int *lbl_item, int nlbl, uint16_
       }
       const int li = lbl_item[it->lbl];
       uint32_t tpos = (li < nitems) ? items[li].pos : pos;
-      int32_t off = (int32_t)tpos - (int32_t)(it->pos + ((it->is_long != 0) ? (uint32_t)2 : (uint32_t)1));
-      if ((off < -32768) || (off > 32767)) {
-        die("jump offset out of range");
-      }
+      int32_t off = (int32_t)tpos - (int32_t)(it->pos + (uint32_t)(1 + it->is_long));
+      int need = ((off >= (int32_t)-128) && (off <= (int32_t)127)) ? 0 : ((off >= (int32_t)-32768) && (off <= (int32_t)32767)) ? 1 : ((off >= (int32_t)-8388608) && (off <= (int32_t)8388607)) ? 2 : 3;
       it->a = off;
-      if ((it->is_long == 0) && ((off < -128) || (off > 127))) {
-        it->is_long = 1;
+      if (it->is_long < need) {
+        it->is_long = need;
         changed = 1;
       }
     }
@@ -600,9 +622,11 @@ void pb_layout(PbItem *items, int nitems, const int *lbl_item, int nlbl, uint16_
       for (int i = 0; i < nitems; i++) {
         PbItem *it = &items[i];
         uint32_t v = (uint32_t)it->a;
-        if (it->is_long != 0) {
-          code[n] = (uint16_t)((BC_EXT << 8) | (int)((v >> 8) & (uint32_t)255));
+        int e = it->is_long;
+        while (e >= 1) {
+          code[n] = (uint16_t)((BC_EXT << 8) | (int)((v >> (uint32_t)(e * 8)) & (uint32_t)255));
           n = n + (uint32_t)1;
+          e = e - 1;
         }
         code[n] = (uint16_t)((it->op << 8) | (int)(v & (uint32_t)255));
         n = n + (uint32_t)1;
@@ -677,7 +701,15 @@ Proto *asm_find_base_proto(const char *name) {
   }
   for (int32_t i = (int32_t)0; i < g_base_nprotos; i++) {
     Proto *q = g_protos.data[i];
-    if ((q != NULL) && (q->cfunc == NULL) && (strcmp(q->name, name) == 0)) {
+    if ((q != NULL) && (q->closure != NULL) && (strcmp(q->name, name) == 0)) {
+      return q;
+    }
+  }
+  int nb = 0;
+  Proto **bps = vm_builtin_protos(&nb);
+  for (int i = 0; i < nb; i++) {
+    Proto *q = bps[i];
+    if ((q != NULL) && (q->closure != NULL) && (strcmp(q->name, name) == 0)) {
       return q;
     }
   }
@@ -704,6 +736,84 @@ Val asm_resolve_name(const char *nm) {
     die("'%s' is a mutable global; only const globals can be constants", nm);
   }
   return g_globals[g];
+}
+
+const char *asm_fn_name(int fid) {
+  if ((fid < 0) || (fid >= (int)g_fns.len)) {
+    return "<anon>";
+  }
+  return g_fns.data[fid].name;
+}
+
+Proto *asm_fn_seal_qir(int fid, uint64_t decl_span, uint32_t body_len, LocalDbg *ldbg, int nldbg) {
+  asm_fn_make_proto(fid);
+  FnSrc *f = &g_fns.data[fid];
+  Proto *p = f->proto;
+  p->nlocals = (uint8_t)f->nlocals;
+  p->vararg = (uint8_t)f->vararg;
+  p->over = (uint8_t)f->over;
+  if (f->vararg != 0) {
+    P.has_vararg = (uint8_t)1;
+  }
+  if (p->consts != NULL) {
+    free(p->consts);
+    p->consts = NULL;
+  }
+  p->nconsts = (uint32_t)f->lits.len;
+  if (p->nconsts > (uint32_t)0) {
+    p->consts = (Val *)calloc((size_t)(p->nconsts + (uint32_t)1), sizeof(Val));
+    if (p->consts == NULL) {
+      fprintf(stderr, "out of memory\n");
+      exit(3);
+    }
+    for (uint32_t i = (uint32_t)0; i < p->nconsts; i++) {
+      Lit *lp = &f->lits.data[i];
+      Val res = V_NIL;
+      if (lp->kind == 0) {
+        res = lp->v;
+      } else {
+        if (lp->kind == 1) {
+          int i_1 = asm_find_fn(lp->name);
+          if (i_1 >= 0) {
+            res = MKPTR(g_fns.data[i_1].proto->closure);
+          } else {
+            Proto *bp = asm_find_base_proto(lp->name);
+            if (bp != NULL) {
+              res = MKPTR(bp->closure);
+            } else {
+              die("unknown function '%s'", lp->name);
+            }
+          }
+        } else {
+          res = asm_resolve_name(lp->name);
+        }
+      }
+      p->consts[i] = res;
+    }
+  }
+  asm_fn_set_dbg(fid, decl_span, body_len, ldbg, nldbg);
+  if (p->dbg != NULL) {
+    ProtoDbg *d = p->dbg;
+    if (d->locals != NULL) {
+      free(d->locals);
+      d->locals = NULL;
+      d->nloc_dbg = (uint16_t)0;
+    }
+    if ((f->loc_dbg != NULL) && (f->nloc_dbg > 0)) {
+      LocalDbg *lc = (LocalDbg *)malloc((size_t)f->nloc_dbg * sizeof(LocalDbg));
+      if (lc == NULL) {
+        fprintf(stderr, "out of memory\n");
+        exit(3);
+      }
+      memcpy(lc, f->loc_dbg, (size_t)f->nloc_dbg * sizeof(LocalDbg));
+      d->locals = lc;
+      d->nloc_dbg = (uint16_t)f->nloc_dbg;
+    }
+  }
+  if (p->mutates_upv != (uint8_t)0) {
+    P.upv_immutable = (uint8_t)0;
+  }
+  return p;
 }
 
 void asm_fn_link(int i) {
@@ -745,6 +855,7 @@ void asm_fn_link(int i) {
       if ((t < 0) || (t >= (int)f->items.len) || (f->items.data[t].op != BC_JMP) || (f->items.data[t].lbl == l)) {
         break;
       }
+      f->items.data[i_1].lm = f->items.data[i_1].lm | f->items.data[t].lm;
       l = f->items.data[t].lbl;
       hops = hops + 1;
     }
@@ -754,6 +865,38 @@ void asm_fn_link(int i) {
   if (p->ncode == (uint32_t)0) {
     g_line = 0;
     die("function '%s' is empty", p->name);
+  }
+  if (p->lmark != NULL) {
+    free(p->lmark);
+    p->lmark = NULL;
+  }
+  int any = 0;
+  for (int32_t i_1 = (int32_t)0; i_1 < f->items.len; i_1++) {
+    if (f->items.data[i_1].lm != 0) {
+      any = 1;
+    }
+  }
+  if (any != 0) {
+    p->lmark = (uint8_t *)calloc((size_t)(p->ncode + (uint32_t)1), (size_t)1);
+    if (p->lmark == NULL) {
+      fprintf(stderr, "out of memory\n");
+      exit(3);
+    }
+    int n = (int)f->items.len;
+    for (int i_1 = 0; i_1 < n; i_1++) {
+      PbItem *it = &f->items.data[i_1];
+      if (it->lm == 0) {
+        continue;
+      }
+      p->lmark[it->pos] = p->lmark[it->pos] | (uint8_t)it->lm;
+      if (((it->lm & (int)LMARK_BACK) != 0) && (it->kind == ARG_J) && (it->lbl >= 0) && (it->lbl < (int)f->lbl_item.len)) {
+        int li = f->lbl_item.data[it->lbl];
+        uint32_t tpos = ((li >= 0) && (li < n)) ? f->items.data[li].pos : p->ncode;
+        if (tpos < p->ncode) {
+          p->lmark[tpos] = p->lmark[tpos] | (uint8_t)(LMARK_HDR | (uint32_t)(it->lm & (int)LMARK_COUNTED));
+        }
+      }
+    }
   }
   p->nconsts = (uint32_t)f->lits.len;
   p->consts = (Val *)calloc((size_t)(p->nconsts + (uint32_t)1), sizeof(Val));
@@ -880,9 +1023,10 @@ void asm_fn_link(int i) {
       }
     }
     if (it->pos < nc) {
-      d_1->pc_rel[it->pos] = rel;
-      if ((it->is_long != 0) && ((it->pos + (uint32_t)1) < nc)) {
-        d_1->pc_rel[it->pos + (uint32_t)1] = rel;
+      for (int i_2 = 0; i_2 < (it->is_long + 1); i_2++) {
+        if ((it->pos + (uint32_t)i_2) < nc) {
+          d_1->pc_rel[it->pos + (uint32_t)i_2] = rel;
+        }
       }
     }
   }
@@ -905,9 +1049,10 @@ void asm_fn_link(int i) {
     for (int32_t i_1 = (int32_t)0; i_1 < f->items.len; i_1++) {
       PbItem *it = &f->items.data[i_1];
       if ((it->gen_span != (uint64_t)0) && (it->pos < nc)) {
-        d_1->gen_span[it->pos] = it->gen_span;
-        if ((it->is_long != 0) && ((it->pos + (uint32_t)1) < nc)) {
-          d_1->gen_span[it->pos + (uint32_t)1] = it->gen_span;
+        for (int i_2 = 0; i_2 < (it->is_long + 1); i_2++) {
+          if ((it->pos + (uint32_t)i_2) < nc) {
+            d_1->gen_span[it->pos + (uint32_t)i_2] = it->gen_span;
+          }
         }
       }
     }
@@ -1175,7 +1320,10 @@ void asm_begin(const char *path) {
         changed = 0;
         for (int32_t i = (int32_t)0; i < g_fns.len; i++) {
           Proto *q = g_fns.data[i].proto;
-          if ((q == NULL) || (q->shape_pure == (uint8_t)0)) {
+          if ((q == NULL) || (q->code == NULL) || (q->ncode == (uint32_t)0) || (q->shape_pure == (uint8_t)0)) {
+            if ((q != NULL) && (q->code == NULL)) {
+              q->shape_pure = (uint8_t)0;
+            }
             continue;
           }
           uint32_t pc = 0;
@@ -1725,16 +1873,31 @@ void asm_fn_op(int fid, int op, int32_t a) {
   int kv = (int)bc_info[op].kind;
   PbItem it = { .op = opv, .a = av, .kind = kv, .lbl = -1, .is_long = 0, .pos = (uint32_t)0, .span = g_span, .gen_span = g_gen_span };
   if ((kv == ARG_I) && ((av < (int32_t)-128) || (av > (int32_t)127))) {
-    if ((av < (int32_t)-32768) || (av > (int32_t)32767)) {
-      die("immediate %d out of range (use a constant)", (int)av);
+    if ((av >= (int32_t)-32768) && (av <= (int32_t)32767)) {
+      it.is_long = 1;
+    } else {
+      if ((av >= (int32_t)-8388608) && (av <= (int32_t)8388607)) {
+        it.is_long = 2;
+      } else {
+        it.is_long = 3;
+      }
     }
-    it.is_long = 1;
   }
-  if ((kv == ARG_U) && ((av < (int32_t)0) || (av > (int32_t)255))) {
-    if ((av < (int32_t)0) || (av > (int32_t)65535)) {
+  if (kv == ARG_U) {
+    if (av < (int32_t)0) {
       die("operand %d out of range", (int)av);
     }
-    it.is_long = 1;
+    if (av > (int32_t)255) {
+      if (av <= (int32_t)65535) {
+        it.is_long = 1;
+      } else {
+        if (av <= (int32_t)16777215) {
+          it.is_long = 2;
+        } else {
+          it.is_long = 3;
+        }
+      }
+    }
   }
   f->nlend = 0;
   PbItems_push(&f->items, it);
@@ -1752,16 +1915,31 @@ void asm_fn_opr(int fid, int op, int reg, int32_t a) {
   int kv = (int)bc_info[op].kind;
   PbItem it = { .op = opv, .a = av, .kind = kv, .lbl = -1, .is_long = 0, .pos = (uint32_t)0, .span = g_span, .gen_span = g_gen_span };
   if ((kv == ARG_I) && ((av < (int32_t)-128) || (av > (int32_t)127))) {
-    if ((av < (int32_t)-32768) || (av > (int32_t)32767)) {
-      die("immediate %d out of range (use a constant)", (int)av);
+    if ((av >= (int32_t)-32768) && (av <= (int32_t)32767)) {
+      it.is_long = 1;
+    } else {
+      if ((av >= (int32_t)-8388608) && (av <= (int32_t)8388607)) {
+        it.is_long = 2;
+      } else {
+        it.is_long = 3;
+      }
     }
-    it.is_long = 1;
   }
-  if ((kv == ARG_U) && ((av < (int32_t)0) || (av > (int32_t)255))) {
-    if ((av < (int32_t)0) || (av > (int32_t)65535)) {
+  if (kv == ARG_U) {
+    if (av < (int32_t)0) {
       die("operand %d out of range", (int)av);
     }
-    it.is_long = 1;
+    if (av > (int32_t)255) {
+      if (av <= (int32_t)65535) {
+        it.is_long = 1;
+      } else {
+        if (av <= (int32_t)16777215) {
+          it.is_long = 2;
+        } else {
+          it.is_long = 3;
+        }
+      }
+    }
   }
   fv->nlend = 0;
   PbItems_push(&fv->items, it);
@@ -1822,19 +2000,109 @@ void asm_fn_jmp(int fid, int op, int lbl) {
   int ls = slot;
   PbItem it = { .op = opv, .a = av, .kind = kv, .lbl = ls, .is_long = 0, .pos = (uint32_t)0, .span = g_span, .gen_span = g_gen_span };
   if ((kv == ARG_I) && ((av < (int32_t)-128) || (av > (int32_t)127))) {
-    if ((av < (int32_t)-32768) || (av > (int32_t)32767)) {
-      die("immediate %d out of range (use a constant)", (int)av);
+    if ((av >= (int32_t)-32768) && (av <= (int32_t)32767)) {
+      it.is_long = 1;
+    } else {
+      if ((av >= (int32_t)-8388608) && (av <= (int32_t)8388607)) {
+        it.is_long = 2;
+      } else {
+        it.is_long = 3;
+      }
     }
-    it.is_long = 1;
   }
-  if ((kv == ARG_U) && ((av < (int32_t)0) || (av > (int32_t)255))) {
-    if ((av < (int32_t)0) || (av > (int32_t)65535)) {
+  if (kv == ARG_U) {
+    if (av < (int32_t)0) {
       die("operand %d out of range", (int)av);
     }
-    it.is_long = 1;
+    if (av > (int32_t)255) {
+      if (av <= (int32_t)65535) {
+        it.is_long = 1;
+      } else {
+        if (av <= (int32_t)16777215) {
+          it.is_long = 2;
+        } else {
+          it.is_long = 3;
+        }
+      }
+    }
   }
   f->nlend = 0;
   PbItems_push(&f->items, it);
+}
+
+void asm_fn_jmp_lm(int fid, int op, int lbl, int lm) {
+  FnSrc *f = &g_fns.data[fid];
+  int nv = lbl;
+  int slot = 0;
+  int found = 0;
+  if ((nv >= 0) && (nv < (int)f->nmap.len) && (f->nmap.data[nv] != 0)) {
+    slot = f->nmap.data[nv] - 1;
+    found = 1;
+  }
+  if ((found == 0) && (nv < 0)) {
+    for (int32_t i = (int32_t)0; i < f->labels.len; i++) {
+      if ((f->labels.data[i].name[0] == (char)0) && (f->labels.data[i].item == nv)) {
+        slot = f->labels.data[i].id;
+        found = 1;
+        break;
+      }
+    }
+  }
+  if (found == 0) {
+    int id = (int)f->lbl_item.len;
+    Ints_push(&f->lbl_item, -1);
+    slot = id;
+    Label lb = {0};
+    lb.name[0] = (char)0;
+    lb.item = nv;
+    lb.id = slot;
+    Labels_push(&f->labels, lb);
+    if (nv >= 0) {
+      if (nv >= (int)f->nmap.len) {
+        Ints_resize_zero(&f->nmap, (int32_t)(int32_t)(nv + 1));
+      }
+      f->nmap.data[nv] = slot + 1;
+    }
+  }
+  int opv = op;
+  int32_t av = (int32_t)0;
+  int kv = ARG_J;
+  int ls = slot;
+  PbItem it = { .op = opv, .a = av, .kind = kv, .lbl = ls, .is_long = 0, .pos = (uint32_t)0, .span = g_span, .gen_span = g_gen_span };
+  if ((kv == ARG_I) && ((av < (int32_t)-128) || (av > (int32_t)127))) {
+    if ((av >= (int32_t)-32768) && (av <= (int32_t)32767)) {
+      it.is_long = 1;
+    } else {
+      if ((av >= (int32_t)-8388608) && (av <= (int32_t)8388607)) {
+        it.is_long = 2;
+      } else {
+        it.is_long = 3;
+      }
+    }
+  }
+  if (kv == ARG_U) {
+    if (av < (int32_t)0) {
+      die("operand %d out of range", (int)av);
+    }
+    if (av > (int32_t)255) {
+      if (av <= (int32_t)65535) {
+        it.is_long = 1;
+      } else {
+        if (av <= (int32_t)16777215) {
+          it.is_long = 2;
+        } else {
+          it.is_long = 3;
+        }
+      }
+    }
+  }
+  f->nlend = 0;
+  PbItems_push(&f->items, it);
+  f->items.data[f->items.len - (int32_t)1].lm = lm;
+}
+
+void asm_fn_jmp_back(int fid, int op, int lbl) {
+  asm_fn_jmp_lm(fid, op, lbl, (int)LMARK_BACK);
 }
 
 void asm_fn_jmp_name(int fid, int op, const char *lbl) {
@@ -1865,16 +2133,31 @@ void asm_fn_jmp_name(int fid, int op, const char *lbl) {
   int ls = slot;
   PbItem it = { .op = opv, .a = av, .kind = kv, .lbl = ls, .is_long = 0, .pos = (uint32_t)0, .span = g_span, .gen_span = g_gen_span };
   if ((kv == ARG_I) && ((av < (int32_t)-128) || (av > (int32_t)127))) {
-    if ((av < (int32_t)-32768) || (av > (int32_t)32767)) {
-      die("immediate %d out of range (use a constant)", (int)av);
+    if ((av >= (int32_t)-32768) && (av <= (int32_t)32767)) {
+      it.is_long = 1;
+    } else {
+      if ((av >= (int32_t)-8388608) && (av <= (int32_t)8388607)) {
+        it.is_long = 2;
+      } else {
+        it.is_long = 3;
+      }
     }
-    it.is_long = 1;
   }
-  if ((kv == ARG_U) && ((av < (int32_t)0) || (av > (int32_t)255))) {
-    if ((av < (int32_t)0) || (av > (int32_t)65535)) {
+  if (kv == ARG_U) {
+    if (av < (int32_t)0) {
       die("operand %d out of range", (int)av);
     }
-    it.is_long = 1;
+    if (av > (int32_t)255) {
+      if (av <= (int32_t)65535) {
+        it.is_long = 1;
+      } else {
+        if (av <= (int32_t)16777215) {
+          it.is_long = 2;
+        } else {
+          it.is_long = 3;
+        }
+      }
+    }
   }
   f->nlend = 0;
   PbItems_push(&f->items, it);
@@ -1983,6 +2266,15 @@ void asm_fn_bind_name(int fid, const char *lbl) {
 }
 
 uint32_t asm_fn_const_val(int fid, Val v) {
+  if (g_prog != NULL) {
+    if (v == g_globals[0]) {
+      g_prog->has_meta_root = (uint8_t)1;
+    } else {
+      if (IS_PTR(v) && (((ObjHeader *)AS_PTR(v))->type == OBJ_TABLE) && (shape_meta(((ObjTable *)AS_PTR(v))->h.aux) != NULL)) {
+        g_prog->has_meta = (uint8_t)1;
+      }
+    }
+  }
   Lit l = { .kind = 0, .v = v, .name = "" };
   FnSrc *fv = &g_fns.data[fid];
   Lit lv = l;
@@ -2093,7 +2385,10 @@ Program *asm_finish(const char *entry) {
     changed = 0;
     for (int32_t i = (int32_t)0; i < g_fns.len; i++) {
       Proto *q = g_fns.data[i].proto;
-      if ((q == NULL) || (q->shape_pure == (uint8_t)0)) {
+      if ((q == NULL) || (q->code == NULL) || (q->ncode == (uint32_t)0) || (q->shape_pure == (uint8_t)0)) {
+        if ((q != NULL) && (q->code == NULL)) {
+          q->shape_pure = (uint8_t)0;
+        }
         continue;
       }
       uint32_t pc = 0;
@@ -2162,7 +2457,10 @@ void asm_run_prelude_qasm(void) {
     changed = 0;
     for (int32_t i = (int32_t)0; i < g_fns.len; i++) {
       Proto *q = g_fns.data[i].proto;
-      if ((q == NULL) || (q->shape_pure == (uint8_t)0)) {
+      if ((q == NULL) || (q->code == NULL) || (q->ncode == (uint32_t)0) || (q->shape_pure == (uint8_t)0)) {
+        if ((q != NULL) && (q->code == NULL)) {
+          q->shape_pure = (uint8_t)0;
+        }
         continue;
       }
       uint32_t pc = 0;

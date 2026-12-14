@@ -2,7 +2,7 @@
 --
 -- Three runnable grammars built with Quartz's declaration sugar (`rule`, `forward`) and
 -- subject-first combinators, executed by both `qpeg.interpret` (reference interpreter) and
--- `qpeg.compile` (flat-bytecode VM metatraced via `@.freeze` + `@.jit_merge`):
+-- `qpeg.compile` (flat-bytecode VM metatraced via `@.freeze` + `@.interpret`):
 --
 --   1. Recursive JSON parser      — `qpeg.interpret` vs `qpeg.compile` (metatraced) vs hand-written `lib/json.qz`
 --   2. Recursive arithmetic calc  — precedence grammar + `:group` + `:fold` left-associative eval

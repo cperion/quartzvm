@@ -376,7 +376,7 @@ __attribute__((format(printf, 1, 2))) __attribute__((noreturn)) void vm_error(co
   uint64_t top_span_1 = (uint64_t)0;
   uint64_t top_gen_1 = (uint64_t)0;
   FrameLoc sym_fr[32] = {0};
-  int nsym = sym_active_trace(sym_fr, 32);
+  int nsym = qir_pe_active_trace(sym_fr, 32);
   if (nsym > 0) {
     for (int i = 0; i < nsym; i++) {
       if ((done_trace == 0) && (sym_fr[i].proto != NULL) && (nlist < 40)) {
@@ -783,21 +783,55 @@ Val vm_call_closure(ObjClosure *h, const Val *args, int nargs, GcRoots *roots) {
   const Val *ap = args;
   int na = nargs;
   GcRoots *rv = roots;
-  if (g_hook_call == NULL) {
-    vm_error("internal: no hook caller");
-  }
+  Proto *hqp = (hv != NULL) ? (Proto *)hv->proto : (Proto *)NULL;
   Val res = V_NIL;
-  if (rv != NULL) {
-    Val *fp_p = rv->fp;
-    uint32_t ext = rv->extent;
-    gc_push_roots(rv);
-    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rv };
-    t_unwind = &unw;
-    res = (Val)g_hook_call(hv, ap, na, fp_p, ext);
-    t_unwind = unw.prev;
-    gc_pop_roots();
+  if ((hqp != NULL) && (hqp->cfunc != NULL) && (na <= 8) && ((hqp->nargs == (uint8_t)255) || (na == (int)hqp->nargs))) {
+    Val ha[8] = {0};
+    for (int i = 0; i < 8; i++) {
+      ha[i] = (i < na) ? ap[i] : V_NIL;
+    }
+    Val *fp_p = (rv != NULL) ? rv->fp : (Val *)NULL;
+    uint32_t ext = (rv != NULL) ? rv->extent : (uint32_t)0;
+    uint32_t rmask = ((na > 0) && (na <= 8)) ? (((uint32_t)1 << (uint32_t)na) - (uint32_t)1) : (uint32_t)0;
+    GcRoots har = { .regs = ha, .mask = rmask, .fp = fp_p, .extent = ext, .rawmask = (uint32_t)0, .prev = NULL };
+    CallFrame *prev_cf = g_vm.cf;
+    int push_cf = (int)((g_vm.cf != NULL) && ((g_vm.cf + 1) < g_vm.cf_limit) && (hqp->nargs != (uint8_t)255));
+    if (push_cf != 0) {
+      CallFrame *cf = g_vm.cf + 1;
+      cf->fp = fp_p;
+      cf->closure = hv;
+      g_vm.cf = cf;
+    }
+    g_vm.nrets = 1;
+    if (rv != NULL) {
+      gc_push_roots(rv);
+      UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rv };
+      t_unwind = &unw;
+      res = (Val)((BuiltinFn)hqp->cfunc)(ha, na, &har);
+      t_unwind = unw.prev;
+      gc_pop_roots();
+    } else {
+      res = (Val)((BuiltinFn)hqp->cfunc)(ha, na, &har);
+    }
+    if (push_cf != 0) {
+      g_vm.cf = prev_cf;
+    }
   } else {
-    res = (Val)g_hook_call(hv, ap, na, NULL, 0);
+    if (g_hook_call == NULL) {
+      vm_error("internal: no hook caller");
+    }
+    if (rv != NULL) {
+      Val *fp_p = rv->fp;
+      uint32_t ext = rv->extent;
+      gc_push_roots(rv);
+      UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rv };
+      t_unwind = &unw;
+      res = (Val)g_hook_call(hv, ap, na, fp_p, ext);
+      t_unwind = unw.prev;
+      gc_pop_roots();
+    } else {
+      res = (Val)g_hook_call(hv, ap, na, NULL, 0);
+    }
   }
   return res;
 }
@@ -855,21 +889,55 @@ int vm_vals_eq(Val a, Val b, GcRoots *roots) {
     Val av[2] = { a, b };
     Val *ap = av;
     GcRoots *rv = roots;
-    if (g_hook_call == NULL) {
-      vm_error("internal: no hook caller");
-    }
+    Proto *hqp = (h_1 != NULL) ? (Proto *)h_1->proto : (Proto *)NULL;
     Val res_2 = V_NIL;
-    if (rv != NULL) {
-      Val *fp_p = rv->fp;
-      uint32_t ext = rv->extent;
-      gc_push_roots(rv);
-      UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rv };
-      t_unwind = &unw;
-      res_2 = (Val)g_hook_call(h_1, ap, 2, fp_p, ext);
-      t_unwind = unw.prev;
-      gc_pop_roots();
+    if ((hqp != NULL) && (hqp->cfunc != NULL) && ((hqp->nargs == (uint8_t)255) || (2 == (int)hqp->nargs))) {
+      Val ha[8] = {0};
+      for (int i = 0; i < 8; i++) {
+        ha[i] = (i < 2) ? ap[i] : V_NIL;
+      }
+      Val *fp_p = (rv != NULL) ? rv->fp : (Val *)NULL;
+      uint32_t ext = (rv != NULL) ? rv->extent : (uint32_t)0;
+      uint32_t rmask = true ? (((uint32_t)1 << (uint32_t)2) - (uint32_t)1) : (uint32_t)0;
+      GcRoots har = { .regs = ha, .mask = rmask, .fp = fp_p, .extent = ext, .rawmask = (uint32_t)0, .prev = NULL };
+      CallFrame *prev_cf = g_vm.cf;
+      int push_cf = (int)((g_vm.cf != NULL) && ((g_vm.cf + 1) < g_vm.cf_limit) && (hqp->nargs != (uint8_t)255));
+      if (push_cf != 0) {
+        CallFrame *cf = g_vm.cf + 1;
+        cf->fp = fp_p;
+        cf->closure = h_1;
+        g_vm.cf = cf;
+      }
+      g_vm.nrets = 1;
+      if (rv != NULL) {
+        gc_push_roots(rv);
+        UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rv };
+        t_unwind = &unw;
+        res_2 = (Val)((BuiltinFn)hqp->cfunc)(ha, 2, &har);
+        t_unwind = unw.prev;
+        gc_pop_roots();
+      } else {
+        res_2 = (Val)((BuiltinFn)hqp->cfunc)(ha, 2, &har);
+      }
+      if (push_cf != 0) {
+        g_vm.cf = prev_cf;
+      }
     } else {
-      res_2 = (Val)g_hook_call(h_1, ap, 2, NULL, 0);
+      if (g_hook_call == NULL) {
+        vm_error("internal: no hook caller");
+      }
+      if (rv != NULL) {
+        Val *fp_p = rv->fp;
+        uint32_t ext = rv->extent;
+        gc_push_roots(rv);
+        UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rv };
+        t_unwind = &unw;
+        res_2 = (Val)g_hook_call(h_1, ap, 2, fp_p, ext);
+        t_unwind = unw.prev;
+        gc_pop_roots();
+      } else {
+        res_2 = (Val)g_hook_call(h_1, ap, 2, NULL, 0);
+      }
     }
     return (int)!IS_FALSY(res_2);
   }
@@ -905,21 +973,55 @@ Val vm_to_str(Val v, GcRoots *roots) {
   if (h != NULL) {
     Val *ap = &v;
     GcRoots *rv = roots;
-    if (g_hook_call == NULL) {
-      vm_error("internal: no hook caller");
-    }
+    Proto *hqp = (h != NULL) ? (Proto *)h->proto : (Proto *)NULL;
     Val res_2 = V_NIL;
-    if (rv != NULL) {
-      Val *fp_p = rv->fp;
-      uint32_t ext = rv->extent;
-      gc_push_roots(rv);
-      UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rv };
-      t_unwind = &unw;
-      res_2 = (Val)g_hook_call(h, ap, 1, fp_p, ext);
-      t_unwind = unw.prev;
-      gc_pop_roots();
+    if ((hqp != NULL) && (hqp->cfunc != NULL) && ((hqp->nargs == (uint8_t)255) || (1 == (int)hqp->nargs))) {
+      Val ha[8] = {0};
+      for (int i = 0; i < 8; i++) {
+        ha[i] = (i < 1) ? ap[i] : V_NIL;
+      }
+      Val *fp_p = (rv != NULL) ? rv->fp : (Val *)NULL;
+      uint32_t ext = (rv != NULL) ? rv->extent : (uint32_t)0;
+      uint32_t rmask = true ? (((uint32_t)1 << (uint32_t)1) - (uint32_t)1) : (uint32_t)0;
+      GcRoots har = { .regs = ha, .mask = rmask, .fp = fp_p, .extent = ext, .rawmask = (uint32_t)0, .prev = NULL };
+      CallFrame *prev_cf = g_vm.cf;
+      int push_cf = (int)((g_vm.cf != NULL) && ((g_vm.cf + 1) < g_vm.cf_limit) && (hqp->nargs != (uint8_t)255));
+      if (push_cf != 0) {
+        CallFrame *cf = g_vm.cf + 1;
+        cf->fp = fp_p;
+        cf->closure = h;
+        g_vm.cf = cf;
+      }
+      g_vm.nrets = 1;
+      if (rv != NULL) {
+        gc_push_roots(rv);
+        UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rv };
+        t_unwind = &unw;
+        res_2 = (Val)((BuiltinFn)hqp->cfunc)(ha, 1, &har);
+        t_unwind = unw.prev;
+        gc_pop_roots();
+      } else {
+        res_2 = (Val)((BuiltinFn)hqp->cfunc)(ha, 1, &har);
+      }
+      if (push_cf != 0) {
+        g_vm.cf = prev_cf;
+      }
     } else {
-      res_2 = (Val)g_hook_call(h, ap, 1, NULL, 0);
+      if (g_hook_call == NULL) {
+        vm_error("internal: no hook caller");
+      }
+      if (rv != NULL) {
+        Val *fp_p = rv->fp;
+        uint32_t ext = rv->extent;
+        gc_push_roots(rv);
+        UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rv };
+        t_unwind = &unw;
+        res_2 = (Val)g_hook_call(h, ap, 1, fp_p, ext);
+        t_unwind = unw.prev;
+        gc_pop_roots();
+      } else {
+        res_2 = (Val)g_hook_call(h, ap, 1, NULL, 0);
+      }
     }
     return res_2;
   }
@@ -952,21 +1054,55 @@ void vm_print_m(Val v, Val *regs, Val *fp, uint32_t ext, uint32_t mask, uint32_t
     GcRoots _r = { .regs = regs, .mask = mask, .fp = fp, .extent = ext, .rawmask = rawmask, .prev = NULL };
     GcRoots *r = (regs != NULL) ? &_r : (GcRoots *)NULL;
     Val *ap = &v;
-    if (g_hook_call == NULL) {
-      vm_error("internal: no hook caller");
-    }
+    Proto *hqp = (h != NULL) ? (Proto *)h->proto : (Proto *)NULL;
     Val res_2 = V_NIL;
-    if (r != NULL) {
-      Val *fp_p = r->fp;
-      uint32_t ext_1 = r->extent;
-      gc_push_roots(r);
-      UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
-      t_unwind = &unw;
-      res_2 = (Val)g_hook_call(h, ap, 1, fp_p, ext_1);
-      t_unwind = unw.prev;
-      gc_pop_roots();
+    if ((hqp != NULL) && (hqp->cfunc != NULL) && ((hqp->nargs == (uint8_t)255) || (1 == (int)hqp->nargs))) {
+      Val ha[8] = {0};
+      for (int i = 0; i < 8; i++) {
+        ha[i] = (i < 1) ? ap[i] : V_NIL;
+      }
+      Val *fp_p = (r != NULL) ? r->fp : (Val *)NULL;
+      uint32_t ext_1 = (r != NULL) ? r->extent : (uint32_t)0;
+      uint32_t rmask = true ? (((uint32_t)1 << (uint32_t)1) - (uint32_t)1) : (uint32_t)0;
+      GcRoots har = { .regs = ha, .mask = rmask, .fp = fp_p, .extent = ext_1, .rawmask = (uint32_t)0, .prev = NULL };
+      CallFrame *prev_cf = g_vm.cf;
+      int push_cf = (int)((g_vm.cf != NULL) && ((g_vm.cf + 1) < g_vm.cf_limit) && (hqp->nargs != (uint8_t)255));
+      if (push_cf != 0) {
+        CallFrame *cf = g_vm.cf + 1;
+        cf->fp = fp_p;
+        cf->closure = h;
+        g_vm.cf = cf;
+      }
+      g_vm.nrets = 1;
+      if (r != NULL) {
+        gc_push_roots(r);
+        UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
+        t_unwind = &unw;
+        res_2 = (Val)((BuiltinFn)hqp->cfunc)(ha, 1, &har);
+        t_unwind = unw.prev;
+        gc_pop_roots();
+      } else {
+        res_2 = (Val)((BuiltinFn)hqp->cfunc)(ha, 1, &har);
+      }
+      if (push_cf != 0) {
+        g_vm.cf = prev_cf;
+      }
     } else {
-      res_2 = (Val)g_hook_call(h, ap, 1, NULL, 0);
+      if (g_hook_call == NULL) {
+        vm_error("internal: no hook caller");
+      }
+      if (r != NULL) {
+        Val *fp_p = r->fp;
+        uint32_t ext_1 = r->extent;
+        gc_push_roots(r);
+        UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
+        t_unwind = &unw;
+        res_2 = (Val)g_hook_call(h, ap, 1, fp_p, ext_1);
+        t_unwind = unw.prev;
+        gc_pop_roots();
+      } else {
+        res_2 = (Val)g_hook_call(h, ap, 1, NULL, 0);
+      }
     }
     v = res_2;
   }
@@ -1047,21 +1183,55 @@ Val vm_getf_m(uint32_t sym, Val o, Val *regs, Val *fp, uint32_t ext, uint32_t ma
             Val av[2] = { ov, sym_str_val(sv) };
             ObjClosure *hv = (ObjClosure *)AS_PTR((i_1 >= 0) ? ((i_1 < (int)TABLE_INLINE) ? cur->slot[i_1] : cur->ext->v[i_1 - (int)TABLE_INLINE]) : V_NIL);
             Val *ap = av;
-            if (g_hook_call == NULL) {
-              vm_error("internal: no hook caller");
-            }
+            Proto *hqp = (hv != NULL) ? (Proto *)hv->proto : (Proto *)NULL;
             Val res = V_NIL;
-            if (r != NULL) {
-              Val *fp_p = r->fp;
-              uint32_t ext_1 = r->extent;
-              gc_push_roots(r);
-              UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
-              t_unwind = &unw;
-              res = (Val)g_hook_call(hv, ap, 2, fp_p, ext_1);
-              t_unwind = unw.prev;
-              gc_pop_roots();
+            if ((hqp != NULL) && (hqp->cfunc != NULL) && ((hqp->nargs == (uint8_t)255) || (2 == (int)hqp->nargs))) {
+              Val ha[8] = {0};
+              for (int i_2 = 0; i_2 < 8; i_2++) {
+                ha[i_2] = (i_2 < 2) ? ap[i_2] : V_NIL;
+              }
+              Val *fp_p = (r != NULL) ? r->fp : (Val *)NULL;
+              uint32_t ext_1 = (r != NULL) ? r->extent : (uint32_t)0;
+              uint32_t rmask = true ? (((uint32_t)1 << (uint32_t)2) - (uint32_t)1) : (uint32_t)0;
+              GcRoots har = { .regs = ha, .mask = rmask, .fp = fp_p, .extent = ext_1, .rawmask = (uint32_t)0, .prev = NULL };
+              CallFrame *prev_cf = g_vm.cf;
+              int push_cf = (int)((g_vm.cf != NULL) && ((g_vm.cf + 1) < g_vm.cf_limit) && (hqp->nargs != (uint8_t)255));
+              if (push_cf != 0) {
+                CallFrame *cf = g_vm.cf + 1;
+                cf->fp = fp_p;
+                cf->closure = hv;
+                g_vm.cf = cf;
+              }
+              g_vm.nrets = 1;
+              if (r != NULL) {
+                gc_push_roots(r);
+                UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
+                t_unwind = &unw;
+                res = (Val)((BuiltinFn)hqp->cfunc)(ha, 2, &har);
+                t_unwind = unw.prev;
+                gc_pop_roots();
+              } else {
+                res = (Val)((BuiltinFn)hqp->cfunc)(ha, 2, &har);
+              }
+              if (push_cf != 0) {
+                g_vm.cf = prev_cf;
+              }
             } else {
-              res = (Val)g_hook_call(hv, ap, 2, NULL, 0);
+              if (g_hook_call == NULL) {
+                vm_error("internal: no hook caller");
+              }
+              if (r != NULL) {
+                Val *fp_p = r->fp;
+                uint32_t ext_1 = r->extent;
+                gc_push_roots(r);
+                UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
+                t_unwind = &unw;
+                res = (Val)g_hook_call(hv, ap, 2, fp_p, ext_1);
+                t_unwind = unw.prev;
+                gc_pop_roots();
+              } else {
+                res = (Val)g_hook_call(hv, ap, 2, NULL, 0);
+              }
             }
             out = res;
           }
@@ -1158,21 +1328,55 @@ Val vm_getf_m(uint32_t sym, Val o, Val *regs, Val *fp, uint32_t ext, uint32_t ma
           Val av[2] = { ov_1, sym_str_val(sv_1) };
           ObjClosure *hv = (ObjClosure *)AS_PTR((i_1 >= 0) ? ((i_1 < (int)TABLE_INLINE) ? cur->slot[i_1] : cur->ext->v[i_1 - (int)TABLE_INLINE]) : V_NIL);
           Val *ap = av;
-          if (g_hook_call == NULL) {
-            vm_error("internal: no hook caller");
-          }
+          Proto *hqp = (hv != NULL) ? (Proto *)hv->proto : (Proto *)NULL;
           Val res = V_NIL;
-          if (r != NULL) {
-            Val *fp_p = r->fp;
-            uint32_t ext_1 = r->extent;
-            gc_push_roots(r);
-            UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
-            t_unwind = &unw;
-            res = (Val)g_hook_call(hv, ap, 2, fp_p, ext_1);
-            t_unwind = unw.prev;
-            gc_pop_roots();
+          if ((hqp != NULL) && (hqp->cfunc != NULL) && ((hqp->nargs == (uint8_t)255) || (2 == (int)hqp->nargs))) {
+            Val ha[8] = {0};
+            for (int i_2 = 0; i_2 < 8; i_2++) {
+              ha[i_2] = (i_2 < 2) ? ap[i_2] : V_NIL;
+            }
+            Val *fp_p = (r != NULL) ? r->fp : (Val *)NULL;
+            uint32_t ext_1 = (r != NULL) ? r->extent : (uint32_t)0;
+            uint32_t rmask = true ? (((uint32_t)1 << (uint32_t)2) - (uint32_t)1) : (uint32_t)0;
+            GcRoots har = { .regs = ha, .mask = rmask, .fp = fp_p, .extent = ext_1, .rawmask = (uint32_t)0, .prev = NULL };
+            CallFrame *prev_cf = g_vm.cf;
+            int push_cf = (int)((g_vm.cf != NULL) && ((g_vm.cf + 1) < g_vm.cf_limit) && (hqp->nargs != (uint8_t)255));
+            if (push_cf != 0) {
+              CallFrame *cf = g_vm.cf + 1;
+              cf->fp = fp_p;
+              cf->closure = hv;
+              g_vm.cf = cf;
+            }
+            g_vm.nrets = 1;
+            if (r != NULL) {
+              gc_push_roots(r);
+              UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
+              t_unwind = &unw;
+              res = (Val)((BuiltinFn)hqp->cfunc)(ha, 2, &har);
+              t_unwind = unw.prev;
+              gc_pop_roots();
+            } else {
+              res = (Val)((BuiltinFn)hqp->cfunc)(ha, 2, &har);
+            }
+            if (push_cf != 0) {
+              g_vm.cf = prev_cf;
+            }
           } else {
-            res = (Val)g_hook_call(hv, ap, 2, NULL, 0);
+            if (g_hook_call == NULL) {
+              vm_error("internal: no hook caller");
+            }
+            if (r != NULL) {
+              Val *fp_p = r->fp;
+              uint32_t ext_1 = r->extent;
+              gc_push_roots(r);
+              UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
+              t_unwind = &unw;
+              res = (Val)g_hook_call(hv, ap, 2, fp_p, ext_1);
+              t_unwind = unw.prev;
+              gc_pop_roots();
+            } else {
+              res = (Val)g_hook_call(hv, ap, 2, NULL, 0);
+            }
           }
           out = res;
         }
@@ -1271,21 +1475,55 @@ Val vm_prim2_m(int p, Val a, Val b, Val *regs, Val *fp, uint32_t ext, uint32_t m
     if (h_1 != NULL) {
       Val av[2] = { a, b };
       Val *ap = av;
-      if (g_hook_call == NULL) {
-        vm_error("internal: no hook caller");
-      }
+      Proto *hqp = (h_1 != NULL) ? (Proto *)h_1->proto : (Proto *)NULL;
       Val res_2 = V_NIL;
-      if (r != NULL) {
-        Val *fp_p = r->fp;
-        uint32_t ext_1 = r->extent;
-        gc_push_roots(r);
-        UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
-        t_unwind = &unw;
-        res_2 = (Val)g_hook_call(h_1, ap, 2, fp_p, ext_1);
-        t_unwind = unw.prev;
-        gc_pop_roots();
+      if ((hqp != NULL) && (hqp->cfunc != NULL) && ((hqp->nargs == (uint8_t)255) || (2 == (int)hqp->nargs))) {
+        Val ha[8] = {0};
+        for (int i = 0; i < 8; i++) {
+          ha[i] = (i < 2) ? ap[i] : V_NIL;
+        }
+        Val *fp_p = (r != NULL) ? r->fp : (Val *)NULL;
+        uint32_t ext_1 = (r != NULL) ? r->extent : (uint32_t)0;
+        uint32_t rmask = true ? (((uint32_t)1 << (uint32_t)2) - (uint32_t)1) : (uint32_t)0;
+        GcRoots har = { .regs = ha, .mask = rmask, .fp = fp_p, .extent = ext_1, .rawmask = (uint32_t)0, .prev = NULL };
+        CallFrame *prev_cf = g_vm.cf;
+        int push_cf = (int)((g_vm.cf != NULL) && ((g_vm.cf + 1) < g_vm.cf_limit) && (hqp->nargs != (uint8_t)255));
+        if (push_cf != 0) {
+          CallFrame *cf = g_vm.cf + 1;
+          cf->fp = fp_p;
+          cf->closure = h_1;
+          g_vm.cf = cf;
+        }
+        g_vm.nrets = 1;
+        if (r != NULL) {
+          gc_push_roots(r);
+          UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
+          t_unwind = &unw;
+          res_2 = (Val)((BuiltinFn)hqp->cfunc)(ha, 2, &har);
+          t_unwind = unw.prev;
+          gc_pop_roots();
+        } else {
+          res_2 = (Val)((BuiltinFn)hqp->cfunc)(ha, 2, &har);
+        }
+        if (push_cf != 0) {
+          g_vm.cf = prev_cf;
+        }
       } else {
-        res_2 = (Val)g_hook_call(h_1, ap, 2, NULL, 0);
+        if (g_hook_call == NULL) {
+          vm_error("internal: no hook caller");
+        }
+        if (r != NULL) {
+          Val *fp_p = r->fp;
+          uint32_t ext_1 = r->extent;
+          gc_push_roots(r);
+          UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
+          t_unwind = &unw;
+          res_2 = (Val)g_hook_call(h_1, ap, 2, fp_p, ext_1);
+          t_unwind = unw.prev;
+          gc_pop_roots();
+        } else {
+          res_2 = (Val)g_hook_call(h_1, ap, 2, NULL, 0);
+        }
       }
       return res_2;
     }
@@ -1338,21 +1576,55 @@ Val vm_prim2_m(int p, Val a, Val b, Val *regs, Val *fp, uint32_t ext, uint32_t m
       if (heq != NULL) {
         Val av[2] = { a, b };
         Val *ap = av;
-        if (g_hook_call == NULL) {
-          vm_error("internal: no hook caller");
-        }
+        Proto *hqp = (heq != NULL) ? (Proto *)heq->proto : (Proto *)NULL;
         Val res_4 = V_NIL;
-        if (r != NULL) {
-          Val *fp_p = r->fp;
-          uint32_t ext_1 = r->extent;
-          gc_push_roots(r);
-          UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
-          t_unwind = &unw;
-          res_4 = (Val)g_hook_call(heq, ap, 2, fp_p, ext_1);
-          t_unwind = unw.prev;
-          gc_pop_roots();
+        if ((hqp != NULL) && (hqp->cfunc != NULL) && ((hqp->nargs == (uint8_t)255) || (2 == (int)hqp->nargs))) {
+          Val ha[8] = {0};
+          for (int i = 0; i < 8; i++) {
+            ha[i] = (i < 2) ? ap[i] : V_NIL;
+          }
+          Val *fp_p = (r != NULL) ? r->fp : (Val *)NULL;
+          uint32_t ext_1 = (r != NULL) ? r->extent : (uint32_t)0;
+          uint32_t rmask = true ? (((uint32_t)1 << (uint32_t)2) - (uint32_t)1) : (uint32_t)0;
+          GcRoots har = { .regs = ha, .mask = rmask, .fp = fp_p, .extent = ext_1, .rawmask = (uint32_t)0, .prev = NULL };
+          CallFrame *prev_cf = g_vm.cf;
+          int push_cf = (int)((g_vm.cf != NULL) && ((g_vm.cf + 1) < g_vm.cf_limit) && (hqp->nargs != (uint8_t)255));
+          if (push_cf != 0) {
+            CallFrame *cf = g_vm.cf + 1;
+            cf->fp = fp_p;
+            cf->closure = heq;
+            g_vm.cf = cf;
+          }
+          g_vm.nrets = 1;
+          if (r != NULL) {
+            gc_push_roots(r);
+            UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
+            t_unwind = &unw;
+            res_4 = (Val)((BuiltinFn)hqp->cfunc)(ha, 2, &har);
+            t_unwind = unw.prev;
+            gc_pop_roots();
+          } else {
+            res_4 = (Val)((BuiltinFn)hqp->cfunc)(ha, 2, &har);
+          }
+          if (push_cf != 0) {
+            g_vm.cf = prev_cf;
+          }
         } else {
-          res_4 = (Val)g_hook_call(heq, ap, 2, NULL, 0);
+          if (g_hook_call == NULL) {
+            vm_error("internal: no hook caller");
+          }
+          if (r != NULL) {
+            Val *fp_p = r->fp;
+            uint32_t ext_1 = r->extent;
+            gc_push_roots(r);
+            UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
+            t_unwind = &unw;
+            res_4 = (Val)g_hook_call(heq, ap, 2, fp_p, ext_1);
+            t_unwind = unw.prev;
+            gc_pop_roots();
+          } else {
+            res_4 = (Val)g_hook_call(heq, ap, 2, NULL, 0);
+          }
         }
         return MKBOOL(IS_FALSY(res_4));
       }
@@ -1412,21 +1684,55 @@ Val vm_prim2_m(int p, Val a, Val b, Val *regs, Val *fp, uint32_t ext, uint32_t m
     if (h_1 != NULL) {
       Val av[2] = { a, b };
       Val *ap = av;
-      if (g_hook_call == NULL) {
-        vm_error("internal: no hook caller");
-      }
+      Proto *hqp = (h_1 != NULL) ? (Proto *)h_1->proto : (Proto *)NULL;
       Val res_2 = V_NIL;
-      if (r != NULL) {
-        Val *fp_p = r->fp;
-        uint32_t ext_1 = r->extent;
-        gc_push_roots(r);
-        UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
-        t_unwind = &unw;
-        res_2 = (Val)g_hook_call(h_1, ap, 2, fp_p, ext_1);
-        t_unwind = unw.prev;
-        gc_pop_roots();
+      if ((hqp != NULL) && (hqp->cfunc != NULL) && ((hqp->nargs == (uint8_t)255) || (2 == (int)hqp->nargs))) {
+        Val ha[8] = {0};
+        for (int i = 0; i < 8; i++) {
+          ha[i] = (i < 2) ? ap[i] : V_NIL;
+        }
+        Val *fp_p = (r != NULL) ? r->fp : (Val *)NULL;
+        uint32_t ext_1 = (r != NULL) ? r->extent : (uint32_t)0;
+        uint32_t rmask = true ? (((uint32_t)1 << (uint32_t)2) - (uint32_t)1) : (uint32_t)0;
+        GcRoots har = { .regs = ha, .mask = rmask, .fp = fp_p, .extent = ext_1, .rawmask = (uint32_t)0, .prev = NULL };
+        CallFrame *prev_cf = g_vm.cf;
+        int push_cf = (int)((g_vm.cf != NULL) && ((g_vm.cf + 1) < g_vm.cf_limit) && (hqp->nargs != (uint8_t)255));
+        if (push_cf != 0) {
+          CallFrame *cf = g_vm.cf + 1;
+          cf->fp = fp_p;
+          cf->closure = h_1;
+          g_vm.cf = cf;
+        }
+        g_vm.nrets = 1;
+        if (r != NULL) {
+          gc_push_roots(r);
+          UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
+          t_unwind = &unw;
+          res_2 = (Val)((BuiltinFn)hqp->cfunc)(ha, 2, &har);
+          t_unwind = unw.prev;
+          gc_pop_roots();
+        } else {
+          res_2 = (Val)((BuiltinFn)hqp->cfunc)(ha, 2, &har);
+        }
+        if (push_cf != 0) {
+          g_vm.cf = prev_cf;
+        }
       } else {
-        res_2 = (Val)g_hook_call(h_1, ap, 2, NULL, 0);
+        if (g_hook_call == NULL) {
+          vm_error("internal: no hook caller");
+        }
+        if (r != NULL) {
+          Val *fp_p = r->fp;
+          uint32_t ext_1 = r->extent;
+          gc_push_roots(r);
+          UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
+          t_unwind = &unw;
+          res_2 = (Val)g_hook_call(h_1, ap, 2, fp_p, ext_1);
+          t_unwind = unw.prev;
+          gc_pop_roots();
+        } else {
+          res_2 = (Val)g_hook_call(h_1, ap, 2, NULL, 0);
+        }
       }
       return res_2;
     }
@@ -1484,21 +1790,55 @@ Val vm_prim2_m(int p, Val a, Val b, Val *regs, Val *fp, uint32_t ext, uint32_t m
   if (h_1 != NULL) {
     Val av[2] = { a, b };
     Val *ap = av;
-    if (g_hook_call == NULL) {
-      vm_error("internal: no hook caller");
-    }
+    Proto *hqp = (h_1 != NULL) ? (Proto *)h_1->proto : (Proto *)NULL;
     Val res_2 = V_NIL;
-    if (r != NULL) {
-      Val *fp_p = r->fp;
-      uint32_t ext_1 = r->extent;
-      gc_push_roots(r);
-      UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
-      t_unwind = &unw;
-      res_2 = (Val)g_hook_call(h_1, ap, 2, fp_p, ext_1);
-      t_unwind = unw.prev;
-      gc_pop_roots();
+    if ((hqp != NULL) && (hqp->cfunc != NULL) && ((hqp->nargs == (uint8_t)255) || (2 == (int)hqp->nargs))) {
+      Val ha[8] = {0};
+      for (int i = 0; i < 8; i++) {
+        ha[i] = (i < 2) ? ap[i] : V_NIL;
+      }
+      Val *fp_p = (r != NULL) ? r->fp : (Val *)NULL;
+      uint32_t ext_1 = (r != NULL) ? r->extent : (uint32_t)0;
+      uint32_t rmask = true ? (((uint32_t)1 << (uint32_t)2) - (uint32_t)1) : (uint32_t)0;
+      GcRoots har = { .regs = ha, .mask = rmask, .fp = fp_p, .extent = ext_1, .rawmask = (uint32_t)0, .prev = NULL };
+      CallFrame *prev_cf = g_vm.cf;
+      int push_cf = (int)((g_vm.cf != NULL) && ((g_vm.cf + 1) < g_vm.cf_limit) && (hqp->nargs != (uint8_t)255));
+      if (push_cf != 0) {
+        CallFrame *cf = g_vm.cf + 1;
+        cf->fp = fp_p;
+        cf->closure = h_1;
+        g_vm.cf = cf;
+      }
+      g_vm.nrets = 1;
+      if (r != NULL) {
+        gc_push_roots(r);
+        UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
+        t_unwind = &unw;
+        res_2 = (Val)((BuiltinFn)hqp->cfunc)(ha, 2, &har);
+        t_unwind = unw.prev;
+        gc_pop_roots();
+      } else {
+        res_2 = (Val)((BuiltinFn)hqp->cfunc)(ha, 2, &har);
+      }
+      if (push_cf != 0) {
+        g_vm.cf = prev_cf;
+      }
     } else {
-      res_2 = (Val)g_hook_call(h_1, ap, 2, NULL, 0);
+      if (g_hook_call == NULL) {
+        vm_error("internal: no hook caller");
+      }
+      if (r != NULL) {
+        Val *fp_p = r->fp;
+        uint32_t ext_1 = r->extent;
+        gc_push_roots(r);
+        UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
+        t_unwind = &unw;
+        res_2 = (Val)g_hook_call(h_1, ap, 2, fp_p, ext_1);
+        t_unwind = unw.prev;
+        gc_pop_roots();
+      } else {
+        res_2 = (Val)g_hook_call(h_1, ap, 2, NULL, 0);
+      }
     }
     return res_2;
   }
@@ -1532,21 +1872,55 @@ Val vm_prim1_m(int p, Val a, Val *regs, Val *fp, uint32_t ext, uint32_t mask, ui
       GcRoots _r = { .regs = regs, .mask = mask, .fp = fp, .extent = ext, .rawmask = rawmask, .prev = NULL };
       Val *ap = &a;
       GcRoots *rv = (regs != NULL) ? &_r : (GcRoots *)NULL;
-      if (g_hook_call == NULL) {
-        vm_error("internal: no hook caller");
-      }
+      Proto *hqp = (h != NULL) ? (Proto *)h->proto : (Proto *)NULL;
       Val res_2 = V_NIL;
-      if (rv != NULL) {
-        Val *fp_p = rv->fp;
-        uint32_t ext_1 = rv->extent;
-        gc_push_roots(rv);
-        UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rv };
-        t_unwind = &unw;
-        res_2 = (Val)g_hook_call(h, ap, 1, fp_p, ext_1);
-        t_unwind = unw.prev;
-        gc_pop_roots();
+      if ((hqp != NULL) && (hqp->cfunc != NULL) && ((hqp->nargs == (uint8_t)255) || (1 == (int)hqp->nargs))) {
+        Val ha[8] = {0};
+        for (int i = 0; i < 8; i++) {
+          ha[i] = (i < 1) ? ap[i] : V_NIL;
+        }
+        Val *fp_p = (rv != NULL) ? rv->fp : (Val *)NULL;
+        uint32_t ext_1 = (rv != NULL) ? rv->extent : (uint32_t)0;
+        uint32_t rmask = true ? (((uint32_t)1 << (uint32_t)1) - (uint32_t)1) : (uint32_t)0;
+        GcRoots har = { .regs = ha, .mask = rmask, .fp = fp_p, .extent = ext_1, .rawmask = (uint32_t)0, .prev = NULL };
+        CallFrame *prev_cf = g_vm.cf;
+        int push_cf = (int)((g_vm.cf != NULL) && ((g_vm.cf + 1) < g_vm.cf_limit) && (hqp->nargs != (uint8_t)255));
+        if (push_cf != 0) {
+          CallFrame *cf = g_vm.cf + 1;
+          cf->fp = fp_p;
+          cf->closure = h;
+          g_vm.cf = cf;
+        }
+        g_vm.nrets = 1;
+        if (rv != NULL) {
+          gc_push_roots(rv);
+          UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rv };
+          t_unwind = &unw;
+          res_2 = (Val)((BuiltinFn)hqp->cfunc)(ha, 1, &har);
+          t_unwind = unw.prev;
+          gc_pop_roots();
+        } else {
+          res_2 = (Val)((BuiltinFn)hqp->cfunc)(ha, 1, &har);
+        }
+        if (push_cf != 0) {
+          g_vm.cf = prev_cf;
+        }
       } else {
-        res_2 = (Val)g_hook_call(h, ap, 1, NULL, 0);
+        if (g_hook_call == NULL) {
+          vm_error("internal: no hook caller");
+        }
+        if (rv != NULL) {
+          Val *fp_p = rv->fp;
+          uint32_t ext_1 = rv->extent;
+          gc_push_roots(rv);
+          UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rv };
+          t_unwind = &unw;
+          res_2 = (Val)g_hook_call(h, ap, 1, fp_p, ext_1);
+          t_unwind = unw.prev;
+          gc_pop_roots();
+        } else {
+          res_2 = (Val)g_hook_call(h, ap, 1, NULL, 0);
+        }
       }
       return res_2;
     }
@@ -1581,21 +1955,55 @@ Val vm_prim1_m(int p, Val a, Val *regs, Val *fp, uint32_t ext, uint32_t mask, ui
       GcRoots _r = { .regs = regs, .mask = mask, .fp = fp, .extent = ext, .rawmask = rawmask, .prev = NULL };
       Val *ap = &a;
       GcRoots *rv = (regs != NULL) ? &_r : (GcRoots *)NULL;
-      if (g_hook_call == NULL) {
-        vm_error("internal: no hook caller");
-      }
+      Proto *hqp = (h != NULL) ? (Proto *)h->proto : (Proto *)NULL;
       Val res_2 = V_NIL;
-      if (rv != NULL) {
-        Val *fp_p = rv->fp;
-        uint32_t ext_1 = rv->extent;
-        gc_push_roots(rv);
-        UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rv };
-        t_unwind = &unw;
-        res_2 = (Val)g_hook_call(h, ap, 1, fp_p, ext_1);
-        t_unwind = unw.prev;
-        gc_pop_roots();
+      if ((hqp != NULL) && (hqp->cfunc != NULL) && ((hqp->nargs == (uint8_t)255) || (1 == (int)hqp->nargs))) {
+        Val ha[8] = {0};
+        for (int i = 0; i < 8; i++) {
+          ha[i] = (i < 1) ? ap[i] : V_NIL;
+        }
+        Val *fp_p = (rv != NULL) ? rv->fp : (Val *)NULL;
+        uint32_t ext_1 = (rv != NULL) ? rv->extent : (uint32_t)0;
+        uint32_t rmask = true ? (((uint32_t)1 << (uint32_t)1) - (uint32_t)1) : (uint32_t)0;
+        GcRoots har = { .regs = ha, .mask = rmask, .fp = fp_p, .extent = ext_1, .rawmask = (uint32_t)0, .prev = NULL };
+        CallFrame *prev_cf = g_vm.cf;
+        int push_cf = (int)((g_vm.cf != NULL) && ((g_vm.cf + 1) < g_vm.cf_limit) && (hqp->nargs != (uint8_t)255));
+        if (push_cf != 0) {
+          CallFrame *cf = g_vm.cf + 1;
+          cf->fp = fp_p;
+          cf->closure = h;
+          g_vm.cf = cf;
+        }
+        g_vm.nrets = 1;
+        if (rv != NULL) {
+          gc_push_roots(rv);
+          UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rv };
+          t_unwind = &unw;
+          res_2 = (Val)((BuiltinFn)hqp->cfunc)(ha, 1, &har);
+          t_unwind = unw.prev;
+          gc_pop_roots();
+        } else {
+          res_2 = (Val)((BuiltinFn)hqp->cfunc)(ha, 1, &har);
+        }
+        if (push_cf != 0) {
+          g_vm.cf = prev_cf;
+        }
       } else {
-        res_2 = (Val)g_hook_call(h, ap, 1, NULL, 0);
+        if (g_hook_call == NULL) {
+          vm_error("internal: no hook caller");
+        }
+        if (rv != NULL) {
+          Val *fp_p = rv->fp;
+          uint32_t ext_1 = rv->extent;
+          gc_push_roots(rv);
+          UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rv };
+          t_unwind = &unw;
+          res_2 = (Val)g_hook_call(h, ap, 1, fp_p, ext_1);
+          t_unwind = unw.prev;
+          gc_pop_roots();
+        } else {
+          res_2 = (Val)g_hook_call(h, ap, 1, NULL, 0);
+        }
       }
       return res_2;
     }
@@ -1625,21 +2033,55 @@ Val vm_call_meta(uint32_t nargs, Val callee, Val *regs, Val *fp, uint32_t ext, u
     ObjClosure *hv = (ObjClosure *)AS_PTR(callee);
     Val *ap = regs;
     int na = (int)nargs;
-    if (g_hook_call == NULL) {
-      vm_error("internal: no hook caller");
-    }
+    Proto *hqp = (hv != NULL) ? (Proto *)hv->proto : (Proto *)NULL;
     Val res = V_NIL;
-    if (r != NULL) {
-      Val *fp_p = r->fp;
-      uint32_t ext_1 = r->extent;
-      gc_push_roots(r);
-      UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
-      t_unwind = &unw;
-      res = (Val)g_hook_call(hv, ap, na, fp_p, ext_1);
-      t_unwind = unw.prev;
-      gc_pop_roots();
+    if ((hqp != NULL) && (hqp->cfunc != NULL) && (na <= 8) && ((hqp->nargs == (uint8_t)255) || (na == (int)hqp->nargs))) {
+      Val ha[8] = {0};
+      for (int i = 0; i < 8; i++) {
+        ha[i] = (i < na) ? ap[i] : V_NIL;
+      }
+      Val *fp_p = (r != NULL) ? r->fp : (Val *)NULL;
+      uint32_t ext_1 = (r != NULL) ? r->extent : (uint32_t)0;
+      uint32_t rmask = ((na > 0) && (na <= 8)) ? (((uint32_t)1 << (uint32_t)na) - (uint32_t)1) : (uint32_t)0;
+      GcRoots har = { .regs = ha, .mask = rmask, .fp = fp_p, .extent = ext_1, .rawmask = (uint32_t)0, .prev = NULL };
+      CallFrame *prev_cf = g_vm.cf;
+      int push_cf = (int)((g_vm.cf != NULL) && ((g_vm.cf + 1) < g_vm.cf_limit) && (hqp->nargs != (uint8_t)255));
+      if (push_cf != 0) {
+        CallFrame *cf = g_vm.cf + 1;
+        cf->fp = fp_p;
+        cf->closure = hv;
+        g_vm.cf = cf;
+      }
+      g_vm.nrets = 1;
+      if (r != NULL) {
+        gc_push_roots(r);
+        UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
+        t_unwind = &unw;
+        res = (Val)((BuiltinFn)hqp->cfunc)(ha, na, &har);
+        t_unwind = unw.prev;
+        gc_pop_roots();
+      } else {
+        res = (Val)((BuiltinFn)hqp->cfunc)(ha, na, &har);
+      }
+      if (push_cf != 0) {
+        g_vm.cf = prev_cf;
+      }
     } else {
-      res = (Val)g_hook_call(hv, ap, na, NULL, 0);
+      if (g_hook_call == NULL) {
+        vm_error("internal: no hook caller");
+      }
+      if (r != NULL) {
+        Val *fp_p = r->fp;
+        uint32_t ext_1 = r->extent;
+        gc_push_roots(r);
+        UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
+        t_unwind = &unw;
+        res = (Val)g_hook_call(hv, ap, na, fp_p, ext_1);
+        t_unwind = unw.prev;
+        gc_pop_roots();
+      } else {
+        res = (Val)g_hook_call(hv, ap, na, NULL, 0);
+      }
     }
     return res;
   }
@@ -1680,21 +2122,55 @@ Val vm_call_meta(uint32_t nargs, Val callee, Val *regs, Val *fp, uint32_t ext, u
   }
   Val *ap = av;
   int na = (int)nargs + 1;
-  if (g_hook_call == NULL) {
-    vm_error("internal: no hook caller");
-  }
+  Proto *hqp = (h != NULL) ? (Proto *)h->proto : (Proto *)NULL;
   Val res_2 = V_NIL;
-  if (r != NULL) {
-    Val *fp_p = r->fp;
-    uint32_t ext_1 = r->extent;
-    gc_push_roots(r);
-    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
-    t_unwind = &unw;
-    res_2 = (Val)g_hook_call(h, ap, na, fp_p, ext_1);
-    t_unwind = unw.prev;
-    gc_pop_roots();
+  if ((hqp != NULL) && (hqp->cfunc != NULL) && (na <= 8) && ((hqp->nargs == (uint8_t)255) || (na == (int)hqp->nargs))) {
+    Val ha[8] = {0};
+    for (int i = 0; i < 8; i++) {
+      ha[i] = (i < na) ? ap[i] : V_NIL;
+    }
+    Val *fp_p = (r != NULL) ? r->fp : (Val *)NULL;
+    uint32_t ext_1 = (r != NULL) ? r->extent : (uint32_t)0;
+    uint32_t rmask = ((na > 0) && (na <= 8)) ? (((uint32_t)1 << (uint32_t)na) - (uint32_t)1) : (uint32_t)0;
+    GcRoots har = { .regs = ha, .mask = rmask, .fp = fp_p, .extent = ext_1, .rawmask = (uint32_t)0, .prev = NULL };
+    CallFrame *prev_cf = g_vm.cf;
+    int push_cf = (int)((g_vm.cf != NULL) && ((g_vm.cf + 1) < g_vm.cf_limit) && (hqp->nargs != (uint8_t)255));
+    if (push_cf != 0) {
+      CallFrame *cf = g_vm.cf + 1;
+      cf->fp = fp_p;
+      cf->closure = h;
+      g_vm.cf = cf;
+    }
+    g_vm.nrets = 1;
+    if (r != NULL) {
+      gc_push_roots(r);
+      UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
+      t_unwind = &unw;
+      res_2 = (Val)((BuiltinFn)hqp->cfunc)(ha, na, &har);
+      t_unwind = unw.prev;
+      gc_pop_roots();
+    } else {
+      res_2 = (Val)((BuiltinFn)hqp->cfunc)(ha, na, &har);
+    }
+    if (push_cf != 0) {
+      g_vm.cf = prev_cf;
+    }
   } else {
-    res_2 = (Val)g_hook_call(h, ap, na, NULL, 0);
+    if (g_hook_call == NULL) {
+      vm_error("internal: no hook caller");
+    }
+    if (r != NULL) {
+      Val *fp_p = r->fp;
+      uint32_t ext_1 = r->extent;
+      gc_push_roots(r);
+      UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r };
+      t_unwind = &unw;
+      res_2 = (Val)g_hook_call(h, ap, na, fp_p, ext_1);
+      t_unwind = unw.prev;
+      gc_pop_roots();
+    } else {
+      res_2 = (Val)g_hook_call(h, ap, na, NULL, 0);
+    }
   }
   return res_2;
 }
@@ -1747,21 +2223,55 @@ static void table_set_impl(Val *op, uint32_t sym, Val *vp, GcRoots *roots, int r
       Val av[3] = { op[0], sym_str_val(sym), vp[0] };
       Val *ap = av;
       GcRoots *rv = roots;
-      if (g_hook_call == NULL) {
-        vm_error("internal: no hook caller");
-      }
+      Proto *hqp = (h != NULL) ? (Proto *)h->proto : (Proto *)NULL;
       Val res_2 = V_NIL;
-      if (rv != NULL) {
-        Val *fp_p = rv->fp;
-        uint32_t ext = rv->extent;
-        gc_push_roots(rv);
-        UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rv };
-        t_unwind = &unw;
-        res_2 = (Val)g_hook_call(h, ap, 3, fp_p, ext);
-        t_unwind = unw.prev;
-        gc_pop_roots();
+      if ((hqp != NULL) && (hqp->cfunc != NULL) && ((hqp->nargs == (uint8_t)255) || (3 == (int)hqp->nargs))) {
+        Val ha[8] = {0};
+        for (int i = 0; i < 8; i++) {
+          ha[i] = (i < 3) ? ap[i] : V_NIL;
+        }
+        Val *fp_p = (rv != NULL) ? rv->fp : (Val *)NULL;
+        uint32_t ext = (rv != NULL) ? rv->extent : (uint32_t)0;
+        uint32_t rmask = true ? (((uint32_t)1 << (uint32_t)3) - (uint32_t)1) : (uint32_t)0;
+        GcRoots har = { .regs = ha, .mask = rmask, .fp = fp_p, .extent = ext, .rawmask = (uint32_t)0, .prev = NULL };
+        CallFrame *prev_cf = g_vm.cf;
+        int push_cf = (int)((g_vm.cf != NULL) && ((g_vm.cf + 1) < g_vm.cf_limit) && (hqp->nargs != (uint8_t)255));
+        if (push_cf != 0) {
+          CallFrame *cf = g_vm.cf + 1;
+          cf->fp = fp_p;
+          cf->closure = h;
+          g_vm.cf = cf;
+        }
+        g_vm.nrets = 1;
+        if (rv != NULL) {
+          gc_push_roots(rv);
+          UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rv };
+          t_unwind = &unw;
+          res_2 = (Val)((BuiltinFn)hqp->cfunc)(ha, 3, &har);
+          t_unwind = unw.prev;
+          gc_pop_roots();
+        } else {
+          res_2 = (Val)((BuiltinFn)hqp->cfunc)(ha, 3, &har);
+        }
+        if (push_cf != 0) {
+          g_vm.cf = prev_cf;
+        }
       } else {
-        res_2 = (Val)g_hook_call(h, ap, 3, NULL, 0);
+        if (g_hook_call == NULL) {
+          vm_error("internal: no hook caller");
+        }
+        if (rv != NULL) {
+          Val *fp_p = rv->fp;
+          uint32_t ext = rv->extent;
+          gc_push_roots(rv);
+          UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rv };
+          t_unwind = &unw;
+          res_2 = (Val)g_hook_call(h, ap, 3, fp_p, ext);
+          t_unwind = unw.prev;
+          gc_pop_roots();
+        } else {
+          res_2 = (Val)g_hook_call(h, ap, 3, NULL, 0);
+        }
       }
       Val r = res_2;
       (void)r;
@@ -1848,21 +2358,55 @@ static void table_set_impl(Val *op, uint32_t sym, Val *vp, GcRoots *roots, int r
         Val av[3] = { op[0], sym_str_val(sym), vp[0] };
         Val *ap = av;
         GcRoots *rv = roots;
-        if (g_hook_call == NULL) {
-          vm_error("internal: no hook caller");
-        }
+        Proto *hqp = (h != NULL) ? (Proto *)h->proto : (Proto *)NULL;
         Val res_2 = V_NIL;
-        if (rv != NULL) {
-          Val *fp_p = rv->fp;
-          uint32_t ext = rv->extent;
-          gc_push_roots(rv);
-          UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rv };
-          t_unwind = &unw;
-          res_2 = (Val)g_hook_call(h, ap, 3, fp_p, ext);
-          t_unwind = unw.prev;
-          gc_pop_roots();
+        if ((hqp != NULL) && (hqp->cfunc != NULL) && ((hqp->nargs == (uint8_t)255) || (3 == (int)hqp->nargs))) {
+          Val ha[8] = {0};
+          for (int i = 0; i < 8; i++) {
+            ha[i] = (i < 3) ? ap[i] : V_NIL;
+          }
+          Val *fp_p = (rv != NULL) ? rv->fp : (Val *)NULL;
+          uint32_t ext = (rv != NULL) ? rv->extent : (uint32_t)0;
+          uint32_t rmask = true ? (((uint32_t)1 << (uint32_t)3) - (uint32_t)1) : (uint32_t)0;
+          GcRoots har = { .regs = ha, .mask = rmask, .fp = fp_p, .extent = ext, .rawmask = (uint32_t)0, .prev = NULL };
+          CallFrame *prev_cf = g_vm.cf;
+          int push_cf = (int)((g_vm.cf != NULL) && ((g_vm.cf + 1) < g_vm.cf_limit) && (hqp->nargs != (uint8_t)255));
+          if (push_cf != 0) {
+            CallFrame *cf = g_vm.cf + 1;
+            cf->fp = fp_p;
+            cf->closure = h;
+            g_vm.cf = cf;
+          }
+          g_vm.nrets = 1;
+          if (rv != NULL) {
+            gc_push_roots(rv);
+            UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rv };
+            t_unwind = &unw;
+            res_2 = (Val)((BuiltinFn)hqp->cfunc)(ha, 3, &har);
+            t_unwind = unw.prev;
+            gc_pop_roots();
+          } else {
+            res_2 = (Val)((BuiltinFn)hqp->cfunc)(ha, 3, &har);
+          }
+          if (push_cf != 0) {
+            g_vm.cf = prev_cf;
+          }
         } else {
-          res_2 = (Val)g_hook_call(h, ap, 3, NULL, 0);
+          if (g_hook_call == NULL) {
+            vm_error("internal: no hook caller");
+          }
+          if (rv != NULL) {
+            Val *fp_p = rv->fp;
+            uint32_t ext = rv->extent;
+            gc_push_roots(rv);
+            UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)rv };
+            t_unwind = &unw;
+            res_2 = (Val)g_hook_call(h, ap, 3, fp_p, ext);
+            t_unwind = unw.prev;
+            gc_pop_roots();
+          } else {
+            res_2 = (Val)g_hook_call(h, ap, 3, NULL, 0);
+          }
         }
         Val r = res_2;
         (void)r;

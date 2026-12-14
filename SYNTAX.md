@@ -499,10 +499,39 @@ The CLI defaults fit this workflow directly:
 - **`quartz emit` (PE on, `--pe-budget=8`):** emit the residue as standalone `.qasm` for `qvm`.
 - **`quartz check` (`sym_check` on, PE off):** multi-error parsing (`BC_HOLE` recovery), bytecode verification, and symbolic type/flow checking.
 
+### Interpreter Hints: `@.freeze`, `@.interpret`, `@.stable`
+
+Three builtins state facts about an interpreter written in plain Quartz; the JIT specializes on them at run time
+(in both tiers), when the guest program is not known ahead of time. Each names what the programmer claims, not
+what the compiler does:
+
+| Builtin | Claim | Effect |
+|---|---|---|
+| `@.freeze x` | `x` (a `grow`, string, or table) never changes | Writes trap from then on; constant-index reads, `.len`, and fields of `x` fold to constants |
+| `@.interpret(code, pc)` (or `@.interpret pc`) | This loop runs the program `code`, currently at `pc`; returns `pc` | Each `(code, pc)` gets its own compiled versions, so dispatch folds away; hot guest loops compile as version loops ([METATRACE.md](METATRACE.md)) |
+| `@.stable x` | `x` rarely changes; returns `x` | Guarded once per value, then a constant in the specialized code; a wrong guess costs a guard miss, never correctness |
+
+```quartz
+fun run(raw_code, regs) =
+  let code = @.freeze raw_code
+  var pc = 0
+  for true do
+    pc = @.interpret(code, pc)
+    let op = code[pc]
+    if op == OP_ADD then regs[code[pc + 1]] = regs[code[pc + 2]] + regs[code[pc + 3]]; pc = pc + 4
+    else if op == OP_HALT then return regs[0]
+    end
+  end
+end
+```
+
+Only loops carrying `@.interpret` are compiled as version loops; plain loops stay in ordinary LBBV. See
+[VM_GUIDE.md](VM_GUIDE.md) for patterns (bytecode VMs, lexers, query plans, state machines).
+
 ### Slow-Path Traps to Avoid
 
 1. **Flat `for` dispatch loops over a mutable `pc` (`let ins = prog[pc]; pc = ins.b`):**
-   - At a `for` header with dynamic jumps, Transition-1 generalizes varying loop-carried slots (`pc` → `SYM_U`) so `prog[pc]` indexing and `op == ...` branches remain residual. Write guest control flow with continuation-threaded combinators (`op(..., nxt)` + `while_op`) instead when targeting `--pe`/`emit`.
+   - At a `for` header with dynamic jumps, Transition-1 generalizes varying loop-carried slots (`pc` → `SYM_U`) so `prog[pc]` indexing and `op == ...` branches remain residual. Either mark the loop with `@.freeze` + `@.interpret` (specialized by the JIT at run time, above), or write guest control flow with continuation-threaded combinators (`op(..., nxt)` + `while_op`) when it must collapse at compile time (`--pe`/`emit`).
 2. **Cyclic self-capturing closures or mutable jump globals (`var loop_fn = nil`):**
    - Passing `loop` unconditionally into a combinator *inside `loop`'s own body* (`fun loop(s) = step(loop)(s)`) builds a cyclic self-upvalue closure (`set.upv _k i _k`), forcing PE to materialize the closure at runtime instead of specializing its body. Put the branch/guard inside `step` (`if cond_fn(...) then body_fn(step)(...) else after_fn(...) end`) as in `while_op` above, and avoid `var` globals on hot jump targets (`LOAD_GLOBAL_MUT` defeats constant/closure tracking in LBBV).
 3. **Widening typed buffers with `SYM_U` (`[SYM_U, 0]`):**

@@ -31,7 +31,6 @@ c.unit control = do
     cf           = ptr CallFrame,
     roots        = ptr GcRoots,
     r7           = Val,
-    sym          = ptr void,
     prev         = ptr NlRec
   ]
   tls var (ptr NlRec) nl_top = null
@@ -67,7 +66,6 @@ c.unit control = do
     -- co-allocate or grow buffers above this NlRec's rewind mark.
     g_sdepth[0] = g_sdepth[0] + u32 1
     g_sdepth[1] = g_sdepth[1] + u32 1
-    rv.sym          = sym_nl_save ()
     rv.prev         = nl_top
     nl_top          = rv
     nil
@@ -83,7 +81,6 @@ c.unit control = do
     set_ref(t_errjmp, rv.prev_jmp)
     set_ref(t_err_unw, rv.prev_err_unw)
     nl_top    = rv.prev
-    sym_nl_restore (rv.sym)
     nil
   end
 
@@ -392,13 +389,13 @@ c.unit control = do
     v
   end
 
-  export fun vm_jit_merge_builtin(a: ptr Val, n: int, r: ptr GcRoots): Val =
+  export fun vm_interpret_builtin(a: ptr Val, n: int, r: ptr GcRoots): Val =
     raw.stmt "(void)r;"
-    if n < 1 or n > 2 then vm_error "@.jit_merge expects 1 or 2 arguments" end
+    if n < 1 or n > 2 then vm_error "@.interpret expects 1 or 2 arguments" end
     a[n - 1]
   end
 
-  export fun vm_promote_builtin(a: ptr Val, n: int, r: ptr GcRoots): Val =
+  export fun vm_stable_builtin(a: ptr Val, n: int, r: ptr GcRoots): Val =
     raw.stmt "(void)n; (void)r;"
     a[0]
   end
@@ -411,16 +408,16 @@ c.unit control = do
       [ name = "sym_name",    nargs = 1,   fn = vm_sym_name_fn ],
       [ name = "fields",      nargs = 1,   fn = vm_fields_fn ],
       [ name = "spread",      nargs = 2,   fn = vm_spread_fn, world = true ],
-      [ name = "error",       nargs = 1,   fn = vm_error_builtin ],
-      [ name = "scope",       nargs = 3,   fn = vm_scope_builtin ],
-      [ name = "return_to",   nargs = 2,   fn = vm_return_to_builtin ],
-      [ name = "trap_return", nargs = 2,   fn = vm_trap_return_builtin ],
-      [ name = "apply",       nargs = 255, fn = vm_apply_builtin ]
+      [ name = "error",       nargs = 1,   fn = vm_error_builtin,       world = true ],
+      [ name = "scope",       nargs = 3,   fn = vm_scope_builtin,       world = true ],
+      [ name = "return_to",   nargs = 2,   fn = vm_return_to_builtin,   world = true ],
+      [ name = "trap_return", nargs = 2,   fn = vm_trap_return_builtin, world = true ],
+      [ name = "apply",       nargs = 255, fn = vm_apply_builtin,       world = true ]
     ]
     reg_builtins dot "@." [
       [ name = "freeze",      nargs = 1,   fn = vm_freeze_builtin,    world = true ],
-      [ name = "jit_merge",   nargs = 255, fn = vm_jit_merge_builtin, world = true ],
-      [ name = "promote",     nargs = 1,   fn = vm_promote_builtin,   world = true ]
+      [ name = "interpret",   nargs = 255, fn = vm_interpret_builtin, world = true ],
+      [ name = "stable",      nargs = 1,   fn = vm_stable_builtin,    world = true ]
     ]
   end
 end

@@ -1,0 +1,1113 @@
+-- examples/qpeg_vtrace.qz — Rethinking `qpeg` on `lib/vtrace.qz` (Native Call Stack + Virtual Choice Stack)
+--
+-- Takes `qpeg.lower`'s clean `Op` IR directly — ZERO `pack_flat`, ZERO `F_*` integer opcodes,
+-- ZERO `@.freeze`, ZERO `@.interpret`:
+--   1. Rule-graph cycle breaking: non-recursive rules inline seamlessly via virtual return stack
+--      (`v.fact "cs"`); recursive rules (`value` in JSON, `expr` in Calc) become their own
+--      `lib.vtrace` machines invoked via the **native Quartz call stack**.
+--   2. Virtualized choice stack (`v.fact "bt"` + scalar registers) turns `Choice`/`Commit`/`Fail`
+--      into direct `if/else` control flow with zero `bt_*` array traffic (auto-spilling on overflow).
+--   3. `Op.Str` unrolls inline byte checks, `Op.Span` / `Op.Set` / `Op.TestSet` specialize per
+--      charset shape (`single`, `range`, `small`, `neg_ctl_small`, `table`), and `OpenCap`/`CloseCap`
+--      inline directly.
+--
+-- Usage:
+--   ./quartz --no-pe examples/qpeg_vtrace.qz
+--   ./quartz --no-pe examples/qpeg_vtrace.qz show
+
+import lib.qpeg
+import lib.vtrace
+import lib.json
+
+let SHOW = @.args.len >= 1 and @.args[0] == "show"
+
+-- ============================================================================
+-- 1. Capture Tape Evaluator (same semantics as `lib/qpeg.qz`)
+-- ============================================================================
+
+let CAP_CLOSE     = 0
+let CAP_SUB       = 1
+let CAP_TBL       = 2
+let CAP_MAP       = 3
+let CAP_AS        = 4
+let CAP_FOLD      = 5
+let CAP_FOLD_FROM = 6
+let CAP_POS       = 7
+let CAP_CONST     = 8
+let CAP_GROUP     = 9
+
+fun grow_i32_double(g: grow) =
+  let n = g.len; var i = 0
+  for i < n do g:push 0; i = i + 1 end
+end
+
+fun grow_val_double(g: grow) =
+  let n = g.len; var i = 0
+  for i < n do g:push nil; i = i + 1 end
+end
+
+fun grow_bt_bufs(bt_pos: grow, bt_cap: grow) =
+  grow_i32_double bt_pos
+  grow_i32_double bt_cap
+end
+
+fun grow_cap_bufs(cap_k: grow, cap_p: grow, cap_a: grow) =
+  grow_i32_double cap_k
+  grow_i32_double cap_p
+  grow_val_double cap_a
+end
+
+fun apply_map(fn, vals, s, start_pos, stop_pos) =
+  let n = vals.len
+  if n == 0 then return fn (s:sub(start_pos, stop_pos - start_pos)) end
+  if n == 1 then return fn (vals[0]) end
+  if n == 2 then return fn(vals[0], vals[1]) end
+  if n == 3 then return fn(vals[0], vals[1], vals[2]) end
+  fn(vals...)
+end
+
+fun apply_fold(fn, acc, vals) =
+  let n = vals.len
+  if n == 0 then return acc end
+  if n == 1 then return fn(acc, vals[0]) end
+  if n == 2 then return fn(acc, vals[0], vals[1]) end
+  if n == 3 then return fn(acc, vals[0], vals[1], vals[2]) end
+  fn(acc, vals...)
+end
+
+fun eval_captures(s: str, cap_k: grow, cap_p: grow, cap_a: grow, cp: int) =
+  let k0 = cap_k[0]
+  if cp == 1 then
+    if k0 == CAP_POS then return cap_p[0] end
+    if k0 == CAP_CONST then return cap_a[0] end
+  end
+  if cp == 2 and cap_k[1] == CAP_CLOSE then
+    if k0 == CAP_SUB then return s:sub(cap_p[0], cap_p[1] - cap_p[0]) end
+    if k0 == CAP_MAP then return (cap_a[0]) (s:sub(cap_p[0], cap_p[1] - cap_p[0])) end
+  end
+  if cp == 4 and k0 == CAP_MAP and cap_k[1] == CAP_SUB and cap_k[2] == CAP_CLOSE and cap_k[3] == CAP_CLOSE then
+    return (cap_a[0]) (s:sub(cap_p[1], cap_p[2] - cap_p[1]))
+  end
+
+  let st = [ i = 0 ]
+
+  fun skip_balanced () =
+    var depth = 1
+    for st.i < cp and depth > 0 do
+      let k = cap_k[st.i]; st.i = st.i + 1
+      if k == CAP_CLOSE then depth = depth - 1
+      else if k != CAP_POS and k != CAP_CONST then depth = depth + 1 end
+    end
+  end
+
+  fun eval_one out =
+    let idx = st.i
+    let k = cap_k[idx]; let start_pos = cap_p[idx]; let aux = cap_a[idx]
+    st.i = idx + 1
+    if k == CAP_POS then out:push start_pos; return nil end
+    if k == CAP_CONST then out:push aux; return nil end
+    if k == CAP_AS then skip_balanced (); out:push aux; return nil end
+    if k == CAP_SUB then
+      if cap_k[st.i] == CAP_CLOSE then
+        let stop_pos = cap_p[st.i]; st.i = st.i + 1
+        out:push (s:sub(start_pos, stop_pos - start_pos))
+        return nil
+      end
+      let inner = grow ()
+      for st.i < cp and cap_k[st.i] != CAP_CLOSE do eval_one inner end
+      let stop_pos = cap_p[st.i]; st.i = st.i + 1
+      out:push (s:sub(start_pos, stop_pos - start_pos))
+      for v in inner do out:push v end
+      return nil
+    end
+    if k == CAP_TBL then
+      let arr = grow ()
+      for st.i < cp and cap_k[st.i] != CAP_CLOSE do eval_one arr end
+      st.i = st.i + 1
+      out:push arr
+      return nil
+    end
+    if k == CAP_GROUP then
+      for st.i < cp and cap_k[st.i] != CAP_CLOSE do eval_one out end
+      st.i = st.i + 1
+      return nil
+    end
+    if k == CAP_MAP then
+      if cap_k[st.i] == CAP_CLOSE then
+        let stop_pos = cap_p[st.i]; st.i = st.i + 1
+        out:push (aux (s:sub(start_pos, stop_pos - start_pos)))
+        return nil
+      end
+      if cap_k[st.i] == CAP_SUB and st.i + 2 < cp and cap_k[st.i + 1] == CAP_CLOSE and cap_k[st.i + 2] == CAP_CLOSE then
+        let sub_start = cap_p[st.i]; let sub_stop = cap_p[st.i + 1]; st.i = st.i + 3
+        out:push (aux (s:sub(sub_start, sub_stop - sub_start)))
+        return nil
+      end
+      let inner = grow ()
+      for st.i < cp and cap_k[st.i] != CAP_CLOSE do eval_one inner end
+      let stop_pos = cap_p[st.i]; st.i = st.i + 1
+      out:push (apply_map(aux, inner, s, start_pos, stop_pos))
+      return nil
+    end
+    if k == CAP_FOLD then
+      var has_acc = false; var acc = nil
+      for st.i < cp and cap_k[st.i] != CAP_CLOSE do
+        let step_vals = grow (); eval_one step_vals
+        if not has_acc then
+          if step_vals.len > 0 then
+            acc = step_vals[0]; has_acc = true
+            var j = 1
+            for j < step_vals.len do acc = aux(acc, step_vals[j]); j = j + 1 end
+          end
+        else
+          acc = apply_fold(aux, acc, step_vals)
+        end
+      end
+      st.i = st.i + 1
+      if has_acc then out:push acc end
+      return nil
+    end
+    if k == CAP_FOLD_FROM then
+      var acc = (aux.init) (); let step_fn = aux.step
+      for st.i < cp and cap_k[st.i] != CAP_CLOSE do
+        let step_vals = grow (); eval_one step_vals
+        acc = apply_fold(step_fn, acc, step_vals)
+      end
+      st.i = st.i + 1
+      out:push acc
+      return nil
+    end
+    @.error ("qpeg_vtrace: unknown capture kind " .. str k)
+  end
+
+  let top = grow ()
+  for st.i < cp do eval_one top end
+  if top.len == 0 then nil else if top.len == 1 then top[0] else top end
+end
+
+-- ============================================================================
+-- 2. String Stack Helpers & Quartz Literal Helper
+-- ============================================================================
+
+fun parse_int_slice(s: str, lo: int, hi: int): int =
+  var n = 0; var i = lo
+  for i < hi do n = n * 10 + (int (s[i]) - 48); i = i + 1 end
+  n
+end
+
+fun stack_depth(s: str): int =
+  if s == "" then return 0 end
+  var c = 1; var i = 0
+  for i < s.len do if s[i] == 44 then c = c + 1 end; i = i + 1 end
+  c
+end
+
+fun stack_push(s: str, val: int): str =
+  if s == "" then str val else s .. "," .. str val end
+end
+
+fun stack_pop(s: str) =
+  var i = s.len - 1
+  for i >= 0 and s[i] != 44 do i = i - 1 end
+  if i < 0 then [ top = parse_int_slice(s, 0, s.len), rest = "" ]
+  else [ top = parse_int_slice(s, i + 1, s.len), rest = s:sub(0, i) ] end
+end
+
+fun csbt_push(cs_bt: str, cur_cs: str): str =
+  let enc = if cur_cs == "" then "-" else cur_cs end
+  if cs_bt == "" then enc else cs_bt .. "|" .. enc end
+end
+
+fun csbt_pop(cs_bt: str) =
+  var i = cs_bt.len - 1
+  for i >= 0 and cs_bt[i] != 124 do i = i - 1 end
+  let enc = if i < 0 then cs_bt else cs_bt:sub(i + 1, cs_bt.len - (i + 1)) end
+  let rest = if i < 0 then "" else cs_bt:sub(0, i) end
+  let top_cs = if enc == "-" then "" else enc end
+  [ top = top_cs, rest = rest ]
+end
+
+fun lit_qstr(s: str): str =
+  let out = string:new ()
+  out:byte 34
+  var i = 0
+  for i < s.len do
+    let c = s[i]
+    if c == 34 then out:put "\\\""
+    else if c == 92 then out:put "\\\\"
+    else if c == 10 then out:put "\\n"
+    else if c == 13 then out:put "\\r"
+    else if c == 9  then out:put "\\t"
+    else out:byte c end
+    i = i + 1
+  end
+  out:byte 34
+  out
+end
+
+-- ============================================================================
+-- 3. Rule-Graph Cycle Breaking (`qpeg.lower` Op IR -> `lib.vtrace` Machines)
+-- ============================================================================
+
+fun analyze_rules(prog) =
+  let code = prog.code
+  let raddrs = prog.rule_addrs
+  let nr = raddrs.len
+
+  fun rule_of_pc(pc: int): int =
+    if nr == 0 or pc < raddrs[0] then return -1 end
+    var r = nr - 1
+    for r >= 0 do
+      if raddrs[r] <= pc then return r end
+      r = r - 1
+    end
+    -1
+  end
+
+  let adj = grow ()
+  let adj_seen = grow ()
+  var r = 0
+  for r < nr do adj:push (grow ()); adj_seen:push []; r = r + 1 end
+
+  fun add_re(u: int, tgt_pc: int) =
+    if u < 0 then return nil end
+    let w = rule_of_pc tgt_pc
+    if w >= 0 and w != u and (adj_seen[u])[str w] == nil then
+      (adj_seen[u])[str w] = true
+      (adj[u]):push w
+    end
+  end
+
+  var pc = 0
+  for pc < code.len do
+    let u = rule_of_pc pc
+    (code[pc]) def
+      fun Call t          = add_re(u, t)
+      fun Jmp t           = add_re(u, t)
+      fun Choice t        = add_re(u, t)
+      fun Commit t        = add_re(u, t)
+      fun PartialCommit t = add_re(u, t)
+      fun BackCommit t    = add_re(u, t)
+      fun TestChar(c, t)  = add_re(u, t)
+      fun TestSet(cs, t)  = add_re(u, t)
+      fun TestAny(k, t)   = add_re(u, t)
+      fun Char c = nil; fun Str s = nil; fun Set cs = nil; fun Span cs = nil
+      fun Any k = nil; fun Behind k = nil; fun Fail() = nil; fun FailTwice() = nil
+      fun Ret() = nil; fun OpenCap(k, a) = nil; fun CloseCap() = nil
+      fun SimpleCap(k, a) = nil; fun End() = nil
+    end
+    pc = pc + 1
+  end
+
+  -- Break rule cycles greedily (`native_rule[r] == true` breaks self-reachability)
+  let native_rule = grow.u8 nr
+  fun can_self_cycle(start_r: int): bool =
+    let vis = grow.u8 nr
+    let q = grow.i32 0
+    for w in adj[start_r] do
+      if w == start_r then return true end
+      if native_rule[w] == 0 and vis[w] == 0 then vis[w] = 1; q:push w end
+    end
+    var qi = 0
+    for qi < q.len do
+      let u = q[qi]; qi = qi + 1
+      for w in adj[u] do
+        if w == start_r then return true end
+        if native_rule[w] == 0 and vis[w] == 0 then vis[w] = 1; q:push w end
+      end
+    end
+    false
+  end
+
+  var changed = true
+  for changed do
+    changed = false
+    r = 0
+    for r < nr do
+      if native_rule[r] == 0 and can_self_cycle r then
+        native_rule[r] = 1
+        changed = true
+      end
+      r = r + 1
+    end
+  end
+
+  [ rule_of_pc = rule_of_pc, native_rule = native_rule, nr = nr ]
+end
+
+fun compile_qpeg_vtrace(pat_or_prog, cap_v: int, fa_v: int) =
+  let prog = qpeg.lower pat_or_prog
+  let code = prog.code
+  let raddrs = prog.rule_addrs
+  let rinfo = analyze_rules prog
+  let rule_of_pc = rinfo.rule_of_pc
+  let native_rule = rinfo.native_rule
+  let nr = rinfo.nr
+
+  var has_caps = false
+  var pi = 0
+  for pi < code.len do
+    let op = code[pi]
+    let is_c = op def
+      fun OpenCap(k, a) = true; fun CloseCap() = true; fun SimpleCap(k, a) = true
+      fun Char c = false; fun Str s = false; fun Set cs = false; fun Span cs = false
+      fun Any k = false; fun Behind k = false; fun Choice t = false; fun Commit t = false
+      fun PartialCommit t = false; fun BackCommit t = false; fun Fail() = false; fun FailTwice() = false
+      fun TestChar(c, t) = false; fun TestSet(cs, t) = false; fun TestAny(k, t) = false
+      fun Jmp t = false; fun Call t = false; fun Ret() = false; fun End() = false
+    end
+    if is_c then has_caps = true end
+    pi = pi + 1
+  end
+
+  -- Register layout:
+  --   no-caps (`has_caps = false`): r0=s, r1=n, r2=pos, r3..r5 = saved_pos[0..2] (`nreg=6`,  `BT_CAP=3`)
+  --   caps    (`has_caps = true`) : r0=s, r1=n, r2=pos, r3=cp, r4..r9 = saved_pos/cp[0..2] (`nreg=10`, `BT_CAP=3`)
+  let BT_CAP = 3
+  let NREG   = if has_caps then 10 else 6 end
+  let FRAME_BASE = if has_caps then 4 else 3 end
+  let FRAME_W    = if has_caps then 2 else 1 end
+
+  let bt_pos = grow.i32 256
+  let bt_cap = grow.i32 256
+  let cap_k  = grow.i32 512
+  let cap_p  = grow.i32 512
+  let cap_a  = grow.val 512
+  let cp_box = grow.i32 1
+
+  let rule_fns = grow.val nr
+  let all_machines = grow ()
+
+  var next_uid = 0
+  fun next_local(pfx: str): str =
+    next_uid = next_uid + 1
+    pfx .. str next_uid
+  end
+
+  fun pos_slot(d: int): int = FRAME_BASE + d * FRAME_W
+  fun cap_slot(d: int): int = FRAME_BASE + d * FRAME_W + 1
+
+  fun cs_pred(v, cs, ch_expr: str): str =
+    let k = cs.kind
+    if k == "empty" then return "false" end
+    if k == "full" then return "true" end
+    if k == "single" then return ch_expr .. " == " .. str (cs.lo) end
+    if k == "range" then return "(" .. ch_expr .. " >= " .. str (cs.lo) .. " and " .. ch_expr .. " <= " .. str (cs.hi) .. ")" end
+    if k == "small" then
+      let bs = cs.bytes
+      var s = "("; var j = 0
+      for j < bs.len do
+        if j > 0 then s = s .. " or " end
+        s = s .. ch_expr .. " == " .. str (bs[j])
+        j = j + 1
+      end
+      return s .. ")"
+    end
+    if k == "neg_small" then
+      let bs = cs.bytes
+      var s = "("; var j = 0
+      for j < bs.len do
+        if j > 0 then s = s .. " and " end
+        s = s .. ch_expr .. " != " .. str (bs[j])
+        j = j + 1
+      end
+      return s .. ")"
+    end
+    if k == "neg_ctl_small" then
+      let bs = cs.bytes
+      var s = "(" .. ch_expr .. " >= 32"
+      var j = 0
+      for j < bs.len do s = s .. " and " .. ch_expr .. " != " .. str (bs[j]); j = j + 1 end
+      return s .. ")"
+    end
+    v.host (cs.tbl) .. "[" .. ch_expr .. "] != 0"
+  end
+
+  fun compile_machine(my_rule_id: int, entry_pc: int) =
+    let fa_rule = if my_rule_id >= 0 then 8 else 1 end
+    let m = vtrace.make([
+      nreg          = NREG,
+      cap           = cap_v,
+      fuse_after    = fa_rule,
+      fuse_entry    = true,
+      fuse_subloops = (my_rule_id < 0)
+    ], fun v do
+      -- Handle rare >BT_CAP spill restore at block entry
+      let sp_d = v.fact "bt_spilled"
+      if sp_d != nil then
+        v.compute_as(2, "int", v.host bt_pos .. "[" .. str sp_d .. "]")
+        if has_caps then v.compute_as(3, "int", v.host bt_cap .. "[" .. str sp_d .. "]") end
+        v.set_fact("bt_spilled", nil)
+      end
+
+      var bt = v.fact "bt"; if bt == nil then bt = "" end
+      var cs = v.fact "cs"; if cs == nil then cs = "" end
+      var cs_bt = v.fact "cs_bt"; if cs_bt == nil then cs_bt = "" end
+      let op = code[v.pc]
+
+      fun emit_fail_if(cond_str: str) =
+        if bt == "" then
+          v.exec("if " .. cond_str .. " then return -1 end")
+        else
+          let p = stack_pop bt
+          let cp_pop = csbt_pop cs_bt
+          let d = stack_depth (p.rest)
+          v.branch_as(cond_str, p.top, fun tv do
+            tv.set_fact("bt", p.rest)
+            tv.set_fact("cs", cp_pop.top)
+            tv.set_fact("cs_bt", cp_pop.rest)
+            if d < BT_CAP then
+              tv.move(2, pos_slot d); tv.clear (pos_slot d)
+              if has_caps then tv.move(3, cap_slot d); tv.clear (cap_slot d) end
+            else
+              tv.set_fact("bt_spilled", d)
+            end
+          end)
+        end
+      end
+
+      fun emit_fail_uncond () =
+        if bt == "" then
+          v.halt "-1"
+        else
+          let p = stack_pop bt
+          let cp_pop = csbt_pop cs_bt
+          let d = stack_depth (p.rest)
+          if d < BT_CAP then
+            v.move(2, pos_slot d); v.clear (pos_slot d)
+            if has_caps then v.move(3, cap_slot d); v.clear (cap_slot d) end
+          else
+            v.compute_as(2, "int", v.host bt_pos .. "[" .. str d .. "]")
+            if has_caps then v.compute_as(3, "int", v.host bt_cap .. "[" .. str d .. "]") end
+          end
+          v.set_fact("bt", p.rest)
+          v.set_fact("cs", cp_pop.top)
+          v.set_fact("cs_bt", cp_pop.rest)
+          v.jump (p.top)
+        end
+      end
+
+      fun emit_push_choice(t_pc: int) =
+        let d = stack_depth bt
+        if d < BT_CAP then
+          v.move(pos_slot d, 2)
+          if has_caps then v.move(cap_slot d, 3) end
+        else
+          let bh = v.host bt_pos
+          v.exec("if " .. str d .. " >= " .. bh .. ".len then " .. v.host grow_bt_bufs .. "(" .. bh .. ", " .. v.host bt_cap .. ") end")
+          v.exec(bh .. "[" .. str d .. "] = " .. v.operand 2)
+          if has_caps then v.exec(v.host bt_cap .. "[" .. str d .. "] = " .. v.operand 3) end
+        end
+        bt = stack_push(bt, t_pc)
+        cs_bt = csbt_push(cs_bt, cs)
+        v.set_fact("bt", bt)
+        v.set_fact("cs_bt", cs_bt)
+      end
+
+      fun emit_push_cap(ck_kind: int, aux) =
+        let ckh = v.host cap_k
+        let cph = v.host cap_p
+        let cah = v.host cap_a
+        let cpv = next_local "_cp"
+        v.exec("let " .. cpv .. " = " .. v.operand 3)
+        v.exec("if " .. cpv .. " >= " .. ckh .. ".len then " .. v.host grow_cap_bufs .. "(" .. ckh .. ", " .. cph .. ", " .. cah .. ") end")
+        v.exec(ckh .. "[" .. cpv .. "] = " .. str ck_kind)
+        v.exec(cph .. "[" .. cpv .. "] = " .. v.operand 2)
+        let aux_s = if aux == nil then "nil"
+                    else if aux is bool then if aux then "true" else "false" end
+                    else if aux is int then str aux
+                    else if aux is str then lit_qstr aux
+                    else v.host aux end
+        v.exec(cah .. "[" .. cpv .. "] = " .. aux_s)
+        v.compute_as(3, "int", cpv .. " + 1")
+      end
+
+      fun emit_native_call(target_rule: int, is_tail: bool, next_pc: int) =
+        let r_h = v.host (rule_fns[target_rule])
+        var args = v.operand 0 .. ", " .. v.operand 1 .. ", " .. v.operand 2
+        if has_caps then args = args .. ", " .. v.operand 3 end
+        var k = if has_caps then 4 else 3 end
+        for k < NREG do args = args .. ", 0"; k = k + 1 end
+        let call_expr = "(" .. r_h .. "[0])(" .. args .. ")"
+        if is_tail and bt == "" and cs == "" then
+          v.halt call_expr
+        else
+          let rc_v = next_local "_rc"
+          v.exec("let " .. rc_v .. " = " .. call_expr)
+          emit_fail_if(rc_v .. " < 0")
+          v.compute_as(2, "int", rc_v)
+          if has_caps then v.compute_as(3, "int", v.host cp_box .. "[0]") end
+          if is_tail then
+            if cs != "" then
+              let p = stack_pop cs; cs = p.rest; v.set_fact("cs", cs); v.jump (p.top)
+            else
+              if has_caps then v.exec(v.host cp_box .. "[0] = " .. v.operand 3) end
+              v.halt (v.operand 2)
+            end
+          else
+            v.advance_to next_pc
+          end
+        end
+      end
+
+      op def
+        fun Char c =
+          let ps = v.operand 2
+          emit_fail_if(ps .. " >= " .. v.operand 1 .. " or " .. v.operand 0 .. "[" .. ps .. "] != " .. str c)
+          v.compute_as(2, "int", ps .. " + 1")
+          v.advance ()
+        end
+        fun Str lit =
+          let k = lit.len
+          let ps = v.operand 2; let ss = v.operand 0; let ns = v.operand 1
+          if k == 0 then
+            v.advance ()
+          else if k <= 16 then
+            var cond = ps .. " + " .. str k .. " > " .. ns
+            var j = 0
+            for j < k do
+              let idx_s = if j == 0 then ps else ps .. " + " .. str j end
+              cond = cond .. " or " .. ss .. "[" .. idx_s .. "] != " .. str (lit[j])
+              j = j + 1
+            end
+            emit_fail_if cond
+            v.compute_as(2, "int", ps .. " + " .. str k)
+            v.advance ()
+          else
+            let lh = v.host lit
+            let jv = next_local "_sj"; let eqv = next_local "_eq"
+            v.exec("var " .. eqv .. " = " .. ps .. " + " .. str k .. " <= " .. ns)
+            v.exec("var " .. jv .. " = 0; for " .. jv .. " < " .. str k .. " and " .. eqv .. " do if " .. ss .. "[" .. ps .. " + " .. jv .. "] != " .. lh .. "[" .. jv .. "] then " .. eqv .. " = false end; " .. jv .. " = " .. jv .. " + 1 end")
+            emit_fail_if("not " .. eqv)
+            v.compute_as(2, "int", ps .. " + " .. str k)
+            v.advance ()
+          end
+        end
+        fun Set cs_d =
+          if cs_d.kind == "empty" then
+            emit_fail_uncond ()
+          else
+            let ps = v.operand 2; let ss = v.operand 0; let ns = v.operand 1
+            if cs_d.kind == "full" then
+              emit_fail_if(ps .. " >= " .. ns)
+            else
+              let ch_e = ss .. "[" .. ps .. "]"
+              emit_fail_if(ps .. " >= " .. ns .. " or not (" .. cs_pred(v, cs_d, ch_e) .. ")")
+            end
+            v.compute_as(2, "int", ps .. " + 1")
+            v.advance ()
+          end
+        end
+        fun Span cs_d =
+          if cs_d.kind == "empty" then
+            v.advance ()
+          else if cs_d.kind == "full" then
+            v.move(2, 1)
+            v.advance ()
+          else
+            let spv = next_local "_sp"; let ss = v.operand 0; let ns = v.operand 1
+            v.exec("var " .. spv .. " = " .. v.operand 2)
+            let pred = cs_pred(v, cs_d, ss .. "[" .. spv .. "]")
+            v.exec("for " .. spv .. " < " .. ns .. " and " .. pred .. " do " .. spv .. " = " .. spv .. " + 1 end")
+            v.compute_as(2, "int", spv)
+            v.advance ()
+          end
+        end
+        fun Any k =
+          let ps = v.operand 2
+          emit_fail_if(ps .. " + " .. str k .. " > " .. v.operand 1)
+          v.compute_as(2, "int", ps .. " + " .. str k)
+          v.advance ()
+        end
+        fun Behind k =
+          let ps = v.operand 2
+          emit_fail_if(ps .. " < " .. str k)
+          v.compute_as(2, "int", ps .. " - " .. str k)
+          v.advance ()
+        end
+        fun Choice t =
+          emit_push_choice t
+          v.advance ()
+        end
+        fun Commit t =
+          let p = stack_pop bt; bt = p.rest
+          let cp_pop = csbt_pop cs_bt; cs_bt = cp_pop.rest
+          let d = stack_depth bt
+          if d < BT_CAP then
+            v.clear (pos_slot d)
+            if has_caps then v.clear (cap_slot d) end
+          end
+          v.set_fact("bt", bt)
+          v.set_fact("cs_bt", cs_bt)
+          v.jump t
+        end
+        fun PartialCommit t =
+          let idx = stack_depth bt - 1
+          if idx < BT_CAP then
+            v.move(pos_slot idx, 2)
+            if has_caps then v.move(cap_slot idx, 3) end
+          else
+            v.exec(v.host bt_pos .. "[" .. str idx .. "] = " .. v.operand 2)
+            if has_caps then v.exec(v.host bt_cap .. "[" .. str idx .. "] = " .. v.operand 3) end
+          end
+          v.jump t
+        end
+        fun BackCommit t =
+          let p = stack_pop bt; bt = p.rest
+          let cp_pop = csbt_pop cs_bt; cs = cp_pop.top; cs_bt = cp_pop.rest
+          let idx = stack_depth bt
+          if idx < BT_CAP then
+            v.move(2, pos_slot idx); v.clear (pos_slot idx)
+            if has_caps then v.move(3, cap_slot idx); v.clear (cap_slot idx) end
+          else
+            v.compute_as(2, "int", v.host bt_pos .. "[" .. str idx .. "]")
+            if has_caps then v.compute_as(3, "int", v.host bt_cap .. "[" .. str idx .. "]") end
+          end
+          v.set_fact("bt", bt)
+          v.set_fact("cs", cs)
+          v.set_fact("cs_bt", cs_bt)
+          v.jump t
+        end
+        fun Fail() = emit_fail_uncond ()
+        fun FailTwice() =
+          let p = stack_pop bt; bt = p.rest
+          let cp_pop = csbt_pop cs_bt; cs_bt = cp_pop.rest
+          let d = stack_depth bt
+          if d < BT_CAP then
+            v.clear (pos_slot d)
+            if has_caps then v.clear (cap_slot d) end
+          end
+          v.set_fact("bt", bt)
+          v.set_fact("cs_bt", cs_bt)
+          emit_fail_uncond ()
+        end
+        fun TestChar(c, t) =
+          let ps = v.operand 2
+          v.branch(ps .. " >= " .. v.operand 1 .. " or " .. v.operand 0 .. "[" .. ps .. "] != " .. str c, t)
+          v.advance ()
+        end
+        fun TestSet(cs_d, t) =
+          if cs_d.kind == "empty" then
+            v.jump t
+          else if cs_d.kind == "full" then
+            v.branch(v.operand 2 .. " >= " .. v.operand 1, t)
+            v.advance ()
+          else
+            let ps = v.operand 2
+            let ch_e = v.operand 0 .. "[" .. ps .. "]"
+            v.branch(ps .. " >= " .. v.operand 1 .. " or not (" .. cs_pred(v, cs_d, ch_e) .. ")", t)
+            v.advance ()
+          end
+        end
+        fun TestAny(k, t) =
+          v.branch(v.operand 2 .. " + " .. str k .. " > " .. v.operand 1, t)
+          v.advance ()
+        end
+        fun Jmp t =
+          let tr = rule_of_pc t
+          if tr >= 0 and native_rule[tr] != 0 and tr != my_rule_id then
+            emit_native_call(tr, true, -1)
+          else
+            v.jump t
+          end
+        end
+        fun Call t =
+          let tr = rule_of_pc t
+          if tr >= 0 and native_rule[tr] != 0 then
+            emit_native_call(tr, false, v.pc + 1)
+          else
+            cs = stack_push(cs, v.pc + 1)
+            v.set_fact("cs", cs)
+            v.jump t
+          end
+        end
+        fun Ret() =
+          if cs != "" then
+            let p = stack_pop cs; cs = p.rest
+            v.set_fact("cs", cs)
+            v.jump (p.top)
+          else
+            if has_caps then v.exec(v.host cp_box .. "[0] = " .. v.operand 3) end
+            v.halt (v.operand 2)
+          end
+        end
+        fun OpenCap(k, a) =
+          emit_push_cap(k, a)
+          v.advance ()
+        end
+        fun CloseCap() =
+          emit_push_cap(CAP_CLOSE, nil)
+          v.advance ()
+        end
+        fun SimpleCap(k, a) =
+          emit_push_cap(k, a)
+          v.advance ()
+        end
+        fun End() =
+          if has_caps then v.exec(v.host cp_box .. "[0] = " .. v.operand 3) end
+          v.halt (v.operand 2)
+        end
+      end
+    end)
+
+    all_machines:push [ rid = my_rule_id, m = m ]
+    m.entry_cell_with(entry_pc, fun sv do
+      sv.set_fact("bt", "")
+      sv.set_fact("cs", "")
+      sv.set_fact("cs_bt", "")
+    end)
+  end
+
+  var ri = 0
+  for ri < nr do
+    if native_rule[ri] != 0 then rule_fns[ri] = compile_machine(ri, raddrs[ri]) end
+    ri = ri + 1
+  end
+
+  let root_cell = compile_machine(-1, 0)
+
+  fun run_at(s: str, init: int) =
+    let n = s.len
+    if init < 0 or init > n then return -1, nil end
+    var ep = -1
+    if has_caps then
+      cp_box[0] = 0
+      ep = (root_cell[0])(s, n, init, 0, 0, 0, 0, 0, 0, 0)
+    else
+      ep = (root_cell[0])(s, n, init, 0, 0, 0)
+    end
+    if ep < 0 then return -1, nil end
+    let cp_out = if has_caps then cp_box[0] else 0 end
+    if cp_out == 0 then return ep, nil end
+    ep, eval_captures(s, cap_k, cap_p, cap_a, cp_out)
+  end
+
+  fun get_stats () =
+    var vs = 0; var fs = 0; var rfs = 0; var fls = 0; var nat = 0
+    ri = 0; for ri < nr do if native_rule[ri] != 0 then nat = nat + 1 end; ri = ri + 1 end
+    for e in all_machines do
+      let st = e.m.stats
+      vs = vs + st.versions; fs = fs + st.fusions; rfs = rfs + st.refusions; fls = fls + st.flat_fallbacks
+    end
+    [ native_rules = nat, machines = all_machines.len, versions = vs, fusions = fs, refusions = rfs, flat_fallbacks = fls ]
+  end
+
+  def
+    fun parse_at(self, s: str, init: int) = run_at(s, init)
+    fun parse(self, s: str) =
+      let ep, v = run_at(s, 0)
+      v
+    end
+    fun matches(self, s: str): bool =
+      let ep, _ = run_at(s, 0)
+      ep >= 0
+    end
+    stats = get_stats
+    fun show self =
+      let st = get_stats ()
+      print ("  vtrace summary: native_rules=" .. str (st.native_rules) ..
+             " machines=" .. str (st.machines) ..
+             " versions=" .. str (st.versions) ..
+             " fusions=" .. str (st.fusions) ..
+             " refusions=" .. str (st.refusions) ..
+             " flat=" .. str (st.flat_fallbacks))
+      for e in all_machines do
+        print ("  [machine rule_id=" .. str (e.rid) .. "]")
+        e.m.show ()
+      end
+    end
+  end
+end
+
+-- ============================================================================
+-- 4. Head-to-Head Showcases & Benchmarks vs `lib/qpeg.qz` & `lib/json.qz`
+-- ============================================================================
+
+fun fmt_ms dt = str (int (dt * 10000.0 + 0.5) / 10.0) .. " ms"
+fun fmt_speedup(slow, fast) =
+  let denom = if fast <= 0.00001 then 0.00001 else fast end
+  str (int (slow / denom * 10.0 + 0.5) / 10.0) .. "x"
+end
+
+let Tokens = let ..qpeg.patterns in def
+  ws     = chars " \t\n\r":star
+  digit  = range("0", "9")
+  digits = range("0", "9"):plus
+  ident  = (ranges("az", "AZ") + text "_") * (ranges("az", "AZ", "09") + text "_"):star
+end end
+
+fun parse_json_num(s: str) =
+  var i = 0
+  let n = s.len
+  var neg = false
+  if i < n and s[i] == 45 then neg = true; i = i + 1 end
+  var iv = 0
+  var dv = 0.0
+  var is_flt = false
+  for i < n and s[i] >= 48 and s[i] <= 57 do
+    let d = s[i] - 48
+    if not is_flt and iv <= 214748364 and (iv < 214748364 or d <= 7) then
+      iv = iv * 10 + d
+    else
+      if not is_flt then dv = dbl iv; is_flt = true end
+      dv = dv * 10.0 + dbl d
+    end
+    i = i + 1
+  end
+  if i < n and s[i] == 46 then
+    if not is_flt then dv = dbl iv; is_flt = true end
+    i = i + 1
+    var place = 0.1
+    for i < n and s[i] >= 48 and s[i] <= 57 do
+      dv = dv + dbl (s[i] - 48) * place
+      place = place * 0.1
+      i = i + 1
+    end
+  end
+  if i < n and (s[i] == 101 or s[i] == 69) then
+    if not is_flt then dv = dbl iv; is_flt = true end
+    i = i + 1
+    var eneg = false
+    if i < n and (s[i] == 43 or s[i] == 45) then eneg = s[i] == 45; i = i + 1 end
+    var exp = 0
+    for i < n and s[i] >= 48 and s[i] <= 57 do
+      if exp < 1000 then exp = exp * 10 + (s[i] - 48) end
+      i = i + 1
+    end
+    var p10 = 1.0; var base = 10.0; var e = exp
+    for e > 0 do
+      if (e & 1) != 0 then p10 = p10 * base end
+      base = base * base; e = e >> 1
+    end
+    if eneg then dv = dv / p10 else dv = dv * p10 end
+  end
+  if is_flt then
+    if neg then -dv else dv end
+  else
+    if neg then -iv else iv end
+  end
+end
+
+fun unescape_json_str(s: str) =
+  var has_bs = false
+  var i = 0
+  for i < s.len do if s[i] == 92 then has_bs = true end; i = i + 1 end
+  if not has_bs then return s end
+  let out = string:new (s.len)
+  var j = 0
+  for j < s.len do
+    let b = s[j]
+    if b == 92 and j + 1 < s.len then
+      let nxt = s[j + 1]
+      if nxt == 34 then out:byte 34 else if nxt == 92 then out:byte 92 else if nxt == 47 then out:byte 47
+      else if nxt == 110 then out:byte 10 else if nxt == 114 then out:byte 13 else if nxt == 116 then out:byte 9
+      else out:byte nxt end
+      j = j + 2
+    else
+      out:byte b
+      j = j + 1
+    end
+  end
+  out
+end
+
+fun put_member(obj, k, v) =
+  obj[k] = v
+  obj
+end
+
+let json_grammar = qpeg.grammar:
+  let ..Tokens
+  let sign      = text "-":opt
+  let frac      = (text "." * digits):opt
+  let expo      = (chars "eE" * chars "+-":opt * digits):opt
+  let esc       = text "\\" * chars "\"\\/bfnrt"
+  let str_body  = ((any - chars "\"\\") - range(0, 31)):star
+  let str_inner = (str_body * (esc * str_body):star):capture:map unescape_json_str
+  forward value = ()
+  rule j_str  = text "\"" * str_inner * text "\"" * ws
+  rule j_num  = (sign * digits * frac * expo):capture:map parse_json_num * ws
+  rule j_lit  = text "true":as true * ws + text "false":as false * ws + text "null":as nil * ws
+  rule j_arr  = text "[" * ws * value:sep_by (text "," * ws):opt:collect * text "]" * ws
+  rule member = (j_str * text ":" * ws * value):group
+  rule j_obj  = text "{" * ws * member:sep_by (text "," * ws):opt:fold_from(do() [], put_member) * text "}" * ws
+  define value (j_obj + j_arr + j_str + j_num + j_lit)
+  rule doc = ws * value * eof
+  start doc
+end
+
+fun build_json_payload(n_items: int): str =
+  let b = string:new 20000
+  b:put "{\"service\":\"quartz-qpeg\",\"version\":2,\"active\":true,\"meta\":null,\"items\":["
+  var i = 0
+  for i < n_items do
+    if i > 0 then b:put "," end
+    b:put ("{\"id\":" .. str i .. ",\"name\":\"item_" .. str i .. "\",\"score\":" ..
+           str (i * 1.25) .. ",\"ok\":" .. (if (i & 1) == 0 then "true" else "false" end) ..
+           ",\"tags\":[\"alpha\",\"beta\",\"" .. str (i % 7) .. "\"],\"extra\":null}")
+    i = i + 1
+  end
+  b:put "]}"
+  b
+end
+
+let payload = build_json_payload 120
+fun unwrap_ok(m, label: str) =
+  m def
+    fun Ok(pos, val) = val
+    fun Fail() = @.error (label .. ": unexpected match failure")
+  end
+end
+
+let json_prog = qpeg.lower json_grammar
+let json_old  = qpeg.cap 8:
+  compile json_prog
+end
+let json_vt   = compile_qpeg_vtrace(json_prog, 4, 1)
+
+let t0 = @sys.clock (); let r_int = unwrap_ok(qpeg.interpret(json_prog, payload), "json interp"); let dt_int = @sys.clock () - t0
+let t1 = @sys.clock (); let r_old_c = unwrap_ok(json_old:parse payload, "json old cold"); let dt_old_c = @sys.clock () - t1
+let t2 = @sys.clock (); let r_vt_c = json_vt:parse payload; let dt_vt_c = @sys.clock () - t2
+
+let REPS = 20
+let t3 = @sys.clock (); var r_old_w = nil; var k = 0
+for k < REPS do r_old_w = unwrap_ok(json_old:parse payload, "json old warm"); k = k + 1 end
+let dt_old_w = (@sys.clock () - t3) / dbl REPS
+
+let t4 = @sys.clock (); var r_vt_w = nil; k = 0
+for k < REPS do r_vt_w = json_vt:parse payload; k = k + 1 end
+let dt_vt_w = (@sys.clock () - t4) / dbl REPS
+
+let t5 = @sys.clock (); var r_hand = nil; k = 0
+for k < REPS do r_hand = json.decode payload; k = k + 1 end
+let dt_hand = (@sys.clock () - t5) / dbl REPS
+
+let ok_json = r_vt_w.service == r_int.service and r_vt_w.service == r_old_w.service and
+              r_vt_w.items.len == 120 and r_vt_w.items[119].id == 119 and
+              r_vt_w.items[119].tags[2] == r_hand.items[119].tags[2] and r_vt_w.meta == nil
+let st_j = json_vt.stats ()
+print ("=== 1. JSON Parser (" .. str payload.len .. " bytes, 120 objects) ===")
+print ("  verified exact: " .. str ok_json .. " (items=" .. str (r_vt_w.items.len) .. ")")
+print ("  qpeg.interpret      : " .. fmt_ms dt_int)
+print ("  qpeg.compile (old)  : cold=" .. fmt_ms dt_old_c .. "  warm=" .. fmt_ms dt_old_w)
+print ("  qpeg_vtrace (new)   : cold=" .. fmt_ms dt_vt_c  .. "  warm=" .. fmt_ms dt_vt_w ..
+       "  (" .. fmt_speedup(dt_int, dt_vt_w) .. " vs interp)" ..
+       " [native=" .. str (st_j.native_rules) .. ", v=" .. str (st_j.versions) .. ", fuse=" .. str (st_j.fusions) .. ", flat=" .. str (st_j.flat_fallbacks) .. "]")
+print ("  hand-written json   : " .. fmt_ms dt_hand)
+
+-- 2. JSON Validator (0 captures — raw throughput comparison)
+let json_val_grammar = qpeg.grammar:
+  let ..Tokens
+  let sign     = text "-":opt
+  let frac     = (text "." * digits):opt
+  let expo     = (chars "eE" * chars "+-":opt * digits):opt
+  let esc      = text "\\" * chars "\"\\/bfnrt"
+  let str_body = ((any - chars "\"\\") - range(0, 31)):star
+  forward value = ()
+  rule j_str  = text "\"" * str_body * (esc * str_body):star * text "\"" * ws
+  rule j_num  = sign * digits * frac * expo * ws
+  rule j_lit  = text "true" * ws + text "false" * ws + text "null" * ws
+  rule j_arr  = text "[" * ws * value:sep_by (text "," * ws):opt * text "]" * ws
+  rule member = j_str * text ":" * ws * value
+  rule j_obj  = text "{" * ws * member:sep_by (text "," * ws):opt * text "}" * ws
+  define value (j_obj + j_arr + j_str + j_num + j_lit)
+  rule doc = ws * value * eof
+  start doc
+end
+
+let val_old = qpeg.cap 8:
+  compile json_val_grammar
+end
+let val_vt  = compile_qpeg_vtrace(json_val_grammar, 4, 1)
+let _ = val_old:matches payload
+let _ = val_vt:matches payload
+
+let VREPS = 100
+let tv1 = @sys.clock (); k = 0; var ok_vo = true
+for k < VREPS do ok_vo = ok_vo and val_old:matches payload; k = k + 1 end
+let dt_vo = (@sys.clock () - tv1) / dbl VREPS
+let mb_vo = str (int ((dbl payload.len / (if dt_vo <= 0.000001 then 0.000001 else dt_vo end)) / 100000.0) / 10.0)
+
+let tv2 = @sys.clock (); k = 0; var ok_vv = true
+for k < VREPS do ok_vv = ok_vv and val_vt:matches payload; k = k + 1 end
+let dt_vv = (@sys.clock () - tv2) / dbl VREPS
+let mb_vv = str (int ((dbl payload.len / (if dt_vv <= 0.000001 then 0.000001 else dt_vv end)) / 100000.0) / 10.0)
+
+let st_v = val_vt.stats ()
+print "\n=== 2. JSON Validator (0 captures, 100 reps avg) ==="
+print ("  qpeg.compile (old)  : " .. fmt_ms dt_vo .. "  (~" .. mb_vo .. " MB/s, ok=" .. str ok_vo .. ")")
+print ("  qpeg_vtrace (new)   : " .. fmt_ms dt_vv .. "  (~" .. mb_vv .. " MB/s, ok=" .. str ok_vv ..
+       ", " .. fmt_speedup(dt_vo, dt_vv) .. " vs old)" ..
+       " [native=" .. str (st_v.native_rules) .. ", v=" .. str (st_v.versions) .. ", fuse=" .. str (st_v.fusions) .. ", flat=" .. str (st_v.flat_fallbacks) .. "]")
+
+-- 3. Recursive Arithmetic Evaluator
+fun apply_add(a, op, b) = if op == "+" then a + b else a - b end
+fun apply_mul(a, op, b) =
+  if op == "*" then a * b
+  else if op == "/" then int (a / dbl b)
+  else a % b end
+end
+let calc_grammar = qpeg.grammar:
+  let ..Tokens
+  forward expr = ()
+  rule number = digits:capture:map (do(s) s:to_int ()) * ws
+  rule factor = text "(" * ws * expr * text ")" * ws +
+                (text "-" * ws * (text "(" * ws * expr * text ")" * ws + number)):map (do(x) -x) +
+                number
+  rule term   = (factor * (chars "*/%":capture * ws * factor):group:star):fold apply_mul
+  define expr   ((term * (chars "+-":capture * ws * term):group:star):fold apply_add)
+  rule top    = ws * expr * eof
+  start top
+end
+let calc_old = qpeg.compile calc_grammar
+let calc_vt  = compile_qpeg_vtrace(calc_grammar, 4, 1)
+let exprs = ["1 + 2 * 3", "(1 + 2) * (3 + 4)", "100 - 30 - 20 + 5 * 4 / 2", "-(10 + 2 * (3 + 4)) + 50", "17 % 5 + 3 * (2 + 4 * (1 + 1))"]
+print "\n=== 3. Recursive Arithmetic Evaluator ==="
+for ex in exprs do
+  let v_old = unwrap_ok(calc_old:parse ex, "calc old")
+  let v_vt  = calc_vt:parse ex
+  if v_old != v_vt then @.error ("calc mismatch on " .. ex .. ": old=" .. str v_old .. " vt=" .. str v_vt) end
+  print ("  " .. ex .. "  =  " .. str v_vt .. "  (match=true)")
+end
+let st_c = calc_vt.stats ()
+print ("  [native=" .. str (st_c.native_rules) .. ", v=" .. str (st_c.versions) .. ", fuse=" .. str (st_c.fusions) .. ", flat=" .. str (st_c.flat_fallbacks) .. "]")
+
+-- 4. Structured Log Scanner
+let log_grammar = qpeg.grammar:
+  let ..Tokens
+  let hsp   = chars " \t":star
+  let level = text "INFO":as "INFO" + text "WARN":as "WARN" + text "ERROR":as "ERROR"
+  let num   = digits:capture:map (do(s) s:to_int ())
+  let val_s = (any - chars " \t\n\r"):plus:capture
+  let kv    = (ident:capture * text "=" * (num + val_s)):group
+  let attrs = kv:sep_by (chars " \t":plus):opt:fold_from(do() [], put_member)
+  rule entry = (text "[" * level * text "]" * hsp * ident:capture * hsp * attrs * hsp):collect
+  rule log   = entry:sep_by (text "\n"):opt:collect * text "\n":opt * eof
+  start log
+end
+let log_old = qpeg.compile log_grammar
+let log_vt  = compile_qpeg_vtrace(log_grammar, 4, 1)
+let sample_log =
+  "[INFO] auth user=alice status=200 ms=14\n" ..
+  "[WARN] cache key=session_9 hit=0 ms=3\n" ..
+  "[ERROR] db host=pg1 retries=3 code=503\n"
+let rows_old = unwrap_ok(log_old:parse sample_log, "log old")
+let rows_vt  = log_vt:parse sample_log
+if rows_vt.len != rows_old.len then @.error "log row count mismatch" end
+let st_l = log_vt.stats ()
+print ("\n=== 4. Structured Log Scanner (" .. str rows_vt.len .. " lines) ===")
+var ri = 0
+for ri < rows_vt.len do
+  let r = rows_vt[ri]; let ro = rows_old[ri]
+  if r[0] != ro[0] or r[1] != ro[1] or (@.fields (r[2])).len != (@.fields (ro[2])).len then @.error "log row mismatch" end
+  print ("  level=" .. r[0] .. " service=" .. r[1] .. " keys=" .. str ((@.fields (r[2])).len) .. " (match=true)")
+  ri = ri + 1
+end
+print ("  [native=" .. str (st_l.native_rules) .. ", v=" .. str (st_l.versions) .. ", fuse=" .. str (st_l.fusions) .. ", flat=" .. str (st_l.flat_fallbacks) .. "]")
+
+if SHOW then
+  print "\n=== Calc `vtrace` Generated Code ==="
+  calc_vt:show ()
+  print "\n=== JSON Validator `vtrace` Generated Code ==="
+  val_vt:show ()
+end

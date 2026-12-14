@@ -199,6 +199,18 @@ c.unit bc_build = do
     end
   end
 
+  export fun asm_fn_update_locals(fid: int, locals: ptr LocalDbg, nlocals: int): void =
+    let f = ref (g_fns.data[fid])
+    if f.loc_dbg != null then free (f.loc_dbg); f.loc_dbg = null; f.nloc_dbg = 0 end
+    if locals != null and nlocals > 0 then
+      let copy = (ptr LocalDbg) (malloc (usize nlocals * sizeof LocalDbg))
+      oom_check copy
+      memcpy(copy, locals, usize nlocals * sizeof LocalDbg)
+      f.loc_dbg  = copy
+      f.nloc_dbg = nlocals
+    end
+  end
+
   -- ── Globals ─────────────────────────────────────────────────────────────────
 
   -- record a global's name and flags (its value in `g_globals` is the caller's business)
@@ -339,7 +351,7 @@ c.unit bc_build = do
       var u32 pos = 0
       for i in range(0, nitems) do
         items[i].pos = pos
-        pos = pos + select(items[i].is_long != 0, u32 2, u32 1)
+        pos = pos + u32 (1 + items[i].is_long)
       end
       var int changed = 0
       for i in range(0, nitems) do
@@ -348,10 +360,12 @@ c.unit bc_build = do
         if it.lbl < 0 or it.lbl >= nlbl or lbl_item[it.lbl] < 0 then die "undefined jump label" end
         let li = lbl_item[it.lbl]
         let tpos = select(li < nitems, items[li].pos, pos)
-        let off = i32 tpos - i32 (it.pos + select(it.is_long != 0, u32 2, u32 1))
-        if off < -32768 or off > 32767 then die "jump offset out of range" end
+        let off = i32 tpos - i32 (it.pos + u32 (1 + it.is_long))
+        let need = select(off >= i32 (-128) and off <= i32 127, 0,
+                   select(off >= i32 (-32768) and off <= i32 32767, 1,
+                   select(off >= i32 (-8388608) and off <= i32 8388607, 2, 3)))
         it.a = off
-        if it.is_long == 0 and (off < -128 or off > 127) then it.is_long = 1; changed = 1 end
+        if it.is_long < need then it.is_long = need; changed = 1 end
       end
       if changed == 0 then
         let code = (ptr u16) (calloc(usize (pos + u32 1), usize 2))
@@ -360,8 +374,10 @@ c.unit bc_build = do
         for i in range(0, nitems) do
           let it = ref (items[i])
           let v = u32 (it.a)
-          if it.is_long != 0 then
-            code[n] = u16 ((BC_EXT << 8) | int ((v >> 8) & u32 255)); n = n + u32 1
+          var int e = it.is_long
+          for e >= 1 do
+            code[n] = u16 ((BC_EXT << 8) | int ((v >> u32 (e * 8)) & u32 255)); n = n + u32 1
+            e = e - 1
           end
           code[n] = u16 ((it.op << 8) | int (v & u32 255)); n = n + u32 1
         end
@@ -433,12 +449,17 @@ c.unit bc_build = do
     let fv = f; let opv = op; let av = a; let kv = kind; let ls = lbl_slot
     var PbItem it = [ op = opv, a = av, kind = kv, lbl = ls, is_long = 0, pos = u32 0, span = g_span, gen_span = g_gen_span ]
     if kv == ARG_I and (av < i32 (-128) or av > i32 127) then
-      if av < i32 (-32768) or av > i32 32767 then die("immediate %d out of range (use a constant)", int av) end
-      it.is_long = 1
+      if av >= i32 (-32768) and av <= i32 32767 then it.is_long = 1
+      else if av >= i32 (-8388608) and av <= i32 8388607 then it.is_long = 2
+      else it.is_long = 3 end
     end
-    if kv == ARG_U and (av < i32 0 or av > i32 255) then
-      if av < i32 0 or av > i32 65535 then die("operand %d out of range", int av) end
-      it.is_long = 1
+    if kv == ARG_U then
+      if av < i32 0 then die("operand %d out of range", int av) end
+      if av > i32 255 then
+        if av <= i32 65535 then it.is_long = 1
+        else if av <= i32 16777215 then it.is_long = 2
+        else it.is_long = 3 end
+      end
     end
     fv.nlend = 0
     fv.items:push it
@@ -548,8 +569,9 @@ c.unit bc_build = do
           end
         end
         if it.pos < nc then
-          d.pc_rel[it.pos] = rel
-          if it.is_long != 0 and (it.pos + u32 1) < nc then d.pc_rel[it.pos + u32 1] = rel end
+          for k in range(0, it.is_long + 1) do
+            if it.pos + u32 k < nc then d.pc_rel[it.pos + u32 k] = rel end
+          end
         end
       end
       if exts.len > i32 0 then
@@ -565,8 +587,9 @@ c.unit bc_build = do
         for i in range(i32 0, fp.items.len) do
           let it = ref (fp.items.data[i])
           if it.gen_span != u64 0 and it.pos < nc then
-            d.gen_span[it.pos] = it.gen_span
-            if it.is_long != 0 and (it.pos + u32 1) < nc then d.gen_span[it.pos + u32 1] = it.gen_span end
+            for k in range(0, it.is_long + 1) do
+              if it.pos + u32 k < nc then d.gen_span[it.pos + u32 k] = it.gen_span end
+            end
           end
         end
       end
@@ -625,7 +648,13 @@ c.unit bc_build = do
     if name == null or name[0] != char "@" then return null end
     for i in range(i32 0, g_base_nprotos) do
       let q = g_protos.data[i]
-      if q != null and q.cfunc == null and strcmp(q.name, name) == 0 then return q end
+      if q != null and q.closure != null and strcmp(q.name, name) == 0 then return q end
+    end
+    var int nb = 0
+    let bps = vm_builtin_protos (ref nb)
+    for i in range(0, nb) do
+      let q = bps[i]
+      if q != null and q.closure != null and strcmp(q.name, name) == 0 then return q end
     end
     null
   end
@@ -673,12 +702,73 @@ c.unit bc_build = do
       for l >= 0 and hops < 16 do
         let t = fv.lbl_item.data[l]
         if t < 0 or t >= int (fv.items.len) or fv.items.data[t].op != BC_JMP or fv.items.data[t].lbl == l then break () end
+        -- hopping through a loop's closing jump makes this jump close the loop too
+        fv.items.data[k].lm = fv.items.data[k].lm | fv.items.data[t].lm
         l = fv.items.data[t].lbl
         hops = hops + 1
       end
       fv.items.data[k].lbl = l
     end
     nil
+  end
+
+  -- `Proto.lmark` from the items' marks, at their final pcs (the long prefix of a jump is part of it)
+  fun link_lmarks(f, p) = c.within do
+    let fv = f; let pv = p
+    if pv.lmark != null then free (pv.lmark); pv.lmark = null end
+    var int any = 0
+    for j in range(i32 0, fv.items.len) do if fv.items.data[j].lm != 0 then any = 1 end end
+    if any != 0 then
+      pv.lmark = (ptr u8) (calloc(usize (pv.ncode + u32 1), usize 1)); oom_check (pv.lmark)
+      let n = int (fv.items.len)
+      for j in range(0, n) do
+        let it = ref (fv.items.data[j])
+        if it.lm == 0 then continue () end
+        pv.lmark[it.pos] = pv.lmark[it.pos] | u8 (it.lm)
+        if (it.lm & int LMARK_BACK) != 0 and it.kind == ARG_J and it.lbl >= 0 and it.lbl < int (fv.lbl_item.len) then
+          let li = fv.lbl_item.data[it.lbl]
+          let tpos = select(li >= 0 and li < n, fv.items.data[li].pos, pv.ncode)
+          if tpos < pv.ncode then
+            pv.lmark[tpos] = pv.lmark[tpos] | u8 (LMARK_HDR | u32 (it.lm & int LMARK_COUNTED))
+          end
+        end
+      end
+    end
+    nil
+  end
+
+  export fun asm_fn_name(fid: int): cstr =
+    if fid < 0 or fid >= int (g_fns.len) then return "<anon>" end
+    g_fns.data[fid].name
+  end
+
+  export fun asm_fn_seal_qir(fid: int, decl_span: u64, body_len: u32, ldbg: ptr LocalDbg, nldbg: int): ptr Proto =
+    asm_fn_make_proto fid
+    let f = ref (g_fns.data[fid])
+    let p = f.proto
+    p.nlocals = u8 (f.nlocals); p.vararg = u8 (f.vararg); p.over = u8 (f.over)
+    if f.vararg != 0 then P.has_vararg = u8 1 end
+    if p.consts != null then free (p.consts); p.consts = null end
+    p.nconsts = u32 (f.lits.len)
+    if p.nconsts > u32 0 then
+      p.consts = (ptr Val) (calloc(usize (p.nconsts + u32 1), sizeof Val))
+      oom_check (p.consts)
+      for k in range(u32 0, p.nconsts) do p.consts[k] = resolve_lit (ref (f.lits.data[k])) end
+    end
+    asm_fn_set_dbg(fid, decl_span, body_len, ldbg, nldbg)
+    if p.dbg != null then
+      let d = p.dbg
+      if d.locals != null then free (d.locals); d.locals = null; d.nloc_dbg = u16 0 end
+      if f.loc_dbg != null and f.nloc_dbg > 0 then
+        let lc = (ptr LocalDbg) (malloc (usize (f.nloc_dbg) * sizeof LocalDbg))
+        oom_check lc
+        memcpy(lc, f.loc_dbg, usize (f.nloc_dbg) * sizeof LocalDbg)
+        d.locals = lc
+        d.nloc_dbg = u16 (f.nloc_dbg)
+      end
+    end
+    if p.mutates_upv != u8 0 then P.upv_immutable = u8 0 end
+    p
   end
 
   export fun asm_fn_link(i: int): void =
@@ -700,6 +790,7 @@ c.unit bc_build = do
     thread_jumps f
     pb_layout(f.items.data, int (f.items.len), f.lbl_item.data, int (f.lbl_item.len), ref (p.code), ref (p.ncode))
     if p.ncode == u32 0 then g_line = 0; die("function '%s' is empty", p.name) end
+    link_lmarks(f, p)
     p.nconsts = u32 (f.lits.len)
     p.consts = (ptr Val) (calloc(usize (p.nconsts + u32 1), sizeof Val))
     oom_check (p.consts)
@@ -787,7 +878,10 @@ c.unit bc_build = do
       changed = 0
       for i in range(i32 0, g_fns.len) do
         let q = g_fns.data[i].proto
-        if q == null or q.shape_pure == u8 0 then continue () end
+        if q == null or q.code == null or q.ncode == u32 0 or q.shape_pure == u8 0 then
+          if q != null and q.code == null then q.shape_pure = u8 0 end
+          continue ()
+        end
         var u32 pc = 0
         for pc < q.ncode do
           let ins = bc_decode(q.code, pc)
@@ -1123,6 +1217,17 @@ c.unit bc_build = do
     add_item_raw(f, op, i32 0, ARG_J, intern_lbl_num(f, lbl))
   end
 
+  -- A jump that closes a loop (its producer knows it): marked with `lm` (`LMARK_BACK` / `LMARK_COUNTED`), target `LMARK_HDR` at link
+  export fun asm_fn_jmp_lm(fid: int, op: int, lbl: int, lm: int): void =
+    let f = ref (g_fns.data[fid])
+    add_item_raw(f, op, i32 0, ARG_J, intern_lbl_num(f, lbl))
+    f.items.data[f.items.len - i32 1].lm = lm
+  end
+
+  export fun asm_fn_jmp_back(fid: int, op: int, lbl: int): void =
+    asm_fn_jmp_lm(fid, op, lbl, int LMARK_BACK)
+  end
+
   export fun asm_fn_jmp_name(fid: int, op: int, lbl: cstr): void =
     let f = ref (g_fns.data[fid])
     add_item_raw(f, op, i32 0, ARG_J, intern_lbl_name(f, lbl))
@@ -1159,6 +1264,10 @@ c.unit bc_build = do
   end
 
   export fun asm_fn_const_val(fid: int, v: Val): u32 =
+    if g_prog != null then
+      if v == g_globals[0] then g_prog.has_meta_root = u8 1
+      else if is_obj v OBJ_TABLE and shape_meta ((as_ptr ObjTable v).h.aux) != null then g_prog.has_meta = u8 1 end
+    end
     var Lit l = [ kind = 0, v = v, name = "" ]
     add_const(ref (g_fns.data[fid]), l)
   end

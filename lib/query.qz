@@ -207,10 +207,10 @@ fun query_module () =
   fun to_row_fn x =
     if x is ColRef then
       let cname = x._col
-      return fun r do r[@.promote cname] end
+      return fun r do r[@.stable cname] end
     end
     if x is int or x is dbl or x is bool then
-      return fun r do @.promote x end
+      return fun r do @.stable x end
     end
     x
   end
@@ -1065,7 +1065,7 @@ fun query_module () =
 
   fun run_interp_on(q, tbl: Table, params_opt) = scan(q, tbl, params_opt, interp_chunk)
 
-  -- ── Metatraced Plan Interpreter (`@.freeze` + `@.jit_merge`, VM_GUIDE.md) ───
+  -- ── Metatraced Plan Interpreter (`@.freeze` + `@.interpret`, VM_GUIDE.md) ───
   -- A plan lowers to a flat program of 3-word instructions `op, a, b`, run once per row. The user's closures
   -- and column names sit in a frozen `aux`; aggregates live in guest register files (`accf` / `acci`, indexed
   -- by constants) so `KSlot` keeps them in host registers; each row is a fresh table the inlined closures read
@@ -1152,14 +1152,14 @@ fun query_module () =
   end
 
   fun meta_run(code, raw_aux, colv, n: int, p, acc, accf, acci): int =
-    let aux = @.promote raw_aux
+    let aux = @.stable raw_aux
     var cnt = acci[acci.len - 1]
     var row = nil
     var i = 0
     var slot = 0
     var pc = 0
     for pc >= 0 do
-      pc = @.jit_merge(code, pc)
+      pc = @.interpret(code, pc)
       let op = code[pc]; let a = code[pc + 1]; let b = code[pc + 2]
       if op == M_ROW then row = []; pc = pc + 3 end
       if op == M_LOAD then row[aux[a]] = colv[b][i]; pc = pc + 3 end

@@ -1,5 +1,5 @@
 -- t156: Unified Region Engine (RegGSlot grow[k] promotion, @.freeze GC-pinned closures,
---      linear-cycle AVX2 vectorization, and Stage-1 @.jit_merge pass-through under default --pe)
+--      linear-cycle AVX2 vectorization, and Stage-1 @.interpret pass-through under default --pe)
 
 fun mk_i32_prog(xs): grow.i32 =
   let g = grow.i32 (xs.len)
@@ -24,7 +24,7 @@ fun vm_i32(code, n: int, use_dyn: int): int =
   var pc = 0
   var running = true
   for running do
-    pc = @.jit_merge(code, pc)
+    pc = @.interpret(code, pc)
     let op = code[pc]
     let a  = code[pc + 1]
     let b  = code[pc + 2]
@@ -81,7 +81,7 @@ fun vm_f64(code, n: int): int =
   var pc = 0
   var running = true
   for running do
-    pc = @.jit_merge(code, pc)
+    pc = @.interpret(code, pc)
     let op = code[pc]
     let a  = code[pc + 1]
     let b  = code[pc + 2]
@@ -126,7 +126,7 @@ fun vm_val_bail(code, n: int): int =
   var pc = 0
   var running = true
   for running do
-    pc = @.jit_merge(code, pc)
+    pc = @.interpret(code, pc)
     let op = code[pc]
     let a  = code[pc + 1]
     let b  = code[pc + 2]
@@ -172,7 +172,7 @@ fun test_freeze_closures(n: int): int =
   var acc = 0
   var running = true
   for running do
-    pc = @.jit_merge pc
+    pc = @.interpret pc
     let op = code[pc]
     if op == 1 then
       let box = [ v = plan.map i ]
@@ -196,7 +196,7 @@ fun vm_dot_vec(a: grow.f64, b: grow.f64, n: int): int =
   var pc = 0
   var running = true
   for running do
-    pc = @.jit_merge pc
+    pc = @.interpret pc
     let op = code[pc]
     if op == 1 then
       sum = sum + a[i] * b[i]

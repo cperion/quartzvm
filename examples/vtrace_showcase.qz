@@ -1,0 +1,390 @@
+-- examples/vtrace_showcase.qz
+--
+-- Showcase & Benchmark for `lib/vtrace.qz` (Version-Cycle Tracer -> `@.loadstring`)
+--
+-- Compares:
+--   * Guest Interpreter (`interpret_vm`)
+--   * `lib.vtrace` pure block-per-closure (`fuse_after = -1`, i.e., `nofuse`)
+--   * `lib.vtrace` eager trace fusion (`fuse_after = 0`)
+--   * `lib.vtrace` warmed trace fusion (`fuse_after = 8` — skips warmup thrash on nested loops)
+--   * Hand-written Native Quartz
+--
+-- Across 4 workloads:
+--   1. `sum_loop`  (50M iters): single-use temp folding (`g0 = g0 + 3; g1 = g1 + 1`)
+--   2. `primes`    (< 100k): nested `for` loop (`Trace` steady-state matches native Quartz!)
+--   3. `two_phase` (20M iters): cold phase-2 exit triggers live `Trace v1 -> Trace v2` re-fusion
+--   4. `dyn_arith` (20M iters x 2): ONE polymorphic dynamic guest machine using `v.guard`
+--      specializes & fuses BOTH a pure `int` trace loop and a pure `dbl` trace loop!
+--
+-- Usage:
+--   ./quartz --no-pe examples/vtrace_showcase.qz        # benchmark summary
+--   ./quartz --no-pe examples/vtrace_showcase.qz show   # also print generated Quartz traces
+
+import lib.vtrace
+
+let SHOW = @.args.len >= 1 and @.args[0] == "show"
+
+-- ============================================================================
+-- 1. Guest Instruction Set & Reference Interpreter
+-- ============================================================================
+
+let OP_LI      = 1   -- LI(a, k):        r[a] = k
+let OP_ADDI    = 2   -- ADDI(a, k):      r[a] = r[a] + k
+let OP_MUL     = 3   -- MUL(d, x, y):    r[d] = r[x] * r[y]
+let OP_MOD     = 4   -- MOD(d, x, y):    r[d] = r[x] % r[y]
+let OP_JGEI    = 5   -- JGEI(x, k, t):   if r[x] >= k goto t
+let OP_JGE     = 6   -- JGE(x, y, t):    if r[x] >= r[y] goto t
+let OP_JGT     = 7   -- JGT(x, y, t):    if r[x] > r[y] goto t
+let OP_JZ      = 8   -- JZ(x, t):        if r[x] == 0 goto t
+let OP_JMP     = 9   -- JMP(t):          goto t
+let OP_HALT    = 10  -- HALT(r):         return r[r]
+let OP_DYN_ADD = 11  -- DYN_ADD(d, x, y): r[d] = r[x] + r[y] (int or dbl polymorphic)
+
+fun mk_ins(op: int, a: int, b: int, c: int) = [ op = op, a = a, b = b, c = c ]
+fun li(a: int, k: int)             = mk_ins(OP_LI, a, k, 0)
+fun addi(a: int, k: int)           = mk_ins(OP_ADDI, a, k, 0)
+fun mul(d: int, x: int, y: int)    = mk_ins(OP_MUL, d, x, y)
+fun mod_op(d: int, x: int, y: int) = mk_ins(OP_MOD, d, x, y)
+fun jgei(x: int, k: int, t: int)   = mk_ins(OP_JGEI, x, k, t)
+fun jge(x: int, y: int, t: int)    = mk_ins(OP_JGE, x, y, t)
+fun jgt(x: int, y: int, t: int)    = mk_ins(OP_JGT, x, y, t)
+fun jz(x: int, t: int)             = mk_ins(OP_JZ, x, t, 0)
+fun jmp(t: int)                    = mk_ins(OP_JMP, t, 0, 0)
+fun halt(r: int)                   = mk_ins(OP_HALT, r, 0, 0)
+fun dyn_add(d: int, x: int, y: int)= mk_ins(OP_DYN_ADD, d, x, y)
+
+fun interpret_vm(prog: grow, r0_in, r1_in, r2_in, r3_in) =
+  var g0 = r0_in; var g1 = r1_in; var g2 = r2_in; var g3 = r3_in
+  var pc = 0
+  for true do
+    let ins = prog[pc]
+    let op = ins.op; let a = ins.a; let b = ins.b; let c = ins.c
+    if op == OP_LI then
+      if a == 0 then g0 = b else if a == 1 then g1 = b else if a == 2 then g2 = b else g3 = b end
+      pc = pc + 1
+    else if op == OP_ADDI then
+      let v = (if a == 0 then g0 else if a == 1 then g1 else if a == 2 then g2 else g3 end) + b
+      if a == 0 then g0 = v else if a == 1 then g1 = v else if a == 2 then g2 = v else g3 = v end
+      pc = pc + 1
+    else if op == OP_MUL then
+      let vx = if b == 0 then g0 else if b == 1 then g1 else if b == 2 then g2 else g3 end
+      let vy = if c == 0 then g0 else if c == 1 then g1 else if c == 2 then g2 else g3 end
+      let v = vx * vy
+      if a == 0 then g0 = v else if a == 1 then g1 = v else if a == 2 then g2 = v else g3 = v end
+      pc = pc + 1
+    else if op == OP_MOD then
+      let vx = if b == 0 then g0 else if b == 1 then g1 else if b == 2 then g2 else g3 end
+      let vy = if c == 0 then g0 else if c == 1 then g1 else if c == 2 then g2 else g3 end
+      let v = vx % vy
+      if a == 0 then g0 = v else if a == 1 then g1 = v else if a == 2 then g2 = v else g3 = v end
+      pc = pc + 1
+    else if op == OP_JGEI then
+      let vx = if a == 0 then g0 else if a == 1 then g1 else if a == 2 then g2 else g3 end
+      if vx >= b then pc = c else pc = pc + 1 end
+    else if op == OP_JGE then
+      let vx = if a == 0 then g0 else if a == 1 then g1 else if a == 2 then g2 else g3 end
+      let vy = if b == 0 then g0 else if b == 1 then g1 else if b == 2 then g2 else g3 end
+      if vx >= vy then pc = c else pc = pc + 1 end
+    else if op == OP_JGT then
+      let vx = if a == 0 then g0 else if a == 1 then g1 else if a == 2 then g2 else g3 end
+      let vy = if b == 0 then g0 else if b == 1 then g1 else if b == 2 then g2 else g3 end
+      if vx > vy then pc = c else pc = pc + 1 end
+    else if op == OP_JZ then
+      let vx = if a == 0 then g0 else if a == 1 then g1 else if a == 2 then g2 else g3 end
+      if vx == 0 then pc = b else pc = pc + 1 end
+    else if op == OP_JMP then
+      pc = a
+    else if op == OP_DYN_ADD then
+      let vx = if b == 0 then g0 else if b == 1 then g1 else if b == 2 then g2 else g3 end
+      let vy = if c == 0 then g0 else if c == 1 then g1 else if c == 2 then g2 else g3 end
+      let v = vx + vy
+      if a == 0 then g0 = v else if a == 1 then g1 = v else if a == 2 then g2 = v else g3 = v end
+      pc = pc + 1
+    else if op == OP_HALT then
+      return if a == 0 then g0 else if a == 1 then g1 else if a == 2 then g2 else g3 end
+    else
+      @.error ("bad op " .. str op)
+    end
+  end
+  0
+end
+
+-- ============================================================================
+-- 2. Translator Using `lib.vtrace` (with Speculative `v.guard` on `DYN_ADD`)
+-- ============================================================================
+
+fun ensure_num_tag(v, r: int) =
+  let tg = v.tag r
+  if tg == nil then
+    v.guard(v.operand r .. " is int", v.pc, fun tv do tv.set_tag(r, "dbl") end)
+    v.set_tag(r, "int")
+    "int"
+  else if tg == "dbl" then
+    v.guard(v.operand r .. " is dbl", v.pc, fun tv do tv.set_tag(r, "dyn") end)
+    "dbl"
+  else
+    tg
+  end
+end
+
+fun make_vm_translator(prog: grow) =
+  fun v do
+    let ins = prog[v.pc]
+    let op = ins.op; let a = ins.a; let b = ins.b; let c = ins.c
+    if op == OP_LI then
+      v.const(a, b)
+      v.advance ()
+    else if op == OP_ADDI then
+      if v.known a then v.const(a, v.value a + b)
+      else v.compute_as(a, v.tag a, v.operand a .. " + " .. str b) end
+      v.advance ()
+    else if op == OP_MUL then
+      if v.known b and v.known c then v.const(a, v.value b * v.value c)
+      else v.compute_as(a, "int", v.operand b .. " * " .. v.operand c) end
+      v.advance ()
+    else if op == OP_MOD then
+      if v.known b and v.known c then v.const(a, v.value b % v.value c)
+      else v.compute_as(a, "int", v.operand b .. " % " .. v.operand c) end
+      v.advance ()
+    else if op == OP_JGEI then
+      if v.known a then
+        if v.value a >= b then v.jump c else v.advance () end
+      else
+        v.branch(v.operand a .. " >= " .. str b, c)
+        v.advance ()
+      end
+    else if op == OP_JGE then
+      if v.known a and v.known b then
+        if v.value a >= v.value b then v.jump c else v.advance () end
+      else
+        v.branch(v.operand a .. " >= " .. v.operand b, c)
+        v.advance ()
+      end
+    else if op == OP_JGT then
+      if v.known a and v.known b then
+        if v.value a > v.value b then v.jump c else v.advance () end
+      else
+        v.branch(v.operand a .. " > " .. v.operand b, c)
+        v.advance ()
+      end
+    else if op == OP_JZ then
+      if v.known a then
+        if v.value a == 0 then v.jump b else v.advance () end
+      else
+        v.branch(v.operand a .. " == 0", b)
+        v.advance ()
+      end
+    else if op == OP_JMP then
+      v.jump a
+    else if op == OP_DYN_ADD then
+      let tb = ensure_num_tag(v, b)
+      let tc = ensure_num_tag(v, c)
+      if v.known b and v.known c then
+        v.const(a, v.value b + v.value c)
+      else if tb == "int" and tc == "int" then
+        v.compute_as(a, "int", v.operand b .. " + " .. v.operand c)
+      else if (tb == "dbl" or tb == "int") and (tc == "dbl" or tc == "int") then
+        v.compute_as(a, "dbl", v.operand b .. " + " .. v.operand c)
+      else
+        v.compute(a, v.operand b .. " + " .. v.operand c)
+      end
+      v.advance ()
+    else if op == OP_HALT then
+      v.halt (v.operand a)
+    end
+  end
+end
+
+-- ============================================================================
+-- 3. Programs & Native References
+-- ============================================================================
+
+let PROG_SUM = [
+  li(0, 0), li(1, 0),
+  jgei(1, 50000000, 6),
+  addi(0, 3), addi(1, 1), jmp 2,
+  halt 0
+]
+fun native_sum (): int =
+  var s = 0; var i = 0
+  for i < 50000000 do s = s + 3; i = i + 1 end
+  s
+end
+
+let PROG_PRIMES = [
+  li(0, 1), li(1, 3),
+  jgei(1, 100000, 13),
+  li(2, 3),
+  mul(3, 2, 2), jgt(3, 1, 10), mod_op(3, 1, 2), jz(3, 11), addi(2, 2), jmp 4,
+  addi(0, 1), addi(1, 2), jmp 2,
+  halt 0
+]
+fun native_primes (): int =
+  var count = 1; var n = 3
+  for n < 100000 do
+    var d = 3; var is_p = true
+    for d * d <= n and is_p do if n % d == 0 then is_p = false else d = d + 2 end end
+    if is_p then count = count + 1 end
+    n = n + 2
+  end
+  count
+end
+
+let PROG_TWO_PHASE = [
+  li(0, 0), li(1, 0),
+  jgei(1, 20000000, 9),
+  jgei(1, 10000000, 6),
+  addi(0, 3), jmp 7,
+  addi(0, 7),
+  addi(1, 1), jmp 2,
+  halt 0
+]
+fun native_two_phase (): int =
+  var s = 0; var i = 0
+  for i < 20000000 do
+    if i >= 10000000 then s = s + 7 else s = s + 3 end
+    i = i + 1
+  end
+  s
+end
+
+-- Dynamic polymorphic loop (acc=r0, i=r1, limit=r2, step=r3)
+let PROG_DYN = [
+  jge(1, 2, 4),          -- 0: if i >= limit goto 4
+  dyn_add(0, 0, 3),      -- 1: acc = dyn_add(acc, step)
+  addi(1, 1),            -- 2: i += 1
+  jmp 0,                 -- 3: goto 0
+  halt 0                 -- 4: return acc
+]
+fun native_dyn_int (): int =
+  var acc = 0; var i = 0
+  for i < 20000000 do acc = acc + 3; i = i + 1 end
+  acc
+end
+fun native_dyn_dbl (): dbl =
+  var acc = 0.0; var i = 0
+  for i < 20000000 do acc = acc + 0.5; i = i + 1 end
+  acc
+end
+
+-- ============================================================================
+-- 4. Runner
+-- ============================================================================
+
+fun ms_str(sec: dbl): str =
+  let tenths = int (sec * 10000.0 + 0.5)
+  let whole = int (tenths / 10)
+  let frac = tenths - whole * 10
+  str whole .. "." .. str frac .. " ms"
+end
+
+fun ratio_str(a: dbl, b: dbl): str =
+  if b <= 0.0 then "inf"
+  else
+    let x10 = int ((a / b) * 10.0 + 0.5)
+    let whole = int (x10 / 10)
+    let frac = x10 - whole * 10
+    str whole .. "." .. str frac .. "x"
+  end
+end
+
+fun run_bench(name: str, prog: grow, cap: int, expected: int, native_fn) =
+  print ("=== " .. name .. " (expected " .. str expected .. ") ===")
+
+  let ti0 = @sys.clock ()
+  let ri = interpret_vm(prog, 0, 0, 0, 0)
+  let t_interp = @sys.clock () - ti0
+  if ri != expected then @.error (name .. " interp mismatch: " .. str ri) end
+  print ("  interp            : " .. ms_str t_interp)
+
+  let m_nf = vtrace.make([ nreg = 4, cap = cap, fuse_after = -1 ], make_vm_translator prog)
+  let fn_nf = m_nf.entry 0
+  let tnf0 = @sys.clock ()
+  let rnf = fn_nf(0, 0, 0, 0)
+  let t_nf = @sys.clock () - tnf0
+  if rnf != expected then @.error (name .. " nofuse mismatch: " .. str rnf) end
+  print ("  vtrace blocks only: " .. ms_str t_nf .. "  (versions=" .. str (m_nf.stats.versions) .. ")")
+
+  let m_eg = vtrace.make([ nreg = 4, cap = cap, fuse_after = 0 ], make_vm_translator prog)
+  let fn_eg = m_eg.entry 0
+  let teg0 = @sys.clock ()
+  let reg = fn_eg(0, 0, 0, 0)
+  let t_eg = @sys.clock () - teg0
+  if reg != expected then @.error (name .. " eager mismatch: " .. str reg) end
+  print ("  vtrace trace(fa=0): " .. ms_str t_eg ..
+         "  (versions=" .. str (m_eg.stats.versions) ..
+         ", fusions=" .. str (m_eg.stats.fusions) ..
+         ", refusions=" .. str (m_eg.stats.refusions) ..
+         ", flat=" .. str (m_eg.stats.flat_fallbacks) .. ")")
+
+  let m_wm = vtrace.make([ nreg = 4, cap = cap, fuse_after = 8 ], make_vm_translator prog)
+  let fn_wm = m_wm.entry 0
+  let twm0 = @sys.clock ()
+  let rwm = fn_wm(0, 0, 0, 0)
+  let t_wm = @sys.clock () - twm0
+  if rwm != expected then @.error (name .. " warmed mismatch: " .. str rwm) end
+  print ("  vtrace trace(fa=8): " .. ms_str t_wm ..
+         "  (versions=" .. str (m_wm.stats.versions) ..
+         ", fusions=" .. str (m_wm.stats.fusions) ..
+         ", refusions=" .. str (m_wm.stats.refusions) ..
+         ", " .. ratio_str(t_nf, t_wm) .. " vs blocks)")
+
+  let tw0 = @sys.clock ()
+  let rtw = fn_wm(0, 0, 0, 0)
+  let t_tw = @sys.clock () - tw0
+  if rtw != expected then @.error (name .. " warm mismatch: " .. str rtw) end
+
+  let tn0 = @sys.clock ()
+  let rn = native_fn ()
+  let t_nat = @sys.clock () - tn0
+  if rn != expected then @.error (name .. " native mismatch: " .. str rn) end
+
+  print ("  trace steady      : " .. ms_str t_tw .. "  |  native quartz: " .. ms_str t_nat .. "  (" .. ratio_str(t_tw, t_nat) .. " of native)")
+  if SHOW then m_wm.show () end
+  nil
+end
+
+run_bench("sum_loop (50M iters)", PROG_SUM, 2, 150000000, native_sum)
+run_bench("primes (< 100k)", PROG_PRIMES, 2, 9592, native_primes)
+run_bench("two_phase (20M iters -> Trace v2)", PROG_TWO_PHASE, 2, 100000000, native_two_phase)
+
+-- Benchmark 4: ONE polymorphic `dyn_arith` machine specialized live for int AND dbl!
+print "=== dyn_arith (20M int + 20M dbl on ONE guarded lib.vtrace machine) ==="
+let tdi0 = @sys.clock ()
+let rdi = interpret_vm(PROG_DYN, 0, 0, 20000000, 3)
+let t_di = @sys.clock () - tdi0
+let tdd0 = @sys.clock ()
+let rdd = interpret_vm(PROG_DYN, 0.0, 0, 20000000, 0.5)
+let t_dd = @sys.clock () - tdd0
+if rdi != 60000000 or rdd != 10000000.0 then @.error "dyn interp mismatch" end
+print ("  interp (int + dbl): " .. ms_str (t_di + t_dd))
+
+let m_dyn = vtrace.make([ nreg = 4, cap = 4, fuse_after = 4 ], make_vm_translator PROG_DYN)
+let fn_dyn = m_dyn.entry 0
+let tmi0 = @sys.clock ()
+let rmi = fn_dyn(0, 0, 20000000, 3)
+let t_mi = @sys.clock () - tmi0
+let tmd0 = @sys.clock ()
+let rmd = fn_dyn(0.0, 0, 20000000, 0.5)
+let t_md = @sys.clock () - tmd0
+if rmi != 60000000 or rmd != 10000000.0 then @.error ("dyn vtrace mismatch: " .. str rmi .. ", " .. str rmd) end
+print ("  vtrace cold (2x)  : " .. ms_str (t_mi + t_md) ..
+       "  (versions=" .. str (m_dyn.stats.versions) .. ", fusions=" .. str (m_dyn.stats.fusions) .. ")")
+
+let twi0 = @sys.clock ()
+let _ = fn_dyn(0, 0, 20000000, 3)
+let t_wi = @sys.clock () - twi0
+let twd0 = @sys.clock ()
+let _ = fn_dyn(0.0, 0, 20000000, 0.5)
+let t_wd = @sys.clock () - twd0
+
+let tni0 = @sys.clock ()
+let _ = native_dyn_int ()
+let t_ni = @sys.clock () - tni0
+let tnd0 = @sys.clock ()
+let _ = native_dyn_dbl ()
+let t_nd = @sys.clock () - tnd0
+print ("  trace steady      : int=" .. ms_str t_wi .. " dbl=" .. ms_str t_wd ..
+       "  |  native: int=" .. ms_str t_ni .. " dbl=" .. ms_str t_nd ..
+       "  (" .. ratio_str(t_wi + t_wd, t_ni + t_nd) .. " of native)")
+if SHOW then m_dyn.show () end

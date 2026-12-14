@@ -312,7 +312,7 @@ single-threaded client and is likely the limit at ~110k req/s. (The script also 
 scale from 1 to 4 workers in this setup; they are left out until that is understood.)
 
 **Strings and objects: CSV → JSON.** [`examples/csv2json.qz`](examples/csv2json.qz) is an RFC 4180 reader that compiles
-the header row into a frozen 4-opcode schema bytecode VM (`@.freeze` + `@.jit_merge`) and writes JSON straight from the source bytes, against
+the header row into a frozen 4-opcode schema bytecode VM (`@.freeze` + `@.interpret`) and writes JSON straight from the source bytes, against
 [`bench/csv2json.lua`](bench/csv2json.lua) and [`bench/csv2json.js`](bench/csv2json.js). Input: 300,000 rows, 16.4 MB
 from [`bench/gen_csv.lua`](bench/gen_csv.lua) (quoted fields with commas, doubled quotes and line breaks, empty fields,
 non-ASCII text); best of 5 conversions in one process, byte-identical output (2026-12-11, performance profile):
@@ -356,8 +356,13 @@ luajit bench/gen_log.lua > /tmp/access.log
 
 ```bash
 ./quartz examples/tour.qz          # Quartz language tour
-./quartz examples/metatrace.qz     # metatracing guide: 5 VMs with @.freeze/@.jit_merge/@.promote
+./quartz examples/metatrace.qz     # metatracing guide: 5 VMs with @.freeze/@.interpret/@.stable
 ./quartz examples/qpeg.qz          # LPeg-style PEG VM built on metatracing (lib/qpeg.qz)
+./quartz --no-pe examples/vtrace_showcase.qz  # Version-Cycle Tracing showcase (lib/vtrace.qz)
+./quartz --no-pe examples/forth_vtrace.qz     # Virtual-stack & recursive Forth JIT via lib/vtrace.qz
+./quartz --no-pe examples/qpeg_vtrace.qz      # Native-stack PEG engine via lib/vtrace.qz
+./quartz --no-pe examples/ast_jit_vtrace.qz   # Direct AST-walking JIT (pc = node_id) via lib/vtrace_ast.qz
+./quartz --no-pe examples/lex_parse_vtrace.qz # Fused Lexer >>= Parser coroutine VMs via CPS `State` (lib/vtrace.qz)
 ./quartz examples/turtle.qz        # Logo / fractal geometry DSL
 ./quartz examples/raymarch.qz      # 3D SDF CSG & raymarcher DSL
 ./quartz examples/pipeline.qz      # push-based stream / query transducers
@@ -373,7 +378,7 @@ luajit bench/gen_log.lua > /tmp/access.log
 ./quartz examples/forth.qz         # Forth interpreter with register-pinned tailcall dispatch + PE
 ./quartz examples/forth_direct.qz  # direct-threaded Forth variant
 ./quartz examples/lua_vm.qz        # Lua 5.4.8 bytecode VM (+ examples/lua2qz.qz transpiler)
-./quartz --no-pe examples/lua55_meta.qz # Lua 5.5.1 .luac bytecode VM (@.freeze/@.jit_merge/@.promote)
+./quartz --no-pe examples/lua55_meta.qz # Lua 5.5.1 .luac bytecode VM (@.freeze/@.interpret/@.stable)
 ./quartz examples/quartz_rails.qz  # epoll-actor web framework + pull streams + ImmDB
 ./quartz examples/onebrc.qz        # Pure-Quartz 1BRC actor + tail-call parser
 ./quartz examples/futamura_staged.qz # staged Futamura projection walkthrough
@@ -397,8 +402,10 @@ luajit bench/awfy/run.lua 5        # all 14 AWFY benchmarks: interp, JIT, AOT vs
 - **[SPEC.md](SPEC.md)** — Normative QuartzVM & Quartz architecture specification (including Transition-1 symbolic PE, scope-stack GC, and §15 departures from the paper).
 - **[PE.md](PE.md)** — Design & conceptual walkthrough of Transition-1 symbolic stack-VM partial evaluation.
 - **[GC.md](GC.md)** — Design & proof notes for the `S0`/`S1` scope-stack escape analysis and destination specialization.
-- **[VM_GUIDE.md](VM_GUIDE.md)** — Practical guide ("Everything Is a VM with a `pc`") to turning interpreters, parsers, pipelines, and state machines into compiled loops with `@.freeze`, `@.jit_merge`, and `@.promote` (runnable companion: [examples/metatrace.qz](examples/metatrace.qz)).
-- **[METATRACE.md](METATRACE.md)** — Internal LBBV design for the unified `Region` engine (`vm/jit/region.qz`), Trie-Leaf multi-path SCC Version Cycles, Wave-2 `LOC_REG` & `RegGSlot` promotion, adaptive Pure-PE stepping, straight-line cycle AVX2 vectorization, `GuardTree(GT_VAL)`, and green state specialization.
+- **[VM_GUIDE.md](VM_GUIDE.md)** — Practical guide ("Everything Is a VM with a `pc`") to turning interpreters, parsers, pipelines, and state machines into compiled loops with `@.freeze`, `@.interpret`, and `@.stable` (runnable companion: [examples/metatrace.qz](examples/metatrace.qz)).
+- **[VTRACE_GUIDE.md](VTRACE_GUIDE.md)** — Practitioner guide to pure-Quartz **Version-Cycle Tracing** (`lib/vtrace.qz` + `lib/vtrace_ast.qz` -> `@.loadstring`): API reference (`vtrace.with`, `arity`, `stack`, `spec_type`), 5 VM modeling blueprints (register VM, `v.guard` polymorphic VM, virtual-stack Forth, native-stack PEG, direct AST walker), `cap` tuning, and benchmarks.
+- **[METATRACE.md](METATRACE.md)** & **[BACKWARD_RESIDUAL_LBBV.md](BACKWARD_RESIDUAL_LBBV.md)** — Internal LBBV design for Backward-Residual Loop Compilation (`vm/jit/loop.qz`), loop-gated `RecOp` capture, frame-slot & `LHeap` homing, `GuardTree(GT_VAL)`, and green state specialization.
+- **[CODEC.md](CODEC.md)** — Schema-driven binary codec showcase (`lib/codec.qz`) built on `@.freeze` + `@.interpret` with composable sinks.
 - **[immdb/IMMDB.md](immdb/IMMDB.md)** — Internals & persistence layout of the pure-Quartz Immix-on-mmap KV database ([`immdb/`](immdb/immdb.qz)).
 - **[vm/prelude/BOUNDARY.md](vm/prelude/BOUNDARY.md)** — C / Quartz runtime boundary (L0 `@core` leaves, L1 PE-staged resident prelude, `core_spec.qz`, and `VK_OBJ` virtual tables).
 
@@ -419,6 +426,7 @@ luajit bench/awfy/run.lua 5        # all 14 AWFY benchmarks: interp, JIT, AOT vs
 | `lib/immdb.qz`, `lib/query.qz` | Persistent Immix-on-mmap embedded KV database (CoW B+Tree, reader pins, GC/compaction) and staged columnar query compiler over `lib/immdb.qz` + `lib/staged.qz` (compiling to AVX2+FMA vectorized/fused loops) |
 | `lib/{diag,json,rpc,lsp}.qz` | Thin `@.obs` overlay/pretty-error wrapper (`lib/diag.qz`; engine in `vm/rt/diag.qz`), JSON codec, JSON-RPC 2.0 transport, and the incremental Quartz LSP server (`quartz lsp`) |
 | `lib/io.qz`, `lib/str.qz` | Idiomatic I/O (`Result` union `Ok`/`Err`, `with_file`, `with_pipe`, `exec`), lazy `@iter` zero-materialization `Stream` pipelines (`stream(src):map ...:filter ...:take n`), and string utilities (`split`, `split_iter`, `join`, `trim`, `build`) |
+| `lib/vtrace.qz`, `lib/vtrace_ast.qz` | Pure-Quartz Version-Cycle Tracer (`vtrace.make` / `vtrace.machine` / `vtrace.with`, `arity`, `stack`, `spec_type`) and zero-string AST-walking JIT library (`vtrace_ast.slot`, `define`, `fn`, `let ..w`, nested AST trees) -> `@.loadstring` ([VTRACE_GUIDE.md](VTRACE_GUIDE.md)) |
 | `lib/staged.qz` | First-class staged Quartz (`staged fun`, `staged.text`/`staged.file` -> hygienic `.qz`, `staged.jit` -> `@loadstring` live LBBV JIT) |
 | `lib/qasm.qz` | Dual-backend zero-string `.qasm` DSL (`qasm.text` -> `.qasm` for `qvm`, `qasm.jit` -> live `@micro` closures) |
 | `vm/main/{quartz,qvm}.qz` | The **Quartz (`quartz`)** CLI (`run` / `emit` / `check` / `lsp`, tier & PE/JIT options, embedded QuartzVM) and standalone **QuartzVM (`quartzvm` / `qvm`)** CLI (no front end linked) |

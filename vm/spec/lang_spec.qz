@@ -205,6 +205,46 @@ fun emit_hk_any ctx =
   ctx.hk_any = acc
 end
 
+fun hook_bit(name: str): int =
+  var i = 0
+  for i < HOOKS.len do
+    if HOOKS[i].name == name then return 1 << i end
+    i = i + 1
+  end
+  @.error ("unknown hook: " .. name)
+end
+
+fun compute_hk_any_mask () =
+  var m = 0
+  var i = 0
+  for i < HOOKS.len do
+    if HOOKS[i].in_any then m = m | (1 << i) end
+    i = i + 1
+  end
+  m
+end
+let HK_ANY_MASK = compute_hk_any_mask ()
+
+fun emit_hook_bit m out_var = c.within do
+  switch m[1]:
+    for bk in bucket_by_byte HOOKS 1 (do(h) h.name) do
+      case (char bk.ch) do
+        for h in bk.items do
+          if eq_tail strcmp m (h.name) 2 then out_var = u32 (hook_bit (h.name)); break () end
+        end
+      end
+    end
+    default do nil end
+  end
+end
+
+fun emit_apply_hook_mask ctx mask = c.within do
+  for h in HOOKS do
+    ctx[h.var_name] = int ((mask & u32 (hook_bit (h.name))) != u32 0)
+  end
+  ctx.hk_any = int ((mask & u32 HK_ANY_MASK) != u32 0)
+end
+
 let UNOP_FOLDS = [
   [ nk = "N_NEG",  prim = "PRIM_NEG" ],
   [ nk = "N_NOT",  prim = "PRIM_NOT" ],
@@ -229,5 +269,9 @@ let LANG_SPEC = [
   emit_str_in_set = emit_str_in_set,
   emit_lex_op = emit_lex_op,
   emit_scan_hooks = emit_scan_hooks,
-  emit_hk_any = emit_hk_any
+  emit_hk_any = emit_hk_any,
+  hook_bit = hook_bit,
+  HK_ANY_MASK = HK_ANY_MASK,
+  emit_hook_bit = emit_hook_bit,
+  emit_apply_hook_mask = emit_apply_hook_mask
 ]

@@ -1,0 +1,1540 @@
+-- vm/qir/lower.qz — Seam 2: QIR -> Wordcode + Exact Liveness, Register Allocation & LMARK Emission
+
+import lib.c
+import lib.c_arena
+import vm.kit.c_kit
+import vm.spec.abi
+import vm.spec.bc_spec
+import vm.spec.qir_spec
+
+fun emit_qir_lower () = c.within do
+  enum QHomeKind = [
+    QH_DEAD  = 0,
+    QH_STACK = 1,
+    QH_REG   = 2,
+    QH_FP    = 3,
+    QH_CONST = 4,
+    QH_HOOK  = 5,
+    QH_NOT   = 6
+  ]
+
+  inline static fun ql_skip_alloc(hk: u8): int =
+    int (hk == u8 QH_STACK or hk == u8 QH_CONST or hk == u8 QH_HOOK or hk == u8 QH_NOT)
+  end
+
+  struct QLoopSpan = [
+    start_nid = u32,
+    end_nid   = u32,
+    flags     = u8,
+    hdr_lbl   = int,
+    end_lbl   = int,
+    lm        = int
+  ]
+
+  struct QLower = [
+    fid         = int,
+    qb          = ptr QBuilder,
+    nslots      = int,
+    nnodes      = int,
+    words       = int,
+    nparams     = int,
+    nlocals     = int,
+    next_lbl    = int,
+    entry_lbl   = int,
+    live_in     = ptr u64,
+    live_out    = ptr u64,
+    adj         = ptr u64,
+    forbid      = ptr u8,
+    pin_fp      = ptr u8,
+    is_named    = ptr u8,
+    in_loop     = ptr u8,
+    def_cnt     = ptr u32,
+    use_cnt     = ptr u32,
+    def_nid     = ptr u32,
+    use_nid     = ptr u32,
+    first_nid   = ptr i32,
+    last_nid    = ptr i32,
+    weight      = ptr i64,
+    hint        = ptr i8,
+    hint_w      = ptr i64,
+    coal        = ptr i32,
+    coal_w      = ptr i64,
+    home_kind   = ptr u8,
+    home_idx    = ptr i32,
+    node_unw_w  = int,
+    node_unw    = ptr u16,
+    sc_top      = int,
+    sc_fp       = arr int 256,
+    sc_sid      = arr int 256,
+    brk_top     = int,
+    brk_hdr_lbl = arr int 256,
+    brk_end_lbl = arr int 256,
+    brk_is_loop = arr u8 256,
+    brk_lm      = arr int 256
+  ]
+
+  grow_vec LDbgs = LocalDbg
+  grow_vec U64s  = u64
+  grow_vec U32s  = u32
+  grow_vec U16s  = u16
+  grow_vec U8s   = u8
+  grow_vec I64s  = i64
+  grow_vec I32s  = i32
+  grow_vec I8s   = i8
+
+  inline static fun ql_bit_get(arr_p: ptr (const u64), row_words: int, row: int, s: int): int =
+    if s < 0 or arr_p == null then return 0 end
+    int ((arr_p[usize row * usize row_words + usize (s >> 6)] >> u64 (s & 63)) & u64 1)
+  end
+
+  inline static fun ql_bit_set(arr_p: ptr u64, row_words: int, row: int, s: int): void =
+    arr_p[usize row * usize row_words + usize (s >> 6)] =
+      arr_p[usize row * usize row_words + usize (s >> 6)] | (lit(u64, "1ull") << u64 (s & 63))
+  end
+
+  inline static fun ql_bit_clr(arr_p: ptr u64, row_words: int, row: int, s: int): void =
+    arr_p[usize row * usize row_words + usize (s >> 6)] =
+      arr_p[usize row * usize row_words + usize (s >> 6)] & ~(lit(u64, "1ull") << u64 (s & 63))
+  end
+
+  static fun ql_depth_weight(d: int): i64 =
+    var i64 w = i64 1
+    let lim = select(d < 5, d, 5)
+    for _ in range(0, lim) do w = w * i64 10 end
+    w
+  end
+
+  static fun prim_to_bc_bin(pr: int): int =
+    switch (pr):
+      case(PRIM_ADD)    do return BC_ADD_S end
+      case(PRIM_SUB)    do return BC_SUB_S end
+      case(PRIM_MUL)    do return BC_MUL_S end
+      case(PRIM_DIV)    do return BC_DIV_S end
+      case(PRIM_LT)     do return BC_LT_S end
+      case(PRIM_LE)     do return BC_LE_S end
+      case(PRIM_GT)     do return BC_GT_S end
+      case(PRIM_GE)     do return BC_GE_S end
+      case(PRIM_EQ)     do return BC_EQ_S end
+      case(PRIM_NE)     do return BC_NE_S end
+      case(PRIM_CONCAT) do return BC_CONCAT_S end
+      case(PRIM_MOD)    do return BC_MOD_S end
+      case(PRIM_BAND)   do return BC_BAND_S end
+      case(PRIM_BOR)    do return BC_BOR_S end
+      case(PRIM_BXOR)   do return BC_BXOR_S end
+      case(PRIM_SHL)    do return BC_SHL_S end
+      case(PRIM_SHR)    do return BC_SHR_S end
+      default           do return BC_ADD_S end
+    end
+    BC_ADD_S
+  end
+
+  inline static fun prim_is_cmp(pr: int): int =
+    int (pr == PRIM_LT or pr == PRIM_LE or pr == PRIM_GT or pr == PRIM_GE or pr == PRIM_EQ or pr == PRIM_NE)
+  end
+
+  static fun ql_new_lbl(ql: ptr QLower): int =
+    let l = ql.next_lbl
+    ql.next_lbl = l + 1
+    l
+  end
+
+  static fun ql_hint(ql: ptr QLower, s: int, reg: int, wt: i64): void =
+    if s < 0 or s >= ql.nslots or reg < 0 or reg >= 8 then return end
+    if wt > ql.hint_w[s] or ql.hint[s] < i8 0 then
+      ql.hint[s] = i8 reg
+      ql.hint_w[s] = wt
+    end
+  end
+
+  static fun ql_coal(ql: ptr QLower, a: int, b: int, wt: i64): void =
+    if a < 0 or b < 0 or a >= ql.nslots or b >= ql.nslots or a == b then return end
+    if wt > ql.coal_w[a] or ql.coal[a] < i32 0 then
+      ql.coal[a] = i32 b
+      ql.coal_w[a] = wt
+    end
+    if wt > ql.coal_w[b] or ql.coal[b] < i32 0 then
+      ql.coal[b] = i32 a
+      ql.coal_w[b] = wt
+    end
+  end
+
+  -- ==========================================================================
+  -- Stage 2A + 2B: Pre-pass (Scope Unwinds, Weights, Pinning) & Liveness
+  -- ==========================================================================
+  static fun ql_touch_use(ql: ptr QLower, nid: u32, s: u16, wt: i64, ldep: int): void =
+    let si = int s
+    if s == Q_NO_SLOT or si < 0 or si >= ql.nslots then return end
+    ql.use_cnt[si] = ql.use_cnt[si] + u32 1
+    ql.use_nid[si] = nid
+    ql.weight[si] = ql.weight[si] + wt
+    if ldep > 0 then ql.in_loop[si] = u8 1 end
+    if ql.first_nid[si] < i32 0 or i32 nid < ql.first_nid[si] then ql.first_nid[si] = i32 nid end
+    if i32 nid > ql.last_nid[si] then ql.last_nid[si] = i32 nid end
+  end
+
+  static fun ql_touch_def(ql: ptr QLower, nid: u32, s: u16, wt: i64, ldep: int): void =
+    let si = int s
+    if s == Q_NO_SLOT or si < 0 or si >= ql.nslots then return end
+    ql.def_cnt[si] = ql.def_cnt[si] + u32 1
+    ql.def_nid[si] = nid
+    ql.weight[si] = ql.weight[si] + wt
+    if ldep > 0 then ql.in_loop[si] = u8 1 end
+    if ql.first_nid[si] < i32 0 or i32 nid < ql.first_nid[si] then ql.first_nid[si] = i32 nid end
+    if i32 nid > ql.last_nid[si] then ql.last_nid[si] = i32 nid end
+  end
+
+  static fun ql_prescan_range(ql: ptr QLower, lo: u32, hi: u32, ldep: int, wt: i64,
+                              sc_stk: ptr u16, sc_dep: int): void =
+    let qb = ql.qb
+    var u32 i = lo
+    for i < hi do
+      let n = ref (qb.nodes[i])
+      let op = int (n.op)
+      let fl = int (qir_info[op].flags)
+
+      -- Defs
+      if (fl & QF_WRITES_DST) != 0 then ql_touch_def(ql, i, n.dst, wt, ldep)
+      else if (fl & QF_DST_OPT) != 0 and n.dst != Q_NO_SLOT then ql_touch_def(ql, i, n.dst, wt, ldep)
+      else if (fl & QF_WRITES_MULTI) != 0 then
+        for k in range(0, int (n.flags)) do ql_touch_def(ql, i, u16 (int (n.dst) + k), wt, ldep) end
+      end
+      if (fl & QF_B_DST_OPT) != 0 and n.b != Q_NO_SLOT then ql_touch_def(ql, i, n.b, wt, ldep) end
+
+      -- Explicit uses
+      if (fl & QF_A_SLOT) != 0 then ql_touch_use(ql, i, n.a, wt, ldep) end
+      if (fl & QF_B_SLOT) != 0 then ql_touch_use(ql, i, n.b, wt, ldep) end
+      if (fl & QF_C_SLOT) != 0 then ql_touch_use(ql, i, u16 (n.c), wt, ldep) end
+      if (fl & QF_USES_ARGS) != 0 and qb.args != null then
+        for k in range(u32 0, u32 (n.b)) do
+          let aslot = qb.args[u32 (n.a) + k]
+          if aslot != Q_NO_SLOT then ql_touch_use(ql, i, aslot, wt, ldep) end
+        end
+      end
+
+      -- ABI & Coalescing hints
+      if op == Q_CALL_S or op == Q_CALL or op == Q_TAIL_S or op == Q_TAIL then
+        let is_self = int (op == Q_TAIL_S and n.c == Q_END)
+        for k in range(u32 0, u32 (n.b)) do
+          let aslot = int (qb.args[u32 (n.a) + k])
+          if is_self != 0 then
+            if k < u32 (ql.nparams) then ql_coal(ql, aslot, int k, wt * i64 4) end
+          else if k < u32 8 then
+            ql_hint(ql, aslot, int k, wt)
+          end
+        end
+        if (op == Q_CALL_S or op == Q_CALL) and n.flags > u8 0 and n.dst != Q_NO_SLOT then
+          ql_hint(ql, int (n.dst), 0, wt)
+        end
+      else if op == Q_RET then
+        for k in range(u32 0, u32 (n.b)) do
+          if k < u32 8 then ql_hint(ql, int (qb.args[u32 (n.a) + k]), int k, wt) end
+        end
+      else if op == Q_MOV then
+        ql_coal(ql, int (n.dst), int (n.a), wt)
+      else if op == Q_BINI then
+        if int (n.flags) == PRIM_ADD or int (n.flags) == PRIM_SUB then
+          ql_coal(ql, int (n.dst), int (n.a), wt * i64 2)
+        end
+      end
+
+      -- Scope pinning and unwind mark uses
+      if op == Q_SCOPE then
+        if int (n.dst) < ql.nslots then ql.pin_fp[n.dst] = u8 1 end
+        if sc_dep < 256 then sc_stk[sc_dep] = n.dst end
+        ql_prescan_range(ql, i + u32 1, n.c - u32 1, ldep, wt, sc_stk, sc_dep + 1)
+        ql_touch_use(ql, n.c - u32 1, n.dst, wt, ldep)
+        i = n.c
+        continue ()
+      else if op == Q_BREAK or op == Q_CONT or op == Q_RET or op == Q_RET_PASS or op == Q_TAIL_S or op == Q_TAIL then
+        let unw = int (n.flags)
+        let cap = select(unw < ql.node_unw_w, unw, ql.node_unw_w)
+        let row = usize i * usize (ql.node_unw_w)
+        for u in range(0, cap) do
+          let ms = sc_stk[sc_dep - 1 - u]
+          ql.node_unw[row + usize u] = ms
+          ql_touch_use(ql, i, ms, wt, ldep)
+        end
+      end
+
+      if op == Q_IF then
+        let eid = qir_if_else n[0]
+        let wt_if = select(wt > i64 2, wt >> 1, i64 1)
+        if eid > i + u32 1 then ql_prescan_range(ql, i + u32 1, eid, ldep, wt_if, sc_stk, sc_dep) end
+        if eid < n.c then ql_prescan_range(ql, eid, n.c, ldep, wt_if, sc_stk, sc_dep) end
+        i = n.c
+      else if op == Q_LOOP then
+        let wt_lp = select(wt < i64 100000, wt * i64 10, i64 100000)
+        if i + u32 1 < n.c then ql_prescan_range(ql, i + u32 1, n.c, ldep + 1, wt_lp, sc_stk, sc_dep) end
+        i = n.c
+      else if op == Q_BLOCK then
+        if i + u32 1 < n.c then ql_prescan_range(ql, i + u32 1, n.c, ldep, wt, sc_stk, sc_dep) end
+        i = n.c
+      else
+        i = i + u32 1
+      end
+    end
+  end
+
+  static fun ql_analyze(ql: ptr QLower): void =
+    let qb = ql.qb
+    let nn = ql.nnodes
+    let ns = ql.nslots
+    let words = ql.words
+    for s in range(0, ns) do
+      ql.first_nid[s] = i32 (-1); ql.last_nid[s] = i32 (-1)
+      ql.hint[s] = i8 (-1); ql.coal[s] = i32 (-1)
+    end
+    for p in range(0, ql.nparams) do
+      ql.first_nid[p] = i32 0; ql.last_nid[p] = i32 0
+      ql_hint(ql, p, p, i64 1000000)
+    end
+
+    if nn == 0 then return end
+    var (arr u16 256) sc_stk = zero
+    for nid in range(0, nn) do
+      for k in range(0, ql.node_unw_w) do ql.node_unw[usize nid * usize (ql.node_unw_w) + usize k] = Q_NO_SLOT end
+    end
+    ql_prescan_range(ql, u32 0, u32 nn, 0, i64 1, sc_stk, 0)
+
+    if ns == 0 then return end
+    -- Reverse structured fixed-point liveness (`live_in` / `live_out`)
+    activity S0:
+      var n_in = tmp U64s words
+      var n_out = tmp U64s words
+      n_in:resize_zero words; n_out:resize_zero words
+      var int changed = 1
+      for changed != 0 do
+        changed = 0
+        var int idx = nn - 1
+        for idx >= 0 do
+          let i = u32 idx
+          let n = ref (qb.nodes[i])
+          let op = int (n.op)
+          let fl = int (qir_info[op].flags)
+          for w in range(0, words) do n_out[w] = u64 0 end
+
+          if op == Q_IF then
+            let eid = qir_if_else n[0]
+            let end_id = n.c
+            let tt = select(eid > i + u32 1, i + u32 1, n.next)
+            let ft = select(eid < end_id, eid, n.next)
+            if tt < u32 nn then
+              for w in range(0, words) do n_out[w] = n_out[w] | ql.live_in[usize tt * usize words + usize w] end
+            end
+            if ft < u32 nn then
+              for w in range(0, words) do n_out[w] = n_out[w] | ql.live_in[usize ft * usize words + usize w] end
+            end
+          else if (fl & QF_TERM) != 0 and op != Q_BREAK and op != Q_CONT then
+            nil
+          else if n.next < u32 nn then
+            for w in range(0, words) do n_out[w] = ql.live_in[usize (n.next) * usize words + usize w] end
+          end
+
+          let ob = usize idx * usize words
+          for w in range(0, words) do
+            if ql.live_out[ob + usize w] != n_out[w] then ql.live_out[ob + usize w] = n_out[w]; changed = 1 end
+            n_in[w] = n_out[w]
+          end
+
+          -- in = (out \ def) U use
+          if (fl & QF_WRITES_DST) != 0 and int (n.dst) < ns then
+            ql_bit_clr(n_in.data, words, 0, int (n.dst))
+          else if (fl & QF_DST_OPT) != 0 and n.dst != Q_NO_SLOT and int (n.dst) < ns then
+            ql_bit_clr(n_in.data, words, 0, int (n.dst))
+          else if (fl & QF_WRITES_MULTI) != 0 then
+            for k in range(0, int (n.flags)) do
+              let ds = int (n.dst) + k
+              if ds < ns then ql_bit_clr(n_in.data, words, 0, ds) end
+            end
+          end
+          if (fl & QF_B_DST_OPT) != 0 and n.b != Q_NO_SLOT and int (n.b) < ns then
+            ql_bit_clr(n_in.data, words, 0, int (n.b))
+          end
+
+          if (fl & QF_A_SLOT) != 0 and int (n.a) < ns then
+            ql_bit_set(n_in.data, words, 0, int (n.a))
+          end
+          if (fl & QF_B_SLOT) != 0 and int (n.b) < ns then
+            ql_bit_set(n_in.data, words, 0, int (n.b))
+          end
+          if (fl & QF_C_SLOT) != 0 and n.c < u32 ns then
+            ql_bit_set(n_in.data, words, 0, int (n.c))
+          end
+          if (fl & QF_USES_ARGS) != 0 and qb.args != null then
+            for k in range(u32 0, u32 (n.b)) do
+              let sl = qb.args[u32 (n.a) + k]
+              if sl != Q_NO_SLOT and int sl < ns then ql_bit_set(n_in.data, words, 0, int sl) end
+            end
+          end
+          if op == Q_BREAK or op == Q_CONT or op == Q_RET or op == Q_RET_PASS or op == Q_TAIL_S or op == Q_TAIL then
+            let row = usize idx * usize (ql.node_unw_w)
+            let cap = select(int (n.flags) < ql.node_unw_w, int (n.flags), ql.node_unw_w)
+            for u in range(0, cap) do
+              let ms = ql.node_unw[row + usize u]
+              if ms != Q_NO_SLOT and int ms < ns then ql_bit_set(n_in.data, words, 0, int ms) end
+            end
+          end
+
+          for w in range(0, words) do
+            if ql.live_in[ob + usize w] != n_in[w] then ql.live_in[ob + usize w] = n_in[w]; changed = 1 end
+          end
+          idx = idx - 1
+        end
+      end
+
+      -- Extend live ranges for slots live-in at loop headers across `[L, L.c)` and forbid call clobbers from `live_out`
+      for nid in range(0, nn) do
+        let n = ref (qb.nodes[nid])
+        let op = int (n.op)
+        if op == Q_LOOP then
+          let end_id = select(i32 (n.c) <= i32 nn, i32 (n.c) - 1, i32 (nn - 1))
+          for w in range(0, words) do
+            var u64 bits = ql.live_in[usize nid * usize words + usize w]
+            var int b = 0
+            for bits != u64 0 and b < 64 do
+              if (bits & u64 1) != u64 0 then
+                let s = w * 64 + b
+                if s < ns then
+                  if ql.first_nid[s] < i32 0 or i32 nid < ql.first_nid[s] then ql.first_nid[s] = i32 nid end
+                  if end_id > ql.last_nid[s] then ql.last_nid[s] = end_id end
+                end
+              end
+              bits = bits >> u64 1
+              b = b + 1
+            end
+          end
+        end
+        if op == Q_CALL_S or op == Q_CALL then
+          let na = int (n.b)
+          let mask = u8 ((((u32 1 << u32 na) - u32 1) | u32 1) & u32 255)
+          -- Forbid clobbered regs only to slots live_out[nid] \ def(nid)
+          let d0 = select(n.flags > u8 0 and n.dst != Q_NO_SLOT, int (n.dst), -1)
+          let d1 = select(n.flags > u8 0 and n.dst != Q_NO_SLOT, int (n.dst) + int (n.flags), -1)
+          for w in range(0, words) do
+            var u64 bits = ql.live_out[usize nid * usize words + usize w]
+            var int b = 0
+            for bits != u64 0 and b < 64 do
+              if (bits & u64 1) != u64 0 then
+                let s = w * 64 + b
+                if s < ns and not (d0 >= 0 and s >= d0 and s < d1) then
+                  ql.forbid[s] = ql.forbid[s] | mask
+                end
+              end
+              bits = bits >> u64 1
+              b = b + 1
+            end
+          end
+        end
+      end
+    end
+  end
+
+  -- ==========================================================================
+  -- Stage 2C: Sound `HOME_STACK` Promotion & Exact Graph Coloring (`qir_regalloc`)
+  -- ==========================================================================
+  static fun op_is_stack_producer(op: int): int =
+    int (op == Q_LIT or op == Q_INT or op == Q_CONST or op == Q_MOV or
+         op == Q_BIN or op == Q_BINI or op == Q_UN or
+         op == Q_GETG or op == Q_GETU or op == Q_GETF or op == Q_GETI or
+         op == Q_IS or op == Q_NRETS)
+  end
+
+  static fun op_is_2op_consumer(op: int): int =
+    int (op == Q_BIN or op == Q_GETI or op == Q_SETF or op == Q_PUSH or op == Q_CHECK or op == Q_IS)
+  end
+
+  static fun prev_emit_nid(ql: ptr QLower, nid: int): int =
+    let qb = ql.qb
+    var int k = nid - 1
+    for k >= 0 do
+      let kn = ref (qb.nodes[k])
+      if kn.next != u32 (k + 1) then return -1 end
+      let kop = int (kn.op)
+      if (kop == Q_LIT or kop == Q_INT or kop == Q_CONST) and
+         int (kn.dst) < ql.nslots and ql.home_kind[kn.dst] == u8 QH_CONST then
+        k = k - 1
+      else
+        return k
+      end
+    end
+    -1
+  end
+
+  static fun ql_try_promote_stack(ql: ptr QLower): void =
+    let qb = ql.qb
+    let nn = ql.nnodes
+    let ns = ql.nslots
+    let words = ql.words
+    for s in range(0, ns) do
+      ql.home_kind[s] = u8 QH_DEAD
+      ql.home_idx[s] = i32 (-1)
+    end
+    for p in range(0, ql.nparams) do ql.home_kind[p] = u8 QH_REG end
+    for s in range(ql.nparams, ns) do
+      if ql.pin_fp[s] == u8 0 and ql.is_named[s] == u8 0 and
+         ql.def_cnt[s] == u32 1 and ql.use_cnt[s] >= u32 1 then
+        let dn = ql.def_nid[s]
+        let dop = int (qb.nodes[dn].op)
+        if dop == Q_LIT or dop == Q_INT or dop == Q_CONST then
+          ql.home_kind[s] = u8 QH_CONST
+          ql.home_idx[s] = i32 dn
+        end
+      end
+    end
+
+    for hi in range(0, nn - 4) do
+      let n0 = ref (qb.nodes[hi])
+      if int (n0.op) != Q_GETF or n0.c != SYM_META then continue () end
+      let n1 = ref (qb.nodes[hi + 1])
+      if int (n1.op) != Q_LIT or n1.flags != u8 QLIT_FALSE then continue () end
+      let n2 = ref (qb.nodes[hi + 2])
+      if int (n2.op) != Q_IF or qir_if_else (n2[0]) != u32 (hi + 4) or n2.c != u32 (hi + 4) then continue () end
+      let n3 = ref (qb.nodes[hi + 3])
+      if int (n3.op) != Q_GETF then continue () end
+      let n4 = ref (qb.nodes[hi + 4])
+      if int (n4.op) != Q_IF then continue () end
+      let meta = int (n0.dst)
+      let cond = int (n1.dst)
+      if meta != cond and int (n2.a) == meta and int (n3.dst) == cond and int (n3.a) == meta and int (n4.a) == cond and
+         meta >= ql.nparams and cond >= ql.nparams and meta < ns and cond < ns and
+         ql.pin_fp[meta] == u8 0 and ql.is_named[meta] == u8 0 and ql.home_kind[meta] != u8 QH_CONST and
+         ql.pin_fp[cond] == u8 0 and ql.is_named[cond] == u8 0 and ql.home_kind[cond] != u8 QH_CONST and
+         ql.def_cnt[meta] == u32 1 and ql.use_cnt[meta] == u32 2 and
+         ql.def_cnt[cond] == u32 2 and ql.use_cnt[cond] == u32 1 and
+         ql_bit_get(ql.live_out, words, hi + 4, meta) == 0 and
+         ql_bit_get(ql.live_out, words, hi + 4, cond) == 0 then
+        ql.home_kind[meta] = u8 QH_HOOK
+        ql.home_kind[cond] = u8 QH_HOOK
+      end
+    end
+
+    fun eligible_single s = c.within do
+      let sv = s
+      if sv >= ql.nparams and ql.pin_fp[sv] == u8 0 and ql.is_named[sv] == u8 0 and
+         ql_skip_alloc (ql.home_kind[sv]) == 0 and
+         ql.def_cnt[sv] == u32 1 and ql.use_cnt[sv] == u32 1 then
+        let d = ql.def_nid[sv]
+        let u = ql.use_nid[sv]
+        if u > d and u < u32 nn and op_is_stack_producer (int (qb.nodes[d].op)) != 0 and
+           ql_bit_get(ql.live_out, words, int u, sv) == 0 then 1 else 0 end
+      else 0 end
+    end
+
+    for uid in range(1, nn) do
+      let un = ref (qb.nodes[uid])
+      let uop = int (un.op)
+      let p1 = prev_emit_nid(ql, uid)
+      if p1 < 0 then continue () end
+      -- 2-op LIFO contiguous pair: `(p2 -> u.a, p1 -> u.b)` skipping elided QH_CONST nodes
+      if op_is_2op_consumer uop != 0 then
+        let p2 = prev_emit_nid(ql, p1)
+        let sa = int (un.a); let sb = int (un.b)
+        if p2 >= 0 and sa != sb and eligible_single sa != 0 and eligible_single sb != 0 and
+           ql.def_nid[sa] == u32 p2 and ql.def_nid[sb] == u32 p1 and
+           ql.home_kind[sa] != u8 QH_STACK and ql.home_kind[sb] != u8 QH_STACK then
+          -- Ensure `p2` did not already depend on its predecessor being on stack
+          var int sa_uses_prev = 0
+          let dan = ref (qb.nodes[p2])
+          let dafl = int (qir_info[int (dan.op)].flags)
+          if (dafl & QF_A_SLOT) != 0 and ql.home_kind[dan.a] == u8 QH_STACK then sa_uses_prev = 1 end
+          if (dafl & QF_B_SLOT) != 0 and ql.home_kind[dan.b] == u8 QH_STACK then sa_uses_prev = 1 end
+          if sa_uses_prev == 0 then
+            ql.home_kind[sa] = u8 QH_STACK
+            ql.home_kind[sb] = u8 QH_STACK
+            continue ()
+          end
+        end
+      end
+      -- Collapse `Q_UN(PRIM_NOT) -> Q_IF` into `QH_NOT` (`BC_JT`)
+      if uop == Q_IF then
+        let ncand = int (un.a)
+        if ncand >= 0 and eligible_single ncand != 0 and ql.def_nid[ncand] == u32 p1 then
+          let pn = ref (qb.nodes[p1])
+          if int (pn.op) == Q_UN and int (pn.flags) == PRIM_NOT then
+            ql.home_kind[ncand] = u8 QH_NOT
+            let p2 = prev_emit_nid(ql, p1)
+            let x = int (pn.a)
+            if p2 >= 0 and x >= 0 and eligible_single x != 0 and ql.def_nid[x] == u32 p2 and
+               ql_skip_alloc (ql.home_kind[x]) == 0 then
+              ql.home_kind[x] = u8 QH_STACK
+            end
+            continue ()
+          end
+        end
+      end
+      -- Single immediate producer at `p1`: leftmost / sole operand of `un`
+      var int cand = -1
+      if uop == Q_IF or uop == Q_UN or uop == Q_BINI or uop == Q_SETG or uop == Q_PRINT or
+         uop == Q_GETF or uop == Q_ITER or uop == Q_HOLE or uop == Q_MOV then
+        cand = int (un.a)
+      else if uop == Q_CALL or uop == Q_TAIL then
+        cand = int (un.c)
+      else if op_is_2op_consumer uop != 0 then
+        if int (un.a) != int (un.b) then cand = int (un.a) end
+      else if uop == Q_SETI then
+        if int (un.a) != int (un.b) and u32 (un.a) != un.c then cand = int (un.a) end
+      else if uop == Q_CALL_S or uop == Q_RET or (uop == Q_TAIL_S and un.c != Q_END) then
+        if un.b == u16 1 and qb.args != null and qb.args[un.a] != Q_NO_SLOT then
+          cand = int (qb.args[un.a])
+        end
+      end
+      if cand >= 0 and eligible_single cand != 0 and ql.def_nid[cand] == u32 p1 and ql.home_kind[cand] != u8 QH_STACK then
+        ql.home_kind[cand] = u8 QH_STACK
+      end
+    end
+  end
+
+  static fun ql_add_edge(ql: ptr QLower, a: int, b: int): void =
+    if a == b or a < 0 or b < 0 or a >= ql.nslots or b >= ql.nslots then return end
+    if ql.adj != null then
+      ql_bit_set(ql.adj, ql.words, a, b)
+      ql_bit_set(ql.adj, ql.words, b, a)
+    end
+  end
+
+  static fun ql_slots_conflict(ql: ptr QLower, a: int, b: int): int =
+    if a == b then return 0 end
+    if ql.adj != null then
+      return ql_bit_get(ql.adj, ql.words, a, b)
+    end
+    let fa = ql.first_nid[a]; let la = ql.last_nid[a]
+    let fb = ql.first_nid[b]; let lb = ql.last_nid[b]
+    if fa < i32 0 or fb < i32 0 then return 0 end
+    int (la >= fb and lb >= fa)
+  end
+
+  static fun ql_regalloc(ql: ptr QLower): void =
+    let qb = ql.qb
+    let nn = ql.nnodes
+    let ns = ql.nslots
+    let words = ql.words
+    if ns == 0 then ql.nlocals = 0; return end
+
+    ql_try_promote_stack ql
+
+    -- Determine which slots are actually live / needed (keep params, pin_fp, and non-stack used/defined slots)
+    activity S0:
+      var need = tmp U8s ns
+      need:resize_zero ns
+      for p in range(0, ql.nparams) do need[p] = u8 1 end
+      for s in range(0, ns) do
+        if ql_skip_alloc (ql.home_kind[s]) != 0 then continue () end
+        if ql.pin_fp[s] != u8 0 or ql.use_cnt[s] > u32 0 then
+          need[s] = u8 1
+        end
+      end
+
+      -- Slots live-in at node 0 are alive from entry (`first_nid = 0`) and interfere with params and each other
+      if nn > 0 then
+        for w in range(0, words) do
+          var u64 bits = ql.live_in[usize w]
+          var int b = 0
+          for bits != u64 0 and b < 64 do
+            if (bits & u64 1) != u64 0 then
+              let s = w * 64 + b
+              if s < ns and ql_skip_alloc (ql.home_kind[s]) == 0 then
+                ql.first_nid[s] = i32 0
+                if ql.last_nid[s] < i32 0 then ql.last_nid[s] = i32 0 end
+              end
+            end
+            bits = bits >> u64 1
+            b = b + 1
+          end
+        end
+      end
+
+      -- Build exact interference bitmatrix (`ns <= 1024`)
+      if ql.adj != null then
+        for i in range(0, ql.nparams) do
+          for j in range(i + 1, ql.nparams) do ql_add_edge(ql, i, j) end
+        end
+        if nn > 0 then
+          for w in range(0, words) do
+            var u64 bits = ql.live_in[usize w]
+            var int b = 0
+            for bits != u64 0 and b < 64 do
+              if (bits & u64 1) != u64 0 then
+                let s = w * 64 + b
+                if s < ns and ql_skip_alloc (ql.home_kind[s]) == 0 then
+                  for p in range(0, ql.nparams) do ql_add_edge(ql, p, s) end
+                  for w2 in range(w, words) do
+                    var u64 b2v = ql.live_in[usize w2]
+                    var int b2 = 0
+                    for b2v != u64 0 and b2 < 64 do
+                      if (b2v & u64 1) != u64 0 then
+                        let s2 = w2 * 64 + b2
+                        if s2 > s and s2 < ns and ql_skip_alloc (ql.home_kind[s2]) == 0 then
+                          ql_add_edge(ql, s, s2)
+                        end
+                      end
+                      b2v = b2v >> u64 1
+                      b2 = b2 + 1
+                    end
+                  end
+                end
+              end
+              bits = bits >> u64 1
+              b = b + 1
+            end
+          end
+        end
+        for nid in range(0, nn) do
+          let n = ref (qb.nodes[nid])
+          let op = int (n.op)
+          let fl = int (qir_info[op].flags)
+          var (arr int 9) defs = zero
+          var int nd = 0
+          if (fl & QF_WRITES_DST) != 0 and int (n.dst) < ns and ql_skip_alloc (ql.home_kind[n.dst]) == 0 then
+            defs[nd] = int (n.dst); nd = nd + 1
+          else if (fl & QF_DST_OPT) != 0 and n.dst != Q_NO_SLOT and int (n.dst) < ns and ql_skip_alloc (ql.home_kind[n.dst]) == 0 then
+            defs[nd] = int (n.dst); nd = nd + 1
+          else if (fl & QF_WRITES_MULTI) != 0 then
+            for k in range(0, int (n.flags)) do
+              let ds = int (n.dst) + k
+              if ds < ns and ql_skip_alloc (ql.home_kind[ds]) == 0 and nd < 9 then defs[nd] = ds; nd = nd + 1 end
+            end
+          end
+          if (fl & QF_B_DST_OPT) != 0 and n.b != Q_NO_SLOT and int (n.b) < ns and ql_skip_alloc (ql.home_kind[n.b]) == 0 and nd < 9 then
+            defs[nd] = int (n.b); nd = nd + 1
+          end
+          for di in range(0, nd) do
+            let d = defs[di]
+            for dj in range(di + 1, nd) do ql_add_edge(ql, d, defs[dj]) end
+            for w in range(0, words) do
+              var u64 bits = ql.live_out[usize nid * usize words + usize w]
+              var int b = 0
+              for bits != u64 0 and b < 64 do
+                if (bits & u64 1) != u64 0 then
+                  let t = w * 64 + b
+                  if t < ns and t != d and ql_skip_alloc (ql.home_kind[t]) == 0 then ql_add_edge(ql, d, t) end
+                end
+                bits = bits >> u64 1
+                b = b + 1
+              end
+            end
+          end
+        end
+      end
+
+      -- Unified loop priority: LOOP (2B+) > PARAM (1B+) > LOCAL, scaled by branch/depth weight with param tiebreaker
+      var prio = tmp I64s ns
+      var order = tmp I32s ns
+      prio:resize_zero ns; order:resize_zero ns
+      var int no = 0
+      for s in range(0, ns) do
+        if need[s] == u8 0 then continue () end
+        let tier = select(ql.in_loop[s] != u8 0, i64 2000000000, select(s < ql.nparams, i64 1000000000, i64 0))
+        let wcl = select(ql.weight[s] > i64 250000000, i64 250000000, ql.weight[s])
+        let pbonus = select(s < ql.nparams, i64 1, i64 0)
+        prio[s] = tier + wcl * i64 2 + pbonus
+        order[no] = i32 s
+        no = no + 1
+      end
+
+      -- Insertion sort descending by `prio[s]`
+      for idx in range(1, no) do
+        let key = order[idx]
+        let kp = prio[key]
+        var int j = idx - 1
+        for j >= 0 and prio[order[j]] < kp do
+          order[j + 1] = order[j]
+          j = j - 1
+        end
+        order[j + 1] = key
+      end
+
+      var (arr int 8) max_fp_mark = zero
+      raw.stmt ("(void)" .. max_fp_mark._c .. ";")
+      var int nfp_used = 0
+      var fp_busy = tmp U64s 4
+      fp_busy:resize_zero 4
+
+      for idx in range(0, no) do
+        let s = int (order[idx])
+        var int chosen_reg = -1
+        if ql.pin_fp[s] == u8 0 then
+          var int rbusy = int (ql.forbid[s])
+          for j in range(0, idx) do
+            let t = int (order[j])
+            if ql.home_kind[t] == u8 QH_REG and ql_slots_conflict(ql, s, t) != 0 then
+              rbusy = rbusy | (1 << int (ql.home_idx[t]))
+            end
+          end
+          let cp = int (ql.coal[s])
+          if cp >= 0 and ql.home_kind[cp] == u8 QH_REG then
+            let cr = int (ql.home_idx[cp])
+            if (rbusy & (1 << cr)) == 0 then chosen_reg = cr end
+          end
+          if chosen_reg < 0 and ql.hint[s] >= i8 0 then
+            let hr = int (ql.hint[s])
+            if (rbusy & (1 << hr)) == 0 then chosen_reg = hr end
+          end
+          if chosen_reg < 0 then
+            for r in range(0, 8) do
+              if (rbusy & (1 << r)) == 0 then chosen_reg = r; break () end
+            end
+          end
+        end
+
+        if chosen_reg >= 0 then
+          ql.home_kind[s] = u8 QH_REG
+          ql.home_idx[s] = i32 chosen_reg
+        else
+          for wi in range(0, 4) do fp_busy[wi] = u64 0 end
+          for j in range(0, idx) do
+            let t = int (order[j])
+            if ql.home_kind[t] == u8 QH_FP and ql_slots_conflict(ql, s, t) != 0 then
+              let fl = int (ql.home_idx[t])
+              if fl >= 0 and fl < 256 then
+                fp_busy[fl >> 6] = fp_busy[fl >> 6] | (lit(u64, "1ull") << u64 (fl & 63))
+              end
+            end
+          end
+          var int lslot = 0
+          for lslot < int MAX_LOCALS do
+            if (fp_busy[lslot >> 6] & (lit(u64, "1ull") << u64 (lslot & 63))) == u64 0 then break () end
+            lslot = lslot + 1
+          end
+          if lslot >= int MAX_LOCALS then
+            asm_die("function '%s' needs more than %d locals", asm_fn_name (ql.fid), int MAX_LOCALS)
+          end
+          ql.home_kind[s] = u8 QH_FP
+          ql.home_idx[s] = i32 lslot
+          if lslot + 1 > nfp_used then nfp_used = lslot + 1 end
+        end
+      end
+      ql.nlocals = nfp_used
+    end
+  end
+
+  -- ==========================================================================
+  -- Stage 2D: Wordcode Instruction Selection & Authoritative LMARK Emission
+  -- ==========================================================================
+  static fun emit_push_val_const(fid: int, v: Val): void =
+    if v == V_NIL then asm_fn_op(fid, BC_PUSH_NIL, i32 0)
+    else if v == V_TRUE then asm_fn_op(fid, BC_PUSH_TRUE, i32 0)
+    else if v == V_FALSE then asm_fn_op(fid, BC_PUSH_FALSE, i32 0)
+    else if is_int v and as_int v >= i32 (-32768) and as_int v <= i32 32767 then asm_fn_op(fid, BC_PUSH_I, as_int v)
+    else asm_fn_op(fid, BC_PUSH_K, i32 (asm_fn_const_val(fid, v))) end
+  end
+
+  inline static fun ql_lit_val(lk: int): Val =
+    select(lk == QLIT_NIL, V_NIL, select(lk == QLIT_FALSE, V_FALSE, V_TRUE))
+  end
+
+  static fun emit_push_const_nid(ql: ptr QLower, nid: int): void =
+    let cn = ref (ql.qb.nodes[nid])
+    let op = int (cn.op)
+    if op == Q_LIT then
+      emit_push_val_const(ql.fid, ql_lit_val (int (cn.flags)))
+    else if op == Q_INT then
+      emit_push_val_const(ql.fid, mk_int (i32 (cn.c)))
+    else
+      asm_fn_op(ql.fid, BC_PUSH_K, i32 (cn.c))
+    end
+  end
+
+  static fun emit_load_const_nid_into(ql: ptr QLower, dk: int, di: int, nid: int): void =
+    if dk == QH_DEAD then return end
+    if dk == QH_STACK then emit_push_const_nid(ql, nid); return end
+    let cn = ref (ql.qb.nodes[nid])
+    let op = int (cn.op)
+    let fid = ql.fid
+    if dk == QH_REG then
+      if op == Q_INT then
+        let iv = i32 (cn.c)
+        if iv >= i32 (-32768) and iv <= i32 32767 then
+          asm_fn_opr(fid, BC_MOVI_R, di, iv)
+        else
+          asm_fn_opr(fid, BC_MOVK_R, di, i32 (asm_fn_const_val(fid, mk_int iv)))
+        end
+      else if op == Q_LIT then
+        asm_fn_opr(fid, BC_MOVK_R, di, i32 (asm_fn_const_val(fid, ql_lit_val (int (cn.flags)))))
+      else
+        asm_fn_opr(fid, BC_MOVK_R, di, i32 (cn.c))
+      end
+      return
+    end
+    emit_push_const_nid(ql, nid)
+    asm_fn_op(fid, BC_POP_L, i32 di)
+  end
+
+  static fun emit_push_slot(ql: ptr QLower, s: u16): void =
+    if s == Q_NO_SLOT or int s >= ql.nslots then asm_fn_op(ql.fid, BC_PUSH_NIL, i32 0); return end
+    let hk = int (ql.home_kind[s])
+    let hi = int (ql.home_idx[s])
+    if hk == QH_STACK then return
+    else if hk == QH_CONST then emit_push_const_nid(ql, hi)
+    else if hk == QH_REG then asm_fn_opr(ql.fid, BC_PUSH_R, hi, i32 0)
+    else if hk == QH_FP then asm_fn_op(ql.fid, BC_PUSH_L, i32 hi)
+    else asm_fn_op(ql.fid, BC_PUSH_NIL, i32 0) end
+  end
+
+  static fun emit_store_tos(ql: ptr QLower, s: u16): void =
+    if s == Q_NO_SLOT or int s >= ql.nslots then asm_fn_op(ql.fid, BC_DROP, i32 0); return end
+    let hk = int (ql.home_kind[s])
+    let hi = int (ql.home_idx[s])
+    if hk == QH_STACK then return
+    else if hk == QH_REG then asm_fn_opr(ql.fid, BC_POP_R, hi, i32 0)
+    else if hk == QH_FP then asm_fn_op(ql.fid, BC_POP_L, i32 hi)
+    else asm_fn_op(ql.fid, BC_DROP, i32 0) end
+  end
+
+  static fun emit_load_const_into(ql: ptr QLower, dst: u16, v: Val): void =
+    if dst == Q_NO_SLOT or int dst >= ql.nslots then return end
+    let hk = int (ql.home_kind[dst])
+    let hi = int (ql.home_idx[dst])
+    if hk == QH_DEAD or hk == QH_CONST then return end
+    if hk == QH_REG then
+      if is_int v and as_int v >= i32 (-32768) and as_int v <= i32 32767 then
+        asm_fn_opr(ql.fid, BC_MOVI_R, hi, as_int v)
+      else
+        asm_fn_opr(ql.fid, BC_MOVK_R, hi, i32 (asm_fn_const_val(ql.fid, v)))
+      end
+      return
+    end
+    emit_push_val_const(ql.fid, v)
+    emit_store_tos(ql, dst)
+  end
+
+  static fun emit_mov_homes(ql: ptr QLower, dk: int, di: int, sk: int, si: int): void =
+    if dk == QH_DEAD then
+      if sk == QH_STACK then asm_fn_op(ql.fid, BC_DROP, i32 0) end
+      return
+    end
+    if dk == sk and di == si then return end
+    if sk == QH_CONST then emit_load_const_nid_into(ql, dk, di, si); return end
+    let fid = ql.fid
+    if sk == QH_STACK then
+      if dk == QH_REG then asm_fn_opr(fid, BC_POP_R, di, i32 0)
+      else if dk == QH_FP then asm_fn_op(fid, BC_POP_L, i32 di) end
+      return
+    end
+    if dk == QH_STACK then
+      if sk == QH_REG then asm_fn_opr(fid, BC_PUSH_R, si, i32 0)
+      else if sk == QH_FP then asm_fn_op(fid, BC_PUSH_L, i32 si)
+      else asm_fn_op(fid, BC_PUSH_NIL, i32 0) end
+      return
+    end
+    if sk == QH_DEAD then
+      if dk == QH_REG then asm_fn_opr(fid, BC_MOVK_R, di, i32 (asm_fn_const_val(fid, V_NIL)))
+      else if dk == QH_FP then asm_fn_op(fid, BC_PUSH_NIL, i32 0); asm_fn_op(fid, BC_POP_L, i32 di) end
+      return
+    end
+    if dk == QH_REG and sk == QH_FP then asm_fn_opr(fid, BC_LDL_R, di, i32 si)
+    else if dk == QH_FP and sk == QH_REG then asm_fn_opr(fid, BC_STL_R, si, i32 di)
+    else if dk == QH_REG and sk == QH_REG then asm_fn_opr(fid, BC_PUSH_R, si, i32 0); asm_fn_opr(fid, BC_POP_R, di, i32 0)
+    else if dk == QH_FP and sk == QH_FP then asm_fn_op(fid, BC_PUSH_L, i32 si); asm_fn_op(fid, BC_POP_L, i32 di) end
+  end
+
+  struct ParMove = [ dk = int, di = int, sk = int, si = int, done = int ]
+
+  static fun emit_par_moves(ql: ptr QLower, pm: ptr ParMove, n: int): void =
+    let fid = ql.fid
+    for i in range(0, n) do
+      if pm[i].done != 0 then continue () end
+      if pm[i].dk == QH_DEAD or (pm[i].dk == pm[i].sk and pm[i].di == pm[i].si) then
+        if pm[i].sk == QH_STACK then asm_fn_op(fid, BC_DROP, i32 0) end
+        pm[i].done = 1
+      end
+    end
+    -- Pop any `QH_STACK` source first before general register/fp parallel move
+    for i in range(0, n) do
+      if pm[i].done == 0 and pm[i].sk == QH_STACK then
+        -- Wait if destination `pm[i]` is read by another pending move: push/save or save dst?
+        var int dst_used = 0
+        for j in range(0, n) do
+          if j != i and pm[j].done == 0 and pm[j].sk == pm[i].dk and pm[j].si == pm[i].di then
+            dst_used = 1; break ()
+          end
+        end
+        if dst_used == 0 then
+          emit_mov_homes(ql, pm[i].dk, pm[i].di, pm[i].sk, pm[i].si)
+          pm[i].done = 1
+        end
+      end
+    end
+
+    for forever do
+      var int any = 0
+      for i in range(0, n) do if pm[i].done == 0 then any = 1; break () end end
+      if any == 0 then break () end
+
+      var int prog = 0
+      for i in range(0, n) do
+        if pm[i].done != 0 then continue () end
+        var int blocked = 0
+        for j in range(0, n) do
+          if j != i and pm[j].done == 0 and pm[j].sk == pm[i].dk and pm[j].si == pm[i].di then
+            blocked = 1; break ()
+          end
+        end
+        if blocked == 0 then
+          emit_mov_homes(ql, pm[i].dk, pm[i].di, pm[i].sk, pm[i].si)
+          pm[i].done = 1
+          prog = 1
+        end
+      end
+      if prog != 0 then continue () end
+
+      -- Cycle: push one pending source onto stack, mark it as `QH_STACK` source? Even simpler:
+      -- pick pending move `ci`, push `pm[ci].sk/si` onto stack, mark `pm[ci].sk = QH_STACK`
+      -- (now `ci`'s old source home is free so remaining moves can overwrite it!)
+      var int ci = -1
+      for i in range(0, n) do if pm[i].done == 0 and pm[i].sk != QH_STACK and pm[i].sk != QH_CONST then ci = i; break () end end
+      if ci < 0 then break () end
+      let okind = pm[ci].sk; let oidx = pm[ci].si
+      emit_mov_homes(ql, QH_STACK, 0, okind, oidx)
+      for j in range(0, n) do
+        if pm[j].done == 0 and pm[j].sk == okind and pm[j].si == oidx then
+          pm[j].sk = QH_STACK; pm[j].si = 0
+        end
+      end
+    end
+  end
+
+  static fun emit_scope_exits(ql: ptr QLower, n: int): void =
+    for u in range(0, n) do
+      let idx = ql.sc_top - 1 - u
+      if idx >= 0 then
+        let fp_s = ql.sc_fp[idx]
+        let sid = ql.sc_sid[idx]
+        asm_fn_op(ql.fid, BC_SCOPE_EXIT, i32 (fp_s * 2 + sid))
+      end
+    end
+  end
+
+  static fun range_ends_term(qb: ptr (const QBuilder), lo: u32, hi: u32): int =
+    var int term = 0
+    var u32 k = lo
+    for k < hi do
+      let n = ref (qb.nodes[k])
+      let op = int (n.op)
+      if op == Q_IF or op == Q_LOOP or op == Q_BLOCK or op == Q_SCOPE then
+        term = 0
+        k = n.c
+      else
+        term = int ((qir_info[op].flags & u16 QF_TERM) != u16 0)
+        k = k + u32 1
+      end
+    end
+    term
+  end
+
+  static fun emit_call_or_tail(ql: ptr QLower, nid: u32): void =
+    let qb = ql.qb
+    let n = ref (qb.nodes[nid])
+    let op = int (n.op)
+    let fid = ql.fid
+    let na = int (n.b)
+    let is_call = int (op == Q_CALL_S or op == Q_CALL)
+    let is_dyn = int (op == Q_CALL or op == Q_TAIL)
+    let is_self = int (op == Q_TAIL_S and n.c == Q_END)
+
+    -- Push dynamic callee onto stack FIRST before parallel arg moves might clobber `r0..r(na-1)`
+    if is_dyn != 0 then emit_push_slot(ql, u16 (n.c)) end
+
+    if is_self != 0 then
+      var (arr ParMove 8) pm = zero
+      let np = ql.nparams
+      for k in range(0, np) do
+        let dk = int (ql.home_kind[k])
+        let di = int (ql.home_idx[k])
+        if k < na and qb.args != null then
+          let aslot = qb.args[u32 (n.a) + u32 k]
+          pm[k] = ParMove [ dk = dk, di = di, sk = int (ql.home_kind[aslot]), si = int (ql.home_idx[aslot]), done = 0 ]
+        else
+          pm[k] = ParMove [ dk = dk, di = di, sk = QH_DEAD, si = 0, done = 0 ]
+        end
+      end
+      emit_par_moves(ql, pm, np)
+      emit_scope_exits(ql, int (n.flags))
+      asm_fn_jmp_lm(fid, BC_JMP, ql.entry_lbl, int LMARK_BACK)
+      return
+    end
+
+    if na > 0 and qb.args != null then
+      var (arr ParMove 8) pm = zero
+      for k in range(0, na) do
+        let aslot = qb.args[u32 (n.a) + u32 k]
+        pm[k] = ParMove [ dk = QH_REG, di = i32 k, sk = int (ql.home_kind[aslot]), si = int (ql.home_idx[aslot]), done = 0 ]
+      end
+      emit_par_moves(ql, pm, na)
+    end
+
+    if is_call != 0 then
+      if op == Q_CALL_S then asm_fn_op(fid, BC_CALL_STATIC, i32 (n.c))
+      else asm_fn_op(fid, BC_CALL_S, i32 na) end
+      let nw = int (n.flags)
+      if nw > 0 and n.dst != Q_NO_SLOT then
+        -- MUST store r0 BEFORE `BC_GET_RET k`
+        let d0 = n.dst
+        if int d0 < ql.nslots and ql.home_kind[d0] != u8 QH_DEAD then
+          emit_mov_homes(ql, int (ql.home_kind[d0]), int (ql.home_idx[d0]), QH_REG, 0)
+        end
+        for k in range(1, nw) do
+          let dk_sl = u16 (int (n.dst) + k)
+          if int dk_sl < ql.nslots and ql.home_kind[dk_sl] != u8 QH_DEAD then
+            asm_fn_op(fid, BC_GET_RET, i32 k)
+            emit_store_tos(ql, dk_sl)
+          end
+        end
+      end
+    else
+      emit_scope_exits(ql, int (n.flags))
+      if op == Q_TAIL_S then asm_fn_op(fid, BC_TAILCALL_STATIC, i32 (n.c))
+      else asm_fn_op(fid, BC_TAILCALL_S, i32 na) end
+    end
+  end
+
+  static fun emit_bini_node(ql: ptr QLower, nid: u32): void =
+    let n = ref (ql.qb.nodes[nid])
+    let fid = ql.fid
+    let pr = int (n.flags)
+    let imm = i32 (n.c)
+    let dk = int (ql.home_kind[n.dst])
+    let di = int (ql.home_idx[n.dst])
+    let ak = int (ql.home_kind[n.a])
+    let ai = int (ql.home_idx[n.a])
+
+    if (pr == PRIM_ADD or pr == PRIM_SUB) and dk == QH_REG and ak == QH_REG and di == ai then
+      let eff_imm = select(pr == PRIM_ADD, imm, -imm)
+      if eff_imm == i32 1 then asm_fn_opr(fid, BC_INC_R, di, i32 0); return
+      else if eff_imm == i32 (-1) then asm_fn_opr(fid, BC_DEC_R, di, i32 0); return
+      else if eff_imm >= i32 (-32768) and eff_imm <= i32 32767 then
+        asm_fn_opr(fid, BC_ADD_RI, di, eff_imm)
+        return
+      end
+    end
+
+    emit_push_slot(ql, n.a)
+    if imm >= i32 (-32768) and imm <= i32 32767 and (pr == PRIM_ADD or pr == PRIM_SUB or pr == PRIM_MUL) then
+      let sop = select(pr == PRIM_ADD, BC_ADD_SI, select(pr == PRIM_SUB, BC_SUB_SI, BC_MUL_SI))
+      asm_fn_op(fid, sop, imm)
+    else
+      emit_push_val_const(fid, mk_int imm)
+      asm_fn_op(fid, prim_to_bc_bin pr, i32 0)
+    end
+    emit_store_tos(ql, n.dst)
+  end
+
+  static fun emit_range(ql: ptr QLower, lo: u32, hi: u32): void =
+    let qb = ql.qb
+    let fid = ql.fid
+    var u32 i = lo
+    for i < hi do
+      let n = ref (qb.nodes[i])
+      let op = int (n.op)
+      asm_set_span (qb.spans[i])
+
+      switch (op):
+        case(Q_IF):
+          let eid = qir_if_else n[0]
+          let end_id = n.c
+          let has_else = int (eid < end_id)
+          let l_else = select(has_else != 0, ql_new_lbl ql, -1)
+          let l_end = ql_new_lbl ql
+          if int (n.a) < ql.nslots and ql.home_kind[n.a] == u8 QH_NOT then
+            let dn = ql.def_nid[n.a]
+            emit_push_slot(ql, qb.nodes[dn].a)
+            asm_fn_jmp(fid, BC_JT, select(has_else != 0, l_else, l_end))
+          else
+            emit_push_slot(ql, n.a)
+            asm_fn_jmp(fid, BC_JF, select(has_else != 0, l_else, l_end))
+          end
+          if eid > i + u32 1 then emit_range(ql, i + u32 1, eid) end
+          if has_else != 0 then
+            if range_ends_term(qb, i + u32 1, eid) == 0 then asm_fn_jmp(fid, BC_JMP, l_end) end
+            asm_fn_bind(fid, l_else)
+            emit_range(ql, eid, end_id)
+          end
+          asm_fn_bind(fid, l_end)
+          i = end_id
+        end
+        case(Q_LOOP):
+          let hdr_l = ql_new_lbl ql
+          let end_l = ql_new_lbl ql
+          let lm = int LMARK_BACK | select((n.flags & u8 QLF_COUNTED) != u8 0, int LMARK_COUNTED, 0)
+          asm_fn_bind(fid, hdr_l)
+          let bd = ql.brk_top
+          ql.brk_hdr_lbl[bd] = hdr_l
+          ql.brk_end_lbl[bd] = end_l
+          ql.brk_is_loop[bd] = u8 1
+          ql.brk_lm[bd] = lm
+          ql.brk_top = bd + 1
+          if i + u32 1 < n.c then emit_range(ql, i + u32 1, n.c) end
+          if range_ends_term(qb, i + u32 1, n.c) == 0 then
+            asm_fn_jmp_lm(fid, BC_JMP, hdr_l, lm)
+          end
+          ql.brk_top = bd
+          asm_fn_bind(fid, end_l)
+          i = n.c
+        end
+        case(Q_BLOCK):
+          let end_l = ql_new_lbl ql
+          let bd = ql.brk_top
+          ql.brk_hdr_lbl[bd] = -1
+          ql.brk_end_lbl[bd] = end_l
+          ql.brk_is_loop[bd] = u8 0
+          ql.brk_lm[bd] = 0
+          ql.brk_top = bd + 1
+          if i + u32 1 < n.c then emit_range(ql, i + u32 1, n.c) end
+          ql.brk_top = bd
+          asm_fn_bind(fid, end_l)
+          i = n.c
+        end
+        case(Q_SCOPE):
+          let mfp = select(int (n.dst) < ql.nslots and ql.home_kind[n.dst] == u8 QH_FP, int (ql.home_idx[n.dst]), 0)
+          let sid = int (n.flags)
+          asm_fn_op(fid, BC_SCOPE_ENTER, i32 (mfp * 2 + sid))
+          let stp = ql.sc_top
+          ql.sc_fp[stp] = mfp
+          ql.sc_sid[stp] = sid
+          ql.sc_top = stp + 1
+          if i + u32 1 < n.c - u32 1 then emit_range(ql, i + u32 1, n.c - u32 1) end
+          ql.sc_top = stp
+          asm_set_span (qb.spans[n.c - u32 1])
+          asm_fn_op(fid, BC_SCOPE_EXIT, i32 (mfp * 2 + sid))
+          i = n.c
+        end
+        case(Q_BREAK):
+          emit_scope_exits(ql, int (n.flags))
+          let tidx = ql.brk_top - 1 - int (n.a)
+          asm_fn_jmp(fid, BC_JMP, ql.brk_end_lbl[tidx])
+          i = i + u32 1
+        end
+        case(Q_CONT):
+          emit_scope_exits(ql, int (n.flags))
+          let tidx = ql.brk_top - 1 - int (n.a)
+          asm_fn_jmp_lm(fid, BC_JMP, ql.brk_hdr_lbl[tidx], ql.brk_lm[tidx])
+          i = i + u32 1
+        end
+        case(Q_RET):
+          let nr = int (n.b)
+          if nr > 0 and qb.args != null then
+            var (arr ParMove 8) pm = zero
+            for k in range(0, nr) do
+              let aslot = qb.args[u32 (n.a) + u32 k]
+              pm[k] = ParMove [ dk = QH_REG, di = i32 k, sk = int (ql.home_kind[aslot]), si = int (ql.home_idx[aslot]), done = 0 ]
+            end
+            emit_par_moves(ql, pm, nr)
+          end
+          emit_scope_exits(ql, int (n.flags))
+          if nr == 1 then asm_fn_op(fid, BC_RET, i32 0)
+          else asm_fn_op(fid, BC_RET_N, i32 nr) end
+          i = i + u32 1
+        end
+        case(Q_RET_PASS):
+          emit_scope_exits(ql, int (n.flags))
+          asm_fn_op(fid, BC_RET_PASS, i32 0)
+          i = i + u32 1
+        end
+        case(Q_CALL_S, Q_CALL, Q_TAIL_S, Q_TAIL):
+          emit_call_or_tail(ql, i)
+          i = i + u32 1
+        end
+        case(Q_LIT):
+          let lk = int (n.flags)
+          let lv = select(lk == QLIT_NIL, V_NIL, select(lk == QLIT_FALSE, V_FALSE, V_TRUE))
+          emit_load_const_into(ql, n.dst, lv)
+          i = i + u32 1
+        end
+        case(Q_INT):
+          emit_load_const_into(ql, n.dst, mk_int (i32 (n.c)))
+          i = i + u32 1
+        end
+        case(Q_CONST):
+          if int (n.dst) < ql.nslots and ql.home_kind[n.dst] != u8 QH_DEAD and ql.home_kind[n.dst] != u8 QH_CONST then
+            if ql.home_kind[n.dst] == u8 QH_REG then asm_fn_opr(fid, BC_MOVK_R, int (ql.home_idx[n.dst]), i32 (n.c))
+            else asm_fn_op(fid, BC_PUSH_K, i32 (n.c)); emit_store_tos(ql, n.dst) end
+          end
+          i = i + u32 1
+        end
+        case(Q_MOV):
+          if int (n.dst) < ql.nslots and int (n.a) < ql.nslots then
+            emit_mov_homes(ql, int (ql.home_kind[n.dst]), int (ql.home_idx[n.dst]),
+                               int (ql.home_kind[n.a]), int (ql.home_idx[n.a]))
+          end
+          i = i + u32 1
+        end
+        case(Q_BIN):
+          emit_push_slot(ql, n.a); emit_push_slot(ql, n.b)
+          asm_fn_op(fid, prim_to_bc_bin (int (n.flags)), i32 0)
+          emit_store_tos(ql, n.dst)
+          i = i + u32 1
+        end
+        case(Q_BINI):
+          emit_bini_node(ql, i)
+          i = i + u32 1
+        end
+        case(Q_UN):
+          if int (n.dst) < ql.nslots and ql.home_kind[n.dst] == u8 QH_NOT then
+            i = i + u32 1
+          else
+            let pr = int (n.flags)
+            let sop = select(pr == PRIM_NEG, BC_NEG_S, select(pr == PRIM_NOT, BC_NOT_S, BC_BNOT_S))
+            emit_push_slot(ql, n.a)
+            asm_fn_op(fid, sop, i32 0)
+            emit_store_tos(ql, n.dst)
+            i = i + u32 1
+          end
+        end
+        case(Q_GETG):
+          asm_fn_op(fid, BC_GETG, i32 (n.c))
+          emit_store_tos(ql, n.dst)
+          i = i + u32 1
+        end
+        case(Q_SETG):
+          emit_push_slot(ql, n.a)
+          asm_fn_op(fid, BC_SETG, i32 (n.c))
+          i = i + u32 1
+        end
+        case(Q_GETU):
+          asm_fn_op(fid, BC_GETU, i32 (n.a))
+          emit_store_tos(ql, n.dst)
+          i = i + u32 1
+        end
+        case(Q_NEWCLO):
+          let qsc = int (n.flags)
+          let cop = select(qsc == QSC_HEAP, BC_NEWCLO, select(qsc == QSC_S0, BC_NEWCLO_S0, BC_NEWCLO_S1))
+          asm_fn_op(fid, cop, i32 (n.c))
+          for k in range(u32 0, u32 (n.b)) do
+            let us = qb.args[u32 (n.a) + k]
+            asm_fn_op(fid, BC_DUP, i32 0)
+            if us == Q_NO_SLOT then asm_fn_op(fid, BC_DUP, i32 0)
+            else emit_push_slot(ql, us) end
+            asm_fn_op(fid, BC_SETU, i32 k)
+          end
+          emit_store_tos(ql, n.dst)
+          i = i + u32 1
+        end
+        case(Q_NEWOBJ):
+          let qsc = int (n.flags)
+          if qsc == QSC_HEAP then asm_fn_op(fid, BC_NEWOBJ, i32 0)
+          else asm_fn_op(fid, BC_NEWOBJ_S, i32 (qsc - 1)) end
+          emit_store_tos(ql, n.dst)
+          i = i + u32 1
+        end
+        case(Q_GETF):
+          if i + u32 4 < hi and int (n.dst) < ql.nslots and ql.home_kind[n.dst] == u8 QH_HOOK then
+            let n3 = ref (qb.nodes[i + u32 3])
+            let n4 = ref (qb.nodes[i + u32 4])
+            let eid = qir_if_else (n4[0])
+            let end_id = n4.c
+            let has_else = int (eid < end_id)
+            let l_drop = ql_new_lbl ql
+            let l_slow = ql_new_lbl ql
+            let l_end = ql_new_lbl ql
+            let l_fast = select(has_else != 0, ql_new_lbl ql, l_end)
+            emit_push_slot(ql, n.a)
+            asm_fn_op(fid, BC_GETF, i32 (n.c))
+            asm_fn_op(fid, BC_DUP, i32 0)
+            asm_fn_jmp(fid, BC_JF, l_drop)
+            asm_fn_op(fid, BC_GETF, i32 (n3.c))
+            asm_fn_jmp(fid, BC_JT, l_slow)
+            asm_fn_jmp(fid, BC_JMP, l_fast)
+            asm_fn_bind(fid, l_drop)
+            asm_fn_op(fid, BC_DROP, i32 0)
+            if has_else != 0 then
+              asm_fn_bind(fid, l_fast)
+              emit_range(ql, eid, end_id)
+              if range_ends_term(qb, eid, end_id) == 0 then asm_fn_jmp(fid, BC_JMP, l_end) end
+            else
+              asm_fn_jmp(fid, BC_JMP, l_end)
+            end
+            asm_fn_bind(fid, l_slow)
+            if eid > i + u32 5 then emit_range(ql, i + u32 5, eid) end
+            asm_fn_bind(fid, l_end)
+            i = end_id
+          else
+            emit_push_slot(ql, n.a)
+            asm_fn_op(fid, BC_GETF, i32 (n.c))
+            emit_store_tos(ql, n.dst)
+            i = i + u32 1
+          end
+        end
+        case(Q_SETF):
+          emit_push_slot(ql, n.a); emit_push_slot(ql, n.b)
+          asm_fn_op(fid, BC_SETF, i32 (n.c))
+          i = i + u32 1
+        end
+        case(Q_NEWGROW):
+          let qsc = int (n.flags)
+          if qsc == QSC_HEAP then asm_fn_op(fid, BC_NEWGROW, i32 (n.a))
+          else asm_fn_op(fid, BC_NEWGROW_S, i32 (int (n.a) * 2 + (qsc - 1))) end
+          emit_store_tos(ql, n.dst)
+          i = i + u32 1
+        end
+        case(Q_GETI):
+          emit_push_slot(ql, n.a); emit_push_slot(ql, n.b)
+          asm_fn_op(fid, BC_GETI, i32 0)
+          emit_store_tos(ql, n.dst)
+          i = i + u32 1
+        end
+        case(Q_SETI):
+          emit_push_slot(ql, n.a); emit_push_slot(ql, n.b); emit_push_slot(ql, u16 (n.c))
+          asm_fn_op(fid, BC_SETI, i32 0)
+          i = i + u32 1
+        end
+        case(Q_PUSH):
+          emit_push_slot(ql, n.a); emit_push_slot(ql, n.b)
+          asm_fn_op(fid, BC_PUSH, i32 0)
+          i = i + u32 1
+        end
+        case(Q_CHECK):
+          emit_push_slot(ql, n.a); emit_push_slot(ql, n.b)
+          asm_fn_op(fid, BC_CHECK, i32 0)
+          emit_store_tos(ql, n.dst)
+          i = i + u32 1
+        end
+        case(Q_IS):
+          emit_push_slot(ql, n.a); emit_push_slot(ql, n.b)
+          asm_fn_op(fid, BC_IS, i32 0)
+          emit_store_tos(ql, n.dst)
+          i = i + u32 1
+        end
+        case(Q_ITER):
+          emit_push_slot(ql, n.a)
+          asm_fn_op(fid, BC_ITER, i32 0)
+          emit_store_tos(ql, n.dst)
+          if n.b != Q_NO_SLOT then
+            asm_fn_op(fid, BC_GET_RET, i32 1)
+            emit_store_tos(ql, n.b)
+          end
+          i = i + u32 1
+        end
+        case(Q_NRETS):
+          asm_fn_op(fid, BC_PUSH_NRETS, i32 0)
+          emit_store_tos(ql, n.dst)
+          i = i + u32 1
+        end
+        case(Q_HOLE):
+          emit_push_slot(ql, n.a)
+          asm_fn_op(fid, BC_HOLE, i32 (n.flags))
+          emit_store_tos(ql, n.dst)
+          i = i + u32 1
+        end
+        case(Q_PRINT):
+          emit_push_slot(ql, n.a)
+          asm_fn_op(fid, BC_PRINT, i32 0)
+          i = i + u32 1
+        end
+        default do i = i + u32 1 end
+      end
+    end
+  end
+
+  export fun qir_lower_qb(fid: int, nparams: int, qb: ptr QBuilder, is_named: ptr (const u8),
+                          decl_span: u64, ldbg: ptr LocalDbg, nldbg: int): ptr Proto =
+    let ns = int (qb.nslots)
+    let nn = int (qb.nnodes)
+    let words = select(ns > 0, (ns + 63) >> 6, 1)
+    let unw_w = 16
+
+    activity S0:
+      var QLower ql = zero
+      ql.fid = fid
+      ql.qb = qb
+      ql.nslots = ns
+      ql.nnodes = nn
+      ql.words = words
+      ql.nparams = nparams
+      ql.node_unw_w = unw_w
+
+      var v_lin   = tmp U64s (select(nn > 0, nn * words, 1)); v_lin:resize_zero (select(nn > 0, nn * words, 1))
+      var v_lout  = tmp U64s (select(nn > 0, nn * words, 1)); v_lout:resize_zero (select(nn > 0, nn * words, 1))
+      let adj_sz  = select(ns > 0 and ns <= 1024, ns * words, 0)
+      var v_adj   = tmp U64s (select(adj_sz > 0, adj_sz, 1)); v_adj:resize_zero (select(adj_sz > 0, adj_sz, 1))
+      let svec_n  = select(ns > 0, ns, 1)
+      var v_forb  = tmp U8s svec_n;  v_forb:resize_zero svec_n
+      var v_pin   = tmp U8s svec_n;  v_pin:resize_zero svec_n
+      var v_nm    = tmp U8s svec_n;  v_nm:resize_zero svec_n
+      var v_inlp  = tmp U8s svec_n;  v_inlp:resize_zero svec_n
+      var v_dcnt  = tmp U32s svec_n; v_dcnt:resize_zero svec_n
+      var v_ucnt  = tmp U32s svec_n; v_ucnt:resize_zero svec_n
+      var v_dnid  = tmp U32s svec_n; v_dnid:resize_zero svec_n
+      var v_unid  = tmp U32s svec_n; v_unid:resize_zero svec_n
+      var v_fnid  = tmp I32s svec_n; v_fnid:resize_zero svec_n
+      var v_lnid  = tmp I32s svec_n; v_lnid:resize_zero svec_n
+      var v_wt    = tmp I64s svec_n; v_wt:resize_zero svec_n
+      var v_hint  = tmp I8s svec_n;  v_hint:resize_zero svec_n
+      var v_hw    = tmp I64s svec_n; v_hw:resize_zero svec_n
+      var v_coal  = tmp I32s svec_n; v_coal:resize_zero svec_n
+      var v_cw    = tmp I64s svec_n; v_cw:resize_zero svec_n
+      var v_hk    = tmp U8s svec_n;  v_hk:resize_zero svec_n
+      var v_hi    = tmp I32s svec_n; v_hi:resize_zero svec_n
+      var v_unw   = tmp U16s (select(nn > 0, nn * unw_w, 1)); v_unw:resize_zero (select(nn > 0, nn * unw_w, 1))
+
+      ql.live_in = v_lin.data; ql.live_out = v_lout.data
+      ql.adj = select(adj_sz > 0, v_adj.data, (ptr u64) null)
+      ql.forbid = v_forb.data; ql.pin_fp = v_pin.data; ql.is_named = v_nm.data; ql.in_loop = v_inlp.data
+      ql.def_cnt = v_dcnt.data; ql.use_cnt = v_ucnt.data; ql.def_nid = v_dnid.data; ql.use_nid = v_unid.data
+      ql.first_nid = v_fnid.data; ql.last_nid = v_lnid.data; ql.weight = v_wt.data
+      ql.hint = v_hint.data; ql.hint_w = v_hw.data; ql.coal = v_coal.data; ql.coal_w = v_cw.data
+      ql.home_kind = v_hk.data; ql.home_idx = v_hi.data; ql.node_unw = v_unw.data
+
+      if is_named != null and ns > 0 then
+        for sl in range(0, ns) do ql.is_named[sl] = is_named[sl] end
+      end
+
+      ql_analyze (ref ql)
+      ql_regalloc (ref ql)
+
+      -- Emit entry parameter moves (`r[k] -> home(param k)`)
+      let prev_sp = asm_get_span ()
+      if decl_span != u64 0 then asm_set_span decl_span end
+      if ql.nparams > 0 then
+        var (arr ParMove 8) pm = zero
+        for k in range(0, ql.nparams) do
+          pm[k] = ParMove [ dk = int (ql.home_kind[k]), di = int (ql.home_idx[k]), sk = QH_REG, si = i32 k, done = 0 ]
+        end
+        emit_par_moves(ref ql, pm, ql.nparams)
+      end
+
+      -- Ensure any `HOME_REG` live-in at node 0 beyond `0..nparams-1` is definitely initialized for verifier soundness
+      if nn > 0 and ns > ql.nparams then
+        var int r_init_done = 0
+        for p in range(0, ql.nparams) do
+          if ql.home_kind[p] == u8 QH_REG then
+            r_init_done = r_init_done | (1 << int (ql.home_idx[p]))
+          end
+        end
+        for s in range(ql.nparams, ns) do
+          if ql.home_kind[s] == u8 QH_REG and ql_bit_get(ql.live_in, words, 0, s) != 0 then
+            let r = int (ql.home_idx[s])
+            if (r_init_done & (1 << r)) == 0 then
+              asm_fn_opr(ql.fid, BC_MOVK_R, r, i32 (asm_fn_const_val(ql.fid, V_NIL)))
+              r_init_done = r_init_done | (1 << r)
+            end
+          end
+        end
+      end
+      asm_set_span prev_sp
+
+      ql.entry_lbl = ql_new_lbl (ref ql)
+      asm_fn_bind(ql.fid, ql.entry_lbl)
+      emit_range(ref ql, u32 0, u32 nn)
+
+      if ldbg != null and nldbg > 0 then
+        for li in range(0, nldbg) do
+          if ldbg[li].home_reg == i8 (-2) then
+            let sl = int (ldbg[li].slot_idx)
+            if sl >= 0 and sl < ns then
+              if ql.home_kind[sl] == u8 QH_REG then
+                ldbg[li].home_reg = i8 (ql.home_idx[sl]); ldbg[li].slot_idx = u8 0
+              else if ql.home_kind[sl] == u8 QH_FP then
+                ldbg[li].home_reg = i8 (-1); ldbg[li].slot_idx = u8 (ql.home_idx[sl])
+              else
+                ldbg[li].home_reg = i8 (-1); ldbg[li].slot_idx = u8 0
+              end
+            else
+              ldbg[li].home_reg = i8 (-1); ldbg[li].slot_idx = u8 0
+            end
+          end
+        end
+      end
+      if ldbg != null and nldbg > 0 then asm_fn_update_locals(ql.fid, ldbg, nldbg) end
+      asm_fn_finish(ql.fid, ql.nlocals)
+    end
+  end
+end

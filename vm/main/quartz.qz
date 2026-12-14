@@ -24,7 +24,7 @@ let QUARTZ_FE = [
   [ usage = "--pe-budget=N", desc = "Max PE loop/rec unroll steps per function (implies --pe; default: 8 for run/aot/emit, -1 = unlimited)",
     kind = "prefix", prefix = "--pe-budget=",
     action = fun st v do
-      c.set_ref(st.sym_pe_budget, st.atoi v)
+      c.set_ref(st.pe_budget, st.atoi v)
       c.set_ref(st.pe_budget_set, 1)
       if st.pe_override < 0 then c.set_ref(st.pe_override, 1) end
     end ]

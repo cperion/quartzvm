@@ -1,14 +1,15 @@
--- examples/lua55_meta.qz — Metatraced Lua 5.5.1 Bytecode VM (@.freeze + @.jit_merge + @.promote)
+-- examples/lua55_meta.qz — Metatraced Lua 5.5.1 Bytecode VM (@.freeze + @.interpret + @.stable)
 --
 -- Decodes official Lua 5.5.1 `.luac` binary chunks into frozen stride-5 wordcode
--- tables (`@.freeze`) and runs a single flat dispatch loop keyed by `@.jit_merge(proto, pc)`:
+-- tables (`@.freeze`) and runs a single flat dispatch loop keyed by `@.interpret(proto, pc)`:
 --   - Zero `@.loadstring`, zero AST/closure-continuation builder, zero `--pe-budget=-1`.
 --   - `Version Cycles` compile hot Lua loops straight to native code (Tier 0) or
 --     specialized micro-ops (Tier 1 `--tier=interp`).
 --   - `reg0..reg4` pin Lua registers `R[0..4]` in host x86-64 GPRs/XMMs (`LOC_REG`),
---     1-level green trace-inlining (`Path A`) folds non-recursive leaf calls into the same
---     Version Cycle, `f_tags`/`f_vals` (`Path R`) runs self-recursion in-loop with green
---     pc/tag merges, and `base_depth` (`Path B`) runs nested calls on the host stack.
+--     green-specialized guest calls (`exec_loop(sub_p, @.interpret 0, ...)`)
+--     compile via Stage 2 Version Function Regions (`VE_FUNC_LEAF | VE_FUNC_PURE`
+--     leaf-splicing into loops, 1-level self-recursion unrolling, and frame
+--     compaction), and `exec_cold` handles general dynamic calls on demand.
 --
 -- Usage:
 --   ./quartz run --no-pe               examples/lua55_meta.qz <chunk.luac>
@@ -138,10 +139,12 @@ end
 fun pack_proto(np, flg, ms, raw_code, raw_ks, raw_upvs, raw_protos) =
   let n = raw_code.len
   let code = grow.i32 (n * STRIDE)
+  var has_setupval = false
   var i = 0
   for i < n do
     let ins = raw_code[i]
     let op = ins.op
+    if op == 10 then has_setupval = true end
     var a = ins.a
     var b = ins.b
     var c = ins.c
@@ -195,18 +198,24 @@ fun pack_proto(np, flg, ms, raw_code, raw_ks, raw_upvs, raw_protos) =
   let np_sub = if raw_protos is grow then raw_protos.len else 0 end
   let protos = grow.val np_sub
   i = 0
-  for i < np_sub do protos[i] = raw_protos[i]; i = i + 1 end
+  for i < np_sub do
+    let sp = raw_protos[i]
+    if sp.has_setupval then has_setupval = true end
+    protos[i] = sp
+    i = i + 1
+  end
 
   @.freeze [
-    numparams = np,
-    flag      = flg,
-    ms        = ms,
-    maxstack  = ms,
-    nupv      = nup,
-    code      = @.freeze code,
-    ks        = @.freeze ks,
-    upv_desc  = @.freeze upv_desc,
-    protos    = @.freeze protos
+    numparams    = np,
+    flag         = flg,
+    ms           = ms,
+    maxstack     = ms,
+    nupv         = nup,
+    has_setupval = has_setupval,
+    code         = @.freeze code,
+    ks           = @.freeze ks,
+    upv_desc     = @.freeze upv_desc,
+    protos       = @.freeze protos
   ]
 end
 
@@ -479,7 +488,8 @@ fun make_lua_closure(st, sub_p, a: int) =
     let idx     = udesc[u * 2 + 1]
     if instack != 0 then
       if idx == a then
-        cupvs[u] = [ open = false, v = clo, f_R = nil, reg = 0 ]
+        let cell = [ open = false, v = clo, f_R = nil, reg = 0 ]
+        cupvs[u] = if not sub_p.has_setupval then @.freeze cell else cell end
       else
         var found = nil
         if open_list != nil then
@@ -503,7 +513,8 @@ fun make_lua_closure(st, sub_p, a: int) =
     u = u + 1
   end
   st.cur_open = open_list
-  clo
+  let f_upvs = @.freeze cupvs
+  @.freeze clo
 end
 
 fun grow_frame_pool(pool, idx: int) =
@@ -647,64 +658,6 @@ end
 fun ensure_frame_R st =
   if st.R == nil then st.R = alloc_frame(st.f_pool, st.depth) end
   st.R
-end
-
-fun push_inline_frame(st, ret_proto, ret_pc, ret_a, s0, s1, s2) =
-  let d = st.depth
-  if d + 1 >= st.cap then
-    let _ = grow_call_a(st.f_proto, st.f_upvs, st.f_R, st.f_pc, st.cap)
-    st.cap = grow_call_b(st.f_reta, st.f_retc, st.f_open, st.f_varg, st.cap)
-  end
-  let cR = ensure_frame_R st
-  cR[0] = s0; cR[1] = s1; cR[2] = s2
-  st.f_proto[d] = ret_proto
-  st.f_upvs[d]  = st.upvs
-  st.f_R[d]     = cR
-  st.f_pc[d]    = ret_pc
-  st.f_reta[d]  = ret_a
-  st.f_retc[d]  = 2
-  st.f_open[d]  = st.cur_open
-  st.f_varg[d]  = st.cur_varg
-  st.depth      = d + 1
-  st.R          = alloc_frame(st.f_pool, d + 1)
-  st.cur_open   = nil
-  st.cur_varg   = nil
-  cR
-end
-
-fun flush_rec_frames(st, proto, f_tags, f_vals, fsp: int) =
-  var k = 0
-  for k < fsp do
-    let tag  = f_tags[k]
-    let ra   = tag & 15
-    let rpc  = tag >> 4
-    let base = k * 5
-    let d    = st.depth
-    if d + 1 >= st.cap then
-      let _ = grow_call_a(st.f_proto, st.f_upvs, st.f_R, st.f_pc, st.cap)
-      st.cap = grow_call_b(st.f_reta, st.f_retc, st.f_open, st.f_varg, st.cap)
-    end
-    let cR = if k == 0 then ensure_frame_R st else alloc_frame(st.f_pool, d) end
-    cR[0] = f_vals[base]
-    cR[1] = f_vals[base + 1]
-    cR[2] = f_vals[base + 2]
-    cR[3] = f_vals[base + 3]
-    cR[4] = f_vals[base + 4]
-    st.f_proto[d] = proto
-    st.f_upvs[d]  = st.upvs
-    st.f_R[d]     = cR
-    st.f_pc[d]    = rpc
-    st.f_reta[d]  = ra
-    st.f_retc[d]  = 2
-    st.f_open[d]  = nil
-    st.f_varg[d]  = nil
-    st.depth      = d + 1
-    k = k + 1
-  end
-  st.R        = alloc_frame(st.f_pool, st.depth)
-  st.cur_open = nil
-  st.cur_varg = nil
-  nil
 end
 
 fun exec_cold(proto, pc, reg0, reg1, reg2, reg3, reg4, st) =
@@ -1057,32 +1010,44 @@ fun exec_cold(proto, pc, reg0, reg1, reg2, reg3, reg4, st) =
   end
 
   let R2 = st.R
-  return exec_loop(cur_proto, cur_pc, R2[0], R2[1], R2[2], R2[3], R2[4], st)
+  return exec_loop(cur_proto, cur_pc, R2[0], R2[1], R2[2], st.upvs, @.interpret false, st)
 end
 
-fun exec_loop(proto_in, pc_in, reg0_in, reg1_in, reg2_in, reg3_in, reg4_in, st) =
-  var proto     = @.jit_merge proto_in
-  var pc        = @.jit_merge pc_in
-  var reg0      = reg0_in
-  var reg1      = reg1_in
-  var reg2      = reg2_in
-  var reg3      = reg3_in
-  var reg4      = reg4_in
-  var ret_proto = @.jit_merge nil
-  var ret_pc    = @.jit_merge (-1)
-  var ret_a     = @.jit_merge (-1)
-  var s0        = nil
-  var s1        = nil
-  var s2        = nil
-  var s3        = nil
-  var s4        = nil
-  let f_tags    = st.f_tags
-  let f_vals    = st.f_vals
-  var fsp       = 0
-  var fbase     = 0
+fun call_cold(proto, pc, reg0, reg1, reg2, reg3, reg4, upvs, fast_frame, st) =
+  if fast_frame then
+    let old_upvs = st.upvs
+    let old_R    = st.R
+    let old_varg = st.cur_varg
+    let old_base = st.base_depth
+    st.upvs       = upvs
+    st.R          = nil
+    st.cur_varg   = nil
+    st.base_depth = st.depth
+    let rv = exec_cold(proto, pc, reg0, reg1, reg2, reg3, reg4, st)
+    st.base_depth = old_base
+    st.cur_varg   = old_varg
+    st.R          = old_R
+    st.upvs       = old_upvs
+    return rv
+  end
+  st.upvs = upvs
+  exec_cold(proto, pc, reg0, reg1, reg2, reg3, reg4, st)
+end
 
-  for true do
-    pc = @.jit_merge(proto, pc)
+fun exec_loop(proto_in, pc_in, reg0_in, reg1_in, reg2_in, upvs_in, fast_in, st) =
+  var proto       = @.interpret proto_in
+  var pc          = @.interpret pc_in
+  let fast_frame  = @.interpret fast_in
+  var reg0        = reg0_in
+  var reg1        = reg1_in
+  var reg2        = reg2_in
+  var upvs        = upvs_in
+  var reg3        = if fast_frame then nil else st.R[3] end
+  var reg4        = if fast_frame then nil else st.R[4] end
+  var bail        = false
+
+  for not bail do
+    pc = @.interpret(proto, pc)
     let op = proto.code[pc]
 
     if op == 0 then                          -- MOVE
@@ -1123,18 +1088,11 @@ fun exec_loop(proto_in, pc_in, reg0_in, reg1_in, reg2_in, reg3_in, reg4_in, st) 
       let a = proto.code[pc + 1]
       if a == 0 then reg0 = true else if a == 1 then reg1 = true else if a == 2 then reg2 = true else if a == 3 then reg3 = true else if a == 4 then reg4 = true else st.R[a] = true end
       pc = pc + STRIDE
-    else if op == 9 then                     -- GETUPVAL (closed fast path)
-      let u = st.upvs[proto.code[pc + 2]]
-      if u.open then
-        if fsp > 0 then
-          flush_rec_frames(st, proto, f_tags, f_vals, fsp)
-        else if ret_pc >= 0 then
-          let cR = push_inline_frame(st, ret_proto, ret_pc, ret_a, s0, s1, s2)
-          cR[3] = s3; cR[4] = s4
-        end
-        return exec_cold(proto, pc, reg0, reg1, reg2, reg3, reg4, st)
-      end
-      let v = u.v
+    else if op == 9 then                     -- GETUPVAL
+      -- an open upvalue's owner is suspended in the frame pool (cur_open
+      -- frames stay in slow mode), so its registers are spilled to f_R
+      let u = upvs[proto.code[pc + 2]]
+      let v = if u.open then u.f_R[u.reg] else u.v end
       let a = proto.code[pc + 1]
       if a == 0 then reg0 = v else if a == 1 then reg1 = v else if a == 2 then reg2 = v else if a == 3 then reg3 = v else if a == 4 then reg4 = v else st.R[a] = v end
       pc = pc + STRIDE
@@ -1374,315 +1332,203 @@ fun exec_loop(proto_in, pc_in, reg0_in, reg1_in, reg2_in, reg3_in, reg4_in, st) 
         if a == 0 then reg0 = x else if a == 1 then reg1 = x else if a == 2 then reg2 = x else if a == 3 then reg3 = x else if a == 4 then reg4 = x else st.R[a] = x end
         pc = proto.code[pc + STRIDE + 2]
       end
-    else if op == 68 then                    -- CALL (green trace-inline + host-stack recursion + fast frame)
-      let a = proto.code[pc + 1]
-      let b = proto.code[pc + 2]
-      let c = proto.code[pc + 3]
-      if b == 0 then
-        if fsp > 0 then
-          flush_rec_frames(st, proto, f_tags, f_vals, fsp)
-        else if ret_pc >= 0 then
-          let cR = push_inline_frame(st, ret_proto, ret_pc, ret_a, s0, s1, s2)
-          cR[3] = s3; cR[4] = s4
-        end
-        return exec_cold(proto, pc, reg0, reg1, reg2, reg3, reg4, st)
-      end
-      let callee = if a == 0 then reg0 else if a == 1 then reg1 else if a == 2 then reg2 else if a == 3 then reg3 else if a == 4 then reg4 else st.R[a] end
-      let nargs = b - 1
-      if callee is table then
-        let cp = callee.proto
-        if cp != nil then
-          let sub_p = @.jit_merge cp
-          let np = sub_p.numparams
-          if c == 2 and nargs <= np and np <= 3 and sub_p.maxstack <= 5 and (sub_p.flag & 3) == 0 and st.cur_open == nil then
-            var c0 = nil
-            var c1 = nil
-            var c2 = nil
-            if np >= 1 and nargs >= 1 then
-              let i0 = a + 1
-              c0 = if i0 == 0 then reg0 else if i0 == 1 then reg1 else if i0 == 2 then reg2 else if i0 == 3 then reg3 else if i0 == 4 then reg4 else st.R[i0] end
-            end
-            if np >= 2 and nargs >= 2 then
-              let i1 = a + 2
-              c1 = if i1 == 0 then reg0 else if i1 == 1 then reg1 else if i1 == 2 then reg2 else if i1 == 3 then reg3 else if i1 == 4 then reg4 else st.R[i1] end
-            end
-            if np >= 3 and nargs >= 3 then
-              let i2 = a + 3
-              c2 = if i2 == 0 then reg0 else if i2 == 1 then reg1 else if i2 == 2 then reg2 else if i2 == 3 then reg3 else if i2 == 4 then reg4 else st.R[i2] end
-            end
-            if ret_pc < 0 and fsp == 0 and sub_p != proto and sub_p.nupv == 0 then
-              -- Path A: 1-level green trace-inlining into the same Version Cycle
-              s0 = reg0; s1 = reg1; s2 = reg2; s3 = reg3; s4 = reg4
-              ret_proto = proto
-              ret_pc    = pc + STRIDE
-              ret_a     = @.jit_merge a
-              proto = sub_p
-              pc    = @.jit_merge 0
-              reg0  = c0
-              reg1  = c1
-              reg2  = c2
-              reg3  = nil
-              reg4  = nil
-            else if ret_pc < 0 and sub_p == proto and (sub_p.nupv == 0 or callee == st.cur_clo) and fsp < 256 then
-              -- Path R: explicit in-loop self-recursion stack
-              if a > 0 then f_vals[fbase]     = reg0 end
-              if a > 1 then f_vals[fbase + 1] = reg1 end
-              if a > 2 then f_vals[fbase + 2] = reg2 end
-              if a > 3 then f_vals[fbase + 3] = reg3 end
-              if a > 4 then f_vals[fbase + 4] = reg4 end
-              f_tags[fsp] = ((pc + STRIDE) << 4) | a
-              fsp   = fsp + 1
-              fbase = fbase + 5
-              pc    = @.jit_merge 0
-              reg0  = c0
-              reg1  = c1
-              reg2  = c2
-              reg3  = nil
-              reg4  = nil
-            else if fsp == 0 and st.depth < 64 then
-              -- Path B: native host-stack call for entry / nested fast calls
-              let old_base = st.base_depth
-              let old_d    = st.depth
-              let old_upvs = st.upvs
-              let old_R    = st.R
-              let old_varg = st.cur_varg
-              let old_clo  = st.cur_clo
-              let nd       = old_d + 1
-              st.base_depth = nd
-              st.depth      = nd
-              st.upvs       = callee.upvs
-              st.R          = nil
-              st.cur_varg   = nil
-              st.cur_clo    = callee
-              let rv = exec_loop(sub_p, 0, c0, c1, c2, nil, nil, st)
-              st.base_depth = old_base
-              st.depth      = old_d
-              st.upvs       = old_upvs
-              st.R          = old_R
-              st.cur_varg   = old_varg
-              st.cur_clo    = old_clo
-              if a == 0 then reg0 = rv else if a == 1 then reg1 = rv else if a == 2 then reg2 = rv else if a == 3 then reg3 = rv else if a == 4 then reg4 = rv else let fR = ensure_frame_R st; fR[a] = rv end
-              pc = pc + STRIDE
-            else
-              if fsp > 0 then
-                flush_rec_frames(st, proto, f_tags, f_vals, fsp)
-              else if ret_pc >= 0 then
-                let cR = push_inline_frame(st, ret_proto, ret_pc, ret_a, s0, s1, s2)
-                cR[3] = s3; cR[4] = s4
+    else if op == 68 then                    -- CALL (green host recursion + fast frame)
+      if true then
+        let a = proto.code[pc + 1]
+        let b = proto.code[pc + 2]
+        let c = proto.code[pc + 3]
+        if b == 0 then
+          bail = true
+        else
+          let callee = if a == 0 then reg0 else if a == 1 then reg1 else if a == 2 then reg2 else if a == 3 then reg3 else if a == 4 then reg4 else st.R[a] end
+          let nargs = b - 1
+          if callee is table then
+            let cp = callee.proto
+            if cp != nil then
+              let sub_p = @.interpret cp
+              let np = sub_p.numparams
+              if c == 2 and nargs <= np and np <= 3 and sub_p.maxstack <= 5 and (sub_p.flag & 3) == 0 and (fast_frame or st.cur_open == nil) then
+                var c0 = nil
+                var c1 = nil
+                var c2 = nil
+                if np >= 1 and nargs >= 1 then
+                  let i0 = a + 1
+                  c0 = if i0 == 0 then reg0 else if i0 == 1 then reg1 else if i0 == 2 then reg2 else if i0 == 3 then reg3 else if i0 == 4 then reg4 else st.R[i0] end
+                end
+                if np >= 2 and nargs >= 2 then
+                  let i1 = a + 2
+                  c1 = if i1 == 0 then reg0 else if i1 == 1 then reg1 else if i1 == 2 then reg2 else if i1 == 3 then reg3 else if i1 == 4 then reg4 else st.R[i1] end
+                end
+                if np >= 3 and nargs >= 3 then
+                  let i2 = a + 3
+                  c2 = if i2 == 0 then reg0 else if i2 == 1 then reg1 else if i2 == 2 then reg2 else if i2 == 3 then reg3 else if i2 == 4 then reg4 else st.R[i2] end
+                end
+                -- Green-specialized host recursion (`CALL_STATIC` / native `ret`, zero `st` traffic)
+                let cal_upvs = if sub_p.nupv > 0 and not sub_p.has_setupval then @.interpret (callee.upvs) else callee.upvs end
+                let rv = exec_loop(sub_p, @.interpret 0, c0, c1, c2, cal_upvs, @.interpret true, st)
+                if a == 0 then reg0 = rv else if a == 1 then reg1 = rv else if a == 2 then reg2 = rv else if a == 3 then reg3 = rv else if a == 4 then reg4 = rv else let fR = ensure_frame_R st; fR[a] = rv end
+                pc = pc + STRIDE
+              else
+                let d = st.depth
+                if not fast_frame and nargs <= np and np <= 3 and d + 1 < st.cap and d + 1 < st.f_pool.len then
+                  let cR = ensure_frame_R st
+                  let ms = proto.maxstack
+                  if ms > 0 then cR[0] = reg0 end
+                  if ms > 1 then cR[1] = reg1 end
+                  if ms > 2 then cR[2] = reg2 end
+                  if ms > 3 then cR[3] = reg3 end
+                  if ms > 4 then cR[4] = reg4 end
+                  st.f_proto[d] = proto
+                  st.f_upvs[d]  = upvs
+                  st.f_R[d]     = cR
+                  st.f_pc[d]    = pc + STRIDE
+                  st.f_reta[d]  = a
+                  st.f_retc[d]  = c
+                  st.f_open[d]  = st.cur_open
+                  st.f_varg[d]  = st.cur_varg
+                  st.depth      = d + 1
+
+                  var c0 = nil
+                  var c1 = nil
+                  var c2 = nil
+                  if np >= 1 and nargs >= 1 then
+                    let i0 = a + 1
+                    c0 = if i0 == 0 then reg0 else if i0 == 1 then reg1 else if i0 == 2 then reg2 else if i0 == 3 then reg3 else if i0 == 4 then reg4 else cR[i0] end
+                  end
+                  if np >= 2 and nargs >= 2 then
+                    let i1 = a + 2
+                    c1 = if i1 == 0 then reg0 else if i1 == 1 then reg1 else if i1 == 2 then reg2 else if i1 == 3 then reg3 else if i1 == 4 then reg4 else cR[i1] end
+                  end
+                  if np >= 3 and nargs >= 3 then
+                    let i2 = a + 3
+                    c2 = if i2 == 0 then reg0 else if i2 == 1 then reg1 else if i2 == 2 then reg2 else if i2 == 3 then reg3 else if i2 == 4 then reg4 else cR[i2] end
+                  end
+                  st.R        = st.f_pool[d + 1]
+                  upvs        = callee.upvs
+                  st.upvs     = upvs
+                  st.cur_clo  = callee
+                  st.cur_open = nil
+                  st.cur_varg = nil
+                  proto = sub_p
+                  pc    = @.interpret 0
+                  reg0  = c0
+                  reg1  = c1
+                  reg2  = c2
+                  reg3  = nil
+                  reg4  = nil
+                else
+                  bail = true
+                end
               end
-              return exec_cold(proto, pc, reg0, reg1, reg2, reg3, reg4, st)
+            else
+              bail = true
             end
           else
-            let d = st.depth
-            if ret_pc < 0 and fsp == 0 and nargs <= np and np <= 3 and d + 1 < st.cap and d + 1 < st.f_pool.len then
-              let cR = ensure_frame_R st
-              let ms = proto.maxstack
-              if ms > 0 then cR[0] = reg0 end
-              if ms > 1 then cR[1] = reg1 end
-              if ms > 2 then cR[2] = reg2 end
-              if ms > 3 then cR[3] = reg3 end
-              if ms > 4 then cR[4] = reg4 end
-              st.f_proto[d] = proto
-              st.f_upvs[d]  = st.upvs
-              st.f_R[d]     = cR
-              st.f_pc[d]    = pc + STRIDE
-              st.f_reta[d]  = a
-              st.f_retc[d]  = c
-              st.f_open[d]  = st.cur_open
-              st.f_varg[d]  = st.cur_varg
-              st.depth      = d + 1
-
-              var c0 = nil
-              var c1 = nil
-              var c2 = nil
-              if np >= 1 and nargs >= 1 then
-                let i0 = a + 1
-                c0 = if i0 == 0 then reg0 else if i0 == 1 then reg1 else if i0 == 2 then reg2 else if i0 == 3 then reg3 else if i0 == 4 then reg4 else cR[i0] end
-              end
-              if np >= 2 and nargs >= 2 then
-                let i1 = a + 2
-                c1 = if i1 == 0 then reg0 else if i1 == 1 then reg1 else if i1 == 2 then reg2 else if i1 == 3 then reg3 else if i1 == 4 then reg4 else cR[i1] end
-              end
-              if np >= 3 and nargs >= 3 then
-                let i2 = a + 3
-                c2 = if i2 == 0 then reg0 else if i2 == 1 then reg1 else if i2 == 2 then reg2 else if i2 == 3 then reg3 else if i2 == 4 then reg4 else cR[i2] end
-              end
-              st.R        = st.f_pool[d + 1]
-              st.upvs     = callee.upvs
-              st.cur_clo  = callee
-              st.cur_open = nil
-              st.cur_varg = nil
-              proto = sub_p
-              pc    = @.jit_merge 0
-              reg0  = c0
-              reg1  = c1
-              reg2  = c2
-              reg3  = nil
-              reg4  = nil
-            else
-              if fsp > 0 then
-                flush_rec_frames(st, proto, f_tags, f_vals, fsp)
-              else if ret_pc >= 0 then
-                let cR = push_inline_frame(st, ret_proto, ret_pc, ret_a, s0, s1, s2)
-                cR[3] = s3; cR[4] = s4
-              end
-              return exec_cold(proto, pc, reg0, reg1, reg2, reg3, reg4, st)
-            end
+            bail = true
           end
-        else
-          if fsp > 0 then
-            flush_rec_frames(st, proto, f_tags, f_vals, fsp)
-          else if ret_pc >= 0 then
-            let cR = push_inline_frame(st, ret_proto, ret_pc, ret_a, s0, s1, s2)
-            cR[3] = s3; cR[4] = s4
-          end
-          return exec_cold(proto, pc, reg0, reg1, reg2, reg3, reg4, st)
         end
-      else
-        if fsp > 0 then
-          flush_rec_frames(st, proto, f_tags, f_vals, fsp)
-        else if ret_pc >= 0 then
-          let cR = push_inline_frame(st, ret_proto, ret_pc, ret_a, s0, s1, s2)
-          cR[3] = s3; cR[4] = s4
-        end
-        return exec_cold(proto, pc, reg0, reg1, reg2, reg3, reg4, st)
       end
     else if op == 72 then                    -- RETURN1 fast path
       let a = proto.code[pc + 1]
       let rv = if a == 0 then reg0 else if a == 1 then reg1 else if a == 2 then reg2 else if a == 3 then reg3 else if a == 4 then reg4 else st.R[a] end
-      if ret_pc >= 0 then
-        let ra  = ret_a
-        let rp  = ret_proto
-        let rpc = ret_pc
-        if ra >= 5 then let fR = ensure_frame_R st; fR[ra] = rv end
-        reg0 = if ra == 0 then rv else s0 end
-        reg1 = if ra == 1 then rv else s1 end
-        reg2 = if ra == 2 then rv else s2 end
-        reg3 = if ra == 3 then rv else s3 end
-        reg4 = if ra == 4 then rv else s4 end
-        s0 = nil; s1 = nil; s2 = nil; s3 = nil; s4 = nil
-        ret_proto = @.jit_merge nil
-        ret_pc    = @.jit_merge (-1)
-        ret_a     = @.jit_merge (-1)
-        proto = rp
-        pc    = rpc
-      else if fsp > 0 then
-        fsp   = fsp - 1
-        fbase = fbase - 5
-        let tag = @.jit_merge (f_tags[fsp])
-        let ra  = tag & 15
-        let rpc = tag >> 4
-        reg0 = if ra == 0 then rv else f_vals[fbase] end
-        reg1 = if ra == 1 then rv else if ra > 1 then f_vals[fbase + 1] else nil end
-        reg2 = if ra == 2 then rv else if ra > 2 then f_vals[fbase + 2] else nil end
-        reg3 = if ra == 3 then rv else if ra > 3 then f_vals[fbase + 3] else nil end
-        reg4 = if ra == 4 then rv else nil end
-        pc = @.jit_merge rpc
+      if fast_frame then return rv end
+      let d = st.depth
+      if d == st.base_depth then return rv end
+      let nd = d - 1
+      let retc = st.f_retc[nd]
+      if retc == 2 then
+        st.depth    = nd
+        let p2      = st.f_proto[nd]
+        let pc2     = st.f_pc[nd]
+        let R2      = st.f_R[nd]
+        let reta    = st.f_reta[nd]
+        upvs        = st.f_upvs[nd]
+        st.upvs     = upvs
+        st.cur_clo  = nil
+        st.R        = R2
+        st.cur_open = st.f_open[nd]
+        st.cur_varg = st.f_varg[nd]
+        if reta >= 5 then R2[reta] = rv end
+        proto = p2
+        pc    = pc2
+        reg0  = if reta == 0 then rv else R2[0] end
+        reg1  = if reta == 1 then rv else R2[1] end
+        reg2  = if reta == 2 then rv else R2[2] end
+        reg3  = if reta == 3 then rv else R2[3] end
+        reg4  = if reta == 4 then rv else R2[4] end
       else
-        let d = st.depth
-        if d == st.base_depth then return rv end
-        let nd = d - 1
-        let retc = st.f_retc[nd]
-        if retc == 2 then
-          st.depth    = nd
-          let p2      = st.f_proto[nd]
-          let pc2     = st.f_pc[nd]
-          let R2      = st.f_R[nd]
-          let reta    = st.f_reta[nd]
-          st.upvs     = st.f_upvs[nd]
-          st.cur_clo  = nil
-          st.R        = R2
-          st.cur_open = st.f_open[nd]
-          st.cur_varg = st.f_varg[nd]
-          if reta >= 5 then R2[reta] = rv end
-          proto = p2
-          pc    = pc2
-          reg0  = if reta == 0 then rv else R2[0] end
-          reg1  = if reta == 1 then rv else R2[1] end
-          reg2  = if reta == 2 then rv else R2[2] end
-          reg3  = if reta == 3 then rv else R2[3] end
-          reg4  = if reta == 4 then rv else R2[4] end
-        else
-          return exec_cold(proto, pc, reg0, reg1, reg2, reg3, reg4, st)
-        end
+        bail = true
       end
-    else if op == 73 then                    -- FORLOOP (a <= 2 register fast path)
+    else if op == 73 then                    -- FORLOOP (a folds; registers or st.R)
+      let a  = proto.code[pc + 1]
+      let b  = proto.code[pc + 2]
+      let a1 = a + 1
+      let a2 = a + 2
+      let cnt = if a == 0 then reg0 else if a == 1 then reg1 else if a == 2 then reg2 else if a == 3 then reg3 else if a == 4 then reg4 else st.R[a] end
+      let sv  = if a1 == 0 then reg0 else if a1 == 1 then reg1 else if a1 == 2 then reg2 else if a1 == 3 then reg3 else if a1 == 4 then reg4 else st.R[a1] end
+      let iv  = if a2 == 0 then reg0 else if a2 == 1 then reg1 else if a2 == 2 then reg2 else if a2 == 3 then reg3 else if a2 == 4 then reg4 else st.R[a2] end
+      var go  = false
+      var nc  = cnt
+      var nx  = iv
+      if sv is int then
+        if cnt > 0 then nc = cnt - 1; nx = iv + sv; go = true end
+      else
+        let fx = iv + sv
+        if (sv > 0.0 and fx <= cnt) or (sv <= 0.0 and cnt <= fx) then nx = fx; go = true end
+      end
+      if go then
+        if a == 0 then reg0 = nc else if a == 1 then reg1 = nc else if a == 2 then reg2 = nc else if a == 3 then reg3 = nc else if a == 4 then reg4 = nc else st.R[a] = nc end
+        if a2 == 0 then reg0 = nx else if a2 == 1 then reg1 = nx else if a2 == 2 then reg2 = nx else if a2 == 3 then reg3 = nx else if a2 == 4 then reg4 = nx else st.R[a2] = nx end
+        pc = b
+      else
+        pc = pc + STRIDE
+      end
+    else if op == 69 then                    -- TAILCALL (reuse the frame and its return target)
       let a = proto.code[pc + 1]
       let b = proto.code[pc + 2]
-      if a == 0 then
-        if reg1 is int then
-          if reg0 > 0 then
-            reg0 = reg0 - 1
-            reg2 = reg2 + reg1
-            pc   = b
-          else
-            pc = pc + STRIDE
-          end
-        else
-          let nx = reg2 + reg1
-          if (reg1 > 0.0 and nx <= reg0) or (reg1 <= 0.0 and reg0 <= nx) then
-            reg2 = nx
-            pc   = b
-          else
-            pc = pc + STRIDE
-          end
+      let callee = if a == 0 then reg0 else if a == 1 then reg1 else if a == 2 then reg2 else if a == 3 then reg3 else if a == 4 then reg4 else st.R[a] end
+      let nargs = b - 1
+      var fast = false
+      if b != 0 and (fast_frame or (st.cur_open == nil and st.cur_varg == nil)) and callee is table and callee.proto != nil then
+        let cp = callee.proto
+        let np = cp.numparams
+        fast = nargs <= np and np <= 3 and cp.maxstack <= 5 and (cp.flag & 3) == 0
+      end
+      if fast then
+        let sub_p = @.interpret (callee.proto)
+        let np = sub_p.numparams
+        var c0 = nil
+        var c1 = nil
+        var c2 = nil
+        if np >= 1 and nargs >= 1 then
+          let i0 = a + 1
+          c0 = if i0 == 0 then reg0 else if i0 == 1 then reg1 else if i0 == 2 then reg2 else if i0 == 3 then reg3 else if i0 == 4 then reg4 else st.R[i0] end
         end
-      else if a == 1 then
-        if reg2 is int then
-          if reg1 > 0 then
-            reg1 = reg1 - 1
-            reg3 = reg3 + reg2
-            pc   = b
-          else
-            pc = pc + STRIDE
-          end
-        else
-          let nx = reg3 + reg2
-          if (reg2 > 0.0 and nx <= reg1) or (reg2 <= 0.0 and reg1 <= nx) then
-            reg3 = nx
-            pc   = b
-          else
-            pc = pc + STRIDE
-          end
+        if np >= 2 and nargs >= 2 then
+          let i1 = a + 2
+          c1 = if i1 == 0 then reg0 else if i1 == 1 then reg1 else if i1 == 2 then reg2 else if i1 == 3 then reg3 else if i1 == 4 then reg4 else st.R[i1] end
         end
-      else if a == 2 then
-        if reg3 is int then
-          if reg2 > 0 then
-            reg2 = reg2 - 1
-            reg4 = reg4 + reg3
-            pc   = b
-          else
-            pc = pc + STRIDE
-          end
-        else
-          let nx = reg4 + reg3
-          if (reg3 > 0.0 and nx <= reg2) or (reg3 <= 0.0 and reg2 <= nx) then
-            reg4 = nx
-            pc   = b
-          else
-            pc = pc + STRIDE
-          end
+        if np >= 3 and nargs >= 3 then
+          let i2 = a + 3
+          c2 = if i2 == 0 then reg0 else if i2 == 1 then reg1 else if i2 == 2 then reg2 else if i2 == 3 then reg3 else if i2 == 4 then reg4 else st.R[i2] end
         end
+        upvs = callee.upvs
+        if not fast_frame then st.upvs = upvs end
+        proto = sub_p
+        pc    = @.interpret 0
+        reg0 = c0
+        reg1 = c1
+        reg2 = c2
+        reg3 = nil
+        reg4 = nil
       else
-        if fsp > 0 then
-          flush_rec_frames(st, proto, f_tags, f_vals, fsp)
-        else if ret_pc >= 0 then
-          let cR = push_inline_frame(st, ret_proto, ret_pc, ret_a, s0, s1, s2)
-          cR[3] = s3; cR[4] = s4
-        end
-        return exec_cold(proto, pc, reg0, reg1, reg2, reg3, reg4, st)
+        bail = true
       end
     else
-      if fsp > 0 then
-        flush_rec_frames(st, proto, f_tags, f_vals, fsp)
-      else if ret_pc >= 0 then
-        let cR = push_inline_frame(st, ret_proto, ret_pc, ret_a, s0, s1, s2)
-        cR[3] = s3; cR[4] = s4
-      end
-      return exec_cold(proto, pc, reg0, reg1, reg2, reg3, reg4, st)
+      bail = true
     end
   end
-  nil
+  call_cold(proto, pc, reg0, reg1, reg2, reg3, reg4, upvs, fast_frame, st)
 end
 
 fun exec_closure(root_clo, env, entry_args) =
@@ -1712,10 +1558,9 @@ fun exec_closure(root_clo, env, entry_args) =
     cur_open = nil, cur_varg = varg, f_pool = f_pool,
     f_proto = grow.val 64, f_upvs = grow.val 64, f_R = grow.val 64,
     f_pc = grow.i32 64, f_reta = grow.i32 64, f_retc = grow.i32 64,
-    f_open = grow.val 64, f_varg = grow.val 64,
-    f_tags = grow.i32 256, f_vals = grow.val 1280
+    f_open = grow.val 64, f_varg = grow.val 64
   ]
-  exec_loop(proto, 0, R[0], R[1], R[2], R[3], R[4], st)
+  exec_loop(@.interpret proto, @.interpret 0, R[0], R[1], R[2], root_clo.upvs, @.interpret false, st)
 end
 
 -- ============================================================================
@@ -1874,6 +1719,42 @@ fun run_self_tests () =
   ], [], [udesc(1, 0)], [])
   let r1, _ = run_proto(p_loop, true)
   if r1 != 3000 then @.error ("t1 loop mismatch: " .. str r1) end
+
+  -- Top-tested integer while-loop (`while i < 1000 do s = s + 3; i = i + 1 end`)
+  let p_top_loop = pack_proto(0, 0, 4, [
+    ins(1, 0, 0, 0, 0),            -- R[0] = 0 (s)
+    ins(1, 1, 0, 0, 0),            -- R[1] = 0 (i)
+    ins(3, 2, 0, 0, 0),            -- R[2] = 1000
+    ins(58, 1, 2, 0, 0),           -- LT R[1] < R[2] (k=0 -> jump if false)
+    ins(56, 0, 5, 0, 0),           -- JMP -> pc=10 (exit)
+    ins(21, 0, 0, 127 + 3, 0),     -- R[0] = R[0] + 3
+    ins(47, 0, 0, 0, 0),           -- MMBINI
+    ins(21, 1, 1, 127 + 1, 0),     -- R[1] = R[1] + 1
+    ins(47, 0, 0, 0, 0),           -- MMBINI
+    ins(56, 0, -7, 0, 0),          -- JMP -> pc=3
+    ins(72, 0, 0, 0, 0)            -- RETURN1 R[0]
+  ], [1000], [udesc(1, 0)], [])
+  let r1_top, _ = run_proto(p_top_loop, true)
+  if r1_top != 3000 then @.error ("t1 top-loop mismatch: " .. str r1_top) end
+
+  -- Top-tested float while-loop (`while i < 1000 do x = x * 0.999999 + 0.5; i = i + 1 end`)
+  let p_top_dbl = pack_proto(0, 0, 4, [
+    ins(2, 0, 1, 0, 0),            -- R[0] = 1.0 (x)
+    ins(1, 1, 0, 0, 0),            -- R[1] = 0 (i)
+    ins(3, 2, 0, 0, 0),            -- R[2] = 1000
+    ins(58, 1, 2, 0, 0),           -- LT R[1] < R[2] (k=0 -> jump if false)
+    ins(56, 0, 7, 0, 0),           -- JMP -> pc=12 (exit)
+    ins(24, 3, 0, 1, 0),           -- R[3] = R[0] * 0.999999
+    ins(48, 0, 0, 0, 0),           -- MMBINK
+    ins(22, 0, 3, 2, 0),           -- R[0] = R[3] + 0.5
+    ins(48, 0, 0, 0, 0),           -- MMBINK
+    ins(21, 1, 1, 127 + 1, 0),     -- R[1] = R[1] + 1
+    ins(47, 0, 0, 0, 0),           -- MMBINI
+    ins(56, 0, -9, 0, 0),          -- JMP -> pc=3
+    ins(72, 0, 0, 0, 0)            -- RETURN1 R[0]
+  ], [1000, 0.999999, 0.5], [udesc(1, 0)], [])
+  let r1_dbl, _ = run_proto(p_top_dbl, true)
+  if r1_dbl <= 499.0 or r1_dbl >= 502.0 then @.error ("t1 top-dbl mismatch: " .. str r1_dbl) end
 
   -- Test 2: Numeric FORPREP / FORLOOP (sum 1..100 with step 2)
   let p_for = pack_proto(0, 0, 6, [

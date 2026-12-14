@@ -1,0 +1,341 @@
+-- lib/vtrace_ast.qz — Minimal Zero-String AST-Walking JIT Library on `lib/vtrace.qz`
+--
+-- API (3 constructors, zero string registries):
+--   * `vtrace_ast.slot arity`              — forward-declare a guest `Func` in a `let` binding
+--   * `vtrace_ast.define(slot, opts, walk)` — compile & bind an AST body onto `slot`
+--   * `vtrace_ast.fn(opts, walk)`           — allocate `slot` + `define` in one step
+--
+-- Inside `walk w` (`let ..w`):
+--   * `step fun nd do ... end` (plain AST tables/metas/unions auto-interned, or `int` + `nodes`)
+--   * Implicit `done ()` when a statement returns without transferring control
+--   * Control: `seq`, `branch`, `loop`, `loop_for`, `break_loop`, `continue_loop`, `ret`
+--   * Calls: `call(fn, args)`, `tailcall(fn, args)`, `self_fn`
+--   * Values & coarse hooks: `locals`, `local`, `host`, `spec_type r`, `guard`, `is_const`,
+--     `idiv`, `concat`, `fact`, `set_fact`, `stack`, `halt_if`, `exec` (with `@if`/`@while` live)
+
+import lib.vtrace
+
+fun ast_parse_one_int(s: str, off: int): int =
+  var i = off
+  var a = 0
+  for i < s.len do
+    a = a * 10 + (int (s[i]) - 48)
+    i = i + 1
+  end
+  a
+end
+
+fun ast_parse_two_ints(s: str, off: int) =
+  var i = off
+  var a = 0
+  for i < s.len and s[i] != 58 do
+    a = a * 10 + (int (s[i]) - 48)
+    i = i + 1
+  end
+  var b = 0
+  i = i + 1
+  for i < s.len do
+    b = b * 10 + (int (s[i]) - 48)
+    i = i + 1
+  end
+  [ a = a, b = b ]
+end
+
+fun ast_push_str(cur: str, item: str): str =
+  if cur == "" then item else item .. ";" .. cur end
+end
+
+fun ast_split_semi(s: str) =
+  if s == "" then return [ head = nil, rest = "" ] end
+  var i = 0
+  for i < s.len and s[i] != 59 do i = i + 1 end
+  if i >= s.len then [ head = s, rest = "" ]
+  else [ head = s:sub(0, i), rest = s:sub(i + 1, s.len - i - 1) ] end
+end
+
+-- Frame kinds:
+--   kind 0 = empty stack
+--   kind 1 = "L:<loop_id>"
+--   kind 2 = "F:<loop_id>:<step_id>" (advances to step_id, pushes L:<loop_id> after rest)
+--   kind 3 = "Q:<seq_id>:<next_idx>"
+fun ast_peek_cont(seq_map, k_raw: str) =
+  if k_raw == "" then return [ kind = 0, npc = -1, nk = "" ] end
+  let sp = ast_split_semi k_raw
+  let h = sp.head
+  let c0 = h[0]
+  if c0 == 76 then
+    [ kind = 1, npc = ast_parse_one_int(h, 2), nk = sp.rest ]
+  else if c0 == 70 then
+    let ab = ast_parse_two_ints(h, 2)
+    [ kind = 2, npc = ab.b, nk = ast_push_str(sp.rest, "L:" .. str (ab.a)) ]
+  else
+    let ab = ast_parse_two_ints(h, 2)
+    let ss = seq_map[str (ab.a)]
+    let npc = ss[ab.b]
+    let nk = if ab.b + 1 < ss.len then ast_push_str(sp.rest, "Q:" .. str (ab.a) .. ":" .. str (ab.b + 1)) else sp.rest end
+    [ kind = 3, npc = npc, nk = nk ]
+  end
+end
+
+fun ast_copy_vopts(opts, ar: int) =
+  let vo = [ arity = ar ]
+  if opts == nil then return vo end
+  if opts.cap != nil then vo.cap = opts.cap end
+  if opts.warmup != nil then vo.warmup = opts.warmup end
+  if opts.fuse_after != nil then vo.fuse_after = opts.fuse_after end
+  if opts.eager != nil then vo.eager = opts.eager end
+  if opts.blocks_only != nil then vo.blocks_only = opts.blocks_only end
+  if opts.whole_function != nil then vo.whole_function = opts.whole_function end
+  if opts.max_nodes != nil then vo.max_nodes = opts.max_nodes end
+  if opts.fuse_entry != nil then vo.fuse_entry = opts.fuse_entry end
+  if opts.fuse_subloops != nil then vo.fuse_subloops = opts.fuse_subloops end
+  vo
+end
+
+fun define_ast_fn(slot, opts, walk_fn) =
+  let o = if opts != nil then opts else [] end
+  let ar = slot._arity
+  let nl = if o.nlocals != nil then o.nlocals
+           else if ar > 0 then ar
+           else 1 end
+  let def_ret = if o.default_ret != nil then o.default_ret else 0 end
+  let is_loop_fn = o.is_loop
+  let nodes_arena = o.nodes
+  let node_list = grow ()
+
+  fun id_of(nd): int =
+    if nd is int then return nd end
+    if nodes_arena != nil then
+      @.error "lib.vtrace_ast: expected int node id when `nodes` arena is provided"
+    end
+    var i = 0
+    for i < node_list.len do
+      if node_list[i] == nd then return i end
+      i = i + 1
+    end
+    let id = node_list.len
+    node_list:push nd
+    id
+  end
+
+  fun node_of(pc: int) =
+    if nodes_arena != nil then nodes_arena[pc] else node_list[pc] end
+  end
+
+  if o.root == nil then @.error "lib.vtrace_ast: options must specify `root`" end
+  let root_id = id_of (o.root)
+  let vopts = ast_copy_vopts(o, ar)
+
+  let m =
+    vtrace.with vopts:
+    machine:
+      let vt_branch = branch
+      let locals = regs nl
+      stack k = ()
+      let seq_map = []
+      let loop_seen = []
+      let cur_pc = [ root_id ]
+      let ended = [ false ]
+      let user_step = [ nil ]
+
+      fun is_loop_id(id: int): bool =
+        if is_loop_fn != nil and is_loop_fn (node_of id) then return true end
+        loop_seen[str id] != nil
+      end
+
+      fun visit_id(id: int) =
+        ended[0] = true
+        if is_loop_id id then jump id else next_to id end
+      end
+
+      fun visit nd = visit_id (id_of nd)
+
+      fun done () =
+        ended[0] = true
+        let pr = ast_peek_cont(seq_map, k:raw ())
+        if pr.kind == 0 then
+          halt def_ret
+        else
+          k:set_raw (pr.nk)
+          if pr.kind == 1 then jump (pr.npc) else visit_id (pr.npc) end
+        end
+      end
+
+      fun seq(stmts: grow) =
+        ended[0] = true
+        if stmts.len == 0 then
+          done ()
+        else
+          let ids = grow ()
+          var i = 0
+          for i < stmts.len do ids:push (id_of (stmts[i])); i = i + 1 end
+          let pid = cur_pc[0]
+          seq_map[str pid] = ids
+          if ids.len > 1 then k:push ("Q:" .. str pid .. ":1") end
+          visit_id (ids[0])
+        end
+      end
+
+      fun opt_node_id(nd): int =
+        if nd == nil then -1
+        else if (nd is int) and nd < 0 then -1
+        else id_of nd end
+      end
+
+      fun ast_branch(cond, th, el) =
+        ended[0] = true
+        let th_id = opt_node_id th
+        let el_id = opt_node_id el
+        if is_const cond then
+          if cond then
+            if th_id >= 0 then visit_id th_id else done () end
+          else if el_id >= 0 then
+            visit_id el_id
+          else
+            done ()
+          end
+        else if el_id >= 0 then
+          vt_branch (not cond) el_id
+          if th_id >= 0 then visit_id th_id else done () end
+        else
+          let pr = ast_peek_cont(seq_map, k:raw ())
+          if pr.kind == 0 then
+            halt_if(not cond, def_ret)
+          else
+            (branch_to) (not cond) (pr.npc) (fun _ do k:set_raw (pr.nk) end)
+          end
+          if th_id >= 0 then visit_id th_id else done () end
+        end
+      end
+
+      fun loop_core(cond, body_id: int, frame_s: str) =
+        ended[0] = true
+        let pid = cur_pc[0]
+        loop_seen[str pid] = true
+        let cur_k = k:raw ()
+        let pr = ast_peek_cont(seq_map, cur_k)
+        let body_k = ast_push_str(cur_k, frame_s)
+        if is_const cond then
+          if cond then
+            k:set_raw body_k
+            jump body_id
+          else if pr.kind == 0 then
+            halt def_ret
+          else
+            k:set_raw (pr.nk)
+            if pr.kind == 1 then jump (pr.npc) else visit_id (pr.npc) end
+          end
+        else
+          if pr.kind == 0 then
+            halt_if(not cond, def_ret)
+          else
+            (branch_to) (not cond) (pr.npc) (fun _ do k:set_raw (pr.nk) end)
+          end
+          k:set_raw body_k
+          jump body_id
+        end
+      end
+
+      fun loop(cond, body) =
+        loop_core(cond, id_of body, "L:" .. str (cur_pc[0]))
+      end
+
+      fun loop_for(cond, step_nd, body) =
+        let pid = cur_pc[0]
+        let sid = id_of step_nd
+        loop_core(cond, id_of body, "F:" .. str pid .. ":" .. str sid)
+      end
+
+      fun break_loop () =
+        ended[0] = true
+        for true do
+          let top = k:pop ()
+          if top == nil then @.error "lib.vtrace_ast: `break_loop` outside active loop" end
+          if top[0] == 76 or top[0] == 70 then
+            done ()
+            return nil
+          end
+        end
+      end
+
+      fun continue_loop () =
+        ended[0] = true
+        for true do
+          let top = k:pop ()
+          if top == nil then @.error "lib.vtrace_ast: `continue_loop` outside active loop" end
+          if top[0] == 76 then
+            jump (ast_parse_one_int(top, 2))
+            return nil
+          else if top[0] == 70 then
+            let ab = ast_parse_two_ints(top, 2)
+            k:push ("L:" .. str (ab.a))
+            visit_id (ab.b)
+            return nil
+          end
+        end
+      end
+
+      let w_vocab = def
+        locals        = locals
+        local         = local
+        self_fn       = slot
+        fun step fn   = user_step[0] = fn
+        seq           = seq
+        branch        = ast_branch
+        loop          = loop
+        loop_for      = loop_for
+        break_loop    = break_loop
+        continue_loop = continue_loop
+        fun ret expr =
+          ended[0] = true
+          halt expr
+        end
+        call          = call_args
+        fun tailcall(fn_obj, args: grow) =
+          ended[0] = true
+          tailcall_args(fn_obj, args)
+        end
+        spec_type     = spec_type
+        visit         = visit
+        done          = done
+        host          = host
+        is_const      = is_const
+        idiv          = idiv
+        concat        = concat
+        guard         = guard
+        halt_if       = halt_if
+        fact          = fact
+        set_fact      = set_fact
+        stack         = stack
+        exec          = exec
+      end
+
+      walk_fn w_vocab
+      if user_step[0] == nil then
+        @.error "lib.vtrace_ast: walker must define `step fun nd do ... end`"
+      end
+
+      step fun pc do
+        cur_pc[0] = pc
+        ended[0] = false
+        (user_step[0]) (node_of pc)
+        if not ended[0] then done () end
+      end
+    end end
+
+  m:bind(slot, root_id)
+end
+
+fun fn_ast(opts, walk_fn) =
+  let o = if opts != nil then opts else [] end
+  let ar = if o.arity != nil then o.arity
+           else if o.nlocals != nil then o.nlocals
+           else 1 end
+  define_ast_fn(vtrace.slot ar, o, walk_fn)
+end
+
+let vtrace_ast = [
+  slot   = fun (arity: int) do vtrace.slot arity end,
+  define = define_ast_fn,
+  fn     = fn_ast
+]
