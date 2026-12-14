@@ -1426,6 +1426,23 @@ fun emit_qir_lower () = c.within do
 
   export fun qir_lower_qb(fid: int, nparams: int, qb: ptr QBuilder, is_named: ptr (const u8),
                           decl_span: u64, ldbg: ptr LocalDbg, nldbg: int): ptr Proto =
+    if qir_thread_next qb == 0 then
+      let fp = select(fid >= 0, asm_fn_proto fid, (ptr Proto) null)
+      let pnm = select(fp != null and fp.name[0] != char 0, cstr (fp.name), cstr "<anon>")
+      qir_dump(qb, pnm, u8 nparams, stderr)
+      fprintf(stderr, "qir_lower_qb: QIR thread_next failed in '%s'\n", pnm)
+      exit 1
+    end
+    let nc = select(fid >= 0, u32 (asm_fn_nconsts fid), u32 0)
+    let fp = select(fid >= 0, asm_fn_proto fid, (ptr Proto) null)
+    let nu = select(fp != null, fp.nupv, u8 0)
+    var (arr char 256) v_err = zero
+    if qir_verify(qb, nc, nu, u32 MAX_GLOBALS, v_err, sizeof v_err) == 0 then
+      let pnm = select(fp != null and fp.name[0] != char 0, cstr (fp.name), cstr "<anon>")
+      qir_dump(qb, pnm, u8 nparams, stderr)
+      fprintf(stderr, "qir_lower_qb: QIR verify failed in '%s': %s\n", pnm, v_err)
+      exit 1
+    end
     let ns = int (qb.nslots)
     let nn = int (qb.nnodes)
     let words = select(ns > 0, (ns + 63) >> 6, 1)

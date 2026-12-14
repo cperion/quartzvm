@@ -1,0 +1,49 @@
+-- t165: Compile-time unrolling & staging of virtual closures compared against nil (`prelude.qz` pattern)
+
+let SPECS = [
+  [ name = "a", surface = "wrap1" ],
+  [ name = "b", surface = "wrap2" ]
+]
+
+let out = (fun () do
+  let raise = @error
+  let tag_tbl = [ label = "ok" ]
+  -- Padding locals so initial frame nslots > 200 (like prelude IIFE), ensuring concrete `QVO_CLO` still stages
+  let p00 = 1; let p01 = 2; let p02 = 3; let p03 = 4; let p04 = 5; let p05 = 6; let p06 = 7; let p07 = 8
+  let p08 = 1; let p09 = 2; let p10 = 3; let p11 = 4; let p12 = 5; let p13 = 6; let p14 = 7; let p15 = 8
+  let p16 = 1; let p17 = 2; let p18 = 3; let p19 = 4; let p20 = 5; let p21 = 6; let p22 = 7; let p23 = 8
+  let p24 = 1; let p25 = 2; let p26 = 3; let p27 = 4; let p28 = 5; let p29 = 6; let p30 = 7; let p31 = 8
+  let p32 = 1; let p33 = 2; let p34 = 3; let p35 = 4; let p36 = 5; let p37 = 6; let p38 = 7; let p39 = 8
+  let p40 = 1; let p41 = 2; let p42 = 3; let p43 = 4; let p44 = 5; let p45 = 6; let p46 = 7; let p47 = 8
+  let pad_sum = p00 + p01 + p02 + p03 + p04 + p05 + p06 + p07 + p08 + p09 + p10 + p11 + p12 + p13 + p14 + p15 +
+                p16 + p17 + p18 + p19 + p20 + p21 + p22 + p23 + p24 + p25 + p26 + p27 + p28 + p29 + p30 + p31 +
+                p32 + p33 + p34 + p35 + p36 + p37 + p38 + p39 + p40 + p41 + p42 + p43 + p44 + p45 + p46 + p47
+  let mk = fun v do [ tag = tag_tbl.label, val = v + pad_sum - 216 ] end
+  let wrap1 = fun k do fun x do k + x end end
+  let wrap2 = fun k do fun x do mk (k + x) end end
+  let wrappers = [ wrap1 = wrap1, wrap2 = wrap2 ]
+  let res = [ a = nil, b = nil ]
+  for sp in SPECS do
+    let w = wrappers[sp.surface]
+    if w == nil then raise ("missing wrapper " .. sp.surface) end
+    res[sp.name] = w 10
+  end
+  res
+end) ()
+
+print (out.a 5)
+let r = out.b 7
+print (r.val)
+
+-- Single heap identity when an unescaped virtual metatable is captured before post-mutation (like `Result`/`OkMeta`)
+let union_pair = (fun () do
+  let m_meta = meta.of
+  meta m_box = [ _tag = "B" ]
+  meta m_u = [ @check = fun (_, x) do m_meta x == m_box end ]
+  m_box._union = m_u
+  m_box.tag_val = 99
+  [ box = m_box, u = m_u ]
+end) ()
+let inst = union_pair.box [ v = 1 ]
+print (inst is union_pair.u)
+print (union_pair.box.tag_val)

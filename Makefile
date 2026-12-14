@@ -84,8 +84,8 @@ build/prelude_gen.h: vm/prelude/prelude.qz vm/spec/core_spec.qz
 
 build/prelude.qbin: build/prelude_gen.h build/stencils_gen.h
 	@mkdir -p build
-	@if [ -n "$(QZGEN)" ] && QUARTZ_NO_PRELUDE=1 $(QZGEN) aot-prelude -o $@ 2>/dev/null; then \
-		true; \
+	@if [ -n "$(QZGEN)" ]; then \
+		QUARTZ_NO_PRELUDE=1 $(QZGEN) aot-prelude -o $@; \
 	elif [ -f src/gen/seed/prelude.qbin ]; then \
 		cp src/gen/seed/prelude.qbin $@; \
 	else \

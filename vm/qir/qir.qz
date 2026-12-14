@@ -180,6 +180,37 @@ fun emit_qir_core () = c.within do
     qir_b_emit(qb, u8 Q_CONT, unw, Q_NO_SLOT, depth, u16 0, u32 0)
   end
 
+  export fun qir_b_emit_break_to(qb: ptr QBuilder, target_brk_idx: u16): u32 =
+    if target_brk_idx >= qb.brk_depth then qfatal "qir_b_emit_break_to: ctrl index out of range" end
+    let depth = u16 (int (qb.brk_depth) - 1 - int target_brk_idx)
+    qir_b_emit_break(qb, depth)
+  end
+
+  export fun qir_b_emit_cont_to(qb: ptr QBuilder, target_brk_idx: u16): u32 =
+    if target_brk_idx >= qb.brk_depth then qfatal "qir_b_emit_cont_to: ctrl index out of range" end
+    let depth = u16 (int (qb.brk_depth) - 1 - int target_brk_idx)
+    qir_b_emit_cont(qb, depth)
+  end
+
+  export fun qir_b_emit_ret(qb: ptr QBuilder, argv: ptr (const u16), nr: u16): u32 =
+    let aoff = select(nr > u16 0 and argv != null, qir_b_push_args(qb, argv, nr), u16 0)
+    qir_b_emit(qb, u8 Q_RET, u8 (qb.scope_depth), Q_NO_SLOT, aoff, nr, u32 0)
+  end
+
+  export fun qir_b_emit_ret_pass(qb: ptr QBuilder): u32 =
+    qir_b_emit(qb, u8 Q_RET_PASS, u8 (qb.scope_depth), Q_NO_SLOT, u16 0, u16 0, u32 0)
+  end
+
+  export fun qir_b_emit_tail_s(qb: ptr QBuilder, argv: ptr (const u16), nargs: u16, kc: u32): u32 =
+    let aoff = select(nargs > u16 0 and argv != null, qir_b_push_args(qb, argv, nargs), u16 0)
+    qir_b_emit(qb, u8 Q_TAIL_S, u8 (qb.scope_depth), Q_NO_SLOT, aoff, nargs, kc)
+  end
+
+  export fun qir_b_emit_tail(qb: ptr QBuilder, argv: ptr (const u16), nargs: u16, cslot: u16): u32 =
+    let aoff = select(nargs > u16 0 and argv != null, qir_b_push_args(qb, argv, nargs), u16 0)
+    qir_b_emit(qb, u8 Q_TAIL, u8 (qb.scope_depth), Q_NO_SLOT, aoff, nargs, u32 cslot)
+  end
+
   export fun qir_b_begin_scope(qb: ptr QBuilder, sid: u8, mark_slot: u16): u32 =
     if qb.ctrl_depth >= u16 256 or qb.scope_depth >= u16 256 then qfatal "qir_b_begin_scope: nesting > 256" end
     let nid = qir_b_emit(qb, u8 Q_SCOPE, sid, mark_slot, u16 0, u16 0, u32 0)
@@ -913,6 +944,33 @@ fun emit_qir_core () = c.within do
     void (qir_b_emit(ref qb, u8 Q_BREAK, u8 0, Q_NO_SLOT, u16 0, u16 0, u32 0))
     if qir_thread_next (ref qb) != 0 then qir_b_free (ref qb); return fail_msg("neg stray break thread", null) end
     if qir_verify(ref qb, u32 0, u8 0, u32 0, err, sizeof err) != 0 then qir_b_free (ref qb); return fail_msg("neg stray break verify", null) end
+    qir_b_free (ref qb)
+
+    -- (f) structural terminal builders derive scope unwinds cleanly and reject mismatched unwind
+    qir_b_init(ref qb, u16 4)
+    let sloop = qir_b_begin_loop(ref qb, u8 0)
+    let ssc0 = qir_b_begin_scope(ref qb, u8 QSC_S0 - u8 1, u16 2)
+    let ssc1 = qir_b_begin_scope(ref qb, u8 QSC_S1 - u8 1, u16 3)
+    args_buf[0] = u16 0
+    let stail = qir_b_emit_tail_s(ref qb, args_buf, u16 1, u32 0)
+    if qb.nodes[stail].flags != u8 2 then qir_b_free (ref qb); return fail_msg("term builder tail_s unw != 2", null) end
+    let sbrk = qir_b_emit_break_to(ref qb, u16 0)
+    if qb.nodes[sbrk].flags != u8 2 or qb.nodes[sbrk].a != u16 0 then qir_b_free (ref qb); return fail_msg("term builder break_to unw", null) end
+    let scont = qir_b_emit_cont_to(ref qb, u16 0)
+    if qb.nodes[scont].flags != u8 2 or qb.nodes[scont].a != u16 0 then qir_b_free (ref qb); return fail_msg("term builder cont_to unw", null) end
+    let sret = qir_b_emit_ret(ref qb, args_buf, u16 1)
+    if qb.nodes[sret].flags != u8 2 then qir_b_free (ref qb); return fail_msg("term builder ret unw != 2", null) end
+    let staild = qir_b_emit_tail(ref qb, args_buf, u16 1, u16 1)
+    if qb.nodes[staild].flags != u8 2 then qir_b_free (ref qb); return fail_msg("term builder tail unw != 2", null) end
+    let srp = qir_b_emit_ret_pass (ref qb)
+    if qb.nodes[srp].flags != u8 2 then qir_b_free (ref qb); return fail_msg("term builder ret_pass unw != 2", null) end
+    qir_b_end_scope(ref qb, ssc1)
+    qir_b_end_scope(ref qb, ssc0)
+    qir_b_end_loop(ref qb, sloop)
+    if qir_thread_next (ref qb) == 0 then qir_b_free (ref qb); return fail_msg("term builder thread", null) end
+    if qir_verify(ref qb, u32 1, u8 0, u32 0, err, sizeof err) == 0 then qir_b_free (ref qb); return fail_msg("term builder verify", err) end
+    qb.nodes[stail].flags = u8 0
+    if qir_verify(ref qb, u32 1, u8 0, u32 0, err, sizeof err) != 0 then qir_b_free (ref qb); return fail_msg("neg tail_s wrong unwind", null) end
     qir_b_free (ref qb)
 
     -- Test 4: qir_mark_counted positive & negative

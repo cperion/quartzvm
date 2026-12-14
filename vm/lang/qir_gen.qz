@@ -279,12 +279,11 @@ fun emit_lang_qir_gen () = c.within do
 
   static fun qemit_ret1(qg: ptr QGen, sl: u16): void =
     var u16 arg = sl
-    let aoff = qir_b_push_args(ref (qg.qb), ref arg, u16 1)
-    qvoid (qir_b_emit(ref (qg.qb), u8 Q_RET, u8 (qg.qb.scope_depth), Q_NO_SLOT, aoff, u16 1, u32 0))
+    qvoid (qir_b_emit_ret(ref (qg.qb), ref arg, u16 1))
   end
 
   static fun qemit_ret0(qg: ptr QGen): void =
-    qvoid (qir_b_emit(ref (qg.qb), u8 Q_RET, u8 (qg.qb.scope_depth), Q_NO_SLOT, u16 0, u16 0, u32 0))
+    qvoid (qir_b_emit_ret(ref (qg.qb), null, u16 0))
   end
 
   static fun qeval_into(qg: ptr QGen, nid: i32): u16 =
@@ -805,13 +804,16 @@ fun emit_lang_qir_gen () = c.within do
   static fun qemit_call_op(qg: ptr QGen, is_static: int, is_tail: int, callee_or_k: u32,
                            argv: ptr (const u16), na: int, dst: QDst): void =
     let tmk = qtmp_mark qg
-    let aoff = qir_b_push_args(ref (qg.qb), argv, u16 na)
     if is_tail != 0 then
-      let op = select(is_static != 0, Q_TAIL_S, Q_TAIL)
-      qvoid (qir_b_emit(ref (qg.qb), u8 op, u8 (qg.qb.scope_depth), Q_NO_SLOT, aoff, u16 na, callee_or_k))
+      if is_static != 0 then
+        qvoid (qir_b_emit_tail_s(ref (qg.qb), argv, u16 na, callee_or_k))
+      else
+        qvoid (qir_b_emit_tail(ref (qg.qb), argv, u16 na, u16 callee_or_k))
+      end
       qtmp_reset(qg, tmk)
       return
     end
+    let aoff = qir_b_push_args(ref (qg.qb), argv, u16 na)
     let op = select(is_static != 0, Q_CALL_S, Q_CALL)
     if dst.kind == QD_DROP then
       if L.hk_discard != 0 then
@@ -1002,8 +1004,7 @@ fun emit_lang_qir_gen () = c.within do
         let tmk = qtmp_mark qg
         var (arr u16 8) argv = zero
         for i in range(0, np.n) do argv[i] = qeval_arg_at(qg, ref (L.kids[np.koff]), i, np.n) end
-        let aoff = qir_b_push_args(ref (qg.qb), argv, u16 (np.n))
-        qvoid (qir_b_emit(ref (qg.qb), u8 Q_TAIL_S, u8 (qg.qb.scope_depth), Q_NO_SLOT, aoff, u16 (np.n), Q_END))
+        qvoid (qir_b_emit_tail_s(ref (qg.qb), argv, u16 (np.n), Q_END))
         qtmp_reset(qg, tmk)
         return
       end
@@ -1376,8 +1377,7 @@ fun emit_lang_qir_gen () = c.within do
             qload_var(qg, L.vids[np.voff + i], rbuf[i])
           end
           if fn_of(qg.f).ret_type != NO_ID then qgen_check(qg, rbuf[0], fn_of(qg.f).ret_type) end
-          let aoff = qir_b_push_args(ref (qg.qb), rbuf, u16 (np.nvars))
-          qvoid (qir_b_emit(ref (qg.qb), u8 Q_RET, u8 (qg.qb.scope_depth), Q_NO_SLOT, aoff, u16 (np.nvars), u32 0))
+          qvoid (qir_b_emit_ret(ref (qg.qb), rbuf, u16 (np.nvars)))
           qtmp_reset(qg, tmk)
         else
           qfinish_nil(qg, dst)
@@ -1610,8 +1610,7 @@ fun emit_lang_qir_gen () = c.within do
         var (arr u16 8) slots = zero
         for i in range(0, np.n) do slots[i] = qeval_into(qg, L.kids[np.koff + i]) end
         if fn_of(qg.f).ret_type != NO_ID and np.n > 0 then qgen_check(qg, slots[0], fn_of(qg.f).ret_type) end
-        let aoff = qir_b_push_args(ref (qg.qb), slots, u16 (np.n))
-        qvoid (qir_b_emit(ref (qg.qb), u8 Q_RET, u8 (qg.qb.scope_depth), Q_NO_SLOT, aoff, u16 (np.n), u32 0))
+        qvoid (qir_b_emit_ret(ref (qg.qb), slots, u16 (np.n)))
         qtmp_reset(qg, tmk)
       end
       default do nil end
@@ -1790,8 +1789,7 @@ fun emit_lang_qir_gen () = c.within do
         if np.a != NO_ID then qgen_expr(qg, np.a, qd_slot val_t)
         else qemit_val(qg, val_t, V_NIL) end
         qemit_hook_phase(qg, Q_NO_SLOT, hv, qg.qhk_name[k], 3, val_t)
-        let depth = u16 (int (qg.qb.brk_depth) - 1 - int (qg.qhk_ldepth[k]))
-        qvoid (qir_b_emit_break(ref (qg.qb), depth))
+        qvoid (qir_b_emit_break_to(ref (qg.qb), u16 (qg.qhk_ldepth[k])))
         qir_b_end_if(ref (qg.qb), if_h)
         k = k - 1
       end

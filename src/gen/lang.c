@@ -25847,12 +25847,11 @@ static void qemit_mov(QGen *qg, uint16_t dst, uint16_t src) {
 
 static void qemit_ret1(QGen *qg, uint16_t sl) {
   uint16_t arg = sl;
-  uint16_t aoff = qir_b_push_args(&qg->qb, &arg, (uint16_t)1);
-  qvoid(qir_b_emit(&qg->qb, (uint8_t)Q_RET, (uint8_t)qg->qb.scope_depth, 65535, aoff, (uint16_t)1, (uint32_t)0));
+  qvoid(qir_b_emit_ret(&qg->qb, &arg, (uint16_t)1));
 }
 
 static void qemit_ret0(QGen *qg) {
-  qvoid(qir_b_emit(&qg->qb, (uint8_t)Q_RET, (uint8_t)qg->qb.scope_depth, 65535, (uint16_t)0, (uint16_t)0, (uint32_t)0));
+  qvoid(qir_b_emit_ret(&qg->qb, NULL, (uint16_t)0));
 }
 
 static uint16_t qeval_into(QGen *qg, int32_t nid) {
@@ -26645,13 +26644,16 @@ static void qemit_discard_hook(QGen *qg, uint16_t sl) {
 
 static void qemit_call_op(QGen *qg, int is_static, int is_tail, uint32_t callee_or_k, const uint16_t *argv, int na, QDst dst) {
   uint16_t tmk = qtmp_mark(qg);
-  uint16_t aoff = qir_b_push_args(&qg->qb, argv, (uint16_t)na);
   if (is_tail != 0) {
-    int op = (is_static != 0) ? Q_TAIL_S : Q_TAIL;
-    qvoid(qir_b_emit(&qg->qb, (uint8_t)op, (uint8_t)qg->qb.scope_depth, 65535, aoff, (uint16_t)na, callee_or_k));
+    if (is_static != 0) {
+      qvoid(qir_b_emit_tail_s(&qg->qb, argv, (uint16_t)na, callee_or_k));
+    } else {
+      qvoid(qir_b_emit_tail(&qg->qb, argv, (uint16_t)na, (uint16_t)callee_or_k));
+    }
     qtmp_reset(qg, tmk);
     return;
   }
+  uint16_t aoff = qir_b_push_args(&qg->qb, argv, (uint16_t)na);
   int op = (is_static != 0) ? Q_CALL_S : Q_CALL;
   if (dst.kind == QD_DROP) {
     if (L.hk_discard != 0) {
@@ -26961,8 +26963,7 @@ static void qgen_call(QGen *qg, int32_t nid, QDst dst) {
       for (int i = 0; i < np->n; i++) {
         argv[i] = qeval_arg_at(qg, &L.kids.data[np->koff], i, np->n);
       }
-      uint16_t aoff = qir_b_push_args(&qg->qb, argv, (uint16_t)np->n);
-      qvoid(qir_b_emit(&qg->qb, (uint8_t)Q_TAIL_S, (uint8_t)qg->qb.scope_depth, 65535, aoff, (uint16_t)np->n, Q_END));
+      qvoid(qir_b_emit_tail_s(&qg->qb, argv, (uint16_t)np->n, Q_END));
       qtmp_reset(qg, tmk);
       return;
     }
@@ -27427,8 +27428,7 @@ static void qgen_loop_expr(QGen *qg, int32_t nid, QDst dst) {
         if ((&(L.fns.pages.data[((uint32_t)(int32_t)qg->f) >> 6].data[((uint32_t)(int32_t)qg->f) & 63]))->ret_type != NO_ID) {
           qgen_check(qg, rbuf[0], (&(L.fns.pages.data[((uint32_t)(int32_t)qg->f) >> 6].data[((uint32_t)(int32_t)qg->f) & 63]))->ret_type);
         }
-        uint16_t aoff = qir_b_push_args(&qg->qb, rbuf, (uint16_t)np->nvars);
-        qvoid(qir_b_emit(&qg->qb, (uint8_t)Q_RET, (uint8_t)qg->qb.scope_depth, 65535, aoff, (uint16_t)np->nvars, (uint32_t)0));
+        qvoid(qir_b_emit_ret(&qg->qb, rbuf, (uint16_t)np->nvars));
         qtmp_reset(qg, tmk);
       } else {
         qfinish_nil(qg, dst);
@@ -27714,8 +27714,7 @@ static void qgen_tuple(QGen *qg, int32_t nid, QDst dst) {
       if (((&(L.fns.pages.data[((uint32_t)(int32_t)qg->f) >> 6].data[((uint32_t)(int32_t)qg->f) & 63]))->ret_type != NO_ID) && (np->n > 0)) {
         qgen_check(qg, slots[0], (&(L.fns.pages.data[((uint32_t)(int32_t)qg->f) >> 6].data[((uint32_t)(int32_t)qg->f) & 63]))->ret_type);
       }
-      uint16_t aoff = qir_b_push_args(&qg->qb, slots, (uint16_t)np->n);
-      qvoid(qir_b_emit(&qg->qb, (uint8_t)Q_RET, (uint8_t)qg->qb.scope_depth, 65535, aoff, (uint16_t)np->n, (uint32_t)0));
+      qvoid(qir_b_emit_ret(&qg->qb, slots, (uint16_t)np->n));
       qtmp_reset(qg, tmk);
       break;
     }
@@ -27917,8 +27916,7 @@ static void qgen_return(QGen *qg, int32_t nid, QDst dst) {
         qemit_val(qg, val_t, V_NIL);
       }
       qemit_hook_phase(qg, 65535, hv, qg->qhk_name[k], 3, val_t);
-      uint16_t depth = (uint16_t)((int)qg->qb.brk_depth - 1 - (int)qg->qhk_ldepth[k]);
-      qvoid(qir_b_emit_break(&qg->qb, depth));
+      qvoid(qir_b_emit_break_to(&qg->qb, (uint16_t)qg->qhk_ldepth[k]));
       qir_b_end_if(&qg->qb, if_h);
       k = k - 1;
     }
