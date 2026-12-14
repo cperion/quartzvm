@@ -411,14 +411,15 @@ end
 
 fun validate_binding(name, h) = check_binding(name, h, spec_fail)
 
-fun emit_qir_handlers(binding_name, h, prefix, fn_ptr_c_decl, dispatch_name, arg_names, arg_types, make_ctx) =
+fun emit_qir_handlers_ex(binding_name, h, prefix, fn_ptr_c_decl, dispatch_name, arg_names, arg_types, ret_ty, mods, make_ctx) =
   validate_qir_ops QIR_OPS
   validate_binding(binding_name, h)
-  let mods = [ link = "", attrs = "", cname = nil ]
+  let fn_mods = if mods != nil then mods else [ link = "", attrs = "", cname = nil ] end
+  let fn_ret = if ret_ty != nil then ret_ty else c.void end
   for op in QIR_OPS do
     let fname = prefix .. "_" .. op.fam
     let op_body = op.body
-    c.fn_decl(fname, arg_names, arg_types, c.void, mods, fun args do
+    c.fn_decl(fname, arg_names, arg_types, fn_ret, fn_mods, fun args do
       c.within do
         let n = make_ctx args
         op_body(h, n)
@@ -434,6 +435,10 @@ fun emit_qir_handlers(binding_name, h, prefix, fn_ptr_c_decl, dispatch_name, arg
   end
   dt = dt .. "};"
   c.within do raw.decl dt end
+end
+
+fun emit_qir_handlers(binding_name, h, prefix, fn_ptr_c_decl, dispatch_name, arg_names, arg_types, make_ctx) =
+  emit_qir_handlers_ex(binding_name, h, prefix, fn_ptr_c_decl, dispatch_name, arg_names, arg_types, c.void, nil, make_ctx)
 end
 
 -- ============================================================================
@@ -698,6 +703,7 @@ let QIR_SPEC = [
   validate_binding = validate_binding,
   validate_wordcode_audit = validate_wordcode_audit,
   emit_qir_handlers = emit_qir_handlers,
+  emit_qir_handlers_ex = emit_qir_handlers_ex,
   format_coverage_report = format_coverage_report,
   qir_op_flags_val = qir_op_flags_val,
   emit_qir_enums = emit_qir_enums

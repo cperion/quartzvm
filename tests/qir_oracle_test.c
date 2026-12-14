@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -200,6 +201,97 @@ static const char* ORACLE_QZ_SRC =
   "  sum\n"
   "end\n"
   "\n"
+  "fun empty_if_dyn(c, b) =\n"
+  "  var x = b\n"
+  "  if c then else x = x + 10 end\n"
+  "  if c then x = x + 100 end\n"
+  "  x\n"
+  "end\n"
+  "fun case_empty_if() =\n"
+  "  var acc = 0\n"
+  "  var i = 0\n"
+  "  for i < 4 do\n"
+  "    let fl = (i % 2 == 0)\n"
+  "    acc = acc + empty_if_dyn(fl, i)\n"
+  "    i = i + 1\n"
+  "  end\n"
+  "  var k = 1\n"
+  "  if true then else k = 999 end\n"
+  "  if false then k = 888 end\n"
+  "  acc * 10 + k\n"
+  "end\n"
+  "\n"
+  "fun early_ret_inl(x, fl) =\n"
+  "  if fl then return x * 10 end\n"
+  "  x + 7\n"
+  "end\n"
+  "fun early_ret_dyn(x) =\n"
+  "  if x > 3 then return x * 100 end\n"
+  "  var r = x + 1\n"
+  "  if x == 2 then return r * 2 end\n"
+  "  r\n"
+  "end\n"
+  "fun case_early_ret() =\n"
+  "  var sum = 0\n"
+  "  var i = 0\n"
+  "  for i < 6 do\n"
+  "    sum = sum + early_ret_inl(i, i % 2 == 0) + early_ret_dyn i\n"
+  "    i = i + 1\n"
+  "  end\n"
+  "  early_ret_inl(3, true) * 10000 + early_ret_inl(3, false) * 1000 + sum\n"
+  "end\n"
+  "\n"
+  "fun nested_ctrl_dyn(n) =\n"
+  "  var i = 0\n"
+  "  let res = for outer = 0 do\n"
+  "    i = i + 1\n"
+  "    if i <= n and i != 5 then\n"
+  "      if i == 2 then\n"
+  "        outer + 1\n"
+  "      else\n"
+  "        var j = 0\n"
+  "        let inner_sum = for inner = outer do\n"
+  "          j = j + 1\n"
+  "          if j <= 4 then\n"
+  "            let g = grow.i32 1\n"
+  "            g[0] = i * 10 + j\n"
+  "            fun bump(z) =\n"
+  "              z + g[0]\n"
+  "            end\n"
+  "            if j == 2 then inner else bump inner end\n"
+  "          end\n"
+  "        end\n"
+  "        inner_sum\n"
+  "      end\n"
+  "    end\n"
+  "  end\n"
+  "  res\n"
+  "end\n"
+  "fun case_nested_ctrl() =\n"
+  "  var s = 0\n"
+  "  var k = 3\n"
+  "  for k < 6 do\n"
+  "    s = s + nested_ctrl_dyn k\n"
+  "    k = k + 1\n"
+  "  end\n"
+  "  s\n"
+  "end\n"
+  "\n"
+  "fun mret3 a = return a + 1, a + 2, a + 3\n"
+  "fun mret_pass a = return mret3 (a * 2)\n"
+  "fun case_multi_nrets() =\n"
+  "  let x, y, z = mret_pass 5\n"
+  "  let p, q, r = helper_dyn_id(mret3, 9)\n"
+  "  var acc = 0\n"
+  "  var i = 1\n"
+  "  for i < 4 do\n"
+  "    let a, b, c = mret_pass i\n"
+  "    acc = acc + a + b + c\n"
+  "    i = i + 1\n"
+  "  end\n"
+  "  x * 10000 + y * 1000 + z * 100 + (p + q + r) * 10 + acc\n"
+  "end\n"
+  "\n"
   "fun mk_box(v) = BoxM [ v = v ]\n"
   "fun ref_add(a, b) = a + b\n"
   "fun ref_swap_sub(a) = 10 - a\n"
@@ -208,6 +300,7 @@ static const char* ORACLE_QZ_SRC =
   "let oracle_keep = [\n"
   "  case_arith, case_ctrl, case_tables, case_chain, case_grows,\n"
   "  case_closures, case_multi_ret, case_types, case_hooks_ops, case_hooks_iter,\n"
+  "  case_empty_if, case_early_ret, case_nested_ctrl, case_multi_nrets,\n"
   "  mk_box, ref_add, ref_swap_sub, ref_const_add\n"
   "]\n"
   "if (@.args).len > 9999 then print oracle_keep end\n";
@@ -351,7 +444,7 @@ static void run_handler_pe_demo(Program* prog) {
   printf("qir_handler_pe_demo: 4/4 Wordcode-handler QIR PE + W32 wrapping cases passed OK\n");
 }
 
-static int run_pass(const char* path, int use_pe) {
+static int run_pass(const char* path, int use_pe, int use_jit, const char* out_path) {
   bc_init();
   gc_init();
   jit_init();
@@ -362,13 +455,22 @@ static int run_pass(const char* path, int use_pe) {
 
   Program* prog = lang_load(path, NULL);
   if (!prog) {
-    fprintf(stderr, "lang_load failed (use_pe=%d)\n", use_pe);
+    fprintf(stderr, "lang_load failed (use_pe=%d use_jit=%d)\n", use_pe, use_jit);
     return 1;
   }
   gc_set_loading(0);
   gc_enabled = 1;
-  svm_load(prog);
+  if (!use_jit) {
+    svm_load(prog);
+  } else {
+    svm_on = 0;
+    jit_tier = 0;
+    jit_load(prog);
+  }
   (void)jit_run(prog);
+
+  FILE* outf = out_path ? fopen(out_path, "w") : NULL;
+  if (out_path && !outf) { perror("fopen out_path"); return 1; }
 
   HookCallFn saved_hc = g_hook_call;
   int ncases = 0, nfails = 0;
@@ -389,35 +491,263 @@ static int run_pass(const char* path, int use_pe) {
       char ba[128], bb[128];
       fmt_val(va, ba, sizeof(ba));
       fmt_val(vb, bb, sizeof(bb));
-      fprintf(stderr, "FAIL [use_pe=%d] %s: concrete=(%s, nrets=%u) svm=(%s, nrets=%u)\n",
-              use_pe, p->name, ba, na, bb, nb);
+      fprintf(stderr, "FAIL [use_pe=%d use_jit=%d] %s: concrete=(%s, nrets=%u) exec=(%s, nrets=%u)\n",
+              use_pe, use_jit, p->name, ba, na, bb, nb);
       nfails++;
     } else {
       char ba[128];
       fmt_val(va, ba, sizeof(ba));
-      printf("  ok   [pe=%d] %-18s -> %s\n", use_pe, p->name, ba);
+      printf("  ok   [pe=%d %s] %-18s -> %s\n", use_pe, use_jit ? "jit" : "svm", p->name, ba);
+      if (outf) fprintf(outf, "%s %u %s\n", p->name, na, ba);
     }
   }
-  if (ncases < 10) {
-    fprintf(stderr, "FAIL: expected >=10 case_* protos, found %d (use_pe=%d)\n", ncases, use_pe);
+  if (outf) fclose(outf);
+  if (ncases < 14) {
+    fprintf(stderr, "FAIL: expected >=14 case_* protos, found %d (use_pe=%d use_jit=%d)\n", ncases, use_pe, use_jit);
     return 1;
   }
-  if (use_pe) run_handler_pe_demo(prog);
-  printf("qir_oracle [pe=%d]: %d cases checked, %d failed\n", use_pe, ncases, nfails);
+  if (use_pe && !use_jit) run_handler_pe_demo(prog);
+  printf("qir_oracle [pe=%d %s]: %d cases checked, %d failed\n", use_pe, use_jit ? "jit" : "svm", ncases, nfails);
   return nfails > 0 ? 1 : 0;
 }
 
-static int run_in_child(const char* path, int use_pe) {
+static int run_in_child(const char* path, int use_pe, int use_jit, const char* out_path) {
   fflush(stdout);
   fflush(stderr);
   pid_t pid = fork();
   if (pid < 0) { perror("fork"); return 1; }
   if (pid == 0) {
-    _exit(run_pass(path, use_pe));
+    _exit(run_pass(path, use_pe, use_jit, out_path));
   }
   int st = 0;
   if (waitpid(pid, &st, 0) < 0) { perror("waitpid"); return 1; }
-  return (WIFEXITED(st) && WEXITSTATUS(st) == 0) ? 0 : 1;
+  if (WIFSIGNALED(st)) {
+    fprintf(stderr, "FAIL: 256 KB stack stress child killed by signal %d\n", WTERMSIG(st));
+    return 1;
+  }
+  if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) {
+    fprintf(stderr, "FAIL: 256 KB stack stress child exited %d\n", WEXITSTATUS(st));
+    return 1;
+  }
+  return 0;
+}
+
+static int files_equal(const char* a, const char* b) {
+  FILE* fa = fopen(a, "rb");
+  FILE* fb = fopen(b, "rb");
+  if (!fa || !fb) { if (fa) fclose(fa); if (fb) fclose(fb); return 0; }
+  int ca, cb, eq = 1;
+  for (;;) {
+    ca = fgetc(fa); cb = fgetc(fb);
+    if (ca != cb) { eq = 0; break; }
+    if (ca == EOF) break;
+  }
+  fclose(fa); fclose(fb);
+  return eq;
+}
+
+static int run_stack_stress_and_budget_pass(void) {
+  struct rlimit rl;
+  rl.rlim_cur = 256u * 1024u;
+  rl.rlim_max = 256u * 1024u;
+  if (setrlimit(RLIMIT_STACK, &rl) != 0) { perror("setrlimit"); return 1; }
+
+  bc_init();
+  gc_init();
+  jit_init();
+  gc_enabled = 0;
+
+  /* 1. 2,000-node straight-line QIR chain under 256 KB stack */
+  QBuilder qb;
+  qir_b_init(&qb, 1);
+  for (int i = 0; i < 2000; i++) {
+    qir_b_emit(&qb, Q_BINI, PRIM_ADD, 0, 0, 0, 1u);
+  }
+  uint16_t ret0[1] = { 0 };
+  qir_b_emit_ret(&qb, ret0, 1);
+  if (!qir_thread_next(&qb)) { fprintf(stderr, "FAIL stack stress chain qir_thread_next\n"); return 1; }
+  ProtoQir* pq_chain = qir_detach_proto(&qb, 1, 1, NULL, 0);
+  qir_b_free(&qb);
+
+  Proto p_chain; memset(&p_chain, 0, sizeof p_chain);
+  snprintf(p_chain.name, sizeof p_chain.name, "stress_chain2000");
+  p_chain.nargs = 1; p_chain.qir = pq_chain;
+
+  ProtoQir* pq_chain_res = qir_pe_proto_qir(&p_chain, -1);
+  if (!pq_chain_res) { fprintf(stderr, "FAIL: 2000-node chain PE returned NULL\n"); return 1; }
+  Proto p_chain_res = p_chain; p_chain_res.qir = pq_chain_res;
+  Val a10[1] = { MKINT(10) };
+  Val vc_raw = qir_concrete_exec(&p_chain, a10, 1);
+  Val vc_res = qir_concrete_exec(&p_chain_res, a10, 1);
+  if (vc_raw != MKINT(2010) || vc_res != MKINT(2010)) {
+    fprintf(stderr, "FAIL: 2000-node chain concrete mismatch\n"); return 1;
+  }
+
+  /* 2. Budget exhaustion check on 2,000-node dynamic chain -> clean NULL + subsequent recovery */
+  ProtoQir* pq_bail = qir_pe_proto_qir(&p_chain, 10);
+  if (pq_bail != NULL) {
+    fprintf(stderr, "FAIL: budget exhaustion expected NULL on 2000-node chain with bud=10, got nnodes=%u\n", pq_bail->nnodes);
+    return 1;
+  }
+  QBuilder qbs; qir_b_init(&qbs, 1);
+  qir_b_emit(&qbs, Q_BINI, PRIM_ADD, 0, 0, 0, 1u);
+  qir_b_emit_ret(&qbs, ret0, 1);
+  qir_thread_next(&qbs);
+  ProtoQir* pqs = qir_detach_proto(&qbs, 1, 1, NULL, 0);
+  qir_b_free(&qbs);
+  Proto ps_ok; memset(&ps_ok, 0, sizeof ps_ok);
+  snprintf(ps_ok.name, sizeof ps_ok.name, "post_bail_ok");
+  ps_ok.nargs = 1; ps_ok.qir = pqs;
+  ProtoQir* pqs_res = qir_pe_proto_qir(&ps_ok, 256);
+  if (!pqs_res) { fprintf(stderr, "FAIL: post-bail recovery PE returned NULL\n"); return 1; }
+  Proto ps_ok_r = ps_ok; ps_ok_r.qir = pqs_res;
+  Val v7[1] = { MKINT(7) };
+  if (qir_concrete_exec(&ps_ok_r, v7, 1) != MKINT(8)) {
+    fprintf(stderr, "FAIL: post-bail recovery value mismatch\n"); return 1;
+  }
+  qir_free_proto(pqs); qir_free_proto(pqs_res);
+  qir_free_proto(pq_chain); qir_free_proto(pq_chain_res);
+
+  /* 3. 200-deep nested Q_TAIL_S call chain (t[0] -> ... -> t[199]) on 256 KB stack */
+  enum { DT = 200, DC = 180 };
+  Proto* pt = (Proto*)calloc(DT, sizeof(Proto));
+  ObjClosure** ct = (ObjClosure**)calloc(DT, sizeof(ObjClosure*));
+  Val* kt = (Val*)calloc(DT, sizeof(Val));
+  if (!pt || !ct || !kt) { perror("calloc"); return 1; }
+  for (int i = 0; i < DT; i++) {
+    QBuilder qb2;
+    qir_b_init(&qb2, 2);
+    if (i == 0) {
+      qir_b_emit(&qb2, Q_INT, 0, 1, 0, 0, 1u); /* r1 = 1 */
+      qir_b_emit(&qb2, Q_BIN, PRIM_ADD, 0, 0, 1, 0); /* r0 += r1 */
+      uint16_t cargs[2] = { 0, 1 };
+      qir_b_emit_tail_s(&qb2, cargs, 2, 0);
+      pt[i].nargs = 1;
+    } else if (i < DT - 1) {
+      if ((i % 2) == 0) qir_b_emit(&qb2, Q_BIN, PRIM_ADD, 0, 0, 1, 0); /* r0 += r1 */
+      uint16_t cargs[2] = { 0, 1 };
+      qir_b_emit_tail_s(&qb2, cargs, 2, 0);
+      pt[i].nargs = 2;
+    } else {
+      qir_b_emit(&qb2, Q_BIN, PRIM_ADD, 0, 0, 1, 0); /* r0 += r1 */
+      uint16_t r_arr[1] = { 0 };
+      qir_b_emit_ret(&qb2, r_arr, 1);
+      pt[i].nargs = 2;
+    }
+    if (!qir_thread_next(&qb2)) { fprintf(stderr, "FAIL tail200 thread_next at %d\n", i); return 1; }
+    snprintf(pt[i].name, sizeof pt[i].name, "tchain_%d", i);
+    pt[i].qir = qir_detach_proto(&qb2, pt[i].nargs, pt[i].nargs, NULL, 0);
+    qir_b_free(&qb2);
+    ct[i] = closure_new(&pt[i]);
+    pt[i].closure = ct[i];
+  }
+  for (int i = 0; i < DT - 1; i++) {
+    kt[i] = MKPTR(ct[i + 1]);
+    pt[i].consts = &kt[i]; pt[i].nconsts = 1;
+  }
+  ProtoQir* res_t200 = qir_pe_proto_qir(&pt[0], -1);
+  if (!res_t200) { fprintf(stderr, "FAIL: 200-deep tail call chain PE returned NULL\n"); return 1; }
+  for (uint32_t n = 0; n < res_t200->nnodes; n++) {
+    if (res_t200->nodes[n].op == Q_CALL_S || res_t200->nodes[n].op == Q_TAIL_S) {
+      fprintf(stderr, "FAIL: 200-deep tail call chain left residual call op=%u at %u\n", res_t200->nodes[n].op, n);
+      return 1;
+    }
+  }
+  Proto pt0_res = pt[0]; pt0_res.qir = res_t200; pt0_res.closure = NULL;
+  Val vt_res = qir_concrete_exec(&pt0_res, v7, 1);
+  if (vt_res != MKINT(108)) {
+    fprintf(stderr, "FAIL: 200-deep tail chain result mismatch\n"); return 1;
+  }
+  fprintf(stderr, "  [stress] 200-deep Q_TAIL_S OK\n");
+  fflush(stderr);
+  qir_free_proto(res_t200);
+  for (int i = 0; i < DT; i++) qir_free_proto(pt[i].qir);
+  free(pt); free(ct); free(kt);
+
+  /* 4. 180-deep nested non-tail Q_CALL_S chain (c[0] -> ... -> c[179]) on 256 KB stack */
+  Proto* pc = (Proto*)calloc(DC, sizeof(Proto));
+  ObjClosure** cc = (ObjClosure**)calloc(DC, sizeof(ObjClosure*));
+  Val* kc = (Val*)calloc(DC, sizeof(Val));
+  if (!pc || !cc || !kc) { perror("calloc"); return 1; }
+  for (int i = 0; i < DC; i++) {
+    QBuilder qb2;
+    qir_b_init(&qb2, 3);
+    if (i == 0) {
+      qir_b_emit(&qb2, Q_INT, 0, 1, 0, 0, 1u); /* r1 = 1 */
+      uint16_t cargs[2] = { 0, 1 };
+      uint16_t ao = qir_b_push_args(&qb2, cargs, 2);
+      qir_b_emit(&qb2, Q_CALL_S, 1, 2, ao, 2, 0); /* r2 = c[1](r0, r1) */
+      qir_b_emit(&qb2, Q_BIN, PRIM_ADD, 0, 2, 1, 0); /* r0 = r2 + r1 */
+      uint16_t r_arr[1] = { 0 };
+      qir_b_emit_ret(&qb2, r_arr, 1);
+      pc[i].nargs = 1;
+    } else if (i < DC - 1) {
+      uint16_t cargs[2] = { 0, 1 };
+      uint16_t ao = qir_b_push_args(&qb2, cargs, 2);
+      qir_b_emit(&qb2, Q_CALL_S, 1, 2, ao, 2, 0); /* r2 = c[i+1](r0, r1) */
+      qir_b_emit(&qb2, Q_BIN, PRIM_ADD, 0, 2, 1, 0); /* r0 = r2 + r1 */
+      uint16_t r_arr[1] = { 0 };
+      qir_b_emit_ret(&qb2, r_arr, 1);
+      pc[i].nargs = 2;
+    } else {
+      qir_b_emit(&qb2, Q_BIN, PRIM_ADD, 0, 0, 1, 0); /* r0 = r0 + r1 */
+      uint16_t r_arr[1] = { 0 };
+      qir_b_emit_ret(&qb2, r_arr, 1);
+      pc[i].nargs = 2;
+    }
+    if (!qir_thread_next(&qb2)) { fprintf(stderr, "FAIL call180 thread_next at %d\n", i); return 1; }
+    snprintf(pc[i].name, sizeof pc[i].name, "cchain_%d", i);
+    pc[i].qir = qir_detach_proto(&qb2, pc[i].nargs, pc[i].nargs, NULL, 0);
+    qir_b_free(&qb2);
+    cc[i] = closure_new(&pc[i]);
+    pc[i].closure = cc[i];
+  }
+  for (int i = 0; i < DC - 1; i++) {
+    kc[i] = MKPTR(cc[i + 1]);
+    pc[i].consts = &kc[i]; pc[i].nconsts = 1;
+  }
+  ProtoQir* res_c180 = qir_pe_proto_qir(&pc[0], -1);
+  if (!res_c180) { fprintf(stderr, "FAIL: 180-deep non-tail call chain PE returned NULL\n"); return 1; }
+  for (uint32_t n = 0; n < res_c180->nnodes; n++) {
+    if (res_c180->nodes[n].op == Q_CALL_S || res_c180->nodes[n].op == Q_TAIL_S) {
+      fprintf(stderr, "FAIL: 180-deep non-tail chain left residual call op=%u at %u\n", res_c180->nodes[n].op, n);
+      return 1;
+    }
+  }
+  Proto pc0_res = pc[0]; pc0_res.qir = res_c180; pc0_res.closure = NULL;
+  Val vc1_res = qir_concrete_exec(&pc0_res, v7, 1);
+  if (vc1_res != MKINT(187)) {
+    fprintf(stderr, "FAIL: 180-deep non-tail chain result mismatch\n"); return 1;
+  }
+  fprintf(stderr, "  [stress] 180-deep Q_CALL_S OK\n");
+  fflush(stderr);
+  qir_free_proto(res_c180);
+  for (int i = 0; i < DC; i++) qir_free_proto(pc[i].qir);
+  free(pc); free(cc); free(kc);
+
+  printf("qir_stack_stress: 256 KB stack (2000-node chain, 200-deep Q_TAIL_S, 180-deep Q_CALL_S, budget bail/recovery) PASSED\n");
+  return 0;
+}
+
+static int run_stack_stress_in_child(void) {
+  fflush(stdout);
+  fflush(stderr);
+  pid_t pid = fork();
+  if (pid < 0) { perror("fork"); return 1; }
+  if (pid == 0) {
+    _exit(run_stack_stress_and_budget_pass());
+  }
+  int st = 0;
+  if (waitpid(pid, &st, 0) < 0) { perror("waitpid"); return 1; }
+  if (WIFSIGNALED(st)) {
+    fprintf(stderr, "FAIL: 256 KB stack stress child killed by signal %d\n", WTERMSIG(st));
+    return 1;
+  }
+  if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) {
+    fprintf(stderr, "FAIL: 256 KB stack stress child exited %d\n", WEXITSTATUS(st));
+    return 1;
+  }
+  return 0;
 }
 
 int main(void) {
@@ -429,10 +759,26 @@ int main(void) {
   close(fd);
   if (w != (ssize_t)len) { unlink(tmpl); return 1; }
 
-  int r0 = run_in_child(tmpl, 0);
-  int r1 = run_in_child(tmpl, 1);
+  char out_ab[] = "/tmp/qir_ladder_ab_XXXXXX";
+  char out_cd[] = "/tmp/qir_ladder_cd_XXXXXX";
+  char out_ce[] = "/tmp/qir_ladder_ce_XXXXXX";
+  int f1 = mkstemp(out_ab); int f2 = mkstemp(out_cd); int f3 = mkstemp(out_ce);
+  if (f1 < 0 || f2 < 0 || f3 < 0) { perror("mkstemp"); unlink(tmpl); return 1; }
+  close(f1); close(f2); close(f3);
+
+  int r_ab = run_in_child(tmpl, 0, 0, out_ab);
+  int r_cd = run_in_child(tmpl, 1, 0, out_cd);
+  int r_ce = run_in_child(tmpl, 1, 1, out_ce);
   unlink(tmpl);
-  if (r0 != 0 || r1 != 0) return 1;
-  printf("qir_oracle_test: ALL PASSED (raw QIR + specialized QIR vs Stack VM, g_hook_call=NULL)\n");
+
+  int eq_abcde = (r_ab == 0 && r_cd == 0 && r_ce == 0 &&
+                  files_equal(out_ab, out_cd) && files_equal(out_cd, out_ce));
+  unlink(out_ab); unlink(out_cd); unlink(out_ce);
+  if (!eq_abcde) {
+    fprintf(stderr, "FAIL: 5-way differential ladder A=B=C=D=E mismatch (r_ab=%d r_cd=%d r_ce=%d)\n", r_ab, r_cd, r_ce);
+    return 1;
+  }
+  if (run_stack_stress_in_child() != 0) return 1;
+  printf("qir_oracle_test: ALL PASSED (5-way ladder A=B=C=D=E + 256 KB stack stress + budget bail, g_hook_call=NULL)\n");
   return 0;
 }

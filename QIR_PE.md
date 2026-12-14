@@ -5,15 +5,15 @@
 > **One partial evaluator, applied twice per generation.** The second result is both the computation we execute and the computation we feed back to the first application. Every fusion goes through the whole chain, including fresh registerization.
 
 ```text
-H(P, F) = PE(guard(F, P))                  guarded computation → QIR
-W       = lower(H(P, F))                  existing registerizer → Wordcode
-L(W)    = PE(Wordcode interpreter, W)      known code → register-addressed QIR
+H(P, F, P_alt) = PE(guard(F, P, P_alt))           two-branch guarded computation → QIR
+W              = lower(H(P, F, P_alt))            existing registerizer → Wordcode
+L(W)           = PE(Wordcode interpreter, W)      known code → register-addressed QIR
 
-V(P, F) = L(lower(H(P, F)))               complete version body
-Vnext   = V(compose(V₁, …, Vₙ), Fnext)    same chain, larger computation
+V(P, F, P_alt) = L(lower(H(P, F, P_alt)))         complete version body
+Vnext          = V(compose(V₁, …, Vₙ), Fnext, Vprev)   same chain, larger computation
 ```
 
-`H` and `L` name applications of the same PE, not different evaluators. `guard` builds ordinary QIR with exact tests and working alternatives. In `L`, the interpreter is a QIR program and the verified instruction stream is its known input. The values in registers generally remain dynamic.
+`H` and `L` name applications of the same PE, not different evaluators. `guard` builds ordinary structured `Q_IF` (`if F then P else P_alt end`) with exact tests and a working original-loop/prior-version alternative when within budget (or an ordinary exit/call beyond budget). In `L`, the interpreter is a QIR program and the verified instruction stream is its known input. The values in registers generally remain dynamic.
 
 ```text
  Quartz syntax → frontend → QIR
@@ -192,6 +192,24 @@ else fallback(state)
 `exit B` resumes with the value already read. The shape test is exact and safe on non-tables. It proves the table test and, here, the later layout check. The integer test stays. If a call can change the shape, keep a check after it. If the backedge can change the shape, recheck at recurrence. Put every justified next-entry test up front, not every observation from the peel.
 
 A guard is an ordinary predicate and `Q_IF` with a valid alternative. No `Q_GUARD`, privileged fact map or trace-specific simplifier.
+
+### Two-branch guarded fusion (`O(|guards| + |NEW| + |ORIG|)`)
+
+When a guard opens a `Q_IF`, its `else` arm does not have to stop at an opaque bailout: putting the original loop (or previous version `Vprev`) directly into `else` turns both branches into ordinary QIR for the same PE traversal:
+
+```text
+   single test G                        multiple tests G₁, …, Gₖ
+   if G then        ← PE knows G        ok = G₁ && … && Gₖ   (or short-circuit block)
+       NEW_LOOP                         if ok then
+   else             ← PE knows ¬G           NEW_LOOP
+       ORIGINAL_LOOP                    else                 ← one copy of ORIG
+   end                                      ORIGINAL_LOOP
+                                        end
+```
+
+1. **Free fallback specialization (`¬G`)**: PE descends into `ORIGINAL_LOOP` knowing the guard failed. Loop-invariant tests in `ORIGINAL_LOOP` that contradict `G` fold away without extra observation or execution (producing loop unswitching from a single trace).
+2. **Version dispatch becomes QIR**: Chained generations (`if G2 then L2 else (if G1 then L1 else L0)`) let PE simplify its own earlier specialization decisions—dropping subsumed checks, contradictory arms and dead fallbacks.
+3. **Single-fallback $O(n)$ shape**: Regardless of guard count, emit at most one copy of `ORIGINAL_LOOP` per guarded region (`¬G` when $k=1$; `¬(G₁ ∧ … ∧ Gₖ)` when $k>1$) so each fusion runs in $O(|guards| + |NEW| + |ORIG|)$ rather than pairwise $O(n^2)$ across versions. Guard inlined `ORIGINAL_LOOP` expansion with a node/slot/generation cap, falling back to a direct edge/call once past budget so repeated refusion never triggers quadratic $1 + 2 + \dots + n$ code growth.
 
 ## What PE learns
 
