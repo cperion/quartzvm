@@ -796,7 +796,6 @@ fun emit_inline () = c.within do
     fp_check_extent(js, "postcall")
     if save_ep != 0 then touch_state cx; tA UOP_SAVE_EPOCH_FP (lit(u64, "8ull") * u64 ep_slot) end
     let tail_inl = int (is_tail != 0 and js.idepth > u8 0)
-    if g_jit.emit_target == u8 EMIT_REAL then g_jit.non_tail_calls = g_jit.non_tail_calls + u32 1 end
     if tail_inl != 0 then ubuf_flush (); g_jit.cur_frames_skip_top = u8 1 end
     emit_call_fn (ep_slot + u32 save_ep)
     fp_clamp_hwm js
@@ -1136,11 +1135,9 @@ fun emit_inline () = c.within do
     place_preserved_call_args(cx, nargs, top, 0)
     let lm = livemask js; let rm = rawmask js
     let tail_inl = int (is_tail != 0 and js.idepth > u8 0)
-    if g_jit.emit_target == u8 EMIT_REAL then g_jit.non_tail_calls = g_jit.non_tail_calls + u32 1 end
     if tail_inl != 0 then ubuf_flush (); g_jit.cur_frames_skip_top = u8 1 end
     touch_state cx
     fp_check_extent(js, "call_meta_dyn")
-    if g_jit.emit_target == u8 EMIT_REAL then g_jit.non_tail_calls = g_jit.non_tail_calls + u32 1 end
     tile((U1 UOP_CALL_META (int REG_T0)), u64 nargs, u64 (extent js), u64 lm, u64 rm, u64 0)
     fp_clamp_hwm js
     if tail_inl != 0 then ubuf_flush (); g_jit.cur_frames_skip_top = u8 0 end
@@ -1276,11 +1273,9 @@ fun emit_inline () = c.within do
     end
 
     let tail_inl = int (is_tail != 0 and js.idepth > u8 0)
-    if g_jit.emit_target == u8 EMIT_REAL then g_jit.non_tail_calls = g_jit.non_tail_calls + u32 1 end
     if tail_inl != 0 then ubuf_flush (); g_jit.cur_frames_skip_top = u8 1 end
     emit_dyn_guards meta_st
     fp_check_extent(js, "call_dyn")
-    if g_jit.emit_target == u8 EMIT_REAL then g_jit.non_tail_calls = g_jit.non_tail_calls + u32 1 end
     tA (U1 UOP_CALL_DYN (int REG_T0)) (lit(u64, "8ull") * u64 (ep_slot + u32 save_ep))
     fp_clamp_hwm js
     bind_stub BAIL (new_stub(SK_ERR_STACK, js)); ubuf_flush ()

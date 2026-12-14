@@ -121,6 +121,7 @@ typedef struct FnSrc {
   int linked;
   int vararg;
   int over;
+  int priv;
   int lend[16];
   int nlend;
   uint64_t decl_span;
@@ -258,6 +259,16 @@ void asm_run_prelude_qasm(void);
 Proto *asm_alloc_proto(void);
 uint32_t asm_alloc_global(const char *name, int is_const, int is_once);
 Proto *asm_register_proto(Proto *p);
+static void priv_init_fnsrc(FnSrc *f, const char *nm, int nargs, int nupv, int vararg, int over, int priv);
+int asm_fn_open_private(const char *base_name, int nargs, int nupv, int vararg, int over);
+int asm_fn_open_fresh(const char *base_name, int nargs, int nupv, int vararg, int over);
+void asm_fn_discard_private(int fid);
+int asm_fn_is_private(int fid);
+uint8_t asm_fn_nupv(int fid);
+void asm_fn_visit_lits(int fid, void (*visit)(Val));
+void asm_proto_free_private(Proto *p);
+Proto *asm_fn_link_private(int fid, int nlocals);
+Proto *asm_proto_publish(Proto *p);
 static inline uint32_t *GlobalIndex_get_ptr(GlobalIndex *m, const char *k);
 static inline void CStrs_push(CStrs *g, char *v);
 static inline void U8Vec_push(U8Vec *g, uint8_t v);
@@ -314,6 +325,7 @@ static Program P = {0};
 static ProtosP g_protos = { .data = NULL, .len = 0, .cap = 0, .stk = (int32_t)-1 };
 static Globals g_gl = { .names = { .data = NULL, .len = 0, .cap = 0, .stk = (int32_t)-1 }, .gconst = { .data = NULL, .len = 0, .cap = 0, .stk = (int32_t)-1 }, .gonce = { .data = NULL, .len = 0, .cap = 0, .stk = (int32_t)-1 }, .index = { .entries = { .data = NULL, .len = 0, .cap = 0, .stk = (int32_t)-1 }, .used = (uint32_t)0 } };
 static FnSrcs g_fns = { .data = NULL, .len = 0, .cap = 0, .stk = (int32_t)-1 };
+static uint64_t g_priv_seq = (uint64_t)0;
 static MetaObjs g_meta_objs = { .data = NULL, .len = 0, .cap = 0, .stk = (int32_t)-1 };
 static ProtoPool g_proto_pool = { .pages = { .data = NULL, .len = 0, .cap = 0, .stk = (int32_t)-1 }, .len = 0, .stk = -1 };
 static pthread_mutex_t g_proto_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -579,7 +591,7 @@ int asm_nfns(void) {
 
 int asm_find_fn(const char *name) {
   for (int32_t i = (int32_t)0; i < g_fns.len; i++) {
-    if ((g_fns.data[i].name[0] == name[0]) && (strcmp(g_fns.data[i].name, name) == 0)) {
+    if ((g_fns.data[i].priv == 0) && (g_fns.data[i].name[0] == name[0]) && (strcmp(g_fns.data[i].name, name) == 0)) {
       return (int)i;
     }
   }
@@ -2371,7 +2383,7 @@ Program *asm_finish(const char *entry) {
     die("entry function must take 0 upvs");
   }
   for (int32_t i = (int32_t)0; i < g_fns.len; i++) {
-    if (g_fns.data[i].shell != 0) {
+    if ((g_fns.data[i].priv == 0) && (g_fns.data[i].shell != 0)) {
       die("function '%s' declared but never defined", g_fns.data[i].name);
     }
   }
@@ -2588,6 +2600,519 @@ Proto *asm_register_proto(Proto *p) {
   }
   jit_attach_proto(p);
   return p;
+}
+
+static void priv_init_fnsrc(FnSrc *f, const char *nm, int nargs, int nupv, int vararg, int over, int priv) {
+  memset(f, 0, sizeof(FnSrc));
+  f->items.stk = (int32_t)-1;
+  f->labels.stk = (int32_t)-1;
+  f->lbl_item.stk = (int32_t)-1;
+  f->lits.stk = (int32_t)-1;
+  f->nmap.stk = (int32_t)-1;
+  snprintf(f->name, sizeof(f->name), "%s", nm);
+  f->nargs = nargs;
+  f->nupv = nupv;
+  f->vararg = vararg;
+  f->over = over;
+  f->priv = priv;
+}
+
+int asm_fn_open_private(const char *base_name, int nargs, int nupv, int vararg, int over) {
+  g_priv_seq = g_priv_seq + (uint64_t)1;
+  char nm[40] = {0};
+  const char *bn = ((base_name != NULL) && (base_name[0] != (char)0)) ? base_name : (const char *)"fn";
+  snprintf(nm, sizeof(nm), "%.24s__p%lld", bn, (long long)(int64_t)g_priv_seq);
+  for (int32_t i = (int32_t)0; i < g_fns.len; i++) {
+    if (g_fns.data[i].priv == 2) {
+      priv_init_fnsrc(&g_fns.data[i], nm, nargs, nupv, vararg, over, 1);
+      return (int)i;
+    }
+  }
+  FnSrc z = {0};
+  priv_init_fnsrc(&z, nm, nargs, nupv, vararg, over, 1);
+  int id = (int)g_fns.len;
+  FnSrcs_push(&g_fns, z);
+  return id;
+}
+
+int asm_fn_open_fresh(const char *base_name, int nargs, int nupv, int vararg, int over) {
+  g_priv_seq = g_priv_seq + (uint64_t)1;
+  char nm[40] = {0};
+  const char *bn = ((base_name != NULL) && (base_name[0] != (char)0)) ? base_name : (const char *)"fn";
+  snprintf(nm, sizeof(nm), "%.24s__s%lld", bn, (long long)(int64_t)g_priv_seq);
+  char *nm_1 = nm;
+  FnSrc z = {0};
+  z.items.stk = (int32_t)-1;
+  z.labels.stk = (int32_t)-1;
+  z.lbl_item.stk = (int32_t)-1;
+  z.lits.stk = (int32_t)-1;
+  z.nmap.stk = (int32_t)-1;
+  snprintf(z.name, sizeof(z.name), "%s", nm_1);
+  int id = (int)g_fns.len;
+  FnSrcs_push(&g_fns, z);
+  FnSrc *f = &g_fns.data[id];
+  f->nargs = nargs;
+  f->nupv = nupv;
+  f->vararg = vararg;
+  f->over = over;
+  f->shell = 0;
+  f->linked = 0;
+  f->priv = 0;
+  asm_fn_make_proto(id);
+  return id;
+}
+
+void asm_fn_discard_private(int fid) {
+  if ((fid < 0) || (fid >= (int)g_fns.len) || (g_fns.data[fid].priv != 1)) {
+    return;
+  }
+  FnSrc *f = &g_fns.data[fid];
+  PbItems_free(&f->items);
+  f->items.stk = (int32_t)-1;
+  Labels_free(&f->labels);
+  f->labels.stk = (int32_t)-1;
+  Ints_free(&f->lbl_item);
+  f->lbl_item.stk = (int32_t)-1;
+  Lits_free(&f->lits);
+  f->lits.stk = (int32_t)-1;
+  Ints_free(&f->nmap);
+  f->nmap.stk = (int32_t)-1;
+  if (f->loc_dbg != NULL) {
+    free(f->loc_dbg);
+    f->loc_dbg = NULL;
+    f->nloc_dbg = 0;
+  }
+  f->proto = NULL;
+  f->priv = 2;
+  while ((g_fns.len > (int32_t)0) && (g_fns.data[g_fns.len - (int32_t)1].priv == 2)) {
+    g_fns.len = g_fns.len - (int32_t)1;
+  }
+}
+
+int asm_fn_is_private(int fid) {
+  if ((fid < 0) || (fid >= (int)g_fns.len)) {
+    return 0;
+  }
+  return (int)(g_fns.data[fid].priv == 1);
+}
+
+uint8_t asm_fn_nupv(int fid) {
+  if ((fid < 0) || (fid >= (int)g_fns.len)) {
+    return (uint8_t)0;
+  }
+  return (uint8_t)g_fns.data[fid].nupv;
+}
+
+void asm_fn_visit_lits(int fid, void (*visit)(Val)) {
+  if ((fid < 0) || (fid >= (int)g_fns.len) || (visit == NULL)) {
+    return;
+  }
+  FnSrc *f = &g_fns.data[fid];
+  for (int32_t i = (int32_t)0; i < f->lits.len; i++) {
+    if ((f->lits.data[i].kind == 0) && IS_PTR(f->lits.data[i].v)) {
+      visit(f->lits.data[i].v);
+    }
+  }
+}
+
+void asm_proto_free_private(Proto *p) {
+  if (p == NULL) {
+    return;
+  }
+  if (p->code != NULL) {
+    free(p->code);
+  }
+  if (p->consts != NULL) {
+    free(p->consts);
+  }
+  if (p->lmark != NULL) {
+    free(p->lmark);
+  }
+  if (p->depth != NULL) {
+    free(p->depth);
+  }
+  if (p->leader != NULL) {
+    free(p->leader);
+  }
+  if (p->nver != NULL) {
+    free(p->nver);
+  }
+  if (p->live != NULL) {
+    free(p->live);
+  }
+  if (p->ret_live != NULL) {
+    free(p->ret_live);
+  }
+  if (p->loc_live != NULL) {
+    free(p->loc_live);
+  }
+  if (p->clo_live != NULL) {
+    free(p->clo_live);
+  }
+  if (p->dbg != NULL) {
+    ProtoDbg *d = p->dbg;
+    if (d->pc_rel != NULL) {
+      free(d->pc_rel);
+    }
+    if (d->ext_spans != NULL) {
+      free(d->ext_spans);
+    }
+    if (d->gen_span != NULL) {
+      free(d->gen_span);
+    }
+    if (d->locals != NULL) {
+      free(d->locals);
+    }
+    free(d);
+  }
+  if (p->qir != NULL) {
+    qir_free_proto(p->qir);
+  }
+  free(p);
+}
+
+Proto *asm_fn_link_private(int fid, int nlocals) {
+  if ((fid < 0) || (fid >= (int)g_fns.len)) {
+    return NULL;
+  }
+  FnSrc *f = &g_fns.data[fid];
+  if (f->linked != 0) {
+    return NULL;
+  }
+  f->linked = 1;
+  f->nlocals = nlocals;
+  for (int32_t i = (int32_t)0; i < f->labels.len; i++) {
+    int slot = f->labels.data[i].id;
+    if ((f->lbl_item.data[slot] < 0) && (f->labels.data[i].name[0] != (char)0)) {
+      return NULL;
+    }
+  }
+  Proto *p = (Proto *)calloc((size_t)1, sizeof(Proto));
+  if (p == NULL) {
+    fprintf(stderr, "out of memory\n");
+    exit(3);
+  }
+  snprintf(p->name, sizeof(p->name), "%s", f->name);
+  p->nargs = (uint8_t)f->nargs;
+  p->nlocals = (uint8_t)f->nlocals;
+  p->nupv = (uint8_t)f->nupv;
+  p->vararg = (uint8_t)f->vararg;
+  p->over = (uint8_t)f->over;
+  for (int32_t i = (int32_t)0; i < f->items.len; i++) {
+    if (f->items.data[i].kind != ARG_J) {
+      continue;
+    }
+    int l = f->items.data[i].lbl;
+    int hops = 0;
+    while ((l >= 0) && (hops < 16)) {
+      int t = f->lbl_item.data[l];
+      if ((t < 0) || (t >= (int)f->items.len) || (f->items.data[t].op != BC_JMP) || (f->items.data[t].lbl == l)) {
+        break;
+      }
+      f->items.data[i].lm = f->items.data[i].lm | f->items.data[t].lm;
+      l = f->items.data[t].lbl;
+      hops = hops + 1;
+    }
+    f->items.data[i].lbl = l;
+  }
+  pb_layout(f->items.data, (int)f->items.len, f->lbl_item.data, (int)f->lbl_item.len, &p->code, &p->ncode);
+  if (p->ncode == (uint32_t)0) {
+    asm_proto_free_private(p);
+    return NULL;
+  }
+  if (p->lmark != NULL) {
+    free(p->lmark);
+    p->lmark = NULL;
+  }
+  int any = 0;
+  for (int32_t i = (int32_t)0; i < f->items.len; i++) {
+    if (f->items.data[i].lm != 0) {
+      any = 1;
+    }
+  }
+  if (any != 0) {
+    p->lmark = (uint8_t *)calloc((size_t)(p->ncode + (uint32_t)1), (size_t)1);
+    if (p->lmark == NULL) {
+      fprintf(stderr, "out of memory\n");
+      exit(3);
+    }
+    int n = (int)f->items.len;
+    for (int i = 0; i < n; i++) {
+      PbItem *it = &f->items.data[i];
+      if (it->lm == 0) {
+        continue;
+      }
+      p->lmark[it->pos] = p->lmark[it->pos] | (uint8_t)it->lm;
+      if (((it->lm & (int)LMARK_BACK) != 0) && (it->kind == ARG_J) && (it->lbl >= 0) && (it->lbl < (int)f->lbl_item.len)) {
+        int li = f->lbl_item.data[it->lbl];
+        uint32_t tpos = ((li >= 0) && (li < n)) ? f->items.data[li].pos : p->ncode;
+        if (tpos < p->ncode) {
+          p->lmark[tpos] = p->lmark[tpos] | (uint8_t)(LMARK_HDR | (uint32_t)(it->lm & (int)LMARK_COUNTED));
+        }
+      }
+    }
+  }
+  p->nconsts = (uint32_t)f->lits.len;
+  p->consts = (Val *)calloc((size_t)(p->nconsts + (uint32_t)1), sizeof(Val));
+  if (p->consts == NULL) {
+    fprintf(stderr, "out of memory\n");
+    exit(3);
+  }
+  for (uint32_t i = (uint32_t)0; i < p->nconsts; i++) {
+    Lit *lp = &f->lits.data[i];
+    Val res = V_NIL;
+    if (lp->kind == 0) {
+      res = lp->v;
+    } else {
+      if (lp->kind == 1) {
+        int i_1 = asm_find_fn(lp->name);
+        if (i_1 >= 0) {
+          res = MKPTR(g_fns.data[i_1].proto->closure);
+        } else {
+          Proto *bp = asm_find_base_proto(lp->name);
+          if (bp != NULL) {
+            res = MKPTR(bp->closure);
+          } else {
+            die("unknown function '%s'", lp->name);
+          }
+        }
+      } else {
+        res = asm_resolve_name(lp->name);
+      }
+    }
+    p->consts[i] = res;
+  }
+  if (p->dbg == NULL) {
+    ProtoDbg *d = (ProtoDbg *)calloc((size_t)1, sizeof(ProtoDbg));
+    if (d == NULL) {
+      fprintf(stderr, "out of memory\n");
+      exit(3);
+    }
+    p->dbg = d;
+  }
+  ProtoDbg *d = p->dbg;
+  if (f->decl_span != (uint64_t)0) {
+    d->file_id = SPAN_FILE((uint64_t)f->decl_span);
+    d->anchor = SPAN_OFF((uint64_t)f->decl_span);
+    d->decl_len = SPAN_LEN((uint64_t)f->decl_span);
+  } else {
+    if (g_file_id != (uint16_t)0) {
+      d->file_id = g_file_id;
+    }
+  }
+  d->decl_line = (f->decl_line != (uint32_t)0) ? f->decl_line : (uint32_t)g_line;
+  d->body_len = f->body_len;
+  ProtoDbg *d_1 = p->dbg;
+  if (d_1->pc_rel != NULL) {
+    free(d_1->pc_rel);
+    d_1->pc_rel = NULL;
+  }
+  if (d_1->ext_spans != NULL) {
+    free(d_1->ext_spans);
+    d_1->ext_spans = NULL;
+    d_1->next_ext = (uint16_t)0;
+  }
+  if (d_1->gen_span != NULL) {
+    free(d_1->gen_span);
+    d_1->gen_span = NULL;
+  }
+  if (d_1->locals != NULL) {
+    free(d_1->locals);
+    d_1->locals = NULL;
+    d_1->nloc_dbg = (uint16_t)0;
+  }
+  if ((f->loc_dbg != NULL) && (f->nloc_dbg > 0)) {
+    LocalDbg *lc = (LocalDbg *)malloc((size_t)f->nloc_dbg * sizeof(LocalDbg));
+    if (lc == NULL) {
+      fprintf(stderr, "out of memory\n");
+      exit(3);
+    }
+    memcpy(lc, f->loc_dbg, (size_t)f->nloc_dbg * sizeof(LocalDbg));
+    d_1->locals = lc;
+    d_1->nloc_dbg = (uint16_t)f->nloc_dbg;
+  }
+  if ((d_1->file_id == (uint16_t)0) && (f->items.len > (int32_t)0)) {
+    for (int32_t i = (int32_t)0; i < f->items.len; i++) {
+      uint64_t sp = f->items.data[i].span;
+      if ((sp != (uint64_t)0) && (SPAN_FILE((uint64_t)sp) != (uint16_t)0)) {
+        d_1->file_id = SPAN_FILE((uint64_t)sp);
+        d_1->anchor = SPAN_OFF((uint64_t)sp);
+        break;
+      }
+    }
+  }
+  uint32_t nc = p->ncode;
+  d_1->pc_rel = (uint32_t *)calloc((size_t)(nc + (uint32_t)1), sizeof(uint32_t));
+  if (d_1->pc_rel == NULL) {
+    fprintf(stderr, "out of memory\n");
+    exit(3);
+  }
+  CStackMark mark = cstk_mark(0);
+  U64Vec exts = U64Vec_new(0, 0);
+  int has_gen = 0;
+  for (int32_t i = (int32_t)0; i < f->items.len; i++) {
+    PbItem *it = &f->items.data[i];
+    if (it->gen_span != (uint64_t)0) {
+      has_gen = 1;
+    }
+    uint32_t rel = (uint32_t)0;
+    uint64_t sp = it->span;
+    if (sp != (uint64_t)0) {
+      if ((SPAN_FILE((uint64_t)sp) == d_1->file_id) && (SPAN_LEN((uint64_t)sp) != (uint16_t)0) && (SPAN_OFF((uint64_t)sp) >= d_1->anchor) && ((SPAN_OFF((uint64_t)sp) - d_1->anchor) < (uint32_t)1048576)) {
+        uint32_t sl = (SPAN_LEN((uint64_t)sp) < (uint16_t)4094) ? (uint32_t)SPAN_LEN((uint64_t)sp) : (uint32_t)4094;
+        rel = ((SPAN_OFF((uint64_t)sp) - d_1->anchor) << 12) | ((sl > (uint32_t)0) ? sl : (uint32_t)1);
+      } else {
+        int eidx = -1;
+        if ((exts.len > (int32_t)0) && (exts.data[exts.len - (int32_t)1] == sp)) {
+          eidx = (int)(exts.len - (int32_t)1);
+        } else {
+          if (exts.len < (int32_t)65534) {
+            eidx = (int)exts.len;
+            U64Vec_push(&exts, sp);
+          }
+        }
+        if (eidx >= 0) {
+          rel = ((uint32_t)eidx << 12) | (uint32_t)4095;
+        }
+      }
+    }
+    if (it->pos < nc) {
+      for (int i_1 = 0; i_1 < (it->is_long + 1); i_1++) {
+        if ((it->pos + (uint32_t)i_1) < nc) {
+          d_1->pc_rel[it->pos + (uint32_t)i_1] = rel;
+        }
+      }
+    }
+  }
+  if (exts.len > (int32_t)0) {
+    uint64_t *eb = (uint64_t *)malloc((size_t)exts.len * sizeof(uint64_t));
+    if (eb == NULL) {
+      fprintf(stderr, "out of memory\n");
+      exit(3);
+    }
+    memcpy(eb, exts.data, (size_t)exts.len * sizeof(uint64_t));
+    d_1->ext_spans = eb;
+    d_1->next_ext = (uint16_t)exts.len;
+  }
+  if (has_gen != 0) {
+    d_1->gen_span = (uint64_t *)calloc((size_t)(nc + (uint32_t)1), sizeof(uint64_t));
+    if (d_1->gen_span == NULL) {
+      fprintf(stderr, "out of memory\n");
+      exit(3);
+    }
+    for (int32_t i = (int32_t)0; i < f->items.len; i++) {
+      PbItem *it = &f->items.data[i];
+      if ((it->gen_span != (uint64_t)0) && (it->pos < nc)) {
+        for (int i_1 = 0; i_1 < (it->is_long + 1); i_1++) {
+          if ((it->pos + (uint32_t)i_1) < nc) {
+            d_1->gen_span[it->pos + (uint32_t)i_1] = it->gen_span;
+          }
+        }
+      }
+    }
+  }
+  cstk_rewind(0, mark);
+  uint64_t h = 14695981039346656037ull;
+  uint64_t xv = (uint64_t)(((uint64_t)p->nargs << 24) | ((uint64_t)p->nupv << 16) | ((uint64_t)p->vararg << 8) | (uint64_t)p->over);
+  uint64_t r = h;
+  for (int i = 0; i < 8; i++) {
+    r = (r ^ ((xv >> i * 8) & (uint64_t)255)) * 1099511628211ull;
+  }
+  h = r;
+  uint64_t xv_1 = (uint64_t)(uint64_t)p->ncode;
+  uint64_t r_1 = h;
+  for (int i = 0; i < 8; i++) {
+    r_1 = (r_1 ^ ((xv_1 >> i * 8) & (uint64_t)255)) * 1099511628211ull;
+  }
+  h = r_1;
+  for (uint32_t i = (uint32_t)0; i < p->ncode; i++) {
+    uint16_t w = p->code[i];
+    h = (h ^ (uint64_t)(w & (uint16_t)255)) * 1099511628211ull;
+    h = (h ^ (uint64_t)(w >> 8)) * 1099511628211ull;
+  }
+  uint64_t xv_2 = (uint64_t)(uint64_t)p->nconsts;
+  uint64_t r_2 = h;
+  for (int i = 0; i < 8; i++) {
+    r_2 = (r_2 ^ ((xv_2 >> i * 8) & (uint64_t)255)) * 1099511628211ull;
+  }
+  h = r_2;
+  for (uint32_t i = (uint32_t)0; i < p->nconsts; i++) {
+    Val cv = p->consts[i];
+    if (IS_PTR(cv) && (((ObjHeader *)AS_PTR(cv))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(cv))->h.aux & 255u) == GK_U8)) {
+      ObjGrow *sg = (ObjGrow *)AS_PTR(cv);
+      uint64_t xv_3 = (uint64_t)(uint64_t)sg->len;
+      uint64_t r_3 = h;
+      for (int i_1 = 0; i_1 < 8; i_1++) {
+        r_3 = (r_3 ^ ((xv_3 >> i_1 * 8) & (uint64_t)255)) * 1099511628211ull;
+      }
+      h = r_3;
+      const uint8_t *sb = (const uint8_t *)sg->data;
+      for (uint32_t i_1 = (uint32_t)0; i_1 < sg->len; i_1++) {
+        h = (h ^ (uint64_t)sb[i_1]) * 1099511628211ull;
+      }
+    } else {
+      if (IS_PTR(cv) && (((ObjHeader *)AS_PTR(cv))->type == OBJ_CLOSURE)) {
+        Proto *cq = ((ObjClosure *)AS_PTR(cv))->proto;
+        uint64_t ch = ((cq != NULL) && (cq->dbg != NULL)) ? cq->dbg->code_hash : (uint64_t)0;
+        uint64_t xv_3 = (uint64_t)ch;
+        uint64_t r_3 = h;
+        for (int i_1 = 0; i_1 < 8; i_1++) {
+          r_3 = (r_3 ^ ((xv_3 >> i_1 * 8) & (uint64_t)255)) * 1099511628211ull;
+        }
+        h = r_3;
+      } else {
+        uint64_t xv_3 = (uint64_t)cv;
+        uint64_t r_3 = h;
+        for (int i_1 = 0; i_1 < 8; i_1++) {
+          r_3 = (r_3 ^ ((xv_3 >> i_1 * 8) & (uint64_t)255)) * 1099511628211ull;
+        }
+        h = r_3;
+      }
+    }
+  }
+  d_1->code_hash = h;
+  bc_verify_proto(p, P.nglobals);
+  return p;
+}
+
+Proto *asm_proto_publish(Proto *p) {
+  if (p == NULL) {
+    return NULL;
+  }
+  Proto *pub = NULL;
+  pthread_mutex_t *mp = &g_proto_mu;
+  pthread_mutex_lock(mp);
+  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+  t_unwind = &unw;
+  pub = ProtoPool_alloc(&g_proto_pool);
+  pub[0] = p[0];
+  Proto *pv = pub;
+  pv->id = (uint16_t)g_protos.len;
+  ProtosP_push(&g_protos, pv);
+  P.protos = g_protos.data;
+  P.nprotos = (int)g_protos.len;
+  P.gnames = g_gl.names.data;
+  P.gconst = g_gl.gconst.data;
+  P.gonce = g_gl.gonce.data;
+  P.nglobals = (uint32_t)g_gl.names.len;
+  if (pub->vararg != (uint8_t)0) {
+    P.has_vararg = (uint8_t)1;
+  }
+  if (pub->mutates_upv != (uint8_t)0) {
+    P.upv_immutable = (uint8_t)0;
+  }
+  t_unwind = unw.prev;
+  pthread_mutex_unlock(mp);
+  if (pub->closure == NULL) {
+    gc_immortal_begin();
+    UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_IMMORTAL, .arg = (void *)NULL };
+    t_unwind = &unw_1;
+    pub->closure = closure_new(pub);
+    t_unwind = unw_1.prev;
+    gc_immortal_end();
+  }
+  free(p);
+  return pub;
 }
 
 static inline uint32_t *GlobalIndex_get_ptr(GlobalIndex *m, const char *k) {

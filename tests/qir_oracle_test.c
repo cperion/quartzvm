@@ -327,6 +327,66 @@ static const char* ORACLE_QZ_SRC =
   "  let r = p4_nested_ret(a, b, v1, fn)\n"
   "  v1.x + r\n"
   "end\n"
+  "meta P5Callable = def\n"
+  "  fun @call(self, x, y) = self.base + x * 10 + y\n"
+  "end\n"
+  "fun p5_mk_adder(k) =\n"
+  "  fun add_k y = k + y\n"
+  "  add_k\n"
+  "end\n"
+  "fun p5_self_rec(n) =\n"
+  "  fun go(i, acc) =\n"
+  "    if i <= 0 then acc else go(i - 1, acc + i) end\n"
+  "  end\n"
+  "  go(n, 0)\n"
+  "end\n"
+  "fun p5_shared_cap(x) =\n"
+  "  let st = [ c = x ]\n"
+  "  fun bump d =\n    st.c = st.c + d\n    st.c\n  end\n"
+  "  fun peek () = st.c\n"
+  "  return bump, peek\n"
+  "end\n"
+  "fun p5_vvar_fn(a, rest...) =\n"
+  "  var s = a\n"
+  "  var i = 0\n"
+  "  for i < rest.len do s = s + rest[i]; i = i + 1 end\n"
+  "  s\n"
+  "end\n"
+  "fun p5_call_vclo(fn, a, b) = fn(a, b)\n"
+  "fun p5_call_vvar(x) =\n"
+  "  fun vf(a, rest...) =\n"
+  "    var s = a + x\n"
+  "    var i = 0\n"
+  "    for i < rest.len do s = s + rest[i]; i = i + 1 end\n"
+  "    s\n"
+  "  end\n"
+  "  vf(1, 2, 3, 4)\n"
+  "end\n"
+  "fun case_phase5_calls() =\n"
+  "  let c1 = p5_mk_adder 7\n"
+  "  let r1 = c1 5\n"
+  "  let r2 = p5_self_rec 5\n"
+  "  let f_bump, f_peek = p5_shared_cap 10\n"
+  "  let r3 = (f_bump 3) + (f_bump 4) + (f_peek ())\n"
+  "  let vt = P5Callable [ base = 100 ]\n"
+  "  let ct = P5Callable [ base = 200 ]\n"
+  "  let r4 = vt(2, 3) + ct(4, 5)\n"
+  "  let r5 = (p5_call_vvar 20) + p5_vvar_fn(1, 2, 3)\n"
+  "  let r6 = p5_call_vclo((fun (u, v) do u * 100 + v end), 3, 7)\n"
+  "  r1 + r2 + r3 + r4 + r5 + r6\n"
+  "end\n"
+  "fun p5_green_step(k, acc, n) =\n"
+  "  return p5_green_loop(@.interpret k, acc, n)\n"
+  "end\n"
+  "fun p5_green_loop(k, acc, n) =\n"
+  "  let gk = @.interpret k\n"
+  "  if n <= 0 then return acc end\n"
+  "  return p5_green_step(@.interpret gk, acc + gk, n - 1)\n"
+  "end\n"
+  "fun p5_green_caller(k, acc, n) =\n"
+  "  let a = p5_green_loop(k, acc, n)\n"
+  "  a + 100\n"
+  "end\n"
   "fun case_phase4_mem() =\n"
   "  let w1 = p4_w1 7\n"
   "  let w2 = p4_w2 ()\n"
@@ -364,9 +424,11 @@ static const char* ORACLE_QZ_SRC =
   "let oracle_keep = [\n"
   "  case_arith, case_ctrl, case_tables, case_chain, case_grows,\n"
   "  case_closures, case_multi_ret, case_types, case_hooks_ops, case_hooks_iter,\n"
-  "  case_empty_if, case_early_ret, case_nested_ctrl, case_multi_nrets, case_phase4_mem,\n"
+  "  case_empty_if, case_early_ret, case_nested_ctrl, case_multi_nrets, case_phase4_mem, case_phase5_calls,\n"
   "  p4_w1, p4_w2, p4_w3, p4_w4, p4_w5, p4_w6, p4_fwd_plain, p4_fwd_inval, p4_self_tbl,\n"
   "  p4_mut_bump, p4_cyc, p4_join_grow_clo, p4_nested_ret, p4_nested_ret_use,\n"
+  "  p5_mk_adder, p5_self_rec, p5_shared_cap, p5_vvar_fn, p5_call_vclo, p5_call_vvar,\n"
+  "  p5_green_step, p5_green_loop, p5_green_caller,\n"
   "  mk_box, ref_add, ref_swap_sub, ref_const_add\n"
   "]\n"
   "if (@.args).len > 9999 then print oracle_keep end\n";
@@ -588,6 +650,148 @@ static void run_phase4_memory_tests(Program* prog, int use_pe) {
   }
 }
 
+static void mk_green_int_ctx(Proto* p, QPeCtx* ctx, int64_t k_val) {
+  memset(ctx, 0, sizeof *ctx);
+  ctx->nslots = 3;
+  ctx->nupv = 0;
+  ctx->has_green = 1;
+  ctx->slots[0].kind = QCTX_GREEN_CONST;
+  ctx->slots[0].tag = 0;
+  ctx->slots[0].val = MKINT(k_val);
+  ctx->slots[1].kind = QCTX_TOP;
+  ctx->slots[1].tag = 0;
+  ctx->slots[2].kind = QCTX_TOP;
+  ctx->slots[2].tag = 0;
+  ctx->hash = (uint64_t)p ^ (uint64_t)(k_val * 2654435761LL);
+  if (ctx->hash == 0) ctx->hash = 1;
+}
+
+static void run_phase5_commit_tests(Program* prog) {
+  Proto* gl = find_proto_by_name(prog, "p5_green_loop");
+  Proto* gs = find_proto_by_name(prog, "p5_green_step");
+  Proto* gc_caller = find_proto_by_name(prog, "p5_green_caller");
+  if (!gl || !gs || !gc_caller || !gl->qir) {
+    fprintf(stderr, "FAIL phase5: missing p5_green_loop, p5_green_step, or p5_green_caller\n");
+    exit(1);
+  }
+  int nprotos0 = prog->nprotos;
+  QPeBudget bud = qir_budget_from(8);
+  bud.ver_cap = 2;
+
+  QPeCtx ctx1, ctx2, ctx3;
+  mk_green_int_ctx(gl, &ctx1, 10);
+  mk_green_int_ctx(gl, &ctx2, 7);
+  mk_green_int_ctx(gl, &ctx3, 9);
+
+  QVerFrame vstk[2];
+  memset(vstk, 0, sizeof vstk);
+  vstk[0].proto = gl;
+  vstk[0].ctx = &ctx1;
+  vstk[0].ctx_hash = ctx1.hash;
+  vstk[1].proto = gs;
+  vstk[1].ctx = &ctx1;
+  vstk[1].ctx_hash = ctx1.hash;
+
+  /* 1. Failure injection at stages 1, 2, and 3 repeated 3x each */
+  for (int rep = 0; rep < 3; rep++) {
+    qpe_set_fail_stage(1);
+    Proto* c1 = qir_fuse_cycle(gl, &ctx1, vstk, 0, 2, bud);
+    if (c1 != NULL || prog->nprotos != nprotos0 || qpe_cache_len(gl) != 0) {
+      fprintf(stderr, "FAIL phase5: fail_stage=1 leaked candidate or proto (rep=%d)\n", rep);
+      exit(1);
+    }
+    qpe_set_fail_stage(2);
+    Proto* c2 = qir_fuse_cycle(gl, &ctx1, vstk, 0, 2, bud);
+    if (c2 != NULL || prog->nprotos != nprotos0 || qpe_cache_len(gl) != 0) {
+      fprintf(stderr, "FAIL phase5: fail_stage=2 leaked candidate or proto (rep=%d)\n", rep);
+      exit(1);
+    }
+    qpe_set_fail_stage(0);
+    Proto* cand = qir_fuse_cycle(gl, &ctx1, vstk, 0, 2, bud);
+    if (!cand || prog->nprotos != nprotos0 || qpe_cache_len(gl) != 0) {
+      fprintf(stderr, "FAIL phase5: private candidate mutated prog or cache before commit (cand=%p nprotos=%d/%d cache=%d gl_qir_flags=0x%x gl_nargs=%u)\n",
+              (void*)cand, prog->nprotos, nprotos0, qpe_cache_len(gl), (unsigned)gl->qir->flags, (unsigned)gl->nargs);
+      exit(1);
+    }
+    qpe_set_fail_stage(3);
+    Proto* pub_fail = jit_install_candidate(gl, &ctx1, cand, bud.ver_cap);
+    if (pub_fail != NULL || prog->nprotos != nprotos0 || qpe_cache_len(gl) != 0) {
+      fprintf(stderr, "FAIL phase5: fail_stage=3 committed proto (rep=%d)\n", rep);
+      exit(1);
+    }
+  }
+  qpe_set_fail_stage(0);
+
+  /* Original proto must still execute cleanly after injected failures */
+  Val orig_args[3] = { MKINT(10), MKINT(0), MKINT(5) };
+  if (jit_run_closure(gl->closure, orig_args, 3) != MKINT(50)) {
+    fprintf(stderr, "FAIL phase5: original p5_green_loop broke after injected failures\n");
+    exit(1);
+  }
+
+  /* 2. Lock ownership: caller holds jit_lock(), calls jit_install_candidate_locked without deadlock */
+  Proto* cand1 = qir_fuse_cycle(gl, &ctx1, vstk, 0, 2, bud);
+  if (!cand1 || prog->nprotos != nprotos0) {
+    fprintf(stderr, "FAIL phase5: expected clean private cand1\n");
+    exit(1);
+  }
+  jit_lock();
+  Proto* pub1 = jit_install_candidate_locked(gl, &ctx1, cand1, bud.ver_cap);
+  jit_unlock();
+  if (!pub1 || !pub1->entry || !pub1->closure || prog->nprotos != nprotos0 + 1 || qpe_cache_len(gl) != 1) {
+    fprintf(stderr, "FAIL phase5: pub1 commit failed (nprotos=%d len=%d)\n", prog->nprotos, qpe_cache_len(gl));
+    exit(1);
+  }
+  if (jit_run_closure(pub1->closure, orig_args, 3) != MKINT(50)) {
+    fprintf(stderr, "FAIL phase5: pub1 execution mismatch\n");
+    exit(1);
+  }
+
+  /* 3. Distinct second context & cache reuse */
+  vstk[0].ctx = &ctx2;
+  vstk[0].ctx_hash = ctx2.hash;
+  vstk[1].ctx = &ctx2;
+  vstk[1].ctx_hash = ctx2.hash;
+  Proto* cand2 = qir_fuse_cycle(gl, &ctx2, vstk, 0, 2, bud);
+  if (!cand2 || prog->nprotos != nprotos0 + 1) {
+    fprintf(stderr, "FAIL phase5: expected clean private cand2\n");
+    exit(1);
+  }
+  Proto* pub2 = jit_install_candidate(gl, &ctx2, cand2, bud.ver_cap);
+  if (!pub2 || pub2 == pub1 || strcmp(pub1->name, pub2->name) == 0 ||
+      prog->nprotos != nprotos0 + 2 || qpe_cache_len(gl) != 2) {
+    fprintf(stderr, "FAIL phase5: pub2 commit/identity check failed\n");
+    exit(1);
+  }
+  Val args2[3] = { MKINT(7), MKINT(0), MKINT(5) };
+  if (jit_run_closure(pub2->closure, args2, 3) != MKINT(35)) {
+    fprintf(stderr, "FAIL phase5: pub2 execution mismatch\n");
+    exit(1);
+  }
+  if (qpe_cache_lookup(gl, &ctx1) != pub1 || qpe_cache_lookup(gl, &ctx2) != pub2) {
+    fprintf(stderr, "FAIL phase5: cache reuse lookup mismatch\n");
+    exit(1);
+  }
+
+  /* 4. Capacity cap before allocation (ver_cap == 2 already full) */
+  vstk[0].ctx = &ctx3;
+  vstk[0].ctx_hash = ctx3.hash;
+  vstk[1].ctx = &ctx3;
+  vstk[1].ctx_hash = ctx3.hash;
+  Proto* cand3 = qir_fuse_cycle(gl, &ctx3, vstk, 0, 2, bud);
+  if (cand3 != NULL || prog->nprotos != nprotos0 + 2 || qpe_cache_len(gl) != 2) {
+    fprintf(stderr, "FAIL phase5: ver_cap=2 allowed allocation past cap\n");
+    exit(1);
+  }
+
+  /* 5. Non-tail caller & original proto still survive intact */
+  if (jit_run_closure(gc_caller->closure, orig_args, 3) != MKINT(150)) {
+    fprintf(stderr, "FAIL phase5: p5_green_caller non-tail mismatch\n");
+    exit(1);
+  }
+  printf("qir_phase5_commit: fail stages 1..3 + locked commit + distinct contexts + cap + non-tail caller PASSED\n");
+}
+
 static int run_pass(const char* path, int use_pe, int use_jit, const char* out_path) {
   bc_init();
   gc_init();
@@ -646,12 +850,13 @@ static int run_pass(const char* path, int use_pe, int use_jit, const char* out_p
     }
   }
   if (outf) fclose(outf);
-  if (ncases < 15) {
-    fprintf(stderr, "FAIL: expected >=15 case_* protos, found %d (use_pe=%d use_jit=%d)\n", ncases, use_pe, use_jit);
+  if (ncases < 16) {
+    fprintf(stderr, "FAIL: expected >=16 case_* protos, found %d (use_pe=%d use_jit=%d)\n", ncases, use_pe, use_jit);
     return 1;
   }
   if (use_pe && !use_jit) run_handler_pe_demo(prog);
   if (!use_jit) run_phase4_memory_tests(prog, use_pe);
+  if (use_pe && use_jit) run_phase5_commit_tests(prog);
   printf("qir_oracle [pe=%d %s]: %d cases checked, %d failed\n", use_pe, use_jit ? "jit" : "svm", ncases, nfails);
   return nfails > 0 ? 1 : 0;
 }

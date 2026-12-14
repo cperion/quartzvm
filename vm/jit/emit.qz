@@ -384,8 +384,7 @@ fun emit_emit () = c.within do
         if g_jit.vsp < g_jit.vstack_cap then
           let is_f = u8 (select(k.proto != null and k.proto.qir != null and (k.proto.qir.flags & u8 PQIR_FUSED) != u8 0, 1, 0))
           g_jit.vstack[g_jit.vsp] = QVerFrame [
-            proto = k.proto, ve = (ptr void) ve, ctx = cp, ctx_hash = ec.hash,
-            code_mark = code, call_mark = g_jit.non_tail_calls, ext_refs = u8 0, fused = is_f, _pad = u16 0
+            proto = k.proto, ve = (ptr void) ve, ctx = cp, ctx_hash = ec.hash, fused = is_f
           ]
           g_jit.vsp = g_jit.vsp + u32 1
         end
@@ -439,14 +438,6 @@ fun emit_emit () = c.within do
   end
 
   fun patch_site(s, target) = c.within do
-    if g_jit.vsp > u32 0 and s.insn != null and target != null then
-      let si_u = uintptr (s.insn)
-      let tg_u = uintptr target
-      for vi in range(u32 0, g_jit.vsp) do
-        let cm = g_jit.vstack[vi].code_mark
-        if cm != null and si_u < uintptr cm and tg_u > uintptr cm then g_jit.vstack[vi].ext_refs = u8 1 end
-      end
-    end
     write_reloc(s.p, int (s.kind), u64 (uintptr target), i64 (s.add))
     if qbin_is_recording() != 0 then qbin_on_patch_site(s, target) end
   end

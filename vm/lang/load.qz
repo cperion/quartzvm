@@ -146,6 +146,12 @@ fun emit_lang_load () = c.within do
         end
       end
       if run_pe != 0 and lang_nope == 0 then qir_pe_chunk(m_proto, chunk_p0) end
+      if g_prog != null then
+        for pi in range(select(chunk_p0 > 0, chunk_p0, 0), g_prog.nprotos) do
+          let pq = g_prog.protos[pi]
+          if pq != null and pq.entry == null then jit_attach_proto pq end
+        end
+      end
     end
     m_proto.closure
   end

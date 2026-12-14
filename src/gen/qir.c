@@ -514,7 +514,9 @@ typedef struct QPeRt {
   uint8_t skip_pe;
   uint8_t top_bail;
   uint8_t fuse_cont;
-  uint8_t fuse_abort;
+  uint8_t active;
+  int priv_fid;
+  Proto *priv_proto;
   QPeSymVal last_rets[8];
   uint8_t g_known[4096];
   QPeSymVal g_vals[4096];
@@ -526,8 +528,6 @@ typedef struct QPeRt {
   PeUndos undos;
   PeMems mem;
   PeSpecs specs;
-  int32_t spec_seq;
-  int32_t fuse_seq;
   int nframes;
   QPeFrame frames[512];
   QPeFrame *cur_fr;
@@ -554,6 +554,14 @@ typedef struct QPeRt {
   int rl_brk[32];
   uint8_t blk_broke[256];
 } QPeRt;
+
+typedef struct QPeCallTarget {
+  ObjClosure *clo;
+  QPeSymVal *callee_sv;
+  Proto *callee;
+  QPeSymVal *upvs;
+  int nupv;
+} QPeCallTarget;
 
 typedef struct PePruneState {
   Program *prog;
@@ -663,6 +671,7 @@ QPeBudget qir_budget_from(int b);
 static int ctx_slot_eq(const QPeCtxSlot *a, const QPeCtxSlot *b);
 int qpe_ctx_eq(const QPeCtx *a, const QPeCtx *b);
 Proto *qpe_cache_lookup(Proto *p, const QPeCtx *ctx);
+int qpe_cache_len(Proto *p);
 void qpe_cache_insert(Proto *p, const QPeCtx *ctx, Proto *fused, int ver_cap);
 void qpe_cache_visit_roots(Proto *p, void (*visit)(Val));
 static QPeSymVal pe_top_sv(void);
@@ -778,6 +787,7 @@ static QPeSymVal pe_call_cfunc(QPeFrame *fr, Proto *q, QPeSymVal *args, int narg
 static int pe_try_grow_step(QPeSymVal *upv0, QPeSymVal *arg0, QPeSymVal *out);
 static QPeSymVal pe_emit_proto_call_fallback(QPeFrame *fr, ObjClosure *clo, Proto *callee, QPeSymVal *args, int nargs_cf_upv, uint32_t call_nid, QPeSymVal *upvs);
 static QPeSymVal pe_emit_dyn_call_fallback(QPeFrame *fr, QPeSymVal *callee_sv, QPeSymVal *args, int nargs, int is_tail, uint32_t call_nid);
+static QPeSymVal pe_call_known_k(QPeFrame *fr, QPeCallTarget *tgt, QPeSymVal *args, int nargs_cf, uint32_t call_nid, QPeCallKontCtx *kctx);
 static QPeSymVal pe_call_proto_k(QPeFrame *fr, ObjClosure *clo, Proto *callee, QPeSymVal *args, int nargs_cf, uint32_t call_nid, QPeCallKontCtx *kctx);
 static QPeSymVal pe_call_proto(QPeFrame *fr, ObjClosure *clo, Proto *callee, QPeSymVal *args, int nargs, int cflags, uint32_t call_nid);
 static QPeSymVal pe_call_sv_k(QPeFrame *fr, QPeSymVal *callee_sv, QPeSymVal *args, int nargs, int is_tail, uint32_t call_nid, QPeCallKontCtx *kctx);
@@ -860,6 +870,8 @@ void qir_pe_chunk(Proto *entry, int min_pid);
 static int pe_run_check(Program *prog, int is_obs, uint16_t target_fid);
 int qir_pe_check(Program *prog);
 int qir_pe_check_obs(Program *prog, uint16_t target_fid);
+void qpe_set_fail_stage(int stage);
+int qpe_get_fail_stage(void);
 Proto *qir_fuse_cycle(Proto *head_proto, const QPeCtx *ctx, const QVerFrame *stack, uint32_t h_lo, uint32_t h_hi, QPeBudget bud);
 static inline U64s U64s_new(int stk, int32_t cap);
 static inline void U64s_resize_zero(U64s *g, int32_t n);
@@ -1001,6 +1013,7 @@ static const QPeHandler qpe_dispatch[QIR_OP_COUNT] = {
   qpe_hole, /* Q_HOLE */
   qpe_print /* Q_PRINT */
 };
+static int g_qpe_fail_stage = 0;
 static inline size_t cstk_used_id(int id) {
   CStack *s = &t_cstk[id];
   if (s->slab == NULL) {
@@ -4136,19 +4149,23 @@ static void emit_range(QLower *ql, uint32_t lo, uint32_t hi) {
 }
 
 Proto *qir_lower_qb(int fid, int nparams, QBuilder *qb, const uint8_t *is_named, uint64_t decl_span, LocalDbg *ldbg, int nldbg) {
+  int is_priv = (fid >= 0) ? asm_fn_is_private(fid) : 0;
+  const char *pnm = (fid >= 0) ? asm_fn_name(fid) : (const char *)"<anon>";
   if (qir_thread_next(qb) == 0) {
-    Proto *fp = (fid >= 0) ? asm_fn_proto(fid) : (Proto *)NULL;
-    const char *pnm = ((fp != NULL) && (fp->name[0] != (char)0)) ? (const char *)fp->name : (const char *)"<anon>";
+    if (is_priv != 0) {
+      return NULL;
+    }
     qir_dump(qb, pnm, (uint8_t)nparams, stderr);
     fprintf(stderr, "qir_lower_qb: QIR thread_next failed in '%s'\n", pnm);
     exit(1);
   }
   uint32_t nc = (fid >= 0) ? (uint32_t)asm_fn_nconsts(fid) : (uint32_t)0;
-  Proto *fp = (fid >= 0) ? asm_fn_proto(fid) : (Proto *)NULL;
-  uint8_t nu = (fp != NULL) ? fp->nupv : (uint8_t)0;
+  uint8_t nu = (fid >= 0) ? asm_fn_nupv(fid) : (uint8_t)0;
   char v_err[256] = {0};
   if (qir_verify(qb, nc, nu, (uint32_t)MAX_GLOBALS, v_err, sizeof(v_err)) == 0) {
-    const char *pnm = ((fp != NULL) && (fp->name[0] != (char)0)) ? (const char *)fp->name : (const char *)"<anon>";
+    if (is_priv != 0) {
+      return NULL;
+    }
     qir_dump(qb, pnm, (uint8_t)nparams, stderr);
     fprintf(stderr, "qir_lower_qb: QIR verify failed in '%s': %s\n", pnm, v_err);
     exit(1);
@@ -4296,7 +4313,13 @@ Proto *qir_lower_qb(int fid, int nparams, QBuilder *qb, const uint8_t *is_named,
   if ((ldbg != NULL) && (nldbg > 0)) {
     asm_fn_update_locals(ql.fid, ldbg, nldbg);
   }
-  Proto *res = asm_fn_finish(ql.fid, ql.nlocals);
+  Proto *t;
+  if (is_priv != 0) {
+    t = asm_fn_link_private(ql.fid, ql.nlocals);
+  } else {
+    t = asm_fn_finish(ql.fid, ql.nlocals);
+  }
+  Proto *res = t;
   cstk_rewind(1, mark);
   return res;
 }
@@ -4369,6 +4392,13 @@ Proto *qpe_cache_lookup(Proto *p, const QPeCtx *ctx) {
     }
   }
   return NULL;
+}
+
+int qpe_cache_len(Proto *p) {
+  if ((p == NULL) || (p->qpe_cache == NULL)) {
+    return 0;
+  }
+  return (int)((QPeCache *)p->qpe_cache)->len;
 }
 
 void qpe_cache_insert(Proto *p, const QPeCtx *ctx, Proto *fused, int ver_cap) {
@@ -4685,6 +4715,16 @@ static void pe_gc_visit(void (*visit)(Val)) {
   for (int32_t i = (int32_t)0; i < g_pe.mem.len; i++) {
     if (IS_PTR(g_pe.mem.data[i].val.kval)) {
       visit(g_pe.mem.data[i].val.kval);
+    }
+  }
+  if ((g_pe.active != (uint8_t)0) && (g_pe.priv_fid >= 0)) {
+    asm_fn_visit_lits(g_pe.priv_fid, visit);
+  }
+  if ((g_pe.priv_proto != NULL) && (g_pe.priv_proto->consts != NULL)) {
+    for (uint32_t i = (uint32_t)0; i < g_pe.priv_proto->nconsts; i++) {
+      if (IS_PTR(g_pe.priv_proto->consts[i])) {
+        visit(g_pe.priv_proto->consts[i]);
+      }
     }
   }
   for (int i = 0; i < g_pe.nframes; i++) {
@@ -8010,10 +8050,7 @@ static QPeSpecReq *pe_find_or_spawn_spec(Proto *src, QPeSymVal *upv, int nupv) {
       }
     }
   }
-  g_pe.spec_seq = g_pe.spec_seq + (int32_t)1;
-  char nm[40] = {0};
-  snprintf(nm, sizeof(nm), "%.28s__s%d", src->name, (int)g_pe.spec_seq);
-  int sfid = asm_fn_open(nm, (int)src->nargs, 0, (int)src->vararg, (int)src->over);
+  int sfid = asm_fn_open_fresh(src->name, (int)src->nargs, 0, (int)src->vararg, (int)src->over);
   Proto *sp = asm_fn_seal_qir(sfid, (uint64_t)0, (uint32_t)0, NULL, 0);
   QPeSpecReq req = {0};
   req.src_proto = src;
@@ -8625,25 +8662,31 @@ static QPeSymVal pe_emit_dyn_call_fallback(QPeFrame *fr, QPeSymVal *callee_sv, Q
   return outv;
 }
 
-static QPeSymVal pe_call_proto_k(QPeFrame *fr, ObjClosure *clo, Proto *callee, QPeSymVal *args, int nargs_cf, uint32_t call_nid, QPeCallKontCtx *kctx) {
+static QPeSymVal pe_call_known_k(QPeFrame *fr, QPeCallTarget *tgt, QPeSymVal *args, int nargs_cf, uint32_t call_nid, QPeCallKontCtx *kctx) {
+  ObjClosure *clo = tgt->clo;
+  QPeSymVal *callee_sv_opt = tgt->callee_sv;
+  Proto *callee = tgt->callee;
+  QPeSymVal *upvs = tgt->upvs;
+  int nupv = tgt->nupv;
   int nargs = nargs_cf & 255;
   int cflags = (nargs_cf >> 8) & 3;
   int is_tail = cflags & 1;
   int is_static = (cflags >> 1) & 1;
+  int is_vclo = (int)(callee_sv_opt != NULL);
   if (callee == NULL) {
     return pe_top_sv();
   }
   if (callee->cfunc != NULL) {
     return pe_call_cfunc(fr, callee, args, nargs, is_tail, call_nid);
   }
-  if ((callee->qir == NULL) && ((int)callee->nupv == 1) && (nargs == 1) && (clo != NULL) && (strcmp(callee->name, "@grow_step") == 0)) {
-    QPeSymVal u0 = pe_const_sv(clo->upv[0], (uint8_t)0);
+  if ((callee->qir == NULL) && (nupv == 1) && (nargs == 1) && (upvs != NULL) && (strcmp(callee->name, "@grow_step") == 0)) {
+    QPeSymVal u0 = upvs[0];
     QPeSymVal gres = pe_top_sv();
     if (pe_try_grow_step(&u0, &args[0], &gres) != 0) {
       return gres;
     }
   }
-  int arity_bad = (int)(((callee->vararg != (uint8_t)0) && (nargs < ((int)callee->nargs - 1))) || ((callee->vararg == (uint8_t)0) && (nargs != (int)callee->nargs) && !((is_static != 0) && (callee->over != (uint8_t)0) && (nargs == 8))));
+  int arity_bad = (int)(((callee->vararg != (uint8_t)0) && (nargs < ((int)callee->nargs - 1))) || ((callee->vararg == (uint8_t)0) && (nargs != (int)callee->nargs) && !((is_vclo == 0) && (is_static != 0) && (callee->over != (uint8_t)0) && (nargs == 8))));
   if ((g_pe.check_mode != 0) && (arity_bad != 0)) {
     char mb[160] = {0};
     if (callee->vararg != (uint8_t)0) {
@@ -8653,16 +8696,6 @@ static QPeSymVal pe_call_proto_k(QPeFrame *fr, ObjClosure *clo, Proto *callee, Q
     }
     pe_diag(SEV_ERR, DK_ARITY, mb, (uint64_t)0, NULL);
     return pe_poison_sv();
-  }
-  int nupv = (int)callee->nupv;
-  QPeSymVal upvs[64] = {0};
-  if ((clo != NULL) && (nupv > 0) && (nupv <= 64)) {
-    for (int i = 0; i < nupv; i++) {
-      upvs[i] = pe_const_sv(clo->upv[i], (uint8_t)0);
-    }
-  }
-  if ((clo == NULL) && (nupv > 0)) {
-    nupv = 0;
   }
   if (pe_callee_matches_header(callee, args, nargs, upvs, nupv) != 0) {
     QBuilder *qb = fr->out_qb;
@@ -8693,7 +8726,7 @@ static QPeSymVal pe_call_proto_k(QPeFrame *fr, ObjClosure *clo, Proto *callee, Q
   }
   int can_try_pe = (int)((pq != NULL) && (g_pe.bud.call_steps != (int32_t)0) && (g_pe.nframes < 450) && (g_pe.top_bail == (uint8_t)0));
   int has_green = (int)((pq != NULL) && ((pq->flags & (uint8_t)PQIR_HAS_GREEN) != (uint8_t)0) && (g_pe.fuse_mode == 0));
-  if ((g_pe.check_mode == 0) && (g_pe.fuse_mode == 0) && (pq != NULL) && (has_green == 0) && (is_tail != 0) && (clo != NULL) && ((int)callee->nupv > 0) && (pe_has_spec_reason(args, nargs, upvs, nupv) != 0)) {
+  if ((is_vclo == 0) && (g_pe.check_mode == 0) && (g_pe.fuse_mode == 0) && (pq != NULL) && (has_green == 0) && (is_tail != 0) && (clo != NULL) && ((int)callee->nupv > 0) && (pe_has_spec_reason(args, nargs, upvs, nupv) != 0)) {
     for (int32_t i = (int32_t)0; i < g_pe.specs.len; i++) {
       QPeSpecReq *sr = &g_pe.specs.data[i];
       if ((sr->src_proto == callee) && (sr->nupv == nupv)) {
@@ -8749,27 +8782,37 @@ static QPeSymVal pe_call_proto_k(QPeFrame *fr, ObjClosure *clo, Proto *callee, Q
   }
   int all_k = 0;
   int do_inline = 0;
-  if ((can_try_pe != 0) && (has_green == 0) && (arity_bad == 0)) {
+  if ((can_try_pe != 0) && (has_green == 0) && (arity_bad == 0) && (nupv <= 64)) {
+    all_k = 1;
+    for (int i = 0; i < nargs; i++) {
+      uint8_t ak = args[i].kind;
+      if (ak == (uint8_t)QSV_CONST) {
+        if (pe_is_dirty_obj(args[i].kval) != 0) {
+          all_k = 0;
+          break;
+        }
+      } else {
+        if (!((ak == (uint8_t)QSV_VOBJ) && (pe_vobj_is_concrete(args[i].vid) != 0))) {
+          all_k = 0;
+          break;
+        }
+      }
+    }
+    if ((all_k != 0) && (is_vclo != 0) && (upvs != NULL)) {
+      for (int i = 0; i < nupv; i++) {
+        if (!((upvs[i].kind == (uint8_t)QSV_VOBJ) && (upvs[i].vid == callee_sv_opt->vid)) && (pe_sv_is_concrete(&upvs[i]) == 0)) {
+          all_k = 0;
+          break;
+        }
+      }
+    }
     if (g_pe.fuse_mode != 0) {
       do_inline = (int)((g_pe.inline_d < (int)g_pe.bud.inline_depth) && ((pe_callee_on_cycle(callee) != 0) || (pe_has_spec_reason(args, nargs, upvs, nupv) != 0)));
     } else {
-      all_k = 1;
-      for (int i = 0; i < nargs; i++) {
-        uint8_t ak = args[i].kind;
-        if (ak == (uint8_t)QSV_CONST) {
-          if (pe_is_dirty_obj(args[i].kval) != 0) {
-            all_k = 0;
-          }
-        } else {
-          if (!((ak == (uint8_t)QSV_VOBJ) && (pe_vobj_is_concrete(args[i].vid) != 0))) {
-            all_k = 0;
-          }
-        }
-      }
       if ((all_k != 0) && (g_pe.once != 0) && (g_pe.dyn_depth == 0)) {
         do_inline = (int)((g_pe.bud.call_steps < (int32_t)0) || (g_pe.steps < g_pe.bud.call_steps));
       } else {
-        if (((pe_has_spec_reason(args, nargs, upvs, nupv) != 0) || ((g_pe.check_mode != 0) && (nargs > 0))) && (g_pe.inline_d < (int)g_pe.bud.inline_depth) && ((g_pe.bud.call_steps < (int32_t)0) || (g_pe.steps < g_pe.bud.call_steps))) {
+        if (((is_vclo != 0) || (pe_has_spec_reason(args, nargs, upvs, nupv) != 0) || ((g_pe.check_mode != 0) && (nargs > 0))) && (g_pe.inline_d < (int)g_pe.bud.inline_depth) && ((g_pe.bud.call_steps < (int32_t)0) || (g_pe.steps < g_pe.bud.call_steps))) {
           int rec_cnt = 0;
           for (int i = 0; i < g_pe.nframes; i++) {
             if (g_pe.frames[i].proto == callee) {
@@ -8783,7 +8826,7 @@ static QPeSymVal pe_call_proto_k(QPeFrame *fr, ObjClosure *clo, Proto *callee, Q
               do_inline = 0;
             } else {
               if ((rec_cnt < 16) || (all_k != 0)) {
-                if ((all_k == 0) && (clo != NULL) && ((int)callee->nupv > 0) && (g_pe.once != 0) && (g_pe.spec_d < 4) && (pe_has_spec_reason(args, nargs, upvs, nupv) != 0)) {
+                if ((is_vclo == 0) && (all_k == 0) && (clo != NULL) && ((int)callee->nupv > 0) && (g_pe.once != 0) && (g_pe.spec_d < 4) && (pe_has_spec_reason(args, nargs, upvs, nupv) != 0)) {
                   pe_invalidate_mut_globals(fr);
                   QPeSpecReq *req = pe_find_or_spawn_spec(callee, upvs, nupv);
                   Proto *sp_p = req->spec_proto;
@@ -8837,7 +8880,7 @@ static QPeSymVal pe_call_proto_k(QPeFrame *fr, ObjClosure *clo, Proto *callee, Q
                   }
                   return outv;
                 }
-                if ((rec_cnt == 0) || (pe_has_spec_reason(args, nargs, upvs, nupv) != 0)) {
+                if ((is_vclo != 0) || (rec_cnt == 0) || (pe_has_spec_reason(args, nargs, upvs, nupv) != 0)) {
                   do_inline = 1;
                 }
               }
@@ -8922,7 +8965,7 @@ static QPeSymVal pe_call_proto_k(QPeFrame *fr, ObjClosure *clo, Proto *callee, Q
     cfr->upv = heap_upvs;
     cfr->nupv = nupv;
     cfr->owns_upv = (heap_upvs != NULL) ? (uint8_t)1 : (uint8_t)0;
-    cfr->clo_sv = (clo != NULL) ? pe_const_sv(MKPTR(clo), (uint8_t)0) : pe_top_sv();
+    cfr->clo_sv = (is_vclo != 0) ? callee_sv_opt[0] : (clo != NULL) ? pe_const_sv(MKPTR(clo), (uint8_t)0) : pe_top_sv();
     cfr->open_scopes = fr->open_scopes;
     cfr->enter_dyn_depth = g_pe.dyn_depth;
     cfr->in_tail_pos = ((is_tail != 0) && ((fr->inlined == 0) || (fr->in_tail_pos != 0))) ? 1 : 0;
@@ -8956,11 +8999,15 @@ static QPeSymVal pe_call_proto_k(QPeFrame *fr, ObjClosure *clo, Proto *callee, Q
       k->s_mark = s_mark;
       k->u_mark = u_mark;
       k->inl_sn = inl_sn;
-      k->fb_is_vobj = (uint8_t)0;
-      k->fb_clo = clo;
-      k->fb_proto = callee;
+      k->fb_is_vobj = (uint8_t)is_vclo;
+      if (is_vclo != 0) {
+        k->fb_callee_sv = callee_sv_opt[0];
+      } else {
+        k->fb_clo = clo;
+        k->fb_proto = callee;
+        k->fb_cflags = cflags;
+      }
       k->fb_nargs = nargs;
-      k->fb_cflags = cflags;
       if (nargs > 0) {
         k->fb_args = (QPeSymVal *)malloc((size_t)nargs * sizeof(QPeSymVal));
         if (k->fb_args == NULL) {
@@ -9011,6 +9058,9 @@ static QPeSymVal pe_call_proto_k(QPeFrame *fr, ObjClosure *clo, Proto *callee, Q
           args[i].rslot = 65535;
         }
       }
+      if ((is_vclo != 0) && (callee_sv_opt->rslot != 65535) && (callee_sv_opt->rslot >= s_mark)) {
+        callee_sv_opt->rslot = 65535;
+      }
       free(c_env);
       if (heap_upvs != NULL) {
         free(heap_upvs);
@@ -9040,7 +9090,28 @@ static QPeSymVal pe_call_proto_k(QPeFrame *fr, ObjClosure *clo, Proto *callee, Q
       return out_sv;
     }
   }
+  if (is_vclo != 0) {
+    return pe_emit_dyn_call_fallback(fr, callee_sv_opt, args, nargs, is_tail, call_nid);
+  }
   return pe_emit_proto_call_fallback(fr, clo, callee, args, (nargs & 255) | ((cflags & 3) << 8) | ((nupv & 255) << 16), call_nid, upvs);
+}
+
+static QPeSymVal pe_call_proto_k(QPeFrame *fr, ObjClosure *clo, Proto *callee, QPeSymVal *args, int nargs_cf, uint32_t call_nid, QPeCallKontCtx *kctx) {
+  if (callee == NULL) {
+    return pe_top_sv();
+  }
+  int nupv = (int)callee->nupv;
+  QPeSymVal upvs[64] = {0};
+  if ((clo != NULL) && (nupv > 0) && (nupv <= 64)) {
+    for (int i = 0; i < nupv; i++) {
+      upvs[i] = pe_const_sv(clo->upv[i], (uint8_t)0);
+    }
+  }
+  if ((clo == NULL) && (nupv > 0)) {
+    nupv = 0;
+  }
+  QPeCallTarget tgt = { .clo = clo, .callee_sv = NULL, .callee = callee, .upvs = upvs, .nupv = nupv };
+  return pe_call_known_k(fr, &tgt, args, nargs_cf, call_nid, kctx);
 }
 
 static QPeSymVal pe_call_proto(QPeFrame *fr, ObjClosure *clo, Proto *callee, QPeSymVal *args, int nargs, int cflags, uint32_t call_nid) {
@@ -9086,215 +9157,15 @@ static QPeSymVal pe_call_sv_k(QPeFrame *fr, QPeSymVal *callee_sv, QPeSymVal *arg
   }
   if (callee_sv->kind == (uint8_t)QSV_VOBJ) {
     QPeVObj *vo = &g_pe.vobjs.data[callee_sv->vid];
-    if ((vo->kind == (uint8_t)QVO_CLO) && (vo->proto != NULL)) {
-      if ((vo->proto->qir == NULL) && (vo->nf == (uint32_t)1) && (nargs == 1) && (strcmp(vo->proto->name, "@grow_step") == 0)) {
-        QPeSymVal gres = pe_top_sv();
-        if (pe_try_grow_step(&vo->els[0], &args[0], &gres) != 0) {
-          return gres;
-        }
+    if ((vo->kind == (uint8_t)QVO_CLO) && (vo->proto != NULL) && ((int)vo->nf <= 64)) {
+      Proto *vproto = vo->proto;
+      int nu = (int)vo->nf;
+      QPeSymVal vupvs[64] = {0};
+      for (int i = 0; i < nu; i++) {
+        vupvs[i] = vo->els[i];
       }
-      int v_all_k = 1;
-      for (int i = 0; i < nargs; i++) {
-        if (pe_sv_is_concrete(&args[i]) == 0) {
-          v_all_k = 0;
-          break;
-        }
-      }
-      if (v_all_k != 0) {
-        for (int i = 0; i < (int)vo->nf; i++) {
-          if (!((vo->els[i].kind == (uint8_t)QSV_VOBJ) && (vo->els[i].vid == callee_sv->vid)) && (pe_sv_is_concrete(&vo->els[i]) == 0)) {
-            v_all_k = 0;
-            break;
-          }
-        }
-      }
-      int v_arity_ok = (int)(((vo->proto->vararg == (uint8_t)0) && (nargs == (int)vo->proto->nargs)) || ((vo->proto->vararg != (uint8_t)0) && (nargs >= ((int)vo->proto->nargs - 1))));
-      int v_rec = 0;
-      for (int i = 0; i < g_pe.nframes; i++) {
-        if (g_pe.frames[i].proto == vo->proto) {
-          v_rec = v_rec + 1;
-        }
-      }
-      int v_slot_ok = (int)((vo->proto->qir != NULL) && (((v_all_k != 0) && (g_pe.once != 0) && (g_pe.dyn_depth == 0)) || (g_pe.fuse_mode != 0) || (fr->out_qb == NULL) || (((int)fr->out_qb->nslots + (int)vo->proto->qir->nslots) < 200)));
-      if ((v_arity_ok != 0) && (g_pe.bud.call_steps != (int32_t)0) && (vo->proto->qir != NULL) && ((vo->proto->qir->flags & (uint8_t)PQIR_HAS_GREEN) == (uint8_t)0) && (g_pe.nframes < 450) && ((int)vo->nf <= 64) && ((v_rec == 0) || ((g_pe.dyn_depth == 0) && (g_pe.check_mode == 0) && (v_rec < 16))) && ((g_pe.check_mode == 0) || (g_pe.inline_d < 4)) && (v_slot_ok != 0) && (g_pe.inline_d < (int)g_pe.bud.inline_depth) && ((g_pe.bud.call_steps < (int32_t)0) || (g_pe.steps < g_pe.bud.call_steps))) {
-        ProtoQir *pq = vo->proto->qir;
-        uint32_t q_mark = fr->out_qb->nnodes;
-        uint32_t a_mark = fr->out_qb->nargs;
-        uint16_t s_mark = fr->out_qb->nslots;
-        int32_t u_mark = pe_undo_mark();
-        QPeSnap inl_sn = pe_snap_take(fr);
-        int cf_idx = g_pe.nframes;
-        int saved_inline_d = g_pe.inline_d;
-        g_pe.steps = g_pe.steps + (int32_t)1;
-        g_pe.inline_d = saved_inline_d + 1;
-        int nslots = (int)pq->nslots;
-        QPeSymVal *c_env = (QPeSymVal *)calloc((size_t)((nslots > 0) ? nslots : 1), sizeof(QPeSymVal));
-        if (c_env == NULL) {
-          fprintf(stderr, "out of memory\n");
-          exit(3);
-        }
-        for (int i = 0; i < nslots; i++) {
-          c_env[i] = pe_top_sv();
-        }
-        if ((vo->proto->vararg != (uint8_t)0) && ((int)vo->proto->nargs > 0)) {
-          int fix = (int)vo->proto->nargs - 1;
-          for (int i = 0; i < fix; i++) {
-            if (i < nargs) {
-              c_env[i] = args[i];
-            }
-          }
-          int32_t rvid = pe_new_vobj((uint8_t)QVO_GROW, (uint8_t)QSC_HEAP, (uint8_t)GK_VAL, NULL);
-          for (int i = fix; i < nargs; i++) {
-            pe_vobj_push_el(&g_pe.vobjs.data[rvid], args[i]);
-          }
-          c_env[fix] = pe_vobj_sv(rvid, (uint8_t)TG_GROW, (uint8_t)GK_VAL);
-        } else {
-          for (int i = 0; i < nargs; i++) {
-            if (i < nslots) {
-              c_env[i] = args[i];
-            }
-          }
-        }
-        QPeVObj *v_vo = &g_pe.vobjs.data[callee_sv->vid];
-        QPeSymVal *heap_upvs = NULL;
-        if (v_vo->nf > (uint32_t)0) {
-          heap_upvs = (QPeSymVal *)malloc((size_t)v_vo->nf * sizeof(QPeSymVal));
-          if (heap_upvs == NULL) {
-            fprintf(stderr, "out of memory\n");
-            exit(3);
-          }
-          for (int i = 0; i < (int)v_vo->nf; i++) {
-            heap_upvs[i] = v_vo->els[i];
-          }
-        }
-        QPeFrame *cfr = &g_pe.frames[cf_idx];
-        memset(cfr, 0, sizeof(QPeFrame));
-        cfr->proto = v_vo->proto;
-        cfr->pq = pq;
-        cfr->fid = fr->fid;
-        cfr->nparams = (int)v_vo->proto->nargs;
-        cfr->out_qb = fr->out_qb;
-        cfr->env = c_env;
-        cfr->env_n = nslots;
-        cfr->upv = heap_upvs;
-        cfr->nupv = (int)v_vo->nf;
-        cfr->owns_upv = (heap_upvs != NULL) ? (uint8_t)1 : (uint8_t)0;
-        cfr->clo_sv = callee_sv[0];
-        cfr->open_scopes = fr->open_scopes;
-        cfr->enter_dyn_depth = g_pe.dyn_depth;
-        cfr->in_tail_pos = ((is_tail != 0) && ((fr->inlined == 0) || (fr->in_tail_pos != 0))) ? 1 : 0;
-        cfr->ret_slot = 65535;
-        cfr->nret_want = (uint8_t)1;
-        cfr->cur_nid = (uint32_t)0;
-        cfr->cur_hi = pq->nnodes;
-        uint32_t blk_id = Q_END;
-        if ((is_tail == 0) || (cfr->in_tail_pos == 0)) {
-          pe_sync_span(fr);
-          blk_id = qir_b_begin_block(fr->out_qb);
-          cfr->brk_base = (int)fr->out_qb->brk_depth - 1;
-          cfr->inlined = 1;
-          cfr->ret_slot = pe_alloc_slot(fr->out_qb);
-        }
-        if (kctx != NULL) {
-          int32_t ki = pe_kont_push(&g_pe, (uint8_t)K_CALL_RET);
-          QPeKont *k = &g_pe.konts.data[ki];
-          k->prev_fr = fr;
-          k->prev_hi = fr->cur_hi;
-          k->nid = call_nid;
-          k->saved_nframes = cf_idx;
-          k->saved_inlined = saved_inline_d;
-          k->call_dst = kctx->call_dst;
-          k->call_nwant = kctx->call_nwant;
-          k->call_is_tail = (uint8_t)is_tail;
-          k->call_is_stat = (uint8_t)0;
-          k->blk_id = blk_id;
-          k->q_mark = q_mark;
-          k->a_mark = a_mark;
-          k->s_mark = s_mark;
-          k->u_mark = u_mark;
-          k->inl_sn = inl_sn;
-          k->fb_is_vobj = (uint8_t)1;
-          k->fb_callee_sv = callee_sv[0];
-          k->fb_nargs = nargs;
-          if (nargs > 0) {
-            k->fb_args = (QPeSymVal *)malloc((size_t)nargs * sizeof(QPeSymVal));
-            if (k->fb_args == NULL) {
-              fprintf(stderr, "out of memory\n");
-              exit(3);
-            }
-            for (int i = 0; i < nargs; i++) {
-              k->fb_args[i] = args[i];
-            }
-          }
-          g_pe.nframes = cf_idx + 1;
-          g_pe.cur_fr = cfr;
-          kctx->pushed = (uint8_t)1;
-          return pe_top_sv();
-        }
-        g_pe.nframes = cf_idx + 1;
-        QPeFrame *prev_fr = g_pe.cur_fr;
-        g_pe.cur_fr = cfr;
-        int c_term = 0;
-        (void)pe_run_threaded(cfr, (uint32_t)0, pq->nnodes, &c_term);
-        g_pe.inline_d = saved_inline_d;
-        g_pe.cur_fr = prev_fr;
-        g_pe.nframes = cf_idx;
-        pe_sync_span(fr);
-        if (blk_id != Q_END) {
-          if ((g_pe.top_bail == (uint8_t)0) && (cfr->dyn_ret != (uint8_t)0) && (cfr->has_ret == (uint8_t)0) && (cfr->ret_slot != 65535)) {
-            pe_emit_val_into(fr->out_qb, fr->fid, cfr->ret_slot, V_NIL);
-          }
-          qir_b_end_block(fr->out_qb, blk_id);
-          if ((g_pe.top_bail == (uint8_t)0) && (fr->out_qb->nnodes == (blk_id + (uint32_t)1))) {
-            fr->out_qb->nnodes = blk_id;
-            if ((cfr->ret_slot != 65535) && (fr->out_qb->nslots == (cfr->ret_slot + (uint16_t)1))) {
-              fr->out_qb->nslots = cfr->ret_slot;
-            }
-          }
-        }
-        if (g_pe.top_bail != (uint8_t)0) {
-          g_pe.top_bail = (uint8_t)0;
-          fr->out_qb->nnodes = q_mark;
-          fr->out_qb->nargs = a_mark;
-          fr->out_qb->nslots = s_mark;
-          pe_undo_rollback(u_mark);
-          pe_snap_restore(fr, &inl_sn);
-          pe_abort_vobjs_trim(inl_sn.nvobj);
-          pe_snap_free(&inl_sn);
-          for (int i = 0; i < nargs; i++) {
-            if ((args[i].rslot != 65535) && (args[i].rslot >= s_mark)) {
-              args[i].rslot = 65535;
-            }
-          }
-          free(c_env);
-          if (heap_upvs != NULL) {
-            free(heap_upvs);
-          }
-        } else {
-          pe_snap_free(&inl_sn);
-          QPeSymVal out_sv = pe_inlined_frame_out_sv(cfr);
-          g_pe.last_nrets = (cfr->ret_n > (int8_t)0) ? cfr->ret_n : (int8_t)1;
-          g_pe.last_nrets_dyn = (uint8_t)0;
-          for (int i = 0; i < 8; i++) {
-            g_pe.last_rets[i] = cfr->rets[i];
-          }
-          if (g_pe.last_nrets == (int8_t)1) {
-            g_pe.last_rets[0] = out_sv;
-          }
-          free(c_env);
-          if (heap_upvs != NULL) {
-            free(heap_upvs);
-          }
-          if (is_tail != 0) {
-            if ((fr->inlined != 0) && (cfr->inlined != 0)) {
-              pe_finish_inlined_tail_res(fr, cfr->ret_slot, out_sv);
-            } else {
-              fr->has_ret = (uint8_t)1;
-            }
-          }
-          return out_sv;
-        }
-      }
+      QPeCallTarget tgt = { .clo = NULL, .callee_sv = callee_sv, .callee = vproto, .upvs = vupvs, .nupv = nu };
+      return pe_call_known_k(fr, &tgt, args, (nargs & 255) | ((is_tail & 3) << 8), call_nid, kctx);
     } else {
       if ((vo->kind == (uint8_t)QVO_TABLE) && (vo->escaped == (uint8_t)0) && (nargs < 8)) {
         if ((vo->meta.kind == (uint8_t)QSV_CONST) && IS_PTR(vo->meta.kval) && (((ObjHeader *)AS_PTR(vo->meta.kval))->type == OBJ_TABLE)) {
@@ -10391,7 +10262,7 @@ static int pe_k_pop_loop(QPeRt *req, QPeFrame *cur_fr, QPeFrame **out_fr, uint32
         req->konts.len = idx;
         req->ksp = idx;
         fr->cur_hi = k.prev_hi;
-        if ((io_term[0] != 0) || (req->top_bail != (uint8_t)0) || (req->fuse_abort != (uint8_t)0) || (fuel_out != 0)) {
+        if ((io_term[0] != 0) || (req->top_bail != (uint8_t)0) || (fuel_out != 0)) {
           continue;
         }
         out_fr[0] = fr;
@@ -10403,7 +10274,7 @@ static int pe_k_pop_loop(QPeRt *req, QPeFrame *cur_fr, QPeFrame **out_fr, uint32
         if (kind == (uint8_t)K_IF_ELSE) {
           QPeKont *kp = &req->konts.data[idx];
           QBuilder *qb = fr->out_qb;
-          if ((req->top_bail != (uint8_t)0) || (req->fuse_abort != (uint8_t)0) || (fuel_out != 0)) {
+          if ((req->top_bail != (uint8_t)0) || (fuel_out != 0)) {
             QPeKont k = kp[0];
             req->konts.len = idx;
             req->ksp = idx;
@@ -10438,7 +10309,7 @@ static int pe_k_pop_loop(QPeRt *req, QPeFrame *cur_fr, QPeFrame **out_fr, uint32
             req->konts.len = idx;
             req->ksp = idx;
             QBuilder *qb = fr->out_qb;
-            if ((req->top_bail != (uint8_t)0) || (req->fuse_abort != (uint8_t)0) || (fuel_out != 0)) {
+            if ((req->top_bail != (uint8_t)0) || (fuel_out != 0)) {
               req->dyn_depth = req->dyn_depth - 1;
               fr->cur_nid = k.nid;
               pe_sync_span(fr);
@@ -10482,7 +10353,7 @@ static int pe_k_pop_loop(QPeRt *req, QPeFrame *cur_fr, QPeFrame **out_fr, uint32
             pe_snap_free(&k.then_sn);
             pe_snap_free(&else_sn);
             fr->cur_hi = k.prev_hi;
-            if ((out_t != 0) || (req->top_bail != (uint8_t)0) || (req->fuse_abort != (uint8_t)0)) {
+            if ((out_t != 0) || (req->top_bail != (uint8_t)0)) {
               io_term[0] = out_t;
               continue;
             }
@@ -10495,7 +10366,7 @@ static int pe_k_pop_loop(QPeRt *req, QPeFrame *cur_fr, QPeFrame **out_fr, uint32
             if (kind == (uint8_t)K_LOOP_UNROLL) {
               QPeKont *kp = &req->konts.data[idx];
               QBuilder *qb = fr->out_qb;
-              int bad = (int)((fuel_out != 0) || (req->top_bail != (uint8_t)0) || (req->fuse_abort != (uint8_t)0) || (qb->nnodes != kp->pre_nodes));
+              int bad = (int)((fuel_out != 0) || (req->top_bail != (uint8_t)0) || (qb->nnodes != kp->pre_nodes));
               int did_unroll = 0;
               if (bad == 0) {
                 if (req->unroll_broke != (uint8_t)0) {
@@ -10547,7 +10418,7 @@ static int pe_k_pop_loop(QPeRt *req, QPeFrame *cur_fr, QPeFrame **out_fr, uint32
                 io_term[0] = 0;
                 return 1;
               } else {
-                if ((fuel_out != 0) || (req->fuse_abort != (uint8_t)0)) {
+                if (fuel_out != 0) {
                   pe_snap_free(&k.lp_sn);
                   fr->cur_hi = k.prev_hi;
                   io_term[0] = 0;
@@ -10582,7 +10453,7 @@ static int pe_k_pop_loop(QPeRt *req, QPeFrame *cur_fr, QPeFrame **out_fr, uint32
                 req->konts.len = idx;
                 req->ksp = idx;
                 QBuilder *qb = fr->out_qb;
-                int bail = (int)((req->top_bail != (uint8_t)0) || (req->fuse_abort != (uint8_t)0) || (fuel_out != 0));
+                int bail = (int)((req->top_bail != (uint8_t)0) || (fuel_out != 0));
                 if ((bail == 0) && (io_term[0] == 0)) {
                   fr->cur_nid = k.end_id;
                   pe_sync_span(fr);
@@ -10628,7 +10499,7 @@ static int pe_k_pop_loop(QPeRt *req, QPeFrame *cur_fr, QPeFrame **out_fr, uint32
                   req->konts.len = idx;
                   req->ksp = idx;
                   QBuilder *qb = fr->out_qb;
-                  int bail = (int)((req->top_bail != (uint8_t)0) || (req->fuse_abort != (uint8_t)0) || (fuel_out != 0));
+                  int bail = (int)((req->top_bail != (uint8_t)0) || (fuel_out != 0));
                   if (k.blk_has_brk == (uint8_t)0) {
                     fr->cur_nid = k.nid;
                     pe_sync_span(fr);
@@ -10701,7 +10572,7 @@ static int pe_k_pop_loop(QPeRt *req, QPeFrame *cur_fr, QPeFrame **out_fr, uint32
                     req->konts.len = idx;
                     req->ksp = idx;
                     QBuilder *qb = fr->out_qb;
-                    int bail = (int)((req->top_bail != (uint8_t)0) || (req->fuse_abort != (uint8_t)0) || (fuel_out != 0));
+                    int bail = (int)((req->top_bail != (uint8_t)0) || (fuel_out != 0));
                     if (k.sc_emitted != (uint8_t)0) {
                       fr->open_scopes = k.saved_os;
                       if ((k.flags & (uint8_t)1) == (uint8_t)0) {
@@ -10744,18 +10615,18 @@ static int pe_k_pop_loop(QPeRt *req, QPeFrame *cur_fr, QPeFrame **out_fr, uint32
                       fr->cur_hi = k.prev_hi;
                       pe_sync_span(fr);
                       if (k.blk_id != Q_END) {
-                        if ((req->top_bail == (uint8_t)0) && (req->fuse_abort == (uint8_t)0) && (fuel_out == 0) && (cfr->dyn_ret != (uint8_t)0) && (cfr->has_ret == (uint8_t)0) && (cfr->ret_slot != 65535)) {
+                        if ((req->top_bail == (uint8_t)0) && (fuel_out == 0) && (cfr->dyn_ret != (uint8_t)0) && (cfr->has_ret == (uint8_t)0) && (cfr->ret_slot != 65535)) {
                           pe_emit_val_into(fr->out_qb, fr->fid, cfr->ret_slot, V_NIL);
                         }
                         qir_b_end_block(fr->out_qb, k.blk_id);
-                        if ((req->top_bail == (uint8_t)0) && (req->fuse_abort == (uint8_t)0) && (fuel_out == 0) && (fr->out_qb->nnodes == (k.blk_id + (uint32_t)1))) {
+                        if ((req->top_bail == (uint8_t)0) && (fuel_out == 0) && (fr->out_qb->nnodes == (k.blk_id + (uint32_t)1))) {
                           fr->out_qb->nnodes = k.blk_id;
                           if ((cfr->ret_slot != 65535) && (fr->out_qb->nslots == (cfr->ret_slot + (uint16_t)1))) {
                             fr->out_qb->nslots = cfr->ret_slot;
                           }
                         }
                       }
-                      if ((req->fuse_abort != (uint8_t)0) || (fuel_out != 0)) {
+                      if (fuel_out != 0) {
                         pe_snap_free(&k.inl_sn);
                         if (cfr->env != NULL) {
                           free(cfr->env);
@@ -10812,7 +10683,7 @@ static int pe_k_pop_loop(QPeRt *req, QPeFrame *cur_fr, QPeFrame **out_fr, uint32
                         if (k.fb_args != NULL) {
                           free(k.fb_args);
                         }
-                        if ((req->top_bail != (uint8_t)0) || (req->fuse_abort != (uint8_t)0)) {
+                        if (req->top_bail != (uint8_t)0) {
                           io_term[0] = 0;
                           continue;
                         }
@@ -11167,7 +11038,7 @@ __attribute__((preserve_none)) static int qpe_scope_end(const QirNode *ip, QPeSy
   const QirNode* _nip = ip_1 + 1;
   uint32_t _nnid = fr_1->cur_nid + 1u;
   --fuel_1;
-  if (__builtin_expect((req_1->top_bail | req_1->fuse_abort) != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
+  if (__builtin_expect(req_1->top_bail != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
     if (fuel_1 <= 0) req_1->top_bail = 1;
     fr_1->cur_nid = _nnid;
     VM_MUSTTAIL return pe_k_resume(_nip, env_1, out_1, fr_1, req_1, fuel_1);
@@ -11304,7 +11175,7 @@ __attribute__((preserve_none)) static int qpe_lit(const QirNode *ip, QPeSymVal *
   const QirNode* _nip = ip_1 + 1;
   uint32_t _nnid = fr_1->cur_nid + 1u;
   --fuel_1;
-  if (__builtin_expect((req_1->top_bail | req_1->fuse_abort) != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
+  if (__builtin_expect(req_1->top_bail != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
     if (fuel_1 <= 0) req_1->top_bail = 1;
     fr_1->cur_nid = _nnid;
     VM_MUSTTAIL return pe_k_resume(_nip, env_1, out_1, fr_1, req_1, fuel_1);
@@ -11330,7 +11201,7 @@ __attribute__((preserve_none)) static int qpe_int(const QirNode *ip, QPeSymVal *
   const QirNode* _nip = ip_1 + 1;
   uint32_t _nnid = fr_1->cur_nid + 1u;
   --fuel_1;
-  if (__builtin_expect((req_1->top_bail | req_1->fuse_abort) != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
+  if (__builtin_expect(req_1->top_bail != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
     if (fuel_1 <= 0) req_1->top_bail = 1;
     fr_1->cur_nid = _nnid;
     VM_MUSTTAIL return pe_k_resume(_nip, env_1, out_1, fr_1, req_1, fuel_1);
@@ -11356,7 +11227,7 @@ __attribute__((preserve_none)) static int qpe_const(const QirNode *ip, QPeSymVal
   const QirNode* _nip = ip_1 + 1;
   uint32_t _nnid = fr_1->cur_nid + 1u;
   --fuel_1;
-  if (__builtin_expect((req_1->top_bail | req_1->fuse_abort) != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
+  if (__builtin_expect(req_1->top_bail != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
     if (fuel_1 <= 0) req_1->top_bail = 1;
     fr_1->cur_nid = _nnid;
     VM_MUSTTAIL return pe_k_resume(_nip, env_1, out_1, fr_1, req_1, fuel_1);
@@ -11380,7 +11251,7 @@ __attribute__((preserve_none)) static int qpe_mov(const QirNode *ip, QPeSymVal *
   const QirNode* _nip = ip_1 + 1;
   uint32_t _nnid = fr_1->cur_nid + 1u;
   --fuel_1;
-  if (__builtin_expect((req_1->top_bail | req_1->fuse_abort) != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
+  if (__builtin_expect(req_1->top_bail != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
     if (fuel_1 <= 0) req_1->top_bail = 1;
     fr_1->cur_nid = _nnid;
     VM_MUSTTAIL return pe_k_resume(_nip, env_1, out_1, fr_1, req_1, fuel_1);
@@ -11412,7 +11283,7 @@ __attribute__((preserve_none)) static int qpe_bin(const QirNode *ip, QPeSymVal *
   const QirNode* _nip = ip_1 + 1;
   uint32_t _nnid = fr_1->cur_nid + 1u;
   --fuel_1;
-  if (__builtin_expect((req_1->top_bail | req_1->fuse_abort) != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
+  if (__builtin_expect(req_1->top_bail != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
     if (fuel_1 <= 0) req_1->top_bail = 1;
     fr_1->cur_nid = _nnid;
     VM_MUSTTAIL return pe_k_resume(_nip, env_1, out_1, fr_1, req_1, fuel_1);
@@ -11446,7 +11317,7 @@ __attribute__((preserve_none)) static int qpe_bini(const QirNode *ip, QPeSymVal 
   const QirNode* _nip = ip_1 + 1;
   uint32_t _nnid = fr_1->cur_nid + 1u;
   --fuel_1;
-  if (__builtin_expect((req_1->top_bail | req_1->fuse_abort) != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
+  if (__builtin_expect(req_1->top_bail != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
     if (fuel_1 <= 0) req_1->top_bail = 1;
     fr_1->cur_nid = _nnid;
     VM_MUSTTAIL return pe_k_resume(_nip, env_1, out_1, fr_1, req_1, fuel_1);
@@ -11476,7 +11347,7 @@ __attribute__((preserve_none)) static int qpe_un(const QirNode *ip, QPeSymVal *e
   const QirNode* _nip = ip_1 + 1;
   uint32_t _nnid = fr_1->cur_nid + 1u;
   --fuel_1;
-  if (__builtin_expect((req_1->top_bail | req_1->fuse_abort) != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
+  if (__builtin_expect(req_1->top_bail != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
     if (fuel_1 <= 0) req_1->top_bail = 1;
     fr_1->cur_nid = _nnid;
     VM_MUSTTAIL return pe_k_resume(_nip, env_1, out_1, fr_1, req_1, fuel_1);
@@ -11534,7 +11405,7 @@ __attribute__((preserve_none)) static int qpe_call_s(const QirNode *ip, QPeSymVa
   const QirNode* _nip = ip_1 + 1;
   uint32_t _nnid = fr_1->cur_nid + 1u;
   --fuel_1;
-  if (__builtin_expect((req_1->top_bail | req_1->fuse_abort) != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
+  if (__builtin_expect(req_1->top_bail != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
     if (fuel_1 <= 0) req_1->top_bail = 1;
     fr_1->cur_nid = _nnid;
     VM_MUSTTAIL return pe_k_resume(_nip, env_1, out_1, fr_1, req_1, fuel_1);
@@ -11584,7 +11455,7 @@ __attribute__((preserve_none)) static int qpe_call(const QirNode *ip, QPeSymVal 
   const QirNode* _nip = ip_1 + 1;
   uint32_t _nnid = fr_1->cur_nid + 1u;
   --fuel_1;
-  if (__builtin_expect((req_1->top_bail | req_1->fuse_abort) != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
+  if (__builtin_expect(req_1->top_bail != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
     if (fuel_1 <= 0) req_1->top_bail = 1;
     fr_1->cur_nid = _nnid;
     VM_MUSTTAIL return pe_k_resume(_nip, env_1, out_1, fr_1, req_1, fuel_1);
@@ -11645,7 +11516,7 @@ __attribute__((preserve_none)) static int qpe_tail_s(const QirNode *ip, QPeSymVa
     const QirNode* _nip = ip_1 + 1;
     uint32_t _nnid = fr_1->cur_nid + 1u;
     --fuel_1;
-    if (__builtin_expect((req_1->top_bail | req_1->fuse_abort) != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
+    if (__builtin_expect(req_1->top_bail != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
       if (fuel_1 <= 0) req_1->top_bail = 1;
       fr_1->cur_nid = _nnid;
       VM_MUSTTAIL return pe_k_resume(_nip, env_1, out_1, fr_1, req_1, fuel_1);
@@ -11699,7 +11570,7 @@ __attribute__((preserve_none)) static int qpe_tail(const QirNode *ip, QPeSymVal 
     const QirNode* _nip = ip_1 + 1;
     uint32_t _nnid = fr_1->cur_nid + 1u;
     --fuel_1;
-    if (__builtin_expect((req_1->top_bail | req_1->fuse_abort) != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
+    if (__builtin_expect(req_1->top_bail != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
       if (fuel_1 <= 0) req_1->top_bail = 1;
       fr_1->cur_nid = _nnid;
       VM_MUSTTAIL return pe_k_resume(_nip, env_1, out_1, fr_1, req_1, fuel_1);
@@ -11745,7 +11616,7 @@ __attribute__((preserve_none)) static int qpe_getg(const QirNode *ip, QPeSymVal 
   const QirNode* _nip = ip_1 + 1;
   uint32_t _nnid = fr_1->cur_nid + 1u;
   --fuel_1;
-  if (__builtin_expect((req_1->top_bail | req_1->fuse_abort) != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
+  if (__builtin_expect(req_1->top_bail != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
     if (fuel_1 <= 0) req_1->top_bail = 1;
     fr_1->cur_nid = _nnid;
     VM_MUSTTAIL return pe_k_resume(_nip, env_1, out_1, fr_1, req_1, fuel_1);
@@ -11802,7 +11673,7 @@ __attribute__((preserve_none)) static int qpe_setg(const QirNode *ip, QPeSymVal 
   const QirNode* _nip = ip_1 + 1;
   uint32_t _nnid = fr_1->cur_nid + 1u;
   --fuel_1;
-  if (__builtin_expect((req_1->top_bail | req_1->fuse_abort) != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
+  if (__builtin_expect(req_1->top_bail != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
     if (fuel_1 <= 0) req_1->top_bail = 1;
     fr_1->cur_nid = _nnid;
     VM_MUSTTAIL return pe_k_resume(_nip, env_1, out_1, fr_1, req_1, fuel_1);
@@ -11836,7 +11707,7 @@ __attribute__((preserve_none)) static int qpe_getu(const QirNode *ip, QPeSymVal 
   const QirNode* _nip = ip_1 + 1;
   uint32_t _nnid = fr_1->cur_nid + 1u;
   --fuel_1;
-  if (__builtin_expect((req_1->top_bail | req_1->fuse_abort) != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
+  if (__builtin_expect(req_1->top_bail != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
     if (fuel_1 <= 0) req_1->top_bail = 1;
     fr_1->cur_nid = _nnid;
     VM_MUSTTAIL return pe_k_resume(_nip, env_1, out_1, fr_1, req_1, fuel_1);
@@ -11886,7 +11757,7 @@ __attribute__((preserve_none)) static int qpe_newclo(const QirNode *ip, QPeSymVa
   const QirNode* _nip = ip_1 + 1;
   uint32_t _nnid = fr_1->cur_nid + 1u;
   --fuel_1;
-  if (__builtin_expect((req_1->top_bail | req_1->fuse_abort) != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
+  if (__builtin_expect(req_1->top_bail != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
     if (fuel_1 <= 0) req_1->top_bail = 1;
     fr_1->cur_nid = _nnid;
     VM_MUSTTAIL return pe_k_resume(_nip, env_1, out_1, fr_1, req_1, fuel_1);
@@ -11913,7 +11784,7 @@ __attribute__((preserve_none)) static int qpe_newobj(const QirNode *ip, QPeSymVa
   const QirNode* _nip = ip_1 + 1;
   uint32_t _nnid = fr_1->cur_nid + 1u;
   --fuel_1;
-  if (__builtin_expect((req_1->top_bail | req_1->fuse_abort) != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
+  if (__builtin_expect(req_1->top_bail != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
     if (fuel_1 <= 0) req_1->top_bail = 1;
     fr_1->cur_nid = _nnid;
     VM_MUSTTAIL return pe_k_resume(_nip, env_1, out_1, fr_1, req_1, fuel_1);
@@ -11944,7 +11815,7 @@ __attribute__((preserve_none)) static int qpe_getf(const QirNode *ip, QPeSymVal 
   const QirNode* _nip = ip_1 + 1;
   uint32_t _nnid = fr_1->cur_nid + 1u;
   --fuel_1;
-  if (__builtin_expect((req_1->top_bail | req_1->fuse_abort) != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
+  if (__builtin_expect(req_1->top_bail != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
     if (fuel_1 <= 0) req_1->top_bail = 1;
     fr_1->cur_nid = _nnid;
     VM_MUSTTAIL return pe_k_resume(_nip, env_1, out_1, fr_1, req_1, fuel_1);
@@ -11969,7 +11840,7 @@ __attribute__((preserve_none)) static int qpe_setf(const QirNode *ip, QPeSymVal 
   const QirNode* _nip = ip_1 + 1;
   uint32_t _nnid = fr_1->cur_nid + 1u;
   --fuel_1;
-  if (__builtin_expect((req_1->top_bail | req_1->fuse_abort) != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
+  if (__builtin_expect(req_1->top_bail != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
     if (fuel_1 <= 0) req_1->top_bail = 1;
     fr_1->cur_nid = _nnid;
     VM_MUSTTAIL return pe_k_resume(_nip, env_1, out_1, fr_1, req_1, fuel_1);
@@ -11996,7 +11867,7 @@ __attribute__((preserve_none)) static int qpe_newgrow(const QirNode *ip, QPeSymV
   const QirNode* _nip = ip_1 + 1;
   uint32_t _nnid = fr_1->cur_nid + 1u;
   --fuel_1;
-  if (__builtin_expect((req_1->top_bail | req_1->fuse_abort) != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
+  if (__builtin_expect(req_1->top_bail != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
     if (fuel_1 <= 0) req_1->top_bail = 1;
     fr_1->cur_nid = _nnid;
     VM_MUSTTAIL return pe_k_resume(_nip, env_1, out_1, fr_1, req_1, fuel_1);
@@ -12028,7 +11899,7 @@ __attribute__((preserve_none)) static int qpe_geti(const QirNode *ip, QPeSymVal 
   const QirNode* _nip = ip_1 + 1;
   uint32_t _nnid = fr_1->cur_nid + 1u;
   --fuel_1;
-  if (__builtin_expect((req_1->top_bail | req_1->fuse_abort) != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
+  if (__builtin_expect(req_1->top_bail != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
     if (fuel_1 <= 0) req_1->top_bail = 1;
     fr_1->cur_nid = _nnid;
     VM_MUSTTAIL return pe_k_resume(_nip, env_1, out_1, fr_1, req_1, fuel_1);
@@ -12055,7 +11926,7 @@ __attribute__((preserve_none)) static int qpe_seti(const QirNode *ip, QPeSymVal 
   const QirNode* _nip = ip_1 + 1;
   uint32_t _nnid = fr_1->cur_nid + 1u;
   --fuel_1;
-  if (__builtin_expect((req_1->top_bail | req_1->fuse_abort) != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
+  if (__builtin_expect(req_1->top_bail != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
     if (fuel_1 <= 0) req_1->top_bail = 1;
     fr_1->cur_nid = _nnid;
     VM_MUSTTAIL return pe_k_resume(_nip, env_1, out_1, fr_1, req_1, fuel_1);
@@ -12080,7 +11951,7 @@ __attribute__((preserve_none)) static int qpe_push(const QirNode *ip, QPeSymVal 
   const QirNode* _nip = ip_1 + 1;
   uint32_t _nnid = fr_1->cur_nid + 1u;
   --fuel_1;
-  if (__builtin_expect((req_1->top_bail | req_1->fuse_abort) != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
+  if (__builtin_expect(req_1->top_bail != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
     if (fuel_1 <= 0) req_1->top_bail = 1;
     fr_1->cur_nid = _nnid;
     VM_MUSTTAIL return pe_k_resume(_nip, env_1, out_1, fr_1, req_1, fuel_1);
@@ -12115,7 +11986,7 @@ __attribute__((preserve_none)) static int qpe_check(const QirNode *ip, QPeSymVal
   const QirNode* _nip = ip_1 + 1;
   uint32_t _nnid = fr_1->cur_nid + 1u;
   --fuel_1;
-  if (__builtin_expect((req_1->top_bail | req_1->fuse_abort) != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
+  if (__builtin_expect(req_1->top_bail != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
     if (fuel_1 <= 0) req_1->top_bail = 1;
     fr_1->cur_nid = _nnid;
     VM_MUSTTAIL return pe_k_resume(_nip, env_1, out_1, fr_1, req_1, fuel_1);
@@ -12143,7 +12014,7 @@ __attribute__((preserve_none)) static int qpe_is(const QirNode *ip, QPeSymVal *e
   const QirNode* _nip = ip_1 + 1;
   uint32_t _nnid = fr_1->cur_nid + 1u;
   --fuel_1;
-  if (__builtin_expect((req_1->top_bail | req_1->fuse_abort) != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
+  if (__builtin_expect(req_1->top_bail != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
     if (fuel_1 <= 0) req_1->top_bail = 1;
     fr_1->cur_nid = _nnid;
     VM_MUSTTAIL return pe_k_resume(_nip, env_1, out_1, fr_1, req_1, fuel_1);
@@ -12166,7 +12037,7 @@ __attribute__((preserve_none)) static int qpe_iter(const QirNode *ip, QPeSymVal 
   const QirNode* _nip = ip_1 + 1;
   uint32_t _nnid = fr_1->cur_nid + 1u;
   --fuel_1;
-  if (__builtin_expect((req_1->top_bail | req_1->fuse_abort) != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
+  if (__builtin_expect(req_1->top_bail != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
     if (fuel_1 <= 0) req_1->top_bail = 1;
     fr_1->cur_nid = _nnid;
     VM_MUSTTAIL return pe_k_resume(_nip, env_1, out_1, fr_1, req_1, fuel_1);
@@ -12201,7 +12072,7 @@ __attribute__((preserve_none)) static int qpe_nrets(const QirNode *ip, QPeSymVal
   const QirNode* _nip = ip_1 + 1;
   uint32_t _nnid = fr_1->cur_nid + 1u;
   --fuel_1;
-  if (__builtin_expect((req_1->top_bail | req_1->fuse_abort) != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
+  if (__builtin_expect(req_1->top_bail != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
     if (fuel_1 <= 0) req_1->top_bail = 1;
     fr_1->cur_nid = _nnid;
     VM_MUSTTAIL return pe_k_resume(_nip, env_1, out_1, fr_1, req_1, fuel_1);
@@ -12233,7 +12104,7 @@ __attribute__((preserve_none)) static int qpe_hole(const QirNode *ip, QPeSymVal 
   const QirNode* _nip = ip_1 + 1;
   uint32_t _nnid = fr_1->cur_nid + 1u;
   --fuel_1;
-  if (__builtin_expect((req_1->top_bail | req_1->fuse_abort) != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
+  if (__builtin_expect(req_1->top_bail != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
     if (fuel_1 <= 0) req_1->top_bail = 1;
     fr_1->cur_nid = _nnid;
     VM_MUSTTAIL return pe_k_resume(_nip, env_1, out_1, fr_1, req_1, fuel_1);
@@ -12258,7 +12129,7 @@ __attribute__((preserve_none)) static int qpe_print(const QirNode *ip, QPeSymVal
   const QirNode* _nip = ip_1 + 1;
   uint32_t _nnid = fr_1->cur_nid + 1u;
   --fuel_1;
-  if (__builtin_expect((req_1->top_bail | req_1->fuse_abort) != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
+  if (__builtin_expect(req_1->top_bail != 0 || fuel_1 <= 0 || _nnid >= fr_1->cur_hi, 0)) {
     if (fuel_1 <= 0) req_1->top_bail = 1;
     fr_1->cur_nid = _nnid;
     VM_MUSTTAIL return pe_k_resume(_nip, env_1, out_1, fr_1, req_1, fuel_1);
@@ -12271,7 +12142,7 @@ __attribute__((preserve_none)) static int pe_enter_range(const QirNode *ip, QPeS
   if ((out->nslots >= (uint16_t)200) && (req->once == 0) && (req->dyn_depth > 0)) {
     req->top_bail = (uint8_t)1;
   }
-  if ((req->top_bail != (uint8_t)0) || (req->fuse_abort != (uint8_t)0) || (fuel <= (int64_t)0) || (fr->cur_nid >= fr->cur_hi)) {
+  if ((req->top_bail != (uint8_t)0) || (fuel <= (int64_t)0) || (fr->cur_nid >= fr->cur_hi)) {
     if (fuel <= (int64_t)0) {
       req->top_bail = (uint8_t)1;
     }
@@ -12358,7 +12229,9 @@ static void pe_init_state(Program *prog, int once, int check_mode, int obs_on) {
   g_pe.skip_pe = (uint8_t)0;
   g_pe.top_bail = (uint8_t)0;
   g_pe.fuse_cont = (uint8_t)0;
-  g_pe.fuse_abort = (uint8_t)0;
+  g_pe.active = (uint8_t)1;
+  g_pe.priv_fid = -1;
+  g_pe.priv_proto = NULL;
   g_pe.nframes = 0;
   g_pe.cur_fr = NULL;
   g_pe.ndirty = 0;
@@ -12442,6 +12315,7 @@ static void pe_clear_state(void) {
   PeSpecs_free(&g_pe.specs);
   PeU8s_free(&g_pe.visited);
   memset(&g_pe, 0, sizeof(QPeRt));
+  g_pe.priv_fid = -1;
 }
 
 static void pe_lower_proto_from_qir(Proto *p) {
@@ -13146,9 +13020,6 @@ void qir_pe_chunk(Proto *entry, int min_pid) {
   }
   for (int i = (min_pid > 0) ? min_pid : 0; i < g_prog->nprotos; i++) {
     pe_lower_proto_from_qir(g_prog->protos[i]);
-    if ((g_prog->protos[i] != NULL) && (g_prog->protos[i]->entry == NULL)) {
-      jit_attach_proto(g_prog->protos[i]);
-    }
   }
   (void)entry;
 }
@@ -13316,24 +13187,33 @@ int qir_pe_check_obs(Program *prog, uint16_t target_fid) {
   return pe_run_check(prog, 1, target_fid);
 }
 
+void qpe_set_fail_stage(int stage) {
+  g_qpe_fail_stage = stage;
+}
+
+int qpe_get_fail_stage(void) {
+  return g_qpe_fail_stage;
+}
+
 Proto *qir_fuse_cycle(Proto *head_proto, const QPeCtx *ctx, const QVerFrame *stack, uint32_t h_lo, uint32_t h_hi, QPeBudget bud) {
   if ((head_proto == NULL) || (ctx == NULL) || (stack == NULL) || (head_proto->qir == NULL) || (bud.max_nodes <= (int32_t)0)) {
+    return NULL;
+  }
+  if (g_pe.active != (uint8_t)0) {
     return NULL;
   }
   ProtoQir *hpq = head_proto->qir;
   if (((hpq->flags & (uint8_t)PQIR_HAS_GREEN) == (uint8_t)0) || ((hpq->flags & (uint8_t)PQIR_FUSED) != (uint8_t)0)) {
     return NULL;
   }
-  Proto *cached = qpe_cache_lookup(head_proto, ctx);
-  if (cached != NULL) {
-    return cached;
+  if (qpe_cache_lookup(head_proto, ctx) != NULL) {
+    return NULL;
+  }
+  if (qpe_cache_len(head_proto) >= bud.ver_cap) {
+    return NULL;
   }
   Proto *fproto = NULL;
-  int *sp = &t_hook_forbid;
-  SavedInt saved = { .slot = sp, .old = sp[0] };
-  sp[0] = (int)1;
-  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_RESTORE_INT, .arg = (void *)&saved };
-  t_unwind = &unw;
+  void (*gc_extra0)(void (*)(Val)) = g_gc_extra_roots;
   pe_clear_state();
   pe_init_state(g_prog, 0, 0, 0);
   g_pe.bud = bud;
@@ -13343,6 +13223,12 @@ Proto *qir_fuse_cycle(Proto *head_proto, const QPeCtx *ctx, const QVerFrame *sta
   g_pe.h_stack = stack;
   g_pe.h_lo = h_lo;
   g_pe.h_hi = h_hi;
+  g_gc_extra_roots = pe_gc_visit;
+  int *sp = &t_hook_forbid;
+  SavedInt saved = { .slot = sp, .old = sp[0] };
+  sp[0] = (int)1;
+  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_RESTORE_INT, .arg = (void *)&saved };
+  t_unwind = &unw;
   QBuilder fqb = {0};
   qir_b_init(&fqb, hpq->nslots);
   int nslots = (int)hpq->nslots;
@@ -13368,10 +13254,8 @@ Proto *qir_fuse_cycle(Proto *head_proto, const QPeCtx *ctx, const QVerFrame *sta
       pe_fresh_def(&fenv[i]);
     }
   }
-  g_pe.fuse_seq = g_pe.fuse_seq + (int32_t)1;
-  char fnm[40] = {0};
-  snprintf(fnm, sizeof(fnm), "%.28s__f%d", head_proto->name, (int)g_pe.fuse_seq);
-  int ffid = asm_fn_open(fnm, (int)head_proto->nargs, (int)head_proto->nupv, (int)head_proto->vararg, (int)head_proto->over);
+  int ffid = asm_fn_open_private(head_proto->name, (int)head_proto->nargs, (int)head_proto->nupv, (int)head_proto->vararg, (int)head_proto->over);
+  g_pe.priv_fid = ffid;
   uint32_t lid = qir_b_begin_loop(&fqb, (uint8_t)0);
   QPeFrame *ffr = &g_pe.frames[0];
   memset(ffr, 0, sizeof(QPeFrame));
@@ -13387,39 +13271,65 @@ Proto *qir_fuse_cycle(Proto *head_proto, const QPeCtx *ctx, const QVerFrame *sta
   g_pe.nframes = 1;
   g_pe.cur_fr = ffr;
   int fterm = 0;
-  (void)pe_run_threaded(ffr, (uint32_t)0, hpq->nnodes, &fterm);
+  int fcatch = 0;
+  int32_t f_ksp = g_pe.ksp;
+  CatchFrame cf;
+  vm_catch_enter(&cf);
+  if (setjmp(cf.jb) != 0) {
+    vm_catch_restore(&cf);
+    pe_kont_unwind_to(&g_pe, f_ksp);
+    fcatch = 1;
+  } else {
+    (void)pe_run_threaded(ffr, (uint32_t)0, hpq->nnodes, &fterm);
+  }
+  vm_catch_leave(&cf);
   g_pe.nframes = 0;
   g_pe.cur_fr = NULL;
-  if (fterm == 0) {
+  if ((fcatch == 0) && (fterm == 0)) {
     (void)pe_emit_break(&fqb, (uint16_t)0);
   }
   qir_b_end_loop(&fqb, lid);
   free(fenv);
-  if ((g_pe.fuse_cont == (uint8_t)0) || (g_pe.fuse_abort != (uint8_t)0) || (g_pe.top_bail != (uint8_t)0)) {
-    qir_b_free(&fqb);
-    pe_clear_state();
-  } else {
-    (void)qir_thread_next(&fqb);
-    (void)qir_mark_counted(&fqb);
-    gc_immortal_begin();
-    UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_IMMORTAL, .arg = (void *)NULL };
-    t_unwind = &unw_1;
-    fproto = qir_lower_qb(ffid, (int)head_proto->nargs, &fqb, NULL, (uint64_t)0, NULL, 0);
-    t_unwind = unw_1.prev;
-    gc_immortal_end();
-    if (fproto != NULL) {
-      fproto->qir = qir_detach_proto(&fqb, head_proto->nargs, head_proto->nargs, fproto->consts, fproto->nconsts);
-      if (fproto->qir != NULL) {
-        fproto->qir->flags = fproto->qir->flags | (uint8_t)PQIR_FUSED;
+  if ((fcatch == 0) && (g_pe.fuse_cont != (uint8_t)0) && (g_pe.top_bail == (uint8_t)0) && (g_qpe_fail_stage != 1)) {
+    if (qir_thread_next(&fqb) != 0) {
+      (void)qir_mark_counted(&fqb);
+      gc_immortal_begin();
+      UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_IMMORTAL, .arg = (void *)NULL };
+      t_unwind = &unw_1;
+      fproto = qir_lower_qb(ffid, (int)head_proto->nargs, &fqb, NULL, (uint64_t)0, NULL, 0);
+      t_unwind = unw_1.prev;
+      gc_immortal_end();
+      g_pe.priv_proto = fproto;
+      asm_fn_discard_private(ffid);
+      g_pe.priv_fid = -1;
+      if (fproto != NULL) {
+        if (g_qpe_fail_stage == 2) {
+          asm_proto_free_private(fproto);
+          fproto = NULL;
+          g_pe.priv_proto = NULL;
+        } else {
+          fproto->qir = qir_detach_proto(&fqb, head_proto->nargs, head_proto->nargs, fproto->consts, fproto->nconsts);
+          if (fproto->qir == NULL) {
+            asm_proto_free_private(fproto);
+            fproto = NULL;
+            g_pe.priv_proto = NULL;
+          } else {
+            fproto->qir->flags = fproto->qir->flags | (uint8_t)PQIR_FUSED;
+          }
+        }
       }
-      jit_attach_proto(fproto);
-      qpe_cache_insert(head_proto, ctx, fproto, bud.ver_cap);
     }
-    qir_b_free(&fqb);
-    pe_clear_state();
   }
+  if (g_pe.priv_fid >= 0) {
+    asm_fn_discard_private(g_pe.priv_fid);
+    g_pe.priv_fid = -1;
+  }
+  g_pe.priv_proto = NULL;
+  qir_b_free(&fqb);
+  pe_clear_state();
   t_unwind = unw.prev;
   saved.slot[0] = saved.old;
+  g_gc_extra_roots = gc_extra0;
   return fproto;
 }
 

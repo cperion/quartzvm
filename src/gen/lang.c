@@ -29338,6 +29338,14 @@ static ObjClosure *lang_compile_chunk(const char *src, const char *chunk_name, V
   if ((run_pe != 0) && (lang_nope == 0)) {
     qir_pe_chunk(m_proto, chunk_p0);
   }
+  if (g_prog != NULL) {
+    for (int i = (chunk_p0 > 0) ? chunk_p0 : 0; i < g_prog->nprotos; i++) {
+      Proto *pq = g_prog->protos[i];
+      if ((pq != NULL) && (pq->entry == NULL)) {
+        jit_attach_proto(pq);
+      }
+    }
+  }
   t_unwind = unw.prev;
   asm_unlock(NULL);
   return m_proto->closure;

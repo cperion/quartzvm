@@ -388,12 +388,54 @@ fun emit_rt_resolve () = c.within do
     rv
   end
 
+  -- Lock order: g_jit_mu -> g_proto_mu (never reversed; no user callbacks under lock).
   export fun jit_lock(): void =
     pthread_mutex_lock (ref g_jit_mu)
   end
 
   export fun jit_unlock(): void =
     pthread_mutex_unlock (ref g_jit_mu)
+  end
+
+  static fun jit_attach_proto_locked(q: ptr Proto): void =
+    if svm_on != 0 then atomic.store_rel(q.entry, (ptr void) (svm_thread q)); return end
+    if jit_ready == 0 then return end
+    var JitState k = undef; entry_key(ref k, q, null)
+    let si = new_stub(SK_ENTRY, ref k); si.entry_proto = q
+    atomic.store_rel(q.entry, (ptr void) (si.code))
+  end
+
+  export fun jit_install_candidate_locked(head_proto: ptr Proto, ctx: ptr (const QPeCtx), cand: ptr Proto, ver_cap: int): ptr Proto =
+    if cand == null then return null end
+    if head_proto != null and ctx != null then
+      let existing = qpe_cache_lookup(head_proto, ctx)
+      if existing != null then asm_proto_free_private cand; return existing end
+      if ver_cap <= 0 or qpe_cache_len head_proto >= ver_cap then
+        asm_proto_free_private cand
+        return null
+      end
+    end
+    if qpe_get_fail_stage () == 3 then
+      asm_proto_free_private cand
+      return null
+    end
+    let pub = asm_proto_publish cand
+    if pub == null then return null end
+    jit_attach_proto_locked pub
+    if head_proto != null and ctx != null then qpe_cache_insert(head_proto, ctx, pub, ver_cap) end
+    pub
+  end
+
+  export fun jit_install_candidate(head_proto: ptr Proto, ctx: ptr (const QPeCtx), cand: ptr Proto, ver_cap: int): ptr Proto =
+    if cand == null then return null end
+    if svm_on != 0 or jit_ready == 0 then
+      return jit_install_candidate_locked(head_proto, ctx, cand, ver_cap)
+    end
+    var (ptr Proto) res = null
+    with_lock (ref g_jit_mu):
+      res = jit_install_candidate_locked(head_proto, ctx, cand, ver_cap)
+    end
+    res
   end
 
 
@@ -427,18 +469,20 @@ fun emit_rt_resolve () = c.within do
       g_jit.st.ns = g_jit.st.ns + (nsnow () - t0_)
       return (ptr void) fb
     end
+    let bud = qir_budget_from pe_budget
     var JitState vjs = undef; js_unpack(ref vjs, v0.snap)
     var QPeCtx ctx = zero
     var (ptr Proto) fused = null
     var u32 h_idx = u32 (si.aux_val)
     if qpe_build_ctx_from_js(ref vjs, ref ctx) != 0 and v0.proto != null then
       fused = qpe_cache_lookup(v0.proto, ref ctx)
-      if fused == null then
+      if fused == null and qpe_cache_len (v0.proto) < bud.ver_cap then
         if h_idx >= g_jit.vsp or g_jit.vstack[h_idx].ve != (ptr void) v0 then
           if vstack_lookup_cycle(v0.proto, ref ctx, ref h_idx) == 0 then h_idx = g_jit.vsp end
         end
         if h_idx < g_jit.vsp then
-          fused = qir_fuse_cycle(v0.proto, ref ctx, g_jit.vstack, h_idx, g_jit.vsp, qir_budget_from pe_budget)
+          let cand = qir_fuse_cycle(v0.proto, ref ctx, g_jit.vstack, h_idx, g_jit.vsp, bud)
+          if cand != null then fused = jit_install_candidate_locked(v0.proto, ref ctx, cand, bud.ver_cap) end
         end
       end
     end
@@ -450,33 +494,7 @@ fun emit_rt_resolve () = c.within do
         fjs.v[k] = v_reg(k, fk_any ())
       end
       var (ptr u8) entry = (ptr u8) (fused.entry)
-      let can_rewind = int (h_idx < g_jit.vsp and g_jit.vstack[h_idx].ve == (ptr void) v0 and
-                            g_jit.vstack[h_idx].code_mark != null and g_jit.vstack[h_idx].code_mark == v0.code and
-                            g_jit.vstack[h_idx].code_mark >= g_jit.code_base and g_jit.vstack[h_idx].code_mark < g_jit.code_cur and
-                            g_jit.non_tail_calls == g_jit.vstack[h_idx].call_mark and g_jit.vstack[h_idx].ext_refs == u8 0)
-      if can_rewind != 0 then
-        let old_cur = g_jit.code_cur
-        let h_mark = g_jit.vstack[h_idx].code_mark
-        for mi in range(i32 0, g_jit.vmap.entries.len) do
-          let me = ref (g_jit.vmap.entries.data[mi])
-          if me.state != u8 0 and me.val != null and me.val != v0 then
-            let dve = me.val
-            if dve.code != null and dve.code >= h_mark and dve.code < old_cur then
-              dve.code = null; dve.cycle_code = null
-            end
-          end
-        end
-        ubuf_flush ()
-        g_jit.code_cur = h_mark; code_span_rewind (uintptr h_mark)
-        g_jit.tail_valid = u8 0; g_jit.tail_block_start = h_mark; g_jit.last_ve = v0
-        g_jit.ecur = ref (g_jit.code_cur); g_jit.eend = ref (g_jit.code_end)
-        if needs_edge_reconcile(ref vjs, ref fjs) != 0 then
-          entry = h_mark
-          emit_edge_reconcile(ref vjs, ref fjs)
-        end
-        void (emit_jmp (fused.entry))
-        ubuf_flush ()
-      else if needs_edge_reconcile(ref vjs, ref fjs) != 0 then
+      if needs_edge_reconcile(ref vjs, ref fjs) != 0 then
         ubuf_flush (); align_code(ref (g_jit.code_cur), g_jit.code_end)
         entry = g_jit.code_cur
         g_jit.ecur = ref (g_jit.code_cur); g_jit.eend = ref (g_jit.code_end)
@@ -487,8 +505,7 @@ fun emit_rt_resolve () = c.within do
       if h_idx < g_jit.vsp and g_jit.vstack[h_idx].ve == (ptr void) v0 then
         let cp = g_jit.vstack[h_idx].ctx
         g_jit.vstack[h_idx] = QVerFrame [
-          proto = fused, ve = (ptr void) v0, ctx = cp, ctx_hash = ctx.hash,
-          code_mark = entry, call_mark = g_jit.non_tail_calls, ext_refs = u8 0, fused = u8 1, _pad = u16 0
+          proto = fused, ve = (ptr void) v0, ctx = cp, ctx_hash = ctx.hash, fused = u8 1
         ]
         g_jit.vsp = h_idx + u32 1
       end
@@ -765,10 +782,6 @@ fun emit_rt_resolve () = c.within do
             end
             if si.kind == u8 SK_ENTRY then
               atomic.store_rel(si.entry_proto.entry, (ptr void) target)
-              for vi in range(u32 0, g_jit.vsp) do
-                let cm = g_jit.vstack[vi].code_mark
-                if cm != null and target != null and cm < target then g_jit.vstack[vi].ext_refs = u8 1 end
-              end
             end
             atomic.store_rel(si.result, target)
             g_jit.st.ns = g_jit.st.ns + (nsnow () - t0_)
@@ -854,7 +867,7 @@ fun emit_rt () = c.within do
     if scap < u32 16 then scap = u32 64 end
     g_jit.vstack = (ptr QVerFrame) (calloc(usize scap, sizeof QVerFrame))
     if g_jit.vstack == null then fatal "out of memory" end
-    g_jit.vstack_cap = scap; g_jit.vsp = u32 0; g_jit.non_tail_calls = u32 0
+    g_jit.vstack_cap = scap; g_jit.vsp = u32 0
     g_jit.has_avx2 = raw.expr(int, "(__builtin_cpu_supports(\"avx2\") && __builtin_cpu_supports(\"fma\"))")
     g_gc_jit_roots = jit_gc_roots
     jit_ready = 1
@@ -878,8 +891,7 @@ fun emit_rt () = c.within do
     if svm_on != 0 then q.entry = svm_thread q; return end
     if jit_ready == 0 then return end
     with_lock (ref g_jit_mu):
-      var JitState k = undef; entry_key(ref k, q, null)
-      let si = new_stub(SK_ENTRY, ref k); si.entry_proto = q; q.entry = si.code
+      jit_attach_proto_locked q
     end
   end
 
@@ -919,7 +931,6 @@ fun emit_rt () = c.within do
     let cfp = fp + ext
     var (arr Val 8) a = zero
     for i in range(0, 8) do a[i] = select(i < nargs, pk[i], V_NIL) end
-    g_jit.non_tail_calls = g_jit.non_tail_calls + u32 1
     if jit_tier != 0 then
       let saved_r7 = g_r7; g_r7 = a[7]
       let rv = emit_vm_enter_tier1 cfp (q.entry) a
@@ -950,7 +961,6 @@ fun emit_rt () = c.within do
     for i in range(0, 8) do a[i] = select(i < nargs, args[i], V_NIL) end
     let ent = atomic.load_acq (q.entry)
     var Val rv = u64 0
-    g_jit.non_tail_calls = g_jit.non_tail_calls + u32 1
     if jit_tier != 0 then g_r7 = a[7]; rv = emit_vm_enter_tier1 dstack ent a
     else rv = emit_vm_enter_tier0 ent dstack a end
     t_errjmp = prev_jmp; t_err_unw = prev_unw
@@ -973,7 +983,6 @@ fun emit_rt () = c.within do
     g_vm.cf = ref (t_call_stack[1]); g_vm.nrets = 1
     t_call_stack[1].fp = t_data_stack; t_call_stack[1].closure = p.entry.closure
     var Val r = u64 0
-    g_jit.non_tail_calls = g_jit.non_tail_calls + u32 1
     if jit_tier != 0 then g_r7 = V_NIL; r = emit_vm_enter_tier1 t_data_stack (p.entry.entry) nil
     else r = emit_vm_enter_tier0 (p.entry.entry) t_data_stack nil end
     t_errjmp = prev_jmp; t_err_unw = prev_unw
@@ -1039,7 +1048,6 @@ fun emit_rt_trace () = c.within do
     if g_jit.code_base == null or (g_jit.code_spans.len == i32 0 and g_jit.stub_spans.len == i32 0) then return 0 end
     let lo0 = uintptr (g_jit.code_base); let hi0 = uintptr (g_jit.code_cur)
     let slo = uintptr (g_jit.stub_base); let shi = uintptr (g_jit.stub_cur)
-    g_jit.non_tail_calls = g_jit.non_tail_calls + u32 1
     if jit_tier != 0 then
       if tier1_ip >= lo0 and tier1_ip < hi0 then
         return span_frames(g_jit.code_spans, span_find(g_jit.code_spans, tier1_ip, 0), exp_proto, out, cap)

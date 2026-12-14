@@ -7,11 +7,11 @@
 > **One PE, two applications per generation.** The body of a version is the register-addressed QIR produced by the second application. Thread or copy-and-patch it for execution. At closure compose those same bodies as input to the first application. Every fusion includes fresh placement and interpreter specialization.
 
 ```text
-H(P, F) = PE(guard(F, P))               high-level residual QIR
-W       = lower(H(P, F))               existing placement + Wordcode emission
-L(W)    = PE(Wordcode interpreter, W)   register-addressed residual QIR
-V(P, F) = L(lower(H(P, F)))            version body
-Vnext   = V(compose(V₁, …, Vₙ), Fnext)
+H(P, F, P_alt) = PE(guard(F, P, P_alt))           two-branch guarded computation → QIR
+W              = lower(H(P, F, P_alt))            existing placement + Wordcode emission
+L(W)           = PE(Wordcode interpreter, W)      register-addressed residual QIR
+V(P, F, P_alt) = L(lower(H(P, F, P_alt)))         version body
+Vnext          = V(compose(V₁, …, Vₙ), Fnext, Vprev)
 ```
 
 These are equations, not an API hierarchy. `guard` and `compose` use ordinary QIR builders. Static knowledge established by the input needs no test. Encode speculative assumptions as predicates with alternatives. In `L`, verified words and operand bindings specialize an interpreter written in QIR. Neither request gets a privileged fact map, observed branch outcomes or a live `JitState`.
@@ -594,7 +594,7 @@ on_close(edge, suspended_state):
     inputs, exits = logical_boundary(path, edge)
     if not representable(inputs, exits): take_original_edge()
     body = compose_QIR(path.register_QIR_bodies, inputs, exits)
-    program = guard(next_entry_tests(edge), body)
+    program = guard(next_entry_tests(edge), body, orig_or_fallback)  # single `else` fallback (`ORIG` within budget, exit/call past cap)
     validate(program)
     if compatible_cache_hit(program, edge): enter_checked_candidate(suspended_state)
     if exhausted or unchanged: take_original_edge()
@@ -796,6 +796,7 @@ Add deterministic fixtures to `tests/`, QIR self-tests and `tests/run.sh` as app
 | C1 · effects | Assert `tick(1) → close → compose → H → lower → L → enter V → tick(2)`. Also test immediate exit and a changed key or shape after an interior effect. |
 | C1 · region proof | Nonzero header, nested and cross-proto cycles, repeated versions, parallel updates, pending non-tail continuation and missing-transfer decline. |
 | C2 · feedback | `H → B → C → H` produces H₁/W₁/V₁. Free H₁ and scratch. A new cycle through V₁ produces H₂/W₂/V₂. Execute V₂ and verify lineage from V₁. Unchanged recurrence terminates within shared caps. |
+| K1/C2 · two-branch guarded fusion | Single PE pass over `if guards then NEW_LOOP else ORIGINAL_LOOP end` (`O(\|guards\| + \|NEW\| + \|ORIG\|)` single fallback): verify `¬G` negative refinement specializes `ORIGINAL_LOOP` in `else`, chained generation dispatch simplifies (`if G₂ then L₂ else (if G₁ then L₁ else L₀)`), and budget exhaustion falls back to an ordinary exit/call without quadratic blowup. |
 | C2/B1 · fresh placement | Force an internal parameter shuffle and spill/reload. Show their bindings in old `V`, elimination where dead in new `H`, fresh allocation in new `W` and correct `V` execution. Force a miss where the value must survive. |
 | C2 · fallthrough control | Matched LBBV baseline, separate late-fact and cross-version lifetime fixtures, semantic parity on escape and mutation, executed work and break-even evidence (§8.4). |
 | Decline/install | Failure injection before publication, stable counts, no lock reentry, cache reuse, cap, GC and ordinary side exits |

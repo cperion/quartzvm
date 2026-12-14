@@ -717,7 +717,6 @@ typedef struct JitCtx {
   QVerFrame *vstack;
   uint32_t vsp;
   uint32_t vstack_cap;
-  uint32_t non_tail_calls;
 } JitCtx;
 
 typedef struct EdgeFpStore {
@@ -2378,6 +2377,9 @@ static Val reconstruct_elem(const JitState *jsp, const VVal *u, const Val *rp, c
 static Val reconstruct_slot(const JitState *jsp, int sidx, const Val *rp, const Val *fpp, const double *fpv);
 void jit_lock(void);
 void jit_unlock(void);
+static void jit_attach_proto_locked(Proto *q);
+Proto *jit_install_candidate_locked(Proto *head_proto, const QPeCtx *ctx, Proto *cand, int ver_cap);
+Proto *jit_install_candidate(Proto *head_proto, const QPeCtx *ctx, Proto *cand, int ver_cap);
 static void *resolve_revisit(StubInfo *si, Val *regs, Val *fp, double *fregs, uint64_t t0_);
 void *jit_resolve(void *stub, Val *regs, Val *fp, double *fregs);
 uint8_t *jit_emit_raw(int force_interp, int id, const uint64_t *hv, Site *target_site, Site *bail_site);
@@ -10441,7 +10443,7 @@ static VEntry *vinsert_entry(const JitState *k, uint8_t *code) {
       }
       if (g_jit.vsp < g_jit.vstack_cap) {
         uint8_t is_f = (uint8_t)(((k->proto != NULL) && (k->proto->qir != NULL) && ((k->proto->qir->flags & (uint8_t)PQIR_FUSED) != (uint8_t)0)) ? 1 : 0);
-        g_jit.vstack[g_jit.vsp] = (QVerFrame){ .proto = k->proto, .ve = (void *)ve, .ctx = cp, .ctx_hash = ec.hash, .code_mark = code, .call_mark = g_jit.non_tail_calls, .ext_refs = (uint8_t)0, .fused = is_f, ._pad = (uint16_t)0 };
+        g_jit.vstack[g_jit.vsp] = (QVerFrame){ .proto = k->proto, .ve = (void *)ve, .ctx = cp, .ctx_hash = ec.hash, .fused = is_f };
         g_jit.vsp = g_jit.vsp + (uint32_t)1;
       }
     }
@@ -11653,16 +11655,6 @@ static void stub_site(StubInfo *si, Site s) {
     si->more_sites[(int)si->nsites - 1] = s;
   }
   si->nsites = si->nsites + (uint8_t)1;
-  if ((g_jit.vsp > (uint32_t)0) && ((&s)->insn != NULL) && (si->code != NULL)) {
-    uintptr_t si_u = (uintptr_t)(&s)->insn;
-    uintptr_t tg_u = (uintptr_t)si->code;
-    for (uint32_t i = (uint32_t)0; i < g_jit.vsp; i++) {
-      uint8_t *cm = g_jit.vstack[i].code_mark;
-      if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-        g_jit.vstack[i].ext_refs = (uint8_t)1;
-      }
-    }
-  }
   switch ((int)(&s)->kind) {
     case RK_ABS64: case RK_WORD: {
       uint64_t v = (uint64_t)(uintptr_t)si->code + (uint64_t)(int64_t)(&s)->add;
@@ -12582,16 +12574,6 @@ static void ubuf_flush(void) {
           switch ((int)s.sym) {
             case H_TARGET: {
               if ((&f)->t_code != NULL) {
-                if ((g_jit.vsp > (uint32_t)0) && ((&s)->insn != NULL) && ((&f)->t_code != NULL)) {
-                  uintptr_t si_u = (uintptr_t)(&s)->insn;
-                  uintptr_t tg_u = (uintptr_t)(&f)->t_code;
-                  for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-                    uint8_t *cm = g_jit.vstack[i_1].code_mark;
-                    if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                      g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-                    }
-                  }
-                }
                 switch ((int)(&s)->kind) {
                   case RK_ABS64: case RK_WORD: {
                     uint64_t v = (uint64_t)(uintptr_t)(&f)->t_code + (uint64_t)(int64_t)(&s)->add;
@@ -12646,16 +12628,6 @@ static void ubuf_flush(void) {
             }
             case H_BAIL: {
               if ((&f)->b_code != NULL) {
-                if ((g_jit.vsp > (uint32_t)0) && ((&s)->insn != NULL) && ((&f)->b_code != NULL)) {
-                  uintptr_t si_u = (uintptr_t)(&s)->insn;
-                  uintptr_t tg_u = (uintptr_t)(&f)->b_code;
-                  for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-                    uint8_t *cm = g_jit.vstack[i_1].code_mark;
-                    if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                      g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-                    }
-                  }
-                }
                 switch ((int)(&s)->kind) {
                   case RK_ABS64: case RK_WORD: {
                     uint64_t v = (uint64_t)(uintptr_t)(&f)->b_code + (uint64_t)(int64_t)(&s)->add;
@@ -12710,16 +12682,6 @@ static void ubuf_flush(void) {
             }
             case H_BAIL2: {
               if ((&f)->b2_code != NULL) {
-                if ((g_jit.vsp > (uint32_t)0) && ((&s)->insn != NULL) && ((&f)->b2_code != NULL)) {
-                  uintptr_t si_u = (uintptr_t)(&s)->insn;
-                  uintptr_t tg_u = (uintptr_t)(&f)->b2_code;
-                  for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-                    uint8_t *cm = g_jit.vstack[i_1].code_mark;
-                    if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                      g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-                    }
-                  }
-                }
                 switch ((int)(&s)->kind) {
                   case RK_ABS64: case RK_WORD: {
                     uint64_t v = (uint64_t)(uintptr_t)(&f)->b2_code + (uint64_t)(int64_t)(&s)->add;
@@ -13066,16 +13028,6 @@ static void ubuf_flush(void) {
           switch ((int)s.sym) {
             case H_TARGET: {
               if ((&g_jit.ubuf[g_jit.uhead])->t_code != NULL) {
-                if ((g_jit.vsp > (uint32_t)0) && ((&s)->insn != NULL) && ((&g_jit.ubuf[g_jit.uhead])->t_code != NULL)) {
-                  uintptr_t si_u = (uintptr_t)(&s)->insn;
-                  uintptr_t tg_u = (uintptr_t)(&g_jit.ubuf[g_jit.uhead])->t_code;
-                  for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-                    uint8_t *cm = g_jit.vstack[i_1].code_mark;
-                    if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                      g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-                    }
-                  }
-                }
                 switch ((int)(&s)->kind) {
                   case RK_ABS64: case RK_WORD: {
                     uint64_t v = (uint64_t)(uintptr_t)(&g_jit.ubuf[g_jit.uhead])->t_code + (uint64_t)(int64_t)(&s)->add;
@@ -13130,16 +13082,6 @@ static void ubuf_flush(void) {
             }
             case H_BAIL: {
               if ((&g_jit.ubuf[g_jit.uhead])->b_code != NULL) {
-                if ((g_jit.vsp > (uint32_t)0) && ((&s)->insn != NULL) && ((&g_jit.ubuf[g_jit.uhead])->b_code != NULL)) {
-                  uintptr_t si_u = (uintptr_t)(&s)->insn;
-                  uintptr_t tg_u = (uintptr_t)(&g_jit.ubuf[g_jit.uhead])->b_code;
-                  for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-                    uint8_t *cm = g_jit.vstack[i_1].code_mark;
-                    if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                      g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-                    }
-                  }
-                }
                 switch ((int)(&s)->kind) {
                   case RK_ABS64: case RK_WORD: {
                     uint64_t v = (uint64_t)(uintptr_t)(&g_jit.ubuf[g_jit.uhead])->b_code + (uint64_t)(int64_t)(&s)->add;
@@ -13194,16 +13136,6 @@ static void ubuf_flush(void) {
             }
             case H_BAIL2: {
               if ((&g_jit.ubuf[g_jit.uhead])->b2_code != NULL) {
-                if ((g_jit.vsp > (uint32_t)0) && ((&s)->insn != NULL) && ((&g_jit.ubuf[g_jit.uhead])->b2_code != NULL)) {
-                  uintptr_t si_u = (uintptr_t)(&s)->insn;
-                  uintptr_t tg_u = (uintptr_t)(&g_jit.ubuf[g_jit.uhead])->b2_code;
-                  for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-                    uint8_t *cm = g_jit.vstack[i_1].code_mark;
-                    if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                      g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-                    }
-                  }
-                }
                 switch ((int)(&s)->kind) {
                   case RK_ABS64: case RK_WORD: {
                     uint64_t v = (uint64_t)(uintptr_t)(&g_jit.ubuf[g_jit.uhead])->b2_code + (uint64_t)(int64_t)(&s)->add;
@@ -13572,16 +13504,6 @@ static uint8_t *tile_h(int id, uint64_t A, uint64_t B, uint64_t C, uint64_t K, u
         switch ((int)s.sym) {
           case H_TARGET: {
             if ((&op)->t_code != NULL) {
-              if ((g_jit.vsp > (uint32_t)0) && ((&s)->insn != NULL) && ((&op)->t_code != NULL)) {
-                uintptr_t si_u = (uintptr_t)(&s)->insn;
-                uintptr_t tg_u = (uintptr_t)(&op)->t_code;
-                for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-                  uint8_t *cm = g_jit.vstack[i_1].code_mark;
-                  if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                    g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-                  }
-                }
-              }
               switch ((int)(&s)->kind) {
                 case RK_ABS64: case RK_WORD: {
                   uint64_t v = (uint64_t)(uintptr_t)(&op)->t_code + (uint64_t)(int64_t)(&s)->add;
@@ -13636,16 +13558,6 @@ static uint8_t *tile_h(int id, uint64_t A, uint64_t B, uint64_t C, uint64_t K, u
           }
           case H_BAIL: {
             if ((&op)->b_code != NULL) {
-              if ((g_jit.vsp > (uint32_t)0) && ((&s)->insn != NULL) && ((&op)->b_code != NULL)) {
-                uintptr_t si_u = (uintptr_t)(&s)->insn;
-                uintptr_t tg_u = (uintptr_t)(&op)->b_code;
-                for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-                  uint8_t *cm = g_jit.vstack[i_1].code_mark;
-                  if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                    g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-                  }
-                }
-              }
               switch ((int)(&s)->kind) {
                 case RK_ABS64: case RK_WORD: {
                   uint64_t v = (uint64_t)(uintptr_t)(&op)->b_code + (uint64_t)(int64_t)(&s)->add;
@@ -13700,16 +13612,6 @@ static uint8_t *tile_h(int id, uint64_t A, uint64_t B, uint64_t C, uint64_t K, u
           }
           case H_BAIL2: {
             if ((&op)->b2_code != NULL) {
-              if ((g_jit.vsp > (uint32_t)0) && ((&s)->insn != NULL) && ((&op)->b2_code != NULL)) {
-                uintptr_t si_u = (uintptr_t)(&s)->insn;
-                uintptr_t tg_u = (uintptr_t)(&op)->b2_code;
-                for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-                  uint8_t *cm = g_jit.vstack[i_1].code_mark;
-                  if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                    g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-                  }
-                }
-              }
               switch ((int)(&s)->kind) {
                 case RK_ABS64: case RK_WORD: {
                   uint64_t v = (uint64_t)(uintptr_t)(&op)->b2_code + (uint64_t)(int64_t)(&s)->add;
@@ -14062,16 +13964,6 @@ static uint8_t *tile_h(int id, uint64_t A, uint64_t B, uint64_t C, uint64_t K, u
           switch ((int)s.sym) {
             case H_TARGET: {
               if ((&f)->t_code != NULL) {
-                if ((g_jit.vsp > (uint32_t)0) && ((&s)->insn != NULL) && ((&f)->t_code != NULL)) {
-                  uintptr_t si_u = (uintptr_t)(&s)->insn;
-                  uintptr_t tg_u = (uintptr_t)(&f)->t_code;
-                  for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-                    uint8_t *cm = g_jit.vstack[i_1].code_mark;
-                    if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                      g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-                    }
-                  }
-                }
                 switch ((int)(&s)->kind) {
                   case RK_ABS64: case RK_WORD: {
                     uint64_t v = (uint64_t)(uintptr_t)(&f)->t_code + (uint64_t)(int64_t)(&s)->add;
@@ -14126,16 +14018,6 @@ static uint8_t *tile_h(int id, uint64_t A, uint64_t B, uint64_t C, uint64_t K, u
             }
             case H_BAIL: {
               if ((&f)->b_code != NULL) {
-                if ((g_jit.vsp > (uint32_t)0) && ((&s)->insn != NULL) && ((&f)->b_code != NULL)) {
-                  uintptr_t si_u = (uintptr_t)(&s)->insn;
-                  uintptr_t tg_u = (uintptr_t)(&f)->b_code;
-                  for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-                    uint8_t *cm = g_jit.vstack[i_1].code_mark;
-                    if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                      g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-                    }
-                  }
-                }
                 switch ((int)(&s)->kind) {
                   case RK_ABS64: case RK_WORD: {
                     uint64_t v = (uint64_t)(uintptr_t)(&f)->b_code + (uint64_t)(int64_t)(&s)->add;
@@ -14190,16 +14072,6 @@ static uint8_t *tile_h(int id, uint64_t A, uint64_t B, uint64_t C, uint64_t K, u
             }
             case H_BAIL2: {
               if ((&f)->b2_code != NULL) {
-                if ((g_jit.vsp > (uint32_t)0) && ((&s)->insn != NULL) && ((&f)->b2_code != NULL)) {
-                  uintptr_t si_u = (uintptr_t)(&s)->insn;
-                  uintptr_t tg_u = (uintptr_t)(&f)->b2_code;
-                  for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-                    uint8_t *cm = g_jit.vstack[i_1].code_mark;
-                    if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                      g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-                    }
-                  }
-                }
                 switch ((int)(&s)->kind) {
                   case RK_ABS64: case RK_WORD: {
                     uint64_t v = (uint64_t)(uintptr_t)(&f)->b2_code + (uint64_t)(int64_t)(&s)->add;
@@ -14546,16 +14418,6 @@ static uint8_t *tile_h(int id, uint64_t A, uint64_t B, uint64_t C, uint64_t K, u
           switch ((int)s.sym) {
             case H_TARGET: {
               if ((&g_jit.ubuf[g_jit.uhead])->t_code != NULL) {
-                if ((g_jit.vsp > (uint32_t)0) && ((&s)->insn != NULL) && ((&g_jit.ubuf[g_jit.uhead])->t_code != NULL)) {
-                  uintptr_t si_u = (uintptr_t)(&s)->insn;
-                  uintptr_t tg_u = (uintptr_t)(&g_jit.ubuf[g_jit.uhead])->t_code;
-                  for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-                    uint8_t *cm = g_jit.vstack[i_1].code_mark;
-                    if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                      g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-                    }
-                  }
-                }
                 switch ((int)(&s)->kind) {
                   case RK_ABS64: case RK_WORD: {
                     uint64_t v = (uint64_t)(uintptr_t)(&g_jit.ubuf[g_jit.uhead])->t_code + (uint64_t)(int64_t)(&s)->add;
@@ -14610,16 +14472,6 @@ static uint8_t *tile_h(int id, uint64_t A, uint64_t B, uint64_t C, uint64_t K, u
             }
             case H_BAIL: {
               if ((&g_jit.ubuf[g_jit.uhead])->b_code != NULL) {
-                if ((g_jit.vsp > (uint32_t)0) && ((&s)->insn != NULL) && ((&g_jit.ubuf[g_jit.uhead])->b_code != NULL)) {
-                  uintptr_t si_u = (uintptr_t)(&s)->insn;
-                  uintptr_t tg_u = (uintptr_t)(&g_jit.ubuf[g_jit.uhead])->b_code;
-                  for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-                    uint8_t *cm = g_jit.vstack[i_1].code_mark;
-                    if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                      g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-                    }
-                  }
-                }
                 switch ((int)(&s)->kind) {
                   case RK_ABS64: case RK_WORD: {
                     uint64_t v = (uint64_t)(uintptr_t)(&g_jit.ubuf[g_jit.uhead])->b_code + (uint64_t)(int64_t)(&s)->add;
@@ -14674,16 +14526,6 @@ static uint8_t *tile_h(int id, uint64_t A, uint64_t B, uint64_t C, uint64_t K, u
             }
             case H_BAIL2: {
               if ((&g_jit.ubuf[g_jit.uhead])->b2_code != NULL) {
-                if ((g_jit.vsp > (uint32_t)0) && ((&s)->insn != NULL) && ((&g_jit.ubuf[g_jit.uhead])->b2_code != NULL)) {
-                  uintptr_t si_u = (uintptr_t)(&s)->insn;
-                  uintptr_t tg_u = (uintptr_t)(&g_jit.ubuf[g_jit.uhead])->b2_code;
-                  for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-                    uint8_t *cm = g_jit.vstack[i_1].code_mark;
-                    if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                      g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-                    }
-                  }
-                }
                 switch ((int)(&s)->kind) {
                   case RK_ABS64: case RK_WORD: {
                     uint64_t v = (uint64_t)(uintptr_t)(&g_jit.ubuf[g_jit.uhead])->b2_code + (uint64_t)(int64_t)(&s)->add;
@@ -14816,16 +14658,6 @@ static Site emit_jmp(const void *target) {
       } else {
         for (int i = 0; i < g_jit.nsites; i++) {
           if ((int)g_jit.sites[i].sym == H_TARGET) {
-            if ((g_jit.vsp > (uint32_t)0) && ((&g_jit.sites[i])->insn != NULL) && (t != NULL)) {
-              uintptr_t si_u = (uintptr_t)(&g_jit.sites[i])->insn;
-              uintptr_t tg_u = (uintptr_t)t;
-              for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-                uint8_t *cm = g_jit.vstack[i_1].code_mark;
-                if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                  g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-                }
-              }
-            }
             switch ((int)(&g_jit.sites[i])->kind) {
               case RK_ABS64: case RK_WORD: {
                 uint64_t v = (uint64_t)(uintptr_t)t + (uint64_t)(int64_t)(&g_jit.sites[i])->add;
@@ -15155,16 +14987,6 @@ static Site emit_jmp(const void *target) {
         switch ((int)s.sym) {
           case H_TARGET: {
             if ((&op)->t_code != NULL) {
-              if ((g_jit.vsp > (uint32_t)0) && ((&s)->insn != NULL) && ((&op)->t_code != NULL)) {
-                uintptr_t si_u = (uintptr_t)(&s)->insn;
-                uintptr_t tg_u = (uintptr_t)(&op)->t_code;
-                for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-                  uint8_t *cm = g_jit.vstack[i_1].code_mark;
-                  if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                    g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-                  }
-                }
-              }
               switch ((int)(&s)->kind) {
                 case RK_ABS64: case RK_WORD: {
                   uint64_t v = (uint64_t)(uintptr_t)(&op)->t_code + (uint64_t)(int64_t)(&s)->add;
@@ -15219,16 +15041,6 @@ static Site emit_jmp(const void *target) {
           }
           case H_BAIL: {
             if ((&op)->b_code != NULL) {
-              if ((g_jit.vsp > (uint32_t)0) && ((&s)->insn != NULL) && ((&op)->b_code != NULL)) {
-                uintptr_t si_u = (uintptr_t)(&s)->insn;
-                uintptr_t tg_u = (uintptr_t)(&op)->b_code;
-                for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-                  uint8_t *cm = g_jit.vstack[i_1].code_mark;
-                  if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                    g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-                  }
-                }
-              }
               switch ((int)(&s)->kind) {
                 case RK_ABS64: case RK_WORD: {
                   uint64_t v = (uint64_t)(uintptr_t)(&op)->b_code + (uint64_t)(int64_t)(&s)->add;
@@ -15283,16 +15095,6 @@ static Site emit_jmp(const void *target) {
           }
           case H_BAIL2: {
             if ((&op)->b2_code != NULL) {
-              if ((g_jit.vsp > (uint32_t)0) && ((&s)->insn != NULL) && ((&op)->b2_code != NULL)) {
-                uintptr_t si_u = (uintptr_t)(&s)->insn;
-                uintptr_t tg_u = (uintptr_t)(&op)->b2_code;
-                for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-                  uint8_t *cm = g_jit.vstack[i_1].code_mark;
-                  if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                    g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-                  }
-                }
-              }
               switch ((int)(&s)->kind) {
                 case RK_ABS64: case RK_WORD: {
                   uint64_t v = (uint64_t)(uintptr_t)(&op)->b2_code + (uint64_t)(int64_t)(&s)->add;
@@ -24158,16 +23960,6 @@ static void branch_ex(Ctx *cx, int st_id, uint64_t A, int npop, uint32_t taken, 
       } else {
         for (int i = 0; i < g_jit.nsites; i++) {
           if ((int)g_jit.sites[i].sym == H_TARGET) {
-            if ((g_jit.vsp > (uint32_t)0) && ((&g_jit.sites[i])->insn != NULL) && (t != NULL)) {
-              uintptr_t si_u = (uintptr_t)(&g_jit.sites[i])->insn;
-              uintptr_t tg_u = (uintptr_t)t;
-              for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-                uint8_t *cm = g_jit.vstack[i_1].code_mark;
-                if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                  g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-                }
-              }
-            }
             switch ((int)(&g_jit.sites[i])->kind) {
               case RK_ABS64: case RK_WORD: {
                 uint64_t v = (uint64_t)(uintptr_t)t + (uint64_t)(int64_t)(&g_jit.sites[i])->add;
@@ -26968,16 +26760,6 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
         } else {
           for (int i = 0; i < g_jit.nsites; i++) {
             if ((int)g_jit.sites[i].sym == H_TARGET) {
-              if ((g_jit.vsp > (uint32_t)0) && ((&g_jit.sites[i])->insn != NULL) && (t != NULL)) {
-                uintptr_t si_u = (uintptr_t)(&g_jit.sites[i])->insn;
-                uintptr_t tg_u = (uintptr_t)t;
-                for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-                  uint8_t *cm = g_jit.vstack[i_1].code_mark;
-                  if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                    g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-                  }
-                }
-              }
               switch ((int)(&g_jit.sites[i])->kind) {
                 case RK_ABS64: case RK_WORD: {
                   uint64_t v = (uint64_t)(uintptr_t)t + (uint64_t)(int64_t)(&g_jit.sites[i])->add;
@@ -27099,9 +26881,6 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
       tile_h(UOP_SAVE_EPOCH_FP, (uint64_t)(8ull * (uint64_t)ep_slot), (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint8_t)QH_DEFAULT);
     }
     int tail_inl = (int)((is_tail != 0) && (js_1->idepth > (uint8_t)0));
-    if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
-      g_jit.non_tail_calls = g_jit.non_tail_calls + (uint32_t)1;
-    }
     if (tail_inl != 0) {
       ubuf_flush();
       g_jit.cur_frames_skip_top = (uint8_t)1;
@@ -27144,16 +26923,6 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
       } else {
         for (int i = 0; i < g_jit.nsites; i++) {
           if ((int)g_jit.sites[i].sym == H_TARGET) {
-            if ((g_jit.vsp > (uint32_t)0) && ((&g_jit.sites[i])->insn != NULL) && (t != NULL)) {
-              uintptr_t si_u = (uintptr_t)(&g_jit.sites[i])->insn;
-              uintptr_t tg_u = (uintptr_t)t;
-              for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-                uint8_t *cm = g_jit.vstack[i_1].code_mark;
-                if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                  g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-                }
-              }
-            }
             switch ((int)(&g_jit.sites[i])->kind) {
               case RK_ABS64: case RK_WORD: {
                 uint64_t v = (uint64_t)(uintptr_t)t + (uint64_t)(int64_t)(&g_jit.sites[i])->add;
@@ -27297,16 +27066,6 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
               } else {
                 for (int i = 0; i < g_jit.nsites; i++) {
                   if ((int)g_jit.sites[i].sym == H_BAIL) {
-                    if ((g_jit.vsp > (uint32_t)0) && ((&g_jit.sites[i])->insn != NULL) && (tc != NULL)) {
-                      uintptr_t si_u = (uintptr_t)(&g_jit.sites[i])->insn;
-                      uintptr_t tg_u = (uintptr_t)tc;
-                      for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-                        uint8_t *cm = g_jit.vstack[i_1].code_mark;
-                        if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                          g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-                        }
-                      }
-                    }
                     switch ((int)(&g_jit.sites[i])->kind) {
                       case RK_ABS64: case RK_WORD: {
                         uint64_t v = (uint64_t)(uintptr_t)tc + (uint64_t)(int64_t)(&g_jit.sites[i])->add;
@@ -27814,16 +27573,6 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
               } else {
                 for (int i = 0; i < g_jit.nsites; i++) {
                   if ((int)g_jit.sites[i].sym == H_TARGET) {
-                    if ((g_jit.vsp > (uint32_t)0) && ((&g_jit.sites[i])->insn != NULL) && (tc != NULL)) {
-                      uintptr_t si_u = (uintptr_t)(&g_jit.sites[i])->insn;
-                      uintptr_t tg_u = (uintptr_t)tc;
-                      for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-                        uint8_t *cm = g_jit.vstack[i_1].code_mark;
-                        if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                          g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-                        }
-                      }
-                    }
                     switch ((int)(&g_jit.sites[i])->kind) {
                       case RK_ABS64: case RK_WORD: {
                         uint64_t v = (uint64_t)(uintptr_t)tc + (uint64_t)(int64_t)(&g_jit.sites[i])->add;
@@ -27896,16 +27645,6 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
             } else {
               for (int i = 0; i < g_jit.nsites; i++) {
                 if ((int)g_jit.sites[i].sym == H_TARGET) {
-                  if ((g_jit.vsp > (uint32_t)0) && ((&g_jit.sites[i])->insn != NULL) && (tc != NULL)) {
-                    uintptr_t si_u = (uintptr_t)(&g_jit.sites[i])->insn;
-                    uintptr_t tg_u = (uintptr_t)tc;
-                    for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-                      uint8_t *cm = g_jit.vstack[i_1].code_mark;
-                      if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                        g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-                      }
-                    }
-                  }
                   switch ((int)(&g_jit.sites[i])->kind) {
                     case RK_ABS64: case RK_WORD: {
                       uint64_t v = (uint64_t)(uintptr_t)tc + (uint64_t)(int64_t)(&g_jit.sites[i])->add;
@@ -28054,9 +27793,6 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
     tile_h(UOP_SAVE_EPOCH_FP, (uint64_t)(8ull * (uint64_t)ep_slot), (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint8_t)QH_DEFAULT);
   }
   int tail_inl = (int)((is_tail != 0) && (js_1->idepth > (uint8_t)0));
-  if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
-    g_jit.non_tail_calls = g_jit.non_tail_calls + (uint32_t)1;
-  }
   if (tail_inl != 0) {
     ubuf_flush();
     g_jit.cur_frames_skip_top = (uint8_t)1;
@@ -28152,16 +27888,6 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
             } else {
               for (int i = 0; i < g_jit.nsites; i++) {
                 if ((int)g_jit.sites[i].sym == H_TARGET) {
-                  if ((g_jit.vsp > (uint32_t)0) && ((&g_jit.sites[i])->insn != NULL) && (tc != NULL)) {
-                    uintptr_t si_u = (uintptr_t)(&g_jit.sites[i])->insn;
-                    uintptr_t tg_u = (uintptr_t)tc;
-                    for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-                      uint8_t *cm = g_jit.vstack[i_1].code_mark;
-                      if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                        g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-                      }
-                    }
-                  }
                   switch ((int)(&g_jit.sites[i])->kind) {
                     case RK_ABS64: case RK_WORD: {
                       uint64_t v = (uint64_t)(uintptr_t)tc + (uint64_t)(int64_t)(&g_jit.sites[i])->add;
@@ -28234,16 +27960,6 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
           } else {
             for (int i = 0; i < g_jit.nsites; i++) {
               if ((int)g_jit.sites[i].sym == H_TARGET) {
-                if ((g_jit.vsp > (uint32_t)0) && ((&g_jit.sites[i])->insn != NULL) && (tc != NULL)) {
-                  uintptr_t si_u = (uintptr_t)(&g_jit.sites[i])->insn;
-                  uintptr_t tg_u = (uintptr_t)tc;
-                  for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-                    uint8_t *cm = g_jit.vstack[i_1].code_mark;
-                    if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                      g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-                    }
-                  }
-                }
                 switch ((int)(&g_jit.sites[i])->kind) {
                   case RK_ABS64: case RK_WORD: {
                     uint64_t v = (uint64_t)(uintptr_t)tc + (uint64_t)(int64_t)(&g_jit.sites[i])->add;
@@ -28414,16 +28130,6 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
             } else {
               for (int i = 0; i < g_jit.nsites; i++) {
                 if ((int)g_jit.sites[i].sym == H_BAIL) {
-                  if ((g_jit.vsp > (uint32_t)0) && ((&g_jit.sites[i])->insn != NULL) && (tc != NULL)) {
-                    uintptr_t si_u = (uintptr_t)(&g_jit.sites[i])->insn;
-                    uintptr_t tg_u = (uintptr_t)tc;
-                    for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-                      uint8_t *cm = g_jit.vstack[i_1].code_mark;
-                      if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                        g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-                      }
-                    }
-                  }
                   switch ((int)(&g_jit.sites[i])->kind) {
                     case RK_ABS64: case RK_WORD: {
                       uint64_t v = (uint64_t)(uintptr_t)tc + (uint64_t)(int64_t)(&g_jit.sites[i])->add;
@@ -28636,9 +28342,6 @@ static void call_dyn(Ctx *c, int nargs, uint32_t next, int is_tail) {
     }
     uint32_t rm = m_1;
     int tail_inl = (int)((is_tail != 0) && (js_1->idepth > (uint8_t)0));
-    if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
-      g_jit.non_tail_calls = g_jit.non_tail_calls + (uint32_t)1;
-    }
     if (tail_inl != 0) {
       ubuf_flush();
       g_jit.cur_frames_skip_top = (uint8_t)1;
@@ -28651,9 +28354,6 @@ static void call_dyn(Ctx *c, int nargs, uint32_t next, int is_tail) {
       cp->peek_fregs = NULL;
     }
     fp_check_extent(js_1, "call_meta_dyn");
-    if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
-      g_jit.non_tail_calls = g_jit.non_tail_calls + (uint32_t)1;
-    }
     tile(UOP_CALL_META + (int)REG_T0, (uint64_t)nargs, (uint64_t)((uint32_t)js_1->bias + (uint32_t)js_1->proto->nlocals + (uint32_t)js_1->vspill), (uint64_t)lm, (uint64_t)rm, (uint64_t)0);
     fp_clamp_hwm(js_1);
     if (tail_inl != 0) {
@@ -28886,16 +28586,6 @@ static void call_dyn(Ctx *c, int nargs, uint32_t next, int is_tail) {
         } else {
           for (int i = 0; i < g_jit.nsites; i++) {
             if ((int)g_jit.sites[i].sym == H_BAIL) {
-              if ((g_jit.vsp > (uint32_t)0) && ((&g_jit.sites[i])->insn != NULL) && (t != NULL)) {
-                uintptr_t si_u = (uintptr_t)(&g_jit.sites[i])->insn;
-                uintptr_t tg_u = (uintptr_t)t;
-                for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-                  uint8_t *cm = g_jit.vstack[i_1].code_mark;
-                  if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                    g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-                  }
-                }
-              }
               switch ((int)(&g_jit.sites[i])->kind) {
                 case RK_ABS64: case RK_WORD: {
                   uint64_t v = (uint64_t)(uintptr_t)t + (uint64_t)(int64_t)(&g_jit.sites[i])->add;
@@ -28992,16 +28682,6 @@ static void call_dyn(Ctx *c, int nargs, uint32_t next, int is_tail) {
         } else {
           for (int i = 0; i < g_jit.nsites; i++) {
             if ((int)g_jit.sites[i].sym == H_BAIL) {
-              if ((g_jit.vsp > (uint32_t)0) && ((&g_jit.sites[i])->insn != NULL) && (t != NULL)) {
-                uintptr_t si_u = (uintptr_t)(&g_jit.sites[i])->insn;
-                uintptr_t tg_u = (uintptr_t)t;
-                for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-                  uint8_t *cm = g_jit.vstack[i_1].code_mark;
-                  if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                    g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-                  }
-                }
-              }
               switch ((int)(&g_jit.sites[i])->kind) {
                 case RK_ABS64: case RK_WORD: {
                   uint64_t v = (uint64_t)(uintptr_t)t + (uint64_t)(int64_t)(&g_jit.sites[i])->add;
@@ -29276,9 +28956,6 @@ static void call_dyn(Ctx *c, int nargs, uint32_t next, int is_tail) {
     }
   }
   int tail_inl = (int)((is_tail != 0) && (js->idepth > (uint8_t)0));
-  if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
-    g_jit.non_tail_calls = g_jit.non_tail_calls + (uint32_t)1;
-  }
   if (tail_inl != 0) {
     ubuf_flush();
     g_jit.cur_frames_skip_top = (uint8_t)1;
@@ -29299,16 +28976,6 @@ static void call_dyn(Ctx *c, int nargs, uint32_t next, int is_tail) {
       } else {
         for (int i = 0; i < g_jit.nsites; i++) {
           if ((int)g_jit.sites[i].sym == H_BAIL) {
-            if ((g_jit.vsp > (uint32_t)0) && ((&g_jit.sites[i])->insn != NULL) && (t != NULL)) {
-              uintptr_t si_u = (uintptr_t)(&g_jit.sites[i])->insn;
-              uintptr_t tg_u = (uintptr_t)t;
-              for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-                uint8_t *cm = g_jit.vstack[i_1].code_mark;
-                if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                  g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-                }
-              }
-            }
             switch ((int)(&g_jit.sites[i])->kind) {
               case RK_ABS64: case RK_WORD: {
                 uint64_t v = (uint64_t)(uintptr_t)t + (uint64_t)(int64_t)(&g_jit.sites[i])->add;
@@ -29405,16 +29072,6 @@ static void call_dyn(Ctx *c, int nargs, uint32_t next, int is_tail) {
       } else {
         for (int i = 0; i < g_jit.nsites; i++) {
           if ((int)g_jit.sites[i].sym == H_BAIL) {
-            if ((g_jit.vsp > (uint32_t)0) && ((&g_jit.sites[i])->insn != NULL) && (t != NULL)) {
-              uintptr_t si_u = (uintptr_t)(&g_jit.sites[i])->insn;
-              uintptr_t tg_u = (uintptr_t)t;
-              for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-                uint8_t *cm = g_jit.vstack[i_1].code_mark;
-                if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                  g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-                }
-              }
-            }
             switch ((int)(&g_jit.sites[i])->kind) {
               case RK_ABS64: case RK_WORD: {
                 uint64_t v = (uint64_t)(uintptr_t)t + (uint64_t)(int64_t)(&g_jit.sites[i])->add;
@@ -29497,9 +29154,6 @@ static void call_dyn(Ctx *c, int nargs, uint32_t next, int is_tail) {
     vval_set(js, &js->v[REG_T0], v_dead());
   }
   fp_check_extent(js, "call_dyn");
-  if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
-    g_jit.non_tail_calls = g_jit.non_tail_calls + (uint32_t)1;
-  }
   tile_h(UOP_CALL_DYN + (int)REG_T0, (uint64_t)(8ull * (uint64_t)(ext_now + (uint32_t)save_ep)), (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint8_t)QH_DEFAULT);
   fp_clamp_hwm(js);
   StubInfo *si = new_stub(SK_ERR_STACK, js);
@@ -29609,16 +29263,6 @@ static void call_dyn(Ctx *c, int nargs, uint32_t next, int is_tail) {
             } else {
               for (int i = 0; i < g_jit.nsites; i++) {
                 if ((int)g_jit.sites[i].sym == H_BAIL) {
-                  if ((g_jit.vsp > (uint32_t)0) && ((&g_jit.sites[i])->insn != NULL) && (tc != NULL)) {
-                    uintptr_t si_u = (uintptr_t)(&g_jit.sites[i])->insn;
-                    uintptr_t tg_u = (uintptr_t)tc;
-                    for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-                      uint8_t *cm = g_jit.vstack[i_1].code_mark;
-                      if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                        g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-                      }
-                    }
-                  }
                   switch ((int)(&g_jit.sites[i])->kind) {
                     case RK_ABS64: case RK_WORD: {
                       uint64_t v = (uint64_t)(uintptr_t)tc + (uint64_t)(int64_t)(&g_jit.sites[i])->add;
@@ -37857,9 +37501,6 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
         }
         uint32_t rm = m_2;
         int tail_inl = (int)((is_tail != 0) && (js_2->idepth > (uint8_t)0));
-        if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
-          g_jit.non_tail_calls = g_jit.non_tail_calls + (uint32_t)1;
-        }
         if (tail_inl != 0) {
           ubuf_flush();
           g_jit.cur_frames_skip_top = (uint8_t)1;
@@ -37872,9 +37513,6 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
           cp->peek_fregs = NULL;
         }
         fp_check_extent(js_2, "call_meta_dyn");
-        if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
-          g_jit.non_tail_calls = g_jit.non_tail_calls + (uint32_t)1;
-        }
         tile(UOP_CALL_META + (int)REG_T0, (uint64_t)nargs, (uint64_t)((uint32_t)js_2->bias + (uint32_t)js_2->proto->nlocals + (uint32_t)js_2->vspill), (uint64_t)lm, (uint64_t)rm, (uint64_t)0);
         fp_clamp_hwm(js_2);
         if (tail_inl != 0) {
@@ -38029,9 +37667,6 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
         }
         uint32_t rm = m_1;
         int tail_inl = (int)((is_tail != 0) && (js_2->idepth > (uint8_t)0));
-        if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
-          g_jit.non_tail_calls = g_jit.non_tail_calls + (uint32_t)1;
-        }
         if (tail_inl != 0) {
           ubuf_flush();
           g_jit.cur_frames_skip_top = (uint8_t)1;
@@ -38044,9 +37679,6 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
           cp->peek_fregs = NULL;
         }
         fp_check_extent(js_2, "call_meta_dyn");
-        if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
-          g_jit.non_tail_calls = g_jit.non_tail_calls + (uint32_t)1;
-        }
         tile(UOP_CALL_META + (int)REG_T0, (uint64_t)nargs, (uint64_t)((uint32_t)js_2->bias + (uint32_t)js_2->proto->nlocals + (uint32_t)js_2->vspill), (uint64_t)lm, (uint64_t)rm, (uint64_t)0);
         fp_clamp_hwm(js_2);
         if (tail_inl != 0) {
@@ -38182,9 +37814,6 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
         }
         uint32_t rm = m_1;
         int tail_inl = (int)((is_tail != 0) && (js_2->idepth > (uint8_t)0));
-        if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
-          g_jit.non_tail_calls = g_jit.non_tail_calls + (uint32_t)1;
-        }
         if (tail_inl != 0) {
           ubuf_flush();
           g_jit.cur_frames_skip_top = (uint8_t)1;
@@ -38197,9 +37826,6 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
           cp->peek_fregs = NULL;
         }
         fp_check_extent(js_2, "call_meta_dyn");
-        if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
-          g_jit.non_tail_calls = g_jit.non_tail_calls + (uint32_t)1;
-        }
         tile(UOP_CALL_META + (int)REG_T0, (uint64_t)nargs, (uint64_t)((uint32_t)js_2->bias + (uint32_t)js_2->proto->nlocals + (uint32_t)js_2->vspill), (uint64_t)lm, (uint64_t)rm, (uint64_t)0);
         fp_clamp_hwm(js_2);
         if (tail_inl != 0) {
@@ -38325,9 +37951,6 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
       }
       uint32_t rm = m_1;
       int tail_inl = (int)((is_tail != 0) && (js_2->idepth > (uint8_t)0));
-      if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
-        g_jit.non_tail_calls = g_jit.non_tail_calls + (uint32_t)1;
-      }
       if (tail_inl != 0) {
         ubuf_flush();
         g_jit.cur_frames_skip_top = (uint8_t)1;
@@ -38340,9 +37963,6 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
         cp->peek_fregs = NULL;
       }
       fp_check_extent(js_2, "call_meta_dyn");
-      if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
-        g_jit.non_tail_calls = g_jit.non_tail_calls + (uint32_t)1;
-      }
       tile(UOP_CALL_META + (int)REG_T0, (uint64_t)nargs, (uint64_t)((uint32_t)js_2->bias + (uint32_t)js_2->proto->nlocals + (uint32_t)js_2->vspill), (uint64_t)lm, (uint64_t)rm, (uint64_t)0);
       fp_clamp_hwm(js_2);
       if (tail_inl != 0) {
@@ -38468,9 +38088,6 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
       }
       uint32_t rm = m_1;
       int tail_inl = (int)((is_tail != 0) && (js_2->idepth > (uint8_t)0));
-      if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
-        g_jit.non_tail_calls = g_jit.non_tail_calls + (uint32_t)1;
-      }
       if (tail_inl != 0) {
         ubuf_flush();
         g_jit.cur_frames_skip_top = (uint8_t)1;
@@ -38483,9 +38100,6 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
         cp->peek_fregs = NULL;
       }
       fp_check_extent(js_2, "call_meta_dyn");
-      if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
-        g_jit.non_tail_calls = g_jit.non_tail_calls + (uint32_t)1;
-      }
       tile(UOP_CALL_META + (int)REG_T0, (uint64_t)nargs, (uint64_t)((uint32_t)js_2->bias + (uint32_t)js_2->proto->nlocals + (uint32_t)js_2->vspill), (uint64_t)lm, (uint64_t)rm, (uint64_t)0);
       fp_clamp_hwm(js_2);
       if (tail_inl != 0) {
@@ -38769,9 +38383,6 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
         }
         uint32_t rm = m_1;
         int tail_inl = (int)((is_tail != 0) && (js_3->idepth > (uint8_t)0));
-        if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
-          g_jit.non_tail_calls = g_jit.non_tail_calls + (uint32_t)1;
-        }
         if (tail_inl != 0) {
           ubuf_flush();
           g_jit.cur_frames_skip_top = (uint8_t)1;
@@ -38784,9 +38395,6 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
           cp->peek_fregs = NULL;
         }
         fp_check_extent(js_3, "call_meta_dyn");
-        if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
-          g_jit.non_tail_calls = g_jit.non_tail_calls + (uint32_t)1;
-        }
         tile(UOP_CALL_META + (int)REG_T0, (uint64_t)nargs, (uint64_t)((uint32_t)js_3->bias + (uint32_t)js_3->proto->nlocals + (uint32_t)js_3->vspill), (uint64_t)lm, (uint64_t)rm, (uint64_t)0);
         fp_clamp_hwm(js_3);
         if (tail_inl != 0) {
@@ -39048,9 +38656,6 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
           }
           uint32_t rm = m_1;
           int tail_inl = (int)((is_tail != 0) && (js_3->idepth > (uint8_t)0));
-          if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
-            g_jit.non_tail_calls = g_jit.non_tail_calls + (uint32_t)1;
-          }
           if (tail_inl != 0) {
             ubuf_flush();
             g_jit.cur_frames_skip_top = (uint8_t)1;
@@ -39063,9 +38668,6 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
             cp->peek_fregs = NULL;
           }
           fp_check_extent(js_3, "call_meta_dyn");
-          if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
-            g_jit.non_tail_calls = g_jit.non_tail_calls + (uint32_t)1;
-          }
           tile(UOP_CALL_META + (int)REG_T0, (uint64_t)nargs, (uint64_t)((uint32_t)js_3->bias + (uint32_t)js_3->proto->nlocals + (uint32_t)js_3->vspill), (uint64_t)lm, (uint64_t)rm, (uint64_t)0);
           fp_clamp_hwm(js_3);
           if (tail_inl != 0) {
@@ -39343,9 +38945,6 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
             }
             uint32_t rm = m_1;
             int tail_inl = (int)((is_tail != 0) && (js_2->idepth > (uint8_t)0));
-            if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
-              g_jit.non_tail_calls = g_jit.non_tail_calls + (uint32_t)1;
-            }
             if (tail_inl != 0) {
               ubuf_flush();
               g_jit.cur_frames_skip_top = (uint8_t)1;
@@ -39358,9 +38957,6 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
               cp->peek_fregs = NULL;
             }
             fp_check_extent(js_2, "call_meta_dyn");
-            if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
-              g_jit.non_tail_calls = g_jit.non_tail_calls + (uint32_t)1;
-            }
             tile(UOP_CALL_META + (int)REG_T0, (uint64_t)nargs, (uint64_t)((uint32_t)js_2->bias + (uint32_t)js_2->proto->nlocals + (uint32_t)js_2->vspill), (uint64_t)lm, (uint64_t)rm, (uint64_t)0);
             fp_clamp_hwm(js_2);
             if (tail_inl != 0) {
@@ -39553,9 +39149,6 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
       }
       uint32_t rm = m_1;
       int tail_inl = (int)((is_tail != 0) && (js_2->idepth > (uint8_t)0));
-      if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
-        g_jit.non_tail_calls = g_jit.non_tail_calls + (uint32_t)1;
-      }
       if (tail_inl != 0) {
         ubuf_flush();
         g_jit.cur_frames_skip_top = (uint8_t)1;
@@ -39568,9 +39161,6 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
         cp->peek_fregs = NULL;
       }
       fp_check_extent(js_2, "call_meta_dyn");
-      if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
-        g_jit.non_tail_calls = g_jit.non_tail_calls + (uint32_t)1;
-      }
       tile(UOP_CALL_META + (int)REG_T0, (uint64_t)nargs, (uint64_t)((uint32_t)js_2->bias + (uint32_t)js_2->proto->nlocals + (uint32_t)js_2->vspill), (uint64_t)lm, (uint64_t)rm, (uint64_t)0);
       fp_clamp_hwm(js_2);
       if (tail_inl != 0) {
@@ -39822,9 +39412,6 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
             }
             uint32_t rm = m_1;
             int tail_inl = (int)((is_tail != 0) && (js_3->idepth > (uint8_t)0));
-            if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
-              g_jit.non_tail_calls = g_jit.non_tail_calls + (uint32_t)1;
-            }
             if (tail_inl != 0) {
               ubuf_flush();
               g_jit.cur_frames_skip_top = (uint8_t)1;
@@ -39837,9 +39424,6 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
               cp->peek_fregs = NULL;
             }
             fp_check_extent(js_3, "call_meta_dyn");
-            if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
-              g_jit.non_tail_calls = g_jit.non_tail_calls + (uint32_t)1;
-            }
             tile(UOP_CALL_META + (int)REG_T0, (uint64_t)nargs, (uint64_t)((uint32_t)js_3->bias + (uint32_t)js_3->proto->nlocals + (uint32_t)js_3->vspill), (uint64_t)lm, (uint64_t)rm, (uint64_t)0);
             fp_clamp_hwm(js_3);
             if (tail_inl != 0) {
@@ -40064,9 +39648,6 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
             }
             uint32_t rm = m_1;
             int tail_inl = (int)((is_tail != 0) && (js_3->idepth > (uint8_t)0));
-            if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
-              g_jit.non_tail_calls = g_jit.non_tail_calls + (uint32_t)1;
-            }
             if (tail_inl != 0) {
               ubuf_flush();
               g_jit.cur_frames_skip_top = (uint8_t)1;
@@ -40079,9 +39660,6 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
               cp->peek_fregs = NULL;
             }
             fp_check_extent(js_3, "call_meta_dyn");
-            if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
-              g_jit.non_tail_calls = g_jit.non_tail_calls + (uint32_t)1;
-            }
             tile(UOP_CALL_META + (int)REG_T0, (uint64_t)nargs, (uint64_t)((uint32_t)js_3->bias + (uint32_t)js_3->proto->nlocals + (uint32_t)js_3->vspill), (uint64_t)lm, (uint64_t)rm, (uint64_t)0);
             fp_clamp_hwm(js_3);
             if (tail_inl != 0) {
@@ -40334,9 +39912,6 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
               }
               uint32_t rm = m_2;
               int tail_inl = (int)((is_tail != 0) && (js_3->idepth > (uint8_t)0));
-              if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
-                g_jit.non_tail_calls = g_jit.non_tail_calls + (uint32_t)1;
-              }
               if (tail_inl != 0) {
                 ubuf_flush();
                 g_jit.cur_frames_skip_top = (uint8_t)1;
@@ -40349,9 +39924,6 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
                 cp->peek_fregs = NULL;
               }
               fp_check_extent(js_3, "call_meta_dyn");
-              if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
-                g_jit.non_tail_calls = g_jit.non_tail_calls + (uint32_t)1;
-              }
               tile(UOP_CALL_META + (int)REG_T0, (uint64_t)nargs, (uint64_t)((uint32_t)js_3->bias + (uint32_t)js_3->proto->nlocals + (uint32_t)js_3->vspill), (uint64_t)lm, (uint64_t)rm, (uint64_t)0);
               fp_clamp_hwm(js_3);
               if (tail_inl != 0) {
@@ -40484,9 +40056,6 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
       }
       uint32_t rm = m_1;
       int tail_inl = (int)((is_tail != 0) && (js_2->idepth > (uint8_t)0));
-      if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
-        g_jit.non_tail_calls = g_jit.non_tail_calls + (uint32_t)1;
-      }
       if (tail_inl != 0) {
         ubuf_flush();
         g_jit.cur_frames_skip_top = (uint8_t)1;
@@ -40499,9 +40068,6 @@ static void compile_call_s(Ctx *cx, int nargs0, uint32_t next, int is_tail) {
         cp->peek_fregs = NULL;
       }
       fp_check_extent(js_2, "call_meta_dyn");
-      if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
-        g_jit.non_tail_calls = g_jit.non_tail_calls + (uint32_t)1;
-      }
       tile(UOP_CALL_META + (int)REG_T0, (uint64_t)nargs, (uint64_t)((uint32_t)js_2->bias + (uint32_t)js_2->proto->nlocals + (uint32_t)js_2->vspill), (uint64_t)lm, (uint64_t)rm, (uint64_t)0);
       fp_clamp_hwm(js_2);
       if (tail_inl != 0) {
@@ -58923,16 +58489,6 @@ static void v_emit_site_h(int id, uint64_t *hv, const void *target, const void *
   for (int i = 0; i < g_jit.nsites; i++) {
     int sym = (int)g_jit.sites[i].sym;
     if ((sym == H_TARGET) && (target != NULL)) {
-      if ((g_jit.vsp > (uint32_t)0) && ((&g_jit.sites[i])->insn != NULL) && (target != NULL)) {
-        uintptr_t si_u = (uintptr_t)(&g_jit.sites[i])->insn;
-        uintptr_t tg_u = (uintptr_t)target;
-        for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-          uint8_t *cm = g_jit.vstack[i_1].code_mark;
-          if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-            g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-          }
-        }
-      }
       switch ((int)(&g_jit.sites[i])->kind) {
         case RK_ABS64: case RK_WORD: {
           uint64_t v = (uint64_t)(uintptr_t)target + (uint64_t)(int64_t)(&g_jit.sites[i])->add;
@@ -58981,16 +58537,6 @@ static void v_emit_site_h(int id, uint64_t *hv, const void *target, const void *
     } else {
       if (sym == H_BAIL) {
         if (bail != NULL) {
-          if ((g_jit.vsp > (uint32_t)0) && ((&g_jit.sites[i])->insn != NULL) && (bail != NULL)) {
-            uintptr_t si_u = (uintptr_t)(&g_jit.sites[i])->insn;
-            uintptr_t tg_u = (uintptr_t)bail;
-            for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-              uint8_t *cm = g_jit.vstack[i_1].code_mark;
-              if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-              }
-            }
-          }
           switch ((int)(&g_jit.sites[i])->kind) {
             case RK_ABS64: case RK_WORD: {
               uint64_t v = (uint64_t)(uintptr_t)bail + (uint64_t)(int64_t)(&g_jit.sites[i])->add;
@@ -78737,16 +78283,6 @@ static uint8_t *emit_vec_loop(VPlan *vp) {
     (void)p_1;
     v_emit_site(UOP_JMP, hv, scalar_addr, NULL, NULL, NULL);
     for (int i = 0; i < novf; i++) {
-      if ((g_jit.vsp > (uint32_t)0) && ((&ovf_sites[i])->insn != NULL) && (ovf_bail != NULL)) {
-        uintptr_t si_u = (uintptr_t)(&ovf_sites[i])->insn;
-        uintptr_t tg_u = (uintptr_t)ovf_bail;
-        for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-          uint8_t *cm = g_jit.vstack[i_1].code_mark;
-          if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-            g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-          }
-        }
-      }
       switch ((int)(&ovf_sites[i])->kind) {
         case RK_ABS64: case RK_WORD: {
           uint64_t v = (uint64_t)(uintptr_t)ovf_bail + (uint64_t)(int64_t)(&ovf_sites[i])->add;
@@ -78983,16 +78519,6 @@ static void loop_patch_external_in_sites(LoopCtx *lc, VEntry *v0, uint8_t *targe
       }
     }
     if (internal == 0) {
-      if ((g_jit.vsp > (uint32_t)0) && ((&v0->in_sites[i])->insn != NULL) && (target != NULL)) {
-        uintptr_t si_u = (uintptr_t)(&v0->in_sites[i])->insn;
-        uintptr_t tg_u = (uintptr_t)target;
-        for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-          uint8_t *cm = g_jit.vstack[i_1].code_mark;
-          if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-            g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-          }
-        }
-      }
       switch ((int)(&v0->in_sites[i])->kind) {
         case RK_ABS64: case RK_WORD: {
           uint64_t v = (uint64_t)(uintptr_t)target + (uint64_t)(int64_t)(&v0->in_sites[i])->add;
@@ -80052,16 +79578,6 @@ static void sbbv_bind_target(int site_sym, uint8_t *code, StubInfo *si) {
     for (int i = 0; i < g_jit.nsites; i++) {
       if ((int)g_jit.sites[i].sym == site_sym) {
         if (code != NULL) {
-          if ((g_jit.vsp > (uint32_t)0) && ((&g_jit.sites[i])->insn != NULL) && (code != NULL)) {
-            uintptr_t si_u = (uintptr_t)(&g_jit.sites[i])->insn;
-            uintptr_t tg_u = (uintptr_t)code;
-            for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-              uint8_t *cm = g_jit.vstack[i_1].code_mark;
-              if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-              }
-            }
-          }
           switch ((int)(&g_jit.sites[i])->kind) {
             case RK_ABS64: case RK_WORD: {
               uint64_t v = (uint64_t)(uintptr_t)code + (uint64_t)(int64_t)(&g_jit.sites[i])->add;
@@ -80591,16 +80107,6 @@ static void sbbv_compile_internal(Program *p, int start_proto, const uint8_t *ac
     }
     ubuf_flush();
     g_jit.cur_frames_n = (uint8_t)0;
-    if ((g_jit.vsp > (uint32_t)0) && ((&cj->site)->insn != NULL) && (cold_addr != NULL)) {
-      uintptr_t si_u = (uintptr_t)(&cj->site)->insn;
-      uintptr_t tg_u = (uintptr_t)cold_addr;
-      for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-        uint8_t *cm = g_jit.vstack[i_1].code_mark;
-        if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-          g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-        }
-      }
-    }
     switch ((int)(&cj->site)->kind) {
       case RK_ABS64: case RK_WORD: {
         uint64_t v = (uint64_t)(uintptr_t)cold_addr + (uint64_t)(int64_t)(&cj->site)->add;
@@ -80653,16 +80159,6 @@ static void sbbv_compile_internal(Program *p, int start_proto, const uint8_t *ac
     uint8_t *tcode = g_sbbv.blocks.data[t_1].code;
     if (tcode == NULL) {
       fatal("sbbv fixup target missing");
-    }
-    if ((g_jit.vsp > (uint32_t)0) && ((&fx->site)->insn != NULL) && (tcode != NULL)) {
-      uintptr_t si_u = (uintptr_t)(&fx->site)->insn;
-      uintptr_t tg_u = (uintptr_t)tcode;
-      for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-        uint8_t *cm = g_jit.vstack[i_1].code_mark;
-        if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-          g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-        }
-      }
     }
     switch ((int)(&fx->site)->kind) {
       case RK_ABS64: case RK_WORD: {
@@ -87058,16 +86554,6 @@ static void emit_gtree_node(GuardTree *gt, int *idxs, int count, uint8_t *miss_c
         switch ((int)s.sym) {
           case H_TARGET: {
             if ((&op)->t_code != NULL) {
-              if ((g_jit.vsp > (uint32_t)0) && ((&s)->insn != NULL) && ((&op)->t_code != NULL)) {
-                uintptr_t si_u = (uintptr_t)(&s)->insn;
-                uintptr_t tg_u = (uintptr_t)(&op)->t_code;
-                for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-                  uint8_t *cm = g_jit.vstack[i_1].code_mark;
-                  if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                    g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-                  }
-                }
-              }
               switch ((int)(&s)->kind) {
                 case RK_ABS64: case RK_WORD: {
                   uint64_t v = (uint64_t)(uintptr_t)(&op)->t_code + (uint64_t)(int64_t)(&s)->add;
@@ -87122,16 +86608,6 @@ static void emit_gtree_node(GuardTree *gt, int *idxs, int count, uint8_t *miss_c
           }
           case H_BAIL: {
             if ((&op)->b_code != NULL) {
-              if ((g_jit.vsp > (uint32_t)0) && ((&s)->insn != NULL) && ((&op)->b_code != NULL)) {
-                uintptr_t si_u = (uintptr_t)(&s)->insn;
-                uintptr_t tg_u = (uintptr_t)(&op)->b_code;
-                for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-                  uint8_t *cm = g_jit.vstack[i_1].code_mark;
-                  if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                    g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-                  }
-                }
-              }
               switch ((int)(&s)->kind) {
                 case RK_ABS64: case RK_WORD: {
                   uint64_t v = (uint64_t)(uintptr_t)(&op)->b_code + (uint64_t)(int64_t)(&s)->add;
@@ -87186,16 +86662,6 @@ static void emit_gtree_node(GuardTree *gt, int *idxs, int count, uint8_t *miss_c
           }
           case H_BAIL2: {
             if ((&op)->b2_code != NULL) {
-              if ((g_jit.vsp > (uint32_t)0) && ((&s)->insn != NULL) && ((&op)->b2_code != NULL)) {
-                uintptr_t si_u = (uintptr_t)(&s)->insn;
-                uintptr_t tg_u = (uintptr_t)(&op)->b2_code;
-                for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-                  uint8_t *cm = g_jit.vstack[i_1].code_mark;
-                  if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                    g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-                  }
-                }
-              }
               switch ((int)(&s)->kind) {
                 case RK_ABS64: case RK_WORD: {
                   uint64_t v = (uint64_t)(uintptr_t)(&op)->b2_code + (uint64_t)(int64_t)(&s)->add;
@@ -87542,16 +87008,6 @@ static void emit_gtree_node(GuardTree *gt, int *idxs, int count, uint8_t *miss_c
         switch ((int)s.sym) {
           case H_TARGET: {
             if ((&jop)->t_code != NULL) {
-              if ((g_jit.vsp > (uint32_t)0) && ((&s)->insn != NULL) && ((&jop)->t_code != NULL)) {
-                uintptr_t si_u = (uintptr_t)(&s)->insn;
-                uintptr_t tg_u = (uintptr_t)(&jop)->t_code;
-                for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-                  uint8_t *cm = g_jit.vstack[i_1].code_mark;
-                  if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                    g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-                  }
-                }
-              }
               switch ((int)(&s)->kind) {
                 case RK_ABS64: case RK_WORD: {
                   uint64_t v = (uint64_t)(uintptr_t)(&jop)->t_code + (uint64_t)(int64_t)(&s)->add;
@@ -87606,16 +87062,6 @@ static void emit_gtree_node(GuardTree *gt, int *idxs, int count, uint8_t *miss_c
           }
           case H_BAIL: {
             if ((&jop)->b_code != NULL) {
-              if ((g_jit.vsp > (uint32_t)0) && ((&s)->insn != NULL) && ((&jop)->b_code != NULL)) {
-                uintptr_t si_u = (uintptr_t)(&s)->insn;
-                uintptr_t tg_u = (uintptr_t)(&jop)->b_code;
-                for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-                  uint8_t *cm = g_jit.vstack[i_1].code_mark;
-                  if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                    g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-                  }
-                }
-              }
               switch ((int)(&s)->kind) {
                 case RK_ABS64: case RK_WORD: {
                   uint64_t v = (uint64_t)(uintptr_t)(&jop)->b_code + (uint64_t)(int64_t)(&s)->add;
@@ -87670,16 +87116,6 @@ static void emit_gtree_node(GuardTree *gt, int *idxs, int count, uint8_t *miss_c
           }
           case H_BAIL2: {
             if ((&jop)->b2_code != NULL) {
-              if ((g_jit.vsp > (uint32_t)0) && ((&s)->insn != NULL) && ((&jop)->b2_code != NULL)) {
-                uintptr_t si_u = (uintptr_t)(&s)->insn;
-                uintptr_t tg_u = (uintptr_t)(&jop)->b2_code;
-                for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-                  uint8_t *cm = g_jit.vstack[i_1].code_mark;
-                  if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                    g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-                  }
-                }
-              }
               switch ((int)(&s)->kind) {
                 case RK_ABS64: case RK_WORD: {
                   uint64_t v = (uint64_t)(uintptr_t)(&jop)->b2_code + (uint64_t)(int64_t)(&s)->add;
@@ -88079,16 +87515,6 @@ static void emit_gtree_node(GuardTree *gt, int *idxs, int count, uint8_t *miss_c
       switch ((int)s.sym) {
         case H_TARGET: {
           if ((&top)->t_code != NULL) {
-            if ((g_jit.vsp > (uint32_t)0) && ((&s)->insn != NULL) && ((&top)->t_code != NULL)) {
-              uintptr_t si_u = (uintptr_t)(&s)->insn;
-              uintptr_t tg_u = (uintptr_t)(&top)->t_code;
-              for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-                uint8_t *cm = g_jit.vstack[i_1].code_mark;
-                if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                  g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-                }
-              }
-            }
             switch ((int)(&s)->kind) {
               case RK_ABS64: case RK_WORD: {
                 uint64_t v = (uint64_t)(uintptr_t)(&top)->t_code + (uint64_t)(int64_t)(&s)->add;
@@ -88143,16 +87569,6 @@ static void emit_gtree_node(GuardTree *gt, int *idxs, int count, uint8_t *miss_c
         }
         case H_BAIL: {
           if ((&top)->b_code != NULL) {
-            if ((g_jit.vsp > (uint32_t)0) && ((&s)->insn != NULL) && ((&top)->b_code != NULL)) {
-              uintptr_t si_u = (uintptr_t)(&s)->insn;
-              uintptr_t tg_u = (uintptr_t)(&top)->b_code;
-              for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-                uint8_t *cm = g_jit.vstack[i_1].code_mark;
-                if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                  g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-                }
-              }
-            }
             switch ((int)(&s)->kind) {
               case RK_ABS64: case RK_WORD: {
                 uint64_t v = (uint64_t)(uintptr_t)(&top)->b_code + (uint64_t)(int64_t)(&s)->add;
@@ -88207,16 +87623,6 @@ static void emit_gtree_node(GuardTree *gt, int *idxs, int count, uint8_t *miss_c
         }
         case H_BAIL2: {
           if ((&top)->b2_code != NULL) {
-            if ((g_jit.vsp > (uint32_t)0) && ((&s)->insn != NULL) && ((&top)->b2_code != NULL)) {
-              uintptr_t si_u = (uintptr_t)(&s)->insn;
-              uintptr_t tg_u = (uintptr_t)(&top)->b2_code;
-              for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-                uint8_t *cm = g_jit.vstack[i_1].code_mark;
-                if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                  g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-                }
-              }
-            }
             switch ((int)(&s)->kind) {
               case RK_ABS64: case RK_WORD: {
                 uint64_t v = (uint64_t)(uintptr_t)(&top)->b2_code + (uint64_t)(int64_t)(&s)->add;
@@ -88300,16 +87706,6 @@ static void emit_gtree_node(GuardTree *gt, int *idxs, int count, uint8_t *miss_c
   }
   emit_gtree_node(gt, left, nl, miss_code);
   Site rs = right_site;
-  if ((g_jit.vsp > (uint32_t)0) && ((&rs)->insn != NULL) && (g_jit.code_cur != NULL)) {
-    uintptr_t si_u = (uintptr_t)(&rs)->insn;
-    uintptr_t tg_u = (uintptr_t)g_jit.code_cur;
-    for (uint32_t i = (uint32_t)0; i < g_jit.vsp; i++) {
-      uint8_t *cm = g_jit.vstack[i].code_mark;
-      if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-        g_jit.vstack[i].ext_refs = (uint8_t)1;
-      }
-    }
-  }
   switch ((int)(&rs)->kind) {
     case RK_ABS64: case RK_WORD: {
       uint64_t v = (uint64_t)(uintptr_t)g_jit.code_cur + (uint64_t)(int64_t)(&rs)->add;
@@ -88595,16 +87991,6 @@ static void *resolve_gtree(StubInfo *si, JitState *sjs, Val *regs, Val *fp, doub
     ubuf_flush();
     __atomic_thread_fence(__ATOMIC_RELEASE);
     for (int i = 0; i < (int)si->nsites; i++) {
-      if ((g_jit.vsp > (uint32_t)0) && (((i == 0) ? &si->site0 : &si->more_sites[i - 1])->insn != NULL) && (body != NULL)) {
-        uintptr_t si_u = (uintptr_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->insn;
-        uintptr_t tg_u = (uintptr_t)body;
-        for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-          uint8_t *cm = g_jit.vstack[i_1].code_mark;
-          if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-            g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-          }
-        }
-      }
       switch ((int)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->kind) {
         case RK_ABS64: case RK_WORD: {
           uint64_t v = (uint64_t)(uintptr_t)body + (uint64_t)(int64_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->add;
@@ -88850,16 +88236,6 @@ static void *resolve_gtree(StubInfo *si, JitState *sjs, Val *regs, Val *fp, doub
   uint8_t *tree_code = emit_gtree(gt, ms->code);
   __atomic_thread_fence(__ATOMIC_RELEASE);
   for (int i = 0; i < (int)si->nsites; i++) {
-    if ((g_jit.vsp > (uint32_t)0) && (((i == 0) ? &si->site0 : &si->more_sites[i - 1])->insn != NULL) && (tree_code != NULL)) {
-      uintptr_t si_u = (uintptr_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->insn;
-      uintptr_t tg_u = (uintptr_t)tree_code;
-      for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-        uint8_t *cm = g_jit.vstack[i_1].code_mark;
-        if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-          g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-        }
-      }
-    }
     switch ((int)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->kind) {
       case RK_ABS64: case RK_WORD: {
         uint64_t v = (uint64_t)(uintptr_t)tree_code + (uint64_t)(int64_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->add;
@@ -89051,16 +88427,6 @@ static void *resolve_gtree_miss(StubInfo *si, Val *regs, Val *fp, double *fregs,
     ubuf_flush();
     uint8_t *final_tree = emit_gtree(gt, body_gen);
     __atomic_thread_fence(__ATOMIC_RELEASE);
-    if ((g_jit.vsp > (uint32_t)0) && ((&gt->root_site)->insn != NULL) && (final_tree != NULL)) {
-      uintptr_t si_u = (uintptr_t)(&gt->root_site)->insn;
-      uintptr_t tg_u = (uintptr_t)final_tree;
-      for (uint32_t i = (uint32_t)0; i < g_jit.vsp; i++) {
-        uint8_t *cm = g_jit.vstack[i].code_mark;
-        if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-          g_jit.vstack[i].ext_refs = (uint8_t)1;
-        }
-      }
-    }
     switch ((int)(&gt->root_site)->kind) {
       case RK_ABS64: case RK_WORD: {
         uint64_t v = (uint64_t)(uintptr_t)final_tree + (uint64_t)(int64_t)(&gt->root_site)->add;
@@ -89117,16 +88483,6 @@ static void *resolve_gtree_miss(StubInfo *si, Val *regs, Val *fp, double *fregs,
     tail_si->aux = (uint8_t)fdbl;
     uint8_t *final_tree = emit_gtree(gt, tail_si->code);
     __atomic_thread_fence(__ATOMIC_RELEASE);
-    if ((g_jit.vsp > (uint32_t)0) && ((&gt->root_site)->insn != NULL) && (final_tree != NULL)) {
-      uintptr_t si_u = (uintptr_t)(&gt->root_site)->insn;
-      uintptr_t tg_u = (uintptr_t)final_tree;
-      for (uint32_t i = (uint32_t)0; i < g_jit.vsp; i++) {
-        uint8_t *cm = g_jit.vstack[i].code_mark;
-        if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-          g_jit.vstack[i].ext_refs = (uint8_t)1;
-        }
-      }
-    }
     switch ((int)(&gt->root_site)->kind) {
       case RK_ABS64: case RK_WORD: {
         uint64_t v = (uint64_t)(uintptr_t)final_tree + (uint64_t)(int64_t)(&gt->root_site)->add;
@@ -89328,16 +88684,6 @@ static void *resolve_gtree_miss(StubInfo *si, Val *regs, Val *fp, double *fregs,
   gt->n = (uint8_t)(idx + 1);
   uint8_t *new_tree = emit_gtree(gt, si->code);
   __atomic_thread_fence(__ATOMIC_RELEASE);
-  if ((g_jit.vsp > (uint32_t)0) && ((&gt->root_site)->insn != NULL) && (new_tree != NULL)) {
-    uintptr_t si_u = (uintptr_t)(&gt->root_site)->insn;
-    uintptr_t tg_u = (uintptr_t)new_tree;
-    for (uint32_t i = (uint32_t)0; i < g_jit.vsp; i++) {
-      uint8_t *cm = g_jit.vstack[i].code_mark;
-      if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-        g_jit.vstack[i].ext_refs = (uint8_t)1;
-      }
-    }
-  }
   switch ((int)(&gt->root_site)->kind) {
     case RK_ABS64: case RK_WORD: {
       uint64_t v = (uint64_t)(uintptr_t)new_tree + (uint64_t)(int64_t)(&gt->root_site)->add;
@@ -89496,6 +88842,69 @@ void jit_unlock(void) {
   pthread_mutex_unlock(&g_jit_mu);
 }
 
+static void jit_attach_proto_locked(Proto *q) {
+  if (svm_on != 0) {
+    __atomic_store_n(&q->entry, (void *)svm_thread(q), __ATOMIC_RELEASE);
+    return;
+  }
+  if (jit_ready == 0) {
+    return;
+  }
+  JitState k;
+  entry_key(&k, q, NULL);
+  StubInfo *si = new_stub(SK_ENTRY, &k);
+  si->entry_proto = q;
+  __atomic_store_n(&q->entry, (void *)si->code, __ATOMIC_RELEASE);
+}
+
+Proto *jit_install_candidate_locked(Proto *head_proto, const QPeCtx *ctx, Proto *cand, int ver_cap) {
+  if (cand == NULL) {
+    return NULL;
+  }
+  if ((head_proto != NULL) && (ctx != NULL)) {
+    Proto *existing = qpe_cache_lookup(head_proto, ctx);
+    if (existing != NULL) {
+      asm_proto_free_private(cand);
+      return existing;
+    }
+    if ((ver_cap <= 0) || (qpe_cache_len(head_proto) >= ver_cap)) {
+      asm_proto_free_private(cand);
+      return NULL;
+    }
+  }
+  if (qpe_get_fail_stage() == 3) {
+    asm_proto_free_private(cand);
+    return NULL;
+  }
+  Proto *pub = asm_proto_publish(cand);
+  if (pub == NULL) {
+    return NULL;
+  }
+  jit_attach_proto_locked(pub);
+  if ((head_proto != NULL) && (ctx != NULL)) {
+    qpe_cache_insert(head_proto, ctx, pub, ver_cap);
+  }
+  return pub;
+}
+
+Proto *jit_install_candidate(Proto *head_proto, const QPeCtx *ctx, Proto *cand, int ver_cap) {
+  if (cand == NULL) {
+    return NULL;
+  }
+  if ((svm_on != 0) || (jit_ready == 0)) {
+    return jit_install_candidate_locked(head_proto, ctx, cand, ver_cap);
+  }
+  Proto *res = NULL;
+  pthread_mutex_t *mp = &g_jit_mu;
+  pthread_mutex_lock(mp);
+  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+  t_unwind = &unw;
+  res = jit_install_candidate_locked(head_proto, ctx, cand, ver_cap);
+  t_unwind = unw.prev;
+  pthread_mutex_unlock(mp);
+  return res;
+}
+
 static void *resolve_revisit(StubInfo *si, Val *regs, Val *fp, double *fregs, uint64_t t0_) {
   (void)regs; (void)fp; (void)fregs;
   VEntry *v0 = (VEntry *)si->vhead;
@@ -89503,16 +88912,6 @@ static void *resolve_revisit(StubInfo *si, Val *regs, Val *fp, double *fregs, ui
   if ((v0 == NULL) || ((int)v0->loop_ver >= LOOP_MAX_VER) || (pe_budget == 0) || (jit_nocycle != 0) || (jit_nofacts != 0) || (jit_profile != 0) || (g_multithreaded != 0) || (is_lazy() == 0)) {
     uint8_t *dst = ((v0 != NULL) && (v0->cycle_code != NULL)) ? v0->cycle_code : si->fallback;
     for (int i = 0; i < (int)si->nsites; i++) {
-      if ((g_jit.vsp > (uint32_t)0) && (((i == 0) ? &si->site0 : &si->more_sites[i - 1])->insn != NULL) && (dst != NULL)) {
-        uintptr_t si_u = (uintptr_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->insn;
-        uintptr_t tg_u = (uintptr_t)dst;
-        for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-          uint8_t *cm = g_jit.vstack[i_1].code_mark;
-          if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-            g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-          }
-        }
-      }
       switch ((int)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->kind) {
         case RK_ABS64: case RK_WORD: {
           uint64_t v = (uint64_t)(uintptr_t)dst + (uint64_t)(int64_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->add;
@@ -89570,16 +88969,6 @@ static void *resolve_revisit(StubInfo *si, Val *regs, Val *fp, double *fregs, ui
       uint8_t *vc = loop_try_vec_plain(v0);
       if (vc != NULL) {
         for (int i = 0; i < (int)si->nsites; i++) {
-          if ((g_jit.vsp > (uint32_t)0) && (((i == 0) ? &si->site0 : &si->more_sites[i - 1])->insn != NULL) && (v0->code != NULL)) {
-            uintptr_t si_u = (uintptr_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->insn;
-            uintptr_t tg_u = (uintptr_t)v0->code;
-            for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-              uint8_t *cm = g_jit.vstack[i_1].code_mark;
-              if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-              }
-            }
-          }
           switch ((int)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->kind) {
             case RK_ABS64: case RK_WORD: {
               uint64_t v = (uint64_t)(uintptr_t)v0->code + (uint64_t)(int64_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->add;
@@ -89637,16 +89026,6 @@ static void *resolve_revisit(StubInfo *si, Val *regs, Val *fp, double *fregs, ui
     v0->loop_ver = (uint16_t)LOOP_MAX_VER;
     uint8_t *fb = (v0->cycle_code != NULL) ? v0->cycle_code : si->fallback;
     for (int i = 0; i < (int)si->nsites; i++) {
-      if ((g_jit.vsp > (uint32_t)0) && (((i == 0) ? &si->site0 : &si->more_sites[i - 1])->insn != NULL) && (fb != NULL)) {
-        uintptr_t si_u = (uintptr_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->insn;
-        uintptr_t tg_u = (uintptr_t)fb;
-        for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-          uint8_t *cm = g_jit.vstack[i_1].code_mark;
-          if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-            g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-          }
-        }
-      }
       switch ((int)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->kind) {
         case RK_ABS64: case RK_WORD: {
           uint64_t v = (uint64_t)(uintptr_t)fb + (uint64_t)(int64_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->add;
@@ -89699,6 +89078,7 @@ static void *resolve_revisit(StubInfo *si, Val *regs, Val *fp, double *fregs, ui
     g_jit.st.ns = g_jit.st.ns + (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec - t0_;
     return (void *)fb;
   }
+  QPeBudget bud = qir_budget_from(pe_budget);
   JitState vjs;
   js_unpack(&vjs, v0->snap);
   QPeCtx ctx = {0};
@@ -89706,14 +89086,17 @@ static void *resolve_revisit(StubInfo *si, Val *regs, Val *fp, double *fregs, ui
   uint32_t h_idx = (uint32_t)si->aux_val;
   if ((qpe_build_ctx_from_js(&vjs, &ctx) != 0) && (v0->proto != NULL)) {
     fused = qpe_cache_lookup(v0->proto, &ctx);
-    if (fused == NULL) {
+    if ((fused == NULL) && (qpe_cache_len(v0->proto) < bud.ver_cap)) {
       if ((h_idx >= g_jit.vsp) || (g_jit.vstack[h_idx].ve != (void *)v0)) {
         if (vstack_lookup_cycle(v0->proto, &ctx, &h_idx) == 0) {
           h_idx = g_jit.vsp;
         }
       }
       if (h_idx < g_jit.vsp) {
-        fused = qir_fuse_cycle(v0->proto, &ctx, g_jit.vstack, h_idx, g_jit.vsp, qir_budget_from(pe_budget));
+        Proto *cand = qir_fuse_cycle(v0->proto, &ctx, g_jit.vstack, h_idx, g_jit.vsp, bud);
+        if (cand != NULL) {
+          fused = jit_install_candidate_locked(v0->proto, &ctx, cand, bud.ver_cap);
+        }
       }
     }
   }
@@ -89727,161 +89110,115 @@ static void *resolve_revisit(StubInfo *si, Val *regs, Val *fp, double *fregs, ui
       fjs.v[i] = v_reg(i, fk_any());
     }
     uint8_t *entry = (uint8_t *)fused->entry;
-    int can_rewind = (int)((h_idx < g_jit.vsp) && (g_jit.vstack[h_idx].ve == (void *)v0) && (g_jit.vstack[h_idx].code_mark != NULL) && (g_jit.vstack[h_idx].code_mark == v0->code) && (g_jit.vstack[h_idx].code_mark >= g_jit.code_base) && (g_jit.vstack[h_idx].code_mark < g_jit.code_cur) && (g_jit.non_tail_calls == g_jit.vstack[h_idx].call_mark) && (g_jit.vstack[h_idx].ext_refs == (uint8_t)0));
-    if (can_rewind != 0) {
-      uint8_t *old_cur = g_jit.code_cur;
-      uint8_t *h_mark = g_jit.vstack[h_idx].code_mark;
-      for (int32_t i = (int32_t)0; i < g_jit.vmap.entries.len; i++) {
-        VMapEntry *me = &g_jit.vmap.entries.data[i];
-        if ((me->state != (uint8_t)0) && (me->val != NULL) && (me->val != v0)) {
-          VEntry *dve = me->val;
-          if ((dve->code != NULL) && (dve->code >= h_mark) && (dve->code < old_cur)) {
-            dve->code = NULL;
-            dve->cycle_code = NULL;
+    if (needs_edge_reconcile(&vjs, &fjs) != 0) {
+      ubuf_flush();
+      if ((g_jit.emit_target == (uint8_t)EMIT_REAL) && (jit_tier == 0)) {
+        uint8_t *p = (&g_jit.code_cur)[0];
+        int pad = (int)(((uint64_t)64 - ((uint64_t)(uintptr_t)p & (uint64_t)63)) & (uint64_t)63);
+        if ((p + pad + 64) > g_jit.code_end) {
+          fatal("code arena full");
+        }
+        while (pad > 0) {
+          int k = (pad > 9) ? 9 : pad;
+          switch (k) {
+            case 1: {
+              p[0] = (uint8_t)144;
+              break;
+            }
+            case 2: {
+              p[0] = (uint8_t)102;
+              p[1] = (uint8_t)144;
+              break;
+            }
+            case 3: {
+              p[0] = (uint8_t)15;
+              p[1] = (uint8_t)31;
+              p[2] = (uint8_t)0;
+              break;
+            }
+            case 4: {
+              p[0] = (uint8_t)15;
+              p[1] = (uint8_t)31;
+              p[2] = (uint8_t)64;
+              p[3] = (uint8_t)0;
+              break;
+            }
+            case 5: {
+              p[0] = (uint8_t)15;
+              p[1] = (uint8_t)31;
+              p[2] = (uint8_t)68;
+              p[3] = (uint8_t)0;
+              p[4] = (uint8_t)0;
+              break;
+            }
+            case 6: {
+              p[0] = (uint8_t)102;
+              p[1] = (uint8_t)15;
+              p[2] = (uint8_t)31;
+              p[3] = (uint8_t)68;
+              p[4] = (uint8_t)0;
+              p[5] = (uint8_t)0;
+              break;
+            }
+            case 7: {
+              p[0] = (uint8_t)15;
+              p[1] = (uint8_t)31;
+              p[2] = (uint8_t)128;
+              p[3] = (uint8_t)0;
+              p[4] = (uint8_t)0;
+              p[5] = (uint8_t)0;
+              p[6] = (uint8_t)0;
+              break;
+            }
+            case 8: {
+              p[0] = (uint8_t)15;
+              p[1] = (uint8_t)31;
+              p[2] = (uint8_t)132;
+              p[3] = (uint8_t)0;
+              p[4] = (uint8_t)0;
+              p[5] = (uint8_t)0;
+              p[6] = (uint8_t)0;
+              p[7] = (uint8_t)0;
+              break;
+            }
+            case 9: {
+              p[0] = (uint8_t)102;
+              p[1] = (uint8_t)15;
+              p[2] = (uint8_t)31;
+              p[3] = (uint8_t)132;
+              p[4] = (uint8_t)0;
+              p[5] = (uint8_t)0;
+              p[6] = (uint8_t)0;
+              p[7] = (uint8_t)0;
+              p[8] = (uint8_t)0;
+              break;
+            }
           }
+          p = p + k;
+          pad = pad - k;
+        }
+        (&g_jit.code_cur)[0] = p;
+        if (&g_jit.code_cur == &g_jit.code_cur) {
+          g_jit.tail_valid = (uint8_t)0;
+          g_jit.tail_block_start = p;
         }
       }
-      ubuf_flush();
-      g_jit.code_cur = h_mark;
-      uintptr_t pcv = (uintptr_t)h_mark;
-      while ((g_jit.code_spans.len > (int32_t)0) && (g_jit.code_spans.data[g_jit.code_spans.len - (int32_t)1].lo >= pcv)) {
-        g_jit.code_spans.len = g_jit.code_spans.len - (int32_t)1;
-      }
-      if ((g_jit.code_spans.len > (int32_t)0) && (g_jit.code_spans.data[g_jit.code_spans.len - (int32_t)1].hi > pcv)) {
-        g_jit.code_spans.data[g_jit.code_spans.len - (int32_t)1].hi = pcv;
-      }
-      g_jit.tail_valid = (uint8_t)0;
-      g_jit.tail_block_start = h_mark;
-      g_jit.last_ve = v0;
+      entry = g_jit.code_cur;
       g_jit.ecur = &g_jit.code_cur;
       g_jit.eend = &g_jit.code_end;
-      if (needs_edge_reconcile(&vjs, &fjs) != 0) {
-        entry = h_mark;
-        emit_edge_reconcile(&vjs, &fjs);
-      }
+      emit_edge_reconcile(&vjs, &fjs);
       (void)emit_jmp(fused->entry);
       ubuf_flush();
-    } else {
-      if (needs_edge_reconcile(&vjs, &fjs) != 0) {
-        ubuf_flush();
-        if ((g_jit.emit_target == (uint8_t)EMIT_REAL) && (jit_tier == 0)) {
-          uint8_t *p = (&g_jit.code_cur)[0];
-          int pad = (int)(((uint64_t)64 - ((uint64_t)(uintptr_t)p & (uint64_t)63)) & (uint64_t)63);
-          if ((p + pad + 64) > g_jit.code_end) {
-            fatal("code arena full");
-          }
-          while (pad > 0) {
-            int k = (pad > 9) ? 9 : pad;
-            switch (k) {
-              case 1: {
-                p[0] = (uint8_t)144;
-                break;
-              }
-              case 2: {
-                p[0] = (uint8_t)102;
-                p[1] = (uint8_t)144;
-                break;
-              }
-              case 3: {
-                p[0] = (uint8_t)15;
-                p[1] = (uint8_t)31;
-                p[2] = (uint8_t)0;
-                break;
-              }
-              case 4: {
-                p[0] = (uint8_t)15;
-                p[1] = (uint8_t)31;
-                p[2] = (uint8_t)64;
-                p[3] = (uint8_t)0;
-                break;
-              }
-              case 5: {
-                p[0] = (uint8_t)15;
-                p[1] = (uint8_t)31;
-                p[2] = (uint8_t)68;
-                p[3] = (uint8_t)0;
-                p[4] = (uint8_t)0;
-                break;
-              }
-              case 6: {
-                p[0] = (uint8_t)102;
-                p[1] = (uint8_t)15;
-                p[2] = (uint8_t)31;
-                p[3] = (uint8_t)68;
-                p[4] = (uint8_t)0;
-                p[5] = (uint8_t)0;
-                break;
-              }
-              case 7: {
-                p[0] = (uint8_t)15;
-                p[1] = (uint8_t)31;
-                p[2] = (uint8_t)128;
-                p[3] = (uint8_t)0;
-                p[4] = (uint8_t)0;
-                p[5] = (uint8_t)0;
-                p[6] = (uint8_t)0;
-                break;
-              }
-              case 8: {
-                p[0] = (uint8_t)15;
-                p[1] = (uint8_t)31;
-                p[2] = (uint8_t)132;
-                p[3] = (uint8_t)0;
-                p[4] = (uint8_t)0;
-                p[5] = (uint8_t)0;
-                p[6] = (uint8_t)0;
-                p[7] = (uint8_t)0;
-                break;
-              }
-              case 9: {
-                p[0] = (uint8_t)102;
-                p[1] = (uint8_t)15;
-                p[2] = (uint8_t)31;
-                p[3] = (uint8_t)132;
-                p[4] = (uint8_t)0;
-                p[5] = (uint8_t)0;
-                p[6] = (uint8_t)0;
-                p[7] = (uint8_t)0;
-                p[8] = (uint8_t)0;
-                break;
-              }
-            }
-            p = p + k;
-            pad = pad - k;
-          }
-          (&g_jit.code_cur)[0] = p;
-          if (&g_jit.code_cur == &g_jit.code_cur) {
-            g_jit.tail_valid = (uint8_t)0;
-            g_jit.tail_block_start = p;
-          }
-        }
-        entry = g_jit.code_cur;
-        g_jit.ecur = &g_jit.code_cur;
-        g_jit.eend = &g_jit.code_end;
-        emit_edge_reconcile(&vjs, &fjs);
-        (void)emit_jmp(fused->entry);
-        ubuf_flush();
-      }
     }
     if ((h_idx < g_jit.vsp) && (g_jit.vstack[h_idx].ve == (void *)v0)) {
       QPeCtx *cp = g_jit.vstack[h_idx].ctx;
-      g_jit.vstack[h_idx] = (QVerFrame){ .proto = fused, .ve = (void *)v0, .ctx = cp, .ctx_hash = ctx.hash, .code_mark = entry, .call_mark = g_jit.non_tail_calls, .ext_refs = (uint8_t)0, .fused = (uint8_t)1, ._pad = (uint16_t)0 };
+      g_jit.vstack[h_idx] = (QVerFrame){ .proto = fused, .ve = (void *)v0, .ctx = cp, .ctx_hash = ctx.hash, .fused = (uint8_t)1 };
       g_jit.vsp = h_idx + (uint32_t)1;
     }
     v0->cycle_code = entry;
     v0->flags = v0->flags | (uint8_t)VE_IS_FUNC;
     v0->loop_ver = (uint16_t)LOOP_MAX_VER;
     for (int i = 0; i < (int)v0->in_nsites; i++) {
-      if ((g_jit.vsp > (uint32_t)0) && ((&v0->in_sites[i])->insn != NULL) && (entry != NULL)) {
-        uintptr_t si_u = (uintptr_t)(&v0->in_sites[i])->insn;
-        uintptr_t tg_u = (uintptr_t)entry;
-        for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-          uint8_t *cm = g_jit.vstack[i_1].code_mark;
-          if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-            g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-          }
-        }
-      }
       switch ((int)(&v0->in_sites[i])->kind) {
         case RK_ABS64: case RK_WORD: {
           uint64_t v = (uint64_t)(uintptr_t)entry + (uint64_t)(int64_t)(&v0->in_sites[i])->add;
@@ -89929,16 +89266,6 @@ static void *resolve_revisit(StubInfo *si, Val *regs, Val *fp, double *fregs, ui
       }
     }
     for (int i = 0; i < (int)si->nsites; i++) {
-      if ((g_jit.vsp > (uint32_t)0) && (((i == 0) ? &si->site0 : &si->more_sites[i - 1])->insn != NULL) && (entry != NULL)) {
-        uintptr_t si_u = (uintptr_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->insn;
-        uintptr_t tg_u = (uintptr_t)entry;
-        for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-          uint8_t *cm = g_jit.vstack[i_1].code_mark;
-          if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-            g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-          }
-        }
-      }
       switch ((int)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->kind) {
         case RK_ABS64: case RK_WORD: {
           uint64_t v = (uint64_t)(uintptr_t)entry + (uint64_t)(int64_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->add;
@@ -89995,16 +89322,6 @@ static void *resolve_revisit(StubInfo *si, Val *regs, Val *fp, double *fregs, ui
   v0->loop_ver = (uint16_t)LOOP_MAX_VER;
   uint8_t *fb = (v0->cycle_code != NULL) ? v0->cycle_code : si->fallback;
   for (int i = 0; i < (int)si->nsites; i++) {
-    if ((g_jit.vsp > (uint32_t)0) && (((i == 0) ? &si->site0 : &si->more_sites[i - 1])->insn != NULL) && (fb != NULL)) {
-      uintptr_t si_u = (uintptr_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->insn;
-      uintptr_t tg_u = (uintptr_t)fb;
-      for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-        uint8_t *cm = g_jit.vstack[i_1].code_mark;
-        if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-          g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-        }
-      }
-    }
     switch ((int)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->kind) {
       case RK_ABS64: case RK_WORD: {
         uint64_t v = (uint64_t)(uintptr_t)fb + (uint64_t)(int64_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->add;
@@ -90470,16 +89787,6 @@ void *jit_resolve(void *stub, Val *regs, Val *fp, double *fregs) {
       __atomic_thread_fence(__ATOMIC_RELEASE);
       if ((inplace == 0) || (target != si->site0.insn)) {
         for (int i = 0; i < (int)si->nsites; i++) {
-          if ((g_jit.vsp > (uint32_t)0) && (((i == 0) ? &si->site0 : &si->more_sites[i - 1])->insn != NULL) && (target != NULL)) {
-            uintptr_t si_u = (uintptr_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->insn;
-            uintptr_t tg_u = (uintptr_t)target;
-            for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-              uint8_t *cm = g_jit.vstack[i_1].code_mark;
-              if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-              }
-            }
-          }
           switch ((int)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->kind) {
             case RK_ABS64: case RK_WORD: {
               uint64_t v = (uint64_t)(uintptr_t)target + (uint64_t)(int64_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->add;
@@ -91143,16 +90450,6 @@ void *jit_resolve(void *stub, Val *regs, Val *fp, double *fregs) {
             g_jit.rec_ve = NULL;
             for (int i = 0; i < (int)si->nsites; i++) {
               Site *st = (i == 0) ? &si->site0 : &si->more_sites[i - 1];
-              if ((g_jit.vsp > (uint32_t)0) && (st->insn != NULL) && (target != NULL)) {
-                uintptr_t si_u = (uintptr_t)st->insn;
-                uintptr_t tg_u = (uintptr_t)target;
-                for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-                  uint8_t *cm = g_jit.vstack[i_1].code_mark;
-                  if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                    g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-                  }
-                }
-              }
               switch ((int)st->kind) {
                 case RK_ABS64: case RK_WORD: {
                   uint64_t v = (uint64_t)(uintptr_t)target + (uint64_t)(int64_t)st->add;
@@ -91205,16 +90502,6 @@ void *jit_resolve(void *stub, Val *regs, Val *fp, double *fregs) {
             if (inplace == 0) {
               for (int i = 0; i < (int)si->nsites; i++) {
                 Site *st = (i == 0) ? &si->site0 : &si->more_sites[i - 1];
-                if ((g_jit.vsp > (uint32_t)0) && (st->insn != NULL) && (target != NULL)) {
-                  uintptr_t si_u = (uintptr_t)st->insn;
-                  uintptr_t tg_u = (uintptr_t)target;
-                  for (uint32_t i_1 = (uint32_t)0; i_1 < g_jit.vsp; i_1++) {
-                    uint8_t *cm = g_jit.vstack[i_1].code_mark;
-                    if ((cm != NULL) && (si_u < (uintptr_t)cm) && (tg_u > (uintptr_t)cm)) {
-                      g_jit.vstack[i_1].ext_refs = (uint8_t)1;
-                    }
-                  }
-                }
                 switch ((int)st->kind) {
                   case RK_ABS64: case RK_WORD: {
                     uint64_t v = (uint64_t)(uintptr_t)target + (uint64_t)(int64_t)st->add;
@@ -91268,12 +90555,6 @@ void *jit_resolve(void *stub, Val *regs, Val *fp, double *fregs) {
           }
           if (si->kind == (uint8_t)SK_ENTRY) {
             __atomic_store_n(&si->entry_proto->entry, (void *)target, __ATOMIC_RELEASE);
-            for (uint32_t i = (uint32_t)0; i < g_jit.vsp; i++) {
-              uint8_t *cm = g_jit.vstack[i].code_mark;
-              if ((cm != NULL) && (target != NULL) && (cm < target)) {
-                g_jit.vstack[i].ext_refs = (uint8_t)1;
-              }
-            }
           }
           __atomic_store_n(&si->result, target, __ATOMIC_RELEASE);
           struct timespec t_1;
@@ -91520,7 +90801,6 @@ void jit_init(void) {
   }
   g_jit.vstack_cap = scap;
   g_jit.vsp = (uint32_t)0;
-  g_jit.non_tail_calls = (uint32_t)0;
   g_jit.has_avx2 = (__builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma"));
   g_gc_jit_roots = jit_gc_roots;
   jit_ready = 1;
@@ -91555,11 +90835,7 @@ void jit_attach_proto(Proto *q) {
   pthread_mutex_lock(mp);
   UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
   t_unwind = &unw;
-  JitState k;
-  entry_key(&k, q, NULL);
-  StubInfo *si = new_stub(SK_ENTRY, &k);
-  si->entry_proto = q;
-  q->entry = si->code;
+  jit_attach_proto_locked(q);
   t_unwind = unw.prev;
   pthread_mutex_unlock(mp);
 }
@@ -91592,7 +90868,6 @@ static Val jit_hook_call(ObjClosure *clo, const Val *args, int nargs, Val *fp, u
   for (int i = 0; i < 8; i++) {
     a[i] = (i < nargs) ? pk[i] : V_NIL;
   }
-  g_jit.non_tail_calls = g_jit.non_tail_calls + (uint32_t)1;
   if (jit_tier != 0) {
     Val saved_r7 = g_r7;
     g_r7 = a[7];
@@ -91637,7 +90912,6 @@ Val jit_run_closure(ObjClosure *clo, const Val *args, int nargs) {
   }
   void *ent = __atomic_load_n(&q->entry, __ATOMIC_ACQUIRE);
   Val rv = (uint64_t)0;
-  g_jit.non_tail_calls = g_jit.non_tail_calls + (uint32_t)1;
   if (jit_tier != 0) {
     g_r7 = a[7];
     rv = (Val)((IFunc)vm_dispatch)(dstack, (const uint64_t *)ent, a[0], a[1], a[2], a[3], a[4], a[5], a[6], V_NIL, V_NIL, V_NIL, (double)0, (double)0, (double)0, (double)0, (double)0, (double)0, (double)0, (double)0);
@@ -91676,7 +90950,6 @@ Val jit_run(Program *p) {
   t_call_stack[1].fp = t_data_stack;
   t_call_stack[1].closure = p->entry->closure;
   Val r = (uint64_t)0;
-  g_jit.non_tail_calls = g_jit.non_tail_calls + (uint32_t)1;
   if (jit_tier != 0) {
     g_r7 = V_NIL;
     r = (Val)((IFunc)vm_dispatch)(t_data_stack, (const uint64_t *)p->entry->entry, V_NIL, V_NIL, V_NIL, V_NIL, V_NIL, V_NIL, V_NIL, V_NIL, V_NIL, V_NIL, (double)0, (double)0, (double)0, (double)0, (double)0, (double)0, (double)0, (double)0);
@@ -91716,7 +90989,6 @@ int jit_resolve_frame(const void *sp, int *cursor, uintptr_t tier1_ip, const Pro
   uintptr_t hi0 = (uintptr_t)g_jit.code_cur;
   uintptr_t slo = (uintptr_t)g_jit.stub_base;
   uintptr_t shi = (uintptr_t)g_jit.stub_cur;
-  g_jit.non_tail_calls = g_jit.non_tail_calls + (uint32_t)1;
   if (jit_tier != 0) {
     if ((tier1_ip >= lo0) && (tier1_ip < hi0)) {
       uintptr_t sf_a = tier1_ip;

@@ -388,8 +388,7 @@ fun emit_ctx () = c.within do
     emit_target = u8,
     vstack = ptr QVerFrame,
     vsp = u32,
-    vstack_cap = u32,
-    non_tail_calls = u32
+    vstack_cap = u32
   ]
 
   var pthread_mutex_t g_jit_mu = PTHREAD_MUTEX_INITIALIZER

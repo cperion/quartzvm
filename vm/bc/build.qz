@@ -43,7 +43,7 @@ c.unit bc_build = do
     lits = Lits,
     nmap = Ints,
     proto = ptr Proto,
-    shell = int, linked = int, vararg = int, over = int,
+    shell = int, linked = int, vararg = int, over = int, priv = int,
     lend = arr int 16, nlend = int,
     decl_span = u64, decl_line = u32, body_len = u32,
     loc_dbg = ptr LocalDbg, nloc_dbg = int
@@ -65,6 +65,7 @@ c.unit bc_build = do
   var Globals   g_gl = [ names = [ data = null, len = 0, cap = 0, stk = i32 (-1) ], gconst = [ data = null, len = 0, cap = 0, stk = i32 (-1) ], gonce = [ data = null, len = 0, cap = 0, stk = i32 (-1) ],
                          index = [ entries = [ data = null, len = 0, cap = 0, stk = i32 (-1) ], used = u32 0 ] ]
   var FnSrcs    g_fns       = [ data = null, len = 0, cap = 0, stk = i32 (-1) ]
+  var u64       g_priv_seq  = u64 0
   var MetaObjs  g_meta_objs = [ data = null, len = 0, cap = 0, stk = i32 (-1) ]
   var ProtoPool g_proto_pool = [ pages = [ data = null, len = 0, cap = 0, stk = i32 (-1) ], len = 0, stk = -1 ]
   var pthread_mutex_t g_proto_mu = PTHREAD_MUTEX_INITIALIZER
@@ -321,7 +322,7 @@ c.unit bc_build = do
 
   export fun asm_find_fn(name: cstr): int =
     for i in range(i32 0, g_fns.len) do
-      if g_fns.data[i].name[0] == name[0] and strcmp(g_fns.data[i].name, name) == 0 then return int i end
+      if g_fns.data[i].priv == 0 and g_fns.data[i].name[0] == name[0] and strcmp(g_fns.data[i].name, name) == 0 then return int i end
     end
     -1
   end
@@ -1299,7 +1300,7 @@ c.unit bc_build = do
     if P.entry.nargs != u8 0 then die "entry function must take 0 args" end
     if P.entry.nupv  != u8 0 then die "entry function must take 0 upvs" end
     for i in range(i32 0, g_fns.len) do
-      if g_fns.data[i].shell != 0 then die("function '%s' declared but never defined", g_fns.data[i].name) end
+      if g_fns.data[i].priv == 0 and g_fns.data[i].shell != 0 then die("function '%s' declared but never defined", g_fns.data[i].name) end
     end
     compute_shape_pure ()
     P.nsyms = sym_count ()
@@ -1368,6 +1369,157 @@ c.unit bc_build = do
     if p.closure == null then p.closure = closure_new p end
     jit_attach_proto p
     p
+  end
+
+  static fun priv_init_fnsrc(f: ptr FnSrc, nm: cstr, nargs: int, nupv: int, vararg: int, over: int, priv: int): void =
+    memset(f, 0, sizeof FnSrc)
+    f.items.stk    = i32 (-1)
+    f.labels.stk   = i32 (-1)
+    f.lbl_item.stk = i32 (-1)
+    f.lits.stk     = i32 (-1)
+    f.nmap.stk     = i32 (-1)
+    snprintf(f.name, sizeof (f.name), "%s", nm)
+    f.nargs = nargs; f.nupv = nupv; f.vararg = vararg; f.over = over; f.priv = priv
+  end
+
+  export fun asm_fn_open_private(base_name: cstr, nargs: int, nupv: int, vararg: int, over: int): int =
+    g_priv_seq = g_priv_seq + u64 1
+    var (arr char 40) nm = zero
+    let bn = select(base_name != null and base_name[0] != char 0, base_name, cstr "fn")
+    snprintf(nm, sizeof nm, "%.24s__p%lld", bn, llong (i64 g_priv_seq))
+    for i in range(i32 0, g_fns.len) do
+      if g_fns.data[i].priv == 2 then
+        priv_init_fnsrc(ref (g_fns.data[i]), nm, nargs, nupv, vararg, over, 1)
+        return int i
+      end
+    end
+    var FnSrc z = zero
+    priv_init_fnsrc(ref z, nm, nargs, nupv, vararg, over, 1)
+    let id = int (g_fns.len)
+    g_fns:push z
+    id
+  end
+
+  export fun asm_fn_open_fresh(base_name: cstr, nargs: int, nupv: int, vararg: int, over: int): int =
+    g_priv_seq = g_priv_seq + u64 1
+    var (arr char 40) nm = zero
+    let bn = select(base_name != null and base_name[0] != char 0, base_name, cstr "fn")
+    snprintf(nm, sizeof nm, "%.24s__s%lld", bn, llong (i64 g_priv_seq))
+    let id = alloc_new_fn nm
+    let f = ref (g_fns.data[id])
+    f.nargs = nargs; f.nupv = nupv; f.vararg = vararg; f.over = over
+    f.shell = 0; f.linked = 0; f.priv = 0
+    asm_fn_make_proto id
+    id
+  end
+
+  export fun asm_fn_discard_private(fid: int): void =
+    if fid < 0 or fid >= int (g_fns.len) or g_fns.data[fid].priv != 1 then return end
+    let f = ref (g_fns.data[fid])
+    f.items:free (); f.items.stk = i32 (-1)
+    f.labels:free (); f.labels.stk = i32 (-1)
+    f.lbl_item:free (); f.lbl_item.stk = i32 (-1)
+    f.lits:free (); f.lits.stk = i32 (-1)
+    f.nmap:free (); f.nmap.stk = i32 (-1)
+    if f.loc_dbg != null then free (f.loc_dbg); f.loc_dbg = null; f.nloc_dbg = 0 end
+    f.proto = null
+    f.priv = 2
+    for g_fns.len > i32 0 and g_fns.data[g_fns.len - i32 1].priv == 2 do
+      g_fns.len = g_fns.len - i32 1
+    end
+  end
+
+  export fun asm_fn_is_private(fid: int): int =
+    if fid < 0 or fid >= int (g_fns.len) then return 0 end
+    int (g_fns.data[fid].priv == 1)
+  end
+
+  export fun asm_fn_nupv(fid: int): u8 =
+    if fid < 0 or fid >= int (g_fns.len) then return u8 0 end
+    u8 (g_fns.data[fid].nupv)
+  end
+
+  export fun asm_fn_visit_lits(fid: int, visit: ptr (fun (Val): void)): void =
+    if fid < 0 or fid >= int (g_fns.len) or visit == null then return end
+    let f = ref (g_fns.data[fid])
+    for k in range(i32 0, f.lits.len) do
+      if f.lits.data[k].kind == 0 and is_ptr (f.lits.data[k].v) then visit (f.lits.data[k].v) end
+    end
+  end
+
+  export fun asm_proto_free_private(p: ptr Proto): void =
+    if p == null then return end
+    if p.code != null then free (p.code) end
+    if p.consts != null then free (p.consts) end
+    if p.lmark != null then free (p.lmark) end
+    if p.depth != null then free (p.depth) end
+    if p.leader != null then free (p.leader) end
+    if p.nver != null then free (p.nver) end
+    if p.live != null then free (p.live) end
+    if p.ret_live != null then free (p.ret_live) end
+    if p.loc_live != null then free (p.loc_live) end
+    if p.clo_live != null then free (p.clo_live) end
+    if p.dbg != null then
+      let d = p.dbg
+      if d.pc_rel != null then free (d.pc_rel) end
+      if d.ext_spans != null then free (d.ext_spans) end
+      if d.gen_span != null then free (d.gen_span) end
+      if d.locals != null then free (d.locals) end
+      free d
+    end
+    if p.qir != null then qir_free_proto (p.qir) end
+    free p
+  end
+
+  export fun asm_fn_link_private(fid: int, nlocals: int): ptr Proto =
+    if fid < 0 or fid >= int (g_fns.len) then return null end
+    let f = ref (g_fns.data[fid])
+    if f.linked != 0 then return null end
+    f.linked = 1
+    f.nlocals = nlocals
+    for j in range(i32 0, f.labels.len) do
+      let slot = f.labels.data[j].id
+      if f.lbl_item.data[slot] < 0 and f.labels.data[j].name[0] != char 0 then return null end
+    end
+    let p = (ptr Proto) (calloc(usize 1, sizeof Proto))
+    oom_check p
+    snprintf(p.name, sizeof (p.name), "%s", f.name)
+    p.nargs = u8 (f.nargs); p.nlocals = u8 (f.nlocals); p.nupv = u8 (f.nupv)
+    p.vararg = u8 (f.vararg); p.over = u8 (f.over)
+    thread_jumps f
+    pb_layout(f.items.data, int (f.items.len), f.lbl_item.data, int (f.lbl_item.len), ref (p.code), ref (p.ncode))
+    if p.ncode == u32 0 then
+      asm_proto_free_private p
+      return null
+    end
+    link_lmarks(f, p)
+    p.nconsts = u32 (f.lits.len)
+    p.consts = (ptr Val) (calloc(usize (p.nconsts + u32 1), sizeof Val))
+    oom_check (p.consts)
+    for k in range(u32 0, p.nconsts) do p.consts[k] = resolve_lit (ref (f.lits.data[k])) end
+    build_proto_dbg(p, f)
+    bc_verify_proto(p, P.nglobals)
+    p
+  end
+
+  -- Single publication boundary for private candidates. Lock order: `g_jit_mu -> g_proto_mu`.
+  export fun asm_proto_publish(p: ptr Proto): ptr Proto =
+    if p == null then return null end
+    var (ptr Proto) pub = null
+    with_lock (ref g_proto_mu):
+      pub = g_proto_pool:alloc ()
+      pub[0] = p[0]
+      add_proto_locked pub
+      if pub.vararg != u8 0 then P.has_vararg = u8 1 end
+      if pub.mutates_upv != u8 0 then P.upv_immutable = u8 0 end
+    end
+    if pub.closure == null then
+      with_immortal:
+        pub.closure = closure_new pub
+      end
+    end
+    free p
+    pub
   end
 end
 
