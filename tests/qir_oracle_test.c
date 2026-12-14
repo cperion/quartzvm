@@ -292,6 +292,70 @@ static const char* ORACLE_QZ_SRC =
   "  x * 10000 + y * 1000 + z * 100 + (p + q + r) * 10 + acc\n"
   "end\n"
   "\n"
+  "fun p4_w1(x) =\n  let p = [ a = 10, b = x ]\n  p.a + p.b\nend\n"
+  "fun p4_w2() =\n  let a = [ x = 1 ]\n  let b = a\n  b.x = 42\n  a.x\nend\n"
+  "fun p4_w3(x) =\n  let a = [ x = x ]\n  let b = [ inner = a ]\n  b.inner.x\nend\n"
+  "fun p4_w4(x) =\n  let p = [ x = x ]\n  return p, p\nend\n"
+  "fun p4_w5(x) =\n  fun add_k y = x + y\n  let f = add_k\n  f 10\nend\n"
+  "fun p4_w6(x, fn) =\n  let p = [ x = x ]\n  fn p\n  p.x\nend\n"
+  "type PlainBox = [ x = int ]\n"
+  "fun p4_fwd_plain(p: PlainBox, a) =\n  p.x = a + 1\n  p.x * 2\nend\n"
+  "fun p4_fwd_inval(p: PlainBox, a, fn) =\n  p.x = a + 1\n  fn p\n  p.x * 2\nend\n"
+  "fun p4_self_tbl(x) =\n  let a = [ v = x ]\n  a.self = a\n  a\nend\n"
+  "fun p4_mut_bump(t) =\n  t.x = t.x + 100\nend\n"
+  "fun p4_cyc(x) =\n  let t = [ v = x ]\n  fun f() = t.v\n  t.fn = f\n  f\nend\n"
+  "fun p4_join_grow_clo(flag, x) =\n"
+  "  let g = grow.i32 ()\n  g:push x\n  fun inc1(v) = v + x\n  var k = 0\n  if flag then\n"
+  "    g:push (x + 1)\n"
+  "    k = g.len\n"
+  "  else\n"
+  "    k = inc1 10\n"
+  "  end\n"
+  "  k + g[0]\n"
+  "end\n"
+  "fun p4_nested_ret(a, b, t, fn) =\n"
+  "  if a then\n"
+  "    if b then return 1\n"
+  "    else fn t; return 2 end\n"
+  "  else\n"
+  "    fn t\n"
+  "    return 3\n"
+  "  end\n"
+  "end\n"
+  "fun p4_nested_ret_use(a, b, fn) =\n"
+  "  let v1 = [ x = 10 ]\n"
+  "  let r = p4_nested_ret(a, b, v1, fn)\n"
+  "  v1.x + r\n"
+  "end\n"
+  "fun case_phase4_mem() =\n"
+  "  let w1 = p4_w1 7\n"
+  "  let w2 = p4_w2 ()\n"
+  "  let w3 = p4_w3 9\n"
+  "  let r4a, r4b = p4_w4 5\n"
+  "  let r4c, r4d = p4_w4 5\n"
+  "  let w4 = if (r4a == r4b) and not (r4a == r4c) and r4a.x == 5 then 1 else 0 end\n"
+  "  let w5 = p4_w5 15\n"
+  "  let w6 = p4_w6(12, p4_mut_bump)\n"
+  "  let t = PlainBox [ x = 0 ]\n"
+  "  let f1 = p4_fwd_plain(t, 4)\n"
+  "  let f2 = p4_fwd_inval(t, 4, p4_mut_bump)\n"
+  "  let gf = grow.f64 ()\n  gf:push 3; gf:push 4.5\n"
+  "  let gu = grow.u8 ()\n  gu:push 257; gu[0] = gu[0] + 512\n"
+  "  let st = p4_self_tbl 33\n"
+  "  let sc_sum = if st.self == st then st.v else 0 end\n"
+  "  var s0_acc = 0\n"
+  "  var si = 0\n"
+  "  for si < 4 do\n"
+  "    let box = [ v = si * 3 ]\n"
+  "    s0_acc = s0_acc + box.v\n"
+  "    si = si + 1\n"
+  "  end\n"
+  "  let j1 = p4_join_grow_clo(t.x > 0, 5)\n"
+  "  let j2 = p4_join_grow_clo(t.x < 0, 5)\n"
+  "  let nr = p4_nested_ret_use(t.x > 0, t.x > 0, p4_mut_bump) + p4_nested_ret_use(t.x > 0, t.x < 0, p4_mut_bump) + p4_nested_ret_use(t.x < 0, t.x > 0, p4_mut_bump)\n"
+  "  w1 + w2 + w3 + w4 * 1000 + w5 + w6 + f1 + f2 + int (gf[0] + gf[1]) + gu[0] + sc_sum + s0_acc + j1 + j2 + nr\n"
+  "end\n"
+  "\n"
   "fun mk_box(v) = BoxM [ v = v ]\n"
   "fun ref_add(a, b) = a + b\n"
   "fun ref_swap_sub(a) = 10 - a\n"
@@ -300,7 +364,9 @@ static const char* ORACLE_QZ_SRC =
   "let oracle_keep = [\n"
   "  case_arith, case_ctrl, case_tables, case_chain, case_grows,\n"
   "  case_closures, case_multi_ret, case_types, case_hooks_ops, case_hooks_iter,\n"
-  "  case_empty_if, case_early_ret, case_nested_ctrl, case_multi_nrets,\n"
+  "  case_empty_if, case_early_ret, case_nested_ctrl, case_multi_nrets, case_phase4_mem,\n"
+  "  p4_w1, p4_w2, p4_w3, p4_w4, p4_w5, p4_w6, p4_fwd_plain, p4_fwd_inval, p4_self_tbl,\n"
+  "  p4_mut_bump, p4_cyc, p4_join_grow_clo, p4_nested_ret, p4_nested_ret_use,\n"
   "  mk_box, ref_add, ref_swap_sub, ref_const_add\n"
   "]\n"
   "if (@.args).len > 9999 then print oracle_keep end\n";
@@ -444,6 +510,84 @@ static void run_handler_pe_demo(Program* prog) {
   printf("qir_handler_pe_demo: 4/4 Wordcode-handler QIR PE + W32 wrapping cases passed OK\n");
 }
 
+static uint32_t count_qir_op(const ProtoQir* pq, uint8_t op) {
+  if (!pq || !pq->nodes) return 0;
+  uint32_t c = 0;
+  for (uint32_t i = 0; i < pq->nnodes; i++) {
+    if (pq->nodes[i].op == op) c++;
+  }
+  return c;
+}
+
+static void run_phase4_memory_tests(Program* prog, int use_pe) {
+  const char* names[] = { "p4_w1", "p4_w2", "p4_w3", "p4_w4", "p4_w5", "p4_w6", "p4_fwd_plain", "p4_fwd_inval", "p4_self_tbl", "p4_cyc" };
+  Proto* ps[10];
+  for (int i = 0; i < 10; i++) {
+    ps[i] = find_proto_by_name(prog, names[i]);
+    if (!ps[i] || !ps[i]->qir) {
+      fprintf(stderr, "FAIL phase4: missing proto %s\n", names[i]);
+      exit(1);
+    }
+  }
+  if (use_pe) {
+    /* 1. Structural assertions on PE residual QIR for §6.3 worked cases + forwarding */
+    if (count_qir_op(ps[0]->qir, Q_NEWOBJ) != 0 || count_qir_op(ps[0]->qir, Q_GETF) != 0 ||
+        count_qir_op(ps[0]->qir, Q_SETF) != 0) {
+      fprintf(stderr, "FAIL phase4 p4_w1 allocated/loaded unexpectedly (newobj=%u getf=%u setf=%u)\n",
+              count_qir_op(ps[0]->qir, Q_NEWOBJ), count_qir_op(ps[0]->qir, Q_GETF), count_qir_op(ps[0]->qir, Q_SETF));
+      exit(1);
+    }
+    if (count_qir_op(ps[1]->qir, Q_NEWOBJ) != 0) {
+      fprintf(stderr, "FAIL phase4 p4_w2 allocated unexpectedly (newobj=%u)\n", count_qir_op(ps[1]->qir, Q_NEWOBJ));
+      exit(1);
+    }
+    if (count_qir_op(ps[2]->qir, Q_NEWOBJ) != 0 || count_qir_op(ps[2]->qir, Q_GETF) != 0) {
+      fprintf(stderr, "FAIL phase4 p4_w3 allocated/loaded unexpectedly (newobj=%u getf=%u)\n",
+              count_qir_op(ps[2]->qir, Q_NEWOBJ), count_qir_op(ps[2]->qir, Q_GETF));
+      exit(1);
+    }
+    if (count_qir_op(ps[3]->qir, Q_NEWOBJ) != 1) {
+      fprintf(stderr, "FAIL phase4 p4_w4 expected exactly 1 Q_NEWOBJ, got %u\n", count_qir_op(ps[3]->qir, Q_NEWOBJ));
+      exit(1);
+    }
+    if (count_qir_op(ps[4]->qir, Q_NEWCLO) != 0) {
+      fprintf(stderr, "FAIL phase4 p4_w5 allocated closure unexpectedly (newclo=%u)\n", count_qir_op(ps[4]->qir, Q_NEWCLO));
+      exit(1);
+    }
+    if (count_qir_op(ps[5]->qir, Q_NEWOBJ) != 1 || count_qir_op(ps[5]->qir, Q_GETF) != 1) {
+      fprintf(stderr, "FAIL phase4 p4_w6 expected 1 Q_NEWOBJ + 1 Q_GETF after opaque call, got newobj=%u getf=%u\n",
+              count_qir_op(ps[5]->qir, Q_NEWOBJ), count_qir_op(ps[5]->qir, Q_GETF));
+      exit(1);
+    }
+    if (count_qir_op(ps[6]->qir, Q_SETF) != 1 || count_qir_op(ps[6]->qir, Q_GETF) != 0) {
+      fprintf(stderr, "FAIL phase4 p4_fwd_plain expected 1 Q_SETF + 0 Q_GETF (forwarding), got setf=%u getf=%u\n",
+              count_qir_op(ps[6]->qir, Q_SETF), count_qir_op(ps[6]->qir, Q_GETF));
+      exit(1);
+    }
+    if (count_qir_op(ps[7]->qir, Q_SETF) != 1 || count_qir_op(ps[7]->qir, Q_GETF) != 1) {
+      fprintf(stderr, "FAIL phase4 p4_fwd_inval expected 1 Q_SETF + 1 Q_GETF (invalidation), got setf=%u getf=%u\n",
+              count_qir_op(ps[7]->qir, Q_SETF), count_qir_op(ps[7]->qir, Q_GETF));
+      exit(1);
+    }
+    if (count_qir_op(ps[8]->qir, Q_NEWOBJ) != 1) {
+      fprintf(stderr, "FAIL phase4 p4_self_tbl expected 1 Q_NEWOBJ, got %u\n", count_qir_op(ps[8]->qir, Q_NEWOBJ));
+      exit(1);
+    }
+    printf("qir_phase4_mem: 9/9 structural residual QIR assertions PASSED\n");
+  } else {
+    /* Unrepresentable closure-table cycle from raw QIR declines gracefully with NULL */
+    Proto p_cyc_copy = *ps[9];
+    p_cyc_copy.closure = NULL;
+    ProtoQir* cyc_res = qir_pe_proto_qir(&p_cyc_copy, 256);
+    if (cyc_res != NULL) {
+      fprintf(stderr, "FAIL phase4 p4_cyc expected graceful NULL decline on unrepresentable closure-table cycle\n");
+      qir_free_proto(cyc_res);
+      exit(1);
+    }
+    printf("qir_phase4_cycle: unrepresentable closure-table cycle declined cleanly (NULL) PASSED\n");
+  }
+}
+
 static int run_pass(const char* path, int use_pe, int use_jit, const char* out_path) {
   bc_init();
   gc_init();
@@ -502,11 +646,12 @@ static int run_pass(const char* path, int use_pe, int use_jit, const char* out_p
     }
   }
   if (outf) fclose(outf);
-  if (ncases < 14) {
-    fprintf(stderr, "FAIL: expected >=14 case_* protos, found %d (use_pe=%d use_jit=%d)\n", ncases, use_pe, use_jit);
+  if (ncases < 15) {
+    fprintf(stderr, "FAIL: expected >=15 case_* protos, found %d (use_pe=%d use_jit=%d)\n", ncases, use_pe, use_jit);
     return 1;
   }
   if (use_pe && !use_jit) run_handler_pe_demo(prog);
+  if (!use_jit) run_phase4_memory_tests(prog, use_pe);
   printf("qir_oracle [pe=%d %s]: %d cases checked, %d failed\n", use_pe, use_jit ? "jit" : "svm", ncases, nfails);
   return nfails > 0 ? 1 : 0;
 }
