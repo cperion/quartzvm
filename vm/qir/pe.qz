@@ -5533,6 +5533,52 @@ fun emit_qir_pe () = c.within do
     pe_prune_dead_protos prog
   end
 
+  export fun qir_pe_proto_qir(p: ptr Proto, bud_nodes: int): ptr ProtoQir =
+    if p == null or p.qir == null then return null end
+    let pq = p.qir
+    let gc_extra0 = g_gc_extra_roots
+    pe_clear_state ()
+    pe_init_state(g_prog, 0, 0, 0)
+    g_pe.bud = qir_budget_from bud_nodes
+    g_gc_extra_roots = pe_gc_visit
+    var QBuilder qb = zero
+    qir_b_init(ref qb, u16 (p.nargs))
+    let nslots = int (pq.nslots)
+    var env = (ptr QPeSymVal) (calloc(usize (select(nslots > 0, nslots, 1)), sizeof QPeSymVal))
+    oom_check env
+    for s in range(0, nslots) do env[s] = pe_top_sv (); pe_fresh_def (ref (env[s])) end
+    for k in range(0, int (p.nargs)) do if k < nslots then env[k].rslot = u16 k end end
+    let fr = ref (g_pe.frames[0])
+    memset(fr, 0, sizeof QPeFrame)
+    fr.proto = p; fr.pq = pq; fr.fid = -1; fr.nparams = int (p.nargs)
+    fr.out_qb = ref qb; fr.env = env; fr.env_n = nslots
+    fr.in_tail_pos = 1; fr.clo_sv = pe_top_sv ()
+    g_pe.nframes = 1; g_pe.cur_fr = fr
+    var int term = 0; var int failed = 0
+    with_saved_int (ref t_hook_forbid) 1:
+      with_catch (fun () do
+        pe_walk_range(fr, u32 0, pq.nnodes, ref term)
+      end) (fun () do
+        failed = 1
+      end)
+    end
+    g_pe.nframes = 0; g_pe.cur_fr = null
+    free env
+    var (ptr ProtoQir) res = null
+    if failed == 0 and g_pe.top_bail == u8 0 and g_pe.skip_pe == u8 0 then
+      if qir_thread_next (ref qb) != 0 then
+        var (arr char 256) vmsg = zero
+        if qir_verify(ref qb, p.nconsts, p.nupv, select(g_prog != null, g_prog.nglobals, u32 0), vmsg, sizeof vmsg) != 0 then
+          res = qir_detach_proto(ref qb, p.nargs, p.nargs, p.consts, p.nconsts)
+        end
+      end
+    end
+    qir_b_free (ref qb)
+    pe_clear_state ()
+    g_gc_extra_roots = gc_extra0
+    res
+  end
+
   export fun qir_pe_chunk(entry: ptr Proto, min_pid: int): void =
     if g_prog == null then return end
     for i in range(select(min_pid > 0, min_pid, 0), g_prog.nprotos) do

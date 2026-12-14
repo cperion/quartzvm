@@ -1150,6 +1150,7 @@ let VM_FNS_UPPER = [
   [ "vm_builtin_protos", fun (c.ptr c.int): c.ptr (c.ptr T_Proto) ],
   [ "ffi_parse_clayout_c", fun (c.cstr, c.ptr c.u32, c.ptr c.u8, c.ptr c.u32, c.ptr c.u32, c.int): c.int ],
   [ "qir_pe_program",  fun (c.ptr T_Program): c.void ],
+  [ "qir_pe_proto_qir", fun (c.ptr T_Proto, c.int): c.ptr T_ProtoQir ],
   [ "qir_pe_chunk",    fun (c.ptr T_Proto, c.int): c.void ],
   [ "vm_nl_mark",      fun (): c.ptr c.void ],
   [ "vm_nl_reset",     fun (c.ptr c.void): c.void ],

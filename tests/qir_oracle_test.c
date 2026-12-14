@@ -2,6 +2,7 @@
  * Explicitly sets g_hook_call = NULL during qir_concrete_exec to prove zero jit_hook_call reentry
  * across all QIR op families and all 28 metamethod dispatch paths. */
 #include "vm.h"
+#include "sem_handler_demo.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -199,11 +200,156 @@ static const char* ORACLE_QZ_SRC =
   "  sum\n"
   "end\n"
   "\n"
+  "fun mk_box(v) = BoxM [ v = v ]\n"
+  "fun ref_add(a, b) = a + b\n"
+  "fun ref_swap_sub(a) = 10 - a\n"
+  "fun ref_const_add() = 17 + 25\n"
+  "\n"
   "let oracle_keep = [\n"
   "  case_arith, case_ctrl, case_tables, case_chain, case_grows,\n"
-  "  case_closures, case_multi_ret, case_types, case_hooks_ops, case_hooks_iter\n"
+  "  case_closures, case_multi_ret, case_types, case_hooks_ops, case_hooks_iter,\n"
+  "  mk_box, ref_add, ref_swap_sub, ref_const_add\n"
   "]\n"
   "if (@.args).len > 9999 then print oracle_keep end\n";
+
+static Proto* find_proto_by_name(Program* prog, const char* nm) {
+  for (int i = 0; i < prog->nprotos; i++) {
+    if (prog->protos[i] && strcmp(prog->protos[i]->name, nm) == 0) return prog->protos[i];
+  }
+  return NULL;
+}
+
+static int eq_or_box(Val a, Val b) {
+  if (val_eq_deep(a, b, 0)) return 1;
+  if (val_tag(a) == TG_TABLE && val_tag(b) == TG_TABLE) {
+    Val va = table_get((ObjTable*)AS_PTR(a), FSYM_BOX_V);
+    Val vb = table_get((ObjTable*)AS_PTR(b), FSYM_BOX_V);
+    return val_eq_deep(va, vb, 0);
+  }
+  return 0;
+}
+
+static void check_demo_pair(const char* label, Proto* p_orig, Proto* p_res, Proto* p_ref, const Val* args, int nargs) {
+  Val v_ref = jit_run_closure(p_ref->closure, args, nargs);
+  HookCallFn saved_hc = g_hook_call;
+  g_hook_call = NULL;
+  Val v_orig = qir_concrete_exec(p_orig, args, nargs);
+  Val v_res = qir_concrete_exec(p_res, args, nargs);
+  g_hook_call = saved_hc;
+  if (!eq_or_box(v_orig, v_ref) || !eq_or_box(v_res, v_ref)) {
+    char bo[128], br[128], bx[128];
+    fmt_val(v_orig, bo, sizeof(bo));
+    fmt_val(v_res, br, sizeof(br));
+    fmt_val(v_ref, bx, sizeof(bx));
+    fprintf(stderr, "FAIL handler_pe %s: orig=%s res=%s ref=%s\n", label, bo, br, bx);
+    exit(1);
+  }
+}
+
+static void run_handler_pe_demo(Program* prog) {
+  Proto* p_mk_box = find_proto_by_name(prog, "mk_box");
+  Proto* p_ref_add = find_proto_by_name(prog, "ref_add");
+  Proto* p_ref_swap_sub = find_proto_by_name(prog, "ref_swap_sub");
+  Proto* p_ref_const_add = find_proto_by_name(prog, "ref_const_add");
+  if (!p_mk_box || !p_ref_add || !p_ref_swap_sub || !p_ref_const_add) {
+    fprintf(stderr, "FAIL: missing helper protos in handler PE demo\n");
+    exit(1);
+  }
+
+  /* Case 1: PUSH_R r0; PUSH_R r1; ADD_S; POP_R r2 -> r2 = Q_BIN(PRIM_ADD, r0, r1) */
+  ProtoQir* pq1 = build_demo_wc_add_r0_r1();
+  if (!pq1 || pq1->nnodes != 5) {
+    fprintf(stderr, "FAIL Case 1 orig nnodes=%u\n", pq1 ? pq1->nnodes : 0);
+    exit(1);
+  }
+  Proto p1; memset(&p1, 0, sizeof p1);
+  snprintf(p1.name, sizeof p1.name, "demo_wc_add");
+  p1.nargs = 2; p1.qir = pq1;
+  ProtoQir* res1 = qir_pe_proto_qir(&p1, 256);
+  if (!res1 || res1->nnodes != 2 || res1->nslots != 3 ||
+      res1->nodes[0].op != Q_BIN || res1->nodes[0].flags != PRIM_ADD ||
+      res1->nodes[0].a != 0 || res1->nodes[0].b != 1 || res1->nodes[1].op != Q_RET) {
+    fprintf(stderr, "FAIL Case 1 residual structure unexpected (res1=%p nnodes=%u nslots=%u op0=%u)\n",
+            (void*)res1, res1 ? res1->nnodes : 0, res1 ? res1->nslots : 0, res1 && res1->nnodes ? res1->nodes[0].op : 255);
+    exit(1);
+  }
+  Proto p1r = p1; p1r.qir = res1;
+  {
+    Val a1[2] = { MKINT(3), MKINT(4) };
+    check_demo_pair("add(3,4)", &p1, &p1r, p_ref_add, a1, 2);
+    Val a2[2] = { MKINT(INT32_MAX), MKINT(1) };
+    check_demo_pair("add(INT32_MAX,1)", &p1, &p1r, p_ref_add, a2, 2);
+    Val a3[2] = { MKINT(3), val_mkdbl(2.5) };
+    check_demo_pair("add(3,2.5)", &p1, &p1r, p_ref_add, a3, 2);
+    Val b10 = jit_run_closure(p_mk_box->closure, &((Val){ MKINT(10) }), 1);
+    Val b32 = jit_run_closure(p_mk_box->closure, &((Val){ MKINT(32) }), 1);
+    Val a4[2] = { b10, b32 };
+    check_demo_pair("add(Box(10),Box(32))", &p1, &p1r, p_ref_add, a4, 2);
+  }
+
+  /* Case 2: PUSH_R r0; PUSH_I 10; SWAP; SUB_S; POP_R r2 */
+  ProtoQir* pq2 = build_demo_wc_swap_sub_r0();
+  if (!pq2 || pq2->nnodes != 8) {
+    fprintf(stderr, "FAIL Case 2 orig nnodes=%u\n", pq2 ? pq2->nnodes : 0);
+    exit(1);
+  }
+  Proto p2; memset(&p2, 0, sizeof p2);
+  snprintf(p2.name, sizeof p2.name, "demo_wc_swap_sub");
+  p2.nargs = 1; p2.qir = pq2;
+  ProtoQir* res2 = qir_pe_proto_qir(&p2, 256);
+  int mov2 = 0, int2 = 0, bin2 = 0, ret2 = 0;
+  if (res2) {
+    for (uint32_t i = 0; i < res2->nnodes; i++) {
+      uint8_t op = res2->nodes[i].op;
+      if (op == Q_MOV) mov2++;
+      else if (op == Q_INT) int2++;
+      else if (op == Q_BIN && res2->nodes[i].flags == PRIM_SUB) bin2++;
+      else if (op == Q_RET) ret2++;
+    }
+  }
+  if (!res2 || mov2 != 0 || int2 != 1 || bin2 != 1 || ret2 != 1 || res2->nslots > 4) {
+    fprintf(stderr, "FAIL Case 2 residual structure unexpected (mov=%d int=%d bin=%d ret=%d nslots=%u)\n",
+            mov2, int2, bin2, ret2, res2 ? res2->nslots : 0);
+    exit(1);
+  }
+  Proto p2r = p2; p2r.qir = res2;
+  {
+    Val a1[1] = { MKINT(3) };
+    check_demo_pair("swap_sub(3)", &p2, &p2r, p_ref_swap_sub, a1, 1);
+    Val a2[1] = { MKINT(INT32_MIN) };
+    check_demo_pair("swap_sub(INT32_MIN)", &p2, &p2r, p_ref_swap_sub, a2, 1);
+    Val a3[1] = { val_mkdbl(2.5) };
+    check_demo_pair("swap_sub(2.5)", &p2, &p2r, p_ref_swap_sub, a3, 1);
+  }
+
+  /* Case 3: PUSH_I 17; PUSH_I 25; ADD_S; POP_R r0 -> constant 42 */
+  ProtoQir* pq3 = build_demo_wc_const_add();
+  Proto p3; memset(&p3, 0, sizeof p3);
+  snprintf(p3.name, sizeof p3.name, "demo_wc_const_add");
+  p3.nargs = 0; p3.qir = pq3;
+  ProtoQir* res3 = qir_pe_proto_qir(&p3, 256);
+  if (!res3 || res3->nnodes != 2 || res3->nodes[0].op != Q_INT ||
+      (int32_t)res3->nodes[0].c != 42 || res3->nodes[1].op != Q_RET) {
+    fprintf(stderr, "FAIL Case 3 residual structure unexpected (nnodes=%u op0=%u c0=%u)\n",
+            res3 ? res3->nnodes : 0, res3 && res3->nnodes ? res3->nodes[0].op : 255,
+            res3 && res3->nnodes ? res3->nodes[0].c : 0);
+    exit(1);
+  }
+  Proto p3r = p3; p3r.qir = res3;
+  check_demo_pair("const_add()", &p3, &p3r, p_ref_const_add, NULL, 0);
+
+  /* Case 4: Bit-level wrapping 32-bit WADD/WSUB/WMUL/WNEG boundary checks */
+  if (sem_wadd32(MKINT(INT32_MAX), MKINT(1)) != (uint32_t)INT32_MIN) { fprintf(stderr, "FAIL sem_wadd32\n"); exit(1); }
+  if (sem_wsub32(MKINT(INT32_MIN), MKINT(1)) != (uint32_t)INT32_MAX) { fprintf(stderr, "FAIL sem_wsub32\n"); exit(1); }
+  if (sem_wmul32(MKINT(INT32_MIN), MKINT(-1)) != (uint32_t)INT32_MIN) { fprintf(stderr, "FAIL sem_wmul32 min*-1\n"); exit(1); }
+  if (sem_wmul32(MKINT(0x7fffffff), MKINT(2)) != (uint32_t)(int32_t)-2) { fprintf(stderr, "FAIL sem_wmul32 max*2\n"); exit(1); }
+  if (sem_wneg32(MKINT(INT32_MIN)) != (uint32_t)INT32_MIN) { fprintf(stderr, "FAIL sem_wneg32\n"); exit(1); }
+
+  qir_free_proto(pq1); qir_free_proto(res1);
+  qir_free_proto(pq2); qir_free_proto(res2);
+  qir_free_proto(pq3); qir_free_proto(res3);
+  printf("qir_handler_pe_demo: 4/4 Wordcode-handler QIR PE + W32 wrapping cases passed OK\n");
+}
 
 static int run_pass(const char* path, int use_pe) {
   bc_init();
@@ -256,6 +402,7 @@ static int run_pass(const char* path, int use_pe) {
     fprintf(stderr, "FAIL: expected >=10 case_* protos, found %d (use_pe=%d)\n", ncases, use_pe);
     return 1;
   }
+  if (use_pe) run_handler_pe_demo(prog);
   printf("qir_oracle [pe=%d]: %d cases checked, %d failed\n", use_pe, ncases, nfails);
   return nfails > 0 ? 1 : 0;
 }

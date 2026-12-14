@@ -715,6 +715,7 @@ static int pe_prune_seen_add(PePruneState *st, uintptr_t p);
 static void pe_prune_mark_val(PePruneState *st, Val v);
 static void pe_prune_dead_protos(Program *prog);
 void qir_pe_program(Program *prog);
+ProtoQir *qir_pe_proto_qir(Proto *p, int bud_nodes);
 void qir_pe_chunk(Proto *entry, int min_pid);
 static int pe_run_check(Program *prog, int is_obs, uint16_t target_fid);
 int qir_pe_check(Program *prog);
@@ -11285,6 +11286,82 @@ void qir_pe_program(Program *prog) {
     pe_lower_proto_from_qir(prog->protos[i]);
   }
   pe_prune_dead_protos(prog);
+}
+
+ProtoQir *qir_pe_proto_qir(Proto *p, int bud_nodes) {
+  if ((p == NULL) || (p->qir == NULL)) {
+    return NULL;
+  }
+  ProtoQir *pq = p->qir;
+  void (*gc_extra0)(void (*)(Val)) = g_gc_extra_roots;
+  pe_clear_state();
+  pe_init_state(g_prog, 0, 0, 0);
+  g_pe.bud = qir_budget_from(bud_nodes);
+  g_gc_extra_roots = pe_gc_visit;
+  QBuilder qb = {0};
+  qir_b_init(&qb, (uint16_t)p->nargs);
+  int nslots = (int)pq->nslots;
+  QPeSymVal *env = (QPeSymVal *)calloc((size_t)((nslots > 0) ? nslots : 1), sizeof(QPeSymVal));
+  if (env == NULL) {
+    fprintf(stderr, "out of memory\n");
+    exit(3);
+  }
+  for (int i = 0; i < nslots; i++) {
+    env[i] = pe_top_sv();
+    pe_fresh_def(&env[i]);
+  }
+  for (int i = 0; i < (int)p->nargs; i++) {
+    if (i < nslots) {
+      env[i].rslot = (uint16_t)i;
+    }
+  }
+  QPeFrame *fr = &g_pe.frames[0];
+  memset(fr, 0, sizeof(QPeFrame));
+  fr->proto = p;
+  fr->pq = pq;
+  fr->fid = -1;
+  fr->nparams = (int)p->nargs;
+  fr->out_qb = &qb;
+  fr->env = env;
+  fr->env_n = nslots;
+  fr->in_tail_pos = 1;
+  fr->clo_sv = pe_top_sv();
+  g_pe.nframes = 1;
+  g_pe.cur_fr = fr;
+  int term = 0;
+  int failed = 0;
+  int *sp = &t_hook_forbid;
+  SavedInt saved = { .slot = sp, .old = sp[0] };
+  sp[0] = (int)1;
+  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_RESTORE_INT, .arg = (void *)&saved };
+  t_unwind = &unw;
+  CatchFrame cf;
+  vm_catch_enter(&cf);
+  if (setjmp(cf.jb) != 0) {
+    vm_catch_restore(&cf);
+    failed = 1;
+  } else {
+    pe_walk_range(fr, (uint32_t)0, pq->nnodes, &term);
+  }
+  vm_catch_leave(&cf);
+  t_unwind = unw.prev;
+  saved.slot[0] = saved.old;
+  g_pe.nframes = 0;
+  g_pe.cur_fr = NULL;
+  free(env);
+  ProtoQir *res = NULL;
+  if ((failed == 0) && (g_pe.top_bail == (uint8_t)0) && (g_pe.skip_pe == (uint8_t)0)) {
+    if (qir_thread_next(&qb) != 0) {
+      char vmsg[256] = {0};
+      if (qir_verify(&qb, p->nconsts, p->nupv, (g_prog != NULL) ? g_prog->nglobals : (uint32_t)0, vmsg, sizeof(vmsg)) != 0) {
+        res = qir_detach_proto(&qb, p->nargs, p->nargs, p->consts, p->nconsts);
+      }
+    }
+  }
+  qir_b_free(&qb);
+  pe_clear_state();
+  g_gc_extra_roots = gc_extra0;
+  return res;
 }
 
 void qir_pe_chunk(Proto *entry, int min_pid) {

@@ -143,7 +143,10 @@ build/qir_concrete.c: vm/qir/concrete_unit.qz vm/spec/qir_spec.qz vm/spec/prim_s
 build/qir_concrete.o: build/qir_concrete.c build/objs.h build/vm.h
 	$(CC) $(RTFLAGS) -c $< -o $@
 
-build/test_qir_oracle: tests/qir_oracle_test.c build/qir_concrete.o build/libquartz.a
+build/sem_handler_demo.h: vm/gen/semantics.qz vm/spec/bc_spec.qz vm/spec/prim_spec.qz quartz
+	./quartz vm/gen/semantics.qz emit-handler-demo $@
+
+build/test_qir_oracle: tests/qir_oracle_test.c build/sem_handler_demo.h build/qir_concrete.o build/libquartz.a
 	$(CC) $(RTFLAGS) tests/qir_oracle_test.c build/qir_concrete.o build/libquartz.a -o $@ $(LDFLAGS)
 
 test-qir-oracle: build/test_qir_oracle

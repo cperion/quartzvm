@@ -2,38 +2,44 @@
 
 **Target architecture, not current implementation.** [The remediation plan](QIR_PE_REMEDIATION.md) owns the cutover and acceptance tests. This replaces Wordcode-level versioning and dual emission of tiles and QIR.
 
-> **One partial evaluator, applied twice.** First specialize the guest computation under guards. Then specialize the Wordcode handlers for the resulting instruction stream. Write both computations in QIR. LBBV schedules the first; the backend requests the second.
+> **One partial evaluator, applied twice per generation.** The second result is both the computation we execute and the computation we feed back to the first application. Every fusion goes through the whole chain, including fresh registerization.
 
 ```text
-C(P, F) = PE(guard(F, P))
+H(P, F) = PE(guard(F, P))                  guarded computation → QIR
+W       = lower(H(P, F))                  existing registerizer → Wordcode
+L(W)    = PE(Wordcode interpreter, W)      known code → register-addressed QIR
 
-source      C(source QIR, static knowledge)
-block       C(block QIR, version assumptions)                   → A′, B′, C′
-region      C(loop(A′ → B′ → C′ → A′), next-entry assumptions) → R′
-again       C(a new unit of R′, its assumptions)
+V(P, F) = L(lower(H(P, F)))               complete version body
+Vnext   = V(compose(V₁, …, Vₙ), Fnext)    same chain, larger computation
 ```
 
-`guard` builds ordinary QIR, not a second argument to PE. Static truths already in the program need no runtime test. A speculative fact needs an exact test and a working alternative. An observation tells us what to test, not what to assume unconditionally.
+`H` and `L` name applications of the same PE, not different evaluators. `guard` builds ordinary QIR with exact tests and working alternatives. In `L`, the interpreter is a QIR program and the verified instruction stream is its known input. The values in registers generally remain dynamic.
 
 ```text
- Quartz syntax → frontend → QIR ─────────┐
-                                        ▼
- LBBV requests a guarded unit ──────→ same PE
-            ▲                           │
-            │                           ▼
-            │                      residual QIR ─────→ retain version body
-            │                           │                      │
-            │                      existing lowering           │
-            │                      analyze → allocate          │
-            │                           ▼                      │
-            │                        Wordcode                  │
-            │                           ▼                      │
-            └── observations ─────── execution                 │
-            ▲                                                  │
-            └── at closure: compose the traversed residuals ────┘
+ Quartz syntax → frontend → QIR
+                             │
+                             ▼
+                 guarded QIR input ◄────────────────────────┐
+                             │                              │
+                            PE                              │
+                             ▼                              │
+                high-level residual H                       │
+                             │                              │
+              analyze → allocate → lower                    │
+                             ▼                              │
+ .qasm → assemble ──────→ Wordcode W                        │
+                             │                              │
+                PE(interpreter, W)                          │
+                             ▼                              │
+            register-addressed QIR V ───→ retain V          │
+                             │                │             │
+                    thread or patch           │             │
+                             ▼                ▼             │
+                         execution ──→ LBBV composes V’s    │
+                                       and adds tests ──────┘
 ```
 
-Keep the guest residual to compile again; lower that same result to run it. The execution arrow above includes a second application of PE. Wordcode remains the production execution ISA; register-addressed micro-ops are its physical implementation, not a second guest program format.
+**Retain `V`, not `H`, for fusion.** The threaded register interpreter and copy-and-patch execute the same computation that LBBV later composes. No need to recover it from native code. Wordcode is the production execution ISA and the point where standalone QVM joins the pipeline. Its placement decisions serve this generation; they do not prescribe the next one.
 
 ## Write the machine semantics once
 
@@ -44,7 +50,7 @@ A **micro-op is a named QIR computation with a precompiled native implementation
                                │
                               PE         remove guest work
                                ▼
-                      guest residual QIR ─────→ recompose later
+                      high-level residual H
                                │
                    existing registerization
                                ▼
@@ -54,14 +60,15 @@ A **micro-op is a named QIR computation with a precompiled native implementation
  and their micro-ops           ▼
                               PE         remove VM work
                                ▼
-                  residual register-addressed µops
+               register-addressed QIR V ───→ next guarded input
+                  (residual micro-ops)
                          ╱                ╲
                  threaded run          copy-and-patch
                                              │
                                       native execution
 ```
 
-The second input is the **implementation of the handler**, not another walk over the guest program. Known instruction operands and stack positions are constants; the values in those positions need not be. Machine operations already have homes. Emit the surviving named operations directly, without another registerizer or a trip back through Wordcode.
+This is the first Futamura projection: specialize the interpreter on known code. For **execution now**, the resulting operations already have homes. Thread or patch them directly. For **a later fusion**, compose their QIR meanings and start again at the top. Only that new request goes back through lowering.
 
 ```text
 Wordcode          handler computation (schematic)     after handler PE
@@ -75,6 +82,37 @@ POP_R r2          r2 = stack[k]                       ┘
 If the temporary stack cells are private and dead, PE forwards through them. `add` still includes every required check and alternative. Knowing **where** `r0` lives does not prove **what** it contains. The right column names the remaining computation, not a promise of one tile. Raw arithmetic, checked guest arithmetic and overloaded addition have distinct meanings.
 
 The correspondence is by definition: one named micro-op, one QIR body. A body can contain several QIR operations. The [backend contract](QIR_PE_REMEDIATION.md#44-wordcode-handlers-are-qir-programs-m1) specifies how to preserve exact leaves and check the residual.
+
+## Registers are variables again
+
+A register is a binding in the computation, not a permanent name for a value. Suppose A passes its result in `r0`, B receives it in `r1`, and the only use of the other registers is this transfer:
+
+```text
+retained low-level bodies             next guarded request
+A: r2 = add(r0, 1)                    t = add(x, 1)
+   r0 = r2                            a = t
+edge: r1 = r0                         b = a
+B: r0 = mul(r1, 2)                    y = mul(b, 2)
+                                                │
+                                           ordinary PE
+                                                ▼
+                                      y = mul(add(x, 1), 2)
+                                                │
+                                      allocate anew → W′ → L(W′)
+```
+
+The edge tells us which value B receives. The two definitions of `r0` are not the same value. PE can remove internal copies and forward private frame accesses. It must preserve the arithmetic's exact behavior and any state observable on a miss, call, exception or safepoint. The next allocation need not choose `r2` at all. Parameter registers are pinned where the calling convention still applies.
+
+The same holds for private memory loads and stores (`STORE_FP`/`LOAD_FP`, private stack cells, and unaliased object fields). Modeling them as ordinary variables in PE's symbolic memory lets store-to-load forwarding and dead-store elimination turn previous-generation spills and hot-loop field accesses into plain scalars in `H`, which fresh registerization (`lower`) can promote directly into physical registers in `W′ → V′`:
+
+```text
+retained low-level bodies                 next guarded request → H         next W′ → V′
+A: fp[k] = t            store to frame    forward fp[k] → t                scalar promoted to reg:
+B: r1    = fp[k]        load from frame   drop dead fp[k] store           y = mul(r2, 2)
+   r0    = mul(r1, 2)                     y = mul(t, 2)                    (retain spill only at live exit)
+```
+
+Stores remain wherever an external call, alias, safepoint root, or side exit can still observe the frame slot or object field.
 
 ## QIR is the semantic vocabulary
 
@@ -110,16 +148,16 @@ The first test proves the second. It does not prove that `x + 1` fits. PE preser
 
 ```text
                          VTrace                     QuartzVM
-one version              block → loadstring         guarded block → PE
+one version              block → loadstring         block → H → lower → L
 lazy successor           cells[key]                 compiled continuation entry
-cycle or expanded cycle  structured source          composed residual QIR
-                         → loadstring again         → same PE again
+cycle or expanded cycle  structured source          compose register QIR
+                         → loadstring again         → H → lower → L again
 ```
 
 The native path needs neither generated source nor a recording interpreter. Compile the first block, execute native code, resolve a missing edge by compiling its successor, and keep executing. The first lap is useful guest work. Threaded execution remains independently available; it is not a required tracing tier. Verify the compiled-only path rather than counting a fallback as native execution.
 
 ```text
-         C(A, FA)          C(B, FB)          C(C, FC)
+         V(A, FA)          V(B, FB)          V(C, FC)
              │                 │                 │
              ▼                 ▼                 ▼
              A′ ─────────────→ B′ ─────────────→ C′
@@ -127,10 +165,10 @@ The native path needs neither generated source nor a recording interpreter. Comp
              └────── first compatible return ────┘
                               │
                               ▼
-              C(compose(A′, B′, C′), Fnext)
+              V(compose(A′, B′, C′), Fnext)
 ```
 
-LBBV chooses a QIR boundary, observes inputs, reuses or requests a version, and links its executable entry. A successor can be requested lazily. At closure LBBV connects the **already compiled bodies** and their continuations. It does not fold the tests or optimize the loop. There is no separate trace language.
+Here `A′`, `B′` and `C′` are the register-addressed results of interpreter PE. LBBV chooses a QIR boundary, observes inputs, reuses or requests a version, and links its executable entry. At closure it connects the bodies and their continuations. It does not fold tests or optimize the loop. The following examples use readable names for the connected values, not recovered source code.
 
 ### Why the guards compose
 
@@ -198,7 +236,9 @@ The first test is unknown, so it stays. On its true edge, `pc` is 3. That makes 
                                           │
                                compose H, B, C as QIR
                                           ↓
-                              PE → residual QIR → lower
+                              PE → allocate → Wordcode
+                                          ↓
+                              PE(interpreter, Wordcode)
                                           ↓
                                enter H′ with live values
                                           ↓
@@ -209,8 +249,8 @@ The first test is unknown, so it stays. On its true edge, `pc` is 3. That makes 
 2. Immediately before `C → H`, a compatible version closes the path. Use the actual outgoing bindings, not just the old `H` snapshot. Express useful incoming assumptions as tests of the next header inputs. Keep interior tests where they are justified.
 3. LBBV connects the retained residual bodies into an ordinary structured loop with explicit transfers and alternatives. It owns the backedge. PE does not rediscover it by matching callees.
 4. Run ordinary PE over this program, starting with its tests. The successful edges establish knowledge. PE folds dispatch, propagates memory and simplifies calls across the old block boundaries.
-5. Lower and install privately verified output. Enter from the closing edge with the **post-peel** values, or take the original jump with those same values. No replay.
-6. Execution of the lowered result can request further versions of its **QIR**. Another version loop can close. Reject unchanged work and bound the whole chain, not every generation independently.
+5. Registerize the simplified loop anew, emit verified Wordcode and specialize the interpreter on it. Install the verified register-addressed result. Enter with the **post-peel** values or take the original jump with those same values. No replay.
+6. The new low-level residual can participate in another cycle, even with versions from earlier generations. Reject equivalent work and bound the whole chain.
 
 ## Side paths and refusion
 
@@ -223,7 +263,9 @@ first closure                     later traversal adds D and E
          cold continuation                 D ──→ E ───┘
 ```
 
-A guard miss takes an ordinary continuation. If that path rejoins and participates in the cycle, LBBV can request `PE(guard(F, loop(A; B; if p then D; E end; C)))`. Keep the actual condition and both routes. The first closed path triggers compilation; it does not permanently bound the region. Refusion is another request on a larger graph, not a side-trace compiler. Paths that cannot be safely included remain exits.
+A guard miss takes an ordinary continuation. If that path rejoins and participates in the cycle, request `V(loop(A; B; if p then D; E end; C), Fnext)` over the connected version bodies. Keep the actual condition and both routes. The first closed path triggers compilation; it does not permanently bound the region. Paths that cannot be safely included remain exits.
+
+A recurring transition between fused regions is itself a fusion opportunity. Repeated fusion can expose computation across calls, library boundaries and interpreter dispatch. Convergence is not a correctness requirement: new contexts can keep arriving, and incompatible transfers or budgets can prevent further fusion.
 
 ## Why this can beat perfect LBBV fallthrough
 
@@ -246,7 +288,9 @@ Next traversal: express still-valid facts as tests  │
                                   ▼
                       smaller residual program
                                   ▼
-                    LBBV → native fallthrough again
+                   fresh homes → Wordcode → handler PE
+                                  ▼
+                        native fallthrough again
 ```
 
 The closing edge gives us two opportunities. First, a fact learned late in the peel can help specialize the **next** visit to A, if it still holds and is checked where needed. Second, PE can see how C consumes a value created by A **before committing to a runtime representation for it**. The second opportunity exists even if the closing edge adds no new type facts.
@@ -282,4 +326,4 @@ This is the same reasoning that removed the temporary stack traffic in the handl
 
 No semantic Wordcode LBBV, parallel `VVal` evaluator, tile-to-QIR recorder, symbolic execution of `RecOp[]`, hidden PE context, `fuse_mode`, permanent fused-proto veto or second recording lap. Keep live edge bindings, continuations, scope ownership, roots, cache validity and failure paths.
 
-**Acceptance:** replay a guarded block and a composed loop through the same PE without JIT state. Show both alternatives, a new fold at region scope and a second generation from the retained residual. Standalone QVM must also demonstrate the [runtime contract](QIR_PE_REMEDIATION.md#8-phase-6--schedule-guarded-qir-at-block-and-region-scope) without linking the Quartz frontend.
+**Acceptance:** start with standalone `.qasm` and no frontend QIR. Show that interpreter PE produces the version bodies. Compose those bodies, eliminate a previous placement transfer, reallocate, run interpreter PE again and execute the result. Repeat from that result. Check both guard outcomes and the [post-peel transfer](QIR_PE_REMEDIATION.md#82-first-closure-and-the-pre-jump-transfer-c1).

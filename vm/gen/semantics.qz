@@ -94,19 +94,108 @@ end
 -- ============================================================================
 -- 3. Micro-op Templates (293 templates -> 94,182 variants)
 -- ============================================================================
+let VALID_TPL_FAMS = [ "raw", "scalar", "vector", "call", "gc", "control", "super" ]
+let VALID_OVERRIDE_REASONS = [ "r7_spill_abi", "threaded_dispatch_abi", "resolve_trampoline_abi" ]
+var CUR_TPL_FAM = nil
+fun set_fam f =
+  CUR_TPL_FAM = f
+end
+
 let T = grow ()
 let T_SEEN = sdict_new 1024
 
-fun add_tpl(name, args, body, interp, vec) =
+fun sem_list_has(xs, v) =
+  var hit = false
+  for x in xs do if x == v then hit = true end end
+  hit
+end
+
+fun add_tpl_ext(name, args, body, interp, vec, fam, ov_reason, qir_body) =
   if sdict_get(T_SEEN, name) != nil then die ("duplicate template " .. name) end
-  let e = [ name = name, args = args, body = body, interp = interp, vec = vec, spec = nil, nv = 0, chunk = 0 ]
+  let e = [ name = name, args = args, body = body, interp = interp, vec = vec,
+            fam = fam, ov_reason = ov_reason, qir = qir_body, spec = nil, nv = 0, chunk = 0 ]
   T:push e
   sdict_set(T_SEEN, name, e)
+  e
 end
-fun tpl(name, args, body)         = add_tpl(name, args, body, nil, nil)
-fun tpl2(name, args, body, interp) = add_tpl(name, args, body, interp, nil)
-fun vtpl(name, args, body)        = add_tpl(name, args, body, nil, "avx2")
-fun vstpl(name, args, body)       = add_tpl(name, args, body, nil, "scalar")
+fun tpl(name, args, body)                  = add_tpl_ext(name, args, body, nil, nil, CUR_TPL_FAM, nil, nil)
+fun tpl2(name, args, body, interp, reason) = add_tpl_ext(name, args, body, interp, nil, CUR_TPL_FAM, reason, nil)
+fun vtpl(name, args, body)                 = add_tpl_ext(name, args, body, nil, "avx2", "vector", nil, nil)
+fun vstpl(name, args, body)                = add_tpl_ext(name, args, body, nil, "scalar", "vector", nil, nil)
+
+-- Structured QIR template body builder for machine templates (M1)
+fun qreg r = [ k = "reg", r = r ]
+fun qtmp nm = [ k = "tmp", nm = nm ]
+fun qk64 () = [ k = "k64" ]
+fun qk64b () = [ k = "k64b" ]
+fun qa32 () = [ k = "a32" ]
+
+fun qm_mov(dst, src)         = [ op = "Q_MOV", dst = dst, a = src ]
+fun qm_const(dst, src)       = [ op = "Q_CONST", dst = dst, c = src ]
+fun qm_bin(prim, dst, a, b)  = [ op = "Q_BIN", prim = prim, dst = dst, a = a, b = b ]
+fun qm_bini(prim, dst, a, c) = [ op = "Q_BINI", prim = prim, dst = dst, a = a, c = c ]
+fun qm_un(prim, dst, a)      = [ op = "Q_UN", prim = prim, dst = dst, a = a ]
+fun qm_wbin32(wop, dst, a, b) = [ op = "M_WBIN32", wop = wop, dst = dst, a = a, b = b ]
+fun qm_wneg32(dst, a)        = [ op = "M_WNEG32", dst = dst, a = a ]
+
+fun qir_op_expr_c x =
+  if x.k == "reg" then "$" .. x.r
+  else if x.k == "tmp" then x.nm
+  else if x.k == "k64" then "K64()"
+  else if x.k == "k64b" then "K64B()"
+  else if x.k == "a32" then "A32"
+  else die ("unknown qir template operand kind: " .. str (x.k)) end
+end
+
+fun qir_warg32_c x =
+  if x.k == "a32" then "(uint32_t)A32"
+  else "(uint32_t)AS_INT(" .. qir_op_expr_c x .. ")" end
+end
+
+fun emit_qir_tpl_c qops =
+  let out = buf_new ()
+  let decls = grow ()
+  for q in qops do
+    let d = q.dst
+    var lhs = ""
+    if d.k == "tmp" and not (sem_list_has(decls, d.nm)) then
+      decls:push (d.nm)
+      lhs = "Val " .. d.nm .. " = "
+    else
+      lhs = qir_op_expr_c d .. " = "
+    end
+    if out.len > 0 then buf_put(out, " ") end
+    if q.op == "Q_MOV" then
+      buf_put(out, lhs .. qir_op_expr_c (q.a) .. ";")
+    else if q.op == "Q_CONST" then
+      buf_put(out, lhs .. qir_op_expr_c (q.c) .. ";")
+    else if q.op == "Q_BIN" then
+      buf_put(out, "SPILL; " .. lhs .. "vm_prim2_m(" .. qir_op_expr_c (q.prim) .. ", " ..
+                   qir_op_expr_c (q.a) .. ", " .. qir_op_expr_c (q.b) ..
+                   ", regs, fp, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C, (uint32_t)K64());")
+    else if q.op == "Q_BINI" then
+      buf_put(out, "SPILL; " .. lhs .. "vm_prim2_m(" .. qir_op_expr_c (q.prim) .. ", " ..
+                   qir_op_expr_c (q.a) .. ", " .. qir_op_expr_c (q.c) ..
+                   ", regs, fp, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C, (uint32_t)K64B());")
+    else if q.op == "Q_UN" then
+      buf_put(out, "SPILL; " .. lhs .. "vm_prim1_m(" .. qir_op_expr_c (q.prim) .. ", " ..
+                   qir_op_expr_c (q.a) ..
+                   ", regs, fp, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C, (uint32_t)K64());")
+    else if q.op == "M_WBIN32" then
+      buf_put(out, lhs .. "(uint32_t)(" .. qir_warg32_c (q.a) .. " " .. q.wop .. " " .. qir_warg32_c (q.b) .. ");")
+    else if q.op == "M_WNEG32" then
+      buf_put(out, lhs .. "(uint32_t)(0u - " .. qir_warg32_c (q.a) .. ");")
+    else
+      die ("unsupported qir template op: " .. str (q.op))
+    end
+  end
+  buf_put(out, " NEXT();")
+  out
+end
+
+fun qtpl(name, args, fam, qops) =
+  add_tpl_ext(name, args, emit_qir_tpl_c qops, nil, nil, fam, nil, qops)
+end
 
 fun kern_expr(r, x, y, dd) =
   if r.kind == "dop" then
@@ -136,6 +225,7 @@ fun cond_expr(r, x, y, neg) =
 end
 
 -- Prim-derived tiles
+set_fam "scalar"
 for p in PRIMS:
   let P = p.name
   for r in p.rules:
@@ -204,17 +294,18 @@ for p in PRIMS:
   end
 end
 
--- Wrapping bail-free int32 templates for @micro
-tpl("WADD_RR", "das", "$D = (uint32_t)(AS_INT($A) + AS_INT($B)); NEXT();")
-tpl("WSUB_RR", "das", "$D = (uint32_t)(AS_INT($A) - AS_INT($B)); NEXT();")
-tpl("WMUL_RR", "das", "$D = (uint32_t)(AS_INT($A) * AS_INT($B)); NEXT();")
-tpl("WADD_RI", "da",  "$D = (uint32_t)(AS_INT($A) + A32); NEXT();")
-tpl("WSUB_RI", "da",  "$D = (uint32_t)(AS_INT($A) - A32); NEXT();")
-tpl("WMUL_RI", "da",  "$D = (uint32_t)(AS_INT($A) * A32); NEXT();")
-tpl("WNEG_R",  "da",  "$D = (uint32_t)(-AS_INT($A)); NEXT();")
+-- Wrapping bail-free int32 templates for @micro (defined via QIR builder)
+set_fam "raw"
+qtpl("WADD_RR", "das", "raw", [ qm_wbin32("+", qreg "D", qreg "A", qreg "B") ])
+qtpl("WSUB_RR", "das", "raw", [ qm_wbin32("-", qreg "D", qreg "A", qreg "B") ])
+qtpl("WMUL_RR", "das", "raw", [ qm_wbin32("*", qreg "D", qreg "A", qreg "B") ])
+qtpl("WADD_RI", "da",  "raw", [ qm_wbin32("+", qreg "D", qreg "A", qa32 ()) ])
+qtpl("WSUB_RI", "da",  "raw", [ qm_wbin32("-", qreg "D", qreg "A", qa32 ()) ])
+qtpl("WMUL_RI", "da",  "raw", [ qm_wbin32("*", qreg "D", qreg "A", qa32 ()) ])
+qtpl("WNEG_R",  "da",  "raw", [ qm_wneg32(qreg "D", qreg "A") ])
 
 -- Movement, representations, guards, FFI, grow, objects, closures, calls, returns, prologues
-tpl("MOV_RR",         "ds",    "$D = $S; NEXT();")
+qtpl("MOV_RR",         "ds",    "raw", [ qm_mov(qreg "D", qreg "S") ])
 tpl("BOX_INT",        "d",     "$D = V_INTBASE | (uint32_t)$D; NEXT();")
 tpl("BOX_PTR",        "d",     "$D = V_PTRBASE | $D; NEXT();")
 tpl("UNBOX_PTR",      "d",     "$D = $D & PTR_MASK; NEXT();")
@@ -227,16 +318,19 @@ tpl("F2I",            "D Sf",  "$D = (uint32_t)(int32_t)$S; NEXT();")
 tpl("STORE_FP_I",     "d",     "FPSLOT(HOLE_A) = V_INTBASE | (uint32_t)$D; NEXT();")
 tpl("STORE_FP_P",     "d",     "FPSLOT(HOLE_A) = V_PTRBASE | $D; NEXT();")
 tpl("STORE_FP_F",     "Df",    "FPSLOT(HOLE_A) = DBITS($D); NEXT();")
-tpl("MOV_IMM",        "d",     "$D = K64(); NEXT();")
-tpl("SWAP_RR",        "ds",    "Val tmp = $D; $D = $S; $S = tmp; NEXT();")
+qtpl("MOV_IMM",        "d",     "raw", [ qm_const(qreg "D", qk64 ()) ])
+qtpl("SWAP_RR",        "ds",    "raw", [ qm_mov(qtmp "tmp", qreg "D"), qm_mov(qreg "D", qreg "S"), qm_mov(qreg "S", qtmp "tmp") ])
 tpl("LOAD_FP",        "d",     "$D = FPSLOT(HOLE_A); NEXT();")
 tpl("LOAD_FP_F",      "Df",    "$D = *(double*)((char*)fp + (intptr_t)HOLE_A); NEXT();")
 tpl("LOAD_FP_P",      "d",     "$D = FPSLOT(HOLE_A) & PTR_MASK; NEXT();")
 tpl("BUMP_EPOCH",     "",      "g_vm.shape_epoch++; NEXT();")
 tpl("SAVE_EPOCH_FP",  "",      "FPSLOT(HOLE_A) = MKINT(g_vm.shape_epoch); NEXT();")
+set_fam "control"
 tpl("CHECK_EPOCH_FP", "",      "if (__builtin_expect(FPSLOT(HOLE_A) != MKINT(g_vm.shape_epoch), 0)) BAIL(); NEXT();")
+set_fam "raw"
 tpl("STORE_FP",       "d",     "FPSLOT(HOLE_A) = $D; NEXT();")
 tpl("STORE_FP_IMM",   "",      "FPSLOT(HOLE_A) = K64(); NEXT();")
+set_fam "control"
 tpl("BR_TRUTHY",      "d",     "if (!IS_FALSY($D)) TARGET(); NEXT();")
 tpl("BR_FALSY",       "d",     "if (IS_FALSY($D)) TARGET(); NEXT();")
 tpl("BR_TAG",         "d",     "if (jit_val_tag($D) == (int)AU) TARGET(); NEXT();")
@@ -268,20 +362,26 @@ tpl("GUARD_EQ_K",     "d",     "if ($D != K64()) BAIL(); NEXT();")
 tpl("TEST_VAL_BIT",   "d",     "if (($D & K64()) != 0ull) BAIL(); NEXT();")
 
 -- Universal zero-spill SysV x86-64 C ABI call templates (r3..t0 = rdi,rsi,rdx,rcx,r8,r9; f0..f7 = xmm0..xmm7; r0..r2 preserved in r13..r15)
+set_fam "call"
 tpl2("CALL_SYSV_I", "",
   "r0 = ((SysVIntFn)K64())(r3, r4, r5, r6, r7, t0, f0, f1, f2, f3, f4, f5, f6, f7); POSTFFI_GPR();",
-  "r0 = ((SysVIntFn)K64())(r3, r4, r5, r6, g_r7, t0, f0, f1, f2, f3, f4, f5, f6, f7); POSTFFI_GPR();")
+  "r0 = ((SysVIntFn)K64())(r3, r4, r5, r6, g_r7, t0, f0, f1, f2, f3, f4, f5, f6, f7); POSTFFI_GPR();",
+  "r7_spill_abi")
 tpl2("CALL_SYSV_F", "",
   "f0 = ((SysVDblFn)K64())(r3, r4, r5, r6, r7, t0, f0, f1, f2, f3, f4, f5, f6, f7); POSTFFI_XMM();",
-  "f0 = ((SysVDblFn)K64())(r3, r4, r5, r6, g_r7, t0, f0, f1, f2, f3, f4, f5, f6, f7); POSTFFI_XMM();")
+  "f0 = ((SysVDblFn)K64())(r3, r4, r5, r6, g_r7, t0, f0, f1, f2, f3, f4, f5, f6, f7); POSTFFI_XMM();",
+  "r7_spill_abi")
 tpl2("CALL_SYSV_F32", "",
   "f0 = (double)((SysVFltFn)K64())(r3, r4, r5, r6, r7, t0, f0, f1, f2, f3, f4, f5, f6, f7); POSTFFI_XMM();",
-  "f0 = (double)((SysVFltFn)K64())(r3, r4, r5, r6, g_r7, t0, f0, f1, f2, f3, f4, f5, f6, f7); POSTFFI_XMM();")
+  "f0 = (double)((SysVFltFn)K64())(r3, r4, r5, r6, g_r7, t0, f0, f1, f2, f3, f4, f5, f6, f7); POSTFFI_XMM();",
+  "r7_spill_abi")
 tpl2("CALL_SYSV_V", "",
   "((SysVVoidFn)K64())(r3, r4, r5, r6, r7, t0, f0, f1, f2, f3, f4, f5, f6, f7); r0 = V_NIL; POSTFFI_GPR();",
-  "((SysVVoidFn)K64())(r3, r4, r5, r6, g_r7, t0, f0, f1, f2, f3, f4, f5, f6, f7); r0 = V_NIL; POSTFFI_GPR();")
+  "((SysVVoidFn)K64())(r3, r4, r5, r6, g_r7, t0, f0, f1, f2, f3, f4, f5, f6, f7); r0 = V_NIL; POSTFFI_GPR();",
+  "r7_spill_abi")
 
 -- FFI scalar coercions, pointer boxing, and raw C-offset loads/stores on ObjGrow->data
+set_fam "raw"
 tpl("BOX_CPTR",        "d",     "$D = MKCPTR($D); NEXT();")
 tpl("BOX_BOOL",        "d",     "$D = MKBOOL((uint8_t)$D != 0); NEXT();")
 tpl("BOX_I64",         "d",     "int64_t _x = (int64_t)$D; $D = (_x >= INT32_MIN && _x <= INT32_MAX) ? MKINT((int32_t)_x) : val_mkdbl((double)_x); NEXT();")
@@ -319,6 +419,7 @@ tpl("CSET_U64",  "ds",   "uint64_t _x = ffi_unbox_u64($S); __builtin_memcpy((cha
 tpl("CSET_F32",  "D Sf", "float _x = (float)$S; __builtin_memcpy((char*)((ObjGrow*)(uintptr_t)$D)->data + (intptr_t)HOLE_A, &_x, 4); NEXT();")
 tpl("CSET_F64",  "D Sf", "double _x = $S; __builtin_memcpy((char*)((ObjGrow*)(uintptr_t)$D)->data + (intptr_t)HOLE_A, &_x, 8); NEXT();")
 tpl("CSET_CPTR", "ds",   "void* _x = (void*)(uintptr_t)($S & PTR_MASK); __builtin_memcpy((char*)((ObjGrow*)(uintptr_t)$D)->data + (intptr_t)HOLE_A, &_x, sizeof(void*)); NEXT();")
+set_fam "gc"
 tpl("GROW_GET_CSTRUCT", "das",
   "ObjGrow* _arr = (ObjGrow*)(uintptr_t)$A; uint32_t _idx = (uint32_t)AS_INT($B);\n" ..
   "  if (__builtin_expect(_idx >= _arr->len, 0)) BAIL();\n" ..
@@ -332,11 +433,13 @@ tpl("GROW_GET_CSTRUCT", "das",
   "  _g->meta = _cs->meta; _g->data = (uint8_t*)_arr->data + (uintptr_t)_idx * _cs->size;\n" ..
   "  _g->len = _cs->size; _g->cap = _cs->size; _g->buf = _arr->buf;\n" ..
   "  $D = (Val)(uintptr_t)_g; NEXT();")
+set_fam "raw"
 tpl("GROW_GET_ELEM_PTR", "das",
   "ObjGrow* _arr = (ObjGrow*)(uintptr_t)$A; uint32_t _idx = (uint32_t)AS_INT($B);\n" ..
   "  if (__builtin_expect(_idx >= _arr->len, 0)) BAIL();\n" ..
   "  FPSLOT(HOLE_A) = _arr->buf ? MKPTR(_arr->buf) : V_NIL;\n" ..
   "  $D = (Val)(uintptr_t)((uint8_t*)_arr->data + (uintptr_t)_idx * ((CStructMeta*)K64())->size); NEXT();")
+set_fam "gc"
 tpl("MAT_CVIEW", "d",
   "uint8_t* _p = g_alloc.cur; uint8_t* _n = _p + GROW_SIZE;\n" ..
   "  if (__builtin_expect(_n > g_alloc.limit, 0)) {\n" ..
@@ -348,6 +451,7 @@ tpl("MAT_CVIEW", "d",
   "  _g->meta = _cs->meta; _g->data = _ep; _g->len = _cs->size; _g->cap = _cs->size;\n" ..
   "  _g->buf = (_bv == V_NIL) ? (ObjHeader*)0 : (ObjHeader*)AS_PTR(_bv);\n" ..
   "  $D = (Val)(uintptr_t)_g; NEXT();")
+set_fam "raw"
 tpl("PGET_I8",   "ds",   "int8_t _x; __builtin_memcpy(&_x, (char*)(uintptr_t)$S + (intptr_t)HOLE_A, 1); $D = (uint32_t)(int32_t)_x; NEXT();")
 tpl("PGET_U8",   "ds",   "uint8_t _x; __builtin_memcpy(&_x, (char*)(uintptr_t)$S + (intptr_t)HOLE_A, 1); $D = (uint32_t)_x; NEXT();")
 tpl("PGET_I16",  "ds",   "int16_t _x; __builtin_memcpy(&_x, (char*)(uintptr_t)$S + (intptr_t)HOLE_A, 2); $D = (uint32_t)(int32_t)_x; NEXT();")
@@ -374,6 +478,7 @@ tpl("PSET_F32",  "D Sf", "float _x = (float)$S; __builtin_memcpy((char*)(uintptr
 tpl("PSET_F64",  "D Sf", "double _x = $S; __builtin_memcpy((char*)(uintptr_t)$D + (intptr_t)HOLE_A, &_x, 8); NEXT();")
 tpl("PSET_CPTR", "ds",   "void* _x = (void*)(uintptr_t)($S & PTR_MASK); __builtin_memcpy((char*)(uintptr_t)$D + (intptr_t)HOLE_A, &_x, sizeof(void*)); NEXT();")
 
+set_fam "gc"
 tpl("ALLOC_GROW", "d",
   "uint8_t* p = g_alloc.cur; uint8_t* n = p + GROW_SIZE;\n" ..
   "  if (__builtin_expect(n > g_alloc.limit, 0)) {\n" ..
@@ -535,6 +640,7 @@ for k = 0:
     k + 1
   end
 end
+set_fam "raw"
 tpl("GROW_LEN",       "ds",     "$D = (uint32_t)((ObjGrow*)(uintptr_t)$S)->len; NEXT();")
 tpl("GROW_GET_U8",    "das",    "ObjGrow* g = (ObjGrow*)(uintptr_t)$A; uint32_t i = (uint32_t)AS_INT($B); if (__builtin_expect(i >= g->len, 0)) BAIL(); $D = (uint32_t)((uint8_t*)g->data)[i]; NEXT();")
 tpl("GROW_GET_I32",   "das",    "ObjGrow* g = (ObjGrow*)(uintptr_t)$A; uint32_t i = (uint32_t)AS_INT($B); if (__builtin_expect(i >= g->len, 0)) BAIL(); $D = (uint32_t)((int32_t*)g->data)[i]; NEXT();")
@@ -568,6 +674,7 @@ fun grow_push_body(slow_arg, store_stmt) =
 end
 -- `a:push [..]` on a C struct array: the next element (zeroed), its address in $D, the buffer pinned in the frame
 -- slot K64B (the element is a view); K64 is the CStructMeta. The buffer grows on the slow path only.
+set_fam "gc"
 tpl("CARRAY_PUSH_PTR", "ds",
   "ObjGrow* _g = (ObjGrow*)(uintptr_t)$S; uint32_t _es = ((CStructMeta*)K64())->size; uint32_t _n = _g->len;\n" ..
   "  if (__builtin_expect(_g->buf == 0 || (_n + 1) * _es > _g->buf->aux, 0)) {\n" ..
@@ -587,10 +694,12 @@ tpl("GROW_PUSH_VAL_FP", "d",  grow_push_body("FPSLOT(K64())",    "((Val*)g->data
 -- `b:put s` (`io_append_fn`) on u8 buffers: copied inline in 8-byte words (the last word overlapping the one before; reads
 -- stay inside s, so d == s is fine) when it fits; the empty asm keeps clang from turning the loop into a memcpy call
 -- string == / != when both are strings and `string`'s @eq / @ne are the builtins (vm/jit/ops.qz: string_cmp)
+set_fam "raw"
 tpl("STR_EQ", "das", "ObjGrow* x = (ObjGrow*)(uintptr_t)$A; ObjGrow* y = (ObjGrow*)(uintptr_t)$B;\n" ..
   "  $D = MKBOOL(x->len == y->len && (x->len == 0 || __builtin_memcmp(x->data, y->data, x->len) == 0)); NEXT();")
 tpl("STR_NE", "das", "ObjGrow* x = (ObjGrow*)(uintptr_t)$A; ObjGrow* y = (ObjGrow*)(uintptr_t)$B;\n" ..
   "  $D = MKBOOL(!(x->len == y->len && (x->len == 0 || __builtin_memcmp(x->data, y->data, x->len) == 0))); NEXT();")
+set_fam "gc"
 tpl("GROW_APPEND_U8", "ds",
   "ObjGrow* g = (ObjGrow*)(uintptr_t)$D; ObjGrow* s = (ObjGrow*)(uintptr_t)$S; uint32_t n = g->len, m = s->len;\n" ..
   "  if (__builtin_expect(n + m > g->cap, 0)) {\n" ..
@@ -604,26 +713,33 @@ tpl("GROW_APPEND_U8", "ds",
   "    uint32_t a, b; __builtin_memcpy(&a, p, 4); __builtin_memcpy(&b, p + m - 4, 4); __builtin_memcpy(d, &a, 4); __builtin_memcpy(d + m - 4, &b, 4);\n" ..
   "  } else if (m != 0) { uint8_t a = p[0], b = p[m >> 1], c = p[m - 1]; d[0] = a; d[m >> 1] = b; d[m - 1] = c; }\n" ..
   "  d[m] = 0; g->len = n + m; NEXT();")
+set_fam "raw"
 tpl("GROW_CLEAR_U8", "d", "ObjGrow* g = (ObjGrow*)(uintptr_t)$D; g->len = 0; if (g->data) ((uint8_t*)g->data)[0] = 0; NEXT();")
 
+set_fam "call"
 tpl("GENERIC_GETI",  "das", "SPILL; $D = vm_grow_geti($A, $B, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); NEXT();")
 tpl("GENERIC_SETI",  "das", "SPILL; vm_grow_seti(regs, $DI, $AI, $BI, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();")
 tpl("GENERIC_PUSH",  "ds",  "SPILL; vm_grow_push(regs, $DI, $SI, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); RELOAD; NEXT();")
 tpl("GENERIC_CHECK", "das", "SPILL; $D = vm_check_type($A, $B, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); NEXT();")
 tpl("GENERIC_IS",    "das", "SPILL; $D = vm_is_type($A, $B, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); NEXT();")
+set_fam "control"
 tpl("ERROR_BOUNDS",  "",    "NOTE_IP; vm_error_bounds();")
 tpl("GUARD_SHAPE",   "d",   "if (((ObjHeader*)AS_PTR($D))->aux != AU) BAIL(); NEXT();")
 tpl("GUARD_SHAPE_P", "d",   "if (((ObjHeader*)(uintptr_t)$D)->aux != AU) BAIL(); NEXT();")
 tpl("TEST_SHAPE_BIT",   "d", "if ((((ObjHeader*)AS_PTR($D))->aux & AU) != 0u) BAIL(); NEXT();")
 tpl("TEST_SHAPE_BIT_P", "d", "if ((((ObjHeader*)(uintptr_t)$D)->aux & AU) != 0u) BAIL(); NEXT();")
 tpl("GUARD_SHAPE_K", "",    "if (((ObjHeader*)K64())->aux != AU) BAIL(); NEXT();")
+set_fam "raw"
 tpl("SET_SHAPE",     "d",   "((ObjHeader*)(uintptr_t)$D)->aux = AU; NEXT();")
 tpl("SET_GROW_META", "d",   "ObjGrow* _g = (ObjGrow*)(uintptr_t)$D; _g->meta = (ObjTable*)K64(); _g->h.aux = AU; NEXT();")
+set_fam "control"
 tpl("GUARD_PROTO",   "d",   "if (((ObjClosure*)AS_PTR($D))->proto != (struct Proto*)K64()) BAIL(); NEXT();")
 tpl("GUARD_PROTO_P", "d",   "if (((ObjClosure*)(uintptr_t)$D)->proto != (struct Proto*)K64()) BAIL(); NEXT();")
 tpl("GUARD_ARITY",   "d",
   "ProtoHead* _ph = (ProtoHead*)((ObjClosure*)AS_PTR($D))->proto;\n" ..
   "  if (_ph->nargs != (uint8_t)AU || _ph->vararg != 0) BAIL(); NEXT();")
+
+set_fam "raw"
 
 tpl("GET_FIELD",     "ds",   "$D = *(Val*)((char*)(uintptr_t)$S + (intptr_t)HOLE_A); NEXT();")
 tpl("GET_FIELD_G2F", "Df S", "$D = *(double*)((char*)(uintptr_t)$S + (intptr_t)HOLE_A); NEXT();")
@@ -637,6 +753,7 @@ tpl("COPY_FP_FIELD", "d",    "*(Val*)((char*)(uintptr_t)$D + (intptr_t)HOLE_A) =
 tpl("SET_FIELD_EXT", "ds",   "*(Val*)((char*)((ObjTable*)(uintptr_t)$D)->ext + (intptr_t)HOLE_A) = $S; NEXT();")
 tpl("SET_FIELD_ADD", "ds",   "ObjTable* o = (ObjTable*)(uintptr_t)$D; *(Val*)((char*)o + (intptr_t)HOLE_A) = $S; o->h.aux = (uint32_t)(uintptr_t)HOLE_B; NEXT();")
 
+set_fam "gc"
 tpl("ALLOC_TABLE", "d",
   "uint8_t* p = g_alloc.cur; uint8_t* n = p + TABLE_SIZE;\n" ..
   "  if (__builtin_expect(n > g_alloc.limit, 0)) {\n" ..
@@ -658,39 +775,49 @@ tpl("ALLOC_CLOSURE", "d",
   "  for (uint32_t i = 0; i < n; i++) c->upv[i] = V_NIL;\n" ..
   "  $D = (Val)(uintptr_t)c; NEXT();")
 
+set_fam "raw"
 tpl("LOAD_UPV",       "d",   "$D = *(Val*)((char*)g_vm.cf->closure + (intptr_t)HOLE_A); NEXT();")
 tpl("LOAD_FP_UPV",    "d",   "$D = *(Val*)((char*)AS_PTR(FPSLOT(HOLE_A)) + (intptr_t)HOLE_B); NEXT();")
+set_fam "call"
 tpl("GENERIC_SETU",   "ds",  "NOTE_IP; vm_setu(AU, $D, $S); NEXT();")
+set_fam "raw"
 tpl("LOAD_GLOBAL",     "d",   "$D = *(Val*)(uintptr_t)HOLE_A; NEXT();")
 tpl("LOAD_GLOBAL_MUT", "d",   "if (__builtin_expect(g_is_actor, 0)) { NOTE_IP; vm_error_actor_global(); } $D = *(Val*)(uintptr_t)HOLE_A; NEXT();")
 tpl("STORE_GLOBAL",    "d",   "if (__builtin_expect(g_is_actor, 0)) { NOTE_IP; vm_error_actor_global(); } *(Val*)(uintptr_t)HOLE_A = $D; NEXT();")
 tpl("STORE_GLOBAL_K",  "",    "if (__builtin_expect(g_is_actor, 0)) { NOTE_IP; vm_error_actor_global(); } *(Val*)(uintptr_t)HOLE_A = K64(); NEXT();")
-tpl("GENERIC2",       "das", "SPILL; $D = vm_prim2_m(A32, $A, $B, regs, fp, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C, (uint32_t)K64()); NEXT();")
-tpl("GENERIC2_K",     "da",  "SPILL; $D = vm_prim2_m(A32, $A, K64(), regs, fp, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C, (uint32_t)K64B()); NEXT();")
-tpl("GENERIC1",       "da",  "SPILL; $D = vm_prim1_m(A32, $A, regs, fp, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C, (uint32_t)K64()); NEXT();")
+set_fam "call"
+qtpl("GENERIC2",       "das", "call", [ qm_bin(qa32 (), qreg "D", qreg "A", qreg "B") ])
+qtpl("GENERIC2_K",     "da",  "call", [ qm_bini(qa32 (), qreg "D", qreg "A", qk64 ()) ])
+qtpl("GENERIC1",       "da",  "call", [ qm_un(qa32 (), qreg "D", qreg "A") ])
 tpl("GENERIC_GETF",   "ds",  "SPILL; $D = vm_getf_m(AU, $S, regs, fp, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C, (uint32_t)K64()); NEXT();")
 tpl("GENERIC_SETF",   "ds",  "SPILL; vm_setf(AU, regs, $DI, $SI, fp, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C, (uint32_t)K64()); RELOAD; NEXT();")
 -- a builtin taking any number of arguments, called directly: K64 its C function, A = nargs | rawmask << 8
 tpl("CALL_CFUNC",     "",    "SPILL; r0 = vm_call_cfunc((void*)K64(), AU & 255u, regs, fp, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C, AU >> 8); NEXT();")
 tpl("CALL_META",      "d",   "SPILL; r0 = vm_call_meta(AU, $D, regs, fp, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C, (uint32_t)K64()); NEXT();")
 tpl("PRINT",          "d",   "SPILL; vm_print_m($D, regs, fp, (uint32_t)(uintptr_t)HOLE_A, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)K64()); NEXT();")
+set_fam "control"
 tpl("JMP",            "",    "TARGET();")
 
+set_fam "call"
 tpl2("CALL_STATIC", "",
   "CallFrame* cf = g_vm.cf + 1;\n  if (__builtin_expect(cf >= g_vm.cf_limit, 0)) BAIL();\n  cf->fp = fp; cf->closure = (ObjClosure*)K64B(); g_vm.cf = cf;\n  Val r = HOLE_TARGET(CALLEE_FP, r0, r1, r2, r3, r4, r5, r6, r7, t0, t1, t2, VM_FPASS);\n  POSTCALL(r);",
-  "NOTE_IP; CallFrame* cf = g_vm.cf + 1;\n  if (__builtin_expect(cf >= g_vm.cf_limit, 0)) BAIL();\n  cf->fp = fp; cf->closure = (ObjClosure*)K64B(); g_vm.cf = cf;\n  Val r = vm_dispatch(CALLEE_FP, (const uint64_t*)TARGET_ADDR(), r0, r1, r2, r3, r4, r5, r6, t0, t1, t2, VM_FPASS);\n  POSTCALL(r);")
+  "NOTE_IP; CallFrame* cf = g_vm.cf + 1;\n  if (__builtin_expect(cf >= g_vm.cf_limit, 0)) BAIL();\n  cf->fp = fp; cf->closure = (ObjClosure*)K64B(); g_vm.cf = cf;\n  Val r = vm_dispatch(CALLEE_FP, (const uint64_t*)TARGET_ADDR(), r0, r1, r2, r3, r4, r5, r6, t0, t1, t2, VM_FPASS);\n  POSTCALL(r);",
+  "threaded_dispatch_abi")
 tpl2("CALL_CLO", "d",
   "CallFrame* cf = g_vm.cf + 1;\n  if (__builtin_expect(cf >= g_vm.cf_limit, 0)) BAIL();\n  cf->fp = fp; cf->closure = (ObjClosure*)AS_PTR($D); g_vm.cf = cf;\n  Val r = HOLE_TARGET(CALLEE_FP, r0, r1, r2, r3, r4, r5, r6, r7, t0, t1, t2, VM_FPASS);\n  POSTCALL(r);",
-  "NOTE_IP; CallFrame* cf = g_vm.cf + 1;\n  if (__builtin_expect(cf >= g_vm.cf_limit, 0)) BAIL();\n  cf->fp = fp; cf->closure = (ObjClosure*)AS_PTR($D); g_vm.cf = cf;\n  Val r = vm_dispatch(CALLEE_FP, (const uint64_t*)TARGET_ADDR(), r0, r1, r2, r3, r4, r5, r6, t0, t1, t2, VM_FPASS);\n  POSTCALL(r);")
+  "NOTE_IP; CallFrame* cf = g_vm.cf + 1;\n  if (__builtin_expect(cf >= g_vm.cf_limit, 0)) BAIL();\n  cf->fp = fp; cf->closure = (ObjClosure*)AS_PTR($D); g_vm.cf = cf;\n  Val r = vm_dispatch(CALLEE_FP, (const uint64_t*)TARGET_ADDR(), r0, r1, r2, r3, r4, r5, r6, t0, t1, t2, VM_FPASS);\n  POSTCALL(r);",
+  "threaded_dispatch_abi")
 tpl2("CALL_DYN", "d",
   "CallFrame* cf = g_vm.cf + 1;\n  if (__builtin_expect(cf >= g_vm.cf_limit, 0)) BAIL();\n  ObjClosure* clo = (ObjClosure*)AS_PTR($D);\n  cf->fp = fp; cf->closure = clo; g_vm.cf = cf;\n  Val r = ((VmFunc)((ProtoHead*)clo->proto)->entry)(CALLEE_FP, r0, r1, r2, r3, r4, r5, r6, r7, t0, t1, t2, VM_FPASS);\n  POSTCALL(r);",
-  "NOTE_IP; CallFrame* cf = g_vm.cf + 1;\n  if (__builtin_expect(cf >= g_vm.cf_limit, 0)) BAIL();\n  ObjClosure* clo = (ObjClosure*)AS_PTR($D);\n  cf->fp = fp; cf->closure = clo; g_vm.cf = cf;\n  Val r = vm_dispatch(CALLEE_FP, (const uint64_t*)((ProtoHead*)clo->proto)->entry, r0, r1, r2, r3, r4, r5, r6, t0, t1, t2, VM_FPASS);\n  POSTCALL(r);")
+  "NOTE_IP; CallFrame* cf = g_vm.cf + 1;\n  if (__builtin_expect(cf >= g_vm.cf_limit, 0)) BAIL();\n  ObjClosure* clo = (ObjClosure*)AS_PTR($D);\n  cf->fp = fp; cf->closure = clo; g_vm.cf = cf;\n  Val r = vm_dispatch(CALLEE_FP, (const uint64_t*)((ProtoHead*)clo->proto)->entry, r0, r1, r2, r3, r4, r5, r6, t0, t1, t2, VM_FPASS);\n  POSTCALL(r);",
+  "threaded_dispatch_abi")
 
 tpl("TAILCALL_STATIC", "",  "NOTE_IP_CLR; g_vm.cf->closure = (ObjClosure*)K64B();\n  TARGET();")
 tpl("TAILCALL_CLO",    "d", "NOTE_IP_CLR; g_vm.cf->closure = (ObjClosure*)AS_PTR($D);\n  TARGET();")
 tpl2("TAILCALL_DYN",   "d",
   "ObjClosure* clo = (ObjClosure*)AS_PTR($D);\n  g_vm.cf->closure = clo;\n  t2 = (Val)(uintptr_t)((ProtoHead*)clo->proto)->entry;\n  VM_MUSTTAIL return vm_tailcall_dyn(VM_PASS);",
-  "NOTE_IP_CLR; ObjClosure* clo = (ObjClosure*)AS_PTR($D);\n  g_vm.cf->closure = clo;\n  ip = (const uint64_t*)((ProtoHead*)clo->proto)->entry;\n  VM_MUSTTAIL return vm_dispatch(VM_IPASS);")
+  "NOTE_IP_CLR; ObjClosure* clo = (ObjClosure*)AS_PTR($D);\n  g_vm.cf->closure = clo;\n  ip = (const uint64_t*)((ProtoHead*)clo->proto)->entry;\n  VM_MUSTTAIL return vm_dispatch(VM_IPASS);",
+  "threaded_dispatch_abi")
 
 let RET1 = "g_vm.cf = g_vm.cf - 1; g_vm.nrets = 1; return r0;"
 tpl("RET",      "", RET1)
@@ -709,13 +836,19 @@ for n = 2:
         i + 1
       end
     end
-    tpl2("RET_" .. str n, "",
-      "g_vm.cf = g_vm.cf - 1; g_vm.nrets = " .. str n .. "; " .. st .. " return r0;",
-      "g_vm.cf = g_vm.cf - 1; g_vm.nrets = " .. str n .. "; " .. sti .. " return r0;")
+    if n == 8 then
+      tpl2("RET_" .. str n, "",
+        "g_vm.cf = g_vm.cf - 1; g_vm.nrets = " .. str n .. "; " .. st .. " return r0;",
+        "g_vm.cf = g_vm.cf - 1; g_vm.nrets = " .. str n .. "; " .. sti .. " return r0;",
+        "r7_spill_abi")
+    else
+      tpl("RET_" .. str n, "", "g_vm.cf = g_vm.cf - 1; g_vm.nrets = " .. str n .. "; " .. st .. " return r0;")
+    end
     n + 1
   end
 end
 
+set_fam "raw"
 tpl("STORE_RET",   "d",  "g_vm.rets[AU] = $D; NEXT();")
 tpl("STORE_RET_K", "",   "g_vm.rets[AU] = K64(); NEXT();")
 tpl("STORE_RET_I", "d",  "g_vm.rets[AU] = V_INTBASE | (uint32_t)$D; NEXT();")
@@ -724,8 +857,10 @@ tpl("STORE_RET_F", "Df", "g_vm.rets[AU] = DBITS($D); NEXT();")
 tpl("STORE_NRETS", "",   "g_vm.nrets = AU; NEXT();")
 tpl("LOAD_RET",    "d",  "$D = AU < g_vm.nrets ? g_vm.rets[AU] : V_NIL; NEXT();")
 tpl("LOAD_NRETS",  "d",  "$D = (uint32_t)g_vm.nrets; NEXT();")
+set_fam "call"
 tpl("GENERIC_ITER", "ds", "SPILL; $D = vm_iter_init($S, regs, fp, AU, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C); NEXT();")
 tpl("CALL_C", "", "SPILL; GcRoots _r = { regs, (uint32_t)((1u << AU) - 1u), fp, 0, 0, 0 }; g_vm.nrets = 1; r0 = ((BuiltinFn)K64())(regs, (int)AU, &_r); g_vm.cf = g_vm.cf - 1; return r0;")
+set_fam "control"
 tpl("ERROR_TYPE", "", "NOTE_IP; vm_error_type();")
 tpl("ERROR_HOLE", "", "NOTE_IP; vm_error_hole();")
 
@@ -746,10 +881,12 @@ end
 tpl("PROLOGUE", "", "uint32_t n = AU;\n  if (__builtin_expect(fp + n > g_vm.stack_limit, 0)) BAIL();\n  for (uint32_t i = 0; i < n; i++) fp[i] = V_NIL;\n  NEXT();")
 tpl2("LAZY_STUB", "",
   "g_vm.pending_stub = (void*)K64(); VM_MUSTTAIL return vm_resolve_tramp(VM_PASS);",
-  "SPILL; double _fregs[8] = { f0, f1, f2, f3, f4, f5, f6, f7 }; const uint64_t* nip = (const uint64_t*)jit_resolve((void*)K64(), regs, fp, _fregs); RELOAD; ip = nip; VM_MUSTTAIL return vm_dispatch(VM_IPASS);")
+  "SPILL; double _fregs[8] = { f0, f1, f2, f3, f4, f5, f6, f7 }; const uint64_t* nip = (const uint64_t*)jit_resolve((void*)K64(), regs, fp, _fregs); RELOAD; ip = nip; VM_MUSTTAIL return vm_dispatch(VM_IPASS);",
+  "resolve_trampoline_abi")
 tpl("ERROR_STACK", "", "NOTE_IP; vm_error_stack();")
 
 -- 3b. Superinstructions (4 data-driven classes over AWFY/JIT profiles)
+set_fam "super"
 
 -- Class 1: Guard + Unbox collapse (5 x 11v = 55v)
 tpl("GUARD_TABLE_SHAPE_UNBOX", "d",
@@ -806,11 +943,13 @@ tpl("GET_FIELD_JMP", "ds", "$D = *(Val*)((char*)(uintptr_t)$S + (intptr_t)HOLE_A
 
 -- 3c. Vector Stencils (AVX2 + FMA for JIT st_vec_jit.c and Interpreter st_vec_int.c)
 -- Scalar preheader guards, range checks & register save/restore (zero AVX state)
+set_fam "control"
 tpl("VGUARD_BOUNDS",   "ds", "int32_t _n = AS_INT($S); if (__builtin_expect(_n < 0 || (uint32_t)_n > ((ObjGrow*)(uintptr_t)$D)->len, 0)) BAIL(); NEXT();")
 tpl("VGUARD_BOUNDS_K", "d",  "if (__builtin_expect(A32 < 0 || (uint32_t)A32 > ((ObjGrow*)(uintptr_t)$D)->len, 0)) BAIL(); NEXT();")
 tpl("VGUARD_NOALIAS",  "ds", "Val _d = $D, _s = $S; if (__builtin_expect(_d == _s, 0)) BAIL(); NEXT();")
 tpl("VGUARD_RANGE",    "ds", "int32_t _i = AS_INT($D), _n = AS_INT($S); if (__builtin_expect(_i < 0 || _n < 0 || (int64_t)_n - (int64_t)_i < (int64_t)A32, 0)) BAIL(); NEXT();")
 tpl("VGUARD_RANGE_K",  "d",  "int32_t _i = AS_INT($D); if (__builtin_expect(_i < 0 || B32 < 0 || (int64_t)B32 - (int64_t)_i < (int64_t)A32, 0)) BAIL(); NEXT();")
+set_fam "raw"
 tpl("VSAVE_R2",        "ds", "g_vsave[0] = $D; g_vsave[1] = $S; NEXT();")
 tpl("VRESTORE_R2",     "ds", "$D = g_vsave[0]; $S = g_vsave[1]; NEXT();")
 vstpl("VZEROUPPER",    "",   "__asm__ volatile(\"vzeroupper\" ::: \"xmm8\",\"xmm9\",\"xmm10\",\"xmm11\",\"xmm12\",\"xmm13\",\"xmm14\",\"xmm15\"); NEXT();")
@@ -1319,15 +1458,107 @@ fun sv_depth_ok(b, d) =
 end
 
 -- Template used by @micro (`patch`)
+let SV_T = grow ()
 let SV_TSEEN = sdict_new 8
-fun svtpl(name, args, body, interp) =
-  sdict_set(SV_TSEEN, name, [ name = name, args = args, body = body, interp = interp, spec = nil, nv = 0, chunk = 0 ])
+fun svtpl(name, args, body, interp, fam, reason) =
+  let e = [ name = name, args = args, body = body, interp = interp, vec = nil,
+            fam = fam, ov_reason = reason, qir = nil, spec = nil, nv = 0, chunk = 0 ]
+  SV_T:push e
+  sdict_set(SV_TSEEN, name, e)
 end
 svtpl("SVM_PATCH", "",
-  "SPILL; const uint64_t* nip = (const uint64_t*)svm_patch_resolve(g_vm.cf->closure->proto, AU, regs, fp); RELOAD; ip = nip; VM_MUSTTAIL return vm_dispatch(VM_IPASS);", nil)
+  "SPILL; const uint64_t* nip = (const uint64_t*)svm_patch_resolve(g_vm.cf->closure->proto, AU, regs, fp); RELOAD; ip = nip; VM_MUSTTAIL return vm_dispatch(VM_IPASS);",
+  nil, "call", nil)
 
--- ============================================================================
--- 5. C Code Generation (`gen BUILD_DIR NCHUNKS`)
+fun validate_sv_comp(tpl_map, sv_comp, bc_ops, classes, fail_fn) =
+  for c in classes do
+    if sdict_get(sv_comp, c.name) == nil then
+      fail_fn ("BC_SPEC.CLASSES entry missing from SV_COMP: " .. c.name)
+    end
+  end
+  fun check_pieces(ctx, ps) =
+    for p in ps do
+      let t = sdict_get(tpl_map, p.t)
+      if t == nil then
+        fail_fn (ctx .. ": unknown template " .. str (p.t))
+      else
+        let allowed = grow ()
+        for sp in argspec t do allowed:push (sp.letter) end
+        for rf in @.fields (p.r) do
+          if not (sem_list_has(allowed, rf.name)) then
+            fail_fn (ctx .. ": template " .. t.name .. " has invalid reg binding " .. rf.name)
+          end
+        end
+      end
+    end
+  end
+  for b in bc_ops do
+    let cd = sdict_get(sv_comp, b.cls)
+    if cd != nil then
+      let nk = if b.bank == true then 8 else 1 end
+      for k = 0:
+        if k < nk then
+          for d = 0:
+            if d <= 3 then
+              if sv_depth_ok(b, d) then
+                for v = 0:
+                  if v < cd.nv then
+                    let ps = grow ()
+                    cd.f(b, d, k, v, ps)
+                    check_pieces("SV_COMP[" .. b.name .. ",d=" .. str d .. ",k=" .. str k .. ",v=" .. str v .. "]", ps)
+                    v + 1
+                  end
+                end
+              end
+              d + 1
+            end
+          end
+          k + 1
+        end
+      end
+    end
+  end
+  for v = 0:
+    if v <= 8 then
+      let ps = grow ()
+      sv_entry(v, ps)
+      check_pieces("SV_ENTRY[" .. str v .. "]", ps)
+      v + 1
+    end
+  end
+  true
+end
+
+fun check_templates(tpls, sv_tpls, sv_comp, bc_ops, classes, fail_fn) =
+  let seen = sdict_new 1024
+  let all_t = grow ()
+  for t in tpls do all_t:push t end
+  for t in sv_tpls do all_t:push t end
+  for t in all_t do
+    if sdict_get(seen, t.name) != nil then
+      fail_fn ("duplicate template name: " .. str (t.name))
+    else
+      sdict_set(seen, t.name, t)
+    end
+    if t.body == nil or (t.body).len == 0 then
+      fail_fn ("template " .. str (t.name) .. " has empty body")
+    end
+    if not (sem_list_has(VALID_TPL_FAMS, t.fam)) then
+      fail_fn ("template " .. str (t.name) .. " has invalid family: " .. str (t.fam))
+    end
+    if t.interp != nil and not (sem_list_has(VALID_OVERRIDE_REASONS, t.ov_reason)) then
+      fail_fn ("template " .. str (t.name) .. " has interp override without valid ov_reason: " .. str (t.ov_reason))
+    end
+    if t.qir != nil and t.body != emit_qir_tpl_c (t.qir) then
+      fail_fn ("template " .. str (t.name) .. " body does not match its QIR definition")
+    end
+  end
+  validate_sv_comp(seen, sv_comp, bc_ops, classes, fail_fn)
+end
+
+fun validate_templates () =
+  check_templates(T, SV_T, SV_COMP, BC, CLASSES, die)
+end
 -- ============================================================================
 let COMMON =
   "#define AS_DBL(v) ({ uint64_t _v = (v); double _d; __builtin_memcpy(&_d, &_v, 8); _d; })\n" ..
@@ -1669,6 +1900,7 @@ fun emit_int_t(fi, t, pass_expr) =
 end
 
 fun run_gen(dir, nchunks) =
+  check_templates(T, SV_T, SV_COMP, BC, CLASSES, die)
   var total = 0
   for t in T:
     t.nv = count_variants t
@@ -2338,28 +2570,248 @@ fun run_extract(outh, outbin, objs, keys) =
 end
 
 -- ============================================================================
--- 7. Exported Catalog & Guarded CLI Entry Point
+-- 7. Template Audit, Inventory, Wordcode Handler QIR Composition & CLI
 -- ============================================================================
-let SEM = [ PRIMS = PRIMS, T = T, BC = BC ]
+fun sv_qir_slot(r_map, opnd) =
+  if opnd.k == "reg" then r_map[opnd.r]
+  else if opnd.k == "tmp" then 11
+  else die ("sv_qir_slot: not a slot operand " .. str (opnd.k)) end
+end
+
+fun sv_compose_qir_checked(insns, fail_fn) =
+  let out = grow ()
+  var d = 0
+  for ins in insns do
+    var b = nil
+    for x in BC do if x.name == ins.op then b = x end end
+    if b == nil then fail_fn ("unknown bytecode op: " .. str (ins.op)); return out end
+    if not (sv_depth_ok(b, d)) then
+      fail_fn ("invalid stack depth " .. str d .. " for " .. b.name)
+      return out
+    end
+    let cd = sdict_get(SV_COMP, b.cls)
+    if cd == nil then fail_fn ("missing SV_COMP for " .. b.cls); return out end
+    let ps = grow ()
+    let kv = if ins.k != nil then ins.k else 0 end
+    cd.f(b, d, kv, 0, ps)
+    for p in ps do
+      let t = sdict_get(T_SEEN, p.t)
+      if t == nil or t.qir == nil then
+        fail_fn ("template '" .. str (p.t) .. "' has no QIR definition for handler composition")
+        return out
+      end
+      let r_map = [ ]
+      for rf in @.fields (p.r) do r_map[rf.name] = rf.val end
+      for q in t.qir do
+        if q.op == "Q_MOV" then
+          out:push [ op = "Q_MOV", flags = "0", dst = str (sv_qir_slot(r_map, q.dst)),
+                     a = str (sv_qir_slot(r_map, q.a)), b = "0", c = "0" ]
+        else if q.op == "Q_CONST" then
+          let kh = (p.h).K
+          if kh == "MKINT((int32_t){a})" then
+            out:push [ op = "Q_INT", flags = "0", dst = str (sv_qir_slot(r_map, q.dst)),
+                       a = "0", b = "0", c = "(uint32_t)(int32_t)(" .. str (ins.a) .. ")" ]
+          else if kh == "V_NIL" then
+            out:push [ op = "Q_LIT", flags = "QLIT_NIL", dst = str (sv_qir_slot(r_map, q.dst)),
+                       a = "0", b = "0", c = "0" ]
+          else if kh == "V_FALSE" then
+            out:push [ op = "Q_LIT", flags = "QLIT_FALSE", dst = str (sv_qir_slot(r_map, q.dst)),
+                       a = "0", b = "0", c = "0" ]
+          else if kh == "V_TRUE" then
+            out:push [ op = "Q_LIT", flags = "QLIT_TRUE", dst = str (sv_qir_slot(r_map, q.dst)),
+                       a = "0", b = "0", c = "0" ]
+          else
+            fail_fn ("unsupported constant hole in handler composition: " .. str kh)
+            return out
+          end
+        else if q.op == "Q_BIN" then
+          let prim_nm = if q.prim.k == "a32" then (p.h).A else fail_fn "non-A32 prim in Q_BIN"; "" end
+          out:push [ op = "Q_BIN", flags = "(uint8_t)" .. prim_nm, dst = str (sv_qir_slot(r_map, q.dst)),
+                     a = str (sv_qir_slot(r_map, q.a)), b = str (sv_qir_slot(r_map, q.b)), c = "0" ]
+        else if q.op == "Q_BINI" then
+          let prim_nm = if q.prim.k == "a32" then (p.h).A else fail_fn "non-A32 prim in Q_BINI"; "" end
+          out:push [ op = "Q_BINI", flags = "(uint8_t)" .. prim_nm, dst = str (sv_qir_slot(r_map, q.dst)),
+                     a = str (sv_qir_slot(r_map, q.a)), b = "0", c = "(uint32_t)(int32_t)(" .. str (ins.a) .. ")" ]
+        else if q.op == "Q_UN" then
+          let prim_nm = if q.prim.k == "a32" then (p.h).A else fail_fn "non-A32 prim in Q_UN"; "" end
+          out:push [ op = "Q_UN", flags = "(uint8_t)" .. prim_nm, dst = str (sv_qir_slot(r_map, q.dst)),
+                     a = str (sv_qir_slot(r_map, q.a)), b = "0", c = "0" ]
+        else
+          fail_fn ("unsupported op in sv_compose_qir: " .. str (q.op))
+          return out
+        end
+      end
+    end
+    let po = if b.pop != nil then b.pop else 0 end
+    let pu = if b.push != nil then b.push else 0 end
+    d = d - po + pu
+  end
+  out
+end
+
+fun emit_demo_builder(f, fn_name, nargs, ret_slot, insns) =
+  let qops = sv_compose_qir_checked(insns, die)
+  buf_put(f, "static ProtoQir* " .. fn_name .. "(void) {\n")
+  buf_put(f, "  QBuilder qb; memset(&qb, 0, sizeof qb);\n")
+  buf_put(f, "  qir_b_init(&qb, 12);\n")
+  for q in qops do
+    buf_put(f, "  qir_b_emit(&qb, " .. q.op .. ", " .. q.flags .. ", " .. q.dst .. ", " .. q.a .. ", " .. q.b .. ", " .. q.c .. ");\n")
+  end
+  buf_put(f, "  uint16_t ret_r[1] = { " .. str ret_slot .. " };\n")
+  buf_put(f, "  qir_b_emit_ret(&qb, ret_r, 1);\n")
+  buf_put(f, "  if (qir_thread_next(&qb) == 0) { fprintf(stderr, \"" .. fn_name .. ": qir_thread_next failed\\n\"); exit(1); }\n")
+  buf_put(f, "  char vmsg[256];\n")
+  buf_put(f, "  if (qir_verify(&qb, 0, 0, 0, vmsg, sizeof vmsg) == 0) { fprintf(stderr, \"" .. fn_name .. ": qir_verify failed: %s\\n\", vmsg); exit(1); }\n")
+  buf_put(f, "  ProtoQir* pq = qir_detach_proto(&qb, " .. str nargs .. ", " .. str nargs .. ", NULL, 0);\n")
+  buf_put(f, "  qir_b_free(&qb);\n")
+  buf_put(f, "  return pq;\n}\n\n")
+end
+
+fun emit_w32_helper(f, fn_name, tpl_name, params_sig) =
+  let t = sdict_get(T_SEEN, tpl_name)
+  if t == nil or t.qir == nil then die ("emit_w32_helper: missing qir template " .. tpl_name) end
+  let body = ((((t.body):replace "$D" "_d"):replace "$A" "a"):replace "$B" "b"):replace "NEXT();" "return _d;"
+  buf_put(f, "static inline uint32_t " .. fn_name .. "(" .. params_sig .. ") {\n  uint32_t _d = 0;\n  " .. body .. "\n}\n")
+end
+
+fun emit_handler_demo_h out_path =
+  let f = buf_new ()
+  buf_put(f, "/* GENERATED by vm/gen/semantics.qz emit-handler-demo (test-only). */\n")
+  buf_put(f, "#pragma once\n#include \"vm.h\"\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n\n")
+  emit_demo_builder(f, "build_demo_wc_add_r0_r1", 2, 2, [
+    [ op = "PUSH_R", k = 0 ],
+    [ op = "PUSH_R", k = 1 ],
+    [ op = "ADD_S" ],
+    [ op = "POP_R", k = 2 ]
+  ])
+  emit_demo_builder(f, "build_demo_wc_swap_sub_r0", 1, 2, [
+    [ op = "PUSH_R", k = 0 ],
+    [ op = "PUSH_I", a = 10 ],
+    [ op = "SWAP" ],
+    [ op = "SUB_S" ],
+    [ op = "POP_R", k = 2 ]
+  ])
+  emit_demo_builder(f, "build_demo_wc_const_add", 0, 0, [
+    [ op = "PUSH_I", a = 17 ],
+    [ op = "PUSH_I", a = 25 ],
+    [ op = "ADD_S" ],
+    [ op = "POP_R", k = 0 ]
+  ])
+  emit_w32_helper(f, "sem_wadd32", "WADD_RR", "Val a, Val b")
+  emit_w32_helper(f, "sem_wsub32", "WSUB_RR", "Val a, Val b")
+  emit_w32_helper(f, "sem_wmul32", "WMUL_RR", "Val a, Val b")
+  emit_w32_helper(f, "sem_wneg32", "WNEG_R",  "Val a")
+  must_write(out_path, f)
+end
+
+fun format_template_inventory () =
+  check_templates(T, SV_T, SV_COMP, BC, CLASSES, die)
+  let out = buf_new ()
+  let fam_counts = [ ]
+  for f in VALID_TPL_FAMS do fam_counts[f] = 0 end
+  var n_qir = 0
+  let qir_names = grow ()
+  let ovs = grow ()
+  for t in T do
+    fam_counts[t.fam] = fam_counts[t.fam] + 1
+    if t.qir != nil then n_qir = n_qir + 1; qir_names:push (t.name) end
+    if t.interp != nil then ovs:push t end
+  end
+  for t in SV_T do
+    fam_counts[t.fam] = fam_counts[t.fam] + 1
+    if t.interp != nil then ovs:push t end
+  end
+  buf_put(out, "=== Template Family Inventory (" .. str (T.len + SV_T.len) .. " templates: " ..
+               str (T.len) .. " shared + " .. str (SV_T.len) .. " svm-only) ===\n")
+  for f in VALID_TPL_FAMS do
+    buf_put(out, "  " .. f .. "\t" .. str (fam_counts[f]) .. "\n")
+  end
+  buf_put(out, "\nQIR-defined templates (" .. str n_qir .. "): ")
+  for i = 0:
+    if i < qir_names.len then
+      buf_put(out, (if i > 0 then ", " else "" end) .. qir_names[i])
+      i + 1
+    end
+  end
+  buf_put(out, "\n\nInterp ABI overrides (" .. str (ovs.len) .. "):\n")
+  for o in ovs do
+    buf_put(out, "  " .. o.name .. "\tfam=" .. o.fam .. "\treason=" .. o.ov_reason .. "\n")
+  end
+  buf_put(out, "\nBC_OPS=" .. str (BC.len) .. ", BC_SPEC.CLASSES=" .. str (CLASSES.len) .. " (100% mapped in SV_COMP)\n")
+  out
+end
+
+fun run_template_audit () =
+  check_templates(T, SV_T, SV_COMP, BC, CLASSES, die)
+  fun expect_fail(label, blk) =
+    var failed = false
+    blk (fun msg do failed = true; nil end)
+    if not failed then die ("audit negative test did not reject: " .. label) end
+  end
+  expect_fail("duplicate template", fun f do
+    check_templates([ T[0], T[0] ], grow (), SV_COMP, BC, CLASSES, f)
+  end)
+  expect_fail("missing body", fun f do
+    check_templates([ [ name = "BAD_EMPTY", args = "", body = "", fam = "raw" ] ], grow (), SV_COMP, BC, CLASSES, f)
+  end)
+  expect_fail("unknown family", fun f do
+    check_templates([ [ name = "BAD_FAM", args = "", body = "NEXT();", fam = "bogus" ] ], grow (), SV_COMP, BC, CLASSES, f)
+  end)
+  expect_fail("missing override reason", fun f do
+    check_templates([ [ name = "BAD_OV", args = "", body = "NEXT();", interp = "NEXT();", fam = "call" ] ], grow (), SV_COMP, BC, CLASSES, f)
+  end)
+  expect_fail("missing SV_COMP class", fun f do
+    check_templates(T, SV_T, SV_COMP, BC, [ [ name = "unmapped_cls" ] ], f)
+  end)
+  expect_fail("unknown template in SV_COMP", fun f do
+    let bad_comp = sdict_new 4
+    sdict_set(bad_comp, "nop", [ sel = "SVS_NONE", nv = 1, f = fun (b, d, k, v, ps) do sv_add(ps, "NO_SUCH_TPL", [ ], [ ]) end ])
+    validate_sv_comp(T_SEEN, bad_comp, [ BC[0] ], [ [ name = "nop" ] ], f)
+  end)
+  expect_fail("unconverted template rejected by sv_compose_qir", fun f do
+    sv_compose_qir_checked([ [ op = "JMP" ] ], f)
+  end)
+
+  var n_qir = 0
+  var n_ov = 0
+  for t in T do
+    if t.qir != nil then n_qir = n_qir + 1 end
+    if t.interp != nil then n_ov = n_ov + 1 end
+  end
+  print ("semantics.qz audit: " .. str (T.len + SV_T.len) .. " templates (" .. str n_qir .. " QIR-defined, " ..
+         str n_ov .. " ABI overrides), " .. str (BC.len) .. " BC ops, " .. str (CLASSES.len) .. " classes verified OK")
+end
+
+let SEM = [ PRIMS = PRIMS, T = T, SV_T = SV_T, BC = BC ]
 
 let args = @.args
-if args.len >= 2 and (args[0] == "gen" or args[0] == "extract") then
+if args.len >= 1 then
   let cmd = args[0]
-  if cmd == "gen" then
-    let dir = args[1]
-    let nchunks = if args.len >= 3 then (args[2]):to_int () else 16 end
-    run_gen(dir, nchunks)
-  else
-    if args.len < 4 then die (cmd .. " requires OUT.h OUT.bin IN.o...") end
-    let objs = grow ()
-    for i = 3:
-      if i < args.len then objs:push args[i]; i + 1 end
+  if cmd == "audit" then
+    run_template_audit ()
+  else if cmd == "inventory" then
+    print (format_template_inventory ())
+  else if cmd == "emit-handler-demo" then
+    if args.len < 2 then die "emit-handler-demo requires OUT.h" end
+    check_templates(T, SV_T, SV_COMP, BC, CLASSES, die)
+    emit_handler_demo_h (args[1])
+  else if args.len >= 2 and (cmd == "gen" or cmd == "extract") then
+    if cmd == "gen" then
+      let dir = args[1]
+      let nchunks = if args.len >= 3 then (args[2]):to_int () else 16 end
+      run_gen(dir, nchunks)
+    else
+      if args.len < 4 then die (cmd .. " requires OUT.h OUT.bin IN.o...") end
+      let objs = grow ()
+      for i = 3:
+        if i < args.len then objs:push args[i]; i + 1 end
+      end
+      let keys = grow ()
+      for t in T:
+        let tname = t.name
+        each_variant(t, fun vst do keys:push ("st_" .. tname .. vst.sfx) end)
+      end
+      run_extract(args[1], args[2], objs, keys)
     end
-    let keys = grow ()
-    for t in T:
-      let tname = t.name
-      each_variant(t, fun vst do keys:push ("st_" .. tname .. vst.sfx) end)
-    end
-    run_extract(args[1], args[2], objs, keys)
   end
 end
