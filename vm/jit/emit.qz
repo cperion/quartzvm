@@ -75,24 +75,17 @@ fun emit_emit () = c.within do
     let nloc = js_nloc s
     if nloc > 0 then memcpy(d.loc, s.loc, usize nloc * sizeof VVal) end
     if s.nkf != u8 0 then memcpy(d.kf, s.kf, usize (s.nkf) * sizeof KField) end
-    if s.nvobjs != u8 0 then
-      for v in range(0, MAX_VOBJS) do
-        if s.vobjs[v].used != u8 0 then d.vobjs[v] = s.vobjs[v] else d.vobjs[v].used = u8 0 end
-      end
-    else
-      for v in range(0, MAX_VOBJS) do d.vobjs[v].used = u8 0 end
-    end
     if s.idepth != u8 0 then memcpy(d.istack, s.istack, usize (s.idepth) * sizeof IFrame) end
     nil
   end
 
   fun jit_schema_env () = c.within do [
-    Fact = Fact, VVal = VVal, IFrame = IFrame, VObj = VObj, KField = KField,
+    Fact = Fact, VVal = VVal, IFrame = IFrame, KField = KField,
     NBANK = NBANK, NREGS = NREGS, REG_T0 = REG_T0,
-    MAX_VOBJS = MAX_VOBJS, MAX_VOBJ_SLOTS = MAX_VOBJ_SLOTS, MAX_KFIELDS = MAX_KFIELDS, INLOC = INLOC,
+    MAX_KFIELDS = MAX_KFIELDS, INLOC = INLOC,
     FK_ANY = FK_ANY, FK_TYPED = FK_TYPED, FK_SHAPE = FK_SHAPE, FK_CLOSURE = FK_CLOSURE, FK_RANGE = FK_RANGE,
     FK_META = FK_META, FK_GKIND = FK_GKIND,
-    LOC_DEAD = LOC_DEAD, LOC_CONST = LOC_CONST, LOC_VOBJ = LOC_VOBJ, LOC_VVIEW = LOC_VVIEW,
+    LOC_DEAD = LOC_DEAD, LOC_CONST = LOC_CONST, LOC_VVIEW = LOC_VVIEW,
     LOC_REG = LOC_REG, LOC_FP = LOC_FP, LOC_RET = LOC_RET,
     TG_GROW = TG_GROW, VF_FRESH = VF_FRESH, VF_GREEN = VF_GREEN,
     jit_sbbv = jit_sbbv, vval_gid = vval_gid,
@@ -128,8 +121,7 @@ fun emit_emit () = c.within do
       put_kf       = fun (b, n, kf) do
         pk_b(b, n, kf.reg); pk_b(b, n, kf.idx); pk_b(b, n, kf.tag); pk_b(b, n, kf.dst)
         pk_m(b, n, kf.shape); pk_m(b, n, kf.aux)
-      end,
-      put_vobj_aux = fun (b, n, vc) do pk_m(b, n, vc.aux) end
+      end
     ]
     n
   end
@@ -170,7 +162,7 @@ fun emit_emit () = c.within do
 
   -- Walk every active `VVal` in `const JitState` in canonical serialization order.
   fun visit_const_vvals k fn = c.within do
-    JIT_SPEC.visit_vvals k (jit_schema_env ()) [ const_ptr = true, include_vobjs = true, v_limit = "depth", skip_entry_loc = false ] fn
+    JIT_SPEC.visit_vvals k (jit_schema_env ()) [ const_ptr = true, v_limit = "depth", skip_entry_loc = false ] fn
   end
 
   fun ser_put_gid(b, n, canon_gid, next_gid, g) = c.within do
@@ -1019,24 +1011,9 @@ fun emit_edges () = c.within do
     _pad   = arr u8 7
   ]
 
-  static fun edge_vobjs_match(a: ptr (const JitState), b: ptr (const JitState)): int =
-    if a.nvobjs != b.nvobjs then return 0 end
-    if a.nvobjs == u8 0 then return 1 end
-    for v in range(0, MAX_VOBJS) do
-      if a.vobjs[v].used != b.vobjs[v].used then return 0 end
-      if a.vobjs[v].used != u8 0 then
-        if a.vobjs[v].n != b.vobjs[v].n or a.vobjs[v].kind != b.vobjs[v].kind or a.vobjs[v].aux != b.vobjs[v].aux then
-          return 0
-        end
-      end
-    end
-    1
-  end
-
   static fun edge_slot_differs(cur: ptr (const JitState), vc: ptr (const VVal), dst: ptr (const JitState), vd: ptr (const VVal)): int =
     if vc.loc != vd.loc then return 1 end
     if vd.loc == u8 LOC_CONST and vc.kval != vd.kval then return 1 end
-    if vd.loc == u8 LOC_VOBJ and vc.reg != vd.reg then return 1 end
     if vd.loc == u8 LOC_REG then
       if vc.reg != vd.reg or cur.phys[int (vc.reg)].rep != dst.phys[int (vd.reg)].rep then return 1 end
     else if vd.loc == u8 LOC_VVIEW then
@@ -1049,12 +1026,11 @@ fun emit_edges () = c.within do
 
   static fun needs_edge_reconcile(cur: ptr (const JitState), dst: ptr (const JitState)): int =
     if dst.entry == u8 0 and dst.fp_hwm > cur.fp_hwm then return 1 end
-    if edge_vobjs_match(cur, dst) == 0 then return 1 end
     if dst.last_nrets < i8 0 and cur.last_nrets >= i8 0 then return 1 end
     var int diff = 0
     JIT_SPEC.visit_vvals_pair cur dst (jit_schema_env ()) [
       const_ptr = true, v_limit = "depth", include_locals = true, skip_entry_loc = true,
-      include_ret = true, ret_src = "b", include_vobjs = true, frame_src = "b", flocal_proto = "b"
+      include_ret = true, ret_src = "b", frame_src = "b", flocal_proto = "b"
     ] (fun (vc, vd, role, idx, fi) do
       if diff == 0 and edge_slot_differs(cur, vc, dst, vd) != 0 then diff = 1 end
     end)
@@ -1135,21 +1111,18 @@ fun emit_edges () = c.within do
   static fun emit_edge_reconcile(cur_js: ptr (const JitState), dst_js: ptr (const JitState)): void =
     let jenv = jit_schema_env ()
     if not (dst_js.entry == u8 0 and dst_js.fp_hwm > cur_js.fp_hwm) and
-       edge_vobjs_match(cur_js, dst_js) != 0 and
        not (dst_js.last_nrets < i8 0 and cur_js.last_nrets >= i8 0) then
       var (arr i8 NREGS) dst_src = [ -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 ]
       var (arr u8 NREGS) dst_isf = zero
       var int pure_rename = 1
       JIT_SPEC.visit_vvals_pair cur_js dst_js jenv [
         const_ptr = true, v_limit = "depth", include_locals = true, skip_entry_loc = true,
-        include_ret = true, ret_src = "b", include_vobjs = true, frame_src = "b", flocal_proto = "b"
+        include_ret = true, ret_src = "b", frame_src = "b", flocal_proto = "b"
       ] (fun (vc, vd, role, idx, fi) do
         if pure_rename != 0 then
           if vc.loc != vd.loc then pure_rename = 0
           else if vd.loc == u8 LOC_CONST then
             if vc.kval != vd.kval then pure_rename = 0 end
-          else if vd.loc == u8 LOC_VOBJ then
-            if vc.reg != vd.reg then pure_rename = 0 end
           else if vd.loc == u8 LOC_FP then
             if vc.fp_slot != vd.fp_slot then pure_rename = 0 end
           else if vd.loc == u8 LOC_VVIEW then
@@ -1212,19 +1185,12 @@ fun emit_edges () = c.within do
     if dst_js.entry == u8 0 and dst_js.fp_hwm > wjs.fp_hwm then
       fp_ensure_init(ref wc, u32 (dst_js.fp_hwm))
     end
-    if dst_js.nvobjs == u8 0 and wjs.nvobjs != u8 0 then
-      materialize_all_vobjs (ref wc)
-    end
     JIT_SPEC.visit_vvals_pair (ref wjs) dst_js jenv [
       const_ptr = true, v_limit = "depth", include_locals = true, skip_entry_loc = true,
-      include_ret = true, ret_src = "b", include_vobjs = false, frame_src = "b", flocal_proto = "b"
+      include_ret = true, ret_src = "b", frame_src = "b", flocal_proto = "b"
     ] (fun (vw, vd, role, idx, fi) do
       if vw.loc == u8 LOC_VVIEW and vd.loc != u8 LOC_VVIEW then
         materialize_view_reg(ref wc, int (vw.reg))
-      else if (role == "bank" or role == "stack") and vw.loc == u8 LOC_VOBJ and vd.loc != u8 LOC_VOBJ then
-        materialize_vobj_slot(ref wc, idx, u32 0)
-      else if (role == "local" or role == "flocal") and vw.loc == u8 LOC_VOBJ and vd.loc != u8 LOC_VOBJ then
-        materialize_vobj_tree(ref wc, u32 (vw.reg), -1, u32 0)
       end
     end)
 
@@ -1239,16 +1205,13 @@ fun emit_edges () = c.within do
     var (arr u8 NREGS) seen_d = zero
     var int ni = 0
     var (arr u64 FP_WORDS) read_fp = zero
-    let vmatch = edge_vobjs_match(ref wjs, dst_js)
 
     JIT_SPEC.visit_vvals_pair (ref wjs) dst_js jenv [
       const_ptr = true, v_limit = "depth", include_locals = true, skip_entry_loc = true,
-      include_ret = true, ret_src = "b", include_vobjs = true, frame_src = "b", flocal_proto = "b"
+      include_ret = true, ret_src = "b", frame_src = "b", flocal_proto = "b"
     ] (fun (vw, vd, role, idx, fi) do
-      if role != "vobj_el" or vmatch != 0 then
-        edge_add_fp_store(vw, vd, fstores, ref nfs, read_fp)
-        edge_add_move_item(ref wjs, dst_js, vw, vd, items, seen_d, ref ni)
-      end
+      edge_add_fp_store(vw, vd, fstores, ref nfs, read_fp)
+      edge_add_move_item(ref wjs, dst_js, vw, vd, items, seen_d, ref ni)
     end)
     for k in range(0, ni) do
       if items[k].val.loc == u8 LOC_FP then
@@ -1487,11 +1450,8 @@ fun emit_edges () = c.within do
     0
   end
 
-  static fun cur_vval_fact(cur: ptr (const JitState), vc: ptr (const VVal)): Fact =
+  static fun cur_vval_fact(vc: ptr (const VVal)): Fact =
     if vc.loc == u8 LOC_CONST then return fact_of_val (vc.kval) end
-    if vc.loc == u8 LOC_VOBJ then
-      return vobj_mat_fact(ref (cur.vobjs[int (vc.reg)]))
-    end
     vc.fact
   end
 
@@ -1502,22 +1462,19 @@ fun emit_edges () = c.within do
     if vd.loc == u8 LOC_CONST then
       return int (vc.loc == u8 LOC_CONST and vc.kval == vd.kval)
     end
-    if vd.loc == u8 LOC_VOBJ then
-      return int (vc.loc == u8 LOC_VOBJ and vc.reg == vd.reg)
-    end
     if vd.loc == u8 LOC_VVIEW then
       return int (vc.loc == u8 LOC_VVIEW and vc.fp_slot == vd.fp_slot and vc.fact.aux == vd.fact.aux)
     end
     if vd.loc == u8 LOC_RET then
       if vc.loc != u8 LOC_RET or vc.reg != vd.reg then return 0 end
-      return fact_fits(cur_vval_fact(cur, vc), vd.fact, gid_map)
+      return fact_fits(cur_vval_fact vc, vd.fact, gid_map)
     end
-    if fact_fits(cur_vval_fact(cur, vc), vd.fact, gid_map) == 0 then return 0 end
+    if fact_fits(cur_vval_fact vc, vd.fact, gid_map) == 0 then return 0 end
     if (vd.flags & u8 VF_FRESH) != u8 0 and (vc.flags & u8 VF_FRESH) == u8 0 then return 0 end
     if vd.loc == u8 LOC_REG then
       let dr = int (vd.reg)
       if dr >= int NREGS then return 0 end
-      let ct = int (cur_vval_fact(cur, vc).tag)
+      let ct = int (cur_vval_fact vc).tag
       if dst.phys[dr].rep == u8 REP_F and ct != TG_DBL then return 0 end
       if dst.phys[dr].rep == u8 REP_INT and ct != TG_INT then return 0 end
       if dst.phys[dr].rep == u8 REP_PTR and ct < TG_CLOSURE then return 0 end
@@ -1622,7 +1579,6 @@ fun emit_edges () = c.within do
     for i in range(int REG_T0 + int (js.depth), int NREGS) do
       vval_set(js, ref (js.v[i]), v_dead ())
     end
-    sweep_vobjs js
     rewind_spill js
     nil
   end
@@ -1652,8 +1608,6 @@ fun emit_edges () = c.within do
   -- and widen `FK_RANGE` intervals against header entry so loop backedges converge in <= 2 versions.
   static fun generalize_backedge_consts(cx: ptr Ctx, target: u32): void =
     let js = cx.js
-    let mlen = vobj_max_vlist_len js
-    let keep_vlist = int (mlen > 0 and (vcount(js, target))[0] < u8 16)
     let hve = lookup_hdr_entry(js, target)
     var JitState hjs = undef
     var int has_hjs = 0
@@ -1672,7 +1626,6 @@ fun emit_edges () = c.within do
           end
           if hjs.v[i].kval == kv then continue () end
         end
-        if keep_vlist != 0 and is_int kv and as_int kv >= i32 0 and as_int kv <= i32 mlen then continue () end
         let dr = ensure_gpr(cx, i, 0, u32 0)
         if jit_nofacts == 0 and is_int kv and has_hjs != 0 and i < int REG_T0 + int (hjs.depth) and js.v[i].loc == u8 LOC_REG then
           let hfv = hdr_int_fact (ref (hjs.v[i]))
@@ -1700,7 +1653,6 @@ fun emit_edges () = c.within do
           end
           if hjs.loc[l].kval == kv then continue () end
         end
-        if keep_vlist != 0 and is_int kv and as_int kv >= i32 0 and as_int kv <= i32 mlen then continue () end
         var Fact nf = fk_typed (val_tag kv)
         if jit_nofacts == 0 and is_int kv and has_hjs != 0 and l < js_nloc (ref hjs) then
           let hf = hdr_int_fact (ref (hjs.loc[l]))
@@ -1722,39 +1674,6 @@ fun emit_edges () = c.within do
     if js.last_nrets >= i8 2 then
       for j in range(1, int (js.last_nrets)) do
         if js.ret[j].loc == u8 LOC_CONST then flush_vrets cx; break () end
-      end
-    end
-    if js.nvobjs != u8 0 then
-      for v in range(0, MAX_VOBJS) do
-        -- objects and closures: a curried self-loop `f(a..)(b..)` carries its second parameter group in a
-        -- virtual closure's upvalues, which must widen like registers or the loop unrolls into versions
-        let vk = js.vobjs[v].kind
-        if js.vobjs[v].used != u8 0 and (vk == u8 VK_OBJ or vk == u8 VK_CLO) then
-          if vk == u8 VK_OBJ and has_hjs != 0 and hjs.vobjs[v].used != u8 0 and hjs.vobjs[v].kind == u8 VK_OBJ and
-             hjs.vobjs[v].stk == u8 0 and js.vobjs[v].stk != u8 0 then
-            js.vobjs[v].stk = u8 0
-          end
-          let nsl = int (js.vobjs[v].n)
-          for k in range(0, nsl) do
-            if js.vobjs[v].el[k].loc == u8 LOC_CONST then
-              let kv = js.vobjs[v].el[k].kval
-              if has_hjs != 0 and hjs.vobjs[v].used != u8 0 and hjs.vobjs[v].kind == vk and
-                 hjs.vobjs[v].aux == js.vobjs[v].aux and k < int (hjs.vobjs[v].n) and
-                 hjs.vobjs[v].el[k].loc == u8 LOC_CONST and hjs.vobjs[v].el[k].kval == kv then
-                continue ()
-              end
-              let kt = val_tag kv
-              let d = pick_free_bank_gpr(js, -1, int (kt == TG_DBL), u32 0)
-              if d >= 0 then
-                materialize_const_into_reg(cx, d, kv, 0, ref (js.vobjs[v].el[k]))
-              else
-                let sl = alloc_spill_slot js
-                store_fp_imm_slot cx (u32 sl) kv
-                vval_set(js, ref (js.vobjs[v].el[k]), v_fp(sl, fact_of_val kv))
-              end
-            end
-          end
-        end
       end
     end
   end
@@ -1952,27 +1871,6 @@ fun emit_edges () = c.within do
     if kt.last_nrets >= i8 2 then
       for j in range(1, int (kt.last_nrets)) do
         if kt.ret[j].loc == u8 LOC_CONST then return 1 end
-      end
-    end
-    if kt.nvobjs != u8 0 then
-      for v in range(0, MAX_VOBJS) do
-        if kt.vobjs[v].used != u8 0 and kt.vobjs[v].kind == u8 VK_OBJ then
-          if hve != null and hjs.vobjs[v].used != u8 0 and hjs.vobjs[v].kind == u8 VK_OBJ and
-             hjs.vobjs[v].stk == u8 0 and kt.vobjs[v].stk != u8 0 then
-            return 1
-          end
-          for k in range(0, int (kt.vobjs[v].n)) do
-            if kt.vobjs[v].el[k].loc == u8 LOC_CONST then
-              let kv = kt.vobjs[v].el[k].kval
-              if hve != null and hjs.vobjs[v].used != u8 0 and hjs.vobjs[v].kind == u8 VK_OBJ and
-                 hjs.vobjs[v].aux == kt.vobjs[v].aux and k < int (hjs.vobjs[v].n) and
-                 hjs.vobjs[v].el[k].loc == u8 LOC_CONST and hjs.vobjs[v].el[k].kval == kv then
-                continue ()
-              end
-              return 1
-            end
-          end
-        end
       end
     end
     0

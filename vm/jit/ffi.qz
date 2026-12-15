@@ -56,7 +56,6 @@ fun emit_ffi () = c.within do
         gdst[i] = i8 gi; gi = gi + 1
       else if at == CT_CSTR then
         if ti == TG_GROW then
-          if js.v[i].loc == u8 LOC_VOBJ then return 0 end
           var u32 gk = u32 0; let w = want_gkind(cx, i, ref gk, u32 0)
           if w == 0 then return 1 end
           if w < 0 or (gk & u32 255) != u32 GK_U8 then return 0 end
@@ -83,9 +82,7 @@ fun emit_ffi () = c.within do
     var (arr u8 8) raw_vview = zero
     for i in range(0, nargs) do
       let at = int (sp.args[i])
-      if js.v[i].loc == u8 LOC_VOBJ then
-        materialize_vobj_slot(cx, i, u32 0)
-      else if js.v[i].loc == u8 LOC_VVIEW then
+      if js.v[i].loc == u8 LOC_VVIEW then
         let vr = int (js.v[i].reg)
         if (at == CT_CPTR or at == CT_CSTR) and (u32 after & (u32 1 << i)) == u32 0 and js.phys[vr].refs == u8 1 then
           raw_vview[i] = u8 1

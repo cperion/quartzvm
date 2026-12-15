@@ -360,7 +360,7 @@ fun emit_sbbv () = c.within do
     var int score = 0
     JIT_SPEC.visit_vvals_pair a b (jit_schema_env ()) [
       const_ptr = true, v_limit = "depth", include_locals = true, skip_entry_loc = true,
-      include_ret = false, include_vobjs = false, frame_src = "none", flocal_proto = "a"
+      include_ret = false, frame_src = "none", flocal_proto = "a"
     ] (fun (va, vb, role, idx, fi) do
       if role == "bank" or role == "stack" then
         if va.loc == u8 LOC_CONST and vb.loc == u8 LOC_CONST and va.kval == vb.kval then score = score + 5 end

@@ -342,25 +342,6 @@ fun emit_rt_resolve () = c.within do
         case(LOC_DEAD)  do rv = V_NIL end
         case(LOC_CONST) do rv = v.kval end
         case(LOC_FP)    do rv = select(fpp != null, fpp[v.fp_slot], V_NIL) end
-        case(LOC_VOBJ)  do
-          let vc = (ptr (const VObj)) (ref (jsp.vobjs[int (v.reg)]))
-          if vc.kind == u8 VK_LIST then
-            let gv = mk_ptr (grow_new(u8 GK_VAL, u32 (vc.n), null, null))
-            for k in range(0, int (vc.n)) do
-              grow_push_raw(gv, reconstruct_elem(jsp, (ptr (const VVal)) (ref (vc.el[k])), rp, fpp, fpv), null)
-            end
-            rv = gv
-          else if vc.kind == u8 VK_OBJ then
-            let t = table_new_unrooted ()
-            t.h.aux = vc.aux
-            for k in range(0, int (vc.n)) do
-              t.slot[k] = reconstruct_elem(jsp, (ptr (const VVal)) (ref (vc.el[k])), rp, fpp, fpv)
-            end
-            rv = mk_ptr t
-          else
-            rv = mk_ptr (g_prog.protos[vc.aux].closure)
-          end
-        end
         case(LOC_VVIEW) do
           let cs = cstruct_by_aux (v.fact.aux)
           if cs != null then
@@ -1091,10 +1072,10 @@ fun emit_rt_trace () = c.within do
   export fun jit_print_stats(f: ptr FILE): void =
     let mode = select(jit_tier != 0, "interp", "jit")
     let cbytes = usize (g_jit.code_cur - g_jit.code_base)
-    c.call_list(fprintf, [ f, "%s: %llu versions, %llu stubs (%llu resolved, %llu in-place), %llu peek + %llu overflow continuations, %llu generic fallbacks (%llu capped instructions), %llu inlined calls, %llu edge splits, %llu vobjs (%llu materialized), %llu ops fused, %llu vec loops, %llu pe loops, %llu guard trees, %llu promotes, %llu bounds + %llu ovf elided, %zu %s bytes\n",
+    c.call_list(fprintf, [ f, "%s: %llu versions, %llu stubs (%llu resolved, %llu in-place), %llu peek + %llu overflow continuations, %llu generic fallbacks (%llu capped instructions), %llu inlined calls, %llu edge splits, %llu ops fused, %llu vec loops, %llu pe loops, %llu guard trees, %llu promotes, %llu bounds + %llu ovf elided, %zu %s bytes\n",
             mode, ullong (g_jit.st.versions), ullong (g_jit.st.stubs), ullong (g_jit.st.resolves), ullong (g_jit.st.inplace),
             ullong (g_jit.st.peeks), ullong (g_jit.st.overflows), ullong (g_jit.st.generic), ullong (g_jit.st.capped),
-            ullong (g_jit.st.inlined), ullong (g_jit.st.splits), ullong (g_jit.st.vobj_new), ullong (g_jit.st.vobj_mat),
+            ullong (g_jit.st.inlined), ullong (g_jit.st.splits),
             ullong (g_jit.st.fused), ullong (g_jit.st.vec_loops), ullong (g_jit.st.cycles), ullong (g_jit.st.gtrees), ullong (g_jit.st.promotes), ullong (g_jit.st.bounds_elided), ullong (g_jit.st.ovf_elided), cbytes, select(jit_tier != 0, "micro-op", "code") ])
     fprintf(f, "%s: loop marks: %llu back-edge decisions agree, %llu heuristic-only, %llu mark-only, ",
             mode, ullong (g_jit.st.lm_agree), ullong (g_jit.st.lm_heur_only), ullong (g_jit.st.lm_mark_only))

@@ -215,24 +215,6 @@ fun emit_ops_helpers () = c.within do
     var int tb = 0
     if b < 0 then tb = val_tag bimm else tb = need_tag(cx, b, reg_pin(js, a)) end
 
-    if jit_nofacts == 0 and eq_ne != 0 and ta == TG_CLOSURE and tb == TG_CLOSURE and
-       (js.v[a].loc == u8 LOC_VOBJ or (b >= 0 and js.v[b].loc == u8 LOC_VOBJ)) then
-      let eq = int (js.v[a].loc == u8 LOC_VOBJ and b >= 0 and js.v[b].loc == u8 LOC_VOBJ and js.v[a].reg == js.v[b].reg)
-      commit_dst_const(cx, dst_slot, pop_from, mk_bool (select(p == PRIM_EQ, eq, int (eq == 0))))
-      return
-    end
-    if jit_nofacts == 0 and eq_ne != 0 and ta == TG_TABLE and tb == TG_TABLE and b >= 0 and
-       (js.v[a].loc == u8 LOC_VOBJ or js.v[b].loc == u8 LOC_VOBJ) then
-      var (ptr ObjTable) ma0 = null; var (ptr ObjTable) mb0 = null
-      if table_meta_ok(cx, a, ta, ref ma0, reg_pin(js, b)) == 0 then return end
-      if table_meta_ok(cx, b, tb, ref mb0, reg_pin(js, a)) == 0 then return end
-      if ma0 == null and mb0 == null then
-        let eq = int (js.v[a].loc == u8 LOC_VOBJ and js.v[b].loc == u8 LOC_VOBJ and js.v[a].reg == js.v[b].reg)
-        commit_dst_const(cx, dst_slot, pop_from, mk_bool (select(p == PRIM_EQ, eq, int (eq == 0))))
-        return
-      end
-    end
-
     let nilcmp = int (eq_ne != 0 and (ta == TG_NIL or tb == TG_NIL or ta == TG_BOOL or tb == TG_BOOL))
     let check_meta = int (jit_nofacts == 0 and (ta == TG_TABLE or tb == TG_TABLE) and nilcmp == 0)
     var PrimSel sel = zero
@@ -529,21 +511,6 @@ fun emit_ops_helpers () = c.within do
     if known < 0 then
       ta = want_tag(cx, a, u32 0)
       if ta == 0 then done = 1 else tb = want_tag(cx, b, u32 0); if tb == 0 then done = 1 end end
-      if done == 0 and jit_nofacts == 0 and eq_ne != 0 and ta == TG_CLOSURE and tb == TG_CLOSURE and
-         (js.v[a].loc == u8 LOC_VOBJ or js.v[b].loc == u8 LOC_VOBJ) then
-        let eq = int (js.v[a].loc == u8 LOC_VOBJ and js.v[b].loc == u8 LOC_VOBJ and js.v[a].reg == js.v[b].reg)
-        known = select(p == PRIM_EQ, eq, int (eq == 0))
-      end
-      if done == 0 and known < 0 and jit_nofacts == 0 and eq_ne != 0 and ta == TG_TABLE and tb == TG_TABLE and
-         (js.v[a].loc == u8 LOC_VOBJ or js.v[b].loc == u8 LOC_VOBJ) then
-        var (ptr ObjTable) ma0 = null; var (ptr ObjTable) mb0 = null
-        if table_meta_ok(cx, a, ta, ref ma0, u32 0) == 0 then done = 1
-        else if table_meta_ok(cx, b, tb, ref mb0, u32 0) == 0 then done = 1
-        else if ma0 == null and mb0 == null then
-          let eq = int (js.v[a].loc == u8 LOC_VOBJ and js.v[b].loc == u8 LOC_VOBJ and js.v[a].reg == js.v[b].reg)
-          known = select(p == PRIM_EQ, eq, int (eq == 0))
-        end
-      end
       if done == 0 and known < 0 then
         gen = int (ta < 0 or tb < 0 or prim_select(p, ta, tb, 0, ref sel) == 0)
         let nilcmp = int (eq_ne != 0 and (ta == TG_NIL or tb == TG_NIL or ta == TG_BOOL or tb == TG_BOOL))
@@ -835,11 +802,11 @@ fun emit_ops_helpers () = c.within do
     0
   end
 
-  static fun vval_matches_spec(js: ptr (const JitState), vv: ptr (const VVal), sp: ptr (const FieldSpec)): int =
+  static fun vval_matches_spec(vv: ptr (const VVal), sp: ptr (const FieldSpec)): int =
     if jit_nofacts != 0 then return 0 end
     let is_k = int (vv.loc == u8 LOC_CONST)
     let kv = vv.kval
-    let fv = select(vv.loc == u8 LOC_VOBJ, vobj_mat_fact (ref (js.vobjs[int (vv.reg)])), vv.fact)
+    let fv = vv.fact
     if sp.kind == u8 FTK_OPT then
       if (is_k != 0 and kv == V_NIL) or fv.tag == u8 TG_NIL then return 1 end
       return vval_matches_leaf(fv, is_k, kv, sp.inner_kind, sp.inner_param, sp.inner_ty)
@@ -849,8 +816,8 @@ fun emit_ops_helpers () = c.within do
 
   static fun emit_schema_val_guard(cx: ptr Ctx, v: int, sp: ptr (const FieldSpec)): int =
     let js = cx.js
-    if vval_matches_spec(js, ref (js.v[v]), sp) != 0 then return 1 end
-    if js.v[v].loc == u8 LOC_CONST or js.v[v].loc == u8 LOC_VOBJ then return 0 end
+    if vval_matches_spec(ref (js.v[v]), sp) != 0 then return 1 end
+    if js.v[v].loc == u8 LOC_CONST then return 0 end
     let cur_t = vtag(js, v)
     switch (int (sp.kind)):
       case FTK_PRIM_TAG:
@@ -939,9 +906,6 @@ fun emit_ops_helpers () = c.within do
     end
     let t = want_tag(c, o, u32 0); if t == 0 then return end
     if sym == u32 SYM_META and t > 0 and t != TG_TABLE and t != TG_GROW then set_vconst(c, o, V_NIL); return end
-    if t == TG_GROW and sym == u32 FSYM_LEN and js.v[o].loc == u8 LOC_VOBJ then
-      set_vconst(c, o, mk_int (i32 (js.vobjs[int (js.v[o].reg)].n))); return
-    end
     if t == TG_GROW and sym == u32 FSYM_LEN and jit_nofacts == 0 and js.v[o].loc == u8 LOC_CONST and is_obj (js.v[o].kval) OBJ_GROW then
       let kg = as_ptr ObjGrow (js.v[o].kval)
       if (kg.h.flags & u8 OF_SEALED) != u8 0 and jit_may_pin_val (js.v[o].kval) != 0 then
@@ -1002,10 +966,6 @@ fun emit_ops_helpers () = c.within do
     end
     if sh == 1 then
       let idx = shape_find(shape, sym); var Val cv = u64 0
-      if js.v[o].loc == u8 LOC_VOBJ then
-        let u = js.vobjs[int (js.v[o].reg)].el[idx]
-        load_vval(c, o, u); return
-      end
       if shape_field_const(shape, idx, ref cv) != 0 then set_vconst(c, o, cv); return end
       let ft = shape_field_tag(shape, idx)
       let sid = select(jit_nofacts == 0, shape_schema shape, u32 0)
@@ -1124,67 +1084,6 @@ fun emit_ops_helpers () = c.within do
 
   static fun setf_slots(cx: ptr Ctx, o: int, v: int, sym: u32, npop: int): void =
     let js = cx.js; var int done = 0
-    if jit_nofacts == 0 and js.v[o].loc == u8 LOC_VOBJ and js.v[o].fact.tag == u8 TG_TABLE and extent js < u32 255 then
-      let vid = int (js.v[o].reg)
-      if sym == u32 SYM_META then
-        if js.v[v].loc == u8 LOC_CONST and (js.v[v].kval == V_NIL or val_tag (js.v[v].kval) == TG_TABLE) then
-          let mt = select(js.v[v].kval == V_NIL, (ptr ObjTable) null, as_ptr ObjTable (js.v[v].kval))
-          if (mt == null or (mt.h.flags & u8 OF_SCHEMA) == u8 0) and
-             shape_schema (js.vobjs[vid].aux) == u32 0 and
-             shape_is_sealed (js.vobjs[vid].aux) == 0 and shape_sealed_ok(js.vobjs[vid].aux, mt) != 0 then
-            js.vobjs[vid].aux = shape_set_meta(js.vobjs[vid].aux, mt)
-            pop_slots(js, npop); return
-          end
-        end
-        materialize_vobj_slot(cx, o, u32 0)
-      else
-        let sh0 = js.vobjs[vid].aux
-        let idx0 = shape_find(sh0, sym)
-        let sid0 = shape_schema sh0
-        if sid0 != u32 0 and shape_is_sealed sh0 == 0 then
-          if idx0 >= 0 and (js.v[v].loc != u8 LOC_VOBJ or vobj_reaches(js, int (js.v[v].reg), vid) == 0) and
-             vval_matches_spec(js, ref (js.v[v]), schema_field(sid0, u32 idx0)) != 0 then
-            let cv = capture_vval(cx, v)
-            vval_set(js, ref (js.vobjs[vid].el[idx0]), cv)
-            pop_slots(js, npop); return
-          end
-          materialize_vobj_slot(cx, o, u32 0)
-        else
-          var int can_vset = select(shape_is_sealed sh0 == 0, 1, 0)
-          if can_vset != 0 and idx0 < 0 then
-            let m0 = shape_meta sh0
-            if m0 != null then
-              if jit_may_trust_obj (ref (m0.h)) == 0 then
-                can_vset = 0
-              else
-                guard_shape_k(cx, m0, m0.h.aux)
-                if shape_find(m0.h.aux, u32 SYM_AT_SET) >= 0 then can_vset = 0 end
-                if (m0.h.flags & u8 OF_SEALED) != u8 0 and is_obj (table_get(m0, sym)) OBJ_CLOSURE then can_vset = 0 end
-              end
-            end
-            if js.vobjs[vid].n >= u8 TABLE_INLINE then can_vset = 0 end
-          end
-          if js.v[v].loc == u8 LOC_VOBJ and vobj_reaches(js, int (js.v[v].reg), vid) != 0 then
-            can_vset = 0
-          end
-          if can_vset != 0 then
-            let vc_const = int (js.v[v].loc == u8 LOC_CONST)
-            let vc_val   = select(vc_const != 0, js.v[v].kval, u64 0)
-            let vc_vt    = vtag(js, v)
-            let ns0 = select(idx0 >= 0,
-                             select(vc_const != 0, shape_store_v(sh0, idx0, vc_val), shape_store(sh0, idx0, vc_vt)),
-                             select(vc_const != 0, shape_child_v(sh0, sym, vc_val), shape_child(sh0, sym, vc_vt)))
-            let at0 = select(idx0 >= 0, idx0, int (js.vobjs[vid].n))
-            let cv  = capture_vval(cx, v)
-            vval_set(js, ref (js.vobjs[vid].el[at0]), cv)
-            js.vobjs[vid].aux = ns0
-            if idx0 < 0 then js.vobjs[vid].n = js.vobjs[vid].n + u8 1 end
-            pop_slots(js, npop); return
-          end
-          materialize_vobj_slot(cx, o, u32 0)
-        end
-      end
-    end
     let t = want_tag(cx, o, u32 0); if t == 0 then done = 1 end
     if done == 0 and t == TG_GROW and sym != u32 SYM_META and jit_nofacts == 0 and generic_here cx == 0 then
       if setf_cstruct(cx, o, v, sym, npop) != 0 then done = 1 end
@@ -1226,7 +1125,6 @@ fun emit_ops_helpers () = c.within do
           else
             clear_fresh(js, v)
             if idx < int TABLE_INLINE then
-              if js.v[v].loc == u8 LOC_VOBJ then materialize_vobj_slot(cx, v, u32 0) end
               let ro = to_ptr(cx, o, u32 0)
               let off = u64 (offsetof (ObjTable.slot)) + u64 8 * u64 (u32 idx)
               if js.v[v].loc == u8 LOC_CONST then touch_state cx; tAK (U1 UOP_SET_FIELD_K ro) off (js.v[v].kval)
@@ -1269,7 +1167,6 @@ fun emit_ops_helpers () = c.within do
           if idx >= 0 then ns = select(vconst != 0, shape_store_v(shape, idx, vval), shape_store(shape, idx, vt)); at = idx
           else ns = select(vconst != 0, shape_child_v(shape, sym, vval), shape_child(shape, sym, vt)); at = int (shape_nfields shape) end
           if ns == shape and at < int TABLE_INLINE then
-            if js.v[v].loc == u8 LOC_VOBJ then materialize_vobj_slot(cx, v, u32 0) end
             let ro = to_ptr(cx, o, u32 0)
             let off = u64 (offsetof (ObjTable.slot)) + u64 8 * u64 (u32 at)
             if js.v[v].loc == u8 LOC_CONST then touch_state cx; tAK (U1 UOP_SET_FIELD_K ro) off (js.v[v].kval)
@@ -1338,21 +1235,6 @@ fun emit_ops_helpers () = c.within do
             var (arr int 2) gargs = [ g, idx ]
             if try_inline_meta(cx, hook, gargs, 2, dst, u8 1, next) != 0 then done = 1 end
           end
-        end
-      end
-    end
-    if done == 0 and jit_nofacts == 0 and tg == TG_GROW and js.v[g].loc == u8 LOC_VOBJ then
-      let vc = ref (js.vobjs[int (js.v[g].reg)])
-      if js.v[idx].loc == u8 LOC_CONST and is_int (js.v[idx].kval) then
-        let k = int (as_int (js.v[idx].kval))
-        if k >= 0 and k < int (vc.n) then let u = vc.el[k]; pop_slot js; load_vval(cx, dst, u); done = 1
-        else stub_site(new_stub(SK_ERR_BOUNDS, js), emit_jmp null); cx.ended = 1; done = 1 end
-      else if ti == TG_INT then
-        if vc.n == u8 0 then stub_site(new_stub(SK_ERR_BOUNDS, js), emit_jmp null); cx.ended = 1; done = 1
-        else if vc.n == u8 1 then
-          let ri = ensure_gpr(cx, idx, 0, u32 0)
-          tA (U1 UOP_BNE_RI ri) (u64 0); bind_stub TARGET (new_stub(SK_ERR_BOUNDS, js))
-          let u = vc.el[0]; pop_slot js; load_vval(cx, dst, u); done = 1
         end
       end
     end
@@ -1590,65 +1472,6 @@ fun emit_ops_helpers () = c.within do
     nil
   end
 
-  -- `a:push [x = .., y = ..]` on a C struct array, the table virtual: reserve the element inline and store each
-  -- field into it (typed stores at fixed offsets); the table is never built. 0 when the fields don't fit the
-  -- struct (unknown field, a value type that has no inline store): the generic push handles it.
-  fun carray_push_inline(cx, g, val, kind) = c.within do
-    let js = cx.js; var int res = 0
-    let cs = cstruct_by_aux kind
-    if cs != null and js.v[val].loc == u8 LOC_VOBJ and js.vobjs[int (js.v[val].reg)].kind == u8 VK_OBJ then
-      let vid = int (js.v[val].reg)
-      let sh = js.vobjs[vid].aux; let nf = int (js.vobjs[vid].n)
-      var int ok = int (nf > 0 and u32 nf == shape_nfields sh)
-      var int fk = 0
-      for ok != 0 and fk < nf do
-        let sym = shape_field_sym(sh, fk)
-        var int fct = -1
-        for f in range(u32 0, cs.nfields) do if cs.fields[f].sym == sym then fct = int (cs.fields[f].ctype) end end
-        let u = js.vobjs[vid].el[fk]
-        var int vt = 0
-        if u.loc == u8 LOC_CONST then vt = val_tag (u.kval)
-        else if u.loc == u8 LOC_REG or u.loc == u8 LOC_FP or u.loc == u8 LOC_RET then
-          vt = select(u.fact.kind == u8 FK_CLOSURE, TG_CLOSURE, int (u.fact.tag))
-        end
-        let fits = int (((fct == CT_F64 or fct == CT_F32) and (vt == TG_DBL or vt == TG_INT)) or
-                        (fct >= CT_I8 and fct <= CT_U32 and vt == TG_INT))
-        if fits == 0 then ok = 0 end
-        fk = fk + 1
-      end
-      if ok != 0 then
-        let base = u32 (js.bias) + u32 (js.proto.nlocals)
-        let ext = extent js
-        let free_sl = find_free_spill_slot(js, base, ext)
-        let bslot = select(free_sl >= 0, u32 free_sl, ext)
-        if bslot < u32 255 then
-          let rg = to_ptr(cx, g, u32 0)
-          push_slot js; let vs = (TOS js 0)
-          let rd = pick_dst_reg(cx, vs, 0, u32 1 << rg, vs + 1)
-          if bslot == ext then js.vspill = js.vspill + u8 1 end
-          fp_note_write(cx, bslot)
-          touch_state cx
-          tGC (U2 UOP_CARRAY_PUSH_PTR rd rg) js (uintptr cs) (lit(u64, "8ull") * u64 bslot)
-          vval_set(js, ref (js.v[vs]), v_dead ())
-          js.phys[rd].rep = u8 REP_PTR; js.phys[rd].sloc = u8 0
-          vval_set(js, ref (js.v[vs]), v_vview(rd, u8 bslot, u32 GK_RAW | (cs.cid << 8)))
-          for j in range(0, nf) do
-            let sym = shape_field_sym(sh, j)
-            let u = js.vobjs[vid].el[j]
-            push_slot js
-            load_vval(cx, (TOS js 0), u)
-            if setf_cstruct(cx, vs, (TOS js 0), sym, 1) == 0 then
-              fatal "carray_push_inline: field store refused after the type check"
-            end
-          end
-          pop_slot js
-          res = 1
-        end
-      end
-    end
-    res
-  end
-
   fun gpush_slots(cx, g, val) = c.within do
     let js = cx.js; var int res = -1
     let tg = want_tag(cx, g, reg_pin(js, val)); if tg == 0 then res = 0 end
@@ -1662,9 +1485,6 @@ fun emit_ops_helpers () = c.within do
     var int tv = 0
     if res < 0 and not (gk == 1 and (kind & u32 255) == u32 GK_VAL) then
       tv = want_tag(cx, val, reg_pin(js, g)); if tv == 0 then res = 0 end
-    end
-    if res < 0 and gk == 1 and (kind & GROW_AUX_SEALED) == u32 0 and (kind & u32 255) == u32 GK_CARRAY and (kind >> 8) != u32 0 and jit_nofacts == 0 then
-      if carray_push_inline(cx, g, val, kind) != 0 then res = 1 end
     end
     if res < 0 then
       let ek = kind & u32 255
@@ -1791,10 +1611,9 @@ fun emit_ops_helpers () = c.within do
   static fun slot_satisfies_td(js: ptr (const JitState), v: int, td: TypeDesc): int =
     let fv = js.v[v].fact
     let cur_t = select(js.v[v].loc == u8 LOC_CONST, val_tag (js.v[v].kval),
-                select(js.v[v].loc == u8 LOC_VOBJ, int (js.v[v].fact.tag),
                 select(js.v[v].loc == u8 LOC_VVIEW, TG_GROW,
-                select(fv.kind == u8 FK_CLOSURE, TG_CLOSURE, int (fv.tag)))))
-    let vf = select(js.v[v].loc == u8 LOC_VOBJ, vobj_mat_fact (ref (js.vobjs[int (js.v[v].reg)])), fv)
+                select(fv.kind == u8 FK_CLOSURE, TG_CLOSURE, int (fv.tag))))
+    let vf = fv
     switch (td.kind):
       case TD_ANY do return 1 end
       case TD_PRIM_TAG do return int (cur_t == int (td.param)) end
@@ -2273,16 +2092,12 @@ fun emit_ops_calls () = c.within do
         end
       end
     else if pred == "u8grow" then
-      let js = cx.js
-      if js.v[i].loc == u8 LOC_VOBJ then r = -1
+      let t = want_tag(cx, i, u32 0)
+      if t == 0 then r = 0
+      else if t != TG_GROW then r = -1
       else
-        let t = want_tag(cx, i, u32 0)
-        if t == 0 then r = 0
-        else if t != TG_GROW then r = -1
-        else
-          var u32 ga = u32 0; let gk = want_gkind(cx, i, ref ga, u32 0)
-          r = select(gk == 0, 0, select(gk == 1 and (ga & u32 255) == u32 GK_U8 and not (i == 0 and (ga & GROW_AUX_SEALED) != u32 0), 1, -1))
-        end
+        var u32 ga = u32 0; let gk = want_gkind(cx, i, ref ga, u32 0)
+        r = select(gk == 0, 0, select(gk == 1 and (ga & u32 255) == u32 GK_U8 and not (i == 0 and (ga & GROW_AUX_SEALED) != u32 0), 1, -1))
       end
     end
     r
@@ -2420,17 +2235,13 @@ fun emit_ops_calls () = c.within do
     if is_tail != 0 then finish_tail_val(cx, 1) end
   end
 
-  static fun proto_call_ok(js: ptr JitState, q: ptr Proto, nargs: int, self_first: int, is_tail: int): int =
+  static fun proto_call_ok(q: ptr Proto, nargs: int, self_first: int): int =
     if q.cfunc != null then
       if q.nargs == u8 255 then return int (nargs + self_first < 8) end
       return int (int (q.nargs) == nargs + self_first and q.vararg == u8 0 and nargs + self_first < 8)
     end
     let m = nargs + self_first
-    if q.vararg == u8 0 then return int (m == int (q.nargs)) end
-    let fixed = int (q.nargs) - 1
-    if m < fixed then return 0 end
-    if can_inline_args(js, q, m - fixed, is_tail) != 0 then return 1 end
-    int (jit_nofacts == 0 and m + 1 <= 8)
+    int (q.vararg == u8 0 and m == int (q.nargs))
   end
 
   static fun try_fold_builtin(cx: ptr Ctx, q: ptr Proto, nargs: int, pop_callee: int, is_tail: int): int =
@@ -2523,7 +2334,7 @@ fun emit_ops_calls () = c.within do
 
   static fun emit_call_proto(cx: ptr Ctx, const_clo: ptr ObjClosure, q: ptr Proto, mode: int, nargs: int, next: u32, is_tail: int): int =
     let js = cx.js; let self_first = int (mode == -2)
-    if proto_call_ok(js, q, nargs, self_first, is_tail) == 0 then return 0 end
+    if proto_call_ok(q, nargs, self_first) == 0 then return 0 end
     if q.code == null and q.cfunc == null then return 0 end
     if q.cfunc != null and self_first != 0 then
       if q.nargs == u8 255 then call_cfunc_direct(cx, q, nargs, 1, is_tail)
@@ -2573,7 +2384,6 @@ fun emit_ops_calls () = c.within do
       return 0
     end
     if js.v[0].loc == u8 LOC_CONST and val_tag (js.v[0].kval) != TG_TABLE and val_tag (js.v[0].kval) != TG_GROW then return 0 end
-    if js.v[0].loc == u8 LOC_VOBJ and js.v[0].fact.tag != u8 TG_TABLE then return 0 end
     let ta = want_tag(cx, 0, u32 0); if ta == 0 then return 1 end
     if ta == TG_TABLE then
       var u32 sh = u32 0; let ws = want_shape(cx, 0, ref sh, u32 0); if ws == 0 then return 1 end
@@ -2583,23 +2393,6 @@ fun emit_ops_calls () = c.within do
           let sid = schema_of_meta mt
           let nf = schema_nfields sid; let bsh = schema_base_shape sid
           if sid == u32 0 or bsh == u32 0 or shape_nfields sh != nf then return 0 end
-          if js.v[0].loc == u8 LOC_VOBJ and js.vobjs[int (js.v[0].reg)].kind == u8 VK_OBJ and nf <= u32 TABLE_INLINE then
-            let vid = int (js.v[0].reg)
-            var (arr VVal TABLE_INLINE) reordered = zero
-            for i in range(u32 0, nf) do
-              let sp = schema_field(sid, i)
-              let sidx = shape_find(sh, sp.sym)
-              if sidx < 0 then return 0 end
-              if vval_matches_spec(js, ref (js.vobjs[vid].el[sidx]), sp) == 0 then return 0 end
-              reordered[i] = js.vobjs[vid].el[sidx]
-            end
-            guard_shape_k(cx, mt, mt.h.aux)
-            pop_slot js; clear_vrets js; js.last_nrets = i8 1
-            for i in range(u32 0, nf) do js.vobjs[vid].el[i] = reordered[i] end
-            js.vobjs[vid].aux = bsh
-            if is_tail != 0 then finish_tail_val(cx, 0) end
-            return 1
-          end
           var int mat_ok = 1
           for i in range(u32 0, nf) do
             let sp = schema_field(sid, i)
@@ -2625,15 +2418,11 @@ fun emit_ops_calls () = c.within do
         let ns = shape_set_meta(sh, mt); let is_fr = int ((js.v[0].flags & u8 VF_FRESH) != u8 0)
         guard_shape_k(cx, mt, mt.h.aux)
         pop_slot js; clear_vrets js; js.last_nrets = i8 1
-        if js.v[0].loc == u8 LOC_VOBJ and js.vobjs[int (js.v[0].reg)].kind == u8 VK_OBJ then
-          js.vobjs[int (js.v[0].reg)].aux = ns
-        else
-          let r0 = to_ptr(cx, 0, u32 0)
-          if ns != sh then
-            touch_state cx; tA (U1 UOP_SET_SHAPE r0) (u64 ns)
-            if is_fr == 0 then t0 UOP_BUMP_EPOCH end
-            widen_shapes(js, r0); refine_reg_fact(js, r0, fk_shape(TG_TABLE, ns))
-          end
+        let r0 = to_ptr(cx, 0, u32 0)
+        if ns != sh then
+          touch_state cx; tA (U1 UOP_SET_SHAPE r0) (u64 ns)
+          if is_fr == 0 then t0 UOP_BUMP_EPOCH end
+          widen_shapes(js, r0); refine_reg_fact(js, r0, fk_shape(TG_TABLE, ns))
         end
         if is_tail != 0 then finish_tail_val(cx, 0) end
         return 1
@@ -2675,7 +2464,7 @@ fun emit_ops_calls () = c.within do
       if ptag == TG_CLOSURE then
         let clo = select(p_is_p != 0, (ptr ObjClosure) (uintptr pv), as_ptr ObjClosure pv)
         let q = (ptr Proto) (clo.proto)
-        if (q.code != null or q.cfunc != null) and proto_call_ok(js, q, nargs, 0, is_tail) != 0 then
+        if (q.code != null or q.cfunc != null) and proto_call_ok(q, nargs, 0) != 0 then
           let r = ensure_gpr(cx, top, 0, u32 0)
           let r_is_p = int (js.phys[r].rep == u8 REP_PTR)
           if r_is_p == 0 and vtag(js, top) != TG_CLOSURE then t0 (U1 UOP_GUARD_CLOSURE r); bind_stub BAIL (bail_stub cx) end
@@ -2730,118 +2519,14 @@ fun emit_ops_calls () = c.within do
     nil
   end
 
-  fun spread_ok(cx, nargs) = c.within do
-    let js = cx.js
-    var int ok = int (jit_nofacts == 0 and nargs >= 2 and js.depth < u8 3)
-    if ok != 0 then
-      let lf = ref (js.v[nargs - 1]); let ft = vtag(js, 0)
-      ok = int (lf.loc == u8 LOC_VOBJ and lf.fact.tag == u8 TG_GROW and (ft == TG_CLOSURE or ft == TG_TABLE) and
-                nargs - 2 + int (js.vobjs[int (lf.reg)].n) <= 7)
-    end
-    ok
-  end
-
-  static fun spread_vargs(cx: ptr Ctx, nargs: int): int =
-    let js = cx.js; let top = (TOS js 0)
-    let id = int (js.v[nargs - 1].reg); let n = int (js.vobjs[id].n)
-    let m = nargs - 2 + n
-    vval_set(js, ref (js.v[top]), js.v[0])
-    for i in range(1, nargs - 1) do vval_set(js, ref (js.v[i - 1]), js.v[i]) end
-    for k in range(0, n) do load_vval(cx, nargs - 2 + k, js.vobjs[id].el[k]) end
-    for k in range(m, nargs) do vval_set(js, ref (js.v[k]), v_dead ()) end
-    sweep_vobjs js; rewind_spill js; touch_state cx
-    m
-  end
-
   static fun compile_call_s(cx: ptr Ctx, nargs0: int, next: u32, is_tail: int): void =
-    let js = cx.js; var int nargs = nargs0
-    let top0 = (TOS js 0)
-    var int is_spread = int (jit_nofacts == 0 and js.v[top0].loc == u8 LOC_CONST and val_tag (js.v[top0].kval) == TG_CLOSURE and
-      ((ptr Proto) ((as_ptr ObjClosure (js.v[top0].kval)).proto)).cfunc == vm_apply_builtin and spread_ok(cx, nargs0) != 0)
-    var (ptr Proto) spread_cfunc = null
-    var (ptr ObjClosure) spread_hook = null
-    if is_spread != 0 then
-      -- Resolve and guard the target callee in `js.v[0]` BEFORE `spread_vargs` mutates `js`.
-      -- Any `defer_compile` or `bail_stub` must snapshot the pre-spread `BC_CALL_S nargs0` state
-      -- (with `@.apply` in `js.v[top0]` and the `VK_LIST` still intact in `js.v[nargs0 - 1]`).
-      let tv0 = js.v[0]; let f0 = vfact(js, 0)
-      let m = nargs0 - 2 + int (js.vobjs[int (js.v[nargs0 - 1].reg)].n)
-      if tv0.loc == u8 LOC_CONST and val_tag (tv0.kval) == TG_CLOSURE and
-         ((ptr Proto) ((as_ptr ObjClosure (tv0.kval)).proto)).cfunc != null then
-        is_spread = 0
-      else if tv0.loc == u8 LOC_CONST and val_tag (tv0.kval) == TG_TABLE then
-        let tbl = as_ptr ObjTable (tv0.kval)
-        let mt = shape_meta (tbl.h.aux)
-        if g_meta_type != null and mt == g_meta_type then
-          is_spread = 0
-        else if jit_may_trust_obj (ref (tbl.h)) != 0 then
-          guard_shape_k(cx, tbl, tbl.h.aux)
-          if mt != null then void (check_meta_hook(cx, mt, u32 SYM_AT_CALL, ref spread_hook)) end
-        end
-      else if f0.kind == u8 FK_SHAPE and f0.tag == u8 TG_TABLE then
-        let mt = shape_meta (f0.aux)
-        if g_meta_type != null and mt == g_meta_type then
-          is_spread = 0
-        else if mt != null then
-          void (check_meta_hook(cx, mt, u32 SYM_AT_CALL, ref spread_hook))
-        end
-      else if f0.kind == u8 FK_ANY or (f0.kind == u8 FK_TYPED and (f0.tag == u8 TG_CLOSURE or f0.tag == u8 TG_TABLE)) then
-        if generic_here cx == 0 then
-          var Val pv = u64 0; var int p_is_p = 0
-          if peek_slot_val(cx, 0, ref pv, ref p_is_p) == 0 then
-            defer_compile cx; return
-          else
-            let pt0 = peek_val_tag(pv, p_is_p)
-            let ptag = select(p_is_p != 0 and pt0 == 0, TG_TABLE, pt0)
-            if ptag == TG_CLOSURE then
-              let clo = select(p_is_p != 0, (ptr ObjClosure) (uintptr pv), as_ptr ObjClosure pv)
-              let q = (ptr Proto) (clo.proto)
-              if proto_call_ok(js, q, m, 0, is_tail) != 0 then
-                let r = ensure_gpr(cx, 0, 0, u32 0)
-                let r_is_p = int (js.phys[r].rep == u8 REP_PTR)
-                if r_is_p == 0 and vtag(js, 0) != TG_CLOSURE then t0 (U1 UOP_GUARD_CLOSURE r); bind_stub BAIL (bail_stub cx) end
-                tK (U1 (select(r_is_p != 0, UOP_GUARD_PROTO_P, UOP_GUARD_PROTO)) r) (uintptr q); bind_stub BAIL (bail_stub cx)
-                if q.cfunc != null then spread_cfunc = q
-                else refine_reg_fact(js, r, fk_clo (u32 (q.id))) end
-              end
-            else if ptag == TG_TABLE and m < 8 then
-              let tbl = select(p_is_p != 0, (ptr ObjTable) (uintptr pv), as_ptr ObjTable pv)
-              let sh = tbl.h.aux; let mt = shape_meta sh
-              if mt != null and (g_meta_type == null or mt != g_meta_type) then
-                let r = ensure_gpr(cx, 0, 0, u32 0)
-                let r_is_p = int (js.phys[r].rep == u8 REP_PTR)
-                if r_is_p == 0 and vtag(js, 0) != TG_TABLE then t0 (U1 UOP_GUARD_TABLE r); bind_stub BAIL (bail_stub cx) end
-                tA (U1 (select(r_is_p != 0, UOP_GUARD_SHAPE_P, UOP_GUARD_SHAPE)) r) (u64 sh); bind_stub BAIL (bail_stub cx)
-                refine_reg_fact(js, r, fk_shape(TG_TABLE, sh))
-                void (check_meta_hook(cx, mt, u32 SYM_AT_CALL, ref spread_hook))
-              end
-            end
-          end
-        end
-      end
-      if is_spread != 0 then
-        nargs = spread_vargs(cx, nargs0)
-        if spread_cfunc != null then
-          void (emit_call_proto(cx, null, spread_cfunc, -1, nargs, next, is_tail)); return
-        end
-        if spread_hook != null then
-          let hq = (ptr Proto) (spread_hook.proto)
-          let hc = select(hq.cfunc == null, spread_hook, (ptr ObjClosure) null)
-          if emit_call_proto(cx, hc, hq, -2, nargs, next, is_tail) != 0 then return end
-          call_meta_dyn(cx, nargs, next, is_tail); return
-        end
-      end
-    end
+    let js = cx.js; let nargs = nargs0
     let top = (TOS js 0); let tv = js.v[top]; let f = vfact(js, top)
     var int done = 0
     if jit_may_fold () != 0 and tv.loc == u8 LOC_CONST and val_tag (tv.kval) == TG_CLOSURE then
       let clo = as_ptr ObjClosure (tv.kval); let q = (ptr Proto) (clo.proto)
       if emit_call_proto(cx, clo, q, -1, nargs, next, is_tail) != 0 then done = 1
       else if any_count q != 0 then call_meta_dyn(cx, nargs, next, is_tail); done = 1 end
-    end
-    if done == 0 and tv.loc == u8 LOC_VOBJ and f.tag == u8 TG_CLOSURE then
-      let q = g_prog.protos[js.vobjs[int (tv.reg)].aux]
-      if emit_call_proto(cx, null, q, top, nargs, next, is_tail) != 0 then done = 1 end
     end
     if done == 0 and f.kind == u8 FK_CLOSURE then
       let q = g_prog.protos[f.aux]
@@ -2900,7 +2585,7 @@ fun emit_ops_calls () = c.within do
       if try_emit_meta_ctor(cx, as_ptr ObjTable (tv.kval), is_tail) != 0 then done = 1 end
     end
     if done == 0 and (f.kind == u8 FK_SHAPE or f.kind == u8 FK_META or (jit_may_fold () != 0 and tv.loc == u8 LOC_CONST)) and vtag(js, top) == TG_TABLE and nargs < 8 then
-      if is_spread == 0 and (tv.loc != u8 LOC_CONST or jit_may_trust_obj (as_hdr (tv.kval)) != 0) then
+      if tv.loc != u8 LOC_CONST or jit_may_trust_obj (as_hdr (tv.kval)) != 0 then
         var (ptr ObjTable) m = null
         if tv.loc == u8 LOC_CONST then
           let tbl = as_ptr ObjTable (tv.kval); guard_shape_k(cx, tbl, tbl.h.aux); m = shape_meta (tbl.h.aux)
@@ -2914,13 +2599,12 @@ fun emit_ops_calls () = c.within do
       end
       if done == 0 then call_meta_dyn(cx, nargs, next, is_tail); done = 1 end
     end
-    if done == 0 and is_spread == 0 and generic_here cx == 0 and
+    if done == 0 and generic_here cx == 0 and
        (f.kind == u8 FK_ANY or (f.kind == u8 FK_TYPED and (f.tag == u8 TG_CLOSURE or f.tag == u8 TG_TABLE or f.tag == u8 TG_ACTOR))) then
       compile_call_peek(cx, top, nargs, next, is_tail); done = 1
     end
     if done == 0 then
-      if is_spread != 0 then call_meta_dyn(cx, nargs, next, is_tail)
-      else call_dyn(cx, nargs, next, is_tail) end
+      call_dyn(cx, nargs, next, is_tail)
     end
   end
 
@@ -2932,7 +2616,6 @@ fun emit_ops_common () = c.within do
   fun place_ret_regs(cx, n) = c.within do
     let js = cx.js
     for r in range(0, int NREGS) do materialize_view_reg(cx, r) end
-    for i in range(0, n) do if js.v[i].loc == u8 LOC_VOBJ then materialize_vobj_slot(cx, i, u32 0) end end
     var (arr MoveItem 8) items = zero
     for i in range(0, n) do
       let v = js.v[i]
@@ -3038,52 +2721,35 @@ fun emit_ops_common () = c.within do
   end
 
   fun newclo_op(cx, q, stk) = c.within do
-    let js = cx.js; let vid = vobj_alloc(js, u8 VK_CLO, u32 (q.id), q.nupv, stk)
-    if vid >= 0 then
-      push_slot js
-      vval_set(js, ref (js.v[(TOS js 0)]), v_vclo (u32 vid))
-    else
-      push_slot js; let top = (TOS js 0)
-      let rd = pick_dst_reg(cx, top, 0, u32 0, top + 1)
-      let uop = select(stk == 1, UOP_ALLOC_CLOSURE_S0, select(stk == 2, UOP_ALLOC_CLOSURE_S1, UOP_ALLOC_CLOSURE))
-      tGC (U1 uop rd) js (uintptr q) (u64 (q.nupv))
-      commit_dst_reg(cx, top, top + 1, rd, u8 REP_PTR, fk_clo (u32 (q.id)))
-    end
+    let js = cx.js
+    push_slot js; let top = (TOS js 0)
+    let rd = pick_dst_reg(cx, top, 0, u32 0, top + 1)
+    let uop = select(stk == 1, UOP_ALLOC_CLOSURE_S0, select(stk == 2, UOP_ALLOC_CLOSURE_S1, UOP_ALLOC_CLOSURE))
+    tGC (U1 uop rd) js (uintptr q) (u64 (q.nupv))
+    commit_dst_reg(cx, top, top + 1, rd, u8 REP_PTR, fk_clo (u32 (q.id)))
     nil
   end
 
   fun setu_op(cx, idx) = c.within do
     let js = cx.js; let o = (TOS js 1); let v = (TOS js 0)
-    clear_fresh(js, v); var int done = 0
-    if jit_nofacts == 0 and js.v[o].loc == u8 LOC_VOBJ and js.vobjs[int (js.v[o].reg)].kind == u8 VK_CLO and extent js < u32 255 then
-      let vc = ref (js.vobjs[int (js.v[o].reg)])
-      if idx < u32 (vc.n) then
-        vval_set(js, ref (vc.el[idx]), capture_vval(cx, v))
-        pop_slots(js, 2); done = 1
-      end
+    clear_fresh(js, v)
+    let fo = vfact(js, o)
+    let fast = int (jit_nofacts == 0 and fo.kind == u8 FK_CLOSURE and idx < u32 (g_prog.protos[fo.aux].nupv))
+    let rv = to_box(cx, v, u32 0)
+    if fast != 0 then
+      let ro = to_ptr(cx, o, u32 1 << rv); touch_state cx
+      tA (U2 UOP_SET_FIELD ro rv) (u64 (u32 (offsetof (ObjClosure.upv)) + u32 8 * idx))
+    else
+      let ro = to_box(cx, o, u32 1 << rv); touch_state cx
+      tA (U2 UOP_GENERIC_SETU ro rv) (u64 idx)
     end
-    if done == 0 then
-      let fo = vfact(js, o)
-      let fast = int (jit_nofacts == 0 and fo.kind == u8 FK_CLOSURE and idx < u32 (g_prog.protos[fo.aux].nupv))
-      let rv = to_box(cx, v, u32 0)
-      if fast != 0 then
-        let ro = to_ptr(cx, o, u32 1 << rv); touch_state cx
-        tA (U2 UOP_SET_FIELD ro rv) (u64 (u32 (offsetof (ObjClosure.upv)) + u32 8 * idx))
-      else
-        let ro = to_box(cx, o, u32 1 << rv); touch_state cx
-        tA (U2 UOP_GENERIC_SETU ro rv) (u64 idx)
-      end
-      pop_slots(js, 2)
-    end
+    pop_slots(js, 2)
     nil
   end
 
   fun getu_op(cx, idx) = c.within do
     let js = cx.js
-    if js.clo.loc == u8 LOC_VOBJ then
-      let u = js.vobjs[int (js.clo.reg)].el[idx]
-      push_slot js; load_vval(cx, (TOS js 0), u)
-    else if js.clo.loc == u8 LOC_CONST then
+    if js.clo.loc == u8 LOC_CONST then
       push_slot js; set_vconst(cx, (TOS js 0), (as_ptr ObjClosure (js.clo.kval)).upv[idx])
     else
       let off = u64 (offsetof (ObjClosure.upv)) + lit(u64, "8ull") * u64 idx
@@ -3097,14 +2763,8 @@ fun emit_ops_common () = c.within do
   end
 
   fun newobj_op(cx, stk) = c.within do
-    let js = cx.js; let vid = vobj_alloc(js, u8 VK_OBJ, u32 0, u8 0, stk)
-    if vid >= 0 then
-      push_slot js
-      vval_set(js, ref (js.v[(TOS js 0)]), v_vtable (u32 vid))
-    else
-      let op = select(stk == 1, UOP_ALLOC_TABLE_S0, select(stk == 2, UOP_ALLOC_TABLE_S1, UOP_ALLOC_TABLE))
-      alloc_shaped_op(cx, op, TG_TABLE, u32 0, u64 0)
-    end
+    let op = select(stk == 1, UOP_ALLOC_TABLE_S0, select(stk == 2, UOP_ALLOC_TABLE_S1, UOP_ALLOC_TABLE))
+    alloc_shaped_op(cx, op, TG_TABLE, u32 0, u64 0)
     nil
   end
 
@@ -3120,12 +2780,6 @@ fun emit_ops_common () = c.within do
     let js = cx.js
     let sk = ins_a & 1; let slot = u32 (ins_a >> 1); let off = fpoff(js, slot)
     touch_state cx
-    if is_enter == 0 then sweep_vobjs js end
-    if js.nvobjs != u8 0 then
-      for v in range(0, MAX_VOBJS) do
-        if js.vobjs[v].used != u8 0 and js.vobjs[v].stk == u8 (sk + 1) then js.vobjs[v].stk = u8 0 end
-      end
-    end
     if is_enter != 0 then tA (select(sk == 0, UOP_SCOPE_ENTER_0, UOP_SCOPE_ENTER_1)) off
     else if gc_audit != 0 then tA (select(sk == 0, UOP_SCOPE_EXIT_AUD_0, UOP_SCOPE_EXIT_AUD_1)) off
     else tA (select(sk == 0, UOP_SCOPE_EXIT_0, UOP_SCOPE_EXIT_1)) off end
@@ -3204,11 +2858,6 @@ fun emit_ops () = c.within do
   static fun compile_step(c: ptr Ctx): void =
     let js = c.js; let P = js.proto; let pc = js.pc
     c.jumped = 0; c.bail = null
-    -- A virtual running closure no reachable GETU will read is dead: release it so its upvalue slots free up
-    -- (a curried self-loop then spills the next iteration's first group straight into them)
-    if js.clo.loc == u8 LOC_VOBJ and P.clo_live != null and (P.clo_live[pc] & u8 PCF_CLO_LIVE) == u8 0 then
-      vval_set(js, ref (js.clo), v_dead ()); sweep_vobjs js
-    end
     let ins = bc_decode(P.code, pc)
     let bi = ref (bc_info[ins.op])
     let cls = int (bi.cls); let next = pc + u32 (ins.len)
@@ -3323,9 +2972,6 @@ fun emit_ops () = c.within do
       end
       case(CLS_PATCH)     do
         for r in range(0, int NREGS) do materialize_view_reg(c, r) end
-        for r in range(0, int NREGS) do
-          if js.v[r].loc == u8 LOC_VOBJ then materialize_vobj_slot(c, r, u32 0) end
-        end
         ubuf_flush ()
         let psi = new_stub(SK_PATCH, js)
         if psi != null then psi.pc = pc; psi.aux_val = u64 (ins.a) end

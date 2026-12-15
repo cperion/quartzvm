@@ -146,16 +146,6 @@ fun emit_vec () = c.within do
         end
       end
     end
-    if hjs.nvobjs != u8 0 then
-      for v in range(0, MAX_VOBJS) do
-        if hjs.vobjs[v].used != u8 0 then
-          for i in range(0, int (hjs.vobjs[v].n)) do
-            let el = (ptr (const VVal)) (ref (hjs.vobjs[v].el[i]))
-            if el.loc == u8 LOC_REG and int (el.reg) == r then return el.fact end
-          end
-        end
-      end
-    end
     if hjs.last_nrets >= i8 2 then
       for j in range(1, int (hjs.last_nrets)) do
         if hjs.ret[j].loc == u8 LOC_REG and int (hjs.ret[j].reg) == r then return hjs.ret[j].fact end
@@ -182,13 +172,6 @@ fun emit_vec () = c.within do
         let fnl = select(int (fr.proto.nlocals) < int INLOC, int (fr.proto.nlocals), int INLOC)
         let fsl = ps - i64 (fr.bias)
         if fsl >= i64 0 and fsl < i64 fnl and fr.loc[fsl].loc == u8 LOC_FP then return fr.loc[fsl].fact end
-      end
-    end
-    for v in range(0, int MAX_VOBJS) do
-      if hjs.vobjs[v].used == u8 0 then continue () end
-      for k in range(0, int (hjs.vobjs[v].n)) do
-        let el = (ptr (const VVal)) (ref (hjs.vobjs[v].el[k]))
-        if el.loc == u8 LOC_FP and i64 (u32 (el.fp_slot)) == ps then return el.fact end
       end
     end
     fk_any ()

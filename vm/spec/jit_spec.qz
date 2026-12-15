@@ -418,7 +418,7 @@ let FUSION = fusion_rules do
 end
 
 -- ============================================================================
--- Unified JitState / IFrame / VObj Schema & Active-VVal Walker
+-- Unified JitState / IFrame Schema & Active-VVal Walker
 -- ============================================================================
 let JSTATE_HDR_FIELDS = [
   [ name = "depth",      kind = "u8",  logical = true  ],
@@ -429,7 +429,6 @@ let JSTATE_HDR_FIELDS = [
   [ name = "entry",      kind = "u8",  logical = true  ],
   [ name = "nksh",       kind = "u8",  logical = false ],
   [ name = "nkf",        kind = "u8",  logical = false ],
-  [ name = "nvobjs",     kind = "u8",  logical = false ],
   [ name = "last_nrets", kind = "i8",  logical = false ],
   [ name = "proto",      kind = "mem", logical = true  ],
   [ name = "pc",         kind = "mem", logical = true  ]
@@ -443,13 +442,6 @@ let IFRAME_HDR_FIELDS = [
   [ name = "ret_dst",   kind = "i8",  logical = true  ],
   [ name = "ret_depth", kind = "u8",  logical = true  ],
   [ name = "tail_hops", kind = "u8",  logical = false ]
-]
-
-let VOBJ_HDR_FIELDS = [
-  [ name = "aux",  kind = "mem" ],
-  [ name = "n",    kind = "u8"  ],
-  [ name = "kind", kind = "u8"  ],
-  [ name = "stk",  kind = "u8"  ]
 ]
 
 fun visit_vvals js env opts fn = c.within do
@@ -472,15 +464,6 @@ fun visit_vvals js env opts fn = c.within do
   end
   if js.last_nrets >= i8 2 then
     for j in range(1, int (js.last_nrets)) do emit_vp (ref (js.ret[j])) end
-  end
-  if opts.include_vobjs then
-    if js.nvobjs != u8 0 then
-      for v in range(0, env.MAX_VOBJS) do
-        if js.vobjs[v].used != u8 0 then
-          for j in range(0, int (js.vobjs[v].n)) do emit_vp (ref (js.vobjs[v].el[j])) end
-        end
-      end
-    end
   end
   for fi in range(0, int (js.idepth)) do
     let fr = if opts.const_ptr then (ptr (const (env.IFrame))) (ref (js.istack[fi])) else ref (js.istack[fi]) end
@@ -522,15 +505,6 @@ fun visit_vvals_pair a b env opts fn = c.within do
     let rsrc = if opts.ret_src == "b" then b else a end
     if rsrc.last_nrets >= i8 2 then
       for j in range(1, int (rsrc.last_nrets)) do emit_pair (ref (a.ret[j])) (ref (b.ret[j])) "ret" j (-1) end
-    end
-  end
-  if opts.include_vobjs then
-    if a.nvobjs != u8 0 then
-      for v in range(0, env.MAX_VOBJS) do
-        if a.vobjs[v].used != u8 0 then
-          for j in range(0, int (a.vobjs[v].n)) do emit_pair (ref (a.vobjs[v].el[j])) (ref (b.vobjs[v].el[j])) "vobj_el" j v end
-        end
-      end
     end
   end
   if opts.frame_src != "none" then
@@ -590,10 +564,6 @@ fun emit_vval_pack k b n vp env codec = c.within do
   codec.put_b(b, n, vp.loc)
   switch (int (vp.loc)):
     case(env.LOC_CONST) do codec.put_val(b, n, vp.kval); codec.put_b(b, n, vp.flags & u8 (env.VF_GREEN)) end
-    case(env.LOC_VOBJ)  do
-      codec.put_b(b, n, vp.reg)
-      if not codec.logical then codec.put_b(b, n, vp.fact.tag) end
-    end
     case(env.LOC_VVIEW) do
       if codec.logical then
         let r = int (vp.reg)
@@ -644,9 +614,6 @@ fun emit_vval_unpack b n env codec = c.within do
   v.loc = codec.get_b(b, n)
   switch (int (v.loc)):
     case(env.LOC_CONST) do codec.get_val(b, n, v.kval); v.flags = codec.get_b(b, n) end
-    case(env.LOC_VOBJ)  do
-      v.reg = codec.get_b(b, n); v.fact.kind = u8 (env.FK_TYPED); v.fact.tag = codec.get_b(b, n)
-    end
     case(env.LOC_VVIEW) do
       v.reg = codec.get_b(b, n); v.fp_slot = codec.get_b(b, n)
       v.fact.kind = u8 (env.FK_SHAPE); v.fact.tag = u8 (env.TG_GROW)
@@ -695,38 +662,6 @@ fun emit_js_pack k b n env codec = c.within do
   end
   if codec.logical then codec.put_b(b, n, k.nksh) end
   for i in range(0, int (k.nksh)) do codec.put_ksh(b, n, ref (k.ksh[i])) end
-  if codec.logical then codec.put_b(b, n, k.nvobjs) end
-  if k.nvobjs != u8 0 then
-    if not codec.logical then
-      var u8 um = u8 0
-      for v in range(0, env.MAX_VOBJS) do
-        if k.vobjs[v].used != u8 0 then um = um | u8 (u32 1 << v) end
-      end
-      codec.put_b(b, n, um)
-      for v in range(0, env.MAX_VOBJS) do
-        if (u32 um & (u32 1 << v)) != u32 0 then
-          let vc = (ptr (const (env.VObj))) (ref (k.vobjs[v]))
-          for fld in VOBJ_HDR_FIELDS do
-            if fld.name == "aux" then codec.put_vobj_aux(b, n, vc)
-            else if fld.kind == "mem" then codec.put_m(b, n, vc[fld.name])
-            else codec.put_b(b, n, vc[fld.name]) end
-          end
-          for j in range(0, int (vc.n)) do emit_vval_pack k b n ((ptr (const (env.VVal))) (ref (vc.el[j]))) env codec end
-        end
-      end
-    else
-      for v in range(0, env.MAX_VOBJS) do
-        if k.vobjs[v].used != u8 0 then
-          let vc = (ptr (const (env.VObj))) (ref (k.vobjs[v]))
-          for fld in VOBJ_HDR_FIELDS do
-            if fld.kind == "mem" then codec.put_m(b, n, vc[fld.name])
-            else codec.put_b(b, n, vc[fld.name]) end
-          end
-          for j in range(0, int (vc.n)) do emit_vval_pack k b n ((ptr (const (env.VVal))) (ref (vc.el[j]))) env codec end
-        end
-      end
-    end
-  end
   for i in range(0, int (k.idepth)) do
     let f = (ptr (const (env.IFrame))) (ref (k.istack[i]))
     for fld in IFRAME_HDR_FIELDS do
@@ -782,29 +717,6 @@ fun emit_js_unpack d b n env codec = c.within do
     for j in range(1, int (d.last_nrets)) do d.ret[j] = emit_vval_unpack b n env codec end
   end
   for i in range(0, int (d.nksh)) do codec.get_ksh(b, n, ref (d.ksh[i])) end
-  if d.nvobjs != u8 0 then
-    let um = codec.get_b(b, n)
-    for v in range(0, env.MAX_VOBJS) do
-      if (u32 um & (u32 1 << v)) != u32 0 then
-        let vc = ref (d.vobjs[v])
-        vc.used = u8 1
-        for fld in VOBJ_HDR_FIELDS do
-          if fld.name == "aux" then codec.get_m(b, n, vc.aux)
-          else if fld.kind == "u8" then vc[fld.name] = codec.get_b(b, n)
-          else codec.get_m(b, n, vc[fld.name]) end
-        end
-        if codec.unswizzle_vobj != nil then codec.unswizzle_vobj vc end
-        for j in range(0, int (vc.n)) do vc.el[j] = emit_vval_unpack b n env codec end
-        if int (vc.n) < env.MAX_VOBJ_SLOTS then
-          memset(ref (vc.el[int (vc.n)]), 0, usize (env.MAX_VOBJ_SLOTS - int (vc.n)) * sizeof (env.VVal))
-        end
-      else
-        d.vobjs[v].used = u8 0
-      end
-    end
-  else
-    for v in range(0, env.MAX_VOBJS) do d.vobjs[v].used = u8 0 end
-  end
   for i in range(0, int (d.idepth)) do
     let f = ref (d.istack[i])
     for fld in IFRAME_HDR_FIELDS do
@@ -1278,7 +1190,6 @@ let JIT_SPEC = [
   SCALAR_UOPS = SCALAR_UOPS,
   JSTATE_HDR_FIELDS = JSTATE_HDR_FIELDS,
   IFRAME_HDR_FIELDS = IFRAME_HDR_FIELDS,
-  VOBJ_HDR_FIELDS = VOBJ_HDR_FIELDS,
   visit_vvals = visit_vvals,
   visit_vvals_pair = visit_vvals_pair,
   emit_js_pack = emit_js_pack,

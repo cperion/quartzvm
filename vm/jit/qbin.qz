@@ -47,7 +47,7 @@ fun emit_qbin () = c.within do
   raw.decl "extern const uint8_t qz_prelude_qbin_end[];"
 
   define QBIN_MAGIC          = lit(u32, "0x4E494251u")
-  define QBIN_VERSION        = 5
+  define QBIN_VERSION        = 6
   define QBIN_HYBRID         = 1
   define QBIN_STRICT         = 2
   define QBIN_FEAT_AVX2_FMA  = 4
@@ -955,18 +955,6 @@ fun emit_qbin () = c.within do
         else if kf.tag != u8 0 then kaux = qbin_intern_shape (kf.aux) end
         qp_m(b, n, ksh); qp_m(b, n, kaux)
       end,
-      put_vobj_aux = fun (b, n, vc) do
-        var u32 vaux = vc.aux
-        if vc.kind == u8 VK_OBJ then
-          vaux = qbin_intern_shape (vc.aux)
-        else if vc.kind == u8 VK_CLO then
-          let cid = vc.aux
-          if g_prog != null and cid < u32 (g_prog.nprotos) then
-            vaux = qbin_intern_proto (g_prog.protos[cid])
-          end
-        end
-        qp_m(b, n, vaux)
-      end,
       swizzle_fact = fun (fp) do qbin_swizzle_fact_copy fp end
     ]
     n
@@ -1687,12 +1675,12 @@ fun emit_qbin () = c.within do
     nshapes    = u32
   ]
 
-  static fun qbin_unswizzle_fact(f: ptr Fact, is_vobj_mat: int, lt: ptr (const QLoadTables)): int =
+  static fun qbin_unswizzle_fact(f: ptr Fact, lt: ptr (const QLoadTables)): int =
     if f.kind == u8 FK_CLOSURE then
       if f.aux >= lt.nprotos or lt.protos[f.aux] == null then return 0 end
       f.aux = u32 (lt.protos[f.aux].id)
     else if f.kind == u8 FK_SHAPE then
-      if int (f.tag) == TG_GROW and is_vobj_mat == 0 then
+      if int (f.tag) == TG_GROW then
         if f.aux >= lt.ngrow_aux then return 0 end
         f.aux = lt.grow_auxs[f.aux]
       else
@@ -1762,16 +1750,7 @@ fun emit_qbin () = c.within do
         end
       end,
       unswizzle_fact = fun (fp) do
-        if qbin_unswizzle_fact(fp, 0, lt) == 0 then return 0 end
-      end,
-      unswizzle_vobj = fun (vc) do
-        if vc.kind == u8 VK_OBJ then
-          if vc.aux >= lt.nshapes then return 0 end
-          vc.aux = lt.shapes[vc.aux]
-        else if vc.kind == u8 VK_CLO then
-          if vc.aux >= lt.nprotos then return 0 end
-          vc.aux = u32 (lt.protos[vc.aux].id)
-        end
+        if qbin_unswizzle_fact(fp, lt) == 0 then return 0 end
       end
     ]
     1

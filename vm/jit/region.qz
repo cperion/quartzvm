@@ -14,6 +14,7 @@ fun emit_region () = c.within do
   -- ── Unified Finite-Height Lattice Join & Widening (⊔△) ──────────────────────
 
   static fun sbbv_vval_fact(vp: ptr (const VVal), js: ptr (const JitState)): Fact =
+    void js
     if vp.loc == u8 LOC_CONST then
       if is_int (vp.kval) then
         let k = i64 (as_int (vp.kval))
@@ -21,7 +22,6 @@ fun emit_region () = c.within do
       end
       return fk_typed (val_tag (vp.kval))
     end
-    if vp.loc == u8 LOC_VOBJ then return vobj_mat_fact (ref (js.vobjs[int (vp.reg)])) end
     vp.fact
   end
 
@@ -153,9 +153,6 @@ fun emit_region () = c.within do
       var VVal rv = v_const (va.kval)
       rv.flags = (va.flags & vb.flags) & u8 VF_GREEN
       return rv
-    end
-    if out.nvobjs != u8 0 and va.loc == u8 LOC_VOBJ and vb.loc == u8 LOC_VOBJ and va.reg == vb.reg then
-      return va[0]
     end
     var int keep_gid = 0
     let ga = vval_gid va; let gb = vval_gid vb
@@ -328,7 +325,7 @@ fun emit_region () = c.within do
 
     JIT_SPEC.visit_vvals_pair a b jenv [
       const_ptr = true, v_limit = "depth", include_locals = true, skip_entry_loc = true,
-      include_ret = true, ret_src = "a", include_vobjs = false, frame_src = "a", flocal_proto = "a"
+      include_ret = true, ret_src = "a", frame_src = "a", flocal_proto = "a"
     ] (fun (va, vb, role, idx, fi) do
       if role != "ret" or out.last_nrets >= i8 2 then
         if (va.loc == u8 LOC_FP and vb.loc == u8 LOC_FP and va.fp_slot == vb.fp_slot) or
@@ -342,7 +339,7 @@ fun emit_region () = c.within do
     for i in range(int REG_T0 + int (out.depth), int NREGS) do out.v[i] = v_dead () end
     JIT_SPEC.visit_vvals_pair a b jenv [
       const_ptr = true, v_limit = "depth", include_locals = true, skip_entry_loc = true,
-      include_ret = true, ret_src = "a", include_vobjs = false, frame_src = "a", flocal_proto = "a"
+      include_ret = true, ret_src = "a", frame_src = "a", flocal_proto = "a"
     ] (fun (va, vb, role, idx, fi) do
       if role == "bank" then
         out.v[idx] = sbbv_join_slot(ref je, va, vb, 1, JSM_FREE, 0)
