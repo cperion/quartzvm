@@ -185,17 +185,17 @@ fun vt_make_param_list(nreg: int, prefix: str): str =
   s
 end
 
--- Dispatch helpers preserving tail position across 0..8 register arities
+-- Dispatch helpers preserving tail position across 0..8 register arities (with `@.stable` VF_FACT devirtualization)
 fun vt_wrap_cell_entry(nreg: int, cell) =
-  if nreg == 0 then fun () do (cell[0]) () end
-  else if nreg == 1 then fun a0 do (cell[0]) a0 end
-  else if nreg == 2 then fun (a0, a1) do (cell[0])(a0, a1) end
-  else if nreg == 3 then fun (a0, a1, a2) do (cell[0])(a0, a1, a2) end
-  else if nreg == 4 then fun (a0, a1, a2, a3) do (cell[0])(a0, a1, a2, a3) end
-  else if nreg == 5 then fun (a0, a1, a2, a3, a4) do (cell[0])(a0, a1, a2, a3, a4) end
-  else if nreg == 6 then fun (a0, a1, a2, a3, a4, a5) do (cell[0])(a0, a1, a2, a3, a4, a5) end
-  else if nreg == 7 then fun (a0, a1, a2, a3, a4, a5, a6) do (cell[0])(a0, a1, a2, a3, a4, a5, a6) end
-  else fun (a0, a1, a2, a3, a4, a5, a6, a7) do (cell[0])(a0, a1, a2, a3, a4, a5, a6, a7) end end
+  if nreg == 0 then fun () do (@.stable (cell[0])) () end
+  else if nreg == 1 then fun a0 do (@.stable (cell[0])) a0 end
+  else if nreg == 2 then fun (a0, a1) do (@.stable (cell[0]))(a0, a1) end
+  else if nreg == 3 then fun (a0, a1, a2) do (@.stable (cell[0]))(a0, a1, a2) end
+  else if nreg == 4 then fun (a0, a1, a2, a3) do (@.stable (cell[0]))(a0, a1, a2, a3) end
+  else if nreg == 5 then fun (a0, a1, a2, a3, a4) do (@.stable (cell[0]))(a0, a1, a2, a3, a4) end
+  else if nreg == 6 then fun (a0, a1, a2, a3, a4, a5) do (@.stable (cell[0]))(a0, a1, a2, a3, a4, a5) end
+  else if nreg == 7 then fun (a0, a1, a2, a3, a4, a5, a6) do (@.stable (cell[0]))(a0, a1, a2, a3, a4, a5, a6) end
+  else fun (a0, a1, a2, a3, a4, a5, a6, a7) do (@.stable (cell[0]))(a0, a1, a2, a3, a4, a5, a6, a7) end end
 end
 
 fun vt_wrap_stub_call(nreg: int, compile_fn) =
@@ -209,24 +209,16 @@ fun vt_wrap_stub_call(nreg: int, compile_fn) =
   else fun (a0, a1, a2, a3, a4, a5, a6, a7) do let fn = compile_fn (); fn(a0, a1, a2, a3, a4, a5, a6, a7) end end
 end
 
-fun vt_wrap_warmup(nreg: int, step_fn) =
-  if nreg == 1 then fun a0 do let fn = step_fn (); fn a0 end
-  else if nreg == 2 then fun (a0, a1) do let fn = step_fn (); fn(a0, a1) end
-  else if nreg == 3 then fun (a0, a1, a2) do let fn = step_fn (); fn(a0, a1, a2) end
-  else if nreg == 4 then fun (a0, a1, a2, a3) do let fn = step_fn (); fn(a0, a1, a2, a3) end
-  else if nreg == 5 then fun (a0, a1, a2, a3, a4) do let fn = step_fn (); fn(a0, a1, a2, a3, a4) end
-  else if nreg == 6 then fun (a0, a1, a2, a3, a4, a5) do let fn = step_fn (); fn(a0, a1, a2, a3, a4, a5) end
-  else if nreg == 7 then fun (a0, a1, a2, a3, a4, a5, a6) do let fn = step_fn (); fn(a0, a1, a2, a3, a4, a5, a6) end
-  else fun (a0, a1, a2, a3, a4, a5, a6, a7) do let fn = step_fn (); fn(a0, a1, a2, a3, a4, a5, a6, a7) end end
-end
+let vt_wrap_warmup = vt_wrap_stub_call
 
 fun vt_make_wide_wrappers(nreg: int) =
   let ps = vt_make_param_list(nreg, "a")
   let src =
+    "let s = fun f do fun (" .. ps .. ") do let fn = f (); fn(" .. ps .. ") end end\n" ..
     "[\n" ..
-    "  cell = fun c do fun (" .. ps .. ") do (c[0])(" .. ps .. ") end end,\n" ..
-    "  stub = fun f do fun (" .. ps .. ") do let fn = f (); fn(" .. ps .. ") end end,\n" ..
-    "  warm = fun s do fun (" .. ps .. ") do let fn = s (); fn(" .. ps .. ") end end\n" ..
+    "  cell = fun c do fun (" .. ps .. ") do (@.stable (c[0]))(" .. ps .. ") end end,\n" ..
+    "  stub = s,\n" ..
+    "  warm = s\n" ..
     "]\n"
   (@.loadstring(src, "vtrace_wrap_" .. str nreg, [])) ()
 end
@@ -747,8 +739,6 @@ end
 
 fun vt_try_structured_trace(M, hdr: str, s_list: grow, s_set, is_loop: bool, entry_arity: int) =
   let nreg = M.nreg; let blocks = M.blocks; let opts = M.opts; let max_nodes = M.max_nodes
-  let sub_on = opts.fuse_subloops == nil or opts.fuse_subloops
-  let eff_max_nodes = if (not is_loop) and sub_on and max_nodes > 128 then 128 else max_nodes end
   let p_arity = if entry_arity >= 0 then entry_arity else nreg end
   let env = []
   let cname_map = []
@@ -893,7 +883,7 @@ fun vt_try_structured_trace(M, hdr: str, s_list: grow, s_set, is_loop: bool, ent
   emit_node = fun(cur_key: str, loop_stack: grow, stop_at: str, ind: str) do
     if fail_box[0] then return nil end
     nodes_box[0] = nodes_box[0] + 1
-    if nodes_box[0] > eff_max_nodes or ((not is_loop) and sub_on and buf.len > 16384) then fail_box[0] = true; return nil end
+    if max_nodes > 0 and nodes_box[0] > max_nodes then fail_box[0] = true; return nil end
     let ir = blocks[cur_key]
     var has_in_if = false
     var bi0 = 0
@@ -1084,11 +1074,11 @@ fun vtrace_core_module () =
     let arity         = if opts.arity != nil then opts.arity else nreg end
     let cap           = if opts.cap != nil then opts.cap else 64 end
     let fuse_after    = if opts.fuse_after != nil then opts.fuse_after else 1 end
-    let max_nodes     = if opts.max_nodes != nil then opts.max_nodes else 1024 end
+    let max_nodes     = if opts.max_nodes != nil then opts.max_nodes else 0 end
     let fuse_entry    = if opts.fuse_entry != nil then opts.fuse_entry else true end
     let fuse_subloops = if opts.fuse_subloops != nil then opts.fuse_subloops else true end
     let sub_pcs       = opts.sub_pcs
-    if nreg < 1 or nreg > 32 then @.error "lib.vtrace: nreg must be 1..32" end
+    if nreg < 1 then @.error "lib.vtrace: nreg must be >= 1" end
     if arity < 0 or arity > nreg then @.error "lib.vtrace: arity must be in 0..nreg" end
     if cap < 1 then @.error "lib.vtrace: cap must be >= 1" end
     let wide_w       = if nreg > 8 then make_wide_wrappers nreg else nil end
