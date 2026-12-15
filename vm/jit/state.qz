@@ -1652,6 +1652,7 @@ fun emit_state () = c.within do
     let js = cx.js
     if u.loc == u8 LOC_CONST then
       set_vconst(cx, dst_idx, u.kval)
+      if js.v[dst_idx].loc == u8 LOC_CONST then js.v[dst_idx].flags = u.flags & u8 VF_FACT end
       return
     end
     if u.loc == u8 LOC_REG or u.loc == u8 LOC_VVIEW then
@@ -1719,6 +1720,7 @@ fun emit_state () = c.within do
       let l = js.loc[loc_idx]
       if l.loc == u8 LOC_CONST then
         set_vconst(cx, dst_idx, l.kval)
+        if js.v[dst_idx].loc == u8 LOC_CONST then js.v[dst_idx].flags = l.flags & u8 VF_FACT end
         return
       end
       if l.loc == u8 LOC_REG then
@@ -1782,6 +1784,7 @@ fun emit_state () = c.within do
       let kv = sv.kval
       if jit_nofacts == 0 and loc_idx < NLOC then
         var VVal nv = v_const kv
+        nv.flags = sv.flags & u8 VF_FACT
         vval_set(js, ref (js.loc[loc_idx]), nv)
       else
         store_fp_imm_slot cx (u32 (js.bias) + u32 loc_idx) kv

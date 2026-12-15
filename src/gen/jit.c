@@ -14116,6 +14116,9 @@ static void load_vval(Ctx *cx, int dst_idx, VVal u) {
   JitState *js = cx->js;
   if (u.loc == (uint8_t)LOC_CONST) {
     set_vconst(cx, dst_idx, u.kval);
+    if (js->v[dst_idx].loc == (uint8_t)LOC_CONST) {
+      js->v[dst_idx].flags = u.flags & (uint8_t)VF_FACT;
+    }
     return;
   }
   if ((u.loc == (uint8_t)LOC_REG) || (u.loc == (uint8_t)LOC_VVIEW)) {
@@ -14225,6 +14228,9 @@ static void load_local(Ctx *cx, int dst_idx, uint32_t loc_idx) {
     VVal l = js->loc[loc_idx];
     if (l.loc == (uint8_t)LOC_CONST) {
       set_vconst(cx, dst_idx, l.kval);
+      if (js->v[dst_idx].loc == (uint8_t)LOC_CONST) {
+        js->v[dst_idx].flags = l.flags & (uint8_t)VF_FACT;
+      }
       return;
     }
     if (l.loc == (uint8_t)LOC_REG) {
@@ -14339,6 +14345,7 @@ static void store_local(Ctx *cx, int src_idx, int loc_idx, int do_pop) {
     Val kv = sv.kval;
     if ((jit_nofacts == 0) && (loc_idx < NLOC)) {
       VVal nv = v_const(kv);
+      nv.flags = sv.flags & (uint8_t)VF_FACT;
       vval_set(js, &js->loc[loc_idx], nv);
     } else {
       uint32_t s = (uint32_t)((uint32_t)js->bias + (uint32_t)loc_idx);
@@ -16790,6 +16797,9 @@ static void generalize_backedge_consts(Ctx *cx, uint32_t target) {
   int vlim = (int)REG_T0 + (int)js->depth;
   for (int i = 0; i < vlim; i++) {
     if (js->v[i].loc == (uint8_t)LOC_CONST) {
+      if ((js->v[i].flags & (uint8_t)VF_FACT) != (uint8_t)0) {
+        continue;
+      }
       Val kv = js->v[i].kval;
       if ((has_hjs != 0) && (i < ((int)REG_T0 + (int)hjs.depth)) && (hjs.v[i].loc == (uint8_t)LOC_CONST) && (hjs.v[i].kval == kv)) {
         continue;
@@ -16813,6 +16823,9 @@ static void generalize_backedge_consts(Ctx *cx, uint32_t target) {
   }
   for (int i = 0; i < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i++) {
     if (js->loc[i].loc == (uint8_t)LOC_CONST) {
+      if ((js->loc[i].flags & (uint8_t)VF_FACT) != (uint8_t)0) {
+        continue;
+      }
       Val kv = js->loc[i].kval;
       if ((has_hjs != 0) && (i < ((((&hjs)->proto != NULL) && ((int)(&hjs)->proto->nlocals < NLOC)) ? (int)(&hjs)->proto->nlocals : NLOC)) && (hjs.loc[i].loc == (uint8_t)LOC_CONST) && (hjs.loc[i].kval == kv)) {
         continue;
@@ -22455,8 +22468,10 @@ static int emit_schema_val_guard(Ctx *cx, int v, const FieldSpec *sp) {
 }
 
 static void set_vconst_keep_green(Ctx *c, int slot, Val fv, uint8_t parent_flags) {
-  (void)parent_flags;
   set_vconst(c, slot, fv);
+  if (((parent_flags & (uint8_t)VF_FACT) != (uint8_t)0) && (c->js->v[slot].loc == (uint8_t)LOC_CONST)) {
+    c->js->v[slot].flags = c->js->v[slot].flags | (uint8_t)VF_FACT;
+  }
 }
 
 static void getf(Ctx *c, uint32_t sym, uint32_t next) {

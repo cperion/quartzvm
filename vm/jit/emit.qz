@@ -2054,6 +2054,7 @@ fun emit_edges () = c.within do
     let vlim = int REG_T0 + int (js.depth)
     for i in range(0, vlim) do
       if js.v[i].loc == u8 LOC_CONST then
+        if (js.v[i].flags & u8 VF_FACT) != u8 0 then continue () end
         let kv = js.v[i].kval
         if has_hjs != 0 and i < int REG_T0 + int (hjs.depth) and hjs.v[i].loc == u8 LOC_CONST and
            hjs.v[i].kval == kv then
@@ -2077,6 +2078,7 @@ fun emit_edges () = c.within do
     end
     for l in range(0, js_nloc js) do
       if js.loc[l].loc == u8 LOC_CONST then
+        if (js.loc[l].flags & u8 VF_FACT) != u8 0 then continue () end
         let kv = js.loc[l].kval
         if has_hjs != 0 and l < js_nloc (ref hjs) and hjs.loc[l].loc == u8 LOC_CONST and
            hjs.loc[l].kval == kv then

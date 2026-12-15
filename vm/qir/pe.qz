@@ -3560,8 +3560,9 @@ fun emit_qir_pe () = c.within do
     g_pe.last_nrets = i8 1; g_pe.last_nrets_dyn = u8 0
     let emit_tail = int (is_tail != 0 and fr.inlined == 0)
     -- Value specialization intrinsic `@.stable`
+    -- Preserve at initial compile time (`priv_fid < 0`) so `@.stable 0` attaches `VF_FACT` in LBBV with zero runtime cost.
     if q.cfunc == vm_stable_builtin then
-      if nargs >= 1 and args[0].kind == u8 QSV_CONST then
+      if g_pe.priv_fid >= 0 and nargs >= 1 and args[0].kind == u8 QSV_CONST then
         var QPeSymVal r = args[0]
         if is_tail != 0 then
           if emit_tail != 0 then

@@ -9077,7 +9077,7 @@ static QPeSymVal pe_call_cfunc(QPeFrame *fr, Proto *q, QPeSymVal *args, int narg
   g_pe.last_nrets_dyn = (uint8_t)0;
   int emit_tail = (int)((is_tail != 0) && (fr->inlined == 0));
   if (q->cfunc == vm_stable_builtin) {
-    if ((nargs >= 1) && (args[0].kind == (uint8_t)QSV_CONST)) {
+    if ((g_pe.priv_fid >= 0) && (nargs >= 1) && (args[0].kind == (uint8_t)QSV_CONST)) {
       QPeSymVal r = args[0];
       if (is_tail != 0) {
         if (emit_tail != 0) {

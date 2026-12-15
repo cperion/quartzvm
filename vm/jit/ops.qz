@@ -887,8 +887,10 @@ fun emit_ops_helpers () = c.within do
   end
 
   static fun set_vconst_keep_green(c: ptr Ctx, slot: int, fv: Val, parent_flags: u8): void =
-    void parent_flags
     set_vconst(c, slot, fv)
+    if (parent_flags & u8 VF_FACT) != u8 0 and c.js.v[slot].loc == u8 LOC_CONST then
+      c.js.v[slot].flags = c.js.v[slot].flags | u8 VF_FACT
+    end
   end
 
   static fun getf(c: ptr Ctx, sym: u32, next: u32): void =
