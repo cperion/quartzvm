@@ -1,0 +1,1124 @@
+-- examples/lua55_monad.qz — Curried Tailcall Monad Lua 5.5.1 Bytecode VM
+--
+-- Rewrites the Lua 5.5.1 VM around Quartz's N-tier curried tailcall monad style:
+--   - Each Lua 5.5 Proto compiles ONCE at load time into a frozen direct-threaded
+--     closure table (`@.freeze jump`) built from `get_r` / `emit_set` monadic
+--     combinators.
+--   - Handler signature `(a0, a1, a2, a3, a4, a5, bank, upvs)` pins Lua's hot
+--     registers `R[0..5]` directly in `preserve_none` hardware registers `r0..r5`,
+--     while `R[6..maxstack-1]` spill transparently into `bank: grow.val` and
+--     `upvs: grow.val` holds the closure's upvalues.
+--   - Operands (`a, b, c, k, sBx`), constant pool values `K[i]`, comparison+JMP
+--     fusions, and `MMBIN*` skips are all resolved at chunk-load time; QIR PE
+--     closure-cycle fusion erases the VM dispatch loop into native x86-64.
+--
+-- Usage:
+--   ./quartz examples/lua55_monad.qz --self-test
+--   ./quartz examples/lua55_monad.qz --bench
+--   ./quartz examples/lua55_monad.qz <chunk.luac>
+
+let STRIDE = 5
+let EMPTY_BANK = @.freeze (grow.val 0)
+let EMPTY_UPVS = @.freeze (grow.val 0)
+
+-- ============================================================================
+-- 1. Lua 5.5.1 Binary Chunk (.luac) Decoder
+-- ============================================================================
+fun read_u8(b, pos) = b[pos], pos + 1
+fun align4 pos = (pos + 3) & (~3)
+
+fun read_varint55(b, pos) =
+  var v = 0; var p = pos
+  for true do
+    let c = b[p]; p = p + 1
+    let low = c & 127
+    if v is int and v < 8388608 then v = (v << 7) | low
+    else v = dbl v * 128.0 + dbl low end
+    if (c & 128) == 0 then return v, p end
+  end
+  v, p
+end
+
+fun u32_dbl(b, pos) =
+  let lo = b[pos] + b[pos + 1] * 256 + b[pos + 2] * 65536
+  dbl lo + dbl (b[pos + 3]) * 16777216.0
+end
+
+fun read_integer55(b, pos) =
+  let ux, p = read_varint55(b, pos)
+  var v = 0
+  if ux is int then
+    let mag = ux >> 1
+    v = if (ux & 1) != 0 then -mag - 1 else mag end
+  else
+    let odd = ux - 2.0 * dbl (int (ux / 2.0))
+    if odd > 0.5 then v = -(ux - 1.0) / 2.0 - 1.0 else v = ux / 2.0 end
+    if v >= -2147483648.0 and v <= 2147483647.0 then v = int v end
+  end
+  v, p
+end
+
+fun pow2_dbl e =
+  var r = 1.0
+  if e >= 0 then var k = e; for k > 0 do r = r * 2.0; k = k - 1 end
+  else var k = -e; for k > 0 do r = r * 0.5; k = k - 1 end end
+  r
+end
+
+fun read_f64_le(b, pos) =
+  let lo = u32_dbl(b, pos)
+  let b6 = b[pos + 6]; let b7 = b[pos + 7]
+  let sign = (b7 & 128) != 0
+  let exp_raw = ((b7 & 127) << 4) | (b6 >> 4)
+  let mant_hi = b[pos + 4] + b[pos + 5] * 256 + (b6 & 15) * 65536
+  var v = 0.0
+  if exp_raw == 0 then v = (dbl mant_hi * 4294967296.0 + lo) * pow2_dbl (-1074)
+  else v = (1.0 + (dbl mant_hi * 4294967296.0 + lo) / 4503599627370496.0) * pow2_dbl (exp_raw - 1023) end
+  if sign then v = -v end
+  v, pos + 8
+end
+
+fun read_str55(b, pos, strs) =
+  let sz, p1 = read_varint55(b, pos)
+  if sz == 0 then
+    let idx, p2 = read_varint55(b, p1)
+    if idx == 0 then return nil, p2 end
+    return strs[idx - 1], p2
+  end
+  let n = sz - 1
+  let s = string (grow.u8 n)
+  var i = 0
+  for i < n do s[i] = b[p1 + i]; i = i + 1 end
+  strs:push s
+  s, p1 + n + 1
+end
+
+fun decode_raw_ins(b, pos) =
+  let b0 = b[pos]; let b1 = b[pos + 1]; let b2 = b[pos + 2]; let b3 = b[pos + 3]
+  let op = b0 & 127
+  let a  = (b0 >> 7) | ((b1 & 127) << 1)
+  let k  = b1 >> 7
+  let rb = b2; let rc = b3
+  let vb = rb & 63
+  let vc = (rb >> 6) | (rc << 2)
+  let bx = k | (rb << 1) | (rc << 9)
+  let ax = a | (bx << 8)
+  [ op = op, a = a, k = k, b = rb, c = rc, vb = vb, vc = vc, bx = bx, sbx = bx - 65535, ax = ax, sj = ax - 16777215 ]
+end
+
+fun pack_proto(np, flg, ms, raw_code, raw_ks, raw_upvs, raw_protos) =
+  let n = raw_code.len
+  let code = grow.i32 (n * STRIDE)
+  var i = 0
+  for i < n do
+    let ins = raw_code[i]
+    let op = ins.op
+    var a = ins.a; var b = ins.b; var c = ins.c; var k = ins.k
+    if op == 1 or op == 2 then b = ins.sbx
+    else if op == 3 or op == 79 or op == 82 then b = ins.bx
+    else if op == 4 then b = if i + 1 < n then raw_code[i + 1].ax else 0 end
+    else if op == 19 or op == 78 then
+      b = ins.vb; c = ins.vc
+      if k != 0 and i + 1 < n then c = c + (raw_code[i + 1].ax << 10) end
+    else if op == 21 or op == 32 or op == 33 then c = ins.c - 127
+    else if op == 56 then b = i + 1 + ins.sj
+    else if op == 61 or op == 62 or op == 63 or op == 64 or op == 65 then b = ins.b - 127
+    else if op == 73 or op == 77 then b = i + 1 - ins.bx
+    else if op == 74 then b = i + 1 + ins.bx + 1
+    else if op == 75 then b = i + 1 + ins.bx
+    end
+    let off = i * STRIDE
+    code[off] = op; code[off + 1] = a; code[off + 2] = b; code[off + 3] = c; code[off + 4] = k
+    i = i + 1
+  end
+
+  let nk = if raw_ks is grow then raw_ks.len else 0 end
+  let ks = grow.val nk
+  i = 0
+  for i < nk do ks[i] = raw_ks[i]; i = i + 1 end
+
+  let nup = if raw_upvs is grow then raw_upvs.len else 0 end
+  let upv_desc = grow.i32 (nup * 2)
+  i = 0
+  for i < nup do
+    upv_desc[i * 2] = raw_upvs[i].instack
+    upv_desc[i * 2 + 1] = raw_upvs[i].idx
+    i = i + 1
+  end
+
+  let np_sub = if raw_protos is grow then raw_protos.len else 0 end
+  let protos = grow.val np_sub
+  i = 0
+  for i < np_sub do protos[i] = raw_protos[i]; i = i + 1 end
+
+  [
+    numparams = np, flag = flg, maxstack = ms, nupv = nup, ncode = n,
+    code = @.freeze code, ks = @.freeze ks, upv_desc = @.freeze upv_desc, protos = protos
+  ]
+end
+
+fun read_proto55(b, pos, strs) =
+  let _, p1 = read_varint55(b, pos)
+  let _, p2 = read_varint55(b, p1)
+  let np, p3 = read_u8(b, p2)
+  let flg, p4 = read_u8(b, p3)
+  let ms, p5 = read_u8(b, p4)
+  let ncode, p6 = read_varint55(b, p5)
+  var p = align4 p6
+  let raw_code = grow.val ncode
+  var i = 0
+  for i < ncode do raw_code[i] = decode_raw_ins(b, p); p = p + 4; i = i + 1 end
+  let nk, p7 = read_varint55(b, p); p = p7
+  let raw_ks = grow.val nk
+  i = 0
+  for i < nk do
+    let tag, pt = read_u8(b, p); p = pt
+    if tag == 0 then raw_ks[i] = nil
+    else if tag == 1 then raw_ks[i] = false
+    else if tag == 17 then raw_ks[i] = true
+    else if tag == 3 then let v, pn = read_integer55(b, p); raw_ks[i] = v; p = pn
+    else if tag == 19 then let v, pn = read_f64_le(b, p); raw_ks[i] = v; p = pn
+    else if tag == 4 or tag == 20 then let s, pn = read_str55(b, p, strs); raw_ks[i] = s; p = pn
+    else @.error ("lua55_monad: unknown const tag " .. str tag) end
+    i = i + 1
+  end
+  let nup, p8 = read_varint55(b, p); p = p8
+  let raw_upvs = grow.val nup
+  i = 0
+  for i < nup do
+    let instk, pa = read_u8(b, p); let idx, pb = read_u8(b, pa); let _, pc = read_u8(b, pb)
+    raw_upvs[i] = [ instack = instk, idx = idx ]; p = pc; i = i + 1
+  end
+  let nsub, p9 = read_varint55(b, p); p = p9
+  let raw_protos = grow.val nsub
+  i = 0
+  for i < nsub do
+    let sp, pn = read_proto55(b, p, strs); raw_protos[i] = sp; p = pn; i = i + 1
+  end
+  let _, p10 = read_str55(b, p, strs); p = p10
+  let nli, p11 = read_varint55(b, p); p = p11 + nli
+  let nabs, p12 = read_varint55(b, p); p = p12
+  i = 0
+  for i < nabs do let _, pa = read_varint55(b, p); let _, pb = read_varint55(b, pa); p = pb; i = i + 1 end
+  let nloc, p13 = read_varint55(b, p); p = p13
+  i = 0
+  for i < nloc do
+    let _, pa = read_str55(b, p, strs); let _, pb = read_varint55(b, pa); let _, pc = read_varint55(b, pb)
+    p = pc; i = i + 1
+  end
+  let nupn, p14 = read_varint55(b, p); p = p14
+  i = 0
+  for i < nupn do let _, pa = read_str55(b, p, strs); p = pa; i = i + 1 end
+  pack_proto(np, flg, ms, raw_code, raw_ks, raw_upvs, raw_protos), p
+end
+
+fun load_luac55 path =
+  let raw = @fs.read_file path
+  if raw == nil then @.error ("lua55_monad: cannot read " .. path) end
+  let b = grow.u8 (raw.len)
+  var i = 0
+  for i < raw.len do b[i] = raw[i]; i = i + 1 end
+  if b.len < 20 or b[0] != 27 or b[1] != 76 or b[2] != 117 or b[3] != 97 then
+    @.error "lua55_monad: invalid .luac header"
+  end
+  let ver = b[4]
+  if ver != 85 then @.error ("lua55_monad: expected Lua 5.5 (0x55), got " .. str ver) end
+  -- Skip Lua 5.5 header: sig(4)+ver(1)+fmt(1)+luacdata(6)+int_sz(1)+int(4)+size_t_sz(1)+...
+  var pos = 12
+  let isz, p1 = read_u8(b, pos); pos = p1 + isz
+  let insz, p2 = read_u8(b, pos); pos = p2 + insz
+  let lsz, p3 = read_u8(b, pos); pos = p3 + lsz
+  let nsz, p4 = read_u8(b, pos); pos = p4 + nsz
+  let _, p5 = read_u8(b, pos)
+  let strs = grow.val 0
+  let proto, _ = read_proto55(b, p5, strs)
+  proto
+end
+
+-- ============================================================================
+-- 2. Lua Runtime Helpers
+-- ============================================================================
+fun lua_floor x =
+  if x is int then x else let i = int x; if dbl i > x then i - 1 else i end end
+end
+
+fun lua_idiv(a, b) =
+  if a is int and b is int then
+    let q = int (dbl a / dbl b)
+    if (a ^ b) < 0 and q * b != a then q - 1 else q end
+  else dbl (lua_floor (dbl a / dbl b)) end
+end
+
+fun lua_mod(a, b) =
+  if a is int and b is int then
+    let r = a % b
+    if r != 0 and (r ^ b) < 0 then r + b else r end
+  else dbl a - dbl (lua_floor (dbl a / dbl b)) * dbl b end
+end
+
+fun lua_fmt v =
+  if v == nil then "nil" else if v is bool then if v then "true" else "false" end else str v end
+end
+
+fun lua_get(t, k) =
+  if t is grow then
+    if k is int and k >= 0 and k < t.len then t[k] else nil end
+  else t[k] end
+end
+
+fun lua_set(t, k, v) =
+  if t is grow then
+    if k is int and k >= 0 then
+      for t.len <= k do t:push nil end
+      t[k] = v
+    end
+  else t[k] = v end
+end
+
+fun lua_len x =
+  if x is str then x.len
+  else if x is grow then
+    var n = x.len - 1
+    for n >= 1 and x[n] == nil do n = n - 1 end
+    if n < 0 then 0 else n end
+  else 0 end
+end
+
+-- ============================================================================
+-- 3. N-Tier Curried Wide-Handler Monad Compiler
+-- ============================================================================
+-- Every handler is a named curried function stratified by binding time:
+--   Tier 0 (compile-time / static): operands, combinators, frozen `jump` table, `nxt`
+--   Tier 1 (hot machine registers): `(a0, a1, a2, a3, a4, a5, bank, upvs)` -> `r0..r7`
+--
+--   * `a0..a5` pin Lua `R[0..5]` in hardware registers `r0..r5`.
+--   * `bank` holds cold `R[6..maxstack-1]` (EMPTY_BANK when `maxstack <= 6`, zero alloc!).
+--   * `upvs` holds the closure's upvalue cells (`[v = val]` boxes).
+
+fun h_get0 () (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) = a0
+fun h_get1 () (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) = a1
+fun h_get2 () (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) = a2
+fun h_get3 () (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) = a3
+fun h_get4 () (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) = a4
+fun h_get5 () (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) = a5
+fun h_get_cold (slot: int) (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) = bank[slot]
+fun h_get_box (raw) (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) = raw(a0, a1, a2, a3, a4, a5, bank, upvs).v
+
+fun get_raw(idx: int) =
+  if idx == 0 then h_get0 ()
+  else if idx == 1 then h_get1 ()
+  else if idx == 2 then h_get2 ()
+  else if idx == 3 then h_get3 ()
+  else if idx == 4 then h_get4 ()
+  else if idx == 5 then h_get5 ()
+  else h_get_cold (idx - 6) end
+end
+
+fun get_r(idx: int, boxed) =
+  let raw = get_raw idx
+  if idx < boxed.len and boxed[idx] != 0 then h_get_box raw else raw end
+end
+
+fun h_set_box (raw, eval, jump, nxt: int) (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) =
+  let cell = raw(a0, a1, a2, a3, a4, a5, bank, upvs)
+  cell.v = eval(a0, a1, a2, a3, a4, a5, bank, upvs)
+  jump[nxt](a0, a1, a2, a3, a4, a5, bank, upvs)
+end
+fun h_set0 (eval, jump, nxt: int) (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) =
+  jump[nxt](eval(a0, a1, a2, a3, a4, a5, bank, upvs), a1, a2, a3, a4, a5, bank, upvs)
+end
+fun h_set1 (eval, jump, nxt: int) (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) =
+  jump[nxt](a0, eval(a0, a1, a2, a3, a4, a5, bank, upvs), a2, a3, a4, a5, bank, upvs)
+end
+fun h_set2 (eval, jump, nxt: int) (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) =
+  jump[nxt](a0, a1, eval(a0, a1, a2, a3, a4, a5, bank, upvs), a3, a4, a5, bank, upvs)
+end
+fun h_set3 (eval, jump, nxt: int) (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) =
+  jump[nxt](a0, a1, a2, eval(a0, a1, a2, a3, a4, a5, bank, upvs), a4, a5, bank, upvs)
+end
+fun h_set4 (eval, jump, nxt: int) (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) =
+  jump[nxt](a0, a1, a2, a3, eval(a0, a1, a2, a3, a4, a5, bank, upvs), a5, bank, upvs)
+end
+fun h_set5 (eval, jump, nxt: int) (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) =
+  jump[nxt](a0, a1, a2, a3, a4, eval(a0, a1, a2, a3, a4, a5, bank, upvs), bank, upvs)
+end
+fun h_set_cold (slot: int, eval, jump, nxt: int) (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) =
+  bank[slot] = eval(a0, a1, a2, a3, a4, a5, bank, upvs)
+  jump[nxt](a0, a1, a2, a3, a4, a5, bank, upvs)
+end
+
+fun emit_set(idx: int, boxed, eval, jump, nxt: int) =
+  if idx < boxed.len and boxed[idx] != 0 then h_set_box(get_raw idx, eval, jump, nxt)
+  else if idx == 0 then h_set0(eval, jump, nxt)
+  else if idx == 1 then h_set1(eval, jump, nxt)
+  else if idx == 2 then h_set2(eval, jump, nxt)
+  else if idx == 3 then h_set3(eval, jump, nxt)
+  else if idx == 4 then h_set4(eval, jump, nxt)
+  else if idx == 5 then h_set5(eval, jump, nxt)
+  else h_set_cold(idx - 6, eval, jump, nxt) end
+end
+
+-- Write `v` to TWO registers (`a` and `a + 3`) in one tailcall (for `OP_FORLOOP`)!
+fun h_forloop_hot0 (jump, back_pc: int, nxt: int) (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) =
+  let nv = a0 + a2
+  if (a2 > 0 and nv <= a1) or (a2 < 0 and nv >= a1) then
+    jump[back_pc](nv, a1, a2, nv, a4, a5, bank, upvs)
+  else
+    jump[nxt](a0, a1, a2, a3, a4, a5, bank, upvs)
+  end
+end
+
+fun h_forloop_hot1 (jump, back_pc: int, nxt: int) (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) =
+  let nv = a1 + a3
+  if (a3 > 0 and nv <= a2) or (a3 < 0 and nv >= a2) then
+    jump[back_pc](a0, nv, a2, a3, nv, a5, bank, upvs)
+  else
+    jump[nxt](a0, a1, a2, a3, a4, a5, bank, upvs)
+  end
+end
+
+fun h_forloop_hot2 (jump, back_pc: int, nxt: int) (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) =
+  let nv = a2 + a4
+  if (a4 > 0 and nv <= a3) or (a4 < 0 and nv >= a3) then
+    jump[back_pc](a0, a1, nv, a3, a4, nv, bank, upvs)
+  else
+    jump[nxt](a0, a1, a2, a3, a4, a5, bank, upvs)
+  end
+end
+
+-- Skip non-semantic Lua 5.5 hint opcodes (`MMBIN`=46, `MMBINI`=47, `MMBINK`=48, `EXTRAARG`=84)
+fun skip_hints(code: grow.i32, ncode: int, pc_in: int): int =
+  var pc = pc_in
+  for pc < ncode do
+    let op = code[pc * STRIDE]
+    if op == 46 or op == 47 or op == 48 or op == 84 then pc = pc + 1
+    else return pc end
+  end
+  pc
+end
+
+-- Resolve a conditional test at `i` (where `k` is Lua's invert flag and `i + 1` is `JMP`):
+-- If condition != (k != 0), skip `i + 1` -> `no_pc`; else take `i + 1` -> `yes_pc`.
+fun cmp_targets(code: grow.i32, ncode: int, i: int, k: int) =
+  let jpc = i + 1
+  let jmp_tgt = if jpc < ncode and code[jpc * STRIDE] == 56 then
+    skip_hints(code, ncode, code[jpc * STRIDE + 2])
+  else
+    skip_hints(code, ncode, jpc)
+  end
+  let fall_tgt = skip_hints(code, ncode, i + 2)
+  -- Lua semantics: if (cond != (k != 0)) then pc++ (skip JMP -> fall_tgt) else execute JMP (jmp_tgt)
+  if k != 0 then jmp_tgt, fall_tgt else fall_tgt, jmp_tgt end
+end
+
+fun emit_cmp(cond, jump, true_pc: int, false_pc: int) =
+  fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do
+    if cond(a0, a1, a2, a3, a4, a5, bank, upvs) then
+      jump[true_pc](a0, a1, a2, a3, a4, a5, bank, upvs)
+    else
+      jump[false_pc](a0, a1, a2, a3, a4, a5, bank, upvs)
+    end
+  end
+end
+
+-- Invoke a Lua closure or host builtin with 0..6 arguments
+fun invoke_0(cal) =
+  if cal.is_lua then
+    let b = if cal.maxstack > 6 then grow.val (cal.maxstack - 6) else EMPTY_BANK end
+    cal.entry(nil, nil, nil, nil, nil, nil, b, cal.upvs)
+  else cal.fn () end
+end
+
+fun invoke_1(cal, x0) =
+  if cal.is_lua then
+    let b = if cal.maxstack > 6 then grow.val (cal.maxstack - 6) else EMPTY_BANK end
+    cal.entry(x0, nil, nil, nil, nil, nil, b, cal.upvs)
+  else cal.fn x0 end
+end
+
+fun invoke_2(cal, x0, x1) =
+  if cal.is_lua then
+    let b = if cal.maxstack > 6 then grow.val (cal.maxstack - 6) else EMPTY_BANK end
+    cal.entry(x0, x1, nil, nil, nil, nil, b, cal.upvs)
+  else cal.fn(x0, x1) end
+end
+
+fun invoke_3(cal, x0, x1, x2) =
+  if cal.is_lua then
+    let b = if cal.maxstack > 6 then grow.val (cal.maxstack - 6) else EMPTY_BANK end
+    cal.entry(x0, x1, x2, nil, nil, nil, b, cal.upvs)
+  else cal.fn(x0, x1, x2) end
+end
+
+fun compile_proto(proto) =
+  let code = proto.code
+  let ks = proto.ks
+  let ncode = proto.ncode
+  let ms = proto.maxstack
+
+  -- Recursively compile child protos first
+  let sub_n = proto.protos.len
+  let sub_compiled = grow.val sub_n
+  -- Detect which local registers of THIS proto are captured by any child closure
+  let boxed = grow.i32 ms
+  var si = 0
+  for si < sub_n do
+    let sp = proto.protos[si]
+    sub_compiled[si] = compile_proto sp
+    var ui = 0
+    for ui < sp.nupv do
+      if sp.upv_desc[ui * 2] != 0 then
+        let ridx = sp.upv_desc[ui * 2 + 1]
+        if ridx >= 0 and ridx < ms then boxed[ridx] = 1 end
+      end
+      ui = ui + 1
+    end
+    si = si + 1
+  end
+  @.freeze boxed
+
+  let jump = grow.val ncode
+  var i = 0
+  for i < ncode do
+    let off = i * STRIDE
+    let op = code[off]; let a = code[off + 1]; let b = code[off + 2]; let c = code[off + 3]; let k = code[off + 4]
+    let nxt = skip_hints(code, ncode, i + 1)
+
+    if op == 0 then -- MOVE
+      let rb = get_r(b, boxed)
+      jump[i] = emit_set(a, boxed, rb, jump, nxt)
+    else if op == 1 then -- LOADI
+      let ev = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do b end
+      jump[i] = emit_set(a, boxed, ev, jump, nxt)
+    else if op == 2 then -- LOADF
+      let fv = dbl b
+      let ev = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do fv end
+      jump[i] = emit_set(a, boxed, ev, jump, nxt)
+    else if op == 3 or op == 4 then -- LOADK / LOADKX
+      let kv = ks[b]
+      let ev = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do kv end
+      jump[i] = emit_set(a, boxed, ev, jump, nxt)
+    else if op == 5 then -- LOADFALSE
+      let ev = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do false end
+      jump[i] = emit_set(a, boxed, ev, jump, nxt)
+    else if op == 7 then -- LOADTRUE
+      let ev = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do true end
+      jump[i] = emit_set(a, boxed, ev, jump, nxt)
+    else if op == 8 then -- LOADNIL (single reg fast path)
+      let ev = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do nil end
+      jump[i] = emit_set(a, boxed, ev, jump, nxt)
+    else if op == 9 then -- GETUPVAL
+      let ev = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do upvs[b].v end
+      jump[i] = emit_set(a, boxed, ev, jump, nxt)
+    else if op == 10 then -- SETUPVAL
+      let ra = get_r(a, boxed)
+      jump[i] = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do
+        upvs[b].v = ra(a0, a1, a2, a3, a4, a5, bank, upvs)
+        jump[nxt](a0, a1, a2, a3, a4, a5, bank, upvs)
+      end
+    else if op == 11 then -- GETTABUP R[a] = upv[b][K[c]]
+      let key = ks[c]
+      let ev = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do
+        lua_get(upvs[b].v, key)
+      end
+      jump[i] = emit_set(a, boxed, ev, jump, nxt)
+    else if op == 12 then -- GETTABLE R[a] = R[b][R[c]]
+      let rb = get_r(b, boxed); let rc = get_r(c, boxed)
+      let ev = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do
+        lua_get(rb(a0, a1, a2, a3, a4, a5, bank, upvs), rc(a0, a1, a2, a3, a4, a5, bank, upvs))
+      end
+      jump[i] = emit_set(a, boxed, ev, jump, nxt)
+    else if op == 13 then -- GETI R[a] = R[b][c]
+      let rb = get_r(b, boxed)
+      let ev = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do
+        lua_get(rb(a0, a1, a2, a3, a4, a5, bank, upvs), c)
+      end
+      jump[i] = emit_set(a, boxed, ev, jump, nxt)
+    else if op == 14 then -- GETFIELD R[a] = R[b][K[c]]
+      let rb = get_r(b, boxed); let key = ks[c]
+      let ev = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do
+        rb(a0, a1, a2, a3, a4, a5, bank, upvs)[key]
+      end
+      jump[i] = emit_set(a, boxed, ev, jump, nxt)
+    else if op == 15 then -- SETTABUP upv[a][K[b]] = RK(c)
+      let key = ks[b]
+      let rv = if k != 0 then let kv = ks[c]; fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do kv end else get_r(c, boxed) end
+      jump[i] = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do
+        lua_set(upvs[a].v, key, rv(a0, a1, a2, a3, a4, a5, bank, upvs))
+        jump[nxt](a0, a1, a2, a3, a4, a5, bank, upvs)
+      end
+    else if op == 16 then -- SETTABLE R[a][R[b]] = RK(c)
+      let ra = get_r(a, boxed); let rb = get_r(b, boxed)
+      let rv = if k != 0 then let kv = ks[c]; fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do kv end else get_r(c, boxed) end
+      jump[i] = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do
+        lua_set(ra(a0, a1, a2, a3, a4, a5, bank, upvs), rb(a0, a1, a2, a3, a4, a5, bank, upvs), rv(a0, a1, a2, a3, a4, a5, bank, upvs))
+        jump[nxt](a0, a1, a2, a3, a4, a5, bank, upvs)
+      end
+    else if op == 17 then -- SETI R[a][b] = RK(c)
+      let ra = get_r(a, boxed)
+      let rv = if k != 0 then let kv = ks[c]; fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do kv end else get_r(c, boxed) end
+      jump[i] = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do
+        lua_set(ra(a0, a1, a2, a3, a4, a5, bank, upvs), b, rv(a0, a1, a2, a3, a4, a5, bank, upvs))
+        jump[nxt](a0, a1, a2, a3, a4, a5, bank, upvs)
+      end
+    else if op == 18 then -- SETFIELD R[a][K[b]] = RK(c)
+      let ra = get_r(a, boxed); let key = ks[b]
+      let rv = if k != 0 then let kv = ks[c]; fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do kv end else get_r(c, boxed) end
+      jump[i] = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do
+        ra(a0, a1, a2, a3, a4, a5, bank, upvs)[key] = rv(a0, a1, a2, a3, a4, a5, bank, upvs)
+        jump[nxt](a0, a1, a2, a3, a4, a5, bank, upvs)
+      end
+    else if op == 19 then -- NEWTABLE
+      let ev = if b == 0 and c > 0 then
+        let sz = c + 1
+        fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do grow.val sz end
+      else
+        fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do [] end
+      end
+      jump[i] = emit_set(a, boxed, ev, jump, nxt)
+    else if op == 21 then -- ADDI R[a] = R[b] + sC
+      let rb = get_r(b, boxed)
+      let ev = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do rb(a0, a1, a2, a3, a4, a5, bank, upvs) + c end
+      jump[i] = emit_set(a, boxed, ev, jump, nxt)
+    else if op == 22 then -- ADDK R[a] = R[b] + K[c]
+      let rb = get_r(b, boxed); let kv = ks[c]
+      let ev = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do rb(a0, a1, a2, a3, a4, a5, bank, upvs) + kv end
+      jump[i] = emit_set(a, boxed, ev, jump, nxt)
+    else if op == 23 then -- SUBK
+      let rb = get_r(b, boxed); let kv = ks[c]
+      let ev = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do rb(a0, a1, a2, a3, a4, a5, bank, upvs) - kv end
+      jump[i] = emit_set(a, boxed, ev, jump, nxt)
+    else if op == 24 then -- MULK
+      let rb = get_r(b, boxed); let kv = ks[c]
+      let ev = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do rb(a0, a1, a2, a3, a4, a5, bank, upvs) * kv end
+      jump[i] = emit_set(a, boxed, ev, jump, nxt)
+    else if op == 25 then -- MODK
+      let rb = get_r(b, boxed); let kv = ks[c]
+      let ev = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do lua_mod(rb(a0, a1, a2, a3, a4, a5, bank, upvs), kv) end
+      jump[i] = emit_set(a, boxed, ev, jump, nxt)
+    else if op == 27 then -- DIVK
+      let rb = get_r(b, boxed); let kv = dbl (ks[c])
+      let ev = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do dbl (rb(a0, a1, a2, a3, a4, a5, bank, upvs)) / kv end
+      jump[i] = emit_set(a, boxed, ev, jump, nxt)
+    else if op == 28 then -- IDIVK
+      let rb = get_r(b, boxed); let kv = ks[c]
+      let ev = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do lua_idiv(rb(a0, a1, a2, a3, a4, a5, bank, upvs), kv) end
+      jump[i] = emit_set(a, boxed, ev, jump, nxt)
+    else if op == 34 then -- ADD
+      let rb = get_r(b, boxed); let rc = get_r(c, boxed)
+      let ev = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do rb(a0, a1, a2, a3, a4, a5, bank, upvs) + rc(a0, a1, a2, a3, a4, a5, bank, upvs) end
+      jump[i] = emit_set(a, boxed, ev, jump, nxt)
+    else if op == 35 then -- SUB
+      let rb = get_r(b, boxed); let rc = get_r(c, boxed)
+      let ev = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do rb(a0, a1, a2, a3, a4, a5, bank, upvs) - rc(a0, a1, a2, a3, a4, a5, bank, upvs) end
+      jump[i] = emit_set(a, boxed, ev, jump, nxt)
+    else if op == 36 then -- MUL
+      let rb = get_r(b, boxed); let rc = get_r(c, boxed)
+      let ev = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do rb(a0, a1, a2, a3, a4, a5, bank, upvs) * rc(a0, a1, a2, a3, a4, a5, bank, upvs) end
+      jump[i] = emit_set(a, boxed, ev, jump, nxt)
+    else if op == 37 then -- MOD
+      let rb = get_r(b, boxed); let rc = get_r(c, boxed)
+      let ev = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do lua_mod(rb(a0, a1, a2, a3, a4, a5, bank, upvs), rc(a0, a1, a2, a3, a4, a5, bank, upvs)) end
+      jump[i] = emit_set(a, boxed, ev, jump, nxt)
+    else if op == 39 then -- DIV
+      let rb = get_r(b, boxed); let rc = get_r(c, boxed)
+      let ev = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do dbl (rb(a0, a1, a2, a3, a4, a5, bank, upvs)) / dbl (rc(a0, a1, a2, a3, a4, a5, bank, upvs)) end
+      jump[i] = emit_set(a, boxed, ev, jump, nxt)
+    else if op == 40 then -- IDIV
+      let rb = get_r(b, boxed); let rc = get_r(c, boxed)
+      let ev = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do lua_idiv(rb(a0, a1, a2, a3, a4, a5, bank, upvs), rc(a0, a1, a2, a3, a4, a5, bank, upvs)) end
+      jump[i] = emit_set(a, boxed, ev, jump, nxt)
+    else if op == 41 then -- BAND
+      let rb = get_r(b, boxed); let rc = get_r(c, boxed)
+      let ev = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do rb(a0, a1, a2, a3, a4, a5, bank, upvs) & rc(a0, a1, a2, a3, a4, a5, bank, upvs) end
+      jump[i] = emit_set(a, boxed, ev, jump, nxt)
+    else if op == 42 then -- BOR
+      let rb = get_r(b, boxed); let rc = get_r(c, boxed)
+      let ev = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do rb(a0, a1, a2, a3, a4, a5, bank, upvs) | rc(a0, a1, a2, a3, a4, a5, bank, upvs) end
+      jump[i] = emit_set(a, boxed, ev, jump, nxt)
+    else if op == 43 then -- BXOR
+      let rb = get_r(b, boxed); let rc = get_r(c, boxed)
+      let ev = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do rb(a0, a1, a2, a3, a4, a5, bank, upvs) ^ rc(a0, a1, a2, a3, a4, a5, bank, upvs) end
+      jump[i] = emit_set(a, boxed, ev, jump, nxt)
+    else if op == 50 then -- UNM
+      let rb = get_r(b, boxed)
+      let ev = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do -rb(a0, a1, a2, a3, a4, a5, bank, upvs) end
+      jump[i] = emit_set(a, boxed, ev, jump, nxt)
+    else if op == 52 then -- NOT
+      let rb = get_r(b, boxed)
+      let ev = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do not (rb(a0, a1, a2, a3, a4, a5, bank, upvs)) end
+      jump[i] = emit_set(a, boxed, ev, jump, nxt)
+    else if op == 53 then -- LEN
+      let rb = get_r(b, boxed)
+      let ev = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do lua_len (rb(a0, a1, a2, a3, a4, a5, bank, upvs)) end
+      jump[i] = emit_set(a, boxed, ev, jump, nxt)
+    else if op == 56 then -- JMP
+      let tgt = skip_hints(code, ncode, b)
+      jump[i] = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do
+        jump[tgt](a0, a1, a2, a3, a4, a5, bank, upvs)
+      end
+    else if op == 57 then -- EQ R[a] == R[b]
+      let ra = get_r(a, boxed); let rb = get_r(b, boxed)
+      let tp, fp = cmp_targets(code, ncode, i, k)
+      jump[i] = emit_cmp(fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do
+        ra(a0, a1, a2, a3, a4, a5, bank, upvs) == rb(a0, a1, a2, a3, a4, a5, bank, upvs)
+      end, jump, tp, fp)
+    else if op == 58 then -- LT R[a] < R[b]
+      let ra = get_r(a, boxed); let rb = get_r(b, boxed)
+      let tp, fp = cmp_targets(code, ncode, i, k)
+      jump[i] = emit_cmp(fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do
+        ra(a0, a1, a2, a3, a4, a5, bank, upvs) < rb(a0, a1, a2, a3, a4, a5, bank, upvs)
+      end, jump, tp, fp)
+    else if op == 59 then -- LE R[a] <= R[b]
+      let ra = get_r(a, boxed); let rb = get_r(b, boxed)
+      let tp, fp = cmp_targets(code, ncode, i, k)
+      jump[i] = emit_cmp(fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do
+        ra(a0, a1, a2, a3, a4, a5, bank, upvs) <= rb(a0, a1, a2, a3, a4, a5, bank, upvs)
+      end, jump, tp, fp)
+    else if op == 60 then -- EQK R[a] == K[b]
+      let ra = get_r(a, boxed); let kv = ks[b]
+      let tp, fp = cmp_targets(code, ncode, i, k)
+      jump[i] = emit_cmp(fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do
+        ra(a0, a1, a2, a3, a4, a5, bank, upvs) == kv
+      end, jump, tp, fp)
+    else if op == 61 then -- EQI R[a] == sB
+      let ra = get_r(a, boxed)
+      let tp, fp = cmp_targets(code, ncode, i, k)
+      jump[i] = emit_cmp(fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do
+        ra(a0, a1, a2, a3, a4, a5, bank, upvs) == b
+      end, jump, tp, fp)
+    else if op == 62 then -- LTI R[a] < sB
+      let ra = get_r(a, boxed)
+      let tp, fp = cmp_targets(code, ncode, i, k)
+      jump[i] = emit_cmp(fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do
+        ra(a0, a1, a2, a3, a4, a5, bank, upvs) < b
+      end, jump, tp, fp)
+    else if op == 63 then -- LEI R[a] <= sB
+      let ra = get_r(a, boxed)
+      let tp, fp = cmp_targets(code, ncode, i, k)
+      jump[i] = emit_cmp(fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do
+        ra(a0, a1, a2, a3, a4, a5, bank, upvs) <= b
+      end, jump, tp, fp)
+    else if op == 64 then -- GTI R[a] > sB
+      let ra = get_r(a, boxed)
+      let tp, fp = cmp_targets(code, ncode, i, k)
+      jump[i] = emit_cmp(fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do
+        ra(a0, a1, a2, a3, a4, a5, bank, upvs) > b
+      end, jump, tp, fp)
+    else if op == 65 then -- GEI R[a] >= sB
+      let ra = get_r(a, boxed)
+      let tp, fp = cmp_targets(code, ncode, i, k)
+      jump[i] = emit_cmp(fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do
+        ra(a0, a1, a2, a3, a4, a5, bank, upvs) >= b
+      end, jump, tp, fp)
+    else if op == 66 then -- TEST R[a]
+      let ra = get_r(a, boxed)
+      let tp, fp = cmp_targets(code, ncode, i, k)
+      jump[i] = emit_cmp(fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do
+        let v = ra(a0, a1, a2, a3, a4, a5, bank, upvs)
+        v != nil and v != false
+      end, jump, tp, fp)
+    else if op == 68 then -- CALL R[a](R[a+1..a+b-1]) -> R[a..a+c-2]
+      let rfn = get_r(a, boxed)
+      let nargs = b - 1
+      let ev = if nargs == 0 then
+        fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do
+          invoke_0 (rfn(a0, a1, a2, a3, a4, a5, bank, upvs))
+        end
+      else if nargs == 1 then
+        let g1 = get_r(a + 1, boxed)
+        fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do
+          invoke_1(rfn(a0, a1, a2, a3, a4, a5, bank, upvs), g1(a0, a1, a2, a3, a4, a5, bank, upvs))
+        end
+      else if nargs == 2 then
+        let g1 = get_r(a + 1, boxed); let g2 = get_r(a + 2, boxed)
+        fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do
+          invoke_2(rfn(a0, a1, a2, a3, a4, a5, bank, upvs),
+                   g1(a0, a1, a2, a3, a4, a5, bank, upvs), g2(a0, a1, a2, a3, a4, a5, bank, upvs))
+        end
+      else
+        let g1 = get_r(a + 1, boxed); let g2 = get_r(a + 2, boxed); let g3 = get_r(a + 3, boxed)
+        fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do
+          invoke_3(rfn(a0, a1, a2, a3, a4, a5, bank, upvs),
+                   g1(a0, a1, a2, a3, a4, a5, bank, upvs), g2(a0, a1, a2, a3, a4, a5, bank, upvs), g3(a0, a1, a2, a3, a4, a5, bank, upvs))
+        end
+      end
+      if c == 1 then
+        jump[i] = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do
+          let _ = ev(a0, a1, a2, a3, a4, a5, bank, upvs)
+          jump[nxt](a0, a1, a2, a3, a4, a5, bank, upvs)
+        end
+      else
+        jump[i] = emit_set(a, boxed, ev, jump, nxt)
+      end
+    else if op == 69 then -- TAILCALL R[a](R[a+1..a+b-1])
+      let rfn = get_r(a, boxed)
+      let nargs = b - 1
+      if nargs == 0 then
+        jump[i] = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do
+          invoke_0 (rfn(a0, a1, a2, a3, a4, a5, bank, upvs))
+        end
+      else if nargs == 1 then
+        let g1 = get_r(a + 1, boxed)
+        jump[i] = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do
+          invoke_1(rfn(a0, a1, a2, a3, a4, a5, bank, upvs), g1(a0, a1, a2, a3, a4, a5, bank, upvs))
+        end
+      else
+        let g1 = get_r(a + 1, boxed); let g2 = get_r(a + 2, boxed)
+        jump[i] = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do
+          invoke_2(rfn(a0, a1, a2, a3, a4, a5, bank, upvs),
+                   g1(a0, a1, a2, a3, a4, a5, bank, upvs), g2(a0, a1, a2, a3, a4, a5, bank, upvs))
+        end
+      end
+    else if op == 70 then -- RETURN R[a..a+b-2]
+      if b == 1 then
+        jump[i] = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do nil end
+      else
+        let ra = get_r(a, boxed)
+        jump[i] = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do ra(a0, a1, a2, a3, a4, a5, bank, upvs) end
+      end
+    else if op == 71 then -- RETURN0
+      jump[i] = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do nil end
+    else if op == 72 then -- RETURN1 R[a]
+      let ra = get_r(a, boxed)
+      jump[i] = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do ra(a0, a1, a2, a3, a4, a5, bank, upvs) end
+    else if op == 74 then -- FORPREP R[a]=init, R[a+1]=limit, R[a+2]=step; skip -> b
+      let ri = get_r(a, boxed); let rl = get_r(a + 1, boxed); let rs = get_r(a + 2, boxed)
+      let skip_pc = skip_hints(code, ncode, b)
+      -- Copy R[a] into R[a+3] (Lua's external loop var) if loop runs, else skip!
+      let set_var = emit_set(a + 3, boxed, ri, jump, nxt)
+      jump[i] = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do
+        let iv = ri(a0, a1, a2, a3, a4, a5, bank, upvs)
+        let lv = rl(a0, a1, a2, a3, a4, a5, bank, upvs)
+        let sv = rs(a0, a1, a2, a3, a4, a5, bank, upvs)
+        if (sv > 0 and iv > lv) or (sv < 0 and iv < lv) then
+          jump[skip_pc](a0, a1, a2, a3, a4, a5, bank, upvs)
+        else
+          set_var(a0, a1, a2, a3, a4, a5, bank, upvs)
+        end
+      end
+    else if op == 73 then -- FORLOOP R[a] += R[a+2]; if <= R[a+1] then R[a+3]=R[a]; goto b
+      let back_pc = skip_hints(code, ncode, b)
+      if a == 0 and boxed[0] == 0 and boxed[3] == 0 then
+        jump[i] = h_forloop_hot0(jump, back_pc, nxt)
+      else if a == 1 and boxed[1] == 0 and boxed[4] == 0 then
+        jump[i] = h_forloop_hot1(jump, back_pc, nxt)
+      else if a == 2 and boxed[2] == 0 and boxed[5] == 0 then
+        jump[i] = h_forloop_hot2(jump, back_pc, nxt)
+      else
+        let ri = get_r(a, boxed); let rl = get_r(a + 1, boxed); let rs = get_r(a + 2, boxed)
+        let step_eval = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do
+          ri(a0, a1, a2, a3, a4, a5, bank, upvs) + rs(a0, a1, a2, a3, a4, a5, bank, upvs)
+        end
+        let write_ext = emit_set(a + 3, boxed, get_r(a, boxed), jump, back_pc)
+        let write_idx = emit_set(a, boxed, step_eval, @.freeze [write_ext], 0)
+        jump[i] = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do
+          let sv = rs(a0, a1, a2, a3, a4, a5, bank, upvs)
+          let nv = ri(a0, a1, a2, a3, a4, a5, bank, upvs) + sv
+          let lv = rl(a0, a1, a2, a3, a4, a5, bank, upvs)
+          if (sv > 0 and nv <= lv) or (sv < 0 and nv >= lv) then
+            write_idx(a0, a1, a2, a3, a4, a5, bank, upvs)
+          else
+            jump[nxt](a0, a1, a2, a3, a4, a5, bank, upvs)
+          end
+        end
+      end
+    else if op == 79 then -- CLOSURE R[a] = closure(protos[b])
+      let sp = proto.protos[b]
+      let sc = sub_compiled[b]
+      let snup = sp.nupv
+      let udesc = sp.upv_desc
+      let ev = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do
+        let cu = if snup > 0 then grow.val snup else EMPTY_UPVS end
+        var ui = 0
+        for ui < snup do
+          let instk = udesc[ui * 2]; let uidx = udesc[ui * 2 + 1]
+          if instk != 0 then
+            let raw_g = get_raw uidx
+            cu[ui] = raw_g(a0, a1, a2, a3, a4, a5, bank, upvs)
+          else
+            cu[ui] = upvs[uidx]
+          end
+          ui = ui + 1
+        end
+        [ is_lua = true, entry = sc.entry, maxstack = sc.maxstack, upvs = cu ]
+      end
+      jump[i] = emit_set(a, boxed, ev, jump, nxt)
+    else
+      -- Hint / skipped opcodes (46, 47, 48, 84)
+      jump[i] = fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do
+        jump[nxt](a0, a1, a2, a3, a4, a5, bank, upvs)
+      end
+    end
+    i = i + 1
+  end
+
+  @.freeze jump
+  let start_pc = skip_hints(code, ncode, 0)
+  let raw_entry = jump[start_pc]
+  -- If any local register of this proto is captured by a child closure, allocate its cell at entry
+  var any_box = false
+  var bi = 0
+  for bi < ms do if boxed[bi] != 0 then any_box = true end; bi = bi + 1 end
+  let b0 = ms > 0 and boxed[0] != 0
+  let b1 = ms > 1 and boxed[1] != 0
+  let b2 = ms > 2 and boxed[2] != 0
+  let b3 = ms > 3 and boxed[3] != 0
+  let b4 = ms > 4 and boxed[4] != 0
+  let b5 = ms > 5 and boxed[5] != 0
+  let entry = if not any_box then
+    raw_entry
+  else
+    fun (a0, a1, a2, a3, a4, a5, bank: grow.val, upvs: grow.val) do
+      let x0 = if b0 then [ v = a0 ] else a0 end
+      let x1 = if b1 then [ v = a1 ] else a1 end
+      let x2 = if b2 then [ v = a2 ] else a2 end
+      let x3 = if b3 then [ v = a3 ] else a3 end
+      let x4 = if b4 then [ v = a4 ] else a4 end
+      let x5 = if b5 then [ v = a5 ] else a5 end
+      var k = 6
+      for k < ms do if boxed[k] != 0 then bank[k - 6] = [ v = bank[k - 6] ] end; k = k + 1 end
+      raw_entry(x0, x1, x2, x3, x4, x5, bank, upvs)
+    end
+  end
+  [ entry = entry, maxstack = ms ]
+end
+
+-- ============================================================================
+-- 4. Minimal Lua Environment & Runner
+-- ============================================================================
+fun make_lua_env(quiet: bool) =
+  let out = grow.val 0
+  let env = []
+  env["print"] = [ is_lua = false, fn = fun x do
+    let s = lua_fmt x
+    if quiet then out:push s else print s end
+    nil
+  end ]
+  env, out
+end
+
+fun run_compiled(cp, quiet: bool) =
+  let env, out = make_lua_env quiet
+  let upvs = grow.val 1
+  upvs[0] = [ v = env ]
+  let bank = if cp.maxstack > 6 then grow.val (cp.maxstack - 6) else EMPTY_BANK end
+  let res = cp.entry(nil, nil, nil, nil, nil, nil, bank, upvs)
+  res, out
+end
+
+fun run_proto(proto, quiet: bool) =
+  let cp = compile_proto proto
+  run_compiled(cp, quiet)
+end
+
+-- ============================================================================
+-- 5. Self-Tests (exact 6/6 suite from lua55_meta.qz) + Benchmarks
+-- ============================================================================
+fun ins(op, a, b, c, k) = [ op = op, a = a, b = b, c = c, k = k, vb = b, vc = c, sb = b - 127, sc = c - 127, bx = b, sbx = b, ax = a, sj = b ]
+fun udesc(ins_stk, idx) = [ instack = ins_stk, idx = idx ]
+
+fun make_loop_proto(n: int) =
+  pack_proto(0, 0, 4, [
+    ins(1, 0, 0, 0, 0),            -- R[0] = 0 (s)
+    ins(1, 1, 0, 0, 0),            -- R[1] = 0 (i)
+    ins(3, 2, 0, 0, 0),            -- R[2] = n
+    ins(58, 1, 2, 0, 0),           -- LT R[1] < R[2]
+    ins(56, 0, 5, 0, 0),           -- JMP -> pc=10
+    ins(21, 0, 0, 127 + 3, 0),     -- R[0] = R[0] + 3
+    ins(47, 0, 0, 0, 0),           -- MMBINI
+    ins(21, 1, 1, 127 + 1, 0),     -- R[1] = R[1] + 1
+    ins(47, 0, 0, 0, 0),           -- MMBINI
+    ins(56, 0, -7, 0, 0),          -- JMP -> pc=3
+    ins(72, 0, 0, 0, 0)            -- RETURN1 R[0]
+  ], [n], [udesc(1, 0)], [])
+end
+
+fun make_dbl_proto(n: int) =
+  pack_proto(0, 0, 4, [
+    ins(2, 0, 1, 0, 0),            -- R[0] = 1.0 (x)
+    ins(1, 1, 0, 0, 0),            -- R[1] = 0 (i)
+    ins(3, 2, 0, 0, 0),            -- R[2] = n
+    ins(58, 1, 2, 0, 0),           -- LT R[1] < R[2]
+    ins(56, 0, 7, 0, 0),           -- JMP -> pc=12
+    ins(24, 3, 0, 1, 0),           -- R[3] = R[0] * 0.999999
+    ins(48, 0, 0, 0, 0),           -- MMBINK
+    ins(22, 0, 3, 2, 0),           -- R[0] = R[3] + 0.5
+    ins(48, 0, 0, 0, 0),           -- MMBINK
+    ins(21, 1, 1, 127 + 1, 0),     -- R[1] = R[1] + 1
+    ins(47, 0, 0, 0, 0),           -- MMBINI
+    ins(56, 0, -9, 0, 0),          -- JMP -> pc=3
+    ins(72, 0, 0, 0, 0)            -- RETURN1 R[0]
+  ], [n, 0.999999, 0.5], [udesc(1, 0)], [])
+end
+
+fun make_for_proto(lim: int) =
+  pack_proto(0, 0, 6, [
+    ins(1, 0, 0, 0, 0),            -- R[0] = 0 (sum)
+    ins(1, 1, 1, 0, 0),            -- R[1] = 1 (init)
+    ins(3, 2, 0, 0, 0),            -- R[2] = lim
+    ins(1, 3, 2, 0, 0),            -- R[3] = 2 (step)
+    ins(74, 1, 2, 0, 0),           -- FORPREP R[1]
+    ins(34, 0, 0, 4, 0),           -- ADD R[0] = R[0] + R[4] (external var)
+    ins(46, 0, 0, 0, 0),           -- MMBIN
+    ins(73, 1, 3, 0, 0),           -- FORLOOP R[1]
+    ins(72, 0, 0, 0, 0)            -- RETURN1 R[0]
+  ], [lim], [udesc(1, 0)], [])
+end
+
+fun make_fib_proto(n: int) =
+  let p_fib = pack_proto(1, 0, 6, [
+    ins(62, 0, 127 + 2, 0, 0),     -- LTI R[0] < 2
+    ins(56, 0, 1, 0, 0),           -- JMP -> pc=3
+    ins(72, 0, 0, 0, 0),           -- RETURN1 R[0]
+    ins(9, 1, 0, 0, 0),            -- GETUPVAL R[1] = upv[0] (fib)
+    ins(21, 2, 0, 127 - 1, 0),     -- ADDI R[2] = R[0] - 1
+    ins(47, 0, 0, 0, 0),           -- MMBINI
+    ins(68, 1, 2, 2, 0),           -- CALL R[1](R[2]) -> R[1]
+    ins(9, 2, 0, 0, 0),            -- GETUPVAL R[2] = upv[0] (fib)
+    ins(21, 3, 0, 127 - 2, 0),     -- ADDI R[3] = R[0] - 2
+    ins(47, 0, 0, 0, 0),           -- MMBINI
+    ins(68, 2, 2, 2, 0),           -- CALL R[2](R[3]) -> R[2]
+    ins(34, 1, 1, 2, 0),           -- ADD R[1] = R[1] + R[2]
+    ins(46, 0, 0, 0, 0),           -- MMBIN
+    ins(72, 1, 0, 0, 0)            -- RETURN1 R[1]
+  ], [], [udesc(1, 0)], [])
+  pack_proto(0, 0, 4, [
+    ins(79, 0, 0, 0, 0),           -- R[0] = closure(p_fib)
+    ins(1, 1, n, 0, 0),            -- R[1] = n
+    ins(68, 0, 2, 2, 0),           -- CALL R[0](R[1]) -> R[0]
+    ins(72, 0, 0, 0, 0)            -- RETURN1 R[0]
+  ], [], [udesc(1, 0)], [p_fib])
+end
+
+fun make_tbl_proto(n: int) =
+  pack_proto(0, 0, 6, [
+    ins(19, 0, 1, 0, 0),           -- NEWTABLE R[0] = {}
+    ins(84, 0, 0, 0, 0),           -- EXTRAARG
+    ins(2, 1, 1, 0, 0),            -- LOADF R[1] = 1.0
+    ins(18, 0, 0, 1, 0),           -- SETFIELD R[0]["x"] = R[1]
+    ins(1, 2, 0, 0, 0),            -- R[2] = 0 (i)
+    ins(3, 4, 2, 0, 0),            -- R[4] = n
+    ins(14, 3, 0, 0, 0),           -- GETFIELD R[3] = R[0]["x"]
+    ins(22, 3, 3, 1, 0),           -- ADDK R[3] = R[3] + 0.5
+    ins(48, 0, 0, 0, 0),           -- MMBINK
+    ins(18, 0, 0, 3, 0),           -- SETFIELD R[0]["x"] = R[3]
+    ins(21, 2, 2, 127 + 1, 0),     -- ADDI R[2] = R[2] + 1
+    ins(47, 0, 0, 0, 0),           -- MMBINI
+    ins(58, 2, 4, 0, 1),           -- LT R[2] < R[4] (k=1)
+    ins(56, 0, -8, 0, 0),          -- JMP -> pc=6
+    ins(14, 3, 0, 0, 0),           -- GETFIELD R[3] = R[0]["x"]
+    ins(72, 3, 0, 0, 0)            -- RETURN1 R[3]
+  ], ["x", 0.5, n], [udesc(1, 0)], [])
+end
+
+fun run_self_tests () =
+  let r1, _ = run_proto(make_loop_proto 1000, true)
+  if r1 != 3000 then @.error ("t1 loop mismatch: " .. str r1) end
+
+  let r1d, _ = run_proto(make_dbl_proto 1000, true)
+  if r1d <= 499.0 or r1d >= 502.0 then @.error ("t1 dbl mismatch: " .. str r1d) end
+
+  let r2, _ = run_proto(make_for_proto 100, true)
+  if r2 != 2500 then @.error ("t2 for mismatch: " .. str r2) end
+
+  let r3, _ = run_proto(make_fib_proto 15, true)
+  if r3 != 610 then @.error ("t3 fib mismatch: " .. str r3) end
+
+  let r4, _ = run_proto(make_tbl_proto 100, true)
+  if r4 != 51.0 then @.error ("t4 tbl mismatch: " .. str r4) end
+
+  -- Test 5: Upvalue sharing & open-to-closed + TAILCALL
+  let p_inc = pack_proto(0, 0, 3, [
+    ins(9, 0, 0, 0, 0),
+    ins(21, 0, 0, 127 + 1, 0),
+    ins(47, 0, 0, 0, 0),
+    ins(10, 0, 0, 0, 0),
+    ins(72, 0, 0, 0, 0)
+  ], [], [udesc(1, 0)], [])
+  let p_mk_cnt = pack_proto(1, 0, 4, [
+    ins(79, 1, 0, 0, 0),
+    ins(70, 1, 2, 0, 1)
+  ], [], [], [p_inc])
+  let p_upv = pack_proto(0, 0, 4, [
+    ins(79, 0, 0, 0, 0),
+    ins(1, 1, 10, 0, 0),
+    ins(68, 0, 2, 2, 0),
+    ins(0, 1, 0, 0, 0),
+    ins(68, 1, 1, 2, 0),
+    ins(69, 0, 1, 0, 0)
+  ], [], [udesc(1, 0)], [p_mk_cnt])
+  let r5, _ = run_proto(p_upv, true)
+  if r5 != 12 then @.error ("t5 upv+tail mismatch: " .. str r5) end
+
+  -- Test 6: Helper call-in-loop + _ENV.print
+  let p_add3 = pack_proto(1, 0, 2, [
+    ins(21, 0, 0, 127 + 3, 0),
+    ins(47, 0, 0, 0, 0),
+    ins(72, 0, 0, 0, 0)
+  ], [], [], [])
+  let p_inl = pack_proto(0, 0, 6, [
+    ins(79, 0, 0, 0, 0),
+    ins(1, 1, 0, 0, 0),
+    ins(1, 2, 0, 0, 0),
+    ins(0, 3, 0, 0, 0),
+    ins(0, 4, 1, 0, 0),
+    ins(68, 3, 2, 2, 0),
+    ins(0, 1, 3, 0, 0),
+    ins(21, 2, 2, 127 + 1, 0),
+    ins(47, 0, 0, 0, 0),
+    ins(62, 2, 127 + 1000, 0, 1),
+    ins(56, 0, -8, 0, 0),
+    ins(11, 3, 0, 0, 0),
+    ins(0, 4, 1, 0, 0),
+    ins(68, 3, 2, 1, 0),
+    ins(72, 1, 0, 0, 0)
+  ], ["print"], [udesc(1, 0)], [p_add3])
+  let r6, out6 = run_proto(p_inl, true)
+  if r6 != 3000 or out6.len != 1 or out6[0] != "3000" then
+    @.error ("t6 inline mismatch: " .. str r6)
+  end
+  print "lua55_monad self-tests ok (6/6)"
+end
+
+fun run_bench () =
+  let REPS = 5
+  fun bm(label: str, f) =
+    var r = f ()
+    let t0 = @sys.clock ()
+    var k = 0
+    for k < REPS do r = f (); k = k + 1 end
+    let dt = (@sys.clock () - t0) / REPS
+    print (label .. "  " .. str (int (dt * 100000.0) / 100.0) .. " ms   res=" .. str r)
+  end
+
+  let cp_loop = compile_proto (make_loop_proto 5000000)
+  let cp_dbl  = compile_proto (make_dbl_proto 5000000)
+  let cp_for  = compile_proto (make_for_proto 10000000)
+  let cp_tbl  = compile_proto (make_tbl_proto 2000000)
+  let cp_fib  = compile_proto (make_fib_proto 28)
+
+  bm("int loop  (5M iters) ", fun () do let r, _ = run_compiled(cp_loop, true); r end)
+  bm("dbl loop  (5M iters) ", fun () do let r, _ = run_compiled(cp_dbl, true); r end)
+  bm("for loop  (5M iters) ", fun () do let r, _ = run_compiled(cp_for, true); r end)
+  bm("tbl.x     (2M iters) ", fun () do let r, _ = run_compiled(cp_tbl, true); r end)
+  bm("fib(28)   (recursive)", fun () do let r, _ = run_compiled(cp_fib, true); r end)
+end
+
+if @.args.len >= 1 and @.args[0] == "--fib" then
+  let cp_fib = compile_proto (make_fib_proto 28)
+  let _ = run_compiled(cp_fib, true)
+  let t0 = @sys.clock ()
+  var r = 0; var k = 0
+  for k < 5 do let x, _ = run_compiled(cp_fib, true); r = x; k = k + 1 end
+  let dt = (@sys.clock () - t0) / 5
+  print ("fib(28) alone: " .. str (int (dt * 100000.0) / 100.0) .. " ms   res=" .. str r)
+else if @.args.len >= 1 and @.args[0] == "--bench" then
+  run_self_tests ()
+  run_bench ()
+else if @.args.len >= 1 and @.args[0] != "--self-test" then
+  let p = load_luac55 (@.args[0])
+  let _ = run_proto(p, false)
+else
+  run_self_tests ()
+end

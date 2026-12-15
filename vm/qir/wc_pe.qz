@@ -103,6 +103,8 @@ fun emit_wc_pe () = c.within do
     slot_stk0 = u16,
     slot_ret0 = u16,
     slot_tmp  = u16,
+    slot_upv0 = u16,
+    upv_as_params = u8,
     sc_sp     = int,
     sc_stk    = arr WcScopeRec WC_MAX_SCOPES,
     lp_sp     = int,
@@ -568,7 +570,11 @@ fun emit_wc_pe () = c.within do
         pc = next; continue ()
       end
       if cls == CLS_GETU then
-        void (qir_b_emit(qb, u8 Q_GETU, u8 0, wc_stk(ctx, d), u16 (ins.a), u16 0, u32 0))
+        if ctx.upv_as_params != u8 0 then
+          void (qir_b_emit(qb, u8 Q_MOV, u8 0, wc_stk(ctx, d), u16 (int (ctx.slot_upv0) + ins.a), u16 0, u32 0))
+        else
+          void (qir_b_emit(qb, u8 Q_GETU, u8 0, wc_stk(ctx, d), u16 (ins.a), u16 0, u32 0))
+        end
         pc = next; continue ()
       end
       if cls == CLS_NEWOBJ or cls == CLS_NEWOBJ_S then
@@ -1477,21 +1483,19 @@ fun emit_wc_pe () = c.within do
     end
     asm_fn_discard_private w_fid
     qir_b_free (ref h_qb)
-    qir_free_proto h_pq
-    if w_proto == null then return null end
+    if w_proto == null then
+      qir_free_proto h_pq
+      return null
+    end
     if qpe_get_fail_stage () == 2 then
+      qir_free_proto h_pq
       asm_proto_free_private w_proto
       return null
     end
 
-    -- Retain ONLY `V = L(W)` on `w_proto->qir` for subsequent recomposition!
-    let v_pq = qir_specialize_wordcode(w_proto, int (bud.max_nodes))
-    if v_pq == null then
-      asm_proto_free_private w_proto
-      return null
-    end
+    -- Retain verified `H` directly on `w_proto->qir` (no redundant `W -> L(W)` round-trip).
     w_proto.pe_gen = select(head_proto.pe_gen < u8 255, head_proto.pe_gen + u8 1, u8 255)
-    w_proto.qir = v_pq
+    w_proto.qir = h_pq
     w_proto
   end
 
@@ -1641,7 +1645,7 @@ fun emit_wc_pe () = c.within do
                                   inl_depth: int, lo: u32, hi: u32): void =
     if cc.failed != 0 then return end
     let dst_qb = cc.dst_qb
-    if int (dst_qb.nslots) > 3500 then cc.failed = 1; return end
+    if int (dst_qb.nslots) >= 64500 then cc.failed = 1; return end
     let src_proto = cc.cyc_p[src_idx]
     let src_pq = cc.cyc_v[src_idx]
     let cp = select(src_pq.consts != null, src_pq.consts, src_proto.consts)
@@ -1941,16 +1945,146 @@ fun emit_wc_pe () = c.within do
     ng
   end
 
+  -- Emit `guards[0..ng-1]` into a single boolean slot `ok_sl` via a short-circuit `Q_BLOCK`,
+  -- so multi-arm version trees need only one `if (ok_sl) { arm } else { next_arm }` per arm.
+  static fun wc_emit_guard_test(gqb: ptr QBuilder, p_fid: int,
+                                guards: ptr (const QPeGuardSpec), ng: int): u16 =
+    let ok_sl = guard_alloc_slot gqb
+    guard_emit_val(gqb, p_fid, ok_sl, V_TRUE)
+    let blk = qir_b_begin_block gqb
+    for gi in range(0, ng) do
+      var u32 ty_if = Q_END
+      var u32 meta_if = Q_END
+      let csl = guard_emit_cond(gqb, p_fid, ref (guards[gi]), ref ty_if, ref meta_if)
+      let gi_if = qir_b_begin_if(gqb, csl)
+      qir_b_else(gqb, gi_if)
+      guard_emit_val(gqb, p_fid, ok_sl, V_FALSE)
+      void (qir_b_emit_break(gqb, u16 0))
+      qir_b_end_if(gqb, gi_if)
+      guard_close_aux_brk(gqb, p_fid, meta_if, ok_sl)
+      guard_close_aux_brk(gqb, p_fid, ty_if, ok_sl)
+    end
+    qir_b_end_block(gqb, blk)
+    ok_sl
+  end
+
+  static fun wc_free_owned_cyc_vs_tail(cc: ptr WcCycCtx): void =
+    for m in range(1, cc.ncyc) do
+      if cc.cyc_own[m] != u8 0 and cc.cyc_v[m] != null then
+        qir_free_proto ((ptr ProtoQir) (cc.cyc_v[m]))
+        cc.cyc_v[m] = null
+        cc.cyc_own[m] = u8 0
+      end
+    end
+  end
+
+  struct WcVerArmSpec = [
+    root         = ptr Proto,
+    v0           = ptr ProtoQir,
+    arm_cyc      = ptr (ptr Proto),
+    arm_ncyc     = int,
+    entry_guards = ptr (const QPeGuardSpec),
+    ng           = int,
+    out_nconts   = int,
+    out_nspliced = int
+  ]
+
+  -- Emit one version-tree arm's guarded loop directly from clean `H_0` (`root` + `arm_cyc[1..]`).
+  -- Returns 1 on success (setting `spec.out_nconts`/`spec.out_nspliced`), 0 on failure.
+  static fun wc_emit_ver_arm_loop(gqb: ptr QBuilder, p_fid: int, spec: ptr WcVerArmSpec, bud: QPeBudget): int =
+    let root = spec.root
+    let v0 = spec.v0
+    let arm_cyc = spec.arm_cyc
+    let arm_ncyc = spec.arm_ncyc
+    let entry_guards = spec.entry_guards
+    let ng = spec.ng
+    let na = int (root.nargs)
+    var WcCycCtx cc = zero
+    cc.head_proto = root
+    cc.head_na = na
+    cc.ret_brk_idx = Q_NO_SLOT
+    cc.ret_dst = Q_NO_SLOT
+    cc.dst_qb = gqb
+    cc.fid = p_fid
+    cc.cyc_p[0] = root
+    cc.cyc_v[0] = v0
+    cc.cyc_own[0] = u8 0
+    cc.ncyc = select(arm_ncyc > 16, 16, select(arm_ncyc < 1, 1, arm_ncyc))
+    for m in range(1, cc.ncyc) do cc.cyc_p[m] = arm_cyc[m] end
+    for m in range(0, cc.ncyc) do
+      let qp = cc.cyc_p[m]
+      if m > 0 then
+        if qp.qir != null and qp.qir.consts != null then
+          cc.cyc_v[m] = qp.qir
+          cc.cyc_own[m] = u8 0
+        else
+          cc.cyc_v[m] = qir_specialize_wordcode(qp, int (bud.max_nodes))
+          cc.cyc_own[m] = u8 1
+        end
+      end
+      if cc.cyc_v[m] != null and cc.cyc_v[m].nodes != null then
+        var u8 ok_s = u8 1
+        let mv = cc.cyc_v[m]
+        for ni in range(u32 0, mv.nnodes) do
+          let nop = int (mv.nodes[ni].op)
+          if nop == Q_RET_PASS or nop == Q_SCOPE then ok_s = u8 0; break () end
+        end
+        cc.cyc_splice_ok[m] = ok_s
+      end
+    end
+
+    var (arr QPeGuardSpec 16) lc_guards = zero
+    for k in range(0, na) do
+      cc.lc_slots[k] = guard_alloc_slot gqb
+      void (qir_b_emit(gqb, u8 Q_MOV, u8 0, cc.lc_slots[k], u16 k, u16 0, u32 0))
+    end
+    for gi in range(0, ng) do
+      lc_guards[gi] = entry_guards[gi]
+      lc_guards[gi].slot = cc.lc_slots[int (entry_guards[gi].slot)]
+    end
+    let lid = qir_b_begin_loop(gqb, u8 0)
+    cc.loop_brk_idx = u16 (int (gqb.brk_depth) - 1)
+    let ok_l = wc_emit_guard_test(gqb, p_fid, lc_guards, ng)
+    let lif = qir_b_begin_if(gqb, ok_l)
+    let b0 = gqb.nslots
+    gqb.nslots = u16 (int b0 + int (v0.nslots))
+    for k in range(0, na) do
+      if k < int (v0.nslots) then
+        void (qir_b_emit(gqb, u8 Q_MOV, u8 0, u16 (int b0 + k), cc.lc_slots[k], u16 0, u32 0))
+      end
+    end
+    wc_clone_cycle_range(ref cc, 0, b0, 0, u32 0, v0.nnodes)
+    qir_b_else(gqb, lif)
+    wc_emit_cycle_fallback(gqb, ref cc)
+    qir_b_end_if(gqb, lif)
+    qir_b_end_loop(gqb, lid)
+
+    let ok = select(cc.failed == 0, 1, 0)
+    spec.out_nconts = cc.nconts
+    spec.out_nspliced = cc.nspliced
+    wc_free_owned_cyc_vs_tail (ref cc)
+    ok
+  end
+
+  -- Version-Tree Rebake (`qir_fuse_cycle`): resolves `head_proto` (and all cycle protos) back to
+  -- their clean `pe_gen == 0` root `H_0`, appends the newly discovered `(ctx, cyc)` arm to the
+  -- root's accumulated version tree, and compiles the entire `if (g_0) { arm_0 } else if ... else { H_0 }`
+  -- tree in ONE single top-down PE pass — zero `W_k -> L(W_k)` layering drift.
   export fun qir_fuse_cycle(head_proto: ptr Proto, ctx: ptr (const QPeCtx),
                             stack: ptr (const QVerFrame), h_lo: u32, h_hi: u32, bud: QPeBudget): ptr Proto =
     if head_proto == null or ctx == null or stack == null or head_proto.code == null or
-       head_proto.nupv != u8 0 or head_proto.vararg != u8 0 or head_proto.pe_gen >= u8 2 or
-       bud.max_nodes <= i32 0 then
+       head_proto.nupv != u8 0 or head_proto.vararg != u8 0 or bud.max_nodes <= i32 0 then
+      return null
+    end
+    let root = qpe_get_root head_proto
+    if root == null or root.code == null or root.nupv != u8 0 or root.vararg != u8 0 then
       return null
     end
     if qpe_cache_lookup(head_proto, ctx) != null then return null end
+    if root != head_proto and qpe_cache_lookup(root, ctx) != null then return null end
     if qpe_cache_len head_proto >= bud.ver_cap then return null end
-    let na = int (head_proto.nargs)
+    if root != head_proto and qpe_cache_len root >= bud.ver_cap then return null end
+    let na = int (root.nargs)
     if na > 16 then return null end
     let cns = select(int (ctx.nslots) < na, int (ctx.nslots), na)
     var int has_strong = 0
@@ -1964,201 +2098,120 @@ fun emit_wc_pe () = c.within do
         has_strong = 1; break ()
       end
     end
-    if has_strong == 0 and head_proto.pe_gen > u8 0 then
-      return null
-    end
-
-    var WcCycCtx cc = zero
-    cc.head_proto = head_proto
-    cc.head_na = na
-    cc.ret_brk_idx = Q_NO_SLOT
-    cc.ret_dst = Q_NO_SLOT
-    cc.cyc_p[0] = head_proto
-    cc.ncyc = 1
+    -- Collect clean `pe_gen == 0` cycle protos for the new arm.
+    var (arr (ptr Proto) 16) new_cyc = zero
+    new_cyc[0] = root
+    var int new_ncyc = 1
     for si in range(h_lo, h_hi) do
-      let sp = stack[si].proto
-      if sp == null or sp == head_proto or sp.code == null then continue () end
+      let sp = qpe_get_root (stack[si].proto)
+      if sp == null or sp == root or sp.code == null then continue () end
       var int seen = 0
-      for m in range(1, cc.ncyc) do
-        if cc.cyc_p[m] == sp then seen = 1; break () end
+      for m in range(1, new_ncyc) do
+        if new_cyc[m] == sp then seen = 1; break () end
       end
-      if seen == 0 and cc.ncyc < 16 then
-        cc.cyc_p[cc.ncyc] = sp
-        cc.ncyc = cc.ncyc + 1
+      if seen == 0 and new_ncyc < 16 then
+        new_cyc[new_ncyc] = sp
+        new_ncyc = new_ncyc + 1
       end
     end
 
-    for m in range(0, cc.ncyc) do
-      let qp = cc.cyc_p[m]
-      if qp.qir != null and qp.qir.consts != null then
-        cc.cyc_v[m] = qp.qir
-        cc.cyc_own[m] = u8 0
-      else
-        cc.cyc_v[m] = qir_specialize_wordcode(qp, int (bud.max_nodes))
-        cc.cyc_own[m] = u8 1
-      end
-      if cc.cyc_v[m] != null and cc.cyc_v[m].nodes != null then
-        var u8 ok_s = u8 1
-        let mv = cc.cyc_v[m]
-        for ni in range(u32 0, mv.nnodes) do
-          let nop = int (mv.nodes[ni].op)
-          if nop == Q_RET_PASS or nop == Q_SCOPE then ok_s = u8 0; break () end
-        end
-        cc.cyc_splice_ok[m] = ok_s
-      end
+    -- Resolve clean `H_0` (`v0`) of `root` once for the entire version tree.
+    var (ptr ProtoQir) v0 = null
+    var int v0_own = 0
+    if root.qir != null and root.qir.consts != null then
+      v0 = root.qir
+    else
+      v0 = qir_specialize_wordcode(root, int (bud.max_nodes))
+      v0_own = 1
     end
-    if cc.cyc_v[0] == null or (has_strong == 0 and int (cc.cyc_v[0].nnodes) > int (bud.max_nodes) / 8) then
-      wc_free_owned_cyc_vs (ref cc)
+    if v0 == null then
+      if v0_own != 0 and v0 != null then qir_free_proto v0 end
       return null
     end
 
-    var (arr QPeGuardSpec 16) entry_guards = zero
-    var (arr QPeGuardSpec 16) lc_guards = zero
-    let ng = wc_build_entry_guards(ctx, na, entry_guards, 16)
-    if ng == 0 then
-      wc_free_owned_cyc_vs (ref cc)
+    var (arr QPeGuardSpec 16) new_guards = zero
+    let new_ng = wc_build_entry_guards(ctx, na, new_guards, 16)
+    if new_ng == 0 then
+      if v0_own != 0 then qir_free_proto v0 end
       return null
     end
 
-    let v0 = cc.cyc_v[0]
-    let inline_orig = int (v0 != null and int (v0.nnodes) * 2 <= 512 and na + int (v0.nslots) * 2 < 160)
-    if inline_orig == 0 and head_proto.closure == null then
-      wc_free_owned_cyc_vs (ref cc)
+    -- Assemble all accumulated version-tree arms on `root` (uncapped; bounded only by `bud.ver_cap`).
+    let n_prev = qpe_ver_arm_count root
+    let n_arms = n_prev + 1
+
+    let inline_orig = int (n_arms == 1 and int (v0.nnodes) * 2 <= 512 and na + int (v0.nslots) * 2 < 160)
+    if inline_orig == 0 and root.closure == null then
+      if v0_own != 0 then qir_free_proto v0 end
       return null
     end
 
     var QBuilder gqb = zero
     qir_b_init(ref gqb, u16 na)
-    let p_fid = asm_fn_open_private(head_proto.name, na, 0, int (head_proto.vararg), int (head_proto.over))
+    let p_fid = asm_fn_open_private(root.name, na, 0, int (root.vararg), int (root.over))
     if p_fid < 0 then
       qir_b_free (ref gqb)
-      wc_free_owned_cyc_vs (ref cc)
+      if v0_own != 0 then qir_free_proto v0 end
       return null
     end
-    cc.dst_qb = ref gqb
-    cc.fid = p_fid
 
-    let emit_cycle_arm = fun () do
-      let b0 = gqb.nslots
-      gqb.nslots = u16 (int b0 + int (v0.nslots))
-      for k in range(0, na) do
-        if k < int (v0.nslots) then
-          void (qir_b_emit(ref gqb, u8 Q_MOV, u8 0, u16 (int b0 + k), cc.lc_slots[k], u16 0, u32 0))
-        end
-      end
-      wc_clone_cycle_range(ref cc, 0, b0, 0, u32 0, v0.nnodes)
-      nil
+    var (arr u32 32) arm_ifs_buf = zero
+    var (ptr u32) arm_ifs = arm_ifs_buf
+    let arm_ifs_heap = int (n_arms > 32)
+    if arm_ifs_heap != 0 then
+      arm_ifs = (ptr u32) (malloc (usize n_arms * sizeof u32))
+      oom_check arm_ifs
     end
+    var int n_open = 0
+    var int failed = 0
+    var int new_nconts = 0
+    var int new_nspliced = 0
 
-    let emit_new_loop = fun () do
-      for k in range(0, na) do
-        cc.lc_slots[k] = guard_alloc_slot (ref gqb)
-        void (qir_b_emit(ref gqb, u8 Q_MOV, u8 0, cc.lc_slots[k], u16 k, u16 0, u32 0))
-      end
-      for gi in range(0, ng) do
-        lc_guards[gi] = entry_guards[gi]
-        lc_guards[gi].slot = cc.lc_slots[int (entry_guards[gi].slot)]
-      end
-      let lid = qir_b_begin_loop(ref gqb, u8 0)
-      cc.loop_brk_idx = u16 (int (gqb.brk_depth) - 1)
-      if ng == 1 then
-        var u32 inner_ty = Q_END
-        var u32 inner_meta = Q_END
-        let ic = guard_emit_cond(ref gqb, p_fid, ref (lc_guards[0]), ref inner_ty, ref inner_meta)
-        let iif = qir_b_begin_if(ref gqb, ic)
-        emit_cycle_arm ()
-        qir_b_else(ref gqb, iif)
-        wc_emit_cycle_fallback(ref gqb, ref cc)
-        qir_b_end_if(ref gqb, iif)
-        if inner_meta != Q_END then
-          qir_b_else(ref gqb, inner_meta)
-          wc_emit_cycle_fallback(ref gqb, ref cc)
-          qir_b_end_if(ref gqb, inner_meta)
-        end
-        if inner_ty != Q_END then
-          qir_b_else(ref gqb, inner_ty)
-          wc_emit_cycle_fallback(ref gqb, ref cc)
-          qir_b_end_if(ref gqb, inner_ty)
-        end
+    for ai in range(0, n_arms) do
+      var QPeCtx actx = zero
+      var (arr (ptr Proto) 16) acyc = zero
+      var int ancyc = 0
+      var (arr QPeGuardSpec 16) aguards = zero
+      var int ang = 0
+      if ai < n_arms - 1 then
+        if qpe_ver_arm_get(root, ai, ref actx, acyc, ref ancyc) == 0 then continue () end
+        ang = wc_build_entry_guards(ref actx, na, aguards, 16)
+        if ang == 0 then continue () end
       else
-        let ok_l = guard_alloc_slot (ref gqb)
-        guard_emit_val(ref gqb, p_fid, ok_l, V_TRUE)
-        let lblk = qir_b_begin_block (ref gqb)
-        for gi in range(0, ng) do
-          var u32 inner_ty = Q_END
-          var u32 inner_meta = Q_END
-          let ic = guard_emit_cond(ref gqb, p_fid, ref (lc_guards[gi]), ref inner_ty, ref inner_meta)
-          let gif = qir_b_begin_if(ref gqb, ic)
-          qir_b_else(ref gqb, gif)
-          guard_emit_val(ref gqb, p_fid, ok_l, V_FALSE)
-          void (qir_b_emit_break(ref gqb, u16 0))
-          qir_b_end_if(ref gqb, gif)
-          guard_close_aux_brk(ref gqb, p_fid, inner_meta, ok_l)
-          guard_close_aux_brk(ref gqb, p_fid, inner_ty, ok_l)
-        end
-        qir_b_end_block(ref gqb, lblk)
-        let lif = qir_b_begin_if(ref gqb, ok_l)
-        emit_cycle_arm ()
-        qir_b_else(ref gqb, lif)
-        wc_emit_cycle_fallback(ref gqb, ref cc)
-        qir_b_end_if(ref gqb, lif)
+        for m in range(0, new_ncyc) do acyc[m] = new_cyc[m] end
+        ancyc = new_ncyc
+        for gi in range(0, new_ng) do aguards[gi] = new_guards[gi] end
+        ang = new_ng
       end
-      qir_b_end_loop(ref gqb, lid)
-      nil
-    end
-
-    -- Outer two-branch guarded entry (`if entry_guards(params) then NEW_LOOP else ORIGINAL_OR_TAIL end`)
-    -- so PE specializes `¬G` on the single fallback copy as ordinary QIR.
-    if ng == 1 then
-      var u32 ty_if = Q_END
-      var u32 meta_if = Q_END
-      let csl = guard_emit_cond(ref gqb, p_fid, ref (entry_guards[0]), ref ty_if, ref meta_if)
+      let csl = wc_emit_guard_test(ref gqb, p_fid, aguards, ang)
       let if_id = qir_b_begin_if(ref gqb, csl)
-      emit_new_loop ()
+      arm_ifs[n_open] = if_id; n_open = n_open + 1
+      var WcVerArmSpec spec = WcVerArmSpec [
+        root = root, v0 = v0, arm_cyc = acyc, arm_ncyc = ancyc,
+        entry_guards = aguards, ng = ang, out_nconts = 0, out_nspliced = 0
+      ]
+      if wc_emit_ver_arm_loop(ref gqb, p_fid, ref spec, bud) == 0 then
+        failed = 1; break ()
+      end
+      if ai == n_arms - 1 then new_nconts = spec.out_nconts; new_nspliced = spec.out_nspliced end
       qir_b_else(ref gqb, if_id)
-      guard_emit_fallback(ref gqb, p_fid, head_proto, v0, inline_orig)
-      qir_b_end_if(ref gqb, if_id)
-      if meta_if != Q_END then
-        qir_b_else(ref gqb, meta_if)
-        guard_emit_fallback(ref gqb, p_fid, head_proto, v0, 0)
-        qir_b_end_if(ref gqb, meta_if)
-      end
-      if ty_if != Q_END then
-        qir_b_else(ref gqb, ty_if)
-        guard_emit_fallback(ref gqb, p_fid, head_proto, v0, 0)
-        qir_b_end_if(ref gqb, ty_if)
-      end
-    else
-      let ok_sl = guard_alloc_slot (ref gqb)
-      guard_emit_val(ref gqb, p_fid, ok_sl, V_TRUE)
-      let blk = qir_b_begin_block (ref gqb)
-      for gi in range(0, ng) do
-        var u32 ty_if = Q_END
-        var u32 meta_if = Q_END
-        let csl = guard_emit_cond(ref gqb, p_fid, ref (entry_guards[gi]), ref ty_if, ref meta_if)
-        let gi_if = qir_b_begin_if(ref gqb, csl)
-        qir_b_else(ref gqb, gi_if)
-        guard_emit_val(ref gqb, p_fid, ok_sl, V_FALSE)
-        void (qir_b_emit_break(ref gqb, u16 0))
-        qir_b_end_if(ref gqb, gi_if)
-        guard_close_aux_brk(ref gqb, p_fid, meta_if, ok_sl)
-        guard_close_aux_brk(ref gqb, p_fid, ty_if, ok_sl)
-      end
-      qir_b_end_block(ref gqb, blk)
-      let main_if = qir_b_begin_if(ref gqb, ok_sl)
-      emit_new_loop ()
-      qir_b_else(ref gqb, main_if)
-      guard_emit_fallback(ref gqb, p_fid, head_proto, v0, inline_orig)
-      qir_b_end_if(ref gqb, main_if)
     end
 
-    if cc.failed != 0 then
+    if failed == 0 then
+      guard_emit_fallback(ref gqb, p_fid, root, v0, inline_orig)
+    end
+    for ai in down(n_open, 0) do
+      qir_b_end_if(ref gqb, arm_ifs[ai])
+    end
+    if arm_ifs_heap != 0 then free arm_ifs end
+
+    if failed != 0 then
       asm_fn_discard_private p_fid
       qir_b_free (ref gqb)
-      wc_free_owned_cyc_vs (ref cc)
+      if v0_own != 0 then qir_free_proto ((ptr ProtoQir) v0) end
       return null
     end
-    if cc.nconts == 0 and cc.nspliced == 0 then
+    if n_arms == 1 and new_nconts == 0 and new_nspliced == 0 then
       asm_fn_discard_private p_fid
       qir_b_free (ref gqb)
       var int has_loop = int ((v0.flags & u8 PQIR_HAS_LOOP) != u8 0)
@@ -2168,15 +2221,17 @@ fun emit_wc_pe () = c.within do
         end
       end
       var (ptr Proto) res = null
-      if has_strong != 0 and (has_loop != 0 or cc.ncyc > 1) and qpe_get_fail_stage () != 1 then
-        res = qir_compose_guarded_gen(head_proto, v0, v0, entry_guards, ng, 0, bud)
+      if has_strong != 0 and (has_loop != 0 or new_ncyc > 1) and qpe_get_fail_stage () != 1 then
+        res = qir_compose_guarded_gen(root, v0, v0, new_guards, new_ng, 0, bud)
+        if res != null then qpe_ver_stage_arm(root, ctx, new_cyc, new_ncyc) end
       end
-      wc_free_owned_cyc_vs (ref cc)
+      if v0_own != 0 then qir_free_proto ((ptr ProtoQir) v0) end
       return res
     end
 
-    let res = wc_finish_composed_gen(head_proto, ref gqb, p_fid, bud)
-    wc_free_owned_cyc_vs (ref cc)
+    let res = wc_finish_composed_gen(root, ref gqb, p_fid, bud)
+    if res != null then qpe_ver_stage_arm(root, ctx, new_cyc, new_ncyc) end
+    if v0_own != 0 then qir_free_proto ((ptr ProtoQir) v0) end
     res
   end
 
@@ -2247,7 +2302,12 @@ fun emit_wc_pe () = c.within do
     let closed = g_pe.clo_loop_closed
     g_pe.clo_loop_clo = null
     g_pe.clo_loop_active = u8 0
-    if res != null and closed == u8 0 then
+    var int has_sealed_upv = 0
+    for ui in range(0, int (head_proto.nupv)) do
+      let uv = clo.upv[ui]
+      if is_ptr uv and ((as_hdr uv).flags & u8 OF_SEALED) != u8 0 then has_sealed_upv = 1; break () end
+    end
+    if res != null and closed == u8 0 and has_sealed_upv == 0 then
       asm_proto_free_private res
       return null
     end
@@ -2288,8 +2348,10 @@ fun emit_wc_pe () = c.within do
   export fun qir_fuse_loop_cont(p: ptr Proto, hdr_pc: u32, ctx: ptr (const QPeCtx),
                                 in_kind: ptr (const u8), in_idx: ptr (const u8), n_in: int,
                                 bud: QPeBudget): ptr Proto =
+    let nupv = select(p != null, int (p.nupv), 0)
+    let upv_ok = int (nupv == 0 or (g_prog != null and g_prog.upv_immutable != u8 0 and nupv <= 16))
     if p == null or ctx == null or p.code == null or hdr_pc == u32 0 or hdr_pc >= p.ncode or
-       in_kind == null or in_idx == null or p.nupv != u8 0 or p.vararg != u8 0 or p.pe_gen >= u8 1 or
+       in_kind == null or in_idx == null or upv_ok == 0 or p.vararg != u8 0 or p.pe_gen >= u8 1 or
        p.depth == null or p.leader == null or p.ret_live == null or p.depth[hdr_pc] != u8 0 or
        n_in <= 0 or n_in > QPE_MAX_CTX_SLOTS or int (ctx.nslots) != n_in or bud.max_nodes <= i32 0 then
       return null
@@ -2313,14 +2375,17 @@ fun emit_wc_pe () = c.within do
         n_params = n_params + 1
       end
     end
-    if n_params > 8 or (ng == 0 and n_const_in == 0 and qir_loop_has_static_call(p, hdr_pc) == 0) then return null end
+    let hoist_upv = int (nupv > 0 and n_params + nupv <= 8)
+    let total_params = select(hoist_upv != 0, n_params + nupv, n_params)
+    let out_nupv = select(hoist_upv != 0, 0, nupv)
+    if total_params > 8 or (ng == 0 and n_const_in == 0 and hoist_upv == 0 and qir_loop_has_static_call(p, hdr_pc) == 0) then return null end
     if ng > 1 and entry_guards[0].kind == u8 QGS_EQ_CONST and
        (is_obj (entry_guards[0].kval) OBJ_TABLE or is_obj (entry_guards[0].kval) OBJ_GROW) then
       ng = 1
     end
 
     let nloc = int (p.nlocals)
-    let nslots = n_params + 8 + nloc + 12
+    let nslots = total_params + 8 + nloc + 12
     if nslots > WC_MAX_SLOTS then return null end
 
     let wctx = (ptr WcBindCtx) (calloc(usize 1, sizeof WcBindCtx))
@@ -2359,13 +2424,15 @@ fun emit_wc_pe () = c.within do
     var QBuilder gqb = zero
     qir_b_init(ref gqb, u16 nslots)
     wctx.qb = ref gqb
-    wctx.slot_r0 = u16 n_params
-    wctx.slot_fp0 = u16 (n_params + 8)
-    wctx.slot_stk0 = u16 (n_params + 8 + nloc)
-    wctx.slot_ret0 = u16 (n_params + 8 + nloc + 3)
-    wctx.slot_tmp = u16 (n_params + 8 + nloc + 11)
+    wctx.slot_upv0 = u16 n_params
+    wctx.upv_as_params = u8 hoist_upv
+    wctx.slot_r0 = u16 total_params
+    wctx.slot_fp0 = u16 (total_params + 8)
+    wctx.slot_stk0 = u16 (total_params + 8 + nloc)
+    wctx.slot_ret0 = u16 (total_params + 8 + nloc + 3)
+    wctx.slot_tmp = u16 (total_params + 8 + nloc + 11)
 
-    let p_fid = asm_fn_open_private(p.name, n_params, 0, 0, 0)
+    let p_fid = asm_fn_open_private(p.name, total_params, out_nupv, 0, 0)
     if p_fid < 0 then
       qir_b_free (ref gqb); free (wctx.pc_to_bb); free wctx; return null
     end
@@ -2375,7 +2442,7 @@ fun emit_wc_pe () = c.within do
 
     var int arm_failed = 0
     let emit_cont_arm = fun () do
-      if arm_failed != 0 or int (gqb.nnodes) >= 4000 then
+      if arm_failed != 0 then
         arm_failed = 1
       else
         for k in range(0, n_in) do
@@ -2433,6 +2500,6 @@ fun emit_wc_pe () = c.within do
       qir_b_free (ref gqb)
       return null
     end
-    wc_finish_composed_gen_ex(p, WcSig [ na = n_params, nupv = 0, vararg = 0, over = 0 ], ref gqb, p_fid, bud)
+    wc_finish_composed_gen_ex(p, WcSig [ na = total_params, nupv = out_nupv, vararg = 0, over = 0 ], ref gqb, p_fid, bud)
   end
 end

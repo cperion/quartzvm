@@ -50,7 +50,7 @@ fun emit_qir_pe () = c.within do
       bud.max_nodes = i32 262144
       bud.inline_depth = i32 1024
       bud.unroll_limit = i32 1000000
-      bud.ver_cap = i32 32
+      bud.ver_cap = i32 1000000
       bud.call_steps = i32 (-1)
     else
       let b64 = i64 b
@@ -58,7 +58,7 @@ fun emit_qir_pe () = c.within do
       let raw_id = select(b <= 8, i64 b * i64 2, i64 16 + (b64 - i64 8))
       bud.inline_depth = i32 (pe_clamp_i64(raw_id, i64 4, i64 1024))
       bud.unroll_limit = i32 (pe_clamp_i64(b64 * i64 8, i64 1, i64 1000000))
-      bud.ver_cap = i32 (pe_clamp_i64(b64 * i64 4, i64 1, i64 32))
+      bud.ver_cap = i32 (pe_clamp_i64(b64 * i64 4, i64 1, i64 1000000))
       bud.call_steps = i32 (pe_clamp_i64(b64 * i64 16, i64 1, i64 1000000))
     end
     bud
@@ -91,14 +91,85 @@ fun emit_qir_pe () = c.within do
 
   struct QPeCacheEnt = [
     ctx   = QPeCtx,
-    fused = ptr Proto
+    fused = ptr Proto,
+    cyc_p = arr (ptr Proto) 16,
+    ncyc  = i32
   ]
 
   struct QPeCache = [
-    cap   = i32,
-    len   = i32,
-    items = ptr QPeCacheEnt
+    cap        = i32,
+    len        = i32,
+    items      = ptr QPeCacheEnt,
+    root_proto = ptr Proto,
+    pend_ctx   = QPeCtx,
+    pend_cyc   = arr (ptr Proto) 16,
+    pend_ncyc  = i32
   ]
+
+  static fun qpe_cache_ensure(p: ptr Proto): ptr QPeCache =
+    var (ptr QPeCache) pc = (ptr QPeCache) (p.qpe_cache)
+    if pc == null then
+      pc = (ptr QPeCache) (calloc(usize 1, sizeof QPeCache))
+      oom_check pc
+      p.qpe_cache = (ptr void) pc
+    end
+    pc
+  end
+
+  export fun qpe_get_root(p: ptr Proto): ptr Proto =
+    if p == null then return null end
+    if p.qpe_cache != null then
+      let r = ((ptr QPeCache) (p.qpe_cache)).root_proto
+      if r != null then return r end
+    end
+    p
+  end
+
+  export fun qpe_set_root(p: ptr Proto, root: ptr Proto): void =
+    if p == null or root == null then return end
+    let pc = qpe_cache_ensure p
+    pc.root_proto = root
+  end
+
+  export fun qpe_ver_stage_arm(root: ptr Proto, ctx: ptr (const QPeCtx), cyc_p: ptr (ptr Proto), ncyc: int): void =
+    if root == null or ctx == null then return end
+    let pc = qpe_cache_ensure root
+    pc.pend_ctx = ctx[0]
+    let nc = select(ncyc > 16, 16, select(ncyc < 0, 0, ncyc))
+    pc.pend_ncyc = i32 nc
+    for m in range(0, nc) do pc.pend_cyc[m] = cyc_p[m] end
+  end
+
+  export fun qpe_ver_arm_count(root: ptr Proto): int =
+    if root == null or root.qpe_cache == null then return 0 end
+    let pc = (ptr QPeCache) (root.qpe_cache)
+    var int cnt = 0
+    for i in range(0, int (pc.len)) do
+      if pc.items[i].ncyc > i32 0 then cnt = cnt + 1 end
+    end
+    cnt
+  end
+
+  export fun qpe_ver_arm_get(root: ptr Proto, idx: int, out_ctx: ptr QPeCtx, out_cyc: ptr (ptr Proto), out_ncyc: ptr int): int =
+    if root == null or root.qpe_cache == null or idx < 0 then return 0 end
+    let pc = (ptr QPeCache) (root.qpe_cache)
+    var int cur = 0
+    for i in range(0, int (pc.len)) do
+      if pc.items[i].ncyc > i32 0 then
+        if cur == idx then
+          if out_ctx != null then out_ctx[0] = pc.items[i].ctx end
+          let nc = int (pc.items[i].ncyc)
+          if out_ncyc != null then out_ncyc[0] = nc end
+          if out_cyc != null then
+            for m in range(0, nc) do out_cyc[m] = pc.items[i].cyc_p[m] end
+          end
+          return 1
+        end
+        cur = cur + 1
+      end
+    end
+    0
+  end
 
   export fun qpe_cache_lookup(p: ptr Proto, ctx: ptr (const QPeCtx)): ptr Proto =
     if p == null or ctx == null or p.qpe_cache == null then return null end
@@ -114,17 +185,18 @@ fun emit_qir_pe () = c.within do
     int (((ptr QPeCache) (p.qpe_cache)).len)
   end
 
-  export fun qpe_cache_insert(p: ptr Proto, ctx: ptr (const QPeCtx), fused: ptr Proto, ver_cap: int): void =
+  static fun qpe_cache_insert_one(p: ptr Proto, ctx: ptr (const QPeCtx), fused: ptr Proto,
+                                  cyc_p: ptr (ptr Proto), ncyc: int, ver_cap: int): void =
     if p == null or ctx == null or fused == null or ver_cap <= 0 then return end
-    var (ptr QPeCache) pc = (ptr QPeCache) (p.qpe_cache)
-    if pc == null then
-      pc = (ptr QPeCache) (calloc(usize 1, sizeof QPeCache))
-      oom_check pc
-      p.qpe_cache = (ptr void) pc
-    end
+    let pc = qpe_cache_ensure p
     for i in range(0, int (pc.len)) do
       if qpe_ctx_eq(ref (pc.items[i].ctx), ctx) != 0 then
         pc.items[i].fused = fused
+        if ncyc > 0 and cyc_p != null then
+          let nc = select(ncyc > 16, 16, ncyc)
+          pc.items[i].ncyc = i32 nc
+          for m in range(0, nc) do pc.items[i].cyc_p[m] = cyc_p[m] end
+        end
         return
       end
     end
@@ -136,9 +208,35 @@ fun emit_qir_pe () = c.within do
       pc.cap = nc
     end
     let idx = pc.len
+    memset(ref (pc.items[idx]), 0, sizeof QPeCacheEnt)
     pc.items[idx].ctx = ctx[0]
     pc.items[idx].fused = fused
+    if ncyc > 0 and cyc_p != null then
+      let nc = select(ncyc > 16, 16, ncyc)
+      pc.items[idx].ncyc = i32 nc
+      for m in range(0, nc) do pc.items[idx].cyc_p[m] = cyc_p[m] end
+    end
     pc.len = idx + i32 1
+  end
+
+  export fun qpe_cache_insert(p: ptr Proto, ctx: ptr (const QPeCtx), fused: ptr Proto, ver_cap: int): void =
+    if p == null or ctx == null or fused == null or ver_cap <= 0 then return end
+    let root = qpe_get_root p
+    qpe_set_root(fused, root)
+    var (ptr (ptr Proto)) cyc_p = null
+    var int ncyc = 0
+    if root != null and root.qpe_cache != null then
+      let rpc = (ptr QPeCache) (root.qpe_cache)
+      if rpc.pend_ncyc > i32 0 and qpe_ctx_eq(ref (rpc.pend_ctx), ctx) != 0 then
+        cyc_p = rpc.pend_cyc
+        ncyc = int (rpc.pend_ncyc)
+        rpc.pend_ncyc = i32 0
+      end
+    end
+    qpe_cache_insert_one(p, ctx, fused, cyc_p, ncyc, ver_cap)
+    if root != null and root != p then
+      qpe_cache_insert_one(root, ctx, fused, cyc_p, ncyc, ver_cap)
+    end
   end
 
   export fun qpe_cache_visit_roots(p: ptr Proto, visit: ptr (fun (Val): void)): void =
@@ -2084,15 +2182,17 @@ fun emit_qir_pe () = c.within do
         return pe_poison_sv ()
       end
     end
-    -- Emit residual Q_CHECK if needed at runtime
+    -- Emit residual Q_CHECK if needed at runtime (skip if `a_sv` already passed this exact `ty`!)
     let qb = fr.out_qb
+    let already_checked = int (a_sv.ufac >= u16 2 and i32 (a_sv.ufac) < g_pe.ufacts.len and
+                               g_pe.ufacts.data[a_sv.ufac].ty_val == ty)
     var QPeSymVal res = a_sv[0]
     if ntg > 0 and res.kind == u8 QSV_TOP then res.kind = u8 QSV_TAG; res.tag = u8 ntg end
     if ngk >= 0 then res.gk = u8 ngk end
-    if ntg > 0 or nmt != null then
+    if already_checked == 0 and (ntg > 0 or nmt != null) then
       res.ufac = pe_new_ufac(ntg, ngk, nmt, ty, pe_cur_span ())
     end
-    if g_pe.check_mode == 0 and qb != null and dst != Q_NO_SLOT then
+    if already_checked == 0 and g_pe.check_mode == 0 and qb != null and dst != Q_NO_SLOT then
       let asl = pe_demand_sv(fr, a_sv)
       let tsl = pe_demand_sv(fr, ty_sv)
       void (pe_emit(qb, u8 Q_CHECK, u8 0, asl, asl, tsl, u32 0))
@@ -4124,7 +4224,7 @@ fun emit_qir_pe () = c.within do
       if g_pe.bud.call_steps >= i32 0 and g_pe.steps >= g_pe.bud.call_steps then
         do_inline = 0
       else if not (all_k != 0 and g_pe.once != 0 and g_pe.dyn_depth == 0) and
-              fr.out_qb != null and int (fr.out_qb.nslots) + int (pq.nslots) >= QPE_MAX_INLINE_SLOTS then
+              fr.out_qb != null and int (fr.out_qb.nslots) + int (pq.nslots) >= 65500 then
         do_inline = 0
       end
     end
@@ -5419,11 +5519,14 @@ fun emit_qir_pe () = c.within do
   static fun pe_flush_loop_lc(qb: ptr QBuilder, target_brk: int): void =
     var int ri = g_pe.rl_d - 1
     for ri >= 0 and g_pe.rl_brk[ri] >= target_brk do
-      let tfr = g_pe.rl_fr[ri]
-      let lc = g_pe.rl_lc[ri]
-      let en = g_pe.rl_env_n[ri]
-      if tfr != null and lc != null then
-        pe_emit_parallel_lc_moves(qb, tfr, lc, en)
+      if g_pe.rl_brk[ri] == target_brk then
+        let tfr = g_pe.rl_fr[ri]
+        let lc = g_pe.rl_lc[ri]
+        let en = g_pe.rl_env_n[ri]
+        if tfr != null and lc != null then
+          pe_emit_parallel_lc_moves(qb, tfr, lc, en)
+        end
+        return
       end
       ri = ri - 1
     end
@@ -5479,6 +5582,13 @@ fun emit_qir_pe () = c.within do
       var int is_lc = 1
       if need_lc != null and pl != null and s < int (pl.nslots) then
         is_lc = int ((need_lc[usize (s >> 6)] >> u64 (s & 63)) & u64 1)
+      end
+      if is_lc == 0 then
+        for ri in range(0, g_pe.rl_d) do
+          if g_pe.rl_fr[ri] == fr and g_pe.rl_lc[ri] != null and g_pe.rl_lc[ri][s] != Q_NO_SLOT then
+            is_lc = 1; break ()
+          end
+        end
       end
       if is_clo_lp != 0 and s < int (g_pe.clo_loop_na) then mod[s] = u8 1; is_lc = 1 end
       if mod[s] != u8 0 and is_lc != 0 then
@@ -6827,20 +6937,29 @@ fun emit_qir_pe () = c.within do
     end_id   = u32,
     base_sl  = u16,
     np       = int,
-    idxs     = arr i32 8,
-    written  = arr u8 8,
-    promo_sl = arr u16 8,
-    k_sl     = arr u16 8,
+    idxs     = ptr i32,
+    written  = ptr u8,
+    promo_sl = ptr u16,
+    k_sl     = ptr u16,
     c_has    = ptr (const u8),
     c_val    = ptr (const i32),
+    s_has    = ptr (const u8),
+    s_sym    = ptr (const u32),
+    fid      = int,
+    tbl_ty   = Val,
     in_loop  = int,
-    lp_depth = int
+    lp_depth = int,
+    is_field = u8
   ]
 
   static fun qir_promo_emit_flush(pc: ptr QirPromoCtx): void =
     for j in range(0, pc.np) do
       if pc.written[j] != u8 0 then
-        void (qir_b_emit(pc.dst, u8 Q_SETI, u8 0, Q_NO_SLOT, pc.base_sl, pc.k_sl[j], u32 (pc.promo_sl[j])))
+        if pc.is_field != u8 0 then
+          void (qir_b_emit(pc.dst, u8 Q_SETF, u8 0, Q_NO_SLOT, pc.base_sl, pc.promo_sl[j], u32 (pc.idxs[j])))
+        else
+          void (qir_b_emit(pc.dst, u8 Q_SETI, u8 0, Q_NO_SLOT, pc.base_sl, pc.k_sl[j], u32 (pc.promo_sl[j])))
+        end
       end
     end
   end
@@ -6873,17 +6992,53 @@ fun emit_qir_pe () = c.within do
         i = end_id
       else if op == Q_LOOP then
         if i == pc.lid then
-          for j in range(0, pc.np) do
-            void (qir_b_emit(dst, u8 Q_INT, u8 0, pc.k_sl[j], u16 0, u16 0, u32 (pc.idxs[j])))
-            void (qir_b_emit(dst, u8 Q_GETI, u8 0, pc.promo_sl[j], pc.base_sl, pc.k_sl[j], u32 0))
+          if pc.is_field != u8 0 then
+            let t_k = asm_fn_const_val(pc.fid, pc.tbl_ty)
+            let ty_sl  = dst.nslots; dst.nslots = dst.nslots + u16 1
+            let is_sl  = dst.nslots; dst.nslots = dst.nslots + u16 1
+            let m_sl   = dst.nslots; dst.nslots = dst.nslots + u16 1
+            let nil_sl = dst.nslots; dst.nslots = dst.nslots + u16 1
+            let eq_sl  = dst.nslots; dst.nslots = dst.nslots + u16 1
+            void (qir_b_emit(dst, u8 Q_CONST, u8 0, ty_sl, u16 0, u16 0, t_k))
+            void (qir_b_emit(dst, u8 Q_IS, u8 0, is_sl, pc.base_sl, ty_sl, u32 0))
+            let if_t = qir_b_begin_if(dst, is_sl)
+            void (qir_b_emit(dst, u8 Q_GETF, u8 0, m_sl, pc.base_sl, u16 0, SYM_META))
+            void (qir_b_emit(dst, u8 Q_LIT, u8 QLIT_NIL, nil_sl, u16 0, u16 0, u32 0))
+            void (qir_b_emit(dst, u8 Q_BIN, u8 PRIM_EQ, eq_sl, m_sl, nil_sl, u32 0))
+            let if_m = qir_b_begin_if(dst, eq_sl)
+            for j in range(0, pc.np) do
+              void (qir_b_emit(dst, u8 Q_GETF, u8 0, pc.promo_sl[j], pc.base_sl, u16 0, u32 (pc.idxs[j])))
+            end
+            let nlid = qir_b_begin_loop(dst, n.flags)
+            let prev_in = pc.in_loop; let prev_d = pc.lp_depth
+            pc.in_loop = 1; pc.lp_depth = int (dst.brk_depth) - 1
+            if i + u32 1 < n.c then qir_promo_clone(pc, i + u32 1, n.c) end
+            pc.in_loop = prev_in; pc.lp_depth = prev_d
+            qir_b_end_loop(dst, nlid)
+            qir_promo_emit_flush pc
+            qir_b_else(dst, if_m)
+            let olid1 = qir_b_begin_loop(dst, n.flags)
+            if i + u32 1 < n.c then qir_promo_clone(pc, i + u32 1, n.c) end
+            qir_b_end_loop(dst, olid1)
+            qir_b_end_if(dst, if_m)
+            qir_b_else(dst, if_t)
+            let olid2 = qir_b_begin_loop(dst, n.flags)
+            if i + u32 1 < n.c then qir_promo_clone(pc, i + u32 1, n.c) end
+            qir_b_end_loop(dst, olid2)
+            qir_b_end_if(dst, if_t)
+          else
+            for j in range(0, pc.np) do
+              void (qir_b_emit(dst, u8 Q_INT, u8 0, pc.k_sl[j], u16 0, u16 0, u32 (pc.idxs[j])))
+              void (qir_b_emit(dst, u8 Q_GETI, u8 0, pc.promo_sl[j], pc.base_sl, pc.k_sl[j], u32 0))
+            end
+            let nlid = qir_b_begin_loop(dst, n.flags)
+            let prev_in = pc.in_loop; let prev_d = pc.lp_depth
+            pc.in_loop = 1; pc.lp_depth = int (dst.brk_depth) - 1
+            if i + u32 1 < n.c then qir_promo_clone(pc, i + u32 1, n.c) end
+            pc.in_loop = prev_in; pc.lp_depth = prev_d
+            qir_b_end_loop(dst, nlid)
+            qir_promo_emit_flush pc
           end
-          let nlid = qir_b_begin_loop(dst, n.flags)
-          let prev_in = pc.in_loop; let prev_d = pc.lp_depth
-          pc.in_loop = 1; pc.lp_depth = int (dst.brk_depth) - 1
-          if i + u32 1 < n.c then qir_promo_clone(pc, i + u32 1, n.c) end
-          pc.in_loop = prev_in; pc.lp_depth = prev_d
-          qir_b_end_loop(dst, nlid)
-          qir_promo_emit_flush pc
         else
           let nlid = qir_b_begin_loop(dst, n.flags)
           if i + u32 1 < n.c then qir_promo_clone(pc, i + u32 1, n.c) end
@@ -6927,7 +7082,7 @@ fun emit_qir_pe () = c.within do
         if op == Q_TAIL_S then void (qir_b_emit_tail_s(dst, argv, n.b, n.c))
         else void (qir_b_emit_tail(dst, argv, n.b, u16 (n.c))) end
         i = i + u32 1
-      else if pc.in_loop != 0 and op == Q_GETI and n.a == pc.base_sl and pc.c_has[n.b] != u8 0 then
+      else if pc.in_loop != 0 and pc.is_field == u8 0 and op == Q_GETI and n.a == pc.base_sl and pc.c_has[n.b] != u8 0 then
         let pj = qir_promo_find_idx(pc, pc.c_val[n.b])
         if pj >= 0 then
           void (qir_b_emit(dst, u8 Q_MOV, u8 0, n.dst, pc.promo_sl[pj], u16 0, u32 0))
@@ -6935,8 +7090,40 @@ fun emit_qir_pe () = c.within do
           void (qir_b_emit(dst, n.op, n.flags, n.dst, n.a, n.b, n.c))
         end
         i = i + u32 1
-      else if pc.in_loop != 0 and op == Q_SETI and n.a == pc.base_sl and pc.c_has[n.b] != u8 0 then
+      else if pc.in_loop != 0 and pc.is_field == u8 0 and op == Q_SETI and n.a == pc.base_sl and pc.c_has[n.b] != u8 0 then
         let pj = qir_promo_find_idx(pc, pc.c_val[n.b])
+        if pj >= 0 then
+          void (qir_b_emit(dst, u8 Q_MOV, u8 0, pc.promo_sl[pj], u16 (n.c), u16 0, u32 0))
+        else
+          void (qir_b_emit(dst, n.op, n.flags, n.dst, n.a, n.b, n.c))
+        end
+        i = i + u32 1
+      else if pc.in_loop != 0 and pc.is_field != u8 0 and op == Q_GETF and n.a == pc.base_sl then
+        let pj = qir_promo_find_idx(pc, i32 (n.c))
+        if pj >= 0 then
+          void (qir_b_emit(dst, u8 Q_MOV, u8 0, n.dst, pc.promo_sl[pj], u16 0, u32 0))
+        else
+          void (qir_b_emit(dst, n.op, n.flags, n.dst, n.a, n.b, n.c))
+        end
+        i = i + u32 1
+      else if pc.in_loop != 0 and pc.is_field != u8 0 and op == Q_SETF and n.a == pc.base_sl then
+        let pj = qir_promo_find_idx(pc, i32 (n.c))
+        if pj >= 0 then
+          void (qir_b_emit(dst, u8 Q_MOV, u8 0, pc.promo_sl[pj], n.b, u16 0, u32 0))
+        else
+          void (qir_b_emit(dst, n.op, n.flags, n.dst, n.a, n.b, n.c))
+        end
+        i = i + u32 1
+      else if pc.in_loop != 0 and pc.is_field != u8 0 and op == Q_GETI and n.a == pc.base_sl and pc.s_has[n.b] != u8 0 then
+        let pj = qir_promo_find_idx(pc, i32 (pc.s_sym[n.b]))
+        if pj >= 0 then
+          void (qir_b_emit(dst, u8 Q_MOV, u8 0, n.dst, pc.promo_sl[pj], u16 0, u32 0))
+        else
+          void (qir_b_emit(dst, n.op, n.flags, n.dst, n.a, n.b, n.c))
+        end
+        i = i + u32 1
+      else if pc.in_loop != 0 and pc.is_field != u8 0 and op == Q_SETI and n.a == pc.base_sl and pc.s_has[n.b] != u8 0 then
+        let pj = qir_promo_find_idx(pc, i32 (pc.s_sym[n.b]))
         if pj >= 0 then
           void (qir_b_emit(dst, u8 Q_MOV, u8 0, pc.promo_sl[pj], u16 (n.c), u16 0, u32 0))
         else
@@ -6958,13 +7145,17 @@ fun emit_qir_pe () = c.within do
   end
 
   static fun qir_promote_loop_grows(fid: int, qb: ptr QBuilder): void =
-    if qb == null or qb.nloops == u16 0 or qb.nnodes == u32 0 or qb.nnodes > u32 512 or qb.nslots > u16 200 then return end
+    if qb == null or qb.nloops == u16 0 or qb.nnodes == u32 0 then return end
     let ns = int (qb.nslots)
-    var (arr u8 208) c_has = zero
-    var (arr i32 208) c_val = zero
-    var (arr u8 208) k_has = zero
-    var (arr u32 208) k_idx = zero
-    var (arr i8 208) gk_of = zero
+    if ns <= 0 then return end
+    let c_has = (ptr u8) (calloc(usize ns, sizeof u8))
+    let c_val = (ptr i32) (calloc(usize ns, sizeof i32))
+    let k_has = (ptr u8) (calloc(usize ns, sizeof u8))
+    let k_idx = (ptr u32) (calloc(usize ns, sizeof u32))
+    let gk_of = (ptr i8) (malloc(usize ns * sizeof i8))
+    let s_has = (ptr u8) (calloc(usize ns, sizeof u8))
+    let s_sym = (ptr u32) (calloc(usize ns, sizeof u32))
+    oom_check c_has; oom_check c_val; oom_check k_has; oom_check k_idx; oom_check gk_of; oom_check s_has; oom_check s_sym
     for s in range(0, ns) do gk_of[s] = i8 (-1) end
 
     var u32 nconsts = u32 0
@@ -7004,12 +7195,36 @@ fun emit_qir_pe () = c.within do
     end
     for s in range(0, ns) do
       if c_has[s] != u8 1 then c_has[s] = u8 0 end
+      if k_has[s] == u8 1 and consts != null and k_idx[s] < nconsts and is_str (consts[k_idx[s]]) then
+        let ig = as_ptr ObjGrow (consts[k_idx[s]])
+        if ig.data != null and ig.len > u32 0 and strlen (cstr (ig.data)) == usize (ig.len) then
+          let sym = sym_intern (cstr (ig.data))
+          if sym != SYM_META then s_has[s] = u8 1; s_sym[s] = sym end
+        end
+      end
     end
     if consts != null then free consts end
 
     -- Pass 2: find a clean candidate Q_LOOP
     var QirPromoCtx pc = zero
     var int found = 0
+    var (ptr i32) p_idxs = null
+    var (ptr u8) p_wr = null
+    var (ptr u8) p_urd = null
+    var (ptr u8) p_uwr = null
+    var int p_cap = 0
+    let ensure_p_cap = fun (need: int) do
+      if need <= p_cap then return end
+      let nc = select(p_cap == 0, 16, p_cap * 2)
+      let ncap = select(nc < need, need, nc)
+      p_idxs = (ptr i32) (realloc(p_idxs, usize ncap * sizeof i32))
+      p_wr = (ptr u8) (realloc(p_wr, usize ncap * sizeof u8))
+      p_urd = (ptr u8) (realloc(p_urd, usize ncap * sizeof u8))
+      p_uwr = (ptr u8) (realloc(p_uwr, usize ncap * sizeof u8))
+      oom_check p_idxs; oom_check p_wr; oom_check p_urd; oom_check p_uwr
+      p_cap = ncap
+      nil
+    end
     for i in range(u32 0, qb.nnodes) do
       if int (qb.nodes[i].op) != Q_LOOP then continue () end
       let end_id = qb.nodes[i].c
@@ -7019,8 +7234,6 @@ fun emit_qir_pe () = c.within do
       var int np = 0
       var int nset = 0
       var int nget = 0
-      var (arr i32 8) idxs = zero
-      var (arr u8 8) wr = zero
       for k in range(i + u32 1, end_id) do
         let kn = ref (qb.nodes[k])
         let kop = int (kn.op)
@@ -7030,19 +7243,19 @@ fun emit_qir_pe () = c.within do
           ok = 0; break ()
         end
         if kop == Q_GETI or kop == Q_SETI then
-          if int (kn.b) >= ns or c_has[kn.b] == u8 0 or c_val[kn.b] < i32 0 or c_val[kn.b] >= i32 16 then
+          if int (kn.b) >= ns or c_has[kn.b] == u8 0 or c_val[kn.b] < i32 0 then
             ok = 0; break ()
           end
           if bsl == Q_NO_SLOT then bsl = kn.a
           else if bsl != kn.a then ok = 0; break () end
           let iv = c_val[kn.b]
           var int pos = -1
-          for j in range(0, np) do if idxs[j] == iv then pos = j; break () end end
+          for j in range(0, np) do if p_idxs[j] == iv then pos = j; break () end end
           if pos < 0 then
-            if np >= 8 then ok = 0; break () end
-            pos = np; idxs[np] = iv; np = np + 1
+            ensure_p_cap (np + 1)
+            pos = np; p_idxs[np] = iv; p_wr[np] = u8 0; np = np + 1
           end
-          if kop == Q_SETI then wr[pos] = u8 1; nset = nset + 1 else nget = nget + 1 end
+          if kop == Q_SETI then p_wr[pos] = u8 1; nset = nset + 1 else nget = nget + 1 end
         end
       end
       if ok == 0 or bsl == Q_NO_SLOT or int bsl >= ns or np == 0 or (nset == 0 and nget < 2) then continue () end
@@ -7057,26 +7270,105 @@ fun emit_qir_pe () = c.within do
         end
       end
       if ok != 0 then
-        pc.lid = i; pc.end_id = end_id; pc.base_sl = bsl; pc.np = np
-        for j in range(0, np) do pc.idxs[j] = idxs[j]; pc.written[j] = wr[j] end
+        pc.lid = i; pc.end_id = end_id; pc.base_sl = bsl; pc.np = np; pc.is_field = u8 0
+        pc.idxs = p_idxs; pc.written = p_wr
         found = 1
         break ()
       end
     end
-    if found == 0 then return end
 
-    var QBuilder nqb = zero
-    qir_b_init(ref nqb, qb.nslots)
-    for j in range(0, pc.np) do
-      pc.promo_sl[j] = nqb.nslots; nqb.nslots = nqb.nslots + u16 1
-      pc.k_sl[j] = nqb.nslots; nqb.nslots = nqb.nslots + u16 1
+    -- Pass 2b: if no grow loop matched, promote plain-table loop-carried fields (`Q_GETF`/`Q_SETF` or constant-string `Q_GETI`/`Q_SETI`)
+    let tbl_ty = select(g_globals[0] != V_NIL and is_obj (g_globals[0]) OBJ_TABLE,
+                        table_get(as_ptr ObjTable (g_globals[0]), sym_intern "table"), V_NIL)
+    if found == 0 and fid >= 0 and tbl_ty != V_NIL then
+      for i in range(u32 0, qb.nnodes) do
+        if int (qb.nodes[i].op) != Q_LOOP then continue () end
+        let end_id = qb.nodes[i].c
+        if end_id <= i + u32 1 or end_id > qb.nnodes then continue () end
+        var int ok = 1
+        var int pre_br = 1
+        var u16 bsl = Q_NO_SLOT
+        var int np = 0
+        var int nset = 0
+        for k in range(i + u32 1, end_id) do
+          let kn = ref (qb.nodes[k])
+          let kop = int (kn.op)
+          if kop == Q_LOOP or kop == Q_CALL or kop == Q_CALL_S or kop == Q_TAIL or kop == Q_TAIL_S or
+             kop == Q_PUSH or kop == Q_SCOPE or kop == Q_SETG or
+             kop == Q_NEWCLO or kop == Q_NEWOBJ or kop == Q_NEWGROW then
+            ok = 0; break ()
+          end
+          if kop == Q_IF or kop == Q_BREAK or kop == Q_RET or kop == Q_RET_PASS then pre_br = 0 end
+          var int is_f = 0
+          var u32 fsym = u32 0
+          if kop == Q_GETF or kop == Q_SETF then
+            if kn.c == SYM_META then ok = 0; break () end
+            is_f = 1; fsym = kn.c
+          else if kop == Q_GETI or kop == Q_SETI then
+            if int (kn.b) >= ns or s_has[kn.b] == u8 0 then ok = 0; break () end
+            is_f = 1; fsym = s_sym[kn.b]
+          end
+          if is_f != 0 then
+            if bsl == Q_NO_SLOT then bsl = kn.a
+            else if bsl != kn.a then ok = 0; break () end
+            let sv = i32 fsym
+            var int pos = -1
+            for j in range(0, np) do if p_idxs[j] == sv then pos = j; break () end end
+            if pos < 0 then
+              ensure_p_cap (np + 1)
+              pos = np; p_idxs[np] = sv; p_wr[np] = u8 0; p_urd[np] = u8 0; p_uwr[np] = u8 0; np = np + 1
+            end
+            if pre_br != 0 then p_urd[pos] = u8 1 end
+            if kop == Q_SETF or kop == Q_SETI then
+              p_wr[pos] = u8 1; nset = nset + 1
+              if pre_br != 0 then p_uwr[pos] = u8 1 end
+            end
+          end
+        end
+        if ok == 0 or bsl == Q_NO_SLOT or int bsl >= ns or np == 0 or nset == 0 then continue () end
+        for j in range(0, np) do
+          if p_urd[j] == u8 0 or (p_wr[j] != u8 0 and p_uwr[j] == u8 0) then ok = 0; break () end
+        end
+        if ok == 0 then continue () end
+        for k in range(i + u32 1, end_id) do
+          let kn = ref (qb.nodes[k])
+          let kop = int (kn.op)
+          let kfl = int (qir_info[kop].flags)
+          if kop != Q_CHECK and ((kfl & QF_WRITES_DST) != 0 or ((kfl & QF_DST_OPT) != 0 and kn.dst != Q_NO_SLOT)) and kn.dst == bsl then
+            ok = 0; break ()
+          end
+        end
+        if ok != 0 then
+          pc.lid = i; pc.end_id = end_id; pc.base_sl = bsl; pc.np = np; pc.is_field = u8 1
+          pc.idxs = p_idxs; pc.written = p_wr
+          found = 1
+          break ()
+        end
+      end
     end
-    pc.src = qb; pc.dst = ref nqb
-    pc.c_has = c_has; pc.c_val = c_val
-    pc.in_loop = 0; pc.lp_depth = -1
-    qir_promo_clone(ref pc, u32 0, qb.nnodes)
-    qir_b_free qb
-    qb[0] = nqb
+    if found != 0 then
+      pc.promo_sl = (ptr u16) (malloc (usize (pc.np) * sizeof u16))
+      pc.k_sl = (ptr u16) (malloc (usize (pc.np) * sizeof u16))
+      oom_check (pc.promo_sl); oom_check (pc.k_sl)
+      var QBuilder nqb = zero
+      qir_b_init(ref nqb, qb.nslots)
+      for j in range(0, pc.np) do
+        pc.promo_sl[j] = nqb.nslots; nqb.nslots = nqb.nslots + u16 1
+        pc.k_sl[j] = nqb.nslots; nqb.nslots = nqb.nslots + u16 1
+      end
+      pc.src = qb; pc.dst = ref nqb
+      pc.c_has = c_has; pc.c_val = c_val
+      pc.s_has = s_has; pc.s_sym = s_sym
+      pc.fid = fid
+      pc.tbl_ty = tbl_ty
+      pc.in_loop = 0; pc.lp_depth = -1
+      qir_promo_clone(ref pc, u32 0, qb.nnodes)
+      qir_b_free qb
+      qb[0] = nqb
+      free (pc.promo_sl); free (pc.k_sl)
+    end
+    if p_idxs != null then free p_idxs; free p_wr; free p_urd; free p_uwr end
+    free c_has; free c_val; free k_has; free k_idx; free gk_of; free s_has; free s_sym
   end
 
   static fun pe_lower_builder_to_proto(fid: int, p: ptr Proto, qb: ptr QBuilder): void =
@@ -7309,8 +7601,7 @@ fun emit_qir_pe () = c.within do
         let q = prog.protos[pi]
         if q == null or q == skip_proto or q.cfunc != null or q.code != null or q.qir == null then continue () end
         let hpq = q.qir
-        if (hpq.flags & u8 PQIR_HAS_GREEN) != u8 0 or q.nupv != u8 0 or
-           hpq.nslots > u16 QPE_HELPER_MAX_SLOTS or hpq.nnodes > u32 QPE_HELPER_MAX_NODES then
+        if (hpq.flags & u8 PQIR_HAS_GREEN) != u8 0 or q.nupv != u8 0 then
           continue ()
         end
         let hfid = asm_fn_reopen q

@@ -1,0 +1,300 @@
+-- examples/monad_vm.qz — Curried Tailcall Monad VM (32-Register Guest ISA)
+--
+-- Demonstrates N-tier currying as natural hot/cold register scheduling:
+--   - Outer curried stages bind static/cold context (ISA combinators, frozen jump table,
+--     memory/constants) — erased by QIR PE before the hot loop runs.
+--   - Innermost tailcall handler parameters `(a0, a1, a2, a3, a4, a5, bank)` act as
+--     pinned hardware registers (`preserve_none` `r0..r6`):
+--       * Guest regs `g0..g5` live directly in `a0..a5` (zero array traffic!)
+--       * Guest regs `g6..g31` spill cleanly into the cold `bank: grow.i32`
+--   - Monadic combinators (`get_reg`, `set_reg`, `op_bin`, `op_imm`, `op_cjmp`) hide
+--     the hot/cold split behind a uniform 32-register ISA; `@.freeze` + closure-cycle
+--     PE collapses the monad into a native register-pinned loop!
+--
+-- Run:
+--   ./quartz examples/monad_vm.qz
+
+fun ensure(ok: bool, msg: str) =
+  if not ok then @.error ("monad_vm.qz failed: " .. msg) end
+end
+
+fun freeze_i32(xs) =
+  let g = grow.i32 (xs.len)
+  var i = 0
+  for i < xs.len do g[i] = xs[i]; i = i + 1 end
+  @.freeze g
+end
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- Guest 32-Register Bytecode ISA
+-- ════════════════════════════════════════════════════════════════════════════
+let OP_LOADI  = 1   -- g[a] = b
+let OP_ADD    = 2   -- g[a] = g[b] + g[c]
+let OP_ADDI   = 3   -- g[a] = g[b] + c
+let OP_MULI   = 4   -- g[a] = g[b] * c
+let OP_MODI   = 5   -- g[a] = g[b] % c
+let OP_XOR    = 6   -- g[a] = g[b] ^ g[c]
+let OP_LE_JMP = 7   -- if g[a] <= g[b] then pc = c
+let OP_HALT   = 8   -- return g[a]
+
+-- Workload: nested loop exercising hot regs g0..g5 in the inner loop
+-- and cold regs g6..g9 (outer bound, outer counter, outer sum, LCG multiplier)
+--   g6 = outer_n (cold), g7 = outer_i (cold), g8 = total (cold)
+--   g0 = inner_acc (hot), g1 = inner_n (hot), g2 = inner_i (hot),
+--   g3 = seed (hot), g4 = tmp (hot), g5 = step (hot)
+let PROG = freeze_i32 [
+  -- outer init: g7 = 1, g8 = 0, g3 = 12345
+  OP_LOADI,   7, 1, 0,       -- 0:  g7 = 1 (outer_i, cold)
+  OP_LOADI,   8, 0, 0,       -- 1:  g8 = 0 (total, cold)
+  OP_LOADI,   3, 12345, 0,   -- 2:  g3 = 12345 (seed, hot)
+  -- outer loop (pc = 3):
+  OP_LOADI,   0, 0, 0,       -- 3:  g0 = 0 (inner_acc, hot)
+  OP_LOADI,   2, 1, 0,       -- 4:  g2 = 1 (inner_i, hot)
+  -- inner loop (pc = 5):
+  OP_MULI,    4, 3, 1103,    -- 5:  g4 = g3 * 1103
+  OP_ADDI,    4, 4, 12345,   -- 6:  g4 = g4 + 12345
+  OP_MODI,    3, 4, 100003,  -- 7:  g3 = g4 % 100003
+  OP_ADD,     4, 3, 2,       -- 8:  g4 = g3 + g2
+  OP_XOR,     0, 0, 4,       -- 9:  g0 = g0 ^ g4
+  OP_ADDI,    2, 2, 1,       -- 10: g2 = g2 + 1
+  OP_LE_JMP,  2, 1, 5,       -- 11: if g2 <= g1 then goto 5
+  -- outer epilogue:
+  OP_XOR,     8, 8, 0,       -- 12: g8 = g8 ^ g0 (cold ^ hot -> cold)
+  OP_ADDI,    7, 7, 1,       -- 13: g7 = g7 + 1  (cold)
+  OP_LE_JMP,  7, 6, 3,       -- 14: if g7 <= g6 then goto 3
+  OP_HALT,    8, 0, 0        -- 15: return g8
+]
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- 1. Native Quartz baseline (handwritten imperative loop)
+-- ════════════════════════════════════════════════════════════════════════════
+fun run_native(inner_n: int, outer_n: int): int =
+  var g7 = 1; var g8 = 0; var g3 = 12345
+  for g7 <= outer_n do
+    var g0 = 0; var g2 = 1
+    for g2 <= inner_n do
+      let g4 = g3 * 1103 + 12345
+      g3 = g4 % 100003
+      g0 = g0 ^ (g3 + g2)
+      g2 = g2 + 1
+    end
+    g8 = g8 ^ g0
+    g7 = g7 + 1
+  end
+  g8
+end
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- 2. Naive Switch-Loop 32-Register VM
+-- ════════════════════════════════════════════════════════════════════════════
+fun run_loop_vm(code: grow.i32, inner_n: int, outer_n: int): int =
+  let g = grow.i32 32
+  g[1] = inner_n; g[6] = outer_n
+  var pc = 0
+  for true do
+    let p = pc * 4
+    let op = code[p]; let a = code[p + 1]; let b = code[p + 2]; let c = code[p + 3]
+    if op == OP_LOADI then g[a] = b; pc = pc + 1
+    else if op == OP_ADD then g[a] = g[b] + g[c]; pc = pc + 1
+    else if op == OP_ADDI then g[a] = g[b] + c; pc = pc + 1
+    else if op == OP_MULI then g[a] = g[b] * c; pc = pc + 1
+    else if op == OP_MODI then g[a] = g[b] % c; pc = pc + 1
+    else if op == OP_XOR then g[a] = g[b] ^ g[c]; pc = pc + 1
+    else if op == OP_LE_JMP then if g[a] <= g[b] then pc = c else pc = pc + 1 end
+    else if op == OP_HALT then return g[a]
+    else return -1 end
+  end
+  0
+end
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- 3. Direct-Threaded Array VM (all 32 regs in `g: grow.i32`)
+-- ════════════════════════════════════════════════════════════════════════════
+fun compile_array_vm(code: grow.i32) =
+  let n = int (code.len / 4)
+  let jump = grow n
+  var i = 0
+  for i < n do
+    let p = i * 4
+    let op = code[p]; let a = code[p + 1]; let b = code[p + 2]; let c = code[p + 3]
+    let nxt = i + 1
+    if op == OP_LOADI then      jump[i] = fun (g: grow.i32) do g[a] = b; jump[nxt](g) end
+    else if op == OP_ADD then   jump[i] = fun (g: grow.i32) do g[a] = g[b] + g[c]; jump[nxt](g) end
+    else if op == OP_ADDI then  jump[i] = fun (g: grow.i32) do g[a] = g[b] + c; jump[nxt](g) end
+    else if op == OP_MULI then  jump[i] = fun (g: grow.i32) do g[a] = g[b] * c; jump[nxt](g) end
+    else if op == OP_MODI then  jump[i] = fun (g: grow.i32) do g[a] = g[b] % c; jump[nxt](g) end
+    else if op == OP_XOR then   jump[i] = fun (g: grow.i32) do g[a] = g[b] ^ g[c]; jump[nxt](g) end
+    else if op == OP_LE_JMP then
+      jump[i] = fun (g: grow.i32) do if g[a] <= g[b] then jump[c](g) else jump[nxt](g) end end
+    else if op == OP_HALT then  jump[i] = fun (g: grow.i32) do g[a] end
+    else                        jump[i] = fun (g: grow.i32) do -1 end
+    end
+    i = i + 1
+  end
+  @.freeze jump
+  jump[0]
+end
+
+fun run_array_vm(entry, inner_n: int, outer_n: int): int =
+  let g = grow.i32 32
+  g[1] = inner_n; g[6] = outer_n
+  entry g
+end
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- 4. Curried Tailcall Monad VM (6 hot pinned regs a0..a5 + 26 cold regs in bank)
+-- ════════════════════════════════════════════════════════════════════════════
+-- A `Monad` action is a curried CPS transformer:
+--   action(k) -> fun (a0, a1, a2, a3, a4, a5, bank: grow.i32) -> tailcall k(...)
+-- `get_r` / `set_r` dispatch hot (0..5) vs cold (6..31) at COMPILE TIME so the
+-- inner loop touches ONLY pinned hardware registers `a0..a5`!
+
+fun get_r(idx: int) =
+  if idx == 0 then      fun (a0, a1, a2, a3, a4, a5, bank: grow.i32) do a0 end
+  else if idx == 1 then fun (a0, a1, a2, a3, a4, a5, bank: grow.i32) do a1 end
+  else if idx == 2 then fun (a0, a1, a2, a3, a4, a5, bank: grow.i32) do a2 end
+  else if idx == 3 then fun (a0, a1, a2, a3, a4, a5, bank: grow.i32) do a3 end
+  else if idx == 4 then fun (a0, a1, a2, a3, a4, a5, bank: grow.i32) do a4 end
+  else if idx == 5 then fun (a0, a1, a2, a3, a4, a5, bank: grow.i32) do a5 end
+  else
+    let slot = idx - 6
+    fun (a0, a1, a2, a3, a4, a5, bank: grow.i32) do bank[slot] end
+  end
+end
+
+-- Monadic `set_r(idx)(eval)(jump, nxt)`: writes `eval(...)` to register `idx` and
+-- tailcalls `jump[nxt](...)` with the updated pinned register file!
+fun emit_set(idx: int, eval, jump, nxt: int) =
+  if idx == 0 then
+    fun (a0, a1, a2, a3, a4, a5, bank: grow.i32) do
+      jump[nxt](eval(a0, a1, a2, a3, a4, a5, bank), a1, a2, a3, a4, a5, bank)
+    end
+  else if idx == 1 then
+    fun (a0, a1, a2, a3, a4, a5, bank: grow.i32) do
+      jump[nxt](a0, eval(a0, a1, a2, a3, a4, a5, bank), a2, a3, a4, a5, bank)
+    end
+  else if idx == 2 then
+    fun (a0, a1, a2, a3, a4, a5, bank: grow.i32) do
+      jump[nxt](a0, a1, eval(a0, a1, a2, a3, a4, a5, bank), a3, a4, a5, bank)
+    end
+  else if idx == 3 then
+    fun (a0, a1, a2, a3, a4, a5, bank: grow.i32) do
+      jump[nxt](a0, a1, a2, eval(a0, a1, a2, a3, a4, a5, bank), a4, a5, bank)
+    end
+  else if idx == 4 then
+    fun (a0, a1, a2, a3, a4, a5, bank: grow.i32) do
+      jump[nxt](a0, a1, a2, a3, eval(a0, a1, a2, a3, a4, a5, bank), a5, bank)
+    end
+  else if idx == 5 then
+    fun (a0, a1, a2, a3, a4, a5, bank: grow.i32) do
+      jump[nxt](a0, a1, a2, a3, a4, eval(a0, a1, a2, a3, a4, a5, bank), bank)
+    end
+  else
+    let slot = idx - 6
+    fun (a0, a1, a2, a3, a4, a5, bank: grow.i32) do
+      bank[slot] = eval(a0, a1, a2, a3, a4, a5, bank)
+      jump[nxt](a0, a1, a2, a3, a4, a5, bank)
+    end
+  end
+end
+
+fun compile_monad_vm(code: grow.i32) =
+  let n = int (code.len / 4)
+  let jump = grow n
+  var i = 0
+  for i < n do
+    let p = i * 4
+    let op = code[p]; let a = code[p + 1]; let b = code[p + 2]; let c = code[p + 3]
+    let nxt = i + 1
+    if op == OP_LOADI then
+      let ev = fun (a0, a1, a2, a3, a4, a5, bank: grow.i32) do b end
+      jump[i] = emit_set(a, ev, jump, nxt)
+    else if op == OP_ADD then
+      let rb = get_r b; let rc = get_r c
+      let ev = fun (a0, a1, a2, a3, a4, a5, bank: grow.i32) do
+        rb(a0, a1, a2, a3, a4, a5, bank) + rc(a0, a1, a2, a3, a4, a5, bank)
+      end
+      jump[i] = emit_set(a, ev, jump, nxt)
+    else if op == OP_ADDI then
+      let rb = get_r b
+      let ev = fun (a0, a1, a2, a3, a4, a5, bank: grow.i32) do
+        rb(a0, a1, a2, a3, a4, a5, bank) + c
+      end
+      jump[i] = emit_set(a, ev, jump, nxt)
+    else if op == OP_MULI then
+      let rb = get_r b
+      let ev = fun (a0, a1, a2, a3, a4, a5, bank: grow.i32) do
+        rb(a0, a1, a2, a3, a4, a5, bank) * c
+      end
+      jump[i] = emit_set(a, ev, jump, nxt)
+    else if op == OP_MODI then
+      let rb = get_r b
+      let ev = fun (a0, a1, a2, a3, a4, a5, bank: grow.i32) do
+        rb(a0, a1, a2, a3, a4, a5, bank) % c
+      end
+      jump[i] = emit_set(a, ev, jump, nxt)
+    else if op == OP_XOR then
+      let rb = get_r b; let rc = get_r c
+      let ev = fun (a0, a1, a2, a3, a4, a5, bank: grow.i32) do
+        rb(a0, a1, a2, a3, a4, a5, bank) ^ rc(a0, a1, a2, a3, a4, a5, bank)
+      end
+      jump[i] = emit_set(a, ev, jump, nxt)
+    else if op == OP_LE_JMP then
+      let ra = get_r a; let rb = get_r b
+      jump[i] = fun (a0, a1, a2, a3, a4, a5, bank: grow.i32) do
+        if ra(a0, a1, a2, a3, a4, a5, bank) <= rb(a0, a1, a2, a3, a4, a5, bank) then
+          jump[c](a0, a1, a2, a3, a4, a5, bank)
+        else
+          jump[nxt](a0, a1, a2, a3, a4, a5, bank)
+        end
+      end
+    else if op == OP_HALT then
+      let ra = get_r a
+      jump[i] = fun (a0, a1, a2, a3, a4, a5, bank: grow.i32) do
+        ra(a0, a1, a2, a3, a4, a5, bank)
+      end
+    else
+      jump[i] = fun (a0, a1, a2, a3, a4, a5, bank: grow.i32) do -1 end
+    end
+    i = i + 1
+  end
+  @.freeze jump
+  jump[0]
+end
+
+fun run_monad_vm(entry, inner_n: int, outer_n: int): int =
+  let bank = grow.i32 26
+  bank[0] = outer_n   -- g6 = bank[0]
+  entry(0, inner_n, 0, 0, 0, 0, bank)
+end
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- Benchmark & Verification
+-- ════════════════════════════════════════════════════════════════════════════
+let INNER = 10000
+let OUTER = 200
+let REPS  = 5
+
+let array_entry = compile_array_vm PROG
+let monad_entry = compile_monad_vm PROG
+
+let expect = run_native(INNER, OUTER)
+ensure(run_loop_vm(PROG, INNER, OUTER) == expect, "loop_vm mismatch")
+ensure(run_array_vm(array_entry, INNER, OUTER) == expect, "array_vm mismatch")
+ensure(run_monad_vm(monad_entry, INNER, OUTER) == expect, "monad_vm mismatch")
+
+fun bench(label: str, f) =
+  var r = f ()
+  let t0 = @sys.clock ()
+  var k = 0
+  for k < REPS do r = f (); k = k + 1 end
+  let dt = (@sys.clock () - t0) / REPS
+  ensure(r == expect, label .. " mismatch")
+  print (label .. "  " .. str (int (dt * 100000.0) / 100.0) .. " ms   res=" .. str r)
+end
+
+print ("32-Register Guest VM (" .. str (INNER * OUTER) .. " inner iterations, res=" .. str expect .. "):")
+bench("1. Native Quartz     ", fun () do run_native(INNER, OUTER) end)
+bench("2. Loop Switch VM    ", fun () do run_loop_vm(PROG, INNER, OUTER) end)
+bench("3. Array Metatrace   ", fun () do run_array_vm(array_entry, INNER, OUTER) end)
+bench("4. Curried Monad VM  ", fun () do run_monad_vm(monad_entry, INNER, OUTER) end)

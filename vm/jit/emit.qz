@@ -810,7 +810,8 @@ fun emit_emit () = c.within do
     let si = (ptr StubInfo) (jit_alloc (offsetof (StubInfo.snap) + plen))
     memset(si, 0, offsetof (StubInfo.snap))
     si.kind = u8 kind; si.has_js = u8 (js != null)
-    if kind == SK_EDGE and g_jit.cur_proto != null and g_jit.cur_proto.pe_gen > u8 0 then
+    if kind == SK_EDGE and g_jit.cur_proto != null and g_jit.cur_proto.pe_gen > u8 0 and
+       (js == null or js.proto == null or js.proto.nupv == u8 0) then
       si.aux2 = u8 1
     end
     if js != null then
@@ -1669,10 +1670,22 @@ fun emit_edges () = c.within do
   static fun ve_add_in_site(ve: ptr VEntry, s: Site): void =
     if s.p != null and ve != null and ve.proto != null and
        (proto_is_any_loop_hdr(ve.proto, ve.pc) != 0 or (ve.flags & u8 VE_IS_ENTRY) != u8 0) and
-       (ve.flags & u8 VE_IS_VEC) == u8 0 and int (ve.in_nsites) < VE_MAX_IN_SITES then
+       (ve.flags & u8 VE_IS_VEC) == u8 0 then
+      if ve.in_nsites >= ve.in_cap then
+        let ncap = select(ve.in_cap == u32 0, u32 8, ve.in_cap * u32 2)
+        let ns = (ptr Site) (jit_alloc (usize ncap * sizeof Site))
+        let nv = (ptr (ptr void)) (jit_alloc (usize ncap * sizeof (ptr void)))
+        if ve.in_nsites > u32 0 then
+          memcpy(ns, ve.in_sites, usize (ve.in_nsites) * sizeof Site)
+          memcpy(nv, ve.in_src_ve, usize (ve.in_nsites) * sizeof (ptr void))
+        end
+        ve.in_sites = ns
+        ve.in_src_ve = nv
+        ve.in_cap = ncap
+      end
       ve.in_sites[int (ve.in_nsites)] = s
       ve.in_src_ve[int (ve.in_nsites)] = (ptr void) (g_jit.rec_ve)
-      ve.in_nsites = ve.in_nsites + u8 1
+      ve.in_nsites = ve.in_nsites + u32 1
     end
   end
 
@@ -1685,7 +1698,9 @@ fun emit_edges () = c.within do
        jit_tier != 0 or jit_nocycle != 0 or jit_nofacts != 0 or jit_profile != 0 or g_multithreaded != 0 or is_lazy() == 0 then
       return 0
     end
-    if ve.idepth != u8 0 or ve.proto.nupv != u8 0 or ve.proto.vararg != u8 0 or ve.proto.pe_gen >= u8 1 or
+    let l_nupv = int (ve.proto.nupv)
+    let l_upv_ok = int (l_nupv == 0 or (g_prog != null and g_prog.upv_immutable != u8 0 and l_nupv <= 16))
+    if ve.idepth != u8 0 or l_upv_ok == 0 or ve.proto.vararg != u8 0 or ve.proto.pe_gen >= u8 1 or
        proto_is_any_loop_hdr(ve.proto, ve.pc) == 0 or ve.proto.depth == null or ve.proto.depth[ve.pc] != u8 0 then
       return 0
     end
@@ -1699,7 +1714,7 @@ fun emit_edges () = c.within do
       let vv = select(lk[k] == u8 0, (ptr (const VVal)) (ref (js.v[li[k]])), (ptr (const VVal)) (ref (js.loc[li[k]])))
       if qpe_slot_may_discover_green vv != 0 then may_d = 1; break () end
     end
-    int (may_d != 0 or qir_loop_has_static_call(ve.proto, ve.pc) != 0)
+    int (may_d != 0 or (l_nupv > 0 and n_in + l_nupv <= 8) or qir_loop_has_static_call(ve.proto, ve.pc) != 0)
   end
 
   -- Emit or reuse the one-shot `SK_REVISIT` stub for `ve` (`fallback` = `run_dst`), zero counter ops,
@@ -1756,7 +1771,7 @@ fun emit_edges () = c.within do
     let is_vec = int ((ve.flags & u8 VE_IS_VEC) != u8 0)
     let is_fn  = int ((ve.flags & u8 VE_IS_ENTRY) != u8 0)
     let from_fused = int (g_jit.cur_proto != null and g_jit.cur_proto.pe_gen > u8 0)
-    let use_cyc = int (ve.cycle_code != null and not (is_fn != 0 and from_fused != 0) and (is_fn != 0 or is_vec == 0 or back == 0))
+    let use_cyc = int (ve.cycle_code != null and not (is_fn != 0 and from_fused != 0 and (ve.proto == null or ve.proto.nupv == u8 0)) and (is_fn != 0 or is_vec == 0 or back == 0))
     let run_dst = select(use_cyc != 0, ve.cycle_code, ve.code)
     -- If `ve` already has `cycle_code` and we're NOT recording a newly-waking arm closing back into `ve`, jump straight in!
     if ve.cycle_code != null and (can_rev == 0 or g_jit.rec_ve == null) then
@@ -1913,7 +1928,7 @@ fun emit_edges () = c.within do
     let is_vec = int ((ve.flags & u8 VE_IS_VEC) != u8 0)
     let is_fn  = int ((ve.flags & u8 VE_IS_ENTRY) != u8 0)
     let from_fused = int (g_jit.cur_proto != null and g_jit.cur_proto.pe_gen > u8 0)
-    let use_cyc = int (ve.cycle_code != null and not (is_fn != 0 and from_fused != 0) and (is_fn != 0 or is_vec == 0 or back == 0))
+    let use_cyc = int (ve.cycle_code != null and not (is_fn != 0 and from_fused != 0 and (ve.proto == null or ve.proto.nupv == u8 0)) and (is_fn != 0 or is_vec == 0 or back == 0))
     let tc = select(use_cyc != 0, ve.cycle_code, ve.code)
     if needs_edge_reconcile(cur_js, ref vjs) == 0 then
       if out_rec_ve != null then out_rec_ve[0] = ve end
@@ -1943,7 +1958,6 @@ fun emit_edges () = c.within do
   fun bind_edge key k = c.within do
     let ve = vlookup_entry key
     if ve != null then
-      let tc = emit_edge_adapter(key, ve)
       if k.sym == "H_TARGET" and key.entry != u8 0 then
         var QPeCtx ectx = zero
         var u32 hpos = u32 0
@@ -1956,14 +1970,28 @@ fun emit_edges () = c.within do
                             not (g_jit.cur_proto != null and g_jit.cur_proto.pe_gen > u8 0) and
                             (is_clo_cyc != 0 or
                              (qpe_build_fn_cycle_ctx(key, ref ectx) != 0 and
-                              vstack_lookup_cycle(ve.proto, ref ectx, ref hpos) != 0)) and
-                            tc == ve.code)
+                              vstack_lookup_cycle(ve.proto, ref ectx, ref hpos) != 0)))
         if want_cyc != 0 then
           let rsi = emit_revisit_stub(ve, ve.code, g_jit.rec_ve, select(is_clo_cyc != 0, (ptr (const QPeCtx)) null, ref ectx))
           rsi.aux_val = u64 hpos
-          bind_stub k rsi
+          var JitState vjs = undef; js_unpack(ref vjs, ve.snap)
+          if needs_edge_reconcile(key, ref vjs) == 0 then
+            bind_stub k rsi
+          else
+            var (ptr u8) adapter = null
+            with_code_buf (ref (g_jit.stub_cur)) (ref (g_jit.stub_end)):
+              adapter = g_jit.stub_cur
+              emit_edge_reconcile(key, ref vjs)
+              let js_site = emit_jmp (rsi.code)
+              let saved_rec = g_jit.rec_ve; g_jit.rec_ve = null
+              stub_site(rsi, js_site)
+              g_jit.rec_ve = saved_rec
+            end
+            bind_code k adapter
+          end
           rec_set_last_target(u8 RL_VE, (ptr void) ve)
         else
+          let tc = emit_edge_adapter(key, ve)
           rec_set_last_target(u8 RL_VE, (ptr void) ve)
           bind_code k tc
           if (ve.flags & u8 VE_IS_ENTRY) != u8 0 and ve.cycle_code == null and tc == ve.code then
@@ -1974,6 +2002,7 @@ fun emit_edges () = c.within do
           end
         end
       else
+        let tc = emit_edge_adapter(key, ve)
         bind_code k tc
       end
     else bind_stub k (new_stub(SK_EDGE, key)) end

@@ -1,6 +1,6 @@
 # QIR PE: compilation is partial evaluation under guards
 
-**Target architecture, not current implementation.** [The remediation plan](../history/QIR_PE_REMEDIATION.md) owns the cutover and acceptance tests. This replaces Wordcode-level versioning and dual emission of tiles and QIR.
+**Implemented architecture** (see [the remediation history](../history/QIR_PE_REMEDIATION.md) for the cutover log). Unified `QIR → QIR` partial evaluation ([`vm/qir/pe.qz`](../../vm/qir/pe.qz)), Wordcode lowering ([`vm/qir/lower.qz`](../../vm/qir/lower.qz)), Wordcode interpreter PE `L(W)` + **Version-Tree Rebake from clean `H_0`** ([`vm/qir/wc_pe.qz`](../../vm/qir/wc_pe.qz)), and count-1 `SK_REVISIT` fusion in LBBV ([`vm/jit/rt.qz`](../../vm/jit/rt.qz)).
 
 > **One partial evaluator, applied twice per generation.** The second result is both the computation we execute and the computation we feed back to the first application. Every fusion goes through the whole chain, including fresh registerization.
 
@@ -192,6 +192,27 @@ else fallback(state)
 `exit B` resumes with the value already read. The shape test is exact and safe on non-tables. It proves the table test and, here, the later layout check. The integer test stays. If a call can change the shape, keep a check after it. If the backedge can change the shape, recheck at recurrence. Put every justified next-entry test up front, not every observation from the peel.
 
 A guard is an ordinary predicate and `Q_IF` with a valid alternative. No `Q_GUARD`, privileged fact map or trace-specific simplifier.
+
+### Version-Tree Rebake from clean `H_0`
+
+Rather than re-lifting already-lowered Wordcode `W_k` into `V_k = L(W_k)` on every subsequent specialization (which compounds register shuffles, spill slots, and nested `loop_xexit` blocks), `qir_fuse_cycle` resolves any fused proto back to its clean `pe_gen == 0` root `H_0`, appends the newly discovered `(ctx, cycle)` arm to the root's accumulated version tree (stored transactionally on `root->qpe_cache`, uncapped by any fixed arm limit), and compiles the **entire version tree in one top-down PE pass**:
+
+```text
+if guards_0(params) then
+    arm_0  (clean H_0 root + clean H_0 cycle protos)
+else if guards_1(params) then
+    arm_1  (clean H_0 root + clean H_0 cycle protos)
+...
+else
+    H_0 fallback
+end
+  ──single PE──▶  verified H_new (retained on w_proto->qir)  ──lower──▶  W_new
+```
+
+- **Zero `W → L(W)` layering drift**: every generation is compiled directly from clean `H_0` with fresh registerization (`lower`), and `wc_finish_composed_gen_ex` retains the verified `H_new` directly on `w_proto->qir` (eliminating the redundant post-lowering `qir_specialize_wordcode` pass at runtime; `L(W)` remains the entry path for standalone `.qasm` / `.qbin` without frontend QIR).
+- **Count-1 trigger**: LBBV uses zero-counter one-shot `SK_REVISIT` stubs — fusion fires on the first closing back-edge and patches the site permanently.
+- **Curried tailcall & closure-cycle fusion**: `qir_fuse_loop_cont` and `qir_fuse_clo_cycle` support up to `nupv <= 16` upvalues (hoisting into trailing params when `nargs + nupv <= 8`, preserving upvalues otherwise), polymorphic `GUARD_CUR_CLO` chaining, and recursive sealed-upvalue DAG fusion.
+- **Guarded plain-table loop-field promotion & `Q_CHECK` elision**: `qir_promote_loop_grows` promotes invariant plain-table `Q_GETF`/`Q_SETF` and constant-string `Q_GETI`/`Q_SETI` into scalar loop-carried slots behind `if bsl is table and bsl@meta == nil` (with the unmodified loop in the `else` branch), and `pe_check_op` elides redundant `Q_CHECK`s when the symbolic value already proves the target type.
 
 ### Two-branch guarded fusion (`O(|guards| + |NEW| + |ORIG|)`)
 

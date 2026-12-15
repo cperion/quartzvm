@@ -55,8 +55,15 @@ fun emit_rt_gtree () = c.within do
       end
     end
     let mask = u64 1 << u64 best_b
-    var (arr int GTREE_MAX) left = zero
-    var (arr int GTREE_MAX) right = zero
+    var (arr int 32) left_buf = zero
+    var (arr int 32) right_buf = zero
+    var (ptr int) left = left_buf
+    var (ptr int) right = right_buf
+    let lr_heap = int (count > 32)
+    if lr_heap != 0 then
+      left = (ptr int) (malloc (usize count * sizeof int))
+      right = (ptr int) (malloc (usize count * sizeof int))
+    end
     var int nl = 0
     var int nr = 0
     for i in range(0, count) do
@@ -82,6 +89,22 @@ fun emit_rt_gtree () = c.within do
     var Site rs = right_site
     patch_site(ref rs, g_jit.code_cur)
     emit_gtree_node(gt, right, nr, miss_code)
+    if lr_heap != 0 then free left; free right end
+  end
+
+  static fun gtree_ensure(gt: ptr GuardTree, need: u32): void =
+    if need <= gt.cap then return end
+    let ncap = select(gt.cap == u32 0, u32 16, gt.cap * u32 2)
+    let cap = select(ncap < need, need, ncap)
+    let nk = (ptr u64) (jit_alloc (usize cap * sizeof u64))
+    let nt = (ptr (ptr u8)) (jit_alloc (usize cap * sizeof (ptr u8)))
+    let nv = (ptr (ptr VEntry)) (jit_alloc (usize cap * sizeof (ptr VEntry)))
+    if gt.n > u32 0 then
+      memcpy(nk, gt.keys, usize (gt.n) * sizeof u64)
+      memcpy(nt, gt.targets, usize (gt.n) * sizeof (ptr u8))
+      memcpy(nv, gt.target_ves, usize (gt.n) * sizeof (ptr VEntry))
+    end
+    gt.keys = nk; gt.targets = nt; gt.target_ves = nv; gt.cap = cap
   end
 
   static fun emit_gtree(gt: ptr GuardTree, miss_code: ptr u8): ptr u8 =
@@ -91,9 +114,14 @@ fun emit_rt_gtree () = c.within do
     ubuf_flush ()
     align_code(ref (g_jit.code_cur), g_jit.code_end)
     let start = g_jit.code_cur
-    var (arr int GTREE_MAX) idxs = zero
-    for i in range(0, int (gt.n)) do idxs[i] = i end
-    emit_gtree_node(gt, idxs, int (gt.n), miss_code)
+    let n = int (gt.n)
+    var (arr int 32) idxs_buf = zero
+    var (ptr int) idxs = idxs_buf
+    let idx_heap = int (n > 32)
+    if idx_heap != 0 then idxs = (ptr int) (malloc (usize n * sizeof int)) end
+    for i in range(0, n) do idxs[i] = i end
+    emit_gtree_node(gt, idxs, n, miss_code)
+    if idx_heap != 0 then free idxs end
     ubuf_flush ()
     gt.code = start
     start
@@ -155,7 +183,9 @@ fun emit_rt_gtree () = c.within do
     memset(gt, 0, offsetof (GuardTree.snap))
     gt.root_site = si.site0
     gt.reg = u8 r; gt.is_p = u8 is_p; gt.tag = u8 tag_const; gt.force_dbl = u8 fdbl
-    gt.n = u8 1; gt.kind = u8 gkind; gt.green = u8 green; gt.slot = u8 (si.aux_val)
+    gt.kind = u8 gkind; gt.green = u8 green; gt.slot = u8 (si.aux_val)
+    gtree_ensure(gt, u32 1)
+    gt.n = u32 1
     gt.keys[0] = key; gt.targets[0] = body; gt.target_ves[0] = arm_ve
     gt.snap_len = u32 plen
     memcpy(gt.snap, g_jit.pack_buf, plen)
@@ -212,16 +242,6 @@ fun emit_rt_gtree () = c.within do
       g_jit.st.ns = g_jit.st.ns + (nsnow () - t0_)
       return (ptr void) body_gen
     end
-    if int (gt.n) >= GTREE_MAX then
-      let tail_si = new_stub(SK_PEEK, ref sjs)
-      tail_si.aux = u8 fdbl
-      let final_tree = emit_gtree(gt, tail_si.code)
-      raw.stmt "__atomic_thread_fence(__ATOMIC_RELEASE);"
-      patch_site(ref (gt.root_site), final_tree)
-      atomic.store_rel(si.result, tail_si.code)
-      g_jit.st.ns = g_jit.st.ns + (nsnow () - t0_)
-      return (ptr void) (tail_si.code)
-    end
     if gt.kind == u8 GT_VAL then
       gc_pin_val key
     else
@@ -244,10 +264,11 @@ fun emit_rt_gtree () = c.within do
     ubuf_flush ()
 
     let idx = int (gt.n)
+    gtree_ensure(gt, gt.n + u32 1)
     gt.keys[idx] = key
     gt.targets[idx] = body
     gt.target_ves[idx] = arm_ve
-    gt.n = u8 (idx + 1)
+    gt.n = u32 (idx + 1)
     let new_tree = emit_gtree(gt, si.code)
     raw.stmt "__atomic_thread_fence(__ATOMIC_RELEASE);"
     patch_site(ref (gt.root_site), new_tree)
@@ -425,7 +446,7 @@ fun emit_rt_resolve () = c.within do
     let is_func = int (v0 != null and (v0.flags & u8 VE_IS_ENTRY) != u8 0)
     if v0 == null or int (v0.loop_ver) >= LOOP_MAX_VER or pe_budget == 0 or
        jit_tier != 0 or jit_nocycle != 0 or jit_nofacts != 0 or jit_profile != 0 or g_multithreaded != 0 or is_lazy() == 0 then
-      let dst = select(v0 != null and v0.cycle_code != null, v0.cycle_code, si.fallback)
+      let dst = select(v0 != null and v0.cycle_code != null and si.aux == u8 0, v0.cycle_code, si.fallback)
       for i in range(0, int (si.nsites)) do patch_site(stub_get_site(si, i), dst) end
       atomic.store_rel(si.result, dst)
       g_jit.st.ns = g_jit.st.ns + (nsnow () - t0_)
@@ -443,7 +464,9 @@ fun emit_rt_resolve () = c.within do
         end
       end
       let bud_l = qir_budget_from pe_budget
-      if v0.idepth == u8 0 and v0.proto != null and v0.proto.nupv == u8 0 and v0.proto.vararg == u8 0 and
+      let l_nupv = select(v0.proto != null, int (v0.proto.nupv), 0)
+      let l_upv_ok = int (l_nupv == 0 or (g_prog != null and g_prog.upv_immutable != u8 0 and l_nupv <= 16))
+      if v0.idepth == u8 0 and v0.proto != null and l_upv_ok != 0 and v0.proto.vararg == u8 0 and
          proto_is_any_loop_hdr(v0.proto, v0.pc) != 0 and v0.proto.depth != null and v0.proto.depth[v0.pc] == u8 0 and
          uintptr (g_jit.code_end) >= uintptr (g_jit.code_cur) + usize 256 then
         var (arr u8 16) in_kind = zero
@@ -478,13 +501,15 @@ fun emit_rt_resolve () = c.within do
               n_params = n_params + 1
             end
           end
-          if (has_lctx != 0 or qir_loop_has_static_call(v0.proto, v0.pc) != 0) and n_params <= 8 then
+          let hoist_upv = int (l_nupv > 0 and n_params + l_nupv <= 8)
+          let total_params = select(hoist_upv != 0, n_params + l_nupv, n_params)
+          if (has_lctx != 0 or hoist_upv != 0 or qir_loop_has_static_call(v0.proto, v0.pc) != 0) and total_params <= 8 then
             var (ptr Proto) fused = qpe_cache_lookup(v0.proto, ref lctx)
             if fused == null and qpe_cache_len (v0.proto) < bud_l.ver_cap then
               let cand = qir_fuse_loop_cont(v0.proto, v0.pc, ref lctx, in_kind, in_idx, n_in, bud_l)
               if cand != null then fused = jit_install_candidate_locked(v0.proto, ref lctx, cand, bud_l.ver_cap) end
             end
-            if fused != null and fused.entry != null and fused.closure != null then
+            if fused != null and fused.entry != null and (fused.nupv > u8 0 or fused.closure != null) then
               ubuf_flush (); align_code(ref (g_jit.code_cur), g_jit.code_end)
               let entry = g_jit.code_cur
               let saved_ecur = g_jit.ecur; let saved_eend = g_jit.eend; let saved_rec = g_jit.rec_ve
@@ -507,15 +532,28 @@ fun emit_rt_resolve () = c.within do
               end
               var (arr u8 8) out_reps = zero
               emit_abi_moves(ref cx, items, n_params, lit(u64, "8ull") * u64 (extent (ref tjs)), out_reps)
+              if hoist_upv != 0 then
+                for ui in range(0, l_nupv) do
+                  let off = offsetof (ObjClosure.upv) + u64 (u32 ui) * sizeof Val
+                  tA (U1 UOP_LOAD_UPV (n_params + ui)) off
+                end
+              end
               rewind_spill (ref tjs)
               var JitState ek = undef; entry_key(ref ek, fused, null)
-              for k in range(0, n_params) do
+              for k in range(0, total_params) do
                 ek.phys[k].rep = u8 REP_BOX; ek.phys[k].refs = u8 1
                 vval_set(ref ek, ref (ek.v[k]), v_reg(k, fk_any ()))
               end
               normalize (ref ek)
-              tile(UOP_TAILCALL_STATIC, u64 0, u64 0, u64 0, u64 0, u64 (uintptr (fused.closure)))
-              bind_edge (ref ek) TARGET; ubuf_flush ()
+              if fused.nupv == u8 0 then
+                tile(UOP_TAILCALL_STATIC, u64 0, u64 0, u64 0, u64 0, u64 (uintptr (fused.closure)))
+                bind_edge (ref ek) TARGET
+              else
+                let fsi = new_stub(SK_EDGE, ref ek)
+                let js_site = emit_jmp (fsi.code)
+                stub_site(fsi, js_site)
+              end
+              ubuf_flush ()
               g_jit.ecur = saved_ecur; g_jit.eend = saved_eend; g_jit.rec_ve = saved_rec
               v0.cycle_code = entry
               v0.loop_ver = u16 LOOP_MAX_VER
@@ -541,7 +579,7 @@ fun emit_rt_resolve () = c.within do
     if v0.proto != null and v0.proto.nupv > u8 0 then
       let clo = g_vm.cf.closure
       if clo != null and (ptr Proto) (clo.proto) == v0.proto and v0.proto.nupv <= u8 16 and
-         v0.proto.vararg == u8 0 and v0.proto.pe_gen == u8 0 and v0.cycle_code == null then
+         v0.proto.vararg == u8 0 and v0.proto.pe_gen == u8 0 and int (v0.loop_ver) < LOOP_MAX_VER then
         var QPeCtx cctx = zero
         cctx.nslots = v0.proto.nargs
         cctx.nupv = v0.proto.nupv
@@ -566,26 +604,37 @@ fun emit_rt_resolve () = c.within do
               if is_ptr (clo.upv[ui]) then gc_pin_val (clo.upv[ui]) end
             end
             gc_pin_val (mk_ptr clo)
+            let is_first = int (v0.cycle_code == null)
+            let next_ver = int (v0.loop_ver) + 1
             var JitState ek = undef; entry_key(ref ek, cfused, ref vjs)
             let fsi = new_stub(SK_EDGE, ref ek)
             let need_rec = needs_edge_reconcile(ref vjs, ref ek)
+            var (ptr StubInfo) bail_si = null
+            if next_ver < LOOP_MAX_VER then
+              bail_si = new_stub(SK_REVISIT, null)
+              bail_si.vhead = (ptr void) v0
+              bail_si.fallback = v0.code
+              bail_si.aux = u8 1
+            end
             ubuf_flush (); align_code(ref (g_jit.code_cur), g_jit.code_end)
             let entry = g_jit.code_cur
             let saved_ecur = g_jit.ecur; let saved_eend = g_jit.eend; let saved_rec = g_jit.rec_ve
             g_jit.ecur = ref (g_jit.code_cur); g_jit.eend = ref (g_jit.code_end); g_jit.rec_ve = null
             tK UOP_GUARD_CUR_CLO (u64 (uintptr clo))
-            bind_code BAIL (v0.code)
+            if bail_si != null then bind_stub BAIL bail_si else bind_code BAIL (v0.code) end
             if need_rec != 0 then emit_edge_reconcile(ref vjs, ref ek) end
             let js_site = emit_jmp (fsi.code)
             stub_site(fsi, js_site)
             ubuf_flush ()
             g_jit.ecur = saved_ecur; g_jit.eend = saved_eend; g_jit.rec_ve = saved_rec
-            v0.cycle_code = entry
-            v0.flags = v0.flags | u8 VE_IS_FUNC
-            v0.loop_ver = u16 LOOP_MAX_VER
-            for i in range(0, int (v0.in_nsites)) do patch_site(ref (v0.in_sites[i]), entry) end
+            v0.loop_ver = u16 next_ver
+            if is_first != 0 then
+              v0.cycle_code = entry
+              v0.flags = v0.flags | u8 VE_IS_FUNC
+              for i in range(0, int (v0.in_nsites)) do patch_site(ref (v0.in_sites[i]), entry) end
+              atomic.store_rel(v0.proto.entry, (ptr void) entry)
+            end
             for i in range(0, int (si.nsites)) do patch_site(stub_get_site(si, i), entry) end
-            atomic.store_rel(v0.proto.entry, (ptr void) entry)
             atomic.store_rel(si.result, entry)
             g_jit.st.cycles = g_jit.st.cycles + u64 1
             g_jit.st.ns = g_jit.st.ns + (nsnow () - t0_)
@@ -594,7 +643,7 @@ fun emit_rt_resolve () = c.within do
         end
       end
       v0.loop_ver = u16 LOOP_MAX_VER
-      let fb = select(v0.cycle_code != null, v0.cycle_code, si.fallback)
+      let fb = v0.code
       for i in range(0, int (si.nsites)) do patch_site(stub_get_site(si, i), fb) end
       atomic.store_rel(v0.proto.entry, (ptr void) fb)
       atomic.store_rel(si.result, fb)
@@ -834,15 +883,15 @@ fun emit_rt_resolve () = c.within do
                 let want_fn_rev = int (is_fn_ent != 0 and ve.cycle_code == null and int (ve.loop_ver) < LOOP_MAX_VER and
                                        pe_budget != 0 and jit_tier == 0 and jit_nocycle == 0 and jit_nofacts == 0 and jit_profile == 0 and
                                        g_multithreaded == 0 and is_lazy() != 0 and qbin_is_recording() == 0 and
-                                       from_fused == 0 and
                                        (is_clo_cyc != 0 or
-                                        (qpe_build_fn_cycle_ctx(ref sjs, ref rctx) != 0 and
+                                        (from_fused == 0 and
+                                         qpe_build_fn_cycle_ctx(ref sjs, ref rctx) != 0 and
                                          vstack_lookup_cycle(ve.proto, ref rctx, ref rhpos) != 0)))
                 if want_loop_rev == 0 and want_fn_rev == 0 and need_rec == 0 then
                   rec_patch_stub_link(si, u8 RL_VE, (ptr void) ve)
                   let is_vec = int ((ve.flags & u8 VE_IS_VEC) != u8 0)
                   let is_fn = int ((ve.flags & u8 VE_IS_ENTRY) != u8 0)
-                  let use_cyc = int (ve.cycle_code != null and not (is_fn != 0 and from_fused != 0) and (is_fn != 0 or is_vec == 0 or is_back == 0))
+                  let use_cyc = int (ve.cycle_code != null and not (is_fn != 0 and from_fused != 0 and (ve.proto == null or ve.proto.nupv == u8 0)) and (is_fn != 0 or is_vec == 0 or is_back == 0))
                   target = select(use_cyc != 0, ve.cycle_code, ve.code)
                 else if want_fn_rev != 0 and need_rec == 0 then
                   rec_patch_stub_link(si, u8 RL_VE, (ptr void) ve)
@@ -891,6 +940,16 @@ fun emit_rt_resolve () = c.within do
                 g_jit.last_ve = null
                 target = resolve_shared(ref sjs, inplace, is_back, si)
                 dst_ve = g_jit.last_ve
+                if inplace == 0 and si.kind == u8 SK_EDGE and sjs.entry != u8 0 and dst_ve != null and target == dst_ve.code and
+                   (dst_ve.flags & u8 VE_IS_ENTRY) != u8 0 and dst_ve.proto != null and
+                   dst_ve.proto.nupv > u8 0 and dst_ve.proto.nupv <= u8 16 and
+                   dst_ve.proto.vararg == u8 0 and dst_ve.proto.pe_gen == u8 0 and
+                   dst_ve.cycle_code == null and int (dst_ve.loop_ver) < LOOP_MAX_VER and
+                   pe_budget != 0 and jit_tier == 0 and jit_nocycle == 0 and jit_nofacts == 0 and
+                   jit_profile == 0 and g_multithreaded == 0 and is_lazy() != 0 and
+                   qbin_is_recording() == 0 then
+                  fn_rev_si = emit_revisit_stub(dst_ve, target, si.rec_ve, null)
+                end
               end
             else
               if inplace_ok si != 0 then
@@ -926,9 +985,10 @@ fun emit_rt_resolve () = c.within do
             raw.stmt "__atomic_thread_fence(__ATOMIC_RELEASE);"
             if fn_rev_si != null then
               let saved_rec = g_jit.rec_ve; g_jit.rec_ve = null
+              let patch_dst = fn_rev_si.code
               for i in range(0, int (si.nsites)) do
                 let st = stub_get_site(si, i)
-                patch_site(st, target)
+                patch_site(st, patch_dst)
                 stub_site(fn_rev_si, st[0])
               end
               g_jit.rec_ve = saved_rec

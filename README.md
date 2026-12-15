@@ -114,7 +114,7 @@ Quartz source (.qz)
    │                 ├── Tier 0 (`--tier=jit`):    111,035 copy-and-patch x86-64 stencils (498 templates)
    │                 └── Tier 1 (`--tier=interp`): threaded micro-op interpreter from the same semantics
    │
-   └── Version Cycle Closure ──► `L(W)` Wordcode PE & dual-branch (`if guards then NEW else OLD`)
+   └── Version Cycle Closure ──► `H_0` Version-Tree Rebake & curried closure-cycle fusion (`wc_pe.qz`)
                                  guarded composition (`vm/qir/wc_pe.qz`)
 
    (Stack VM: `vm/exec/svm.qz` direct-threads wordcode into 492 `sv_*` handlers (`svm_gen.c`), `--tier=stack`)
@@ -380,6 +380,8 @@ luajit bench/gen_log.lua > /tmp/access.log
 ./quartz examples/forth_direct.qz  # direct-threaded Forth variant
 ./quartz examples/lua_vm.qz        # Lua 5.4.8 bytecode VM (+ examples/lua2qz.qz transpiler)
 ./quartz --no-pe examples/lua55_meta.qz # Lua 5.5.1 .luac bytecode VM (@.freeze/@.stable)
+./quartz examples/monad_vm.qz      # 32-register curried tailcall monad guest VM (6 hot pinned regs + 26 cold bank regs)
+./quartz examples/lua55_monad.qz --bench # Curried tailcall monad Lua 5.5.1 .luac VM (beats C Lua 5.4 on all 5 benches, beats LuaJIT on tbl.x)
 ./quartz examples/quartz_rails.qz  # epoll-actor web framework + pull streams + ImmDB
 ./quartz examples/onebrc.qz        # Pure-Quartz 1BRC actor + tail-call parser
 ./quartz examples/futamura_staged.qz # staged Futamura projection walkthrough
@@ -401,7 +403,7 @@ luajit bench/awfy/run.lua 5        # all 14 AWFY benchmarks: interp, JIT, AOT vs
 See **[docs/README.md](docs/README.md)** for the full index.
 
 ### Architecture
-- **[docs/architecture/QIR_PE.md](docs/architecture/QIR_PE.md)** — Unified QIR PE architecture (`H` / `lower` / `L(W)` / dual-branch guarded cycle composition & recursive feedback loop).
+- **[docs/architecture/QIR_PE.md](docs/architecture/QIR_PE.md)** — Unified QIR PE architecture (`H` / `lower` / `L(W)` / clean `H_0` Version-Tree Rebake, curried closure-cycle fusion, and guarded loop-field promotion).
 - **[docs/architecture/QIR.md](docs/architecture/QIR.md)** — QIR representation, symbolic heap, analysis, and Wordcode lowering.
 - **[docs/architecture/SPEC.md](docs/architecture/SPEC.md)** — Normative QuartzVM & Quartz architecture specification.
 - **[docs/architecture/GC.md](docs/architecture/GC.md)** — Per-actor Immix GC and static `S0`/`S1` scope-stack escape analysis & destination specialization.
@@ -441,7 +443,7 @@ See **[docs/README.md](docs/README.md)** for the full index.
 | `lib/qasm.qz` | Dual-backend zero-string `.qasm` DSL (`qasm.text` -> `.qasm` for `qvm`, `qasm.jit` -> live `@micro` closures) |
 | `vm/main/{quartz,qvm}.qz` | The **Quartz (`quartz`)** CLI (`run` / `emit` / `check` / `lsp`, tier & PE/JIT options, embedded QuartzVM) and standalone **QuartzVM (`quartzvm` / `qvm`)** CLI (no front end linked) |
 | `vm/lang/*.qz` | Modular frontend (`ctx`, `lex`, `parse`, `inst`, `lower`, `scope_alloc`, `regalloc`, `cg_emit`, `cg_stage`, `codegen`, `cg_fn`, `load`, `unit`): flat `grow_vec` compiler on `S0`/`S1`, `BC_HOLE` recovery, `sa_*` escape proof & destination specialization, Option-A pure-op DCE + backward linear-scan register allocator, destination-driven codegen, `@load*` compiler -> `lang.c` |
-| `vm/qir/*.qz` | Unified QIR infrastructure (`qir.qz`), Wordcode registerizer/lowering (`lower.qz`), single `QIR -> QIR` partial evaluator & checker (`pe.qz`), and Wordcode interpreter PE (`L(W)`) + multi-generation guarded cycle composer (`wc_pe.qz`) -> `qir.c` |
+| `vm/qir/*.qz` | Unified QIR infrastructure (`qir.qz`), Wordcode registerizer/lowering (`lower.qz`), single `QIR -> QIR` partial evaluator, checker & guarded loop-field promoter (`pe.qz`), and Wordcode interpreter PE (`L(W)`) + clean `H_0` Version-Tree Rebake & curried closure-cycle composer (`wc_pe.qz`) -> `qir.c` |
 | `vm/jit/*.qz` | LBBV compiler & `.qbin` codec (`ctx`, `state`, `emit`, `vec`, `inline`, `ops`, `ffi`, `sbbv`, `loop`, `qbin`, `rt`, `unit`): orthogonal `(Fact, VVal, PhysReg)` over `js.v[0..10]` with `O(1)` exact refcounts & `verify_js` (`--gc-audit`), `FK_RANGE` symbolic length intervals, Patricia guard trees, `LOC_VVIEW` C-struct views, `KShape`/shape-epoch guards, superinstruction fusion, typed `TraceOp` AVX2+FMA loop vectorization, SysV FFI erasure, eager LBBV AOT (`sbbv.qz`), lazy stubs, and Tier-0/Tier-1 emitters -> `jit.c` |
 | `vm/bc/*.qz` | Unified bytecode builder (`build.qz`), static verifier & liveness (`verify.qz`), `.qasm` arena parser/serializer (`qasm.qz`), and `@micro` Proto builder (`micro.qz`) |
 | `vm/exec/{runtime,svm}.qz` | `runtime.qz` (TLS VM globals `g_vm`, `g_globals`, `g_r7`, `g_vsave` and `preserve_none` asm trampolines `vm_dispatch`, `vm_tailcall_dyn`, `vm_sym_jmp`, `vm_resolve_tramp`, `vm_prof_tramp`) and `svm.qz` (`svm_thread`, `svm_pc_of_ip`, `svm_thread_sym`, `svm_load`) |
