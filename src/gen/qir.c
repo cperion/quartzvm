@@ -9119,7 +9119,7 @@ static QPeSymVal pe_call_known_k(QPeFrame *fr, QPeCallTarget *tgt, QPeSymVal *ar
     if ((all_k != 0) && (g_pe.once != 0) && (g_pe.dyn_depth == 0)) {
       do_inline = (int)((g_pe.bud.call_steps < (int32_t)0) || (g_pe.steps < g_pe.bud.call_steps));
     } else {
-      if (((is_vclo != 0) || (pe_has_spec_reason(args, nargs, upvs, nupv) != 0) || ((g_pe.check_mode != 0) && (nargs > 0))) && (g_pe.inline_d < (int)g_pe.bud.inline_depth) && ((g_pe.bud.call_steps < (int32_t)0) || (g_pe.steps < g_pe.bud.call_steps))) {
+      if (((is_vclo != 0) || (pe_has_spec_reason(args, nargs, upvs, nupv) != 0) || ((g_pe.check_mode != 0) && (nargs > 0)) || ((is_static == 0) && (g_pe.once == 0) && (g_pe.check_mode == 0) && (pq != NULL) && (pq->nnodes <= (uint32_t)48) && ((pq->flags & (uint8_t)PQIR_HAS_LOOP) == (uint8_t)0))) && (g_pe.inline_d < (int)g_pe.bud.inline_depth) && ((g_pe.bud.call_steps < (int32_t)0) || (g_pe.steps < g_pe.bud.call_steps))) {
         int rec_cnt = 0;
         for (int i = 0; i < g_pe.nframes; i++) {
           if (g_pe.frames[i].proto == callee) {

@@ -843,10 +843,250 @@ fun emit_emit () = c.within do
     JIT_SPEC.emit_fusion w n o (JIT_SPEC.FUSION)
   end
 
+  static fun uop_fmt_k_qz(k: u64, is_f: int, buf: ptr char, n: usize): void =
+    if is_f != 0 then
+      var f64 d = 0.0; memcpy(ref d, ref k, sizeof d)
+      void (snprintf(buf, n, "%.17g", d))
+    else if (k >> 48) >= lit(u64, "0xfff8ull") then
+      vm_format(k, buf, n)
+    else if (k >> 32) == u64 0 or (k >> 32) == lit(u64, "0xffffffffull") then
+      void (snprintf(buf, n, "%lld", llong (i64 k)))
+    else if k < lit(u64, "0x0001000000000000ull") then
+      void (snprintf(buf, n, "0x%llx", ullong k))
+    else
+      vm_format(k, buf, n)
+    end
+  end
+
+  static fun uop_print_qz(op: ptr (const PendingOp), is_adapter: int): void =
+    var (arr char 96) nm = zero
+    uop_format(op.id, nm, sizeof nm)
+    var (arr char 48) mn = zero
+    var (arr (arr char 8) 4) a = zero
+    var int na = 0
+    var (ptr char) p = nm
+    var int mi = 0
+    for deref p != char 0 and deref p != char " " and mi < 47 do
+      mn[mi] = deref p; mi = mi + 1; p = p + 1
+    end
+    mn[mi] = char 0
+    for deref p != char 0 and na < 4 do
+      for deref p == char " " or deref p == char "," do p = p + 1 end
+      if deref p == char 0 then break () end
+      var int ai = 0
+      for deref p != char 0 and deref p != char "," and deref p != char " " and ai < 7 do
+        a[na][ai] = deref p; ai = ai + 1; p = p + 1
+      end
+      a[na][ai] = char 0; na = na + 1
+    end
+    let m = int (uop_opmask[op.id])
+    let has_a = (m & OPB_A) != 0
+    let has_b = (m & OPB_B) != 0
+    let has_k = (m & OPB_K) != 0
+    let av = llong (i64 (op.hv[H_A]))
+    let bv = llong (i64 (op.hv[H_B]))
+    var (arr char 64) kb = zero
+    if has_k then
+      let is_f = int (mn[0] == char "X" or mn[0] == char "F")
+      uop_fmt_k_qz(op.hv[H_K64], is_f, kb, sizeof kb)
+    end
+    let pfx = select(is_adapter != 0, "  [adapter] ", "  ")
+    -- Prologue / control / returns
+    if strncmp(mn, "PROLOGUE_", 9) == 0 then fprintf(stderr, "%s-- prologue (%s locals)\n", pfx, mn + 9); return end
+    if strcmp(mn, "PROLOGUE") == 0 then fprintf(stderr, "%s-- prologue (%lld locals)\n", pfx, av); return end
+    if strcmp(mn, "JMP") == 0 then fprintf(stderr, "%sgoto next\n", pfx); return end
+    if strcmp(mn, "RET") == 0 then fprintf(stderr, "%sreturn r0\n", pfx); return end
+    if strcmp(mn, "CALL_STATIC") == 0 then fprintf(stderr, "%scall_static(sp+%lld)\n", pfx, av); return end
+    if strcmp(mn, "TAILCALL_STATIC") == 0 then fprintf(stderr, "%sreturn tailcall_static()\n", pfx); return end
+    if strcmp(mn, "PRINT") == 0 then fprintf(stderr, "%sprint(%s)\n", pfx, a[0]); return end
+    -- Moves & frame slots
+    if strcmp(mn, "MOV_RR") == 0 or strcmp(mn, "FMOV_FF") == 0 or strcmp(mn, "XMOV_FF") == 0 then
+      fprintf(stderr, "%s%s = %s\n", pfx, a[0], a[1]); return
+    end
+    if strcmp(mn, "MOV_IMM") == 0 or strcmp(mn, "FMOV_IMM") == 0 or strcmp(mn, "FMOV_FK") == 0 or strcmp(mn, "XMOV_FK") == 0 then
+      fprintf(stderr, "%s%s = %s\n", pfx, a[0], kb); return
+    end
+    if strncmp(mn, "LOAD_FP_STORE_FP", 16) == 0 then
+      fprintf(stderr, "%sfp[%lld] = fp[%lld]\n", pfx, bv, av); return
+    end
+    if strcmp(mn, "LOAD_FP_GUARD_INT") == 0 then
+      fprintf(stderr, "%s%s = guard_int(fp[%lld])\n", pfx, a[0], av); return
+    end
+    if strncmp(mn, "LOAD_FP", 7) == 0 then
+      fprintf(stderr, "%s%s = fp[%lld]\n", pfx, a[0], av); return
+    end
+    if strncmp(mn, "STORE_FP", 8) == 0 then
+      if has_k then fprintf(stderr, "%sfp[%lld] = %s\n", pfx, av, kb)
+      else fprintf(stderr, "%sfp[%lld] = %s\n", pfx, av, a[0]) end
+      return
+    end
+    -- Boxing & conversions
+    if strcmp(mn, "BOX_INT") == 0 then fprintf(stderr, "%s%s = box_int(%s)\n", pfx, a[0], a[0]); return end
+    if strcmp(mn, "BOX_PTR") == 0 then fprintf(stderr, "%s%s = box_ptr(%s)\n", pfx, a[0], a[0]); return end
+    if strcmp(mn, "BOX_BOOL") == 0 then fprintf(stderr, "%s%s = box_bool(%s)\n", pfx, a[0], a[0]); return end
+    if strcmp(mn, "UNBOX_INT") == 0 then fprintf(stderr, "%s%s = unbox_int(%s)\n", pfx, a[0], a[0]); return end
+    if strcmp(mn, "UNBOX_PTR") == 0 then fprintf(stderr, "%s%s = unbox_ptr(%s)\n", pfx, a[0], a[0]); return end
+    if strcmp(mn, "I2F") == 0 then fprintf(stderr, "%s%s = dbl(%s)\n", pfx, a[0], a[1]); return end
+    if strcmp(mn, "F2I") == 0 then fprintf(stderr, "%s%s = int(%s)\n", pfx, a[0], a[1]); return end
+    if strcmp(mn, "F2G") == 0 then fprintf(stderr, "%s%s = box_dbl(%s)\n", pfx, a[0], a[1]); return end
+    if strcmp(mn, "G2F") == 0 then fprintf(stderr, "%s%s = unbox_dbl(%s)\n", pfx, a[0], a[1]); return end
+    -- Guards
+    if strcmp(mn, "GUARD_INT") == 0 then fprintf(stderr, "%sguard_int(%s)\n", pfx, a[0]); return end
+    if strcmp(mn, "GUARD_DBL") == 0 then fprintf(stderr, "%sguard_dbl(%s)\n", pfx, a[0]); return end
+    if strcmp(mn, "GUARD_SHAPE") == 0 then fprintf(stderr, "%sguard_shape(%s, #%lld)\n", pfx, a[0], av); return end
+    if strcmp(mn, "GUARD_TABLE_SHAPE_UNBOX") == 0 then
+      fprintf(stderr, "%sguard_shape(%s, #%lld); ", pfx, a[0], av)
+      fprintf(stderr, "%s = unbox_ptr(%s)\n", a[0], a[0]); return
+    end
+    if strcmp(mn, "GUARD_SHAPE_K") == 0 then fprintf(stderr, "%sguard_shape(%s, #%lld)\n", pfx, kb, av); return end
+    if strcmp(mn, "GUARD_PROTO") == 0 then fprintf(stderr, "%sguard_proto(%s, %s)\n", pfx, a[0], kb); return end
+    -- 3-op binary arithmetic / bitwise / comparisons
+    if na == 3 then
+      var (ptr (const char)) bop = null
+      if strcmp(mn, "ADD_RR") == 0 or strcmp(mn, "WADD_RR") == 0 or strcmp(mn, "FADD_FFF") == 0 or strcmp(mn, "XADD_FFF") == 0 then bop = "+"
+      else if strcmp(mn, "SUB_RR") == 0 or strcmp(mn, "WSUB_RR") == 0 or strcmp(mn, "FSUB_FFF") == 0 or strcmp(mn, "XSUB_FFF") == 0 then bop = "-"
+      else if strcmp(mn, "MUL_RR") == 0 or strcmp(mn, "WMUL_RR") == 0 or strcmp(mn, "FMUL_FFF") == 0 or strcmp(mn, "XMUL_FFF") == 0 then bop = "*"
+      else if strcmp(mn, "DIV_RR") == 0 or strcmp(mn, "FDIV_FFF") == 0 or strcmp(mn, "XDIV_FFF") == 0 then bop = "/"
+      else if strcmp(mn, "MOD_RR") == 0 then bop = "%"
+      else if strcmp(mn, "BAND_RR") == 0 then bop = "&"
+      else if strcmp(mn, "BOR_RR") == 0 then bop = "|"
+      else if strcmp(mn, "BXOR_RR") == 0 then bop = "^"
+      else if strcmp(mn, "SHL_RR") == 0 then bop = "<<"
+      else if strcmp(mn, "SHR_RR") == 0 then bop = ">>"
+      else if strcmp(mn, "EQ_RR") == 0 or strcmp(mn, "EQ_BITS_RR") == 0 then bop = "=="
+      else if strcmp(mn, "NE_RR") == 0 then bop = "!="
+      else if strcmp(mn, "LT_RR") == 0 then bop = "<"
+      else if strcmp(mn, "LE_RR") == 0 then bop = "<="
+      else if strcmp(mn, "GT_RR") == 0 then bop = ">"
+      else if strcmp(mn, "GE_RR") == 0 then bop = ">="
+      end
+      if bop != null then
+        fprintf(stderr, "%s%s = %s %s %s\n", pfx, a[0], a[1], bop, a[2]); return
+      end
+      if strncmp(mn, "GROW_GET_", 9) == 0 then
+        fprintf(stderr, "%s%s = %s[%s]\n", pfx, a[0], a[1], a[2]); return
+      end
+      if strncmp(mn, "GROW_SET_", 9) == 0 then
+        fprintf(stderr, "%s%s[%s] = %s\n", pfx, a[0], a[1], a[2]); return
+      end
+    end
+    -- 2-op immediate arithmetic / comparisons / float-const ops
+    if na == 2 and has_a and not has_b then
+      var (ptr (const char)) iop = null
+      if strcmp(mn, "ADD_RI") == 0 or strcmp(mn, "WADD_RI") == 0 then iop = "+"
+      else if strcmp(mn, "SUB_RI") == 0 or strcmp(mn, "WSUB_RI") == 0 then iop = "-"
+      else if strcmp(mn, "MUL_RI") == 0 or strcmp(mn, "WMUL_RI") == 0 then iop = "*"
+      else if strcmp(mn, "MOD_RI") == 0 then iop = "%"
+      else if strcmp(mn, "EQ_RI") == 0 then iop = "=="
+      else if strcmp(mn, "NE_RI") == 0 then iop = "!="
+      else if strcmp(mn, "LT_RI") == 0 then iop = "<"
+      else if strcmp(mn, "LE_RI") == 0 then iop = "<="
+      else if strcmp(mn, "GT_RI") == 0 then iop = ">"
+      else if strcmp(mn, "GE_RI") == 0 then iop = ">="
+      end
+      if iop != null then
+        fprintf(stderr, "%s%s = %s %s %lld\n", pfx, a[0], a[1], iop, av); return
+      end
+      if strcmp(mn, "GROW_SET_U8_K") == 0 then
+        fprintf(stderr, "%s%s[%s] = %lld\n", pfx, a[0], a[1], av); return
+      end
+    end
+    if na == 2 and has_k then
+      var (ptr (const char)) fop = null
+      if strcmp(mn, "XADD_FFK") == 0 or strcmp(mn, "FADD_FFK") == 0 then fop = "+"
+      else if strcmp(mn, "XSUB_FFK") == 0 or strcmp(mn, "FSUB_FFK") == 0 then fop = "-"
+      else if strcmp(mn, "XMUL_FFK") == 0 or strcmp(mn, "FMUL_FFK") == 0 then fop = "*"
+      else if strcmp(mn, "XDIV_FFK") == 0 or strcmp(mn, "FDIV_FFK") == 0 then fop = "/"
+      end
+      if fop != null then
+        fprintf(stderr, "%s%s = %s %s %s\n", pfx, a[0], a[1], fop, kb); return
+      end
+    end
+    -- Fused loop step + jump
+    if strcmp(mn, "ADD_RI_JMP") == 0 then fprintf(stderr, "%s%s = %s + %lld; goto loop\n", pfx, a[0], a[0], av); return end
+    if strcmp(mn, "SUB_RI_JMP") == 0 then fprintf(stderr, "%s%s = %s - %lld; goto loop\n", pfx, a[0], a[0], av); return end
+    -- Branches
+    if na == 2 then
+      var (ptr (const char)) cmp2 = null
+      if strcmp(mn, "BEQ_RR") == 0 or strcmp(mn, "FBEQ_FF") == 0 then cmp2 = "=="
+      else if strcmp(mn, "BNE_RR") == 0 or strcmp(mn, "FBNE_FF") == 0 then cmp2 = "!="
+      else if strcmp(mn, "BLT_RR") == 0 or strcmp(mn, "FBLT_FF") == 0 then cmp2 = "<"
+      else if strcmp(mn, "BLE_RR") == 0 or strcmp(mn, "FBLE_FF") == 0 then cmp2 = "<="
+      else if strcmp(mn, "BGT_RR") == 0 or strcmp(mn, "FBGT_FF") == 0 then cmp2 = ">"
+      else if strcmp(mn, "BGE_RR") == 0 or strcmp(mn, "FBGE_FF") == 0 then cmp2 = ">="
+      end
+      if cmp2 != null then
+        fprintf(stderr, "%sif %s %s %s then goto taken end\n", pfx, a[0], cmp2, a[1]); return
+      end
+    end
+    if na == 1 and has_a then
+      var (ptr (const char)) cmp1 = null
+      if strcmp(mn, "BEQ_RI") == 0 then cmp1 = "=="
+      else if strcmp(mn, "BNE_RI") == 0 then cmp1 = "!="
+      else if strcmp(mn, "BLT_RI") == 0 then cmp1 = "<"
+      else if strcmp(mn, "BLE_RI") == 0 then cmp1 = "<="
+      else if strcmp(mn, "BGT_RI") == 0 then cmp1 = ">"
+      else if strcmp(mn, "BGE_RI") == 0 then cmp1 = ">="
+      end
+      if cmp1 != null then
+        fprintf(stderr, "%sif %s %s %lld then goto taken end\n", pfx, a[0], cmp1, av); return
+      end
+      if strcmp(mn, "BR_NTAG") == 0 then
+        fprintf(stderr, "%sif tag(%s) != %lld then goto bail end\n", pfx, a[0], av); return
+      end
+    end
+    if strcmp(mn, "BR_FALSY") == 0 then fprintf(stderr, "%sif not %s then goto taken end\n", pfx, a[0]); return end
+    if strcmp(mn, "BR_TRUTHY") == 0 then fprintf(stderr, "%sif %s then goto taken end\n", pfx, a[0]); return end
+    -- Tables, fields, grow buffers
+    if strcmp(mn, "ALLOC_TABLE") == 0 then fprintf(stderr, "%s%s = {}\n", pfx, a[0]); return end
+    if strcmp(mn, "GET_FIELD") == 0 then fprintf(stderr, "%s%s = %s.@slot[%lld]\n", pfx, a[0], a[1], av); return end
+    if strcmp(mn, "UNBOX_PTR_GET_FIELD") == 0 then
+      fprintf(stderr, "%s%s = unbox_ptr(%s).@slot[%lld]\n", pfx, a[0], a[1], av); return
+    end
+    if strcmp(mn, "GET_FIELD_BNE_RI") == 0 then
+      fprintf(stderr, "%s%s = %s.@slot[%lld]; ", pfx, a[0], a[1], av)
+      fprintf(stderr, "if %s != %lld then goto taken end\n", a[0], bv); return
+    end
+    if strcmp(mn, "GET_FIELD_BEQ_RI") == 0 then
+      fprintf(stderr, "%s%s = %s.@slot[%lld]; ", pfx, a[0], a[1], av)
+      fprintf(stderr, "if %s == %lld then goto taken end\n", a[0], bv); return
+    end
+    if strcmp(mn, "SET_FIELD") == 0 then fprintf(stderr, "%s%s.@slot[%lld] = %s\n", pfx, a[0], av, a[1]); return end
+    if strcmp(mn, "SET_FIELD_ADD") == 0 then
+      fprintf(stderr, "%s%s.@slot[%lld] = %s  -- shape -> #%lld\n", pfx, a[0], av, a[1], bv); return
+    end
+    if strcmp(mn, "GROW_LEN") == 0 then fprintf(stderr, "%s%s = %s.len\n", pfx, a[0], a[1]); return end
+    if strcmp(mn, "GROW_APPEND_U8") == 0 then
+      fprintf(stderr, "%s%s.append(%s, %lld, %lld)\n", pfx, a[0], a[1], av, bv); return
+    end
+    -- Generic fallback: @uop.<name>(args...)
+    fprintf(stderr, "%s@uop.%s(", pfx, mn)
+    var int sep = 0
+    for i in range(0, na) do
+      if sep != 0 then fprintf(stderr, ", ") end
+      fprintf(stderr, "%s", a[i]); sep = 1
+    end
+    if has_a then
+      if sep != 0 then fprintf(stderr, ", ") end
+      fprintf(stderr, "a=%lld", av); sep = 1
+    end
+    if has_b then
+      if sep != 0 then fprintf(stderr, ", ") end
+      fprintf(stderr, "b=%lld", bv); sep = 1
+    end
+    if has_k then
+      if sep != 0 then fprintf(stderr, ", ") end
+      fprintf(stderr, "k=%s", kb)
+    end
+    fprintf(stderr, ")\n")
+  end
+
   fun emit_pending op = c.within do
     var (ptr u8) p = deref (g_jit.ecur)
     if g_jit.emit_target == u8 EMIT_REAL then
-      if jit_trace != 0 then
+      if jit_trace == 2 then
+        uop_print_qz(op, int (g_jit.ecur == ref (g_jit.stub_cur)))
+      else if jit_trace != 0 then
         var (arr char 96) nm = zero
         uop_format(op.id, nm, sizeof nm)
         let m = uop_opmask[op.id]
@@ -2029,14 +2269,21 @@ fun emit_edges () = c.within do
     0
   end
 
+  static fun apply_branch_rn(js: ptr JitState, rn: ptr (const RangeNarrow), is_taken: int): void =
+    if rn == null then return end
+    let fa = select(is_taken != 0, rn.t_fa, rn.f_fa)
+    let fb = select(is_taken != 0, rn.t_fb, rn.f_fb)
+    apply_branch_narrow(js, int (rn.ra), fa, int (rn.rb), fb)
+    if rn.bool_dst1 != u8 0 then
+      let bval = select((is_taken != 0) == (rn.bool_taken != u8 0), V_TRUE, V_FALSE)
+      vval_set(js, ref (js.v[int (rn.bool_dst1) - 1]), v_const bval)
+    end
+  end
+
   static fun advance_branch_state(cx: ptr Ctx, target: u32, npop: int, back: int, rn: ptr (const RangeNarrow), use_taken: int): void =
     let js = cx.js
     for i in range(0, npop) do pop_slot js end
-    if rn != null then
-      let fa = select(use_taken != 0, rn.t_fa, rn.f_fa)
-      let fb = select(use_taken != 0, rn.t_fb, rn.f_fb)
-      apply_branch_narrow(js, int (rn.ra), fa, int (rn.rb), fb)
-    end
+    apply_branch_rn(js, rn, use_taken)
     scrub_vrets(js, proto_ret_live(js.proto, target))
     let lv = live_mask(js, target)
     scrub(js, lv)
@@ -2058,13 +2305,13 @@ fun emit_edges () = c.within do
     let fall_back  = int (fall <= pc)
     var JitState kt = undef; js_copy(ref kt, js)
     for i in range(0, npop) do pop_slot (ref kt) end
-    if rn != null then apply_branch_narrow(ref kt, int (rn.ra), rn.t_fa, int (rn.rb), rn.t_fb) end
+    apply_branch_rn(ref kt, rn, 1)
     prep_branch_edge(ref kt, 0, taken)
 
     if is_unit_region() != 0 and is_analyze() != 0 then
       sbbv_record_edge(ref kt, 1)
       for i in range(0, npop) do pop_slot js end
-      if rn != null then apply_branch_narrow(js, int (rn.ra), rn.f_fa, int (rn.rb), rn.f_fb) end
+      apply_branch_rn(js, rn, 0)
       scrub_vrets(js, proto_ret_live(js.proto, fall))
       let flv = live_mask(js, fall)
       scrub(js, flv)
@@ -2095,7 +2342,7 @@ fun emit_edges () = c.within do
         t_code = g_jit.stub_cur
         var JitState ka = undef; js_copy(ref ka, js)
         for i in range(0, npop) do pop_slot (ref ka) end
-        if rn != null then apply_branch_narrow(ref ka, int (rn.ra), rn.t_fa, int (rn.rb), rn.t_fb) end
+        apply_branch_rn(ref ka, rn, 1)
         var Ctx ca = zero; ca.js = ref ka
         jump_to(ref ca, taken, 1)
       end
@@ -2142,7 +2389,7 @@ fun emit_edges () = c.within do
        jit_nocycle == 0 and jit_nofacts == 0 and jit_profile == 0 and g_multithreaded == 0 and qbin_is_recording() == 0 and
        proto_is_loop_hdr(js.proto, fall) != 0 then
       for i in range(0, npop) do pop_slot js end
-      if rn != null then apply_branch_narrow(js, int (rn.ra), rn.f_fa, int (rn.rb), rn.f_fb) end
+      apply_branch_rn(js, rn, 0)
       jump_to(cx, fall, 1)
       touch_state cx
       return

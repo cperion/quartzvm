@@ -393,6 +393,9 @@ let SHARED_INSPECT_ITEMS = [
   [ usage = "--uops",         desc = "Print residual 3-address micro-ops as compiled",
     kind = "exact", flags = ["--uops"],
     action = fun st v do c.set_ref(st.jit_trace, 1) end ],
+  [ usage = "--uops-qz",      desc = "Print residual micro-ops as registerized Quartz syntax",
+    kind = "exact", flags = ["--uops-qz"],
+    action = fun st v do c.set_ref(st.jit_trace, 2) end ],
   [ usage = "--profile-uops", desc = "Run Tier 1 and print top micro-ops & pairs",
     kind = "exact", flags = ["--profile-uops"],
     action = fun st v do

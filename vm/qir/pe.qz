@@ -3957,7 +3957,9 @@ fun emit_qir_pe () = c.within do
       end
       if all_k != 0 and g_pe.once != 0 and g_pe.dyn_depth == 0 then
         do_inline = int (g_pe.bud.call_steps < i32 0 or g_pe.steps < g_pe.bud.call_steps)
-      else if (is_vclo != 0 or pe_has_spec_reason(args, nargs, upvs, nupv) != 0 or (g_pe.check_mode != 0 and nargs > 0)) and
+      else if (is_vclo != 0 or pe_has_spec_reason(args, nargs, upvs, nupv) != 0 or
+               (g_pe.check_mode != 0 and nargs > 0) or
+               (is_static == 0 and g_pe.once == 0 and g_pe.check_mode == 0 and pq != null and pq.nnodes <= u32 48 and (pq.flags & u8 PQIR_HAS_LOOP) == u8 0)) and
               g_pe.inline_d < int (g_pe.bud.inline_depth) and
               (g_pe.bud.call_steps < i32 0 or g_pe.steps < g_pe.bud.call_steps) then
         var int rec_cnt = 0

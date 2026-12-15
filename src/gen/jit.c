@@ -323,7 +323,8 @@ _Static_assert(sizeof(Fact) == 8, "Fact should be 8 bytes");
 typedef struct RangeNarrow {
   int8_t ra;
   int8_t rb;
-  uint16_t _pad;
+  uint8_t bool_dst1;
+  uint8_t bool_taken;
   Fact t_fa;
   Fact t_fb;
   Fact f_fa;
@@ -1991,6 +1992,8 @@ static inline int is_jmp_res(const PendingOp *p);
 static inline int same_bail(const PendingOp *a, const PendingOp *b);
 static inline int is_tail_fusible(const PendingOp *op);
 static int uop_try_fuse(const PendingOp *w, int n, PendingOp *o);
+static void uop_fmt_k_qz(uint64_t k, int is_f, char *buf, size_t n);
+static void uop_print_qz(const PendingOp *op, int is_adapter);
 static void ubuf_flush(void);
 static uint8_t *tile_h(int id, uint64_t A, uint64_t B, uint64_t C, uint64_t K, uint64_t K2, uint8_t qh);
 static uint8_t *tile(int id, uint64_t A, uint64_t B, uint64_t C, uint64_t K, uint64_t K2);
@@ -2098,6 +2101,7 @@ static void jump_to(Ctx *cx, uint32_t target, int back);
 static int lm_shadow(Proto *p, uint32_t pc, uint32_t target, int heur);
 static void jump_folded(Ctx *cx, uint32_t dest, int back);
 static int taken_backedge_needs_jump(const JitState *kt, uint32_t target);
+static void apply_branch_rn(JitState *js, const RangeNarrow *rn, int is_taken);
 static void advance_branch_state(Ctx *cx, uint32_t target, int npop, int back, const RangeNarrow *rn, int use_taken);
 static void branch_ex(Ctx *cx, int st_id, uint64_t A, int npop, uint32_t taken, uint32_t fall, const RangeNarrow *rn);
 static void branch(Ctx *cx, int st_id, uint64_t A, int npop, uint32_t taken, uint32_t fall);
@@ -11236,6 +11240,487 @@ static int uop_try_fuse(const PendingOp *w, int n, PendingOp *o) {
   return 0;
 }
 
+static void uop_fmt_k_qz(uint64_t k, int is_f, char *buf, size_t n) {
+  if (is_f != 0) {
+    double d = 0.0;
+    memcpy(&d, &k, sizeof(d));
+    (void)snprintf(buf, n, "%.17g", d);
+  } else {
+    if ((k >> 48) >= 0xfff8ull) {
+      vm_format(k, buf, n);
+    } else {
+      if (((k >> 32) == (uint64_t)0) || ((k >> 32) == 0xffffffffull)) {
+        (void)snprintf(buf, n, "%lld", (long long)(int64_t)k);
+      } else {
+        if (k < 0x0001000000000000ull) {
+          (void)snprintf(buf, n, "0x%llx", (unsigned long long)k);
+        } else {
+          vm_format(k, buf, n);
+        }
+      }
+    }
+  }
+}
+
+static void uop_print_qz(const PendingOp *op, int is_adapter) {
+  char nm[96] = {0};
+  uop_format(op->id, nm, sizeof(nm));
+  char mn[48] = {0};
+  char a[4][8] = {0};
+  int na = 0;
+  char *p = nm;
+  int mi = 0;
+  while ((*p != (char)0) && (*p != ' ') && (mi < 47)) {
+    mn[mi] = *p;
+    mi = mi + 1;
+    p = p + 1;
+  }
+  mn[mi] = (char)0;
+  while ((*p != (char)0) && (na < 4)) {
+    while ((*p == ' ') || (*p == ',')) {
+      p = p + 1;
+    }
+    if (*p == (char)0) {
+      break;
+    }
+    int ai = 0;
+    while ((*p != (char)0) && (*p != ',') && (*p != ' ') && (ai < 7)) {
+      a[na][ai] = *p;
+      ai = ai + 1;
+      p = p + 1;
+    }
+    a[na][ai] = (char)0;
+    na = na + 1;
+  }
+  int m = (int)uop_opmask[op->id];
+  bool has_a = (m & OPB_A) != 0;
+  bool has_b = (m & OPB_B) != 0;
+  bool has_k = (m & OPB_K) != 0;
+  long long av = (long long)(int64_t)op->hv[H_A];
+  long long bv = (long long)(int64_t)op->hv[H_B];
+  char kb[64] = {0};
+  if (has_k) {
+    int is_f = (int)((mn[0] == 'X') || (mn[0] == 'F'));
+    uop_fmt_k_qz(op->hv[H_K64], is_f, kb, sizeof(kb));
+  }
+  const char *pfx = (is_adapter != 0) ? "  [adapter] " : "  ";
+  if (strncmp(mn, "PROLOGUE_", 9) == 0) {
+    fprintf(stderr, "%s-- prologue (%s locals)\n", pfx, mn + 9);
+    return;
+  }
+  if (strcmp(mn, "PROLOGUE") == 0) {
+    fprintf(stderr, "%s-- prologue (%lld locals)\n", pfx, av);
+    return;
+  }
+  if (strcmp(mn, "JMP") == 0) {
+    fprintf(stderr, "%sgoto next\n", pfx);
+    return;
+  }
+  if (strcmp(mn, "RET") == 0) {
+    fprintf(stderr, "%sreturn r0\n", pfx);
+    return;
+  }
+  if (strcmp(mn, "CALL_STATIC") == 0) {
+    fprintf(stderr, "%scall_static(sp+%lld)\n", pfx, av);
+    return;
+  }
+  if (strcmp(mn, "TAILCALL_STATIC") == 0) {
+    fprintf(stderr, "%sreturn tailcall_static()\n", pfx);
+    return;
+  }
+  if (strcmp(mn, "PRINT") == 0) {
+    fprintf(stderr, "%sprint(%s)\n", pfx, a[0]);
+    return;
+  }
+  if ((strcmp(mn, "MOV_RR") == 0) || (strcmp(mn, "FMOV_FF") == 0) || (strcmp(mn, "XMOV_FF") == 0)) {
+    fprintf(stderr, "%s%s = %s\n", pfx, a[0], a[1]);
+    return;
+  }
+  if ((strcmp(mn, "MOV_IMM") == 0) || (strcmp(mn, "FMOV_IMM") == 0) || (strcmp(mn, "FMOV_FK") == 0) || (strcmp(mn, "XMOV_FK") == 0)) {
+    fprintf(stderr, "%s%s = %s\n", pfx, a[0], kb);
+    return;
+  }
+  if (strncmp(mn, "LOAD_FP_STORE_FP", 16) == 0) {
+    fprintf(stderr, "%sfp[%lld] = fp[%lld]\n", pfx, bv, av);
+    return;
+  }
+  if (strcmp(mn, "LOAD_FP_GUARD_INT") == 0) {
+    fprintf(stderr, "%s%s = guard_int(fp[%lld])\n", pfx, a[0], av);
+    return;
+  }
+  if (strncmp(mn, "LOAD_FP", 7) == 0) {
+    fprintf(stderr, "%s%s = fp[%lld]\n", pfx, a[0], av);
+    return;
+  }
+  if (strncmp(mn, "STORE_FP", 8) == 0) {
+    if (has_k) {
+      fprintf(stderr, "%sfp[%lld] = %s\n", pfx, av, kb);
+    } else {
+      fprintf(stderr, "%sfp[%lld] = %s\n", pfx, av, a[0]);
+    }
+    return;
+  }
+  if (strcmp(mn, "BOX_INT") == 0) {
+    fprintf(stderr, "%s%s = box_int(%s)\n", pfx, a[0], a[0]);
+    return;
+  }
+  if (strcmp(mn, "BOX_PTR") == 0) {
+    fprintf(stderr, "%s%s = box_ptr(%s)\n", pfx, a[0], a[0]);
+    return;
+  }
+  if (strcmp(mn, "BOX_BOOL") == 0) {
+    fprintf(stderr, "%s%s = box_bool(%s)\n", pfx, a[0], a[0]);
+    return;
+  }
+  if (strcmp(mn, "UNBOX_INT") == 0) {
+    fprintf(stderr, "%s%s = unbox_int(%s)\n", pfx, a[0], a[0]);
+    return;
+  }
+  if (strcmp(mn, "UNBOX_PTR") == 0) {
+    fprintf(stderr, "%s%s = unbox_ptr(%s)\n", pfx, a[0], a[0]);
+    return;
+  }
+  if (strcmp(mn, "I2F") == 0) {
+    fprintf(stderr, "%s%s = dbl(%s)\n", pfx, a[0], a[1]);
+    return;
+  }
+  if (strcmp(mn, "F2I") == 0) {
+    fprintf(stderr, "%s%s = int(%s)\n", pfx, a[0], a[1]);
+    return;
+  }
+  if (strcmp(mn, "F2G") == 0) {
+    fprintf(stderr, "%s%s = box_dbl(%s)\n", pfx, a[0], a[1]);
+    return;
+  }
+  if (strcmp(mn, "G2F") == 0) {
+    fprintf(stderr, "%s%s = unbox_dbl(%s)\n", pfx, a[0], a[1]);
+    return;
+  }
+  if (strcmp(mn, "GUARD_INT") == 0) {
+    fprintf(stderr, "%sguard_int(%s)\n", pfx, a[0]);
+    return;
+  }
+  if (strcmp(mn, "GUARD_DBL") == 0) {
+    fprintf(stderr, "%sguard_dbl(%s)\n", pfx, a[0]);
+    return;
+  }
+  if (strcmp(mn, "GUARD_SHAPE") == 0) {
+    fprintf(stderr, "%sguard_shape(%s, #%lld)\n", pfx, a[0], av);
+    return;
+  }
+  if (strcmp(mn, "GUARD_TABLE_SHAPE_UNBOX") == 0) {
+    fprintf(stderr, "%sguard_shape(%s, #%lld); ", pfx, a[0], av);
+    fprintf(stderr, "%s = unbox_ptr(%s)\n", a[0], a[0]);
+    return;
+  }
+  if (strcmp(mn, "GUARD_SHAPE_K") == 0) {
+    fprintf(stderr, "%sguard_shape(%s, #%lld)\n", pfx, kb, av);
+    return;
+  }
+  if (strcmp(mn, "GUARD_PROTO") == 0) {
+    fprintf(stderr, "%sguard_proto(%s, %s)\n", pfx, a[0], kb);
+    return;
+  }
+  if (na == 3) {
+    const char *bop = NULL;
+    if ((strcmp(mn, "ADD_RR") == 0) || (strcmp(mn, "WADD_RR") == 0) || (strcmp(mn, "FADD_FFF") == 0) || (strcmp(mn, "XADD_FFF") == 0)) {
+      bop = "+";
+    } else {
+      if ((strcmp(mn, "SUB_RR") == 0) || (strcmp(mn, "WSUB_RR") == 0) || (strcmp(mn, "FSUB_FFF") == 0) || (strcmp(mn, "XSUB_FFF") == 0)) {
+        bop = "-";
+      } else {
+        if ((strcmp(mn, "MUL_RR") == 0) || (strcmp(mn, "WMUL_RR") == 0) || (strcmp(mn, "FMUL_FFF") == 0) || (strcmp(mn, "XMUL_FFF") == 0)) {
+          bop = "*";
+        } else {
+          if ((strcmp(mn, "DIV_RR") == 0) || (strcmp(mn, "FDIV_FFF") == 0) || (strcmp(mn, "XDIV_FFF") == 0)) {
+            bop = "/";
+          } else {
+            if (strcmp(mn, "MOD_RR") == 0) {
+              bop = "%";
+            } else {
+              if (strcmp(mn, "BAND_RR") == 0) {
+                bop = "&";
+              } else {
+                if (strcmp(mn, "BOR_RR") == 0) {
+                  bop = "|";
+                } else {
+                  if (strcmp(mn, "BXOR_RR") == 0) {
+                    bop = "^";
+                  } else {
+                    if (strcmp(mn, "SHL_RR") == 0) {
+                      bop = "<<";
+                    } else {
+                      if (strcmp(mn, "SHR_RR") == 0) {
+                        bop = ">>";
+                      } else {
+                        if ((strcmp(mn, "EQ_RR") == 0) || (strcmp(mn, "EQ_BITS_RR") == 0)) {
+                          bop = "==";
+                        } else {
+                          if (strcmp(mn, "NE_RR") == 0) {
+                            bop = "!=";
+                          } else {
+                            if (strcmp(mn, "LT_RR") == 0) {
+                              bop = "<";
+                            } else {
+                              if (strcmp(mn, "LE_RR") == 0) {
+                                bop = "<=";
+                              } else {
+                                if (strcmp(mn, "GT_RR") == 0) {
+                                  bop = ">";
+                                } else {
+                                  if (strcmp(mn, "GE_RR") == 0) {
+                                    bop = ">=";
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    if (bop != NULL) {
+      fprintf(stderr, "%s%s = %s %s %s\n", pfx, a[0], a[1], bop, a[2]);
+      return;
+    }
+    if (strncmp(mn, "GROW_GET_", 9) == 0) {
+      fprintf(stderr, "%s%s = %s[%s]\n", pfx, a[0], a[1], a[2]);
+      return;
+    }
+    if (strncmp(mn, "GROW_SET_", 9) == 0) {
+      fprintf(stderr, "%s%s[%s] = %s\n", pfx, a[0], a[1], a[2]);
+      return;
+    }
+  }
+  if ((na == 2) && has_a && !has_b) {
+    const char *iop = NULL;
+    if ((strcmp(mn, "ADD_RI") == 0) || (strcmp(mn, "WADD_RI") == 0)) {
+      iop = "+";
+    } else {
+      if ((strcmp(mn, "SUB_RI") == 0) || (strcmp(mn, "WSUB_RI") == 0)) {
+        iop = "-";
+      } else {
+        if ((strcmp(mn, "MUL_RI") == 0) || (strcmp(mn, "WMUL_RI") == 0)) {
+          iop = "*";
+        } else {
+          if (strcmp(mn, "MOD_RI") == 0) {
+            iop = "%";
+          } else {
+            if (strcmp(mn, "EQ_RI") == 0) {
+              iop = "==";
+            } else {
+              if (strcmp(mn, "NE_RI") == 0) {
+                iop = "!=";
+              } else {
+                if (strcmp(mn, "LT_RI") == 0) {
+                  iop = "<";
+                } else {
+                  if (strcmp(mn, "LE_RI") == 0) {
+                    iop = "<=";
+                  } else {
+                    if (strcmp(mn, "GT_RI") == 0) {
+                      iop = ">";
+                    } else {
+                      if (strcmp(mn, "GE_RI") == 0) {
+                        iop = ">=";
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    if (iop != NULL) {
+      fprintf(stderr, "%s%s = %s %s %lld\n", pfx, a[0], a[1], iop, av);
+      return;
+    }
+    if (strcmp(mn, "GROW_SET_U8_K") == 0) {
+      fprintf(stderr, "%s%s[%s] = %lld\n", pfx, a[0], a[1], av);
+      return;
+    }
+  }
+  if ((na == 2) && has_k) {
+    const char *fop = NULL;
+    if ((strcmp(mn, "XADD_FFK") == 0) || (strcmp(mn, "FADD_FFK") == 0)) {
+      fop = "+";
+    } else {
+      if ((strcmp(mn, "XSUB_FFK") == 0) || (strcmp(mn, "FSUB_FFK") == 0)) {
+        fop = "-";
+      } else {
+        if ((strcmp(mn, "XMUL_FFK") == 0) || (strcmp(mn, "FMUL_FFK") == 0)) {
+          fop = "*";
+        } else {
+          if ((strcmp(mn, "XDIV_FFK") == 0) || (strcmp(mn, "FDIV_FFK") == 0)) {
+            fop = "/";
+          }
+        }
+      }
+    }
+    if (fop != NULL) {
+      fprintf(stderr, "%s%s = %s %s %s\n", pfx, a[0], a[1], fop, kb);
+      return;
+    }
+  }
+  if (strcmp(mn, "ADD_RI_JMP") == 0) {
+    fprintf(stderr, "%s%s = %s + %lld; goto loop\n", pfx, a[0], a[0], av);
+    return;
+  }
+  if (strcmp(mn, "SUB_RI_JMP") == 0) {
+    fprintf(stderr, "%s%s = %s - %lld; goto loop\n", pfx, a[0], a[0], av);
+    return;
+  }
+  if (na == 2) {
+    const char *cmp2 = NULL;
+    if ((strcmp(mn, "BEQ_RR") == 0) || (strcmp(mn, "FBEQ_FF") == 0)) {
+      cmp2 = "==";
+    } else {
+      if ((strcmp(mn, "BNE_RR") == 0) || (strcmp(mn, "FBNE_FF") == 0)) {
+        cmp2 = "!=";
+      } else {
+        if ((strcmp(mn, "BLT_RR") == 0) || (strcmp(mn, "FBLT_FF") == 0)) {
+          cmp2 = "<";
+        } else {
+          if ((strcmp(mn, "BLE_RR") == 0) || (strcmp(mn, "FBLE_FF") == 0)) {
+            cmp2 = "<=";
+          } else {
+            if ((strcmp(mn, "BGT_RR") == 0) || (strcmp(mn, "FBGT_FF") == 0)) {
+              cmp2 = ">";
+            } else {
+              if ((strcmp(mn, "BGE_RR") == 0) || (strcmp(mn, "FBGE_FF") == 0)) {
+                cmp2 = ">=";
+              }
+            }
+          }
+        }
+      }
+    }
+    if (cmp2 != NULL) {
+      fprintf(stderr, "%sif %s %s %s then goto taken end\n", pfx, a[0], cmp2, a[1]);
+      return;
+    }
+  }
+  if ((na == 1) && has_a) {
+    const char *cmp1 = NULL;
+    if (strcmp(mn, "BEQ_RI") == 0) {
+      cmp1 = "==";
+    } else {
+      if (strcmp(mn, "BNE_RI") == 0) {
+        cmp1 = "!=";
+      } else {
+        if (strcmp(mn, "BLT_RI") == 0) {
+          cmp1 = "<";
+        } else {
+          if (strcmp(mn, "BLE_RI") == 0) {
+            cmp1 = "<=";
+          } else {
+            if (strcmp(mn, "BGT_RI") == 0) {
+              cmp1 = ">";
+            } else {
+              if (strcmp(mn, "BGE_RI") == 0) {
+                cmp1 = ">=";
+              }
+            }
+          }
+        }
+      }
+    }
+    if (cmp1 != NULL) {
+      fprintf(stderr, "%sif %s %s %lld then goto taken end\n", pfx, a[0], cmp1, av);
+      return;
+    }
+    if (strcmp(mn, "BR_NTAG") == 0) {
+      fprintf(stderr, "%sif tag(%s) != %lld then goto bail end\n", pfx, a[0], av);
+      return;
+    }
+  }
+  if (strcmp(mn, "BR_FALSY") == 0) {
+    fprintf(stderr, "%sif not %s then goto taken end\n", pfx, a[0]);
+    return;
+  }
+  if (strcmp(mn, "BR_TRUTHY") == 0) {
+    fprintf(stderr, "%sif %s then goto taken end\n", pfx, a[0]);
+    return;
+  }
+  if (strcmp(mn, "ALLOC_TABLE") == 0) {
+    fprintf(stderr, "%s%s = {}\n", pfx, a[0]);
+    return;
+  }
+  if (strcmp(mn, "GET_FIELD") == 0) {
+    fprintf(stderr, "%s%s = %s.@slot[%lld]\n", pfx, a[0], a[1], av);
+    return;
+  }
+  if (strcmp(mn, "UNBOX_PTR_GET_FIELD") == 0) {
+    fprintf(stderr, "%s%s = unbox_ptr(%s).@slot[%lld]\n", pfx, a[0], a[1], av);
+    return;
+  }
+  if (strcmp(mn, "GET_FIELD_BNE_RI") == 0) {
+    fprintf(stderr, "%s%s = %s.@slot[%lld]; ", pfx, a[0], a[1], av);
+    fprintf(stderr, "if %s != %lld then goto taken end\n", a[0], bv);
+    return;
+  }
+  if (strcmp(mn, "GET_FIELD_BEQ_RI") == 0) {
+    fprintf(stderr, "%s%s = %s.@slot[%lld]; ", pfx, a[0], a[1], av);
+    fprintf(stderr, "if %s == %lld then goto taken end\n", a[0], bv);
+    return;
+  }
+  if (strcmp(mn, "SET_FIELD") == 0) {
+    fprintf(stderr, "%s%s.@slot[%lld] = %s\n", pfx, a[0], av, a[1]);
+    return;
+  }
+  if (strcmp(mn, "SET_FIELD_ADD") == 0) {
+    fprintf(stderr, "%s%s.@slot[%lld] = %s  -- shape -> #%lld\n", pfx, a[0], av, a[1], bv);
+    return;
+  }
+  if (strcmp(mn, "GROW_LEN") == 0) {
+    fprintf(stderr, "%s%s = %s.len\n", pfx, a[0], a[1]);
+    return;
+  }
+  if (strcmp(mn, "GROW_APPEND_U8") == 0) {
+    fprintf(stderr, "%s%s.append(%s, %lld, %lld)\n", pfx, a[0], a[1], av, bv);
+    return;
+  }
+  fprintf(stderr, "%s@uop.%s(", pfx, mn);
+  int sep = 0;
+  for (int i = 0; i < na; i++) {
+    if (sep != 0) {
+      fprintf(stderr, ", ");
+    }
+    fprintf(stderr, "%s", a[i]);
+    sep = 1;
+  }
+  if (has_a) {
+    if (sep != 0) {
+      fprintf(stderr, ", ");
+    }
+    fprintf(stderr, "a=%lld", av);
+    sep = 1;
+  }
+  if (has_b) {
+    if (sep != 0) {
+      fprintf(stderr, ", ");
+    }
+    fprintf(stderr, "b=%lld", bv);
+    sep = 1;
+  }
+  if (has_k) {
+    if (sep != 0) {
+      fprintf(stderr, ", ");
+    }
+    fprintf(stderr, "k=%s", kb);
+  }
+  fprintf(stderr, ")\n");
+}
+
 static void ubuf_flush(void) {
   if (g_jit.emit_target != (uint8_t)EMIT_REAL) {
     g_jit.unbuf = 0;
@@ -11252,23 +11737,27 @@ static void ubuf_flush(void) {
       f.pc = g_jit.ubuf[g_jit.uhead].pc;
       uint8_t *p = *g_jit.ecur;
       if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
-        if (jit_trace != 0) {
-          char nm[96] = {0};
-          uop_format((&f)->id, nm, sizeof(nm));
-          const uint8_t m = uop_opmask[(&f)->id];
-          char ops[160] = "";
-          if (((int)m & OPB_A) != 0) {
-            snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " A=%lld", (long long)(int64_t)(&f)->hv[H_A]);
+        if (jit_trace == 2) {
+          uop_print_qz(&f, (int)(g_jit.ecur == &g_jit.stub_cur));
+        } else {
+          if (jit_trace != 0) {
+            char nm[96] = {0};
+            uop_format((&f)->id, nm, sizeof(nm));
+            const uint8_t m = uop_opmask[(&f)->id];
+            char ops[160] = "";
+            if (((int)m & OPB_A) != 0) {
+              snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " A=%lld", (long long)(int64_t)(&f)->hv[H_A]);
+            }
+            if (((int)m & OPB_B) != 0) {
+              snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " B=%lld", (long long)(int64_t)(&f)->hv[H_B]);
+            }
+            if (((int)m & OPB_K) != 0) {
+              char vb[48] = {0};
+              vm_format((&f)->hv[H_K64], vb, sizeof(vb));
+              snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " K=%s", vb);
+            }
+            fprintf(stderr, "  %s %-26s%s\n", (g_jit.ecur == &g_jit.stub_cur) ? "[adapter]" : "", nm, ops);
           }
-          if (((int)m & OPB_B) != 0) {
-            snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " B=%lld", (long long)(int64_t)(&f)->hv[H_B]);
-          }
-          if (((int)m & OPB_K) != 0) {
-            char vb[48] = {0};
-            vm_format((&f)->hv[H_K64], vb, sizeof(vb));
-            snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " K=%s", vb);
-          }
-          fprintf(stderr, "  %s %-26s%s\n", (g_jit.ecur == &g_jit.stub_cur) ? "[adapter]" : "", nm, ops);
         }
         if (g_jit.cur_frames_n != (uint8_t)0) {
           g_jit.cur_frames[0].pc = (&f)->pc;
@@ -11706,23 +12195,27 @@ static void ubuf_flush(void) {
       k = 1;
       uint8_t *p = *g_jit.ecur;
       if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
-        if (jit_trace != 0) {
-          char nm[96] = {0};
-          uop_format((&g_jit.ubuf[g_jit.uhead])->id, nm, sizeof(nm));
-          const uint8_t m = uop_opmask[(&g_jit.ubuf[g_jit.uhead])->id];
-          char ops[160] = "";
-          if (((int)m & OPB_A) != 0) {
-            snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " A=%lld", (long long)(int64_t)(&g_jit.ubuf[g_jit.uhead])->hv[H_A]);
+        if (jit_trace == 2) {
+          uop_print_qz(&g_jit.ubuf[g_jit.uhead], (int)(g_jit.ecur == &g_jit.stub_cur));
+        } else {
+          if (jit_trace != 0) {
+            char nm[96] = {0};
+            uop_format((&g_jit.ubuf[g_jit.uhead])->id, nm, sizeof(nm));
+            const uint8_t m = uop_opmask[(&g_jit.ubuf[g_jit.uhead])->id];
+            char ops[160] = "";
+            if (((int)m & OPB_A) != 0) {
+              snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " A=%lld", (long long)(int64_t)(&g_jit.ubuf[g_jit.uhead])->hv[H_A]);
+            }
+            if (((int)m & OPB_B) != 0) {
+              snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " B=%lld", (long long)(int64_t)(&g_jit.ubuf[g_jit.uhead])->hv[H_B]);
+            }
+            if (((int)m & OPB_K) != 0) {
+              char vb[48] = {0};
+              vm_format((&g_jit.ubuf[g_jit.uhead])->hv[H_K64], vb, sizeof(vb));
+              snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " K=%s", vb);
+            }
+            fprintf(stderr, "  %s %-26s%s\n", (g_jit.ecur == &g_jit.stub_cur) ? "[adapter]" : "", nm, ops);
           }
-          if (((int)m & OPB_B) != 0) {
-            snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " B=%lld", (long long)(int64_t)(&g_jit.ubuf[g_jit.uhead])->hv[H_B]);
-          }
-          if (((int)m & OPB_K) != 0) {
-            char vb[48] = {0};
-            vm_format((&g_jit.ubuf[g_jit.uhead])->hv[H_K64], vb, sizeof(vb));
-            snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " K=%s", vb);
-          }
-          fprintf(stderr, "  %s %-26s%s\n", (g_jit.ecur == &g_jit.stub_cur) ? "[adapter]" : "", nm, ops);
         }
         if (g_jit.cur_frames_n != (uint8_t)0) {
           g_jit.cur_frames[0].pc = (&g_jit.ubuf[g_jit.uhead])->pc;
@@ -12182,23 +12675,27 @@ static uint8_t *tile_h(int id, uint64_t A, uint64_t B, uint64_t C, uint64_t K, u
     op.hv[H_K64B] = K2;
     uint8_t *p = *g_jit.ecur;
     if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
-      if (jit_trace != 0) {
-        char nm[96] = {0};
-        uop_format((&op)->id, nm, sizeof(nm));
-        const uint8_t m = uop_opmask[(&op)->id];
-        char ops[160] = "";
-        if (((int)m & OPB_A) != 0) {
-          snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " A=%lld", (long long)(int64_t)(&op)->hv[H_A]);
+      if (jit_trace == 2) {
+        uop_print_qz(&op, (int)(g_jit.ecur == &g_jit.stub_cur));
+      } else {
+        if (jit_trace != 0) {
+          char nm[96] = {0};
+          uop_format((&op)->id, nm, sizeof(nm));
+          const uint8_t m = uop_opmask[(&op)->id];
+          char ops[160] = "";
+          if (((int)m & OPB_A) != 0) {
+            snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " A=%lld", (long long)(int64_t)(&op)->hv[H_A]);
+          }
+          if (((int)m & OPB_B) != 0) {
+            snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " B=%lld", (long long)(int64_t)(&op)->hv[H_B]);
+          }
+          if (((int)m & OPB_K) != 0) {
+            char vb[48] = {0};
+            vm_format((&op)->hv[H_K64], vb, sizeof(vb));
+            snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " K=%s", vb);
+          }
+          fprintf(stderr, "  %s %-26s%s\n", (g_jit.ecur == &g_jit.stub_cur) ? "[adapter]" : "", nm, ops);
         }
-        if (((int)m & OPB_B) != 0) {
-          snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " B=%lld", (long long)(int64_t)(&op)->hv[H_B]);
-        }
-        if (((int)m & OPB_K) != 0) {
-          char vb[48] = {0};
-          vm_format((&op)->hv[H_K64], vb, sizeof(vb));
-          snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " K=%s", vb);
-        }
-        fprintf(stderr, "  %s %-26s%s\n", (g_jit.ecur == &g_jit.stub_cur) ? "[adapter]" : "", nm, ops);
       }
       if (g_jit.cur_frames_n != (uint8_t)0) {
         g_jit.cur_frames[0].pc = (&op)->pc;
@@ -12642,23 +13139,27 @@ static uint8_t *tile_h(int id, uint64_t A, uint64_t B, uint64_t C, uint64_t K, u
       f.pc = g_jit.ubuf[g_jit.uhead].pc;
       uint8_t *p = *g_jit.ecur;
       if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
-        if (jit_trace != 0) {
-          char nm[96] = {0};
-          uop_format((&f)->id, nm, sizeof(nm));
-          const uint8_t m = uop_opmask[(&f)->id];
-          char ops[160] = "";
-          if (((int)m & OPB_A) != 0) {
-            snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " A=%lld", (long long)(int64_t)(&f)->hv[H_A]);
+        if (jit_trace == 2) {
+          uop_print_qz(&f, (int)(g_jit.ecur == &g_jit.stub_cur));
+        } else {
+          if (jit_trace != 0) {
+            char nm[96] = {0};
+            uop_format((&f)->id, nm, sizeof(nm));
+            const uint8_t m = uop_opmask[(&f)->id];
+            char ops[160] = "";
+            if (((int)m & OPB_A) != 0) {
+              snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " A=%lld", (long long)(int64_t)(&f)->hv[H_A]);
+            }
+            if (((int)m & OPB_B) != 0) {
+              snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " B=%lld", (long long)(int64_t)(&f)->hv[H_B]);
+            }
+            if (((int)m & OPB_K) != 0) {
+              char vb[48] = {0};
+              vm_format((&f)->hv[H_K64], vb, sizeof(vb));
+              snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " K=%s", vb);
+            }
+            fprintf(stderr, "  %s %-26s%s\n", (g_jit.ecur == &g_jit.stub_cur) ? "[adapter]" : "", nm, ops);
           }
-          if (((int)m & OPB_B) != 0) {
-            snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " B=%lld", (long long)(int64_t)(&f)->hv[H_B]);
-          }
-          if (((int)m & OPB_K) != 0) {
-            char vb[48] = {0};
-            vm_format((&f)->hv[H_K64], vb, sizeof(vb));
-            snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " K=%s", vb);
-          }
-          fprintf(stderr, "  %s %-26s%s\n", (g_jit.ecur == &g_jit.stub_cur) ? "[adapter]" : "", nm, ops);
         }
         if (g_jit.cur_frames_n != (uint8_t)0) {
           g_jit.cur_frames[0].pc = (&f)->pc;
@@ -13096,23 +13597,27 @@ static uint8_t *tile_h(int id, uint64_t A, uint64_t B, uint64_t C, uint64_t K, u
       k = 1;
       uint8_t *p = *g_jit.ecur;
       if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
-        if (jit_trace != 0) {
-          char nm[96] = {0};
-          uop_format((&g_jit.ubuf[g_jit.uhead])->id, nm, sizeof(nm));
-          const uint8_t m = uop_opmask[(&g_jit.ubuf[g_jit.uhead])->id];
-          char ops[160] = "";
-          if (((int)m & OPB_A) != 0) {
-            snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " A=%lld", (long long)(int64_t)(&g_jit.ubuf[g_jit.uhead])->hv[H_A]);
+        if (jit_trace == 2) {
+          uop_print_qz(&g_jit.ubuf[g_jit.uhead], (int)(g_jit.ecur == &g_jit.stub_cur));
+        } else {
+          if (jit_trace != 0) {
+            char nm[96] = {0};
+            uop_format((&g_jit.ubuf[g_jit.uhead])->id, nm, sizeof(nm));
+            const uint8_t m = uop_opmask[(&g_jit.ubuf[g_jit.uhead])->id];
+            char ops[160] = "";
+            if (((int)m & OPB_A) != 0) {
+              snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " A=%lld", (long long)(int64_t)(&g_jit.ubuf[g_jit.uhead])->hv[H_A]);
+            }
+            if (((int)m & OPB_B) != 0) {
+              snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " B=%lld", (long long)(int64_t)(&g_jit.ubuf[g_jit.uhead])->hv[H_B]);
+            }
+            if (((int)m & OPB_K) != 0) {
+              char vb[48] = {0};
+              vm_format((&g_jit.ubuf[g_jit.uhead])->hv[H_K64], vb, sizeof(vb));
+              snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " K=%s", vb);
+            }
+            fprintf(stderr, "  %s %-26s%s\n", (g_jit.ecur == &g_jit.stub_cur) ? "[adapter]" : "", nm, ops);
           }
-          if (((int)m & OPB_B) != 0) {
-            snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " B=%lld", (long long)(int64_t)(&g_jit.ubuf[g_jit.uhead])->hv[H_B]);
-          }
-          if (((int)m & OPB_K) != 0) {
-            char vb[48] = {0};
-            vm_format((&g_jit.ubuf[g_jit.uhead])->hv[H_K64], vb, sizeof(vb));
-            snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " K=%s", vb);
-          }
-          fprintf(stderr, "  %s %-26s%s\n", (g_jit.ecur == &g_jit.stub_cur) ? "[adapter]" : "", nm, ops);
         }
         if (g_jit.cur_frames_n != (uint8_t)0) {
           g_jit.cur_frames[0].pc = (&g_jit.ubuf[g_jit.uhead])->pc;
@@ -13665,23 +14170,27 @@ static Site emit_jmp(const void *target) {
     op.t_code = target;
     uint8_t *p = *g_jit.ecur;
     if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
-      if (jit_trace != 0) {
-        char nm[96] = {0};
-        uop_format((&op)->id, nm, sizeof(nm));
-        const uint8_t m = uop_opmask[(&op)->id];
-        char ops[160] = "";
-        if (((int)m & OPB_A) != 0) {
-          snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " A=%lld", (long long)(int64_t)(&op)->hv[H_A]);
+      if (jit_trace == 2) {
+        uop_print_qz(&op, (int)(g_jit.ecur == &g_jit.stub_cur));
+      } else {
+        if (jit_trace != 0) {
+          char nm[96] = {0};
+          uop_format((&op)->id, nm, sizeof(nm));
+          const uint8_t m = uop_opmask[(&op)->id];
+          char ops[160] = "";
+          if (((int)m & OPB_A) != 0) {
+            snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " A=%lld", (long long)(int64_t)(&op)->hv[H_A]);
+          }
+          if (((int)m & OPB_B) != 0) {
+            snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " B=%lld", (long long)(int64_t)(&op)->hv[H_B]);
+          }
+          if (((int)m & OPB_K) != 0) {
+            char vb[48] = {0};
+            vm_format((&op)->hv[H_K64], vb, sizeof(vb));
+            snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " K=%s", vb);
+          }
+          fprintf(stderr, "  %s %-26s%s\n", (g_jit.ecur == &g_jit.stub_cur) ? "[adapter]" : "", nm, ops);
         }
-        if (((int)m & OPB_B) != 0) {
-          snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " B=%lld", (long long)(int64_t)(&op)->hv[H_B]);
-        }
-        if (((int)m & OPB_K) != 0) {
-          char vb[48] = {0};
-          vm_format((&op)->hv[H_K64], vb, sizeof(vb));
-          snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " K=%s", vb);
-        }
-        fprintf(stderr, "  %s %-26s%s\n", (g_jit.ecur == &g_jit.stub_cur) ? "[adapter]" : "", nm, ops);
       }
       if (g_jit.cur_frames_n != (uint8_t)0) {
         g_jit.cur_frames[0].pc = (&op)->pc;
@@ -20214,17 +20723,26 @@ static int taken_backedge_needs_jump(const JitState *kt, uint32_t target) {
   return 0;
 }
 
+static void apply_branch_rn(JitState *js, const RangeNarrow *rn, int is_taken) {
+  if (rn == NULL) {
+    return;
+  }
+  Fact fa = (is_taken != 0) ? rn->t_fa : rn->f_fa;
+  Fact fb = (is_taken != 0) ? rn->t_fb : rn->f_fb;
+  apply_branch_narrow(js, (int)rn->ra, fa, (int)rn->rb, fb);
+  if (rn->bool_dst1 != (uint8_t)0) {
+    Val bval = (is_taken != 0 == (rn->bool_taken != (uint8_t)0)) ? V_TRUE : V_FALSE;
+    vval_set(js, &js->v[(int)rn->bool_dst1 - 1], v_const(bval));
+  }
+}
+
 static void advance_branch_state(Ctx *cx, uint32_t target, int npop, int back, const RangeNarrow *rn, int use_taken) {
   JitState *js = cx->js;
   for (int i = 0; i < npop; i++) {
     js->depth = js->depth - (uint8_t)1;
     vval_set(js, &js->v[(int)REG_T0 + (int)js->depth], v_dead());
   }
-  if (rn != NULL) {
-    Fact fa = (use_taken != 0) ? rn->t_fa : rn->f_fa;
-    Fact fb = (use_taken != 0) ? rn->t_fb : rn->f_fb;
-    apply_branch_narrow(js, (int)rn->ra, fa, (int)rn->rb, fb);
-  }
+  apply_branch_rn(js, rn, use_taken);
   if (js->last_nrets >= (int8_t)0) {
     if ((((js->proto != NULL) && (js->proto->code != NULL) && (js->proto->ret_live != NULL) && (target < js->proto->ncode)) ? js->proto->ret_live[target] : (uint8_t)0) == (uint8_t)0) {
       if (js->last_nrets >= (int8_t)2) {
@@ -20302,9 +20820,7 @@ static void branch_ex(Ctx *cx, int st_id, uint64_t A, int npop, uint32_t taken, 
     (&kt)->depth = (&kt)->depth - (uint8_t)1;
     vval_set(&kt, &(&kt)->v[(int)REG_T0 + (int)(&kt)->depth], v_dead());
   }
-  if (rn != NULL) {
-    apply_branch_narrow(&kt, (int)rn->ra, rn->t_fa, (int)rn->rb, rn->t_fb);
-  }
+  apply_branch_rn(&kt, rn, 1);
   for (int i = 0; i < 0; i++) {
     (&kt)->depth = (&kt)->depth - (uint8_t)1;
     vval_set(&kt, &(&kt)->v[(int)REG_T0 + (int)(&kt)->depth], v_dead());
@@ -20353,9 +20869,7 @@ static void branch_ex(Ctx *cx, int st_id, uint64_t A, int npop, uint32_t taken, 
       js->depth = js->depth - (uint8_t)1;
       vval_set(js, &js->v[(int)REG_T0 + (int)js->depth], v_dead());
     }
-    if (rn != NULL) {
-      apply_branch_narrow(js, (int)rn->ra, rn->f_fa, (int)rn->rb, rn->f_fb);
-    }
+    apply_branch_rn(js, rn, 0);
     if (js->last_nrets >= (int8_t)0) {
       if ((((js->proto != NULL) && (js->proto->code != NULL) && (js->proto->ret_live != NULL) && (fall < js->proto->ncode)) ? js->proto->ret_live[fall] : (uint8_t)0) == (uint8_t)0) {
         if (js->last_nrets >= (int8_t)2) {
@@ -20443,9 +20957,7 @@ static void branch_ex(Ctx *cx, int st_id, uint64_t A, int npop, uint32_t taken, 
         (&ka)->depth = (&ka)->depth - (uint8_t)1;
         vval_set(&ka, &(&ka)->v[(int)REG_T0 + (int)(&ka)->depth], v_dead());
       }
-      if (rn != NULL) {
-        apply_branch_narrow(&ka, (int)rn->ra, rn->t_fa, (int)rn->rb, rn->t_fb);
-      }
+      apply_branch_rn(&ka, rn, 1);
       Ctx ca = {0};
       ca.js = &ka;
       jump_to(&ca, taken, 1);
@@ -20602,9 +21114,7 @@ static void branch_ex(Ctx *cx, int st_id, uint64_t A, int npop, uint32_t taken, 
       js->depth = js->depth - (uint8_t)1;
       vval_set(js, &js->v[(int)REG_T0 + (int)js->depth], v_dead());
     }
-    if (rn != NULL) {
-      apply_branch_narrow(js, (int)rn->ra, rn->f_fa, (int)rn->rb, rn->f_fb);
-    }
+    apply_branch_rn(js, rn, 0);
     jump_to(cx, fall, 1);
     Ctx *cp = (Ctx *)cx;
     if (cp != NULL) {
@@ -33579,7 +34089,18 @@ static void compile_step(Ctx *c) {
     }
     case CLS_PUSH_L: {
       js->depth = js->depth + (uint8_t)1;
-      load_local(c, REG_T0 + (int)js->depth - 1 - 0, (uint32_t)ins.a);
+      uint32_t li = (uint32_t)ins.a;
+      int lazy_fp = 0;
+      if ((jit_nofacts == 0) && (li < (uint32_t)NLOC) && (js->loc[li].loc == (uint8_t)LOC_FP) && (js->loc[li].fact.kind == (uint8_t)FK_SHAPE) && (next < P->ncode) && (P->leader[next] == (uint8_t)0)) {
+        Ins nx = bc_decode(P->code, next);
+        if ((int)bc_info[nx.op].cls == CLS_GETF) {
+          vval_set(js, &js->v[REG_T0 + (int)js->depth - 1 - 0], js->loc[li]);
+          lazy_fp = 1;
+        }
+      }
+      if (lazy_fp == 0) {
+        load_local(c, REG_T0 + (int)js->depth - 1 - 0, li);
+      }
       break;
     }
     case CLS_PUSH_I: {
@@ -33803,6 +34324,8 @@ static void compile_step(Ctx *c) {
                 RangeNarrow rn = {0};
                 rn.ra = (int8_t)ra;
                 rn.rb = (int8_t)rb;
+                rn.bool_dst1 = (uint8_t)0;
+                rn.bool_taken = (uint8_t)(int)(ncls == CLS_JT);
                 range_narrow_cmp(cc, fa, fb, &rn.t_fa, &rn.t_fb);
                 range_narrow_cmp(prim_ineg(cc), fa, fb, &rn.f_fa, &rn.f_fb);
                 branch_ex(c, st_id, A, npop, (uint32_t)((int64_t)after + (int64_t)nx.a), after, &rn);
@@ -33855,7 +34378,7 @@ static void compile_step(Ctx *c) {
           }
           done = 1;
         } else {
-          if ((ncls == CLS_POP_R) && (prim_cmp[p] == (uint8_t)0) && (p != PRIM_CONCAT)) {
+          if ((prim_cmp[p] != (uint8_t)0) && (ncls == CLS_POP_R)) {
             int res = 0;
             if (jit_nofacts == 0) {
               const VVal *v = (const VVal *)&js_1->v[a];
@@ -33898,16 +34421,314 @@ static void compile_step(Ctx *c) {
               }
             }
             int tb = res_1;
-            if (!((js_1->v[a].loc == (uint8_t)LOC_CONST) && (js_1->v[b].loc == (uint8_t)LOC_CONST)) && ((ta == TG_INT) || (ta == TG_DBL)) && ((tb == TG_INT) || (tb == TG_DBL))) {
-              int kb = (int)nx.k;
-              if (vpeek_phys(js_1, kb, (int)((ta == TG_DBL) || (tb == TG_DBL) || (c->force_dbl != 0)), a) >= 0) {
-                uint32_t after_pop = next + (uint32_t)nx.len;
-                prim2(c, p, (PrimDst){ .dst = (uint8_t)kb, .pop_from = (uint8_t)a, ._pad = (uint16_t)0, .next = after_pop }, a, b, (uint64_t)0);
-                if ((c->ended == 0) && (c->jumped == 0)) {
-                  js_1->pc = after_pop;
-                  c->jumped = 1;
+            if (((ta == TG_INT) && (tb == TG_INT)) || ((ta == TG_DBL) && (tb == TG_DBL))) {
+              uint32_t n2 = next + (uint32_t)nx.len;
+              if ((n2 < P_1->ncode) && (P_1->leader[n2] == (uint8_t)0)) {
+                Ins nx2 = bc_decode(P_1->code, n2);
+                if (((int)bc_info[nx2.op].cls == CLS_PUSH_R) && (nx2.k == nx.k)) {
+                  uint32_t n3 = n2 + (uint32_t)nx2.len;
+                  if ((n3 < P_1->ncode) && (P_1->leader[n3] == (uint8_t)0)) {
+                    Ins nx3 = bc_decode(P_1->code, n3);
+                    int ncls3 = (int)bc_info[nx3.op].cls;
+                    if ((ncls3 == CLS_JF) || (ncls3 == CLS_JT)) {
+                      uint32_t after = n3 + (uint32_t)nx3.len;
+                      JitState *js_2 = c->js;
+                      int a_1 = REG_T0 + (int)js_2->depth - 1 - 1;
+                      int b_1 = REG_T0 + (int)js_2->depth - 1 - 0;
+                      int aconst0 = (int)(js_2->v[a_1].loc == (uint8_t)LOC_CONST);
+                      int bconst0 = (int)(js_2->v[b_1].loc == (uint8_t)LOC_CONST);
+                      Val av0 = js_2->v[a_1].kval;
+                      Val bv0 = js_2->v[b_1].kval;
+                      int eq_ne = (int)((p == PRIM_EQ) || (p == PRIM_NE));
+                      int res_2 = 0;
+                      if (IS_PTR(av0)) {
+                        ObjHeader *h = (ObjHeader *)AS_PTR(av0);
+                        if (h->type == (uint8_t)OBJ_TABLE) {
+                          res_2 = (int)(shape_meta(h->aux) != NULL);
+                        } else {
+                          if (h->type == (uint8_t)OBJ_GROW) {
+                            res_2 = (int)(((ObjGrow *)h)->meta != NULL);
+                          }
+                        }
+                      }
+                      int res_3 = 0;
+                      if (IS_PTR(bv0)) {
+                        ObjHeader *h = (ObjHeader *)AS_PTR(bv0);
+                        if (h->type == (uint8_t)OBJ_TABLE) {
+                          res_3 = (int)(shape_meta(h->aux) != NULL);
+                        } else {
+                          if (h->type == (uint8_t)OBJ_GROW) {
+                            res_3 = (int)(((ObjGrow *)h)->meta != NULL);
+                          }
+                        }
+                      }
+                      int skip_eq_fold = (int)((eq_ne != 0) && aconst0 && bconst0 && ((res_2 != 0) || (res_3 != 0)));
+                      int known = -1;
+                      Val r = (uint64_t)0;
+                      if ((aconst0 != 0) && (bconst0 != 0) && (skip_eq_fold == 0) && (prim_fold2(p, av0, bv0, &r) != 0)) {
+                        known = (int)(r == V_TRUE);
+                      }
+                      int ta_1 = 0;
+                      int tb_1 = 0;
+                      int gen = 1;
+                      PrimSel sel = {0};
+                      int done_1 = 0;
+                      if (known < 0) {
+                        ta_1 = want_tag(c, a_1, (uint32_t)0);
+                        if (ta_1 == 0) {
+                          done_1 = 1;
+                        } else {
+                          tb_1 = want_tag(c, b_1, (uint32_t)0);
+                          if (tb_1 == 0) {
+                            done_1 = 1;
+                          }
+                        }
+                        if ((done_1 == 0) && (known < 0)) {
+                          gen = (int)((ta_1 < 0) || (tb_1 < 0) || (prim_select(p, ta_1, tb_1, 0, &sel) == 0));
+                          int nilcmp = (int)((eq_ne != 0) && ((ta_1 == TG_NIL) || (tb_1 == TG_NIL) || (ta_1 == TG_BOOL) || (tb_1 == TG_BOOL)));
+                          if ((gen == 0) && ((ta_1 == TG_GROW) || (tb_1 == TG_GROW)) && (nilcmp == 0)) {
+                            gen = 1;
+                          }
+                          if ((gen == 0) && (nilcmp != 0)) {
+                            int a_nb = (int)((ta_1 == TG_NIL) || (ta_1 == TG_BOOL));
+                            int nh = nilcmp_needs_hook(c, p, (a_nb != 0) ? b_1 : a_1, (a_nb != 0) ? tb_1 : ta_1, (uint32_t)0);
+                            if (nh < 0) {
+                              done_1 = 1;
+                            } else {
+                              if (nh != 0) {
+                                gen = 1;
+                              }
+                            }
+                          }
+                          if ((done_1 == 0) && (gen == 0) && ((ta_1 == TG_TABLE) || (tb_1 == TG_TABLE)) && (nilcmp == 0)) {
+                            ObjTable *ma = NULL;
+                            ObjTable *mb = NULL;
+                            JitState *js_3 = c->js;
+                            int ok = 1;
+                            (&ma)[0] = (ObjTable *)NULL;
+                            if (ta_1 == TG_TABLE) {
+                              if (js_3->v[a_1].loc == (uint8_t)LOC_CONST) {
+                                (&ma)[0] = shape_meta(((ObjHeader *)AS_PTR(js_3->v[a_1].kval))->aux);
+                              } else {
+                                uint32_t sh = (uint32_t)0;
+                                int ws = emit_want_aux(c, a_1, &sh, TG_TABLE, (uint32_t)0);
+                                if (ws == 0) {
+                                  ok = 0;
+                                } else {
+                                  if (ws == 1) {
+                                    (&ma)[0] = shape_meta(sh);
+                                  }
+                                }
+                              }
+                            }
+                            if (ok == 0) {
+                              done_1 = 1;
+                            } else {
+                              JitState *js_4 = c->js;
+                              int ok_1 = 1;
+                              (&mb)[0] = (ObjTable *)NULL;
+                              if (tb_1 == TG_TABLE) {
+                                if (js_4->v[b_1].loc == (uint8_t)LOC_CONST) {
+                                  (&mb)[0] = shape_meta(((ObjHeader *)AS_PTR(js_4->v[b_1].kval))->aux);
+                                } else {
+                                  uint32_t sh = (uint32_t)0;
+                                  int ws = emit_want_aux(c, b_1, &sh, TG_TABLE, (uint32_t)0);
+                                  if (ws == 0) {
+                                    ok_1 = 0;
+                                  } else {
+                                    if (ws == 1) {
+                                      (&mb)[0] = shape_meta(sh);
+                                    }
+                                  }
+                                }
+                              }
+                              if (ok_1 == 0) {
+                                done_1 = 1;
+                              } else {
+                                if ((ma != NULL) || (mb != NULL)) {
+                                  gen = 1;
+                                }
+                              }
+                            }
+                          }
+                          if ((done_1 == 0) && (gen == 0) && (sel.kind == RK_LIT)) {
+                            known = sel.lit;
+                          }
+                          if ((done_1 == 0) && (gen == 0) && (sel.kind == RK_ICMP) && (jit_nofacts == 0)) {
+                            int kcmp = range_cmp_known(p, vval_range((const VVal *)&js_2->v[a_1]), vval_range((const VVal *)&js_2->v[b_1]));
+                            if (kcmp >= 0) {
+                              known = kcmp;
+                            }
+                          }
+                        }
+                      }
+                      if ((done_1 == 0) && (known >= 0)) {
+                        js_2->depth = js_2->depth - (uint8_t)1;
+                        vval_set(js_2, &js_2->v[(int)REG_T0 + (int)js_2->depth], v_dead());
+                        js_2->depth = js_2->depth - (uint8_t)1;
+                        vval_set(js_2, &js_2->v[(int)REG_T0 + (int)js_2->depth], v_dead());
+                        if (((int)nx.k + 1) != 0) {
+                          set_vconst(c, (int)nx.k + 1 - 1, (known != 0) ? V_TRUE : V_FALSE);
+                        }
+                        uint32_t to = (known == (int)(ncls3 == CLS_JT)) ? (uint32_t)((int64_t)after + (int64_t)nx3.a) : after;
+                        jump_folded(c, to, lm_shadow(js_2->proto, js_2->pc, to, (int)(to <= js_2->pc)));
+                        done_1 = 1;
+                      }
+                      if (done_1 == 0) {
+                        int st_id = -1;
+                        uint64_t A = (uint64_t)0;
+                        int npop = 2;
+                        if ((gen == 0) && (sel.kind == RK_ICMP)) {
+                          Fact fa = vval_range((const VVal *)&js_2->v[a_1]);
+                          Fact fb = vval_range((const VVal *)&js_2->v[b_1]);
+                          int cc = ((int)(ncls3 == CLS_JT) != 0) ? p : prim_ineg(p);
+                          PrimSel s2 = {0};
+                          int ra = -1;
+                          int rb = -1;
+                          if (js_2->v[b_1].loc == (uint8_t)LOC_CONST) {
+                            prim_select(cc, ta_1, tb_1, 0, &s2);
+                            ra = ensure_gpr(c, a_1, 0, (uint32_t)0);
+                            st_id = s2.bri + ra;
+                            A = (uint64_t)(int64_t)AS_INT(js_2->v[b_1].kval);
+                          } else {
+                            if (js_2->v[a_1].loc == (uint8_t)LOC_CONST) {
+                              prim_select(prim_mirror(cc), tb_1, ta_1, 0, &s2);
+                              rb = ensure_gpr(c, b_1, 0, (uint32_t)0);
+                              st_id = s2.bri + rb;
+                              A = (uint64_t)(int64_t)AS_INT(js_2->v[a_1].kval);
+                            } else {
+                              prim_select(cc, ta_1, tb_1, 0, &s2);
+                              ra = ensure_gpr(c, a_1, 0, (uint32_t)0);
+                              rb = ensure_gpr(c, b_1, 0, (uint32_t)1 << ra);
+                              st_id = s2.brr + ra * NREGS + rb;
+                            }
+                          }
+                          if (jit_nofacts == 0) {
+                            RangeNarrow rn = {0};
+                            rn.ra = (int8_t)ra;
+                            rn.rb = (int8_t)rb;
+                            rn.bool_dst1 = (uint8_t)((int)nx.k + 1);
+                            rn.bool_taken = (uint8_t)(int)(ncls3 == CLS_JT);
+                            range_narrow_cmp(cc, fa, fb, &rn.t_fa, &rn.t_fb);
+                            range_narrow_cmp(prim_ineg(cc), fa, fb, &rn.f_fa, &rn.f_fb);
+                            branch_ex(c, st_id, A, npop, (uint32_t)((int64_t)after + (int64_t)nx3.a), after, &rn);
+                          } else {
+                            branch(c, st_id, A, npop, (uint32_t)((int64_t)after + (int64_t)nx3.a), after);
+                          }
+                          done_1 = 1;
+                        } else {
+                          if ((gen == 0) && (sel.kind == RK_DCMP)) {
+                            int bt_x = 0;
+                            int bt_g = 0;
+                            if ((int)(ncls3 == CLS_JT) != 0) {
+                              bt_x = sel.xbff;
+                              bt_g = sel.brr;
+                            } else {
+                              if (eq_ne != 0) {
+                                PrimSel s2 = {0};
+                                prim_select(prim_ineg(p), ta_1, tb_1, 0, &s2);
+                                bt_x = s2.xbff;
+                                bt_g = s2.brr;
+                              } else {
+                                bt_x = sel.xbnff;
+                                bt_g = sel.bnrr;
+                              }
+                            }
+                            uint32_t used = (uint32_t)0;
+                            int fa_ = place_f(c, a_1, ta_1, &used, (uint32_t)0);
+                            int fb_ = (fa_ >= 0) ? place_f(c, b_1, tb_1, &used, ((a_1 >= 0) && (vval_uses_reg(&js_2->v[a_1]) != 0)) ? ((uint32_t)1 << (int)js_2->v[a_1].reg) : (uint32_t)0) : -1;
+                            if ((fa_ >= 0) && (fb_ >= 0)) {
+                              st_id = bt_x + fa_ * NFREGS + fb_;
+                            } else {
+                              int ra = to_box(c, a_1, (uint32_t)0);
+                              int rb = to_box(c, b_1, (uint32_t)1 << ra);
+                              st_id = bt_g + ra * NREGS + rb;
+                            }
+                            if (((int)nx.k + 1) != 0) {
+                              RangeNarrow rn = {0};
+                              rn.ra = (int8_t)-1;
+                              rn.rb = (int8_t)-1;
+                              rn.bool_dst1 = (uint8_t)((int)nx.k + 1);
+                              rn.bool_taken = (uint8_t)(int)(ncls3 == CLS_JT);
+                              branch_ex(c, st_id, A, npop, (uint32_t)((int64_t)after + (int64_t)nx3.a), after, &rn);
+                              done_1 = 1;
+                            }
+                          } else {
+                            prim2(c, p, (PrimDst){ .dst = (uint8_t)a_1, .pop_from = (uint8_t)b_1, ._pad = (uint16_t)0, .next = (uint32_t)0 }, a_1, b_1, (uint64_t)0);
+                            if ((c->ended != 0) || (c->jumped != 0)) {
+                              done_1 = 1;
+                            } else {
+                              int ra = to_box(c, a_1, (uint32_t)0);
+                              npop = 1;
+                              st_id = (((int)(ncls3 == CLS_JT) != 0) ? UOP_BR_TRUTHY : UOP_BR_FALSY) + ra;
+                            }
+                          }
+                        }
+                        if (done_1 == 0) {
+                          branch(c, st_id, A, npop, (uint32_t)((int64_t)after + (int64_t)nx3.a), after);
+                        }
+                      }
+                      done = 1;
+                    }
+                  }
                 }
-                done = 1;
+              }
+            }
+          } else {
+            if ((ncls == CLS_POP_R) && (prim_cmp[p] == (uint8_t)0) && (p != PRIM_CONCAT)) {
+              int res = 0;
+              if (jit_nofacts == 0) {
+                const VVal *v = (const VVal *)&js_1->v[a];
+                switch ((int)v->loc) {
+                  case LOC_CONST: {
+                    res = val_tag(v->kval);
+                    break;
+                  }
+                  case LOC_VVIEW: {
+                    res = TG_GROW;
+                    break;
+                  }
+                  case LOC_REG: case LOC_FP: case LOC_RET: {
+                    res = (v->fact.kind == (uint8_t)FK_CLOSURE) ? TG_CLOSURE : (int)v->fact.tag;
+                    break;
+                  }
+                  default: {
+                  }
+                }
+              }
+              int ta = res;
+              int res_1 = 0;
+              if (jit_nofacts == 0) {
+                const VVal *v = (const VVal *)&js_1->v[b];
+                switch ((int)v->loc) {
+                  case LOC_CONST: {
+                    res_1 = val_tag(v->kval);
+                    break;
+                  }
+                  case LOC_VVIEW: {
+                    res_1 = TG_GROW;
+                    break;
+                  }
+                  case LOC_REG: case LOC_FP: case LOC_RET: {
+                    res_1 = (v->fact.kind == (uint8_t)FK_CLOSURE) ? TG_CLOSURE : (int)v->fact.tag;
+                    break;
+                  }
+                  default: {
+                  }
+                }
+              }
+              int tb = res_1;
+              if (!((js_1->v[a].loc == (uint8_t)LOC_CONST) && (js_1->v[b].loc == (uint8_t)LOC_CONST)) && ((ta == TG_INT) || (ta == TG_DBL)) && ((tb == TG_INT) || (tb == TG_DBL))) {
+                int kb = (int)nx.k;
+                if (vpeek_phys(js_1, kb, (int)((ta == TG_DBL) || (tb == TG_DBL) || (c->force_dbl != 0)), a) >= 0) {
+                  uint32_t after_pop = next + (uint32_t)nx.len;
+                  prim2(c, p, (PrimDst){ .dst = (uint8_t)kb, .pop_from = (uint8_t)a, ._pad = (uint16_t)0, .next = after_pop }, a, b, (uint64_t)0);
+                  if ((c->ended == 0) && (c->jumped == 0)) {
+                    js_1->pc = after_pop;
+                    c->jumped = 1;
+                  }
+                  done = 1;
+                }
               }
             }
           }
@@ -38419,7 +39240,11 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
   c->force_generic = (force_dbl >> 1) & 1;
   c->block_start = 1;
   if ((jit_trace != 0) && (g_jit.emit_target == (uint8_t)EMIT_REAL)) {
-    fprintf(stderr, "-- compile %s pc %u%s%s%s\n", js->proto->name, js->pc, (peek != NULL) ? " (peek)" : "", (force_dbl != 0) ? " (overflow)" : "", (js->idepth != (uint8_t)0) ? " (inline)" : "");
+    if (jit_trace == 2) {
+      fprintf(stderr, "\n-- %s @ pc %u%s%s%s\n", js->proto->name, js->pc, (peek != NULL) ? " (peek)" : "", (force_dbl != 0) ? " (overflow)" : "", (js->idepth != (uint8_t)0) ? " (inline)" : "");
+    } else {
+      fprintf(stderr, "-- compile %s pc %u%s%s%s\n", js->proto->name, js->pc, (peek != NULL) ? " (peek)" : "", (force_dbl != 0) ? " (overflow)" : "", (js->idepth != (uint8_t)0) ? " (inline)" : "");
+    }
   }
   if (js->entry != (uint8_t)0) {
     if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
@@ -77852,23 +78677,27 @@ static void emit_gtree_node(GuardTree *gt, int *idxs, int count, uint8_t *miss_c
     op.b_code = miss_code;
     uint8_t *p = *g_jit.ecur;
     if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
-      if (jit_trace != 0) {
-        char nm[96] = {0};
-        uop_format((&op)->id, nm, sizeof(nm));
-        const uint8_t m = uop_opmask[(&op)->id];
-        char ops[160] = "";
-        if (((int)m & OPB_A) != 0) {
-          snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " A=%lld", (long long)(int64_t)(&op)->hv[H_A]);
+      if (jit_trace == 2) {
+        uop_print_qz(&op, (int)(g_jit.ecur == &g_jit.stub_cur));
+      } else {
+        if (jit_trace != 0) {
+          char nm[96] = {0};
+          uop_format((&op)->id, nm, sizeof(nm));
+          const uint8_t m = uop_opmask[(&op)->id];
+          char ops[160] = "";
+          if (((int)m & OPB_A) != 0) {
+            snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " A=%lld", (long long)(int64_t)(&op)->hv[H_A]);
+          }
+          if (((int)m & OPB_B) != 0) {
+            snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " B=%lld", (long long)(int64_t)(&op)->hv[H_B]);
+          }
+          if (((int)m & OPB_K) != 0) {
+            char vb[48] = {0};
+            vm_format((&op)->hv[H_K64], vb, sizeof(vb));
+            snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " K=%s", vb);
+          }
+          fprintf(stderr, "  %s %-26s%s\n", (g_jit.ecur == &g_jit.stub_cur) ? "[adapter]" : "", nm, ops);
         }
-        if (((int)m & OPB_B) != 0) {
-          snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " B=%lld", (long long)(int64_t)(&op)->hv[H_B]);
-        }
-        if (((int)m & OPB_K) != 0) {
-          char vb[48] = {0};
-          vm_format((&op)->hv[H_K64], vb, sizeof(vb));
-          snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " K=%s", vb);
-        }
-        fprintf(stderr, "  %s %-26s%s\n", (g_jit.ecur == &g_jit.stub_cur) ? "[adapter]" : "", nm, ops);
       }
       if (g_jit.cur_frames_n != (uint8_t)0) {
         g_jit.cur_frames[0].pc = (&op)->pc;
@@ -78306,23 +79135,27 @@ static void emit_gtree_node(GuardTree *gt, int *idxs, int count, uint8_t *miss_c
     jop.t_code = gt->targets[idxs[0]];
     uint8_t *p_1 = *g_jit.ecur;
     if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
-      if (jit_trace != 0) {
-        char nm[96] = {0};
-        uop_format((&jop)->id, nm, sizeof(nm));
-        const uint8_t m = uop_opmask[(&jop)->id];
-        char ops[160] = "";
-        if (((int)m & OPB_A) != 0) {
-          snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " A=%lld", (long long)(int64_t)(&jop)->hv[H_A]);
+      if (jit_trace == 2) {
+        uop_print_qz(&jop, (int)(g_jit.ecur == &g_jit.stub_cur));
+      } else {
+        if (jit_trace != 0) {
+          char nm[96] = {0};
+          uop_format((&jop)->id, nm, sizeof(nm));
+          const uint8_t m = uop_opmask[(&jop)->id];
+          char ops[160] = "";
+          if (((int)m & OPB_A) != 0) {
+            snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " A=%lld", (long long)(int64_t)(&jop)->hv[H_A]);
+          }
+          if (((int)m & OPB_B) != 0) {
+            snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " B=%lld", (long long)(int64_t)(&jop)->hv[H_B]);
+          }
+          if (((int)m & OPB_K) != 0) {
+            char vb[48] = {0};
+            vm_format((&jop)->hv[H_K64], vb, sizeof(vb));
+            snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " K=%s", vb);
+          }
+          fprintf(stderr, "  %s %-26s%s\n", (g_jit.ecur == &g_jit.stub_cur) ? "[adapter]" : "", nm, ops);
         }
-        if (((int)m & OPB_B) != 0) {
-          snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " B=%lld", (long long)(int64_t)(&jop)->hv[H_B]);
-        }
-        if (((int)m & OPB_K) != 0) {
-          char vb[48] = {0};
-          vm_format((&jop)->hv[H_K64], vb, sizeof(vb));
-          snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " K=%s", vb);
-        }
-        fprintf(stderr, "  %s %-26s%s\n", (g_jit.ecur == &g_jit.stub_cur) ? "[adapter]" : "", nm, ops);
       }
       if (g_jit.cur_frames_n != (uint8_t)0) {
         g_jit.cur_frames[0].pc = (&jop)->pc;
@@ -78813,23 +79646,27 @@ static void emit_gtree_node(GuardTree *gt, int *idxs, int count, uint8_t *miss_c
   top.b_code = NULL;
   uint8_t *p = *g_jit.ecur;
   if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
-    if (jit_trace != 0) {
-      char nm[96] = {0};
-      uop_format((&top)->id, nm, sizeof(nm));
-      const uint8_t m = uop_opmask[(&top)->id];
-      char ops[160] = "";
-      if (((int)m & OPB_A) != 0) {
-        snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " A=%lld", (long long)(int64_t)(&top)->hv[H_A]);
+    if (jit_trace == 2) {
+      uop_print_qz(&top, (int)(g_jit.ecur == &g_jit.stub_cur));
+    } else {
+      if (jit_trace != 0) {
+        char nm[96] = {0};
+        uop_format((&top)->id, nm, sizeof(nm));
+        const uint8_t m = uop_opmask[(&top)->id];
+        char ops[160] = "";
+        if (((int)m & OPB_A) != 0) {
+          snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " A=%lld", (long long)(int64_t)(&top)->hv[H_A]);
+        }
+        if (((int)m & OPB_B) != 0) {
+          snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " B=%lld", (long long)(int64_t)(&top)->hv[H_B]);
+        }
+        if (((int)m & OPB_K) != 0) {
+          char vb[48] = {0};
+          vm_format((&top)->hv[H_K64], vb, sizeof(vb));
+          snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " K=%s", vb);
+        }
+        fprintf(stderr, "  %s %-26s%s\n", (g_jit.ecur == &g_jit.stub_cur) ? "[adapter]" : "", nm, ops);
       }
-      if (((int)m & OPB_B) != 0) {
-        snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " B=%lld", (long long)(int64_t)(&top)->hv[H_B]);
-      }
-      if (((int)m & OPB_K) != 0) {
-        char vb[48] = {0};
-        vm_format((&top)->hv[H_K64], vb, sizeof(vb));
-        snprintf(ops + strlen(ops), sizeof(ops) - strlen(ops), " K=%s", vb);
-      }
-      fprintf(stderr, "  %s %-26s%s\n", (g_jit.ecur == &g_jit.stub_cur) ? "[adapter]" : "", nm, ops);
     }
     if (g_jit.cur_frames_n != (uint8_t)0) {
       g_jit.cur_frames[0].pc = (&top)->pc;

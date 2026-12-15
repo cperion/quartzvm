@@ -155,7 +155,7 @@ fun emit_ctx () = c.within do
   static_assert(sizeof Fact == 8, "Fact should be 8 bytes")
 
   struct RangeNarrow = [
-    ra = i8, rb = i8, _pad = u16,
+    ra = i8, rb = i8, bool_dst1 = u8, bool_taken = u8,
     t_fa = Fact, t_fb = Fact,
     f_fa = Fact, f_fb = Fact,
     k64 = u64
