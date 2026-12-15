@@ -532,13 +532,14 @@ fun emit_qir_lower () = c.within do
         if p2 >= 0 and sa != sb and eligible_single sa != 0 and eligible_single sb != 0 and
            ql.def_nid[sa] == u32 p2 and ql.def_nid[sb] == u32 p1 and
            ql.home_kind[sa] != u8 QH_STACK and ql.home_kind[sb] != u8 QH_STACK then
-          -- Ensure `p2` did not already depend on its predecessor being on stack
-          var int sa_uses_prev = 0
-          let dan = ref (qb.nodes[p2])
-          let dafl = int (qir_info[int (dan.op)].flags)
-          if (dafl & QF_A_SLOT) != 0 and ql.home_kind[dan.a] == u8 QH_STACK then sa_uses_prev = 1 end
-          if (dafl & QF_B_SLOT) != 0 and ql.home_kind[dan.b] == u8 QH_STACK then sa_uses_prev = 1 end
-          if sa_uses_prev == 0 then
+          -- Ensure `p1` did not already depend on a prior operand being on stack
+          var int p1_uses_stack = 0
+          let dbn = ref (qb.nodes[p1])
+          let dbfl = int (qir_info[int (dbn.op)].flags)
+          if (dbfl & QF_A_SLOT) != 0 and ql.home_kind[dbn.a] == u8 QH_STACK then p1_uses_stack = 1 end
+          if (dbfl & QF_B_SLOT) != 0 and ql.home_kind[dbn.b] == u8 QH_STACK then p1_uses_stack = 1 end
+          if (dbfl & QF_C_SLOT) != 0 and dbn.c < u32 ns and ql.home_kind[dbn.c] == u8 QH_STACK then p1_uses_stack = 1 end
+          if p1_uses_stack == 0 then
             ql.home_kind[sa] = u8 QH_STACK
             ql.home_kind[sb] = u8 QH_STACK
             continue ()

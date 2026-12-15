@@ -1302,218 +1302,879 @@ static Val obs_check_fn(Val *a, int n, GcRoots *r) {
   if ((n < 1) || !(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(a[0]))->h.aux & 255u) == GK_U8))) {
     vm_error("@.obs.check expects (path: str)");
   }
-  const char *path = (const char *)((ObjGrow *)AS_PTR(a[0]))->data;
-  ObjGrow *g = grow_new((uint8_t)GK_VAL, 8, NULL, r);
-  Val pins[2] = { MKPTR(g), V_NIL };
-  GcRoots gr = { .regs = pins, .mask = (uint32_t)3, .fp = NULL, .extent = (uint32_t)0, .rawmask = (uint32_t)0, .prev = r };
-  pthread_mutex_t *mp = &g_obs_mu;
-  pthread_mutex_lock(mp);
-  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
-  t_unwind = &unw;
-  uint32_t cfv = (uint32_t)~0u;
-  if (g_obs.inited == 0) {
-    g_obs.inited = 1;
-    g_obs.bytes = ObsBytes_new(-1);
-    g_obs.origins = OriginMap_new(-1, (int32_t)256);
-    g_obs.env_fps = U32U64Map_new(-1, (int32_t)128);
-    g_obs.fld_fps = FieldFpMap_new(-1, (int32_t)256);
-    g_obs.body_hashes = U64U64Map_new(-1, (int32_t)128);
-    g_obs.mods = ModSnapVec_new(-1, 16);
-    g_obs.mod_idx = ModMap_new(-1, (int32_t)16);
-    g_obs.fn_entries = FnCacheVec_new(-1, 64);
-    g_obs.fn_idx = FnCacheMap_new(-1, (int32_t)64);
-    g_obs.cur_refs = ObsRefVec_new(-1, 256);
-    g_obs.cur_facts = ObsFactVec_new(-1, 256);
-    g_obs.cur_holes = ObsHoleVec_new(-1, 64);
-    g_obs.cur_syms = ObsSymVec_new(-1, 64);
-    g_obs.fn_deps = ObsDepVec_new(-1, 32);
-    g_obs.fn_refs = ObsRefVec_new(-1, 64);
-    g_obs.fn_facts = ObsFactVec_new(-1, 64);
-    g_obs.fn_holes = ObsHoleVec_new(-1, 32);
-  }
-  ModSnap *res = NULL;
-  uint16_t fid = src_intern_path(path);
-  const SrcFile *sf = (fid != (uint16_t)0) ? src_get(fid) : NULL;
-  if ((sf == NULL) || (sf->data == NULL)) {
-    uint16_t dfid = src_load_disk(path);
-    if (dfid != (uint16_t)0) {
-      fid = dfid;
-      sf = src_get(fid);
+  Val pins[2] = { V_NIL, V_NIL };
+  GcRoots gr = { .regs = pins, .mask = (uint32_t)3, .fp = NULL, .extent = (uint32_t)0, .rawmask = (uint32_t)0, .prev = NULL };
+  GcRoots *r0 = r;
+  GcRoots *g0 = &gr;
+  if ((r0 != NULL) && (g0 != NULL)) {
+    gc_push_roots(r0);
+    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r0 };
+    t_unwind = &unw;
+    gc_push_roots(g0);
+    UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)g0 };
+    t_unwind = &unw_1;
+    const char *path = (const char *)((ObjGrow *)AS_PTR(a[0]))->data;
+    pins[0] = MKPTR(grow_new((uint8_t)GK_VAL, 8, NULL, &gr));
+    pthread_mutex_t *mp = &g_obs_mu;
+    pthread_mutex_lock(mp);
+    UnwindNode unw_2 = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+    t_unwind = &unw_2;
+    uint32_t cfv = (uint32_t)~0u;
+    if (g_obs.inited == 0) {
+      g_obs.inited = 1;
+      g_obs.bytes = ObsBytes_new(-1);
+      g_obs.origins = OriginMap_new(-1, (int32_t)256);
+      g_obs.env_fps = U32U64Map_new(-1, (int32_t)128);
+      g_obs.fld_fps = FieldFpMap_new(-1, (int32_t)256);
+      g_obs.body_hashes = U64U64Map_new(-1, (int32_t)128);
+      g_obs.mods = ModSnapVec_new(-1, 16);
+      g_obs.mod_idx = ModMap_new(-1, (int32_t)16);
+      g_obs.fn_entries = FnCacheVec_new(-1, 64);
+      g_obs.fn_idx = FnCacheMap_new(-1, (int32_t)64);
+      g_obs.cur_refs = ObsRefVec_new(-1, 256);
+      g_obs.cur_facts = ObsFactVec_new(-1, 256);
+      g_obs.cur_holes = ObsHoleVec_new(-1, 64);
+      g_obs.cur_syms = ObsSymVec_new(-1, 64);
+      g_obs.fn_deps = ObsDepVec_new(-1, 32);
+      g_obs.fn_refs = ObsRefVec_new(-1, 64);
+      g_obs.fn_facts = ObsFactVec_new(-1, 64);
+      g_obs.fn_holes = ObsHoleVec_new(-1, 32);
     }
-  }
-  if ((fid != (uint16_t)0) && (sf != NULL) && (sf->data != NULL)) {
-    uint32_t rev = sf->rev;
-    uint64_t ep = src_epoch();
-    int32_t *found = ModMap_get_ptr(&g_obs.mod_idx, fid);
-    int hit = 0;
-    if (found != NULL) {
-      ModSnap *ms = &g_obs.mods.data[found[0]];
-      if ((ms->valid != (uint8_t)0) && (ms->file_rev == rev) && (ms->src_epoch == ep)) {
-        g_obs.top_hits = g_obs.top_hits + (uint64_t)1;
-        res = ms;
-        hit = 1;
+    ModSnap *res = NULL;
+    uint16_t fid = src_intern_path(path);
+    const SrcFile *sf = (fid != (uint16_t)0) ? src_get(fid) : NULL;
+    if ((sf == NULL) || (sf->data == NULL)) {
+      uint16_t dfid = src_load_disk(path);
+      if (dfid != (uint16_t)0) {
+        fid = dfid;
+        sf = src_get(fid);
       }
     }
-    if ((hit == 0) && (g_obs_compile != NULL)) {
-      g_obs.top_misses = g_obs.top_misses + (uint64_t)1;
-      uint64_t imp_hash = (uint64_t)0;
-      uint64_t top_hash = (uint64_t)0;
-      uint32_t nimp = (uint32_t)0;
-      g_obs.cur_refs.len = (int32_t)0;
-      g_obs.cur_facts.len = (int32_t)0;
-      g_obs.cur_holes.len = (int32_t)0;
-      g_obs.cur_syms.len = (int32_t)0;
-      OriginMap_clear(&g_obs.origins);
-      U32U64Map_clear(&g_obs.env_fps);
-      FieldFpMap_clear(&g_obs.fld_fps);
-      U64U64Map_clear(&g_obs.body_hashes);
-      g_obs.fn_rec = 0;
-      asm_push_unit();
-      UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_FREE, .arg = (void *)NULL };
-      t_unwind = &unw_1;
-      g_obs.active = 1;
-      g_obs.cursor_fid = fid;
-      g_obs.cursor_off = cfv;
-      diag_begin_collect();
-      Program *prog = g_obs_compile(sf->path, &imp_hash, &nimp);
-      if (prog != NULL) {
-        for (int i = 0; i < prog->nprotos; i++) {
-          Proto *pq = prog->protos[i];
-          if ((pq != NULL) && (pq->dbg != NULL) && (pq->dbg->code_hash != (uint64_t)0)) {
-            uint32_t h = (uint32_t)2166136261.0;
-            const char *p = pq->name;
-            while (*p != 0) {
-              h = (h ^ (uint32_t)(uint8_t)*p) * (uint32_t)16777619;
-              p = p + 1;
+    if ((fid != (uint16_t)0) && (sf != NULL) && (sf->data != NULL)) {
+      uint32_t rev = sf->rev;
+      uint64_t ep = src_epoch();
+      int32_t *found = ModMap_get_ptr(&g_obs.mod_idx, fid);
+      int hit = 0;
+      if (found != NULL) {
+        ModSnap *ms = &g_obs.mods.data[found[0]];
+        if ((ms->valid != (uint8_t)0) && (ms->file_rev == rev) && (ms->src_epoch == ep)) {
+          g_obs.top_hits = g_obs.top_hits + (uint64_t)1;
+          res = ms;
+          hit = 1;
+        }
+      }
+      if ((hit == 0) && (g_obs_compile != NULL)) {
+        g_obs.top_misses = g_obs.top_misses + (uint64_t)1;
+        uint64_t imp_hash = (uint64_t)0;
+        uint64_t top_hash = (uint64_t)0;
+        uint32_t nimp = (uint32_t)0;
+        g_obs.cur_refs.len = (int32_t)0;
+        g_obs.cur_facts.len = (int32_t)0;
+        g_obs.cur_holes.len = (int32_t)0;
+        g_obs.cur_syms.len = (int32_t)0;
+        OriginMap_clear(&g_obs.origins);
+        U32U64Map_clear(&g_obs.env_fps);
+        FieldFpMap_clear(&g_obs.fld_fps);
+        U64U64Map_clear(&g_obs.body_hashes);
+        g_obs.fn_rec = 0;
+        asm_push_unit();
+        UnwindNode unw_3 = { .prev = t_unwind, .kind = (uint8_t)UNW_FREE, .arg = (void *)NULL };
+        t_unwind = &unw_3;
+        g_obs.active = 1;
+        g_obs.cursor_fid = fid;
+        g_obs.cursor_off = cfv;
+        diag_begin_collect();
+        Program *prog = g_obs_compile(sf->path, &imp_hash, &nimp);
+        if (prog != NULL) {
+          for (int i = 0; i < prog->nprotos; i++) {
+            Proto *pq = prog->protos[i];
+            if ((pq != NULL) && (pq->dbg != NULL) && (pq->dbg->code_hash != (uint64_t)0)) {
+              uint32_t h = (uint32_t)2166136261.0;
+              const char *p = pq->name;
+              while (*p != 0) {
+                h = (h ^ (uint32_t)(uint8_t)*p) * (uint32_t)16777619;
+                p = p + 1;
+              }
+              U64U64Map_put(&g_obs.body_hashes, h, pq->dbg->code_hash);
             }
-            U64U64Map_put(&g_obs.body_hashes, h, pq->dbg->code_hash);
+          }
+          if ((prog->entry != NULL) && (prog->entry->dbg != NULL)) {
+            top_hash = prog->entry->dbg->code_hash;
+          }
+          int _ = qir_pe_check_obs(prog, fid);
+          (void)_;
+        }
+        t_unwind = unw_3.prev;
+        g_obs.active = 0;
+        g_obs.fn_rec = 0;
+        diag_end_collect();
+        asm_pop_unit();
+        uint16_t fdv = fid;
+        uint64_t ihv = imp_hash;
+        uint64_t thv = top_hash;
+        int32_t idx = -1;
+        int32_t *found_1 = ModMap_get_ptr(&g_obs.mod_idx, fdv);
+        if (found_1 != NULL) {
+          idx = found_1[0];
+          ModSnap *m = &g_obs.mods.data[idx];
+          m->diags.len = (int32_t)0;
+          m->refs.len = (int32_t)0;
+          m->facts.len = (int32_t)0;
+          m->holes.len = (int32_t)0;
+          m->symbols.len = (int32_t)0;
+        } else {
+          ModSnap m = {0};
+          m.diags = ObsDiagVec_new(-1, 16);
+          m.refs = ObsRefVec_new(-1, 64);
+          m.facts = ObsFactVec_new(-1, 64);
+          m.holes = ObsHoleVec_new(-1, 32);
+          m.symbols = ObsSymVec_new(-1, 32);
+          idx = g_obs.mods.len;
+          ModSnapVec_push(&g_obs.mods, m);
+          ModMap_put(&g_obs.mod_idx, fdv, idx);
+        }
+        ModSnap *m = &g_obs.mods.data[idx];
+        m->file_id = fdv;
+        m->valid = (uint8_t)1;
+        m->file_rev = rev;
+        m->cursor_off = cfv;
+        m->src_epoch = src_epoch();
+        m->imports_hash = ihv;
+        m->top_code_hash = thv;
+        for (int i = 0; i < diag_count(); i++) {
+          const Diag *d = diag_at(i);
+          if (d != NULL) {
+            ObsDiagVec_push(&m->diags, (ObsDiag){ .sev = d->sev, .kind = d->kind, .line_hint = d->line_hint, .span = d->span, .gen_span = d->gen_span, .note_span = d->note_span, .msg = d->msg, .note_msg = d->note_msg });
           }
         }
-        if ((prog->entry != NULL) && (prog->entry->dbg != NULL)) {
-          top_hash = prog->entry->dbg->code_hash;
+        for (int32_t i = (int32_t)0; i < g_obs.cur_refs.len; i++) {
+          ObsRefVec_push(&m->refs, g_obs.cur_refs.data[i]);
         }
-        int _ = qir_pe_check_obs(prog, fid);
-        (void)_;
-      }
-      t_unwind = unw_1.prev;
-      g_obs.active = 0;
-      g_obs.fn_rec = 0;
-      diag_end_collect();
-      asm_pop_unit();
-      uint16_t fdv = fid;
-      uint64_t ihv = imp_hash;
-      uint64_t thv = top_hash;
-      int32_t idx = -1;
-      int32_t *found_1 = ModMap_get_ptr(&g_obs.mod_idx, fdv);
-      if (found_1 != NULL) {
-        idx = found_1[0];
-        ModSnap *m = &g_obs.mods.data[idx];
-        m->diags.len = (int32_t)0;
-        m->refs.len = (int32_t)0;
-        m->facts.len = (int32_t)0;
-        m->holes.len = (int32_t)0;
-        m->symbols.len = (int32_t)0;
-      } else {
-        ModSnap m = {0};
-        m.diags = ObsDiagVec_new(-1, 16);
-        m.refs = ObsRefVec_new(-1, 64);
-        m.facts = ObsFactVec_new(-1, 64);
-        m.holes = ObsHoleVec_new(-1, 32);
-        m.symbols = ObsSymVec_new(-1, 32);
-        idx = g_obs.mods.len;
-        ModSnapVec_push(&g_obs.mods, m);
-        ModMap_put(&g_obs.mod_idx, fdv, idx);
-      }
-      ModSnap *m = &g_obs.mods.data[idx];
-      m->file_id = fdv;
-      m->valid = (uint8_t)1;
-      m->file_rev = rev;
-      m->cursor_off = cfv;
-      m->src_epoch = src_epoch();
-      m->imports_hash = ihv;
-      m->top_code_hash = thv;
-      for (int i = 0; i < diag_count(); i++) {
-        const Diag *d = diag_at(i);
-        if (d != NULL) {
-          ObsDiagVec_push(&m->diags, (ObsDiag){ .sev = d->sev, .kind = d->kind, .line_hint = d->line_hint, .span = d->span, .gen_span = d->gen_span, .note_span = d->note_span, .msg = d->msg, .note_msg = d->note_msg });
+        for (int32_t i = (int32_t)0; i < g_obs.cur_facts.len; i++) {
+          ObsFactVec_push(&m->facts, g_obs.cur_facts.data[i]);
         }
+        for (int32_t i = (int32_t)0; i < g_obs.cur_holes.len; i++) {
+          ObsHoleVec_push(&m->holes, g_obs.cur_holes.data[i]);
+        }
+        for (int32_t i = (int32_t)0; i < g_obs.cur_syms.len; i++) {
+          ObsSymVec_push(&m->symbols, g_obs.cur_syms.data[i]);
+        }
+        res = m;
       }
-      for (int32_t i = (int32_t)0; i < g_obs.cur_refs.len; i++) {
-        ObsRefVec_push(&m->refs, g_obs.cur_refs.data[i]);
-      }
-      for (int32_t i = (int32_t)0; i < g_obs.cur_facts.len; i++) {
-        ObsFactVec_push(&m->facts, g_obs.cur_facts.data[i]);
-      }
-      for (int32_t i = (int32_t)0; i < g_obs.cur_holes.len; i++) {
-        ObsHoleVec_push(&m->holes, g_obs.cur_holes.data[i]);
-      }
-      for (int32_t i = (int32_t)0; i < g_obs.cur_syms.len; i++) {
-        ObsSymVec_push(&m->symbols, g_obs.cur_syms.data[i]);
-      }
-      res = m;
     }
-  }
-  ModSnap *ms = res;
-  if (ms != NULL) {
-    for (int32_t i = (int32_t)0; i < ms->diags.len; i++) {
-      ObsDiag *d = &ms->diags.data[i];
-      ObjTable *t = table_new_unrooted();
-      pins[1] = MKPTR(t);
-      vm_set_field(t, "sev", MKINT((int32_t)(int32_t)d->sev));
-      vm_set_field(t, "kind", MKINT((int32_t)(int32_t)d->kind));
-      const char *sv = (const char *)d->msg;
-      GcRoots *rv = &gr;
-      const char *p = (sv != NULL) ? sv : (const char *)"";
-      vm_set_field(t, "msg", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
-      if (d->span != (uint64_t)0) {
-        uint64_t spv = d->span;
-        GcRoots *rv_1 = &gr;
-        uint32_t ln = (uint32_t)0;
-        uint32_t cl = (uint32_t)0;
-        uint32_t ecl = (uint32_t)0;
-        const char *fpath = span_resolve(spv, &ln, &cl, &ecl);
-        const char *sv_1 = (const char *)fpath;
-        const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
-        vm_set_field(t, "file", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
-        vm_set_field(t, "line", MKINT((int32_t)(int32_t)ln));
-        vm_set_field(t, "col", MKINT((int32_t)(int32_t)cl));
-        vm_set_field(t, "end_line", MKINT((int32_t)(int32_t)ln));
-        vm_set_field(t, "end_col", MKINT((int32_t)(int32_t)ecl));
-      } else {
-        const char *sv_1 = (const char *)path;
-        GcRoots *rv_1 = &gr;
-        const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
-        vm_set_field(t, "file", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
-        vm_set_field(t, "line", MKINT((int32_t)(int32_t)d->line_hint));
-        vm_set_field(t, "col", MKINT((int32_t)1));
-        vm_set_field(t, "end_line", MKINT((int32_t)(int32_t)d->line_hint));
-        vm_set_field(t, "end_col", MKINT((int32_t)2));
-      }
-      if (d->note_msg != NULL) {
-        const char *sv_1 = (const char *)d->note_msg;
-        GcRoots *rv_1 = &gr;
-        const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
-        vm_set_field(t, "note_msg", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
-        if (d->note_span != (uint64_t)0) {
-          uint64_t spv = d->note_span;
-          GcRoots *rv_2 = &gr;
+    ModSnap *ms = res;
+    if (ms != NULL) {
+      for (int32_t i = (int32_t)0; i < ms->diags.len; i++) {
+        ObsDiag *d = &ms->diags.data[i];
+        ObjTable *t = table_new_unrooted();
+        pins[1] = MKPTR(t);
+        vm_set_field(t, "sev", MKINT((int32_t)(int32_t)d->sev));
+        vm_set_field(t, "kind", MKINT((int32_t)(int32_t)d->kind));
+        const char *sv = (const char *)d->msg;
+        GcRoots *rv = &gr;
+        const char *p = (sv != NULL) ? sv : (const char *)"";
+        vm_set_field(t, "msg", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
+        if (d->span != (uint64_t)0) {
+          uint64_t spv = d->span;
+          GcRoots *rv_1 = &gr;
           uint32_t ln = (uint32_t)0;
           uint32_t cl = (uint32_t)0;
           uint32_t ecl = (uint32_t)0;
           const char *fpath = span_resolve(spv, &ln, &cl, &ecl);
-          const char *sv_2 = (const char *)fpath;
-          const char *p_2 = (sv_2 != NULL) ? sv_2 : (const char *)"";
-          vm_set_field(t, "note_file", MKPTR(grow_from_str(p_2, (uint32_t)strlen(p_2), rv_2)));
-          vm_set_field(t, "note_line", MKINT((int32_t)(int32_t)ln));
-          vm_set_field(t, "note_col", MKINT((int32_t)(int32_t)cl));
+          const char *sv_1 = (const char *)fpath;
+          const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+          vm_set_field(t, "file", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+          vm_set_field(t, "line", MKINT((int32_t)(int32_t)ln));
+          vm_set_field(t, "col", MKINT((int32_t)(int32_t)cl));
+          vm_set_field(t, "end_line", MKINT((int32_t)(int32_t)ln));
+          vm_set_field(t, "end_col", MKINT((int32_t)(int32_t)ecl));
+        } else {
+          const char *sv_1 = (const char *)path;
+          GcRoots *rv_1 = &gr;
+          const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+          vm_set_field(t, "file", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+          vm_set_field(t, "line", MKINT((int32_t)(int32_t)d->line_hint));
+          vm_set_field(t, "col", MKINT((int32_t)1));
+          vm_set_field(t, "end_line", MKINT((int32_t)(int32_t)d->line_hint));
+          vm_set_field(t, "end_col", MKINT((int32_t)2));
+        }
+        if (d->note_msg != NULL) {
+          const char *sv_1 = (const char *)d->note_msg;
+          GcRoots *rv_1 = &gr;
+          const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+          vm_set_field(t, "note_msg", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+          if (d->note_span != (uint64_t)0) {
+            uint64_t spv = d->note_span;
+            GcRoots *rv_2 = &gr;
+            uint32_t ln = (uint32_t)0;
+            uint32_t cl = (uint32_t)0;
+            uint32_t ecl = (uint32_t)0;
+            const char *fpath = span_resolve(spv, &ln, &cl, &ecl);
+            const char *sv_2 = (const char *)fpath;
+            const char *p_2 = (sv_2 != NULL) ? sv_2 : (const char *)"";
+            vm_set_field(t, "note_file", MKPTR(grow_from_str(p_2, (uint32_t)strlen(p_2), rv_2)));
+            vm_set_field(t, "note_line", MKINT((int32_t)(int32_t)ln));
+            vm_set_field(t, "note_col", MKINT((int32_t)(int32_t)cl));
+          }
+        }
+        grow_push_raw(pins[0], pins[1], &gr);
+        pins[1] = V_NIL;
+      }
+    }
+    t_unwind = unw_2.prev;
+    pthread_mutex_unlock(mp);
+    t_unwind = unw_1.prev;
+    gc_pop_roots();
+    t_unwind = unw.prev;
+    gc_pop_roots();
+  } else {
+    if (r0 != NULL) {
+      gc_push_roots(r0);
+      UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r0 };
+      t_unwind = &unw;
+      const char *path = (const char *)((ObjGrow *)AS_PTR(a[0]))->data;
+      pins[0] = MKPTR(grow_new((uint8_t)GK_VAL, 8, NULL, &gr));
+      pthread_mutex_t *mp = &g_obs_mu;
+      pthread_mutex_lock(mp);
+      UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+      t_unwind = &unw_1;
+      uint32_t cfv = (uint32_t)~0u;
+      if (g_obs.inited == 0) {
+        g_obs.inited = 1;
+        g_obs.bytes = ObsBytes_new(-1);
+        g_obs.origins = OriginMap_new(-1, (int32_t)256);
+        g_obs.env_fps = U32U64Map_new(-1, (int32_t)128);
+        g_obs.fld_fps = FieldFpMap_new(-1, (int32_t)256);
+        g_obs.body_hashes = U64U64Map_new(-1, (int32_t)128);
+        g_obs.mods = ModSnapVec_new(-1, 16);
+        g_obs.mod_idx = ModMap_new(-1, (int32_t)16);
+        g_obs.fn_entries = FnCacheVec_new(-1, 64);
+        g_obs.fn_idx = FnCacheMap_new(-1, (int32_t)64);
+        g_obs.cur_refs = ObsRefVec_new(-1, 256);
+        g_obs.cur_facts = ObsFactVec_new(-1, 256);
+        g_obs.cur_holes = ObsHoleVec_new(-1, 64);
+        g_obs.cur_syms = ObsSymVec_new(-1, 64);
+        g_obs.fn_deps = ObsDepVec_new(-1, 32);
+        g_obs.fn_refs = ObsRefVec_new(-1, 64);
+        g_obs.fn_facts = ObsFactVec_new(-1, 64);
+        g_obs.fn_holes = ObsHoleVec_new(-1, 32);
+      }
+      ModSnap *res = NULL;
+      uint16_t fid = src_intern_path(path);
+      const SrcFile *sf = (fid != (uint16_t)0) ? src_get(fid) : NULL;
+      if ((sf == NULL) || (sf->data == NULL)) {
+        uint16_t dfid = src_load_disk(path);
+        if (dfid != (uint16_t)0) {
+          fid = dfid;
+          sf = src_get(fid);
         }
       }
-      grow_push_raw(pins[0], pins[1], &gr);
-      pins[1] = V_NIL;
+      if ((fid != (uint16_t)0) && (sf != NULL) && (sf->data != NULL)) {
+        uint32_t rev = sf->rev;
+        uint64_t ep = src_epoch();
+        int32_t *found = ModMap_get_ptr(&g_obs.mod_idx, fid);
+        int hit = 0;
+        if (found != NULL) {
+          ModSnap *ms = &g_obs.mods.data[found[0]];
+          if ((ms->valid != (uint8_t)0) && (ms->file_rev == rev) && (ms->src_epoch == ep)) {
+            g_obs.top_hits = g_obs.top_hits + (uint64_t)1;
+            res = ms;
+            hit = 1;
+          }
+        }
+        if ((hit == 0) && (g_obs_compile != NULL)) {
+          g_obs.top_misses = g_obs.top_misses + (uint64_t)1;
+          uint64_t imp_hash = (uint64_t)0;
+          uint64_t top_hash = (uint64_t)0;
+          uint32_t nimp = (uint32_t)0;
+          g_obs.cur_refs.len = (int32_t)0;
+          g_obs.cur_facts.len = (int32_t)0;
+          g_obs.cur_holes.len = (int32_t)0;
+          g_obs.cur_syms.len = (int32_t)0;
+          OriginMap_clear(&g_obs.origins);
+          U32U64Map_clear(&g_obs.env_fps);
+          FieldFpMap_clear(&g_obs.fld_fps);
+          U64U64Map_clear(&g_obs.body_hashes);
+          g_obs.fn_rec = 0;
+          asm_push_unit();
+          UnwindNode unw_2 = { .prev = t_unwind, .kind = (uint8_t)UNW_FREE, .arg = (void *)NULL };
+          t_unwind = &unw_2;
+          g_obs.active = 1;
+          g_obs.cursor_fid = fid;
+          g_obs.cursor_off = cfv;
+          diag_begin_collect();
+          Program *prog = g_obs_compile(sf->path, &imp_hash, &nimp);
+          if (prog != NULL) {
+            for (int i = 0; i < prog->nprotos; i++) {
+              Proto *pq = prog->protos[i];
+              if ((pq != NULL) && (pq->dbg != NULL) && (pq->dbg->code_hash != (uint64_t)0)) {
+                uint32_t h = (uint32_t)2166136261.0;
+                const char *p = pq->name;
+                while (*p != 0) {
+                  h = (h ^ (uint32_t)(uint8_t)*p) * (uint32_t)16777619;
+                  p = p + 1;
+                }
+                U64U64Map_put(&g_obs.body_hashes, h, pq->dbg->code_hash);
+              }
+            }
+            if ((prog->entry != NULL) && (prog->entry->dbg != NULL)) {
+              top_hash = prog->entry->dbg->code_hash;
+            }
+            int _ = qir_pe_check_obs(prog, fid);
+            (void)_;
+          }
+          t_unwind = unw_2.prev;
+          g_obs.active = 0;
+          g_obs.fn_rec = 0;
+          diag_end_collect();
+          asm_pop_unit();
+          uint16_t fdv = fid;
+          uint64_t ihv = imp_hash;
+          uint64_t thv = top_hash;
+          int32_t idx = -1;
+          int32_t *found_1 = ModMap_get_ptr(&g_obs.mod_idx, fdv);
+          if (found_1 != NULL) {
+            idx = found_1[0];
+            ModSnap *m = &g_obs.mods.data[idx];
+            m->diags.len = (int32_t)0;
+            m->refs.len = (int32_t)0;
+            m->facts.len = (int32_t)0;
+            m->holes.len = (int32_t)0;
+            m->symbols.len = (int32_t)0;
+          } else {
+            ModSnap m = {0};
+            m.diags = ObsDiagVec_new(-1, 16);
+            m.refs = ObsRefVec_new(-1, 64);
+            m.facts = ObsFactVec_new(-1, 64);
+            m.holes = ObsHoleVec_new(-1, 32);
+            m.symbols = ObsSymVec_new(-1, 32);
+            idx = g_obs.mods.len;
+            ModSnapVec_push(&g_obs.mods, m);
+            ModMap_put(&g_obs.mod_idx, fdv, idx);
+          }
+          ModSnap *m = &g_obs.mods.data[idx];
+          m->file_id = fdv;
+          m->valid = (uint8_t)1;
+          m->file_rev = rev;
+          m->cursor_off = cfv;
+          m->src_epoch = src_epoch();
+          m->imports_hash = ihv;
+          m->top_code_hash = thv;
+          for (int i = 0; i < diag_count(); i++) {
+            const Diag *d = diag_at(i);
+            if (d != NULL) {
+              ObsDiagVec_push(&m->diags, (ObsDiag){ .sev = d->sev, .kind = d->kind, .line_hint = d->line_hint, .span = d->span, .gen_span = d->gen_span, .note_span = d->note_span, .msg = d->msg, .note_msg = d->note_msg });
+            }
+          }
+          for (int32_t i = (int32_t)0; i < g_obs.cur_refs.len; i++) {
+            ObsRefVec_push(&m->refs, g_obs.cur_refs.data[i]);
+          }
+          for (int32_t i = (int32_t)0; i < g_obs.cur_facts.len; i++) {
+            ObsFactVec_push(&m->facts, g_obs.cur_facts.data[i]);
+          }
+          for (int32_t i = (int32_t)0; i < g_obs.cur_holes.len; i++) {
+            ObsHoleVec_push(&m->holes, g_obs.cur_holes.data[i]);
+          }
+          for (int32_t i = (int32_t)0; i < g_obs.cur_syms.len; i++) {
+            ObsSymVec_push(&m->symbols, g_obs.cur_syms.data[i]);
+          }
+          res = m;
+        }
+      }
+      ModSnap *ms = res;
+      if (ms != NULL) {
+        for (int32_t i = (int32_t)0; i < ms->diags.len; i++) {
+          ObsDiag *d = &ms->diags.data[i];
+          ObjTable *t = table_new_unrooted();
+          pins[1] = MKPTR(t);
+          vm_set_field(t, "sev", MKINT((int32_t)(int32_t)d->sev));
+          vm_set_field(t, "kind", MKINT((int32_t)(int32_t)d->kind));
+          const char *sv = (const char *)d->msg;
+          GcRoots *rv = &gr;
+          const char *p = (sv != NULL) ? sv : (const char *)"";
+          vm_set_field(t, "msg", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
+          if (d->span != (uint64_t)0) {
+            uint64_t spv = d->span;
+            GcRoots *rv_1 = &gr;
+            uint32_t ln = (uint32_t)0;
+            uint32_t cl = (uint32_t)0;
+            uint32_t ecl = (uint32_t)0;
+            const char *fpath = span_resolve(spv, &ln, &cl, &ecl);
+            const char *sv_1 = (const char *)fpath;
+            const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+            vm_set_field(t, "file", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+            vm_set_field(t, "line", MKINT((int32_t)(int32_t)ln));
+            vm_set_field(t, "col", MKINT((int32_t)(int32_t)cl));
+            vm_set_field(t, "end_line", MKINT((int32_t)(int32_t)ln));
+            vm_set_field(t, "end_col", MKINT((int32_t)(int32_t)ecl));
+          } else {
+            const char *sv_1 = (const char *)path;
+            GcRoots *rv_1 = &gr;
+            const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+            vm_set_field(t, "file", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+            vm_set_field(t, "line", MKINT((int32_t)(int32_t)d->line_hint));
+            vm_set_field(t, "col", MKINT((int32_t)1));
+            vm_set_field(t, "end_line", MKINT((int32_t)(int32_t)d->line_hint));
+            vm_set_field(t, "end_col", MKINT((int32_t)2));
+          }
+          if (d->note_msg != NULL) {
+            const char *sv_1 = (const char *)d->note_msg;
+            GcRoots *rv_1 = &gr;
+            const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+            vm_set_field(t, "note_msg", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+            if (d->note_span != (uint64_t)0) {
+              uint64_t spv = d->note_span;
+              GcRoots *rv_2 = &gr;
+              uint32_t ln = (uint32_t)0;
+              uint32_t cl = (uint32_t)0;
+              uint32_t ecl = (uint32_t)0;
+              const char *fpath = span_resolve(spv, &ln, &cl, &ecl);
+              const char *sv_2 = (const char *)fpath;
+              const char *p_2 = (sv_2 != NULL) ? sv_2 : (const char *)"";
+              vm_set_field(t, "note_file", MKPTR(grow_from_str(p_2, (uint32_t)strlen(p_2), rv_2)));
+              vm_set_field(t, "note_line", MKINT((int32_t)(int32_t)ln));
+              vm_set_field(t, "note_col", MKINT((int32_t)(int32_t)cl));
+            }
+          }
+          grow_push_raw(pins[0], pins[1], &gr);
+          pins[1] = V_NIL;
+        }
+      }
+      t_unwind = unw_1.prev;
+      pthread_mutex_unlock(mp);
+      t_unwind = unw.prev;
+      gc_pop_roots();
+    } else {
+      if (g0 != NULL) {
+        gc_push_roots(g0);
+        UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)g0 };
+        t_unwind = &unw;
+        const char *path = (const char *)((ObjGrow *)AS_PTR(a[0]))->data;
+        pins[0] = MKPTR(grow_new((uint8_t)GK_VAL, 8, NULL, &gr));
+        pthread_mutex_t *mp = &g_obs_mu;
+        pthread_mutex_lock(mp);
+        UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+        t_unwind = &unw_1;
+        uint32_t cfv = (uint32_t)~0u;
+        if (g_obs.inited == 0) {
+          g_obs.inited = 1;
+          g_obs.bytes = ObsBytes_new(-1);
+          g_obs.origins = OriginMap_new(-1, (int32_t)256);
+          g_obs.env_fps = U32U64Map_new(-1, (int32_t)128);
+          g_obs.fld_fps = FieldFpMap_new(-1, (int32_t)256);
+          g_obs.body_hashes = U64U64Map_new(-1, (int32_t)128);
+          g_obs.mods = ModSnapVec_new(-1, 16);
+          g_obs.mod_idx = ModMap_new(-1, (int32_t)16);
+          g_obs.fn_entries = FnCacheVec_new(-1, 64);
+          g_obs.fn_idx = FnCacheMap_new(-1, (int32_t)64);
+          g_obs.cur_refs = ObsRefVec_new(-1, 256);
+          g_obs.cur_facts = ObsFactVec_new(-1, 256);
+          g_obs.cur_holes = ObsHoleVec_new(-1, 64);
+          g_obs.cur_syms = ObsSymVec_new(-1, 64);
+          g_obs.fn_deps = ObsDepVec_new(-1, 32);
+          g_obs.fn_refs = ObsRefVec_new(-1, 64);
+          g_obs.fn_facts = ObsFactVec_new(-1, 64);
+          g_obs.fn_holes = ObsHoleVec_new(-1, 32);
+        }
+        ModSnap *res = NULL;
+        uint16_t fid = src_intern_path(path);
+        const SrcFile *sf = (fid != (uint16_t)0) ? src_get(fid) : NULL;
+        if ((sf == NULL) || (sf->data == NULL)) {
+          uint16_t dfid = src_load_disk(path);
+          if (dfid != (uint16_t)0) {
+            fid = dfid;
+            sf = src_get(fid);
+          }
+        }
+        if ((fid != (uint16_t)0) && (sf != NULL) && (sf->data != NULL)) {
+          uint32_t rev = sf->rev;
+          uint64_t ep = src_epoch();
+          int32_t *found = ModMap_get_ptr(&g_obs.mod_idx, fid);
+          int hit = 0;
+          if (found != NULL) {
+            ModSnap *ms = &g_obs.mods.data[found[0]];
+            if ((ms->valid != (uint8_t)0) && (ms->file_rev == rev) && (ms->src_epoch == ep)) {
+              g_obs.top_hits = g_obs.top_hits + (uint64_t)1;
+              res = ms;
+              hit = 1;
+            }
+          }
+          if ((hit == 0) && (g_obs_compile != NULL)) {
+            g_obs.top_misses = g_obs.top_misses + (uint64_t)1;
+            uint64_t imp_hash = (uint64_t)0;
+            uint64_t top_hash = (uint64_t)0;
+            uint32_t nimp = (uint32_t)0;
+            g_obs.cur_refs.len = (int32_t)0;
+            g_obs.cur_facts.len = (int32_t)0;
+            g_obs.cur_holes.len = (int32_t)0;
+            g_obs.cur_syms.len = (int32_t)0;
+            OriginMap_clear(&g_obs.origins);
+            U32U64Map_clear(&g_obs.env_fps);
+            FieldFpMap_clear(&g_obs.fld_fps);
+            U64U64Map_clear(&g_obs.body_hashes);
+            g_obs.fn_rec = 0;
+            asm_push_unit();
+            UnwindNode unw_2 = { .prev = t_unwind, .kind = (uint8_t)UNW_FREE, .arg = (void *)NULL };
+            t_unwind = &unw_2;
+            g_obs.active = 1;
+            g_obs.cursor_fid = fid;
+            g_obs.cursor_off = cfv;
+            diag_begin_collect();
+            Program *prog = g_obs_compile(sf->path, &imp_hash, &nimp);
+            if (prog != NULL) {
+              for (int i = 0; i < prog->nprotos; i++) {
+                Proto *pq = prog->protos[i];
+                if ((pq != NULL) && (pq->dbg != NULL) && (pq->dbg->code_hash != (uint64_t)0)) {
+                  uint32_t h = (uint32_t)2166136261.0;
+                  const char *p = pq->name;
+                  while (*p != 0) {
+                    h = (h ^ (uint32_t)(uint8_t)*p) * (uint32_t)16777619;
+                    p = p + 1;
+                  }
+                  U64U64Map_put(&g_obs.body_hashes, h, pq->dbg->code_hash);
+                }
+              }
+              if ((prog->entry != NULL) && (prog->entry->dbg != NULL)) {
+                top_hash = prog->entry->dbg->code_hash;
+              }
+              int _ = qir_pe_check_obs(prog, fid);
+              (void)_;
+            }
+            t_unwind = unw_2.prev;
+            g_obs.active = 0;
+            g_obs.fn_rec = 0;
+            diag_end_collect();
+            asm_pop_unit();
+            uint16_t fdv = fid;
+            uint64_t ihv = imp_hash;
+            uint64_t thv = top_hash;
+            int32_t idx = -1;
+            int32_t *found_1 = ModMap_get_ptr(&g_obs.mod_idx, fdv);
+            if (found_1 != NULL) {
+              idx = found_1[0];
+              ModSnap *m = &g_obs.mods.data[idx];
+              m->diags.len = (int32_t)0;
+              m->refs.len = (int32_t)0;
+              m->facts.len = (int32_t)0;
+              m->holes.len = (int32_t)0;
+              m->symbols.len = (int32_t)0;
+            } else {
+              ModSnap m = {0};
+              m.diags = ObsDiagVec_new(-1, 16);
+              m.refs = ObsRefVec_new(-1, 64);
+              m.facts = ObsFactVec_new(-1, 64);
+              m.holes = ObsHoleVec_new(-1, 32);
+              m.symbols = ObsSymVec_new(-1, 32);
+              idx = g_obs.mods.len;
+              ModSnapVec_push(&g_obs.mods, m);
+              ModMap_put(&g_obs.mod_idx, fdv, idx);
+            }
+            ModSnap *m = &g_obs.mods.data[idx];
+            m->file_id = fdv;
+            m->valid = (uint8_t)1;
+            m->file_rev = rev;
+            m->cursor_off = cfv;
+            m->src_epoch = src_epoch();
+            m->imports_hash = ihv;
+            m->top_code_hash = thv;
+            for (int i = 0; i < diag_count(); i++) {
+              const Diag *d = diag_at(i);
+              if (d != NULL) {
+                ObsDiagVec_push(&m->diags, (ObsDiag){ .sev = d->sev, .kind = d->kind, .line_hint = d->line_hint, .span = d->span, .gen_span = d->gen_span, .note_span = d->note_span, .msg = d->msg, .note_msg = d->note_msg });
+              }
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_refs.len; i++) {
+              ObsRefVec_push(&m->refs, g_obs.cur_refs.data[i]);
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_facts.len; i++) {
+              ObsFactVec_push(&m->facts, g_obs.cur_facts.data[i]);
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_holes.len; i++) {
+              ObsHoleVec_push(&m->holes, g_obs.cur_holes.data[i]);
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_syms.len; i++) {
+              ObsSymVec_push(&m->symbols, g_obs.cur_syms.data[i]);
+            }
+            res = m;
+          }
+        }
+        ModSnap *ms = res;
+        if (ms != NULL) {
+          for (int32_t i = (int32_t)0; i < ms->diags.len; i++) {
+            ObsDiag *d = &ms->diags.data[i];
+            ObjTable *t = table_new_unrooted();
+            pins[1] = MKPTR(t);
+            vm_set_field(t, "sev", MKINT((int32_t)(int32_t)d->sev));
+            vm_set_field(t, "kind", MKINT((int32_t)(int32_t)d->kind));
+            const char *sv = (const char *)d->msg;
+            GcRoots *rv = &gr;
+            const char *p = (sv != NULL) ? sv : (const char *)"";
+            vm_set_field(t, "msg", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
+            if (d->span != (uint64_t)0) {
+              uint64_t spv = d->span;
+              GcRoots *rv_1 = &gr;
+              uint32_t ln = (uint32_t)0;
+              uint32_t cl = (uint32_t)0;
+              uint32_t ecl = (uint32_t)0;
+              const char *fpath = span_resolve(spv, &ln, &cl, &ecl);
+              const char *sv_1 = (const char *)fpath;
+              const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+              vm_set_field(t, "file", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+              vm_set_field(t, "line", MKINT((int32_t)(int32_t)ln));
+              vm_set_field(t, "col", MKINT((int32_t)(int32_t)cl));
+              vm_set_field(t, "end_line", MKINT((int32_t)(int32_t)ln));
+              vm_set_field(t, "end_col", MKINT((int32_t)(int32_t)ecl));
+            } else {
+              const char *sv_1 = (const char *)path;
+              GcRoots *rv_1 = &gr;
+              const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+              vm_set_field(t, "file", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+              vm_set_field(t, "line", MKINT((int32_t)(int32_t)d->line_hint));
+              vm_set_field(t, "col", MKINT((int32_t)1));
+              vm_set_field(t, "end_line", MKINT((int32_t)(int32_t)d->line_hint));
+              vm_set_field(t, "end_col", MKINT((int32_t)2));
+            }
+            if (d->note_msg != NULL) {
+              const char *sv_1 = (const char *)d->note_msg;
+              GcRoots *rv_1 = &gr;
+              const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+              vm_set_field(t, "note_msg", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+              if (d->note_span != (uint64_t)0) {
+                uint64_t spv = d->note_span;
+                GcRoots *rv_2 = &gr;
+                uint32_t ln = (uint32_t)0;
+                uint32_t cl = (uint32_t)0;
+                uint32_t ecl = (uint32_t)0;
+                const char *fpath = span_resolve(spv, &ln, &cl, &ecl);
+                const char *sv_2 = (const char *)fpath;
+                const char *p_2 = (sv_2 != NULL) ? sv_2 : (const char *)"";
+                vm_set_field(t, "note_file", MKPTR(grow_from_str(p_2, (uint32_t)strlen(p_2), rv_2)));
+                vm_set_field(t, "note_line", MKINT((int32_t)(int32_t)ln));
+                vm_set_field(t, "note_col", MKINT((int32_t)(int32_t)cl));
+              }
+            }
+            grow_push_raw(pins[0], pins[1], &gr);
+            pins[1] = V_NIL;
+          }
+        }
+        t_unwind = unw_1.prev;
+        pthread_mutex_unlock(mp);
+        t_unwind = unw.prev;
+        gc_pop_roots();
+      } else {
+        const char *path = (const char *)((ObjGrow *)AS_PTR(a[0]))->data;
+        pins[0] = MKPTR(grow_new((uint8_t)GK_VAL, 8, NULL, &gr));
+        pthread_mutex_t *mp = &g_obs_mu;
+        pthread_mutex_lock(mp);
+        UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+        t_unwind = &unw;
+        uint32_t cfv = (uint32_t)~0u;
+        if (g_obs.inited == 0) {
+          g_obs.inited = 1;
+          g_obs.bytes = ObsBytes_new(-1);
+          g_obs.origins = OriginMap_new(-1, (int32_t)256);
+          g_obs.env_fps = U32U64Map_new(-1, (int32_t)128);
+          g_obs.fld_fps = FieldFpMap_new(-1, (int32_t)256);
+          g_obs.body_hashes = U64U64Map_new(-1, (int32_t)128);
+          g_obs.mods = ModSnapVec_new(-1, 16);
+          g_obs.mod_idx = ModMap_new(-1, (int32_t)16);
+          g_obs.fn_entries = FnCacheVec_new(-1, 64);
+          g_obs.fn_idx = FnCacheMap_new(-1, (int32_t)64);
+          g_obs.cur_refs = ObsRefVec_new(-1, 256);
+          g_obs.cur_facts = ObsFactVec_new(-1, 256);
+          g_obs.cur_holes = ObsHoleVec_new(-1, 64);
+          g_obs.cur_syms = ObsSymVec_new(-1, 64);
+          g_obs.fn_deps = ObsDepVec_new(-1, 32);
+          g_obs.fn_refs = ObsRefVec_new(-1, 64);
+          g_obs.fn_facts = ObsFactVec_new(-1, 64);
+          g_obs.fn_holes = ObsHoleVec_new(-1, 32);
+        }
+        ModSnap *res = NULL;
+        uint16_t fid = src_intern_path(path);
+        const SrcFile *sf = (fid != (uint16_t)0) ? src_get(fid) : NULL;
+        if ((sf == NULL) || (sf->data == NULL)) {
+          uint16_t dfid = src_load_disk(path);
+          if (dfid != (uint16_t)0) {
+            fid = dfid;
+            sf = src_get(fid);
+          }
+        }
+        if ((fid != (uint16_t)0) && (sf != NULL) && (sf->data != NULL)) {
+          uint32_t rev = sf->rev;
+          uint64_t ep = src_epoch();
+          int32_t *found = ModMap_get_ptr(&g_obs.mod_idx, fid);
+          int hit = 0;
+          if (found != NULL) {
+            ModSnap *ms = &g_obs.mods.data[found[0]];
+            if ((ms->valid != (uint8_t)0) && (ms->file_rev == rev) && (ms->src_epoch == ep)) {
+              g_obs.top_hits = g_obs.top_hits + (uint64_t)1;
+              res = ms;
+              hit = 1;
+            }
+          }
+          if ((hit == 0) && (g_obs_compile != NULL)) {
+            g_obs.top_misses = g_obs.top_misses + (uint64_t)1;
+            uint64_t imp_hash = (uint64_t)0;
+            uint64_t top_hash = (uint64_t)0;
+            uint32_t nimp = (uint32_t)0;
+            g_obs.cur_refs.len = (int32_t)0;
+            g_obs.cur_facts.len = (int32_t)0;
+            g_obs.cur_holes.len = (int32_t)0;
+            g_obs.cur_syms.len = (int32_t)0;
+            OriginMap_clear(&g_obs.origins);
+            U32U64Map_clear(&g_obs.env_fps);
+            FieldFpMap_clear(&g_obs.fld_fps);
+            U64U64Map_clear(&g_obs.body_hashes);
+            g_obs.fn_rec = 0;
+            asm_push_unit();
+            UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_FREE, .arg = (void *)NULL };
+            t_unwind = &unw_1;
+            g_obs.active = 1;
+            g_obs.cursor_fid = fid;
+            g_obs.cursor_off = cfv;
+            diag_begin_collect();
+            Program *prog = g_obs_compile(sf->path, &imp_hash, &nimp);
+            if (prog != NULL) {
+              for (int i = 0; i < prog->nprotos; i++) {
+                Proto *pq = prog->protos[i];
+                if ((pq != NULL) && (pq->dbg != NULL) && (pq->dbg->code_hash != (uint64_t)0)) {
+                  uint32_t h = (uint32_t)2166136261.0;
+                  const char *p = pq->name;
+                  while (*p != 0) {
+                    h = (h ^ (uint32_t)(uint8_t)*p) * (uint32_t)16777619;
+                    p = p + 1;
+                  }
+                  U64U64Map_put(&g_obs.body_hashes, h, pq->dbg->code_hash);
+                }
+              }
+              if ((prog->entry != NULL) && (prog->entry->dbg != NULL)) {
+                top_hash = prog->entry->dbg->code_hash;
+              }
+              int _ = qir_pe_check_obs(prog, fid);
+              (void)_;
+            }
+            t_unwind = unw_1.prev;
+            g_obs.active = 0;
+            g_obs.fn_rec = 0;
+            diag_end_collect();
+            asm_pop_unit();
+            uint16_t fdv = fid;
+            uint64_t ihv = imp_hash;
+            uint64_t thv = top_hash;
+            int32_t idx = -1;
+            int32_t *found_1 = ModMap_get_ptr(&g_obs.mod_idx, fdv);
+            if (found_1 != NULL) {
+              idx = found_1[0];
+              ModSnap *m = &g_obs.mods.data[idx];
+              m->diags.len = (int32_t)0;
+              m->refs.len = (int32_t)0;
+              m->facts.len = (int32_t)0;
+              m->holes.len = (int32_t)0;
+              m->symbols.len = (int32_t)0;
+            } else {
+              ModSnap m = {0};
+              m.diags = ObsDiagVec_new(-1, 16);
+              m.refs = ObsRefVec_new(-1, 64);
+              m.facts = ObsFactVec_new(-1, 64);
+              m.holes = ObsHoleVec_new(-1, 32);
+              m.symbols = ObsSymVec_new(-1, 32);
+              idx = g_obs.mods.len;
+              ModSnapVec_push(&g_obs.mods, m);
+              ModMap_put(&g_obs.mod_idx, fdv, idx);
+            }
+            ModSnap *m = &g_obs.mods.data[idx];
+            m->file_id = fdv;
+            m->valid = (uint8_t)1;
+            m->file_rev = rev;
+            m->cursor_off = cfv;
+            m->src_epoch = src_epoch();
+            m->imports_hash = ihv;
+            m->top_code_hash = thv;
+            for (int i = 0; i < diag_count(); i++) {
+              const Diag *d = diag_at(i);
+              if (d != NULL) {
+                ObsDiagVec_push(&m->diags, (ObsDiag){ .sev = d->sev, .kind = d->kind, .line_hint = d->line_hint, .span = d->span, .gen_span = d->gen_span, .note_span = d->note_span, .msg = d->msg, .note_msg = d->note_msg });
+              }
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_refs.len; i++) {
+              ObsRefVec_push(&m->refs, g_obs.cur_refs.data[i]);
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_facts.len; i++) {
+              ObsFactVec_push(&m->facts, g_obs.cur_facts.data[i]);
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_holes.len; i++) {
+              ObsHoleVec_push(&m->holes, g_obs.cur_holes.data[i]);
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_syms.len; i++) {
+              ObsSymVec_push(&m->symbols, g_obs.cur_syms.data[i]);
+            }
+            res = m;
+          }
+        }
+        ModSnap *ms = res;
+        if (ms != NULL) {
+          for (int32_t i = (int32_t)0; i < ms->diags.len; i++) {
+            ObsDiag *d = &ms->diags.data[i];
+            ObjTable *t = table_new_unrooted();
+            pins[1] = MKPTR(t);
+            vm_set_field(t, "sev", MKINT((int32_t)(int32_t)d->sev));
+            vm_set_field(t, "kind", MKINT((int32_t)(int32_t)d->kind));
+            const char *sv = (const char *)d->msg;
+            GcRoots *rv = &gr;
+            const char *p = (sv != NULL) ? sv : (const char *)"";
+            vm_set_field(t, "msg", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
+            if (d->span != (uint64_t)0) {
+              uint64_t spv = d->span;
+              GcRoots *rv_1 = &gr;
+              uint32_t ln = (uint32_t)0;
+              uint32_t cl = (uint32_t)0;
+              uint32_t ecl = (uint32_t)0;
+              const char *fpath = span_resolve(spv, &ln, &cl, &ecl);
+              const char *sv_1 = (const char *)fpath;
+              const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+              vm_set_field(t, "file", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+              vm_set_field(t, "line", MKINT((int32_t)(int32_t)ln));
+              vm_set_field(t, "col", MKINT((int32_t)(int32_t)cl));
+              vm_set_field(t, "end_line", MKINT((int32_t)(int32_t)ln));
+              vm_set_field(t, "end_col", MKINT((int32_t)(int32_t)ecl));
+            } else {
+              const char *sv_1 = (const char *)path;
+              GcRoots *rv_1 = &gr;
+              const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+              vm_set_field(t, "file", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+              vm_set_field(t, "line", MKINT((int32_t)(int32_t)d->line_hint));
+              vm_set_field(t, "col", MKINT((int32_t)1));
+              vm_set_field(t, "end_line", MKINT((int32_t)(int32_t)d->line_hint));
+              vm_set_field(t, "end_col", MKINT((int32_t)2));
+            }
+            if (d->note_msg != NULL) {
+              const char *sv_1 = (const char *)d->note_msg;
+              GcRoots *rv_1 = &gr;
+              const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+              vm_set_field(t, "note_msg", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+              if (d->note_span != (uint64_t)0) {
+                uint64_t spv = d->note_span;
+                GcRoots *rv_2 = &gr;
+                uint32_t ln = (uint32_t)0;
+                uint32_t cl = (uint32_t)0;
+                uint32_t ecl = (uint32_t)0;
+                const char *fpath = span_resolve(spv, &ln, &cl, &ecl);
+                const char *sv_2 = (const char *)fpath;
+                const char *p_2 = (sv_2 != NULL) ? sv_2 : (const char *)"";
+                vm_set_field(t, "note_file", MKPTR(grow_from_str(p_2, (uint32_t)strlen(p_2), rv_2)));
+                vm_set_field(t, "note_line", MKINT((int32_t)(int32_t)ln));
+                vm_set_field(t, "note_col", MKINT((int32_t)(int32_t)cl));
+              }
+            }
+            grow_push_raw(pins[0], pins[1], &gr);
+            pins[1] = V_NIL;
+          }
+        }
+        t_unwind = unw.prev;
+        pthread_mutex_unlock(mp);
+      }
     }
   }
-  t_unwind = unw.prev;
-  pthread_mutex_unlock(mp);
   return pins[0];
 }
 
@@ -1521,276 +2182,357 @@ static Val obs_complete_fn(Val *a, int n, GcRoots *r) {
   if ((n < 3) || !(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(a[0]))->h.aux & 255u) == GK_U8)) || !IS_INT(a[1]) || !IS_INT(a[2])) {
     vm_error("@.obs.complete expects (path: str, line: int, col: int)");
   }
-  const char *path = (const char *)((ObjGrow *)AS_PTR(a[0]))->data;
-  uint16_t fid = (uint16_t)0;
-  int32_t ln = AS_INT(a[1]);
-  int32_t cl = AS_INT(a[2]);
-  uint16_t *ofp = &fid;
-  uint16_t fid_1 = src_intern_path(path);
-  const SrcFile *sf = (fid_1 != (uint16_t)0) ? src_get(fid_1) : NULL;
-  if ((sf == NULL) || (sf->data == NULL)) {
-    uint16_t dfid = src_load_disk(path);
-    if (dfid != (uint16_t)0) {
-      fid_1 = dfid;
-    }
-  }
-  if (ofp != NULL) {
-    ofp[0] = fid_1;
-  }
-  uint32_t off = src_pos_to_off(fid_1, (uint32_t)ln, (uint32_t)cl);
-  ObjGrow *g = grow_new((uint8_t)GK_VAL, 8, NULL, r);
-  Val pins[2] = { MKPTR(g), V_NIL };
-  GcRoots gr = { .regs = pins, .mask = (uint32_t)3, .fp = NULL, .extent = (uint32_t)0, .rawmask = (uint32_t)0, .prev = r };
-  pthread_mutex_t *mp = &g_obs_mu;
-  pthread_mutex_lock(mp);
-  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
-  t_unwind = &unw;
-  uint32_t cfv = (uint32_t)off;
-  if (g_obs.inited == 0) {
-    g_obs.inited = 1;
-    g_obs.bytes = ObsBytes_new(-1);
-    g_obs.origins = OriginMap_new(-1, (int32_t)256);
-    g_obs.env_fps = U32U64Map_new(-1, (int32_t)128);
-    g_obs.fld_fps = FieldFpMap_new(-1, (int32_t)256);
-    g_obs.body_hashes = U64U64Map_new(-1, (int32_t)128);
-    g_obs.mods = ModSnapVec_new(-1, 16);
-    g_obs.mod_idx = ModMap_new(-1, (int32_t)16);
-    g_obs.fn_entries = FnCacheVec_new(-1, 64);
-    g_obs.fn_idx = FnCacheMap_new(-1, (int32_t)64);
-    g_obs.cur_refs = ObsRefVec_new(-1, 256);
-    g_obs.cur_facts = ObsFactVec_new(-1, 256);
-    g_obs.cur_holes = ObsHoleVec_new(-1, 64);
-    g_obs.cur_syms = ObsSymVec_new(-1, 64);
-    g_obs.fn_deps = ObsDepVec_new(-1, 32);
-    g_obs.fn_refs = ObsRefVec_new(-1, 64);
-    g_obs.fn_facts = ObsFactVec_new(-1, 64);
-    g_obs.fn_holes = ObsHoleVec_new(-1, 32);
-  }
-  ModSnap *res = NULL;
-  uint16_t fid_2 = src_intern_path(path);
-  const SrcFile *sf_1 = (fid_2 != (uint16_t)0) ? src_get(fid_2) : NULL;
-  if ((sf_1 == NULL) || (sf_1->data == NULL)) {
-    uint16_t dfid = src_load_disk(path);
-    if (dfid != (uint16_t)0) {
-      fid_2 = dfid;
-      sf_1 = src_get(fid_2);
-    }
-  }
-  if ((fid_2 != (uint16_t)0) && (sf_1 != NULL) && (sf_1->data != NULL)) {
-    uint32_t rev = sf_1->rev;
-    uint64_t ep = src_epoch();
-    int32_t *found = ModMap_get_ptr(&g_obs.mod_idx, fid_2);
-    int hit = 0;
-    if (found != NULL) {
-      ModSnap *ms = &g_obs.mods.data[found[0]];
-      if ((ms->valid != (uint8_t)0) && (ms->file_rev == rev) && (ms->src_epoch == ep) && (ms->cursor_off == cfv)) {
-        g_obs.top_hits = g_obs.top_hits + (uint64_t)1;
-        res = ms;
-        hit = 1;
+  Val pins[2] = { V_NIL, V_NIL };
+  GcRoots gr = { .regs = pins, .mask = (uint32_t)3, .fp = NULL, .extent = (uint32_t)0, .rawmask = (uint32_t)0, .prev = NULL };
+  GcRoots *r0 = r;
+  GcRoots *g0 = &gr;
+  if ((r0 != NULL) && (g0 != NULL)) {
+    gc_push_roots(r0);
+    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r0 };
+    t_unwind = &unw;
+    gc_push_roots(g0);
+    UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)g0 };
+    t_unwind = &unw_1;
+    const char *path = (const char *)((ObjGrow *)AS_PTR(a[0]))->data;
+    uint16_t fid = (uint16_t)0;
+    int32_t ln = AS_INT(a[1]);
+    int32_t cl = AS_INT(a[2]);
+    uint16_t *ofp = &fid;
+    uint16_t fid_1 = src_intern_path(path);
+    const SrcFile *sf = (fid_1 != (uint16_t)0) ? src_get(fid_1) : NULL;
+    if ((sf == NULL) || (sf->data == NULL)) {
+      uint16_t dfid = src_load_disk(path);
+      if (dfid != (uint16_t)0) {
+        fid_1 = dfid;
       }
     }
-    if ((hit == 0) && (g_obs_compile != NULL)) {
-      g_obs.top_misses = g_obs.top_misses + (uint64_t)1;
-      uint64_t imp_hash = (uint64_t)0;
-      uint64_t top_hash = (uint64_t)0;
-      uint32_t nimp = (uint32_t)0;
-      g_obs.cur_refs.len = (int32_t)0;
-      g_obs.cur_facts.len = (int32_t)0;
-      g_obs.cur_holes.len = (int32_t)0;
-      g_obs.cur_syms.len = (int32_t)0;
-      OriginMap_clear(&g_obs.origins);
-      U32U64Map_clear(&g_obs.env_fps);
-      FieldFpMap_clear(&g_obs.fld_fps);
-      U64U64Map_clear(&g_obs.body_hashes);
-      g_obs.fn_rec = 0;
-      asm_push_unit();
-      UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_FREE, .arg = (void *)NULL };
-      t_unwind = &unw_1;
-      g_obs.active = 1;
-      g_obs.cursor_fid = fid_2;
-      g_obs.cursor_off = cfv;
-      diag_begin_collect();
-      Program *prog = g_obs_compile(sf_1->path, &imp_hash, &nimp);
-      if (prog != NULL) {
-        for (int i = 0; i < prog->nprotos; i++) {
-          Proto *pq = prog->protos[i];
-          if ((pq != NULL) && (pq->dbg != NULL) && (pq->dbg->code_hash != (uint64_t)0)) {
-            uint32_t h = (uint32_t)2166136261.0;
-            const char *p = pq->name;
-            while (*p != 0) {
-              h = (h ^ (uint32_t)(uint8_t)*p) * (uint32_t)16777619;
-              p = p + 1;
+    if (ofp != NULL) {
+      ofp[0] = fid_1;
+    }
+    uint32_t off = src_pos_to_off(fid_1, (uint32_t)ln, (uint32_t)cl);
+    pins[0] = MKPTR(grow_new((uint8_t)GK_VAL, 8, NULL, &gr));
+    pthread_mutex_t *mp = &g_obs_mu;
+    pthread_mutex_lock(mp);
+    UnwindNode unw_2 = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+    t_unwind = &unw_2;
+    uint32_t cfv = (uint32_t)off;
+    if (g_obs.inited == 0) {
+      g_obs.inited = 1;
+      g_obs.bytes = ObsBytes_new(-1);
+      g_obs.origins = OriginMap_new(-1, (int32_t)256);
+      g_obs.env_fps = U32U64Map_new(-1, (int32_t)128);
+      g_obs.fld_fps = FieldFpMap_new(-1, (int32_t)256);
+      g_obs.body_hashes = U64U64Map_new(-1, (int32_t)128);
+      g_obs.mods = ModSnapVec_new(-1, 16);
+      g_obs.mod_idx = ModMap_new(-1, (int32_t)16);
+      g_obs.fn_entries = FnCacheVec_new(-1, 64);
+      g_obs.fn_idx = FnCacheMap_new(-1, (int32_t)64);
+      g_obs.cur_refs = ObsRefVec_new(-1, 256);
+      g_obs.cur_facts = ObsFactVec_new(-1, 256);
+      g_obs.cur_holes = ObsHoleVec_new(-1, 64);
+      g_obs.cur_syms = ObsSymVec_new(-1, 64);
+      g_obs.fn_deps = ObsDepVec_new(-1, 32);
+      g_obs.fn_refs = ObsRefVec_new(-1, 64);
+      g_obs.fn_facts = ObsFactVec_new(-1, 64);
+      g_obs.fn_holes = ObsHoleVec_new(-1, 32);
+    }
+    ModSnap *res = NULL;
+    uint16_t fid_2 = src_intern_path(path);
+    const SrcFile *sf_1 = (fid_2 != (uint16_t)0) ? src_get(fid_2) : NULL;
+    if ((sf_1 == NULL) || (sf_1->data == NULL)) {
+      uint16_t dfid = src_load_disk(path);
+      if (dfid != (uint16_t)0) {
+        fid_2 = dfid;
+        sf_1 = src_get(fid_2);
+      }
+    }
+    if ((fid_2 != (uint16_t)0) && (sf_1 != NULL) && (sf_1->data != NULL)) {
+      uint32_t rev = sf_1->rev;
+      uint64_t ep = src_epoch();
+      int32_t *found = ModMap_get_ptr(&g_obs.mod_idx, fid_2);
+      int hit = 0;
+      if (found != NULL) {
+        ModSnap *ms = &g_obs.mods.data[found[0]];
+        if ((ms->valid != (uint8_t)0) && (ms->file_rev == rev) && (ms->src_epoch == ep) && (ms->cursor_off == cfv)) {
+          g_obs.top_hits = g_obs.top_hits + (uint64_t)1;
+          res = ms;
+          hit = 1;
+        }
+      }
+      if ((hit == 0) && (g_obs_compile != NULL)) {
+        g_obs.top_misses = g_obs.top_misses + (uint64_t)1;
+        uint64_t imp_hash = (uint64_t)0;
+        uint64_t top_hash = (uint64_t)0;
+        uint32_t nimp = (uint32_t)0;
+        g_obs.cur_refs.len = (int32_t)0;
+        g_obs.cur_facts.len = (int32_t)0;
+        g_obs.cur_holes.len = (int32_t)0;
+        g_obs.cur_syms.len = (int32_t)0;
+        OriginMap_clear(&g_obs.origins);
+        U32U64Map_clear(&g_obs.env_fps);
+        FieldFpMap_clear(&g_obs.fld_fps);
+        U64U64Map_clear(&g_obs.body_hashes);
+        g_obs.fn_rec = 0;
+        asm_push_unit();
+        UnwindNode unw_3 = { .prev = t_unwind, .kind = (uint8_t)UNW_FREE, .arg = (void *)NULL };
+        t_unwind = &unw_3;
+        g_obs.active = 1;
+        g_obs.cursor_fid = fid_2;
+        g_obs.cursor_off = cfv;
+        diag_begin_collect();
+        Program *prog = g_obs_compile(sf_1->path, &imp_hash, &nimp);
+        if (prog != NULL) {
+          for (int i = 0; i < prog->nprotos; i++) {
+            Proto *pq = prog->protos[i];
+            if ((pq != NULL) && (pq->dbg != NULL) && (pq->dbg->code_hash != (uint64_t)0)) {
+              uint32_t h = (uint32_t)2166136261.0;
+              const char *p = pq->name;
+              while (*p != 0) {
+                h = (h ^ (uint32_t)(uint8_t)*p) * (uint32_t)16777619;
+                p = p + 1;
+              }
+              U64U64Map_put(&g_obs.body_hashes, h, pq->dbg->code_hash);
             }
-            U64U64Map_put(&g_obs.body_hashes, h, pq->dbg->code_hash);
+          }
+          if ((prog->entry != NULL) && (prog->entry->dbg != NULL)) {
+            top_hash = prog->entry->dbg->code_hash;
+          }
+          int _ = qir_pe_check_obs(prog, fid_2);
+          (void)_;
+        }
+        t_unwind = unw_3.prev;
+        g_obs.active = 0;
+        g_obs.fn_rec = 0;
+        diag_end_collect();
+        asm_pop_unit();
+        uint16_t fdv = fid_2;
+        uint64_t ihv = imp_hash;
+        uint64_t thv = top_hash;
+        int32_t idx = -1;
+        int32_t *found_1 = ModMap_get_ptr(&g_obs.mod_idx, fdv);
+        if (found_1 != NULL) {
+          idx = found_1[0];
+          ModSnap *m = &g_obs.mods.data[idx];
+          m->diags.len = (int32_t)0;
+          m->refs.len = (int32_t)0;
+          m->facts.len = (int32_t)0;
+          m->holes.len = (int32_t)0;
+          m->symbols.len = (int32_t)0;
+        } else {
+          ModSnap m = {0};
+          m.diags = ObsDiagVec_new(-1, 16);
+          m.refs = ObsRefVec_new(-1, 64);
+          m.facts = ObsFactVec_new(-1, 64);
+          m.holes = ObsHoleVec_new(-1, 32);
+          m.symbols = ObsSymVec_new(-1, 32);
+          idx = g_obs.mods.len;
+          ModSnapVec_push(&g_obs.mods, m);
+          ModMap_put(&g_obs.mod_idx, fdv, idx);
+        }
+        ModSnap *m = &g_obs.mods.data[idx];
+        m->file_id = fdv;
+        m->valid = (uint8_t)1;
+        m->file_rev = rev;
+        m->cursor_off = cfv;
+        m->src_epoch = src_epoch();
+        m->imports_hash = ihv;
+        m->top_code_hash = thv;
+        for (int i = 0; i < diag_count(); i++) {
+          const Diag *d = diag_at(i);
+          if (d != NULL) {
+            ObsDiagVec_push(&m->diags, (ObsDiag){ .sev = d->sev, .kind = d->kind, .line_hint = d->line_hint, .span = d->span, .gen_span = d->gen_span, .note_span = d->note_span, .msg = d->msg, .note_msg = d->note_msg });
           }
         }
-        if ((prog->entry != NULL) && (prog->entry->dbg != NULL)) {
-          top_hash = prog->entry->dbg->code_hash;
+        for (int32_t i = (int32_t)0; i < g_obs.cur_refs.len; i++) {
+          ObsRefVec_push(&m->refs, g_obs.cur_refs.data[i]);
         }
-        int _ = qir_pe_check_obs(prog, fid_2);
-        (void)_;
-      }
-      t_unwind = unw_1.prev;
-      g_obs.active = 0;
-      g_obs.fn_rec = 0;
-      diag_end_collect();
-      asm_pop_unit();
-      uint16_t fdv = fid_2;
-      uint64_t ihv = imp_hash;
-      uint64_t thv = top_hash;
-      int32_t idx = -1;
-      int32_t *found_1 = ModMap_get_ptr(&g_obs.mod_idx, fdv);
-      if (found_1 != NULL) {
-        idx = found_1[0];
-        ModSnap *m = &g_obs.mods.data[idx];
-        m->diags.len = (int32_t)0;
-        m->refs.len = (int32_t)0;
-        m->facts.len = (int32_t)0;
-        m->holes.len = (int32_t)0;
-        m->symbols.len = (int32_t)0;
-      } else {
-        ModSnap m = {0};
-        m.diags = ObsDiagVec_new(-1, 16);
-        m.refs = ObsRefVec_new(-1, 64);
-        m.facts = ObsFactVec_new(-1, 64);
-        m.holes = ObsHoleVec_new(-1, 32);
-        m.symbols = ObsSymVec_new(-1, 32);
-        idx = g_obs.mods.len;
-        ModSnapVec_push(&g_obs.mods, m);
-        ModMap_put(&g_obs.mod_idx, fdv, idx);
-      }
-      ModSnap *m = &g_obs.mods.data[idx];
-      m->file_id = fdv;
-      m->valid = (uint8_t)1;
-      m->file_rev = rev;
-      m->cursor_off = cfv;
-      m->src_epoch = src_epoch();
-      m->imports_hash = ihv;
-      m->top_code_hash = thv;
-      for (int i = 0; i < diag_count(); i++) {
-        const Diag *d = diag_at(i);
-        if (d != NULL) {
-          ObsDiagVec_push(&m->diags, (ObsDiag){ .sev = d->sev, .kind = d->kind, .line_hint = d->line_hint, .span = d->span, .gen_span = d->gen_span, .note_span = d->note_span, .msg = d->msg, .note_msg = d->note_msg });
+        for (int32_t i = (int32_t)0; i < g_obs.cur_facts.len; i++) {
+          ObsFactVec_push(&m->facts, g_obs.cur_facts.data[i]);
         }
-      }
-      for (int32_t i = (int32_t)0; i < g_obs.cur_refs.len; i++) {
-        ObsRefVec_push(&m->refs, g_obs.cur_refs.data[i]);
-      }
-      for (int32_t i = (int32_t)0; i < g_obs.cur_facts.len; i++) {
-        ObsFactVec_push(&m->facts, g_obs.cur_facts.data[i]);
-      }
-      for (int32_t i = (int32_t)0; i < g_obs.cur_holes.len; i++) {
-        ObsHoleVec_push(&m->holes, g_obs.cur_holes.data[i]);
-      }
-      for (int32_t i = (int32_t)0; i < g_obs.cur_syms.len; i++) {
-        ObsSymVec_push(&m->symbols, g_obs.cur_syms.data[i]);
-      }
-      res = m;
-    }
-  }
-  ModSnap *ms = res;
-  if (ms != NULL) {
-    uint32_t best_dist = ~0u;
-    uint64_t best_hsp = (uint64_t)0;
-    for (int32_t i = (int32_t)0; i < ms->holes.len; i++) {
-      ObsHoleItem *h = &ms->holes.data[i];
-      if (SPAN_FILE((uint64_t)h->hole_span) == fid) {
-        uint32_t ho = SPAN_OFF((uint64_t)h->hole_span);
-        uint32_t hl = (uint32_t)SPAN_LEN((uint64_t)h->hole_span);
-        uint32_t dist = ((off >= ho) && (off <= (ho + hl + (uint32_t)2))) ? (uint32_t)0 : (off > ho) ? (off - ho) : (ho - off);
-        if ((dist <= (uint32_t)4) && (dist < best_dist)) {
-          best_dist = dist;
-          best_hsp = h->hole_span;
+        for (int32_t i = (int32_t)0; i < g_obs.cur_holes.len; i++) {
+          ObsHoleVec_push(&m->holes, g_obs.cur_holes.data[i]);
         }
+        for (int32_t i = (int32_t)0; i < g_obs.cur_syms.len; i++) {
+          ObsSymVec_push(&m->symbols, g_obs.cur_syms.data[i]);
+        }
+        res = m;
       }
     }
-    if (best_hsp != (uint64_t)0) {
+    ModSnap *ms = res;
+    if (ms != NULL) {
+      uint32_t best_dist = ~0u;
+      uint64_t best_hsp = (uint64_t)0;
       for (int32_t i = (int32_t)0; i < ms->holes.len; i++) {
         ObsHoleItem *h = &ms->holes.data[i];
-        if (h->hole_span == best_hsp) {
-          ObjTable *t = table_new_unrooted();
-          pins[1] = MKPTR(t);
-          const char *sv = (const char *)h->label;
-          GcRoots *rv = &gr;
-          const char *p = (sv != NULL) ? sv : (const char *)"";
-          vm_set_field(t, "label", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
-          const char *res_1 = "value";
-          switch ((int)h->kind) {
-            case 1: {
-              res_1 = "field";
-              break;
+        if (SPAN_FILE((uint64_t)h->hole_span) == fid) {
+          uint32_t ho = SPAN_OFF((uint64_t)h->hole_span);
+          uint32_t hl = (uint32_t)SPAN_LEN((uint64_t)h->hole_span);
+          uint32_t dist = ((off >= ho) && (off <= (ho + hl + (uint32_t)2))) ? (uint32_t)0 : (off > ho) ? (off - ho) : (ho - off);
+          if ((dist <= (uint32_t)4) && (dist < best_dist)) {
+            best_dist = dist;
+            best_hsp = h->hole_span;
+          }
+        }
+      }
+      if (best_hsp != (uint64_t)0) {
+        for (int32_t i = (int32_t)0; i < ms->holes.len; i++) {
+          ObsHoleItem *h = &ms->holes.data[i];
+          if (h->hole_span == best_hsp) {
+            ObjTable *t = table_new_unrooted();
+            pins[1] = MKPTR(t);
+            const char *sv = (const char *)h->label;
+            GcRoots *rv = &gr;
+            const char *p = (sv != NULL) ? sv : (const char *)"";
+            vm_set_field(t, "label", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
+            const char *res_1 = "value";
+            switch ((int)h->kind) {
+              case 1: {
+                res_1 = "field";
+                break;
+              }
+              case 2: {
+                res_1 = "method";
+                break;
+              }
+              case 3: {
+                res_1 = "fn";
+                break;
+              }
+              case 4: {
+                res_1 = "type";
+                break;
+              }
             }
-            case 2: {
-              res_1 = "method";
-              break;
-            }
-            case 3: {
-              res_1 = "fn";
-              break;
-            }
-            case 4: {
-              res_1 = "type";
+            const char *sv_1 = (const char *)res_1;
+            GcRoots *rv_1 = &gr;
+            const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+            vm_set_field(t, "kind", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+            const char *sv_2 = (const char *)h->detail;
+            GcRoots *rv_2 = &gr;
+            const char *p_2 = (sv_2 != NULL) ? sv_2 : (const char *)"";
+            vm_set_field(t, "detail", MKPTR(grow_from_str(p_2, (uint32_t)strlen(p_2), rv_2)));
+            grow_push_raw(pins[0], pins[1], &gr);
+            pins[1] = V_NIL;
+          }
+        }
+      } else {
+        int is_member = 0;
+        const SrcFile *sf_2 = src_get(fid);
+        if ((sf_2 != NULL) && (sf_2->data != NULL) && (off > (uint32_t)0)) {
+          int64_t ci = (int64_t)((off <= sf_2->len) ? off : sf_2->len) - (int64_t)1;
+          while (ci >= (int64_t)0) {
+            int ch = (int)(uint8_t)sf_2->data[ci];
+            if (((ch >= 97) && (ch <= 122)) || ((ch >= 65) && (ch <= 90)) || ((ch >= 48) && (ch <= 57)) || (ch == 95)) {
+              ci = ci - (int64_t)1;
+            } else {
               break;
             }
           }
-          const char *sv_1 = (const char *)res_1;
-          GcRoots *rv_1 = &gr;
-          const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
-          vm_set_field(t, "kind", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
-          const char *sv_2 = (const char *)h->detail;
-          GcRoots *rv_2 = &gr;
-          const char *p_2 = (sv_2 != NULL) ? sv_2 : (const char *)"";
-          vm_set_field(t, "detail", MKPTR(grow_from_str(p_2, (uint32_t)strlen(p_2), rv_2)));
-          grow_push_raw(pins[0], pins[1], &gr);
-          pins[1] = V_NIL;
-        }
-      }
-    } else {
-      int is_member = 0;
-      const SrcFile *sf_2 = src_get(fid);
-      if ((sf_2 != NULL) && (sf_2->data != NULL) && (off > (uint32_t)0)) {
-        int64_t ci = (int64_t)((off <= sf_2->len) ? off : sf_2->len) - (int64_t)1;
-        while (ci >= (int64_t)0) {
-          int ch = (int)(uint8_t)sf_2->data[ci];
-          if (((ch >= 97) && (ch <= 122)) || ((ch >= 65) && (ch <= 90)) || ((ch >= 48) && (ch <= 57)) || (ch == 95)) {
+          while ((ci >= (int64_t)0) && ((sf_2->data[ci] == (char)32) || (sf_2->data[ci] == (char)9))) {
             ci = ci - (int64_t)1;
-          } else {
-            break;
+          }
+          if ((ci >= (int64_t)0) && ((sf_2->data[ci] == (char)46) || (sf_2->data[ci] == (char)58))) {
+            is_member = 1;
           }
         }
-        while ((ci >= (int64_t)0) && ((sf_2->data[ci] == (char)32) || (sf_2->data[ci] == (char)9))) {
-          ci = ci - (int64_t)1;
-        }
-        if ((ci >= (int64_t)0) && ((sf_2->data[ci] == (char)46) || (sf_2->data[ci] == (char)58))) {
-          is_member = 1;
-        }
-      }
-      if (is_member == 0) {
-        uint64_t cur_fn = (uint64_t)0;
-        uint32_t best_fl = ~0u;
-        for (int32_t i = (int32_t)0; i < ms->symbols.len; i++) {
-          ObsSymbol *s = &ms->symbols.data[i];
-          if ((s->kind == (uint8_t)OSK_FN) && (s->body_span != (uint64_t)0) && (SPAN_FILE((uint64_t)s->body_span) == fid)) {
-            uint32_t b0 = SPAN_OFF((uint64_t)s->body_span);
-            uint32_t bl = (uint32_t)SPAN_LEN((uint64_t)s->body_span);
-            if ((off >= b0) && (off <= (b0 + bl)) && (bl <= best_fl)) {
-              best_fl = bl;
-              cur_fn = s->span;
-            }
-          }
-        }
-        if (cur_fn != (uint64_t)0) {
+        if (is_member == 0) {
+          uint64_t cur_fn = (uint64_t)0;
+          uint32_t best_fl = ~0u;
           for (int32_t i = (int32_t)0; i < ms->symbols.len; i++) {
             ObsSymbol *s = &ms->symbols.data[i];
-            if ((SPAN_FILE((uint64_t)s->span) != fid) || (s->parent_span != cur_fn)) {
+            if ((s->kind == (uint8_t)OSK_FN) && (s->body_span != (uint64_t)0) && (SPAN_FILE((uint64_t)s->body_span) == fid)) {
+              uint32_t b0 = SPAN_OFF((uint64_t)s->body_span);
+              uint32_t bl = (uint32_t)SPAN_LEN((uint64_t)s->body_span);
+              if ((off >= b0) && (off <= (b0 + bl)) && (bl <= best_fl)) {
+                best_fl = bl;
+                cur_fn = s->span;
+              }
+            }
+          }
+          if (cur_fn != (uint64_t)0) {
+            for (int32_t i = (int32_t)0; i < ms->symbols.len; i++) {
+              ObsSymbol *s = &ms->symbols.data[i];
+              if ((SPAN_FILE((uint64_t)s->span) != fid) || (s->parent_span != cur_fn)) {
+                continue;
+              }
+              int dup = 0;
+              for (int32_t i_1 = (int32_t)0; i_1 < i; i_1++) {
+                ObsSymbol *p = &ms->symbols.data[i_1];
+                if ((SPAN_FILE((uint64_t)p->span) == fid) && (p->parent_span == cur_fn) && (strcmp(p->name, s->name) == 0)) {
+                  dup = 1;
+                  break;
+                }
+              }
+              if (dup != 0) {
+                continue;
+              }
+              ObjTable *t = table_new_unrooted();
+              pins[1] = MKPTR(t);
+              const char *sv = (const char *)s->name;
+              GcRoots *rv = &gr;
+              const char *p = (sv != NULL) ? sv : (const char *)"";
+              vm_set_field(t, "label", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
+              const char *res_1 = "var";
+              switch ((int)s->kind) {
+                case OSK_FN: {
+                  res_1 = "fn";
+                  break;
+                }
+                case OSK_LET: {
+                  res_1 = "let";
+                  break;
+                }
+                case OSK_VAR: {
+                  res_1 = "var";
+                  break;
+                }
+                case OSK_PARAM: {
+                  res_1 = "param";
+                  break;
+                }
+                case OSK_TYPE: {
+                  res_1 = "type";
+                  break;
+                }
+                case OSK_META: {
+                  res_1 = "meta";
+                  break;
+                }
+              }
+              const char *sv_1 = (const char *)res_1;
+              GcRoots *rv_1 = &gr;
+              const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+              vm_set_field(t, "kind", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+              const char *sv_2 = (const char *)s->sig;
+              GcRoots *rv_2 = &gr;
+              const char *p_2 = (sv_2 != NULL) ? sv_2 : (const char *)"";
+              vm_set_field(t, "detail", MKPTR(grow_from_str(p_2, (uint32_t)strlen(p_2), rv_2)));
+              grow_push_raw(pins[0], pins[1], &gr);
+              pins[1] = V_NIL;
+            }
+          }
+          for (int32_t i = (int32_t)0; i < ms->symbols.len; i++) {
+            ObsSymbol *s = &ms->symbols.data[i];
+            if (s->parent_span != (uint64_t)0) {
               continue;
             }
             int dup = 0;
-            for (int32_t i_1 = (int32_t)0; i_1 < i; i_1++) {
-              ObsSymbol *p = &ms->symbols.data[i_1];
-              if ((SPAN_FILE((uint64_t)p->span) == fid) && (p->parent_span == cur_fn) && (strcmp(p->name, s->name) == 0)) {
-                dup = 1;
-                break;
+            if (cur_fn != (uint64_t)0) {
+              for (int32_t i_1 = (int32_t)0; i_1 < ms->symbols.len; i_1++) {
+                ObsSymbol *p = &ms->symbols.data[i_1];
+                if ((SPAN_FILE((uint64_t)p->span) == fid) && (p->parent_span == cur_fn) && (strcmp(p->name, s->name) == 0)) {
+                  dup = 1;
+                  break;
+                }
+              }
+            }
+            if (dup == 0) {
+              for (int32_t i_1 = (int32_t)0; i_1 < i; i_1++) {
+                ObsSymbol *p = &ms->symbols.data[i_1];
+                if ((p->parent_span == (uint64_t)0) && (strcmp(p->name, s->name) == 0)) {
+                  dup = 1;
+                  break;
+                }
               }
             }
             if (dup != 0) {
@@ -1841,31 +2583,5390 @@ static Val obs_complete_fn(Val *a, int n, GcRoots *r) {
             pins[1] = V_NIL;
           }
         }
+      }
+    }
+    t_unwind = unw_2.prev;
+    pthread_mutex_unlock(mp);
+    t_unwind = unw_1.prev;
+    gc_pop_roots();
+    t_unwind = unw.prev;
+    gc_pop_roots();
+  } else {
+    if (r0 != NULL) {
+      gc_push_roots(r0);
+      UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r0 };
+      t_unwind = &unw;
+      const char *path = (const char *)((ObjGrow *)AS_PTR(a[0]))->data;
+      uint16_t fid = (uint16_t)0;
+      int32_t ln = AS_INT(a[1]);
+      int32_t cl = AS_INT(a[2]);
+      uint16_t *ofp = &fid;
+      uint16_t fid_1 = src_intern_path(path);
+      const SrcFile *sf = (fid_1 != (uint16_t)0) ? src_get(fid_1) : NULL;
+      if ((sf == NULL) || (sf->data == NULL)) {
+        uint16_t dfid = src_load_disk(path);
+        if (dfid != (uint16_t)0) {
+          fid_1 = dfid;
+        }
+      }
+      if (ofp != NULL) {
+        ofp[0] = fid_1;
+      }
+      uint32_t off = src_pos_to_off(fid_1, (uint32_t)ln, (uint32_t)cl);
+      pins[0] = MKPTR(grow_new((uint8_t)GK_VAL, 8, NULL, &gr));
+      pthread_mutex_t *mp = &g_obs_mu;
+      pthread_mutex_lock(mp);
+      UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+      t_unwind = &unw_1;
+      uint32_t cfv = (uint32_t)off;
+      if (g_obs.inited == 0) {
+        g_obs.inited = 1;
+        g_obs.bytes = ObsBytes_new(-1);
+        g_obs.origins = OriginMap_new(-1, (int32_t)256);
+        g_obs.env_fps = U32U64Map_new(-1, (int32_t)128);
+        g_obs.fld_fps = FieldFpMap_new(-1, (int32_t)256);
+        g_obs.body_hashes = U64U64Map_new(-1, (int32_t)128);
+        g_obs.mods = ModSnapVec_new(-1, 16);
+        g_obs.mod_idx = ModMap_new(-1, (int32_t)16);
+        g_obs.fn_entries = FnCacheVec_new(-1, 64);
+        g_obs.fn_idx = FnCacheMap_new(-1, (int32_t)64);
+        g_obs.cur_refs = ObsRefVec_new(-1, 256);
+        g_obs.cur_facts = ObsFactVec_new(-1, 256);
+        g_obs.cur_holes = ObsHoleVec_new(-1, 64);
+        g_obs.cur_syms = ObsSymVec_new(-1, 64);
+        g_obs.fn_deps = ObsDepVec_new(-1, 32);
+        g_obs.fn_refs = ObsRefVec_new(-1, 64);
+        g_obs.fn_facts = ObsFactVec_new(-1, 64);
+        g_obs.fn_holes = ObsHoleVec_new(-1, 32);
+      }
+      ModSnap *res = NULL;
+      uint16_t fid_2 = src_intern_path(path);
+      const SrcFile *sf_1 = (fid_2 != (uint16_t)0) ? src_get(fid_2) : NULL;
+      if ((sf_1 == NULL) || (sf_1->data == NULL)) {
+        uint16_t dfid = src_load_disk(path);
+        if (dfid != (uint16_t)0) {
+          fid_2 = dfid;
+          sf_1 = src_get(fid_2);
+        }
+      }
+      if ((fid_2 != (uint16_t)0) && (sf_1 != NULL) && (sf_1->data != NULL)) {
+        uint32_t rev = sf_1->rev;
+        uint64_t ep = src_epoch();
+        int32_t *found = ModMap_get_ptr(&g_obs.mod_idx, fid_2);
+        int hit = 0;
+        if (found != NULL) {
+          ModSnap *ms = &g_obs.mods.data[found[0]];
+          if ((ms->valid != (uint8_t)0) && (ms->file_rev == rev) && (ms->src_epoch == ep) && (ms->cursor_off == cfv)) {
+            g_obs.top_hits = g_obs.top_hits + (uint64_t)1;
+            res = ms;
+            hit = 1;
+          }
+        }
+        if ((hit == 0) && (g_obs_compile != NULL)) {
+          g_obs.top_misses = g_obs.top_misses + (uint64_t)1;
+          uint64_t imp_hash = (uint64_t)0;
+          uint64_t top_hash = (uint64_t)0;
+          uint32_t nimp = (uint32_t)0;
+          g_obs.cur_refs.len = (int32_t)0;
+          g_obs.cur_facts.len = (int32_t)0;
+          g_obs.cur_holes.len = (int32_t)0;
+          g_obs.cur_syms.len = (int32_t)0;
+          OriginMap_clear(&g_obs.origins);
+          U32U64Map_clear(&g_obs.env_fps);
+          FieldFpMap_clear(&g_obs.fld_fps);
+          U64U64Map_clear(&g_obs.body_hashes);
+          g_obs.fn_rec = 0;
+          asm_push_unit();
+          UnwindNode unw_2 = { .prev = t_unwind, .kind = (uint8_t)UNW_FREE, .arg = (void *)NULL };
+          t_unwind = &unw_2;
+          g_obs.active = 1;
+          g_obs.cursor_fid = fid_2;
+          g_obs.cursor_off = cfv;
+          diag_begin_collect();
+          Program *prog = g_obs_compile(sf_1->path, &imp_hash, &nimp);
+          if (prog != NULL) {
+            for (int i = 0; i < prog->nprotos; i++) {
+              Proto *pq = prog->protos[i];
+              if ((pq != NULL) && (pq->dbg != NULL) && (pq->dbg->code_hash != (uint64_t)0)) {
+                uint32_t h = (uint32_t)2166136261.0;
+                const char *p = pq->name;
+                while (*p != 0) {
+                  h = (h ^ (uint32_t)(uint8_t)*p) * (uint32_t)16777619;
+                  p = p + 1;
+                }
+                U64U64Map_put(&g_obs.body_hashes, h, pq->dbg->code_hash);
+              }
+            }
+            if ((prog->entry != NULL) && (prog->entry->dbg != NULL)) {
+              top_hash = prog->entry->dbg->code_hash;
+            }
+            int _ = qir_pe_check_obs(prog, fid_2);
+            (void)_;
+          }
+          t_unwind = unw_2.prev;
+          g_obs.active = 0;
+          g_obs.fn_rec = 0;
+          diag_end_collect();
+          asm_pop_unit();
+          uint16_t fdv = fid_2;
+          uint64_t ihv = imp_hash;
+          uint64_t thv = top_hash;
+          int32_t idx = -1;
+          int32_t *found_1 = ModMap_get_ptr(&g_obs.mod_idx, fdv);
+          if (found_1 != NULL) {
+            idx = found_1[0];
+            ModSnap *m = &g_obs.mods.data[idx];
+            m->diags.len = (int32_t)0;
+            m->refs.len = (int32_t)0;
+            m->facts.len = (int32_t)0;
+            m->holes.len = (int32_t)0;
+            m->symbols.len = (int32_t)0;
+          } else {
+            ModSnap m = {0};
+            m.diags = ObsDiagVec_new(-1, 16);
+            m.refs = ObsRefVec_new(-1, 64);
+            m.facts = ObsFactVec_new(-1, 64);
+            m.holes = ObsHoleVec_new(-1, 32);
+            m.symbols = ObsSymVec_new(-1, 32);
+            idx = g_obs.mods.len;
+            ModSnapVec_push(&g_obs.mods, m);
+            ModMap_put(&g_obs.mod_idx, fdv, idx);
+          }
+          ModSnap *m = &g_obs.mods.data[idx];
+          m->file_id = fdv;
+          m->valid = (uint8_t)1;
+          m->file_rev = rev;
+          m->cursor_off = cfv;
+          m->src_epoch = src_epoch();
+          m->imports_hash = ihv;
+          m->top_code_hash = thv;
+          for (int i = 0; i < diag_count(); i++) {
+            const Diag *d = diag_at(i);
+            if (d != NULL) {
+              ObsDiagVec_push(&m->diags, (ObsDiag){ .sev = d->sev, .kind = d->kind, .line_hint = d->line_hint, .span = d->span, .gen_span = d->gen_span, .note_span = d->note_span, .msg = d->msg, .note_msg = d->note_msg });
+            }
+          }
+          for (int32_t i = (int32_t)0; i < g_obs.cur_refs.len; i++) {
+            ObsRefVec_push(&m->refs, g_obs.cur_refs.data[i]);
+          }
+          for (int32_t i = (int32_t)0; i < g_obs.cur_facts.len; i++) {
+            ObsFactVec_push(&m->facts, g_obs.cur_facts.data[i]);
+          }
+          for (int32_t i = (int32_t)0; i < g_obs.cur_holes.len; i++) {
+            ObsHoleVec_push(&m->holes, g_obs.cur_holes.data[i]);
+          }
+          for (int32_t i = (int32_t)0; i < g_obs.cur_syms.len; i++) {
+            ObsSymVec_push(&m->symbols, g_obs.cur_syms.data[i]);
+          }
+          res = m;
+        }
+      }
+      ModSnap *ms = res;
+      if (ms != NULL) {
+        uint32_t best_dist = ~0u;
+        uint64_t best_hsp = (uint64_t)0;
+        for (int32_t i = (int32_t)0; i < ms->holes.len; i++) {
+          ObsHoleItem *h = &ms->holes.data[i];
+          if (SPAN_FILE((uint64_t)h->hole_span) == fid) {
+            uint32_t ho = SPAN_OFF((uint64_t)h->hole_span);
+            uint32_t hl = (uint32_t)SPAN_LEN((uint64_t)h->hole_span);
+            uint32_t dist = ((off >= ho) && (off <= (ho + hl + (uint32_t)2))) ? (uint32_t)0 : (off > ho) ? (off - ho) : (ho - off);
+            if ((dist <= (uint32_t)4) && (dist < best_dist)) {
+              best_dist = dist;
+              best_hsp = h->hole_span;
+            }
+          }
+        }
+        if (best_hsp != (uint64_t)0) {
+          for (int32_t i = (int32_t)0; i < ms->holes.len; i++) {
+            ObsHoleItem *h = &ms->holes.data[i];
+            if (h->hole_span == best_hsp) {
+              ObjTable *t = table_new_unrooted();
+              pins[1] = MKPTR(t);
+              const char *sv = (const char *)h->label;
+              GcRoots *rv = &gr;
+              const char *p = (sv != NULL) ? sv : (const char *)"";
+              vm_set_field(t, "label", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
+              const char *res_1 = "value";
+              switch ((int)h->kind) {
+                case 1: {
+                  res_1 = "field";
+                  break;
+                }
+                case 2: {
+                  res_1 = "method";
+                  break;
+                }
+                case 3: {
+                  res_1 = "fn";
+                  break;
+                }
+                case 4: {
+                  res_1 = "type";
+                  break;
+                }
+              }
+              const char *sv_1 = (const char *)res_1;
+              GcRoots *rv_1 = &gr;
+              const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+              vm_set_field(t, "kind", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+              const char *sv_2 = (const char *)h->detail;
+              GcRoots *rv_2 = &gr;
+              const char *p_2 = (sv_2 != NULL) ? sv_2 : (const char *)"";
+              vm_set_field(t, "detail", MKPTR(grow_from_str(p_2, (uint32_t)strlen(p_2), rv_2)));
+              grow_push_raw(pins[0], pins[1], &gr);
+              pins[1] = V_NIL;
+            }
+          }
+        } else {
+          int is_member = 0;
+          const SrcFile *sf_2 = src_get(fid);
+          if ((sf_2 != NULL) && (sf_2->data != NULL) && (off > (uint32_t)0)) {
+            int64_t ci = (int64_t)((off <= sf_2->len) ? off : sf_2->len) - (int64_t)1;
+            while (ci >= (int64_t)0) {
+              int ch = (int)(uint8_t)sf_2->data[ci];
+              if (((ch >= 97) && (ch <= 122)) || ((ch >= 65) && (ch <= 90)) || ((ch >= 48) && (ch <= 57)) || (ch == 95)) {
+                ci = ci - (int64_t)1;
+              } else {
+                break;
+              }
+            }
+            while ((ci >= (int64_t)0) && ((sf_2->data[ci] == (char)32) || (sf_2->data[ci] == (char)9))) {
+              ci = ci - (int64_t)1;
+            }
+            if ((ci >= (int64_t)0) && ((sf_2->data[ci] == (char)46) || (sf_2->data[ci] == (char)58))) {
+              is_member = 1;
+            }
+          }
+          if (is_member == 0) {
+            uint64_t cur_fn = (uint64_t)0;
+            uint32_t best_fl = ~0u;
+            for (int32_t i = (int32_t)0; i < ms->symbols.len; i++) {
+              ObsSymbol *s = &ms->symbols.data[i];
+              if ((s->kind == (uint8_t)OSK_FN) && (s->body_span != (uint64_t)0) && (SPAN_FILE((uint64_t)s->body_span) == fid)) {
+                uint32_t b0 = SPAN_OFF((uint64_t)s->body_span);
+                uint32_t bl = (uint32_t)SPAN_LEN((uint64_t)s->body_span);
+                if ((off >= b0) && (off <= (b0 + bl)) && (bl <= best_fl)) {
+                  best_fl = bl;
+                  cur_fn = s->span;
+                }
+              }
+            }
+            if (cur_fn != (uint64_t)0) {
+              for (int32_t i = (int32_t)0; i < ms->symbols.len; i++) {
+                ObsSymbol *s = &ms->symbols.data[i];
+                if ((SPAN_FILE((uint64_t)s->span) != fid) || (s->parent_span != cur_fn)) {
+                  continue;
+                }
+                int dup = 0;
+                for (int32_t i_1 = (int32_t)0; i_1 < i; i_1++) {
+                  ObsSymbol *p = &ms->symbols.data[i_1];
+                  if ((SPAN_FILE((uint64_t)p->span) == fid) && (p->parent_span == cur_fn) && (strcmp(p->name, s->name) == 0)) {
+                    dup = 1;
+                    break;
+                  }
+                }
+                if (dup != 0) {
+                  continue;
+                }
+                ObjTable *t = table_new_unrooted();
+                pins[1] = MKPTR(t);
+                const char *sv = (const char *)s->name;
+                GcRoots *rv = &gr;
+                const char *p = (sv != NULL) ? sv : (const char *)"";
+                vm_set_field(t, "label", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
+                const char *res_1 = "var";
+                switch ((int)s->kind) {
+                  case OSK_FN: {
+                    res_1 = "fn";
+                    break;
+                  }
+                  case OSK_LET: {
+                    res_1 = "let";
+                    break;
+                  }
+                  case OSK_VAR: {
+                    res_1 = "var";
+                    break;
+                  }
+                  case OSK_PARAM: {
+                    res_1 = "param";
+                    break;
+                  }
+                  case OSK_TYPE: {
+                    res_1 = "type";
+                    break;
+                  }
+                  case OSK_META: {
+                    res_1 = "meta";
+                    break;
+                  }
+                }
+                const char *sv_1 = (const char *)res_1;
+                GcRoots *rv_1 = &gr;
+                const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+                vm_set_field(t, "kind", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+                const char *sv_2 = (const char *)s->sig;
+                GcRoots *rv_2 = &gr;
+                const char *p_2 = (sv_2 != NULL) ? sv_2 : (const char *)"";
+                vm_set_field(t, "detail", MKPTR(grow_from_str(p_2, (uint32_t)strlen(p_2), rv_2)));
+                grow_push_raw(pins[0], pins[1], &gr);
+                pins[1] = V_NIL;
+              }
+            }
+            for (int32_t i = (int32_t)0; i < ms->symbols.len; i++) {
+              ObsSymbol *s = &ms->symbols.data[i];
+              if (s->parent_span != (uint64_t)0) {
+                continue;
+              }
+              int dup = 0;
+              if (cur_fn != (uint64_t)0) {
+                for (int32_t i_1 = (int32_t)0; i_1 < ms->symbols.len; i_1++) {
+                  ObsSymbol *p = &ms->symbols.data[i_1];
+                  if ((SPAN_FILE((uint64_t)p->span) == fid) && (p->parent_span == cur_fn) && (strcmp(p->name, s->name) == 0)) {
+                    dup = 1;
+                    break;
+                  }
+                }
+              }
+              if (dup == 0) {
+                for (int32_t i_1 = (int32_t)0; i_1 < i; i_1++) {
+                  ObsSymbol *p = &ms->symbols.data[i_1];
+                  if ((p->parent_span == (uint64_t)0) && (strcmp(p->name, s->name) == 0)) {
+                    dup = 1;
+                    break;
+                  }
+                }
+              }
+              if (dup != 0) {
+                continue;
+              }
+              ObjTable *t = table_new_unrooted();
+              pins[1] = MKPTR(t);
+              const char *sv = (const char *)s->name;
+              GcRoots *rv = &gr;
+              const char *p = (sv != NULL) ? sv : (const char *)"";
+              vm_set_field(t, "label", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
+              const char *res_1 = "var";
+              switch ((int)s->kind) {
+                case OSK_FN: {
+                  res_1 = "fn";
+                  break;
+                }
+                case OSK_LET: {
+                  res_1 = "let";
+                  break;
+                }
+                case OSK_VAR: {
+                  res_1 = "var";
+                  break;
+                }
+                case OSK_PARAM: {
+                  res_1 = "param";
+                  break;
+                }
+                case OSK_TYPE: {
+                  res_1 = "type";
+                  break;
+                }
+                case OSK_META: {
+                  res_1 = "meta";
+                  break;
+                }
+              }
+              const char *sv_1 = (const char *)res_1;
+              GcRoots *rv_1 = &gr;
+              const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+              vm_set_field(t, "kind", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+              const char *sv_2 = (const char *)s->sig;
+              GcRoots *rv_2 = &gr;
+              const char *p_2 = (sv_2 != NULL) ? sv_2 : (const char *)"";
+              vm_set_field(t, "detail", MKPTR(grow_from_str(p_2, (uint32_t)strlen(p_2), rv_2)));
+              grow_push_raw(pins[0], pins[1], &gr);
+              pins[1] = V_NIL;
+            }
+          }
+        }
+      }
+      t_unwind = unw_1.prev;
+      pthread_mutex_unlock(mp);
+      t_unwind = unw.prev;
+      gc_pop_roots();
+    } else {
+      if (g0 != NULL) {
+        gc_push_roots(g0);
+        UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)g0 };
+        t_unwind = &unw;
+        const char *path = (const char *)((ObjGrow *)AS_PTR(a[0]))->data;
+        uint16_t fid = (uint16_t)0;
+        int32_t ln = AS_INT(a[1]);
+        int32_t cl = AS_INT(a[2]);
+        uint16_t *ofp = &fid;
+        uint16_t fid_1 = src_intern_path(path);
+        const SrcFile *sf = (fid_1 != (uint16_t)0) ? src_get(fid_1) : NULL;
+        if ((sf == NULL) || (sf->data == NULL)) {
+          uint16_t dfid = src_load_disk(path);
+          if (dfid != (uint16_t)0) {
+            fid_1 = dfid;
+          }
+        }
+        if (ofp != NULL) {
+          ofp[0] = fid_1;
+        }
+        uint32_t off = src_pos_to_off(fid_1, (uint32_t)ln, (uint32_t)cl);
+        pins[0] = MKPTR(grow_new((uint8_t)GK_VAL, 8, NULL, &gr));
+        pthread_mutex_t *mp = &g_obs_mu;
+        pthread_mutex_lock(mp);
+        UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+        t_unwind = &unw_1;
+        uint32_t cfv = (uint32_t)off;
+        if (g_obs.inited == 0) {
+          g_obs.inited = 1;
+          g_obs.bytes = ObsBytes_new(-1);
+          g_obs.origins = OriginMap_new(-1, (int32_t)256);
+          g_obs.env_fps = U32U64Map_new(-1, (int32_t)128);
+          g_obs.fld_fps = FieldFpMap_new(-1, (int32_t)256);
+          g_obs.body_hashes = U64U64Map_new(-1, (int32_t)128);
+          g_obs.mods = ModSnapVec_new(-1, 16);
+          g_obs.mod_idx = ModMap_new(-1, (int32_t)16);
+          g_obs.fn_entries = FnCacheVec_new(-1, 64);
+          g_obs.fn_idx = FnCacheMap_new(-1, (int32_t)64);
+          g_obs.cur_refs = ObsRefVec_new(-1, 256);
+          g_obs.cur_facts = ObsFactVec_new(-1, 256);
+          g_obs.cur_holes = ObsHoleVec_new(-1, 64);
+          g_obs.cur_syms = ObsSymVec_new(-1, 64);
+          g_obs.fn_deps = ObsDepVec_new(-1, 32);
+          g_obs.fn_refs = ObsRefVec_new(-1, 64);
+          g_obs.fn_facts = ObsFactVec_new(-1, 64);
+          g_obs.fn_holes = ObsHoleVec_new(-1, 32);
+        }
+        ModSnap *res = NULL;
+        uint16_t fid_2 = src_intern_path(path);
+        const SrcFile *sf_1 = (fid_2 != (uint16_t)0) ? src_get(fid_2) : NULL;
+        if ((sf_1 == NULL) || (sf_1->data == NULL)) {
+          uint16_t dfid = src_load_disk(path);
+          if (dfid != (uint16_t)0) {
+            fid_2 = dfid;
+            sf_1 = src_get(fid_2);
+          }
+        }
+        if ((fid_2 != (uint16_t)0) && (sf_1 != NULL) && (sf_1->data != NULL)) {
+          uint32_t rev = sf_1->rev;
+          uint64_t ep = src_epoch();
+          int32_t *found = ModMap_get_ptr(&g_obs.mod_idx, fid_2);
+          int hit = 0;
+          if (found != NULL) {
+            ModSnap *ms = &g_obs.mods.data[found[0]];
+            if ((ms->valid != (uint8_t)0) && (ms->file_rev == rev) && (ms->src_epoch == ep) && (ms->cursor_off == cfv)) {
+              g_obs.top_hits = g_obs.top_hits + (uint64_t)1;
+              res = ms;
+              hit = 1;
+            }
+          }
+          if ((hit == 0) && (g_obs_compile != NULL)) {
+            g_obs.top_misses = g_obs.top_misses + (uint64_t)1;
+            uint64_t imp_hash = (uint64_t)0;
+            uint64_t top_hash = (uint64_t)0;
+            uint32_t nimp = (uint32_t)0;
+            g_obs.cur_refs.len = (int32_t)0;
+            g_obs.cur_facts.len = (int32_t)0;
+            g_obs.cur_holes.len = (int32_t)0;
+            g_obs.cur_syms.len = (int32_t)0;
+            OriginMap_clear(&g_obs.origins);
+            U32U64Map_clear(&g_obs.env_fps);
+            FieldFpMap_clear(&g_obs.fld_fps);
+            U64U64Map_clear(&g_obs.body_hashes);
+            g_obs.fn_rec = 0;
+            asm_push_unit();
+            UnwindNode unw_2 = { .prev = t_unwind, .kind = (uint8_t)UNW_FREE, .arg = (void *)NULL };
+            t_unwind = &unw_2;
+            g_obs.active = 1;
+            g_obs.cursor_fid = fid_2;
+            g_obs.cursor_off = cfv;
+            diag_begin_collect();
+            Program *prog = g_obs_compile(sf_1->path, &imp_hash, &nimp);
+            if (prog != NULL) {
+              for (int i = 0; i < prog->nprotos; i++) {
+                Proto *pq = prog->protos[i];
+                if ((pq != NULL) && (pq->dbg != NULL) && (pq->dbg->code_hash != (uint64_t)0)) {
+                  uint32_t h = (uint32_t)2166136261.0;
+                  const char *p = pq->name;
+                  while (*p != 0) {
+                    h = (h ^ (uint32_t)(uint8_t)*p) * (uint32_t)16777619;
+                    p = p + 1;
+                  }
+                  U64U64Map_put(&g_obs.body_hashes, h, pq->dbg->code_hash);
+                }
+              }
+              if ((prog->entry != NULL) && (prog->entry->dbg != NULL)) {
+                top_hash = prog->entry->dbg->code_hash;
+              }
+              int _ = qir_pe_check_obs(prog, fid_2);
+              (void)_;
+            }
+            t_unwind = unw_2.prev;
+            g_obs.active = 0;
+            g_obs.fn_rec = 0;
+            diag_end_collect();
+            asm_pop_unit();
+            uint16_t fdv = fid_2;
+            uint64_t ihv = imp_hash;
+            uint64_t thv = top_hash;
+            int32_t idx = -1;
+            int32_t *found_1 = ModMap_get_ptr(&g_obs.mod_idx, fdv);
+            if (found_1 != NULL) {
+              idx = found_1[0];
+              ModSnap *m = &g_obs.mods.data[idx];
+              m->diags.len = (int32_t)0;
+              m->refs.len = (int32_t)0;
+              m->facts.len = (int32_t)0;
+              m->holes.len = (int32_t)0;
+              m->symbols.len = (int32_t)0;
+            } else {
+              ModSnap m = {0};
+              m.diags = ObsDiagVec_new(-1, 16);
+              m.refs = ObsRefVec_new(-1, 64);
+              m.facts = ObsFactVec_new(-1, 64);
+              m.holes = ObsHoleVec_new(-1, 32);
+              m.symbols = ObsSymVec_new(-1, 32);
+              idx = g_obs.mods.len;
+              ModSnapVec_push(&g_obs.mods, m);
+              ModMap_put(&g_obs.mod_idx, fdv, idx);
+            }
+            ModSnap *m = &g_obs.mods.data[idx];
+            m->file_id = fdv;
+            m->valid = (uint8_t)1;
+            m->file_rev = rev;
+            m->cursor_off = cfv;
+            m->src_epoch = src_epoch();
+            m->imports_hash = ihv;
+            m->top_code_hash = thv;
+            for (int i = 0; i < diag_count(); i++) {
+              const Diag *d = diag_at(i);
+              if (d != NULL) {
+                ObsDiagVec_push(&m->diags, (ObsDiag){ .sev = d->sev, .kind = d->kind, .line_hint = d->line_hint, .span = d->span, .gen_span = d->gen_span, .note_span = d->note_span, .msg = d->msg, .note_msg = d->note_msg });
+              }
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_refs.len; i++) {
+              ObsRefVec_push(&m->refs, g_obs.cur_refs.data[i]);
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_facts.len; i++) {
+              ObsFactVec_push(&m->facts, g_obs.cur_facts.data[i]);
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_holes.len; i++) {
+              ObsHoleVec_push(&m->holes, g_obs.cur_holes.data[i]);
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_syms.len; i++) {
+              ObsSymVec_push(&m->symbols, g_obs.cur_syms.data[i]);
+            }
+            res = m;
+          }
+        }
+        ModSnap *ms = res;
+        if (ms != NULL) {
+          uint32_t best_dist = ~0u;
+          uint64_t best_hsp = (uint64_t)0;
+          for (int32_t i = (int32_t)0; i < ms->holes.len; i++) {
+            ObsHoleItem *h = &ms->holes.data[i];
+            if (SPAN_FILE((uint64_t)h->hole_span) == fid) {
+              uint32_t ho = SPAN_OFF((uint64_t)h->hole_span);
+              uint32_t hl = (uint32_t)SPAN_LEN((uint64_t)h->hole_span);
+              uint32_t dist = ((off >= ho) && (off <= (ho + hl + (uint32_t)2))) ? (uint32_t)0 : (off > ho) ? (off - ho) : (ho - off);
+              if ((dist <= (uint32_t)4) && (dist < best_dist)) {
+                best_dist = dist;
+                best_hsp = h->hole_span;
+              }
+            }
+          }
+          if (best_hsp != (uint64_t)0) {
+            for (int32_t i = (int32_t)0; i < ms->holes.len; i++) {
+              ObsHoleItem *h = &ms->holes.data[i];
+              if (h->hole_span == best_hsp) {
+                ObjTable *t = table_new_unrooted();
+                pins[1] = MKPTR(t);
+                const char *sv = (const char *)h->label;
+                GcRoots *rv = &gr;
+                const char *p = (sv != NULL) ? sv : (const char *)"";
+                vm_set_field(t, "label", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
+                const char *res_1 = "value";
+                switch ((int)h->kind) {
+                  case 1: {
+                    res_1 = "field";
+                    break;
+                  }
+                  case 2: {
+                    res_1 = "method";
+                    break;
+                  }
+                  case 3: {
+                    res_1 = "fn";
+                    break;
+                  }
+                  case 4: {
+                    res_1 = "type";
+                    break;
+                  }
+                }
+                const char *sv_1 = (const char *)res_1;
+                GcRoots *rv_1 = &gr;
+                const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+                vm_set_field(t, "kind", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+                const char *sv_2 = (const char *)h->detail;
+                GcRoots *rv_2 = &gr;
+                const char *p_2 = (sv_2 != NULL) ? sv_2 : (const char *)"";
+                vm_set_field(t, "detail", MKPTR(grow_from_str(p_2, (uint32_t)strlen(p_2), rv_2)));
+                grow_push_raw(pins[0], pins[1], &gr);
+                pins[1] = V_NIL;
+              }
+            }
+          } else {
+            int is_member = 0;
+            const SrcFile *sf_2 = src_get(fid);
+            if ((sf_2 != NULL) && (sf_2->data != NULL) && (off > (uint32_t)0)) {
+              int64_t ci = (int64_t)((off <= sf_2->len) ? off : sf_2->len) - (int64_t)1;
+              while (ci >= (int64_t)0) {
+                int ch = (int)(uint8_t)sf_2->data[ci];
+                if (((ch >= 97) && (ch <= 122)) || ((ch >= 65) && (ch <= 90)) || ((ch >= 48) && (ch <= 57)) || (ch == 95)) {
+                  ci = ci - (int64_t)1;
+                } else {
+                  break;
+                }
+              }
+              while ((ci >= (int64_t)0) && ((sf_2->data[ci] == (char)32) || (sf_2->data[ci] == (char)9))) {
+                ci = ci - (int64_t)1;
+              }
+              if ((ci >= (int64_t)0) && ((sf_2->data[ci] == (char)46) || (sf_2->data[ci] == (char)58))) {
+                is_member = 1;
+              }
+            }
+            if (is_member == 0) {
+              uint64_t cur_fn = (uint64_t)0;
+              uint32_t best_fl = ~0u;
+              for (int32_t i = (int32_t)0; i < ms->symbols.len; i++) {
+                ObsSymbol *s = &ms->symbols.data[i];
+                if ((s->kind == (uint8_t)OSK_FN) && (s->body_span != (uint64_t)0) && (SPAN_FILE((uint64_t)s->body_span) == fid)) {
+                  uint32_t b0 = SPAN_OFF((uint64_t)s->body_span);
+                  uint32_t bl = (uint32_t)SPAN_LEN((uint64_t)s->body_span);
+                  if ((off >= b0) && (off <= (b0 + bl)) && (bl <= best_fl)) {
+                    best_fl = bl;
+                    cur_fn = s->span;
+                  }
+                }
+              }
+              if (cur_fn != (uint64_t)0) {
+                for (int32_t i = (int32_t)0; i < ms->symbols.len; i++) {
+                  ObsSymbol *s = &ms->symbols.data[i];
+                  if ((SPAN_FILE((uint64_t)s->span) != fid) || (s->parent_span != cur_fn)) {
+                    continue;
+                  }
+                  int dup = 0;
+                  for (int32_t i_1 = (int32_t)0; i_1 < i; i_1++) {
+                    ObsSymbol *p = &ms->symbols.data[i_1];
+                    if ((SPAN_FILE((uint64_t)p->span) == fid) && (p->parent_span == cur_fn) && (strcmp(p->name, s->name) == 0)) {
+                      dup = 1;
+                      break;
+                    }
+                  }
+                  if (dup != 0) {
+                    continue;
+                  }
+                  ObjTable *t = table_new_unrooted();
+                  pins[1] = MKPTR(t);
+                  const char *sv = (const char *)s->name;
+                  GcRoots *rv = &gr;
+                  const char *p = (sv != NULL) ? sv : (const char *)"";
+                  vm_set_field(t, "label", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
+                  const char *res_1 = "var";
+                  switch ((int)s->kind) {
+                    case OSK_FN: {
+                      res_1 = "fn";
+                      break;
+                    }
+                    case OSK_LET: {
+                      res_1 = "let";
+                      break;
+                    }
+                    case OSK_VAR: {
+                      res_1 = "var";
+                      break;
+                    }
+                    case OSK_PARAM: {
+                      res_1 = "param";
+                      break;
+                    }
+                    case OSK_TYPE: {
+                      res_1 = "type";
+                      break;
+                    }
+                    case OSK_META: {
+                      res_1 = "meta";
+                      break;
+                    }
+                  }
+                  const char *sv_1 = (const char *)res_1;
+                  GcRoots *rv_1 = &gr;
+                  const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+                  vm_set_field(t, "kind", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+                  const char *sv_2 = (const char *)s->sig;
+                  GcRoots *rv_2 = &gr;
+                  const char *p_2 = (sv_2 != NULL) ? sv_2 : (const char *)"";
+                  vm_set_field(t, "detail", MKPTR(grow_from_str(p_2, (uint32_t)strlen(p_2), rv_2)));
+                  grow_push_raw(pins[0], pins[1], &gr);
+                  pins[1] = V_NIL;
+                }
+              }
+              for (int32_t i = (int32_t)0; i < ms->symbols.len; i++) {
+                ObsSymbol *s = &ms->symbols.data[i];
+                if (s->parent_span != (uint64_t)0) {
+                  continue;
+                }
+                int dup = 0;
+                if (cur_fn != (uint64_t)0) {
+                  for (int32_t i_1 = (int32_t)0; i_1 < ms->symbols.len; i_1++) {
+                    ObsSymbol *p = &ms->symbols.data[i_1];
+                    if ((SPAN_FILE((uint64_t)p->span) == fid) && (p->parent_span == cur_fn) && (strcmp(p->name, s->name) == 0)) {
+                      dup = 1;
+                      break;
+                    }
+                  }
+                }
+                if (dup == 0) {
+                  for (int32_t i_1 = (int32_t)0; i_1 < i; i_1++) {
+                    ObsSymbol *p = &ms->symbols.data[i_1];
+                    if ((p->parent_span == (uint64_t)0) && (strcmp(p->name, s->name) == 0)) {
+                      dup = 1;
+                      break;
+                    }
+                  }
+                }
+                if (dup != 0) {
+                  continue;
+                }
+                ObjTable *t = table_new_unrooted();
+                pins[1] = MKPTR(t);
+                const char *sv = (const char *)s->name;
+                GcRoots *rv = &gr;
+                const char *p = (sv != NULL) ? sv : (const char *)"";
+                vm_set_field(t, "label", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
+                const char *res_1 = "var";
+                switch ((int)s->kind) {
+                  case OSK_FN: {
+                    res_1 = "fn";
+                    break;
+                  }
+                  case OSK_LET: {
+                    res_1 = "let";
+                    break;
+                  }
+                  case OSK_VAR: {
+                    res_1 = "var";
+                    break;
+                  }
+                  case OSK_PARAM: {
+                    res_1 = "param";
+                    break;
+                  }
+                  case OSK_TYPE: {
+                    res_1 = "type";
+                    break;
+                  }
+                  case OSK_META: {
+                    res_1 = "meta";
+                    break;
+                  }
+                }
+                const char *sv_1 = (const char *)res_1;
+                GcRoots *rv_1 = &gr;
+                const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+                vm_set_field(t, "kind", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+                const char *sv_2 = (const char *)s->sig;
+                GcRoots *rv_2 = &gr;
+                const char *p_2 = (sv_2 != NULL) ? sv_2 : (const char *)"";
+                vm_set_field(t, "detail", MKPTR(grow_from_str(p_2, (uint32_t)strlen(p_2), rv_2)));
+                grow_push_raw(pins[0], pins[1], &gr);
+                pins[1] = V_NIL;
+              }
+            }
+          }
+        }
+        t_unwind = unw_1.prev;
+        pthread_mutex_unlock(mp);
+        t_unwind = unw.prev;
+        gc_pop_roots();
+      } else {
+        const char *path = (const char *)((ObjGrow *)AS_PTR(a[0]))->data;
+        uint16_t fid = (uint16_t)0;
+        int32_t ln = AS_INT(a[1]);
+        int32_t cl = AS_INT(a[2]);
+        uint16_t *ofp = &fid;
+        uint16_t fid_1 = src_intern_path(path);
+        const SrcFile *sf = (fid_1 != (uint16_t)0) ? src_get(fid_1) : NULL;
+        if ((sf == NULL) || (sf->data == NULL)) {
+          uint16_t dfid = src_load_disk(path);
+          if (dfid != (uint16_t)0) {
+            fid_1 = dfid;
+          }
+        }
+        if (ofp != NULL) {
+          ofp[0] = fid_1;
+        }
+        uint32_t off = src_pos_to_off(fid_1, (uint32_t)ln, (uint32_t)cl);
+        pins[0] = MKPTR(grow_new((uint8_t)GK_VAL, 8, NULL, &gr));
+        pthread_mutex_t *mp = &g_obs_mu;
+        pthread_mutex_lock(mp);
+        UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+        t_unwind = &unw;
+        uint32_t cfv = (uint32_t)off;
+        if (g_obs.inited == 0) {
+          g_obs.inited = 1;
+          g_obs.bytes = ObsBytes_new(-1);
+          g_obs.origins = OriginMap_new(-1, (int32_t)256);
+          g_obs.env_fps = U32U64Map_new(-1, (int32_t)128);
+          g_obs.fld_fps = FieldFpMap_new(-1, (int32_t)256);
+          g_obs.body_hashes = U64U64Map_new(-1, (int32_t)128);
+          g_obs.mods = ModSnapVec_new(-1, 16);
+          g_obs.mod_idx = ModMap_new(-1, (int32_t)16);
+          g_obs.fn_entries = FnCacheVec_new(-1, 64);
+          g_obs.fn_idx = FnCacheMap_new(-1, (int32_t)64);
+          g_obs.cur_refs = ObsRefVec_new(-1, 256);
+          g_obs.cur_facts = ObsFactVec_new(-1, 256);
+          g_obs.cur_holes = ObsHoleVec_new(-1, 64);
+          g_obs.cur_syms = ObsSymVec_new(-1, 64);
+          g_obs.fn_deps = ObsDepVec_new(-1, 32);
+          g_obs.fn_refs = ObsRefVec_new(-1, 64);
+          g_obs.fn_facts = ObsFactVec_new(-1, 64);
+          g_obs.fn_holes = ObsHoleVec_new(-1, 32);
+        }
+        ModSnap *res = NULL;
+        uint16_t fid_2 = src_intern_path(path);
+        const SrcFile *sf_1 = (fid_2 != (uint16_t)0) ? src_get(fid_2) : NULL;
+        if ((sf_1 == NULL) || (sf_1->data == NULL)) {
+          uint16_t dfid = src_load_disk(path);
+          if (dfid != (uint16_t)0) {
+            fid_2 = dfid;
+            sf_1 = src_get(fid_2);
+          }
+        }
+        if ((fid_2 != (uint16_t)0) && (sf_1 != NULL) && (sf_1->data != NULL)) {
+          uint32_t rev = sf_1->rev;
+          uint64_t ep = src_epoch();
+          int32_t *found = ModMap_get_ptr(&g_obs.mod_idx, fid_2);
+          int hit = 0;
+          if (found != NULL) {
+            ModSnap *ms = &g_obs.mods.data[found[0]];
+            if ((ms->valid != (uint8_t)0) && (ms->file_rev == rev) && (ms->src_epoch == ep) && (ms->cursor_off == cfv)) {
+              g_obs.top_hits = g_obs.top_hits + (uint64_t)1;
+              res = ms;
+              hit = 1;
+            }
+          }
+          if ((hit == 0) && (g_obs_compile != NULL)) {
+            g_obs.top_misses = g_obs.top_misses + (uint64_t)1;
+            uint64_t imp_hash = (uint64_t)0;
+            uint64_t top_hash = (uint64_t)0;
+            uint32_t nimp = (uint32_t)0;
+            g_obs.cur_refs.len = (int32_t)0;
+            g_obs.cur_facts.len = (int32_t)0;
+            g_obs.cur_holes.len = (int32_t)0;
+            g_obs.cur_syms.len = (int32_t)0;
+            OriginMap_clear(&g_obs.origins);
+            U32U64Map_clear(&g_obs.env_fps);
+            FieldFpMap_clear(&g_obs.fld_fps);
+            U64U64Map_clear(&g_obs.body_hashes);
+            g_obs.fn_rec = 0;
+            asm_push_unit();
+            UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_FREE, .arg = (void *)NULL };
+            t_unwind = &unw_1;
+            g_obs.active = 1;
+            g_obs.cursor_fid = fid_2;
+            g_obs.cursor_off = cfv;
+            diag_begin_collect();
+            Program *prog = g_obs_compile(sf_1->path, &imp_hash, &nimp);
+            if (prog != NULL) {
+              for (int i = 0; i < prog->nprotos; i++) {
+                Proto *pq = prog->protos[i];
+                if ((pq != NULL) && (pq->dbg != NULL) && (pq->dbg->code_hash != (uint64_t)0)) {
+                  uint32_t h = (uint32_t)2166136261.0;
+                  const char *p = pq->name;
+                  while (*p != 0) {
+                    h = (h ^ (uint32_t)(uint8_t)*p) * (uint32_t)16777619;
+                    p = p + 1;
+                  }
+                  U64U64Map_put(&g_obs.body_hashes, h, pq->dbg->code_hash);
+                }
+              }
+              if ((prog->entry != NULL) && (prog->entry->dbg != NULL)) {
+                top_hash = prog->entry->dbg->code_hash;
+              }
+              int _ = qir_pe_check_obs(prog, fid_2);
+              (void)_;
+            }
+            t_unwind = unw_1.prev;
+            g_obs.active = 0;
+            g_obs.fn_rec = 0;
+            diag_end_collect();
+            asm_pop_unit();
+            uint16_t fdv = fid_2;
+            uint64_t ihv = imp_hash;
+            uint64_t thv = top_hash;
+            int32_t idx = -1;
+            int32_t *found_1 = ModMap_get_ptr(&g_obs.mod_idx, fdv);
+            if (found_1 != NULL) {
+              idx = found_1[0];
+              ModSnap *m = &g_obs.mods.data[idx];
+              m->diags.len = (int32_t)0;
+              m->refs.len = (int32_t)0;
+              m->facts.len = (int32_t)0;
+              m->holes.len = (int32_t)0;
+              m->symbols.len = (int32_t)0;
+            } else {
+              ModSnap m = {0};
+              m.diags = ObsDiagVec_new(-1, 16);
+              m.refs = ObsRefVec_new(-1, 64);
+              m.facts = ObsFactVec_new(-1, 64);
+              m.holes = ObsHoleVec_new(-1, 32);
+              m.symbols = ObsSymVec_new(-1, 32);
+              idx = g_obs.mods.len;
+              ModSnapVec_push(&g_obs.mods, m);
+              ModMap_put(&g_obs.mod_idx, fdv, idx);
+            }
+            ModSnap *m = &g_obs.mods.data[idx];
+            m->file_id = fdv;
+            m->valid = (uint8_t)1;
+            m->file_rev = rev;
+            m->cursor_off = cfv;
+            m->src_epoch = src_epoch();
+            m->imports_hash = ihv;
+            m->top_code_hash = thv;
+            for (int i = 0; i < diag_count(); i++) {
+              const Diag *d = diag_at(i);
+              if (d != NULL) {
+                ObsDiagVec_push(&m->diags, (ObsDiag){ .sev = d->sev, .kind = d->kind, .line_hint = d->line_hint, .span = d->span, .gen_span = d->gen_span, .note_span = d->note_span, .msg = d->msg, .note_msg = d->note_msg });
+              }
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_refs.len; i++) {
+              ObsRefVec_push(&m->refs, g_obs.cur_refs.data[i]);
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_facts.len; i++) {
+              ObsFactVec_push(&m->facts, g_obs.cur_facts.data[i]);
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_holes.len; i++) {
+              ObsHoleVec_push(&m->holes, g_obs.cur_holes.data[i]);
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_syms.len; i++) {
+              ObsSymVec_push(&m->symbols, g_obs.cur_syms.data[i]);
+            }
+            res = m;
+          }
+        }
+        ModSnap *ms = res;
+        if (ms != NULL) {
+          uint32_t best_dist = ~0u;
+          uint64_t best_hsp = (uint64_t)0;
+          for (int32_t i = (int32_t)0; i < ms->holes.len; i++) {
+            ObsHoleItem *h = &ms->holes.data[i];
+            if (SPAN_FILE((uint64_t)h->hole_span) == fid) {
+              uint32_t ho = SPAN_OFF((uint64_t)h->hole_span);
+              uint32_t hl = (uint32_t)SPAN_LEN((uint64_t)h->hole_span);
+              uint32_t dist = ((off >= ho) && (off <= (ho + hl + (uint32_t)2))) ? (uint32_t)0 : (off > ho) ? (off - ho) : (ho - off);
+              if ((dist <= (uint32_t)4) && (dist < best_dist)) {
+                best_dist = dist;
+                best_hsp = h->hole_span;
+              }
+            }
+          }
+          if (best_hsp != (uint64_t)0) {
+            for (int32_t i = (int32_t)0; i < ms->holes.len; i++) {
+              ObsHoleItem *h = &ms->holes.data[i];
+              if (h->hole_span == best_hsp) {
+                ObjTable *t = table_new_unrooted();
+                pins[1] = MKPTR(t);
+                const char *sv = (const char *)h->label;
+                GcRoots *rv = &gr;
+                const char *p = (sv != NULL) ? sv : (const char *)"";
+                vm_set_field(t, "label", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
+                const char *res_1 = "value";
+                switch ((int)h->kind) {
+                  case 1: {
+                    res_1 = "field";
+                    break;
+                  }
+                  case 2: {
+                    res_1 = "method";
+                    break;
+                  }
+                  case 3: {
+                    res_1 = "fn";
+                    break;
+                  }
+                  case 4: {
+                    res_1 = "type";
+                    break;
+                  }
+                }
+                const char *sv_1 = (const char *)res_1;
+                GcRoots *rv_1 = &gr;
+                const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+                vm_set_field(t, "kind", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+                const char *sv_2 = (const char *)h->detail;
+                GcRoots *rv_2 = &gr;
+                const char *p_2 = (sv_2 != NULL) ? sv_2 : (const char *)"";
+                vm_set_field(t, "detail", MKPTR(grow_from_str(p_2, (uint32_t)strlen(p_2), rv_2)));
+                grow_push_raw(pins[0], pins[1], &gr);
+                pins[1] = V_NIL;
+              }
+            }
+          } else {
+            int is_member = 0;
+            const SrcFile *sf_2 = src_get(fid);
+            if ((sf_2 != NULL) && (sf_2->data != NULL) && (off > (uint32_t)0)) {
+              int64_t ci = (int64_t)((off <= sf_2->len) ? off : sf_2->len) - (int64_t)1;
+              while (ci >= (int64_t)0) {
+                int ch = (int)(uint8_t)sf_2->data[ci];
+                if (((ch >= 97) && (ch <= 122)) || ((ch >= 65) && (ch <= 90)) || ((ch >= 48) && (ch <= 57)) || (ch == 95)) {
+                  ci = ci - (int64_t)1;
+                } else {
+                  break;
+                }
+              }
+              while ((ci >= (int64_t)0) && ((sf_2->data[ci] == (char)32) || (sf_2->data[ci] == (char)9))) {
+                ci = ci - (int64_t)1;
+              }
+              if ((ci >= (int64_t)0) && ((sf_2->data[ci] == (char)46) || (sf_2->data[ci] == (char)58))) {
+                is_member = 1;
+              }
+            }
+            if (is_member == 0) {
+              uint64_t cur_fn = (uint64_t)0;
+              uint32_t best_fl = ~0u;
+              for (int32_t i = (int32_t)0; i < ms->symbols.len; i++) {
+                ObsSymbol *s = &ms->symbols.data[i];
+                if ((s->kind == (uint8_t)OSK_FN) && (s->body_span != (uint64_t)0) && (SPAN_FILE((uint64_t)s->body_span) == fid)) {
+                  uint32_t b0 = SPAN_OFF((uint64_t)s->body_span);
+                  uint32_t bl = (uint32_t)SPAN_LEN((uint64_t)s->body_span);
+                  if ((off >= b0) && (off <= (b0 + bl)) && (bl <= best_fl)) {
+                    best_fl = bl;
+                    cur_fn = s->span;
+                  }
+                }
+              }
+              if (cur_fn != (uint64_t)0) {
+                for (int32_t i = (int32_t)0; i < ms->symbols.len; i++) {
+                  ObsSymbol *s = &ms->symbols.data[i];
+                  if ((SPAN_FILE((uint64_t)s->span) != fid) || (s->parent_span != cur_fn)) {
+                    continue;
+                  }
+                  int dup = 0;
+                  for (int32_t i_1 = (int32_t)0; i_1 < i; i_1++) {
+                    ObsSymbol *p = &ms->symbols.data[i_1];
+                    if ((SPAN_FILE((uint64_t)p->span) == fid) && (p->parent_span == cur_fn) && (strcmp(p->name, s->name) == 0)) {
+                      dup = 1;
+                      break;
+                    }
+                  }
+                  if (dup != 0) {
+                    continue;
+                  }
+                  ObjTable *t = table_new_unrooted();
+                  pins[1] = MKPTR(t);
+                  const char *sv = (const char *)s->name;
+                  GcRoots *rv = &gr;
+                  const char *p = (sv != NULL) ? sv : (const char *)"";
+                  vm_set_field(t, "label", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
+                  const char *res_1 = "var";
+                  switch ((int)s->kind) {
+                    case OSK_FN: {
+                      res_1 = "fn";
+                      break;
+                    }
+                    case OSK_LET: {
+                      res_1 = "let";
+                      break;
+                    }
+                    case OSK_VAR: {
+                      res_1 = "var";
+                      break;
+                    }
+                    case OSK_PARAM: {
+                      res_1 = "param";
+                      break;
+                    }
+                    case OSK_TYPE: {
+                      res_1 = "type";
+                      break;
+                    }
+                    case OSK_META: {
+                      res_1 = "meta";
+                      break;
+                    }
+                  }
+                  const char *sv_1 = (const char *)res_1;
+                  GcRoots *rv_1 = &gr;
+                  const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+                  vm_set_field(t, "kind", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+                  const char *sv_2 = (const char *)s->sig;
+                  GcRoots *rv_2 = &gr;
+                  const char *p_2 = (sv_2 != NULL) ? sv_2 : (const char *)"";
+                  vm_set_field(t, "detail", MKPTR(grow_from_str(p_2, (uint32_t)strlen(p_2), rv_2)));
+                  grow_push_raw(pins[0], pins[1], &gr);
+                  pins[1] = V_NIL;
+                }
+              }
+              for (int32_t i = (int32_t)0; i < ms->symbols.len; i++) {
+                ObsSymbol *s = &ms->symbols.data[i];
+                if (s->parent_span != (uint64_t)0) {
+                  continue;
+                }
+                int dup = 0;
+                if (cur_fn != (uint64_t)0) {
+                  for (int32_t i_1 = (int32_t)0; i_1 < ms->symbols.len; i_1++) {
+                    ObsSymbol *p = &ms->symbols.data[i_1];
+                    if ((SPAN_FILE((uint64_t)p->span) == fid) && (p->parent_span == cur_fn) && (strcmp(p->name, s->name) == 0)) {
+                      dup = 1;
+                      break;
+                    }
+                  }
+                }
+                if (dup == 0) {
+                  for (int32_t i_1 = (int32_t)0; i_1 < i; i_1++) {
+                    ObsSymbol *p = &ms->symbols.data[i_1];
+                    if ((p->parent_span == (uint64_t)0) && (strcmp(p->name, s->name) == 0)) {
+                      dup = 1;
+                      break;
+                    }
+                  }
+                }
+                if (dup != 0) {
+                  continue;
+                }
+                ObjTable *t = table_new_unrooted();
+                pins[1] = MKPTR(t);
+                const char *sv = (const char *)s->name;
+                GcRoots *rv = &gr;
+                const char *p = (sv != NULL) ? sv : (const char *)"";
+                vm_set_field(t, "label", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
+                const char *res_1 = "var";
+                switch ((int)s->kind) {
+                  case OSK_FN: {
+                    res_1 = "fn";
+                    break;
+                  }
+                  case OSK_LET: {
+                    res_1 = "let";
+                    break;
+                  }
+                  case OSK_VAR: {
+                    res_1 = "var";
+                    break;
+                  }
+                  case OSK_PARAM: {
+                    res_1 = "param";
+                    break;
+                  }
+                  case OSK_TYPE: {
+                    res_1 = "type";
+                    break;
+                  }
+                  case OSK_META: {
+                    res_1 = "meta";
+                    break;
+                  }
+                }
+                const char *sv_1 = (const char *)res_1;
+                GcRoots *rv_1 = &gr;
+                const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+                vm_set_field(t, "kind", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+                const char *sv_2 = (const char *)s->sig;
+                GcRoots *rv_2 = &gr;
+                const char *p_2 = (sv_2 != NULL) ? sv_2 : (const char *)"";
+                vm_set_field(t, "detail", MKPTR(grow_from_str(p_2, (uint32_t)strlen(p_2), rv_2)));
+                grow_push_raw(pins[0], pins[1], &gr);
+                pins[1] = V_NIL;
+              }
+            }
+          }
+        }
+        t_unwind = unw.prev;
+        pthread_mutex_unlock(mp);
+      }
+    }
+  }
+  return pins[0];
+}
+
+static Val obs_hover_fn(Val *a, int n, GcRoots *r) {
+  if ((n < 3) || !(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(a[0]))->h.aux & 255u) == GK_U8)) || !IS_INT(a[1]) || !IS_INT(a[2])) {
+    vm_error("@.obs.hover expects (path: str, line: int, col: int)");
+  }
+  Val pins[1] = { V_NIL };
+  GcRoots gr = { .regs = pins, .mask = (uint32_t)1, .fp = NULL, .extent = (uint32_t)0, .rawmask = (uint32_t)0, .prev = NULL };
+  GcRoots *r0 = r;
+  GcRoots *g0 = &gr;
+  if ((r0 != NULL) && (g0 != NULL)) {
+    gc_push_roots(r0);
+    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r0 };
+    t_unwind = &unw;
+    gc_push_roots(g0);
+    UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)g0 };
+    t_unwind = &unw_1;
+    const char *path = (const char *)((ObjGrow *)AS_PTR(a[0]))->data;
+    uint16_t fid = (uint16_t)0;
+    int32_t ln = AS_INT(a[1]);
+    int32_t cl = AS_INT(a[2]);
+    uint16_t *ofp = &fid;
+    uint16_t fid_1 = src_intern_path(path);
+    const SrcFile *sf = (fid_1 != (uint16_t)0) ? src_get(fid_1) : NULL;
+    if ((sf == NULL) || (sf->data == NULL)) {
+      uint16_t dfid = src_load_disk(path);
+      if (dfid != (uint16_t)0) {
+        fid_1 = dfid;
+      }
+    }
+    if (ofp != NULL) {
+      ofp[0] = fid_1;
+    }
+    uint32_t off = src_pos_to_off(fid_1, (uint32_t)ln, (uint32_t)cl);
+    pthread_mutex_t *mp = &g_obs_mu;
+    pthread_mutex_lock(mp);
+    UnwindNode unw_2 = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+    t_unwind = &unw_2;
+    uint32_t cfv = (uint32_t)~0u;
+    if (g_obs.inited == 0) {
+      g_obs.inited = 1;
+      g_obs.bytes = ObsBytes_new(-1);
+      g_obs.origins = OriginMap_new(-1, (int32_t)256);
+      g_obs.env_fps = U32U64Map_new(-1, (int32_t)128);
+      g_obs.fld_fps = FieldFpMap_new(-1, (int32_t)256);
+      g_obs.body_hashes = U64U64Map_new(-1, (int32_t)128);
+      g_obs.mods = ModSnapVec_new(-1, 16);
+      g_obs.mod_idx = ModMap_new(-1, (int32_t)16);
+      g_obs.fn_entries = FnCacheVec_new(-1, 64);
+      g_obs.fn_idx = FnCacheMap_new(-1, (int32_t)64);
+      g_obs.cur_refs = ObsRefVec_new(-1, 256);
+      g_obs.cur_facts = ObsFactVec_new(-1, 256);
+      g_obs.cur_holes = ObsHoleVec_new(-1, 64);
+      g_obs.cur_syms = ObsSymVec_new(-1, 64);
+      g_obs.fn_deps = ObsDepVec_new(-1, 32);
+      g_obs.fn_refs = ObsRefVec_new(-1, 64);
+      g_obs.fn_facts = ObsFactVec_new(-1, 64);
+      g_obs.fn_holes = ObsHoleVec_new(-1, 32);
+    }
+    ModSnap *res = NULL;
+    uint16_t fid_2 = src_intern_path(path);
+    const SrcFile *sf_1 = (fid_2 != (uint16_t)0) ? src_get(fid_2) : NULL;
+    if ((sf_1 == NULL) || (sf_1->data == NULL)) {
+      uint16_t dfid = src_load_disk(path);
+      if (dfid != (uint16_t)0) {
+        fid_2 = dfid;
+        sf_1 = src_get(fid_2);
+      }
+    }
+    if ((fid_2 != (uint16_t)0) && (sf_1 != NULL) && (sf_1->data != NULL)) {
+      uint32_t rev = sf_1->rev;
+      uint64_t ep = src_epoch();
+      int32_t *found = ModMap_get_ptr(&g_obs.mod_idx, fid_2);
+      int hit = 0;
+      if (found != NULL) {
+        ModSnap *ms = &g_obs.mods.data[found[0]];
+        if ((ms->valid != (uint8_t)0) && (ms->file_rev == rev) && (ms->src_epoch == ep)) {
+          g_obs.top_hits = g_obs.top_hits + (uint64_t)1;
+          res = ms;
+          hit = 1;
+        }
+      }
+      if ((hit == 0) && (g_obs_compile != NULL)) {
+        g_obs.top_misses = g_obs.top_misses + (uint64_t)1;
+        uint64_t imp_hash = (uint64_t)0;
+        uint64_t top_hash = (uint64_t)0;
+        uint32_t nimp = (uint32_t)0;
+        g_obs.cur_refs.len = (int32_t)0;
+        g_obs.cur_facts.len = (int32_t)0;
+        g_obs.cur_holes.len = (int32_t)0;
+        g_obs.cur_syms.len = (int32_t)0;
+        OriginMap_clear(&g_obs.origins);
+        U32U64Map_clear(&g_obs.env_fps);
+        FieldFpMap_clear(&g_obs.fld_fps);
+        U64U64Map_clear(&g_obs.body_hashes);
+        g_obs.fn_rec = 0;
+        asm_push_unit();
+        UnwindNode unw_3 = { .prev = t_unwind, .kind = (uint8_t)UNW_FREE, .arg = (void *)NULL };
+        t_unwind = &unw_3;
+        g_obs.active = 1;
+        g_obs.cursor_fid = fid_2;
+        g_obs.cursor_off = cfv;
+        diag_begin_collect();
+        Program *prog = g_obs_compile(sf_1->path, &imp_hash, &nimp);
+        if (prog != NULL) {
+          for (int i = 0; i < prog->nprotos; i++) {
+            Proto *pq = prog->protos[i];
+            if ((pq != NULL) && (pq->dbg != NULL) && (pq->dbg->code_hash != (uint64_t)0)) {
+              uint32_t h = (uint32_t)2166136261.0;
+              const char *p = pq->name;
+              while (*p != 0) {
+                h = (h ^ (uint32_t)(uint8_t)*p) * (uint32_t)16777619;
+                p = p + 1;
+              }
+              U64U64Map_put(&g_obs.body_hashes, h, pq->dbg->code_hash);
+            }
+          }
+          if ((prog->entry != NULL) && (prog->entry->dbg != NULL)) {
+            top_hash = prog->entry->dbg->code_hash;
+          }
+          int _ = qir_pe_check_obs(prog, fid_2);
+          (void)_;
+        }
+        t_unwind = unw_3.prev;
+        g_obs.active = 0;
+        g_obs.fn_rec = 0;
+        diag_end_collect();
+        asm_pop_unit();
+        uint16_t fdv = fid_2;
+        uint64_t ihv = imp_hash;
+        uint64_t thv = top_hash;
+        int32_t idx = -1;
+        int32_t *found_1 = ModMap_get_ptr(&g_obs.mod_idx, fdv);
+        if (found_1 != NULL) {
+          idx = found_1[0];
+          ModSnap *m = &g_obs.mods.data[idx];
+          m->diags.len = (int32_t)0;
+          m->refs.len = (int32_t)0;
+          m->facts.len = (int32_t)0;
+          m->holes.len = (int32_t)0;
+          m->symbols.len = (int32_t)0;
+        } else {
+          ModSnap m = {0};
+          m.diags = ObsDiagVec_new(-1, 16);
+          m.refs = ObsRefVec_new(-1, 64);
+          m.facts = ObsFactVec_new(-1, 64);
+          m.holes = ObsHoleVec_new(-1, 32);
+          m.symbols = ObsSymVec_new(-1, 32);
+          idx = g_obs.mods.len;
+          ModSnapVec_push(&g_obs.mods, m);
+          ModMap_put(&g_obs.mod_idx, fdv, idx);
+        }
+        ModSnap *m = &g_obs.mods.data[idx];
+        m->file_id = fdv;
+        m->valid = (uint8_t)1;
+        m->file_rev = rev;
+        m->cursor_off = cfv;
+        m->src_epoch = src_epoch();
+        m->imports_hash = ihv;
+        m->top_code_hash = thv;
+        for (int i = 0; i < diag_count(); i++) {
+          const Diag *d = diag_at(i);
+          if (d != NULL) {
+            ObsDiagVec_push(&m->diags, (ObsDiag){ .sev = d->sev, .kind = d->kind, .line_hint = d->line_hint, .span = d->span, .gen_span = d->gen_span, .note_span = d->note_span, .msg = d->msg, .note_msg = d->note_msg });
+          }
+        }
+        for (int32_t i = (int32_t)0; i < g_obs.cur_refs.len; i++) {
+          ObsRefVec_push(&m->refs, g_obs.cur_refs.data[i]);
+        }
+        for (int32_t i = (int32_t)0; i < g_obs.cur_facts.len; i++) {
+          ObsFactVec_push(&m->facts, g_obs.cur_facts.data[i]);
+        }
+        for (int32_t i = (int32_t)0; i < g_obs.cur_holes.len; i++) {
+          ObsHoleVec_push(&m->holes, g_obs.cur_holes.data[i]);
+        }
+        for (int32_t i = (int32_t)0; i < g_obs.cur_syms.len; i++) {
+          ObsSymVec_push(&m->symbols, g_obs.cur_syms.data[i]);
+        }
+        res = m;
+      }
+    }
+    ModSnap *ms = res;
+    if (ms != NULL) {
+      int32_t best_fi = -1;
+      uint32_t best_len = ~0u;
+      int best_htv = -1;
+      for (int32_t i = (int32_t)0; i < ms->facts.len; i++) {
+        ObsSpanFact *f = &ms->facts.data[i];
+        uint64_t sp = f->span;
+        uint64_t spv = (uint64_t)sp;
+        uint16_t fv = (uint16_t)fid;
+        uint32_t ov = (uint32_t)off;
+        int ok = 0;
+        if ((spv != (uint64_t)0) && (SPAN_FILE((uint64_t)spv) == fv)) {
+          uint32_t so = SPAN_OFF((uint64_t)spv);
+          uint32_t sl = (uint32_t)SPAN_LEN((uint64_t)spv);
+          uint32_t hi = so + ((sl > (uint32_t)0) ? sl : (uint32_t)1);
+          ok = (int)((ov >= so) && (ov <= hi));
+        }
+        if ((ok != 0) && ((f->val_str != NULL) || (f->type_str != NULL) || (f->sa_k != (uint8_t)0))) {
+          uint32_t ln_1 = (uint32_t)SPAN_LEN((uint64_t)sp);
+          int htv = (int)((f->val_str != NULL) || (f->type_str != NULL));
+          if ((ln_1 < best_len) || ((ln_1 == best_len) && (htv > best_htv))) {
+            best_len = ln_1;
+            best_fi = i;
+            best_htv = htv;
+          }
+        }
+      }
+      int32_t best_ri = -1;
+      uint32_t best_rlen = ~0u;
+      for (int32_t i = (int32_t)0; i < ms->refs.len; i++) {
+        ObsRef *rf = &ms->refs.data[i];
+        uint64_t spv = (uint64_t)rf->use_span;
+        uint16_t fv = (uint16_t)fid;
+        uint32_t ov = (uint32_t)off;
+        int ok = 0;
+        if ((spv != (uint64_t)0) && (SPAN_FILE((uint64_t)spv) == fv)) {
+          uint32_t so = SPAN_OFF((uint64_t)spv);
+          uint32_t sl = (uint32_t)SPAN_LEN((uint64_t)spv);
+          uint32_t hi = so + ((sl > (uint32_t)0) ? sl : (uint32_t)1);
+          ok = (int)((ov >= so) && (ov <= hi));
+        }
+        if ((rf->def_span != (uint64_t)0) && (ok != 0)) {
+          uint32_t ln_1 = (uint32_t)SPAN_LEN((uint64_t)rf->use_span);
+          if (ln_1 <= best_rlen) {
+            best_rlen = ln_1;
+            best_ri = i;
+          }
+        }
+      }
+      uint64_t def_sp = (best_ri >= 0) ? ms->refs.data[best_ri].def_span : (uint64_t)0;
+      ModSnap *msp = (ModSnap *)ms;
+      uint64_t dsp = (uint64_t)def_sp;
+      ObsSymbol *res_1 = NULL;
+      if (dsp != (uint64_t)0) {
+        if (msp != NULL) {
+          for (int32_t i = (int32_t)0; i < msp->symbols.len; i++) {
+            if (msp->symbols.data[i].span == dsp) {
+              res_1 = &msp->symbols.data[i];
+              break;
+            }
+          }
+        }
+        if (res_1 == NULL) {
+          for (int32_t i = (int32_t)0; i < g_obs.mods.len; i++) {
+            ModSnap *m = &g_obs.mods.data[i];
+            if (m->valid == (uint8_t)0) {
+              continue;
+            }
+            for (int32_t i_1 = (int32_t)0; i_1 < m->symbols.len; i_1++) {
+              if (m->symbols.data[i_1].span == dsp) {
+                res_1 = &m->symbols.data[i_1];
+                break;
+              }
+            }
+            if (res_1 != NULL) {
+              break;
+            }
+          }
+        }
+      }
+      ObsSymbol *sym_ent = res_1;
+      if (sym_ent == NULL) {
         for (int32_t i = (int32_t)0; i < ms->symbols.len; i++) {
-          ObsSymbol *s = &ms->symbols.data[i];
-          if (s->parent_span != (uint64_t)0) {
+          uint64_t spv = (uint64_t)ms->symbols.data[i].span;
+          uint16_t fv = (uint16_t)fid;
+          uint32_t ov = (uint32_t)off;
+          int ok = 0;
+          if ((spv != (uint64_t)0) && (SPAN_FILE((uint64_t)spv) == fv)) {
+            uint32_t so = SPAN_OFF((uint64_t)spv);
+            uint32_t sl = (uint32_t)SPAN_LEN((uint64_t)spv);
+            uint32_t hi = so + ((sl > (uint32_t)0) ? sl : (uint32_t)1);
+            ok = (int)((ov >= so) && (ov <= hi));
+          }
+          if (ok != 0) {
+            sym_ent = &ms->symbols.data[i];
+            break;
+          }
+        }
+      }
+      if ((best_fi >= 0) || (sym_ent != NULL)) {
+        char buf[256] = {0};
+        uint64_t hsp = (uint64_t)0;
+        if (best_fi >= 0) {
+          ObsSpanFact *f = &ms->facts.data[best_fi];
+          hsp = f->span;
+          const char *ty = (f->type_str != NULL) ? f->type_str : (const char *)"";
+          const char *vl = (f->val_str != NULL) ? f->val_str : (const char *)"";
+          const char *sa = (f->sa_k == (uint8_t)1) ? (const char *)"S0 scope" : (f->sa_k == (uint8_t)2) ? (const char *)"S1 caller" : (f->sa_k == (uint8_t)3) ? (const char *)"GC heap" : (const char *)"";
+          if ((ty[0] != (char)0) && (vl[0] != (char)0) && (sa[0] != (char)0)) {
+            snprintf(buf, sizeof(buf), "%s = %s [%s]", ty, vl, sa);
+          } else {
+            if ((ty[0] != (char)0) && (vl[0] != (char)0)) {
+              snprintf(buf, sizeof(buf), "%s = %s", ty, vl);
+            } else {
+              if ((ty[0] != (char)0) && (sa[0] != (char)0)) {
+                snprintf(buf, sizeof(buf), "%s [%s]", ty, sa);
+              } else {
+                if ((vl[0] != (char)0) && (sa[0] != (char)0)) {
+                  snprintf(buf, sizeof(buf), "%s [%s]", vl, sa);
+                } else {
+                  if (ty[0] != (char)0) {
+                    snprintf(buf, sizeof(buf), "%s", ty);
+                  } else {
+                    if (vl[0] != (char)0) {
+                      snprintf(buf, sizeof(buf), "%s", vl);
+                    } else {
+                      snprintf(buf, sizeof(buf), "alloc: %s", sa);
+                    }
+                  }
+                }
+              }
+            }
+          }
+        } else {
+          hsp = (best_ri >= 0) ? ms->refs.data[best_ri].use_span : sym_ent->span;
+          if ((sym_ent->sig != NULL) && (sym_ent->sig[0] != (char)0)) {
+            snprintf(buf, sizeof(buf), "%s", sym_ent->sig);
+          } else {
+            const char *res_2 = "var";
+            switch ((int)sym_ent->kind) {
+              case OSK_FN: {
+                res_2 = "fn";
+                break;
+              }
+              case OSK_LET: {
+                res_2 = "let";
+                break;
+              }
+              case OSK_VAR: {
+                res_2 = "var";
+                break;
+              }
+              case OSK_PARAM: {
+                res_2 = "param";
+                break;
+              }
+              case OSK_TYPE: {
+                res_2 = "type";
+                break;
+              }
+              case OSK_META: {
+                res_2 = "meta";
+                break;
+              }
+            }
+            snprintf(buf, sizeof(buf), "%s %s", res_2, sym_ent->name);
+          }
+        }
+        ObjTable *t = table_new_unrooted();
+        pins[0] = MKPTR(t);
+        const char *sv = (const char *)buf;
+        GcRoots *rv = &gr;
+        const char *p = (sv != NULL) ? sv : (const char *)"";
+        vm_set_field(t, "text", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
+        if ((sym_ent != NULL) && (sym_ent->sig != NULL)) {
+          const char *sv_1 = (const char *)sym_ent->sig;
+          GcRoots *rv_1 = &gr;
+          const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+          vm_set_field(t, "sig", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+        }
+        uint64_t doc_sp = (sym_ent != NULL) ? sym_ent->span : def_sp;
+        char doc[512] = {0};
+        uint64_t spv = (uint64_t)doc_sp;
+        char *ob = (char *)doc;
+        int bz = (int)sizeof(doc);
+        ob[0] = (char)0;
+        if (spv != (uint64_t)0) {
+          uint32_t ln_1 = (uint32_t)0;
+          const char *_p = span_resolve(spv, &ln_1, NULL, NULL);
+          (void)_p;
+          const SrcFile *sf_2 = src_get(SPAN_FILE((uint64_t)spv));
+          if ((sf_2 != NULL) && (sf_2->data != NULL) && (sf_2->line_offs != NULL) && (ln_1 > (uint32_t)1)) {
+            uint32_t dlines[12] = {0};
+            int ndl = 0;
+            uint32_t cur = ln_1 - (uint32_t)1;
+            while ((cur >= (uint32_t)1) && (ndl < 12)) {
+              uint32_t ls = sf_2->line_offs[cur - (uint32_t)1];
+              uint32_t le = (cur < sf_2->nlines) ? (sf_2->line_offs[cur] - (uint32_t)1) : sf_2->len;
+              if ((le > ls) && (sf_2->data[le - (uint32_t)1] == (char)13)) {
+                le = le - (uint32_t)1;
+              }
+              uint32_t p_1 = ls;
+              while ((p_1 < le) && ((sf_2->data[p_1] == (char)32) || (sf_2->data[p_1] == (char)9))) {
+                p_1 = p_1 + (uint32_t)1;
+              }
+              if (((p_1 + (uint32_t)1) < le) && (sf_2->data[p_1] == (char)45) && (sf_2->data[p_1 + (uint32_t)1] == (char)45)) {
+                dlines[ndl] = cur;
+                ndl = ndl + 1;
+                cur = cur - (uint32_t)1;
+              } else {
+                break;
+              }
+            }
+            int w = 0;
+            for (int i = ndl; i-- > 0; ) {
+              uint32_t dln = dlines[i];
+              uint32_t ls = sf_2->line_offs[dln - (uint32_t)1];
+              uint32_t le = (dln < sf_2->nlines) ? (sf_2->line_offs[dln] - (uint32_t)1) : sf_2->len;
+              if ((le > ls) && (sf_2->data[le - (uint32_t)1] == (char)13)) {
+                le = le - (uint32_t)1;
+              }
+              uint32_t p_1 = ls;
+              while ((p_1 < le) && ((sf_2->data[p_1] == (char)32) || (sf_2->data[p_1] == (char)9))) {
+                p_1 = p_1 + (uint32_t)1;
+              }
+              p_1 = p_1 + (uint32_t)2;
+              if ((p_1 < le) && (sf_2->data[p_1] == (char)32)) {
+                p_1 = p_1 + (uint32_t)1;
+              }
+              int clen = (int)(le - p_1);
+              if ((w > 0) && ((w + 1) < bz)) {
+                ob[w] = (char)10;
+                w = w + 1;
+              }
+              int avail = bz - 1 - w;
+              int take = (clen < avail) ? clen : avail;
+              if (take > 0) {
+                memcpy(ob + w, sf_2->data + p_1, (size_t)take);
+                w = w + take;
+              }
+            }
+            ob[w] = (char)0;
+          }
+        }
+        if (doc[0] != (char)0) {
+          const char *sv_1 = (const char *)doc;
+          GcRoots *rv_1 = &gr;
+          const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+          vm_set_field(t, "doc", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+        }
+        if (def_sp != (uint64_t)0) {
+          uint32_t hln = (uint32_t)0;
+          uint32_t dln = (uint32_t)0;
+          const char *_hf = span_resolve(hsp, &hln, NULL, NULL);
+          const char *df = span_resolve(def_sp, &dln, NULL, NULL);
+          (void)_hf;
+          if ((SPAN_FILE((uint64_t)def_sp) != fid) || (dln != hln)) {
+            const char *sv_1 = (const char *)df;
+            GcRoots *rv_1 = &gr;
+            const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+            vm_set_field(t, "def_file", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+            vm_set_field(t, "def_line", MKINT((int32_t)(int32_t)dln));
+          }
+        }
+        uint64_t spv_1 = hsp;
+        GcRoots *rv_1 = &gr;
+        uint32_t ln_1 = (uint32_t)0;
+        uint32_t cl_1 = (uint32_t)0;
+        uint32_t ecl = (uint32_t)0;
+        const char *fpath = span_resolve(spv_1, &ln_1, &cl_1, &ecl);
+        const char *sv_1 = (const char *)fpath;
+        const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+        vm_set_field(t, "file", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+        vm_set_field(t, "line", MKINT((int32_t)(int32_t)ln_1));
+        vm_set_field(t, "col", MKINT((int32_t)(int32_t)cl_1));
+        vm_set_field(t, "end_line", MKINT((int32_t)(int32_t)ln_1));
+        vm_set_field(t, "end_col", MKINT((int32_t)(int32_t)ecl));
+      }
+    }
+    t_unwind = unw_2.prev;
+    pthread_mutex_unlock(mp);
+    t_unwind = unw_1.prev;
+    gc_pop_roots();
+    t_unwind = unw.prev;
+    gc_pop_roots();
+  } else {
+    if (r0 != NULL) {
+      gc_push_roots(r0);
+      UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r0 };
+      t_unwind = &unw;
+      const char *path = (const char *)((ObjGrow *)AS_PTR(a[0]))->data;
+      uint16_t fid = (uint16_t)0;
+      int32_t ln = AS_INT(a[1]);
+      int32_t cl = AS_INT(a[2]);
+      uint16_t *ofp = &fid;
+      uint16_t fid_1 = src_intern_path(path);
+      const SrcFile *sf = (fid_1 != (uint16_t)0) ? src_get(fid_1) : NULL;
+      if ((sf == NULL) || (sf->data == NULL)) {
+        uint16_t dfid = src_load_disk(path);
+        if (dfid != (uint16_t)0) {
+          fid_1 = dfid;
+        }
+      }
+      if (ofp != NULL) {
+        ofp[0] = fid_1;
+      }
+      uint32_t off = src_pos_to_off(fid_1, (uint32_t)ln, (uint32_t)cl);
+      pthread_mutex_t *mp = &g_obs_mu;
+      pthread_mutex_lock(mp);
+      UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+      t_unwind = &unw_1;
+      uint32_t cfv = (uint32_t)~0u;
+      if (g_obs.inited == 0) {
+        g_obs.inited = 1;
+        g_obs.bytes = ObsBytes_new(-1);
+        g_obs.origins = OriginMap_new(-1, (int32_t)256);
+        g_obs.env_fps = U32U64Map_new(-1, (int32_t)128);
+        g_obs.fld_fps = FieldFpMap_new(-1, (int32_t)256);
+        g_obs.body_hashes = U64U64Map_new(-1, (int32_t)128);
+        g_obs.mods = ModSnapVec_new(-1, 16);
+        g_obs.mod_idx = ModMap_new(-1, (int32_t)16);
+        g_obs.fn_entries = FnCacheVec_new(-1, 64);
+        g_obs.fn_idx = FnCacheMap_new(-1, (int32_t)64);
+        g_obs.cur_refs = ObsRefVec_new(-1, 256);
+        g_obs.cur_facts = ObsFactVec_new(-1, 256);
+        g_obs.cur_holes = ObsHoleVec_new(-1, 64);
+        g_obs.cur_syms = ObsSymVec_new(-1, 64);
+        g_obs.fn_deps = ObsDepVec_new(-1, 32);
+        g_obs.fn_refs = ObsRefVec_new(-1, 64);
+        g_obs.fn_facts = ObsFactVec_new(-1, 64);
+        g_obs.fn_holes = ObsHoleVec_new(-1, 32);
+      }
+      ModSnap *res = NULL;
+      uint16_t fid_2 = src_intern_path(path);
+      const SrcFile *sf_1 = (fid_2 != (uint16_t)0) ? src_get(fid_2) : NULL;
+      if ((sf_1 == NULL) || (sf_1->data == NULL)) {
+        uint16_t dfid = src_load_disk(path);
+        if (dfid != (uint16_t)0) {
+          fid_2 = dfid;
+          sf_1 = src_get(fid_2);
+        }
+      }
+      if ((fid_2 != (uint16_t)0) && (sf_1 != NULL) && (sf_1->data != NULL)) {
+        uint32_t rev = sf_1->rev;
+        uint64_t ep = src_epoch();
+        int32_t *found = ModMap_get_ptr(&g_obs.mod_idx, fid_2);
+        int hit = 0;
+        if (found != NULL) {
+          ModSnap *ms = &g_obs.mods.data[found[0]];
+          if ((ms->valid != (uint8_t)0) && (ms->file_rev == rev) && (ms->src_epoch == ep)) {
+            g_obs.top_hits = g_obs.top_hits + (uint64_t)1;
+            res = ms;
+            hit = 1;
+          }
+        }
+        if ((hit == 0) && (g_obs_compile != NULL)) {
+          g_obs.top_misses = g_obs.top_misses + (uint64_t)1;
+          uint64_t imp_hash = (uint64_t)0;
+          uint64_t top_hash = (uint64_t)0;
+          uint32_t nimp = (uint32_t)0;
+          g_obs.cur_refs.len = (int32_t)0;
+          g_obs.cur_facts.len = (int32_t)0;
+          g_obs.cur_holes.len = (int32_t)0;
+          g_obs.cur_syms.len = (int32_t)0;
+          OriginMap_clear(&g_obs.origins);
+          U32U64Map_clear(&g_obs.env_fps);
+          FieldFpMap_clear(&g_obs.fld_fps);
+          U64U64Map_clear(&g_obs.body_hashes);
+          g_obs.fn_rec = 0;
+          asm_push_unit();
+          UnwindNode unw_2 = { .prev = t_unwind, .kind = (uint8_t)UNW_FREE, .arg = (void *)NULL };
+          t_unwind = &unw_2;
+          g_obs.active = 1;
+          g_obs.cursor_fid = fid_2;
+          g_obs.cursor_off = cfv;
+          diag_begin_collect();
+          Program *prog = g_obs_compile(sf_1->path, &imp_hash, &nimp);
+          if (prog != NULL) {
+            for (int i = 0; i < prog->nprotos; i++) {
+              Proto *pq = prog->protos[i];
+              if ((pq != NULL) && (pq->dbg != NULL) && (pq->dbg->code_hash != (uint64_t)0)) {
+                uint32_t h = (uint32_t)2166136261.0;
+                const char *p = pq->name;
+                while (*p != 0) {
+                  h = (h ^ (uint32_t)(uint8_t)*p) * (uint32_t)16777619;
+                  p = p + 1;
+                }
+                U64U64Map_put(&g_obs.body_hashes, h, pq->dbg->code_hash);
+              }
+            }
+            if ((prog->entry != NULL) && (prog->entry->dbg != NULL)) {
+              top_hash = prog->entry->dbg->code_hash;
+            }
+            int _ = qir_pe_check_obs(prog, fid_2);
+            (void)_;
+          }
+          t_unwind = unw_2.prev;
+          g_obs.active = 0;
+          g_obs.fn_rec = 0;
+          diag_end_collect();
+          asm_pop_unit();
+          uint16_t fdv = fid_2;
+          uint64_t ihv = imp_hash;
+          uint64_t thv = top_hash;
+          int32_t idx = -1;
+          int32_t *found_1 = ModMap_get_ptr(&g_obs.mod_idx, fdv);
+          if (found_1 != NULL) {
+            idx = found_1[0];
+            ModSnap *m = &g_obs.mods.data[idx];
+            m->diags.len = (int32_t)0;
+            m->refs.len = (int32_t)0;
+            m->facts.len = (int32_t)0;
+            m->holes.len = (int32_t)0;
+            m->symbols.len = (int32_t)0;
+          } else {
+            ModSnap m = {0};
+            m.diags = ObsDiagVec_new(-1, 16);
+            m.refs = ObsRefVec_new(-1, 64);
+            m.facts = ObsFactVec_new(-1, 64);
+            m.holes = ObsHoleVec_new(-1, 32);
+            m.symbols = ObsSymVec_new(-1, 32);
+            idx = g_obs.mods.len;
+            ModSnapVec_push(&g_obs.mods, m);
+            ModMap_put(&g_obs.mod_idx, fdv, idx);
+          }
+          ModSnap *m = &g_obs.mods.data[idx];
+          m->file_id = fdv;
+          m->valid = (uint8_t)1;
+          m->file_rev = rev;
+          m->cursor_off = cfv;
+          m->src_epoch = src_epoch();
+          m->imports_hash = ihv;
+          m->top_code_hash = thv;
+          for (int i = 0; i < diag_count(); i++) {
+            const Diag *d = diag_at(i);
+            if (d != NULL) {
+              ObsDiagVec_push(&m->diags, (ObsDiag){ .sev = d->sev, .kind = d->kind, .line_hint = d->line_hint, .span = d->span, .gen_span = d->gen_span, .note_span = d->note_span, .msg = d->msg, .note_msg = d->note_msg });
+            }
+          }
+          for (int32_t i = (int32_t)0; i < g_obs.cur_refs.len; i++) {
+            ObsRefVec_push(&m->refs, g_obs.cur_refs.data[i]);
+          }
+          for (int32_t i = (int32_t)0; i < g_obs.cur_facts.len; i++) {
+            ObsFactVec_push(&m->facts, g_obs.cur_facts.data[i]);
+          }
+          for (int32_t i = (int32_t)0; i < g_obs.cur_holes.len; i++) {
+            ObsHoleVec_push(&m->holes, g_obs.cur_holes.data[i]);
+          }
+          for (int32_t i = (int32_t)0; i < g_obs.cur_syms.len; i++) {
+            ObsSymVec_push(&m->symbols, g_obs.cur_syms.data[i]);
+          }
+          res = m;
+        }
+      }
+      ModSnap *ms = res;
+      if (ms != NULL) {
+        int32_t best_fi = -1;
+        uint32_t best_len = ~0u;
+        int best_htv = -1;
+        for (int32_t i = (int32_t)0; i < ms->facts.len; i++) {
+          ObsSpanFact *f = &ms->facts.data[i];
+          uint64_t sp = f->span;
+          uint64_t spv = (uint64_t)sp;
+          uint16_t fv = (uint16_t)fid;
+          uint32_t ov = (uint32_t)off;
+          int ok = 0;
+          if ((spv != (uint64_t)0) && (SPAN_FILE((uint64_t)spv) == fv)) {
+            uint32_t so = SPAN_OFF((uint64_t)spv);
+            uint32_t sl = (uint32_t)SPAN_LEN((uint64_t)spv);
+            uint32_t hi = so + ((sl > (uint32_t)0) ? sl : (uint32_t)1);
+            ok = (int)((ov >= so) && (ov <= hi));
+          }
+          if ((ok != 0) && ((f->val_str != NULL) || (f->type_str != NULL) || (f->sa_k != (uint8_t)0))) {
+            uint32_t ln_1 = (uint32_t)SPAN_LEN((uint64_t)sp);
+            int htv = (int)((f->val_str != NULL) || (f->type_str != NULL));
+            if ((ln_1 < best_len) || ((ln_1 == best_len) && (htv > best_htv))) {
+              best_len = ln_1;
+              best_fi = i;
+              best_htv = htv;
+            }
+          }
+        }
+        int32_t best_ri = -1;
+        uint32_t best_rlen = ~0u;
+        for (int32_t i = (int32_t)0; i < ms->refs.len; i++) {
+          ObsRef *rf = &ms->refs.data[i];
+          uint64_t spv = (uint64_t)rf->use_span;
+          uint16_t fv = (uint16_t)fid;
+          uint32_t ov = (uint32_t)off;
+          int ok = 0;
+          if ((spv != (uint64_t)0) && (SPAN_FILE((uint64_t)spv) == fv)) {
+            uint32_t so = SPAN_OFF((uint64_t)spv);
+            uint32_t sl = (uint32_t)SPAN_LEN((uint64_t)spv);
+            uint32_t hi = so + ((sl > (uint32_t)0) ? sl : (uint32_t)1);
+            ok = (int)((ov >= so) && (ov <= hi));
+          }
+          if ((rf->def_span != (uint64_t)0) && (ok != 0)) {
+            uint32_t ln_1 = (uint32_t)SPAN_LEN((uint64_t)rf->use_span);
+            if (ln_1 <= best_rlen) {
+              best_rlen = ln_1;
+              best_ri = i;
+            }
+          }
+        }
+        uint64_t def_sp = (best_ri >= 0) ? ms->refs.data[best_ri].def_span : (uint64_t)0;
+        ModSnap *msp = (ModSnap *)ms;
+        uint64_t dsp = (uint64_t)def_sp;
+        ObsSymbol *res_1 = NULL;
+        if (dsp != (uint64_t)0) {
+          if (msp != NULL) {
+            for (int32_t i = (int32_t)0; i < msp->symbols.len; i++) {
+              if (msp->symbols.data[i].span == dsp) {
+                res_1 = &msp->symbols.data[i];
+                break;
+              }
+            }
+          }
+          if (res_1 == NULL) {
+            for (int32_t i = (int32_t)0; i < g_obs.mods.len; i++) {
+              ModSnap *m = &g_obs.mods.data[i];
+              if (m->valid == (uint8_t)0) {
+                continue;
+              }
+              for (int32_t i_1 = (int32_t)0; i_1 < m->symbols.len; i_1++) {
+                if (m->symbols.data[i_1].span == dsp) {
+                  res_1 = &m->symbols.data[i_1];
+                  break;
+                }
+              }
+              if (res_1 != NULL) {
+                break;
+              }
+            }
+          }
+        }
+        ObsSymbol *sym_ent = res_1;
+        if (sym_ent == NULL) {
+          for (int32_t i = (int32_t)0; i < ms->symbols.len; i++) {
+            uint64_t spv = (uint64_t)ms->symbols.data[i].span;
+            uint16_t fv = (uint16_t)fid;
+            uint32_t ov = (uint32_t)off;
+            int ok = 0;
+            if ((spv != (uint64_t)0) && (SPAN_FILE((uint64_t)spv) == fv)) {
+              uint32_t so = SPAN_OFF((uint64_t)spv);
+              uint32_t sl = (uint32_t)SPAN_LEN((uint64_t)spv);
+              uint32_t hi = so + ((sl > (uint32_t)0) ? sl : (uint32_t)1);
+              ok = (int)((ov >= so) && (ov <= hi));
+            }
+            if (ok != 0) {
+              sym_ent = &ms->symbols.data[i];
+              break;
+            }
+          }
+        }
+        if ((best_fi >= 0) || (sym_ent != NULL)) {
+          char buf[256] = {0};
+          uint64_t hsp = (uint64_t)0;
+          if (best_fi >= 0) {
+            ObsSpanFact *f = &ms->facts.data[best_fi];
+            hsp = f->span;
+            const char *ty = (f->type_str != NULL) ? f->type_str : (const char *)"";
+            const char *vl = (f->val_str != NULL) ? f->val_str : (const char *)"";
+            const char *sa = (f->sa_k == (uint8_t)1) ? (const char *)"S0 scope" : (f->sa_k == (uint8_t)2) ? (const char *)"S1 caller" : (f->sa_k == (uint8_t)3) ? (const char *)"GC heap" : (const char *)"";
+            if ((ty[0] != (char)0) && (vl[0] != (char)0) && (sa[0] != (char)0)) {
+              snprintf(buf, sizeof(buf), "%s = %s [%s]", ty, vl, sa);
+            } else {
+              if ((ty[0] != (char)0) && (vl[0] != (char)0)) {
+                snprintf(buf, sizeof(buf), "%s = %s", ty, vl);
+              } else {
+                if ((ty[0] != (char)0) && (sa[0] != (char)0)) {
+                  snprintf(buf, sizeof(buf), "%s [%s]", ty, sa);
+                } else {
+                  if ((vl[0] != (char)0) && (sa[0] != (char)0)) {
+                    snprintf(buf, sizeof(buf), "%s [%s]", vl, sa);
+                  } else {
+                    if (ty[0] != (char)0) {
+                      snprintf(buf, sizeof(buf), "%s", ty);
+                    } else {
+                      if (vl[0] != (char)0) {
+                        snprintf(buf, sizeof(buf), "%s", vl);
+                      } else {
+                        snprintf(buf, sizeof(buf), "alloc: %s", sa);
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          } else {
+            hsp = (best_ri >= 0) ? ms->refs.data[best_ri].use_span : sym_ent->span;
+            if ((sym_ent->sig != NULL) && (sym_ent->sig[0] != (char)0)) {
+              snprintf(buf, sizeof(buf), "%s", sym_ent->sig);
+            } else {
+              const char *res_2 = "var";
+              switch ((int)sym_ent->kind) {
+                case OSK_FN: {
+                  res_2 = "fn";
+                  break;
+                }
+                case OSK_LET: {
+                  res_2 = "let";
+                  break;
+                }
+                case OSK_VAR: {
+                  res_2 = "var";
+                  break;
+                }
+                case OSK_PARAM: {
+                  res_2 = "param";
+                  break;
+                }
+                case OSK_TYPE: {
+                  res_2 = "type";
+                  break;
+                }
+                case OSK_META: {
+                  res_2 = "meta";
+                  break;
+                }
+              }
+              snprintf(buf, sizeof(buf), "%s %s", res_2, sym_ent->name);
+            }
+          }
+          ObjTable *t = table_new_unrooted();
+          pins[0] = MKPTR(t);
+          const char *sv = (const char *)buf;
+          GcRoots *rv = &gr;
+          const char *p = (sv != NULL) ? sv : (const char *)"";
+          vm_set_field(t, "text", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
+          if ((sym_ent != NULL) && (sym_ent->sig != NULL)) {
+            const char *sv_1 = (const char *)sym_ent->sig;
+            GcRoots *rv_1 = &gr;
+            const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+            vm_set_field(t, "sig", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+          }
+          uint64_t doc_sp = (sym_ent != NULL) ? sym_ent->span : def_sp;
+          char doc[512] = {0};
+          uint64_t spv = (uint64_t)doc_sp;
+          char *ob = (char *)doc;
+          int bz = (int)sizeof(doc);
+          ob[0] = (char)0;
+          if (spv != (uint64_t)0) {
+            uint32_t ln_1 = (uint32_t)0;
+            const char *_p = span_resolve(spv, &ln_1, NULL, NULL);
+            (void)_p;
+            const SrcFile *sf_2 = src_get(SPAN_FILE((uint64_t)spv));
+            if ((sf_2 != NULL) && (sf_2->data != NULL) && (sf_2->line_offs != NULL) && (ln_1 > (uint32_t)1)) {
+              uint32_t dlines[12] = {0};
+              int ndl = 0;
+              uint32_t cur = ln_1 - (uint32_t)1;
+              while ((cur >= (uint32_t)1) && (ndl < 12)) {
+                uint32_t ls = sf_2->line_offs[cur - (uint32_t)1];
+                uint32_t le = (cur < sf_2->nlines) ? (sf_2->line_offs[cur] - (uint32_t)1) : sf_2->len;
+                if ((le > ls) && (sf_2->data[le - (uint32_t)1] == (char)13)) {
+                  le = le - (uint32_t)1;
+                }
+                uint32_t p_1 = ls;
+                while ((p_1 < le) && ((sf_2->data[p_1] == (char)32) || (sf_2->data[p_1] == (char)9))) {
+                  p_1 = p_1 + (uint32_t)1;
+                }
+                if (((p_1 + (uint32_t)1) < le) && (sf_2->data[p_1] == (char)45) && (sf_2->data[p_1 + (uint32_t)1] == (char)45)) {
+                  dlines[ndl] = cur;
+                  ndl = ndl + 1;
+                  cur = cur - (uint32_t)1;
+                } else {
+                  break;
+                }
+              }
+              int w = 0;
+              for (int i = ndl; i-- > 0; ) {
+                uint32_t dln = dlines[i];
+                uint32_t ls = sf_2->line_offs[dln - (uint32_t)1];
+                uint32_t le = (dln < sf_2->nlines) ? (sf_2->line_offs[dln] - (uint32_t)1) : sf_2->len;
+                if ((le > ls) && (sf_2->data[le - (uint32_t)1] == (char)13)) {
+                  le = le - (uint32_t)1;
+                }
+                uint32_t p_1 = ls;
+                while ((p_1 < le) && ((sf_2->data[p_1] == (char)32) || (sf_2->data[p_1] == (char)9))) {
+                  p_1 = p_1 + (uint32_t)1;
+                }
+                p_1 = p_1 + (uint32_t)2;
+                if ((p_1 < le) && (sf_2->data[p_1] == (char)32)) {
+                  p_1 = p_1 + (uint32_t)1;
+                }
+                int clen = (int)(le - p_1);
+                if ((w > 0) && ((w + 1) < bz)) {
+                  ob[w] = (char)10;
+                  w = w + 1;
+                }
+                int avail = bz - 1 - w;
+                int take = (clen < avail) ? clen : avail;
+                if (take > 0) {
+                  memcpy(ob + w, sf_2->data + p_1, (size_t)take);
+                  w = w + take;
+                }
+              }
+              ob[w] = (char)0;
+            }
+          }
+          if (doc[0] != (char)0) {
+            const char *sv_1 = (const char *)doc;
+            GcRoots *rv_1 = &gr;
+            const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+            vm_set_field(t, "doc", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+          }
+          if (def_sp != (uint64_t)0) {
+            uint32_t hln = (uint32_t)0;
+            uint32_t dln = (uint32_t)0;
+            const char *_hf = span_resolve(hsp, &hln, NULL, NULL);
+            const char *df = span_resolve(def_sp, &dln, NULL, NULL);
+            (void)_hf;
+            if ((SPAN_FILE((uint64_t)def_sp) != fid) || (dln != hln)) {
+              const char *sv_1 = (const char *)df;
+              GcRoots *rv_1 = &gr;
+              const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+              vm_set_field(t, "def_file", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+              vm_set_field(t, "def_line", MKINT((int32_t)(int32_t)dln));
+            }
+          }
+          uint64_t spv_1 = hsp;
+          GcRoots *rv_1 = &gr;
+          uint32_t ln_1 = (uint32_t)0;
+          uint32_t cl_1 = (uint32_t)0;
+          uint32_t ecl = (uint32_t)0;
+          const char *fpath = span_resolve(spv_1, &ln_1, &cl_1, &ecl);
+          const char *sv_1 = (const char *)fpath;
+          const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+          vm_set_field(t, "file", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+          vm_set_field(t, "line", MKINT((int32_t)(int32_t)ln_1));
+          vm_set_field(t, "col", MKINT((int32_t)(int32_t)cl_1));
+          vm_set_field(t, "end_line", MKINT((int32_t)(int32_t)ln_1));
+          vm_set_field(t, "end_col", MKINT((int32_t)(int32_t)ecl));
+        }
+      }
+      t_unwind = unw_1.prev;
+      pthread_mutex_unlock(mp);
+      t_unwind = unw.prev;
+      gc_pop_roots();
+    } else {
+      if (g0 != NULL) {
+        gc_push_roots(g0);
+        UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)g0 };
+        t_unwind = &unw;
+        const char *path = (const char *)((ObjGrow *)AS_PTR(a[0]))->data;
+        uint16_t fid = (uint16_t)0;
+        int32_t ln = AS_INT(a[1]);
+        int32_t cl = AS_INT(a[2]);
+        uint16_t *ofp = &fid;
+        uint16_t fid_1 = src_intern_path(path);
+        const SrcFile *sf = (fid_1 != (uint16_t)0) ? src_get(fid_1) : NULL;
+        if ((sf == NULL) || (sf->data == NULL)) {
+          uint16_t dfid = src_load_disk(path);
+          if (dfid != (uint16_t)0) {
+            fid_1 = dfid;
+          }
+        }
+        if (ofp != NULL) {
+          ofp[0] = fid_1;
+        }
+        uint32_t off = src_pos_to_off(fid_1, (uint32_t)ln, (uint32_t)cl);
+        pthread_mutex_t *mp = &g_obs_mu;
+        pthread_mutex_lock(mp);
+        UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+        t_unwind = &unw_1;
+        uint32_t cfv = (uint32_t)~0u;
+        if (g_obs.inited == 0) {
+          g_obs.inited = 1;
+          g_obs.bytes = ObsBytes_new(-1);
+          g_obs.origins = OriginMap_new(-1, (int32_t)256);
+          g_obs.env_fps = U32U64Map_new(-1, (int32_t)128);
+          g_obs.fld_fps = FieldFpMap_new(-1, (int32_t)256);
+          g_obs.body_hashes = U64U64Map_new(-1, (int32_t)128);
+          g_obs.mods = ModSnapVec_new(-1, 16);
+          g_obs.mod_idx = ModMap_new(-1, (int32_t)16);
+          g_obs.fn_entries = FnCacheVec_new(-1, 64);
+          g_obs.fn_idx = FnCacheMap_new(-1, (int32_t)64);
+          g_obs.cur_refs = ObsRefVec_new(-1, 256);
+          g_obs.cur_facts = ObsFactVec_new(-1, 256);
+          g_obs.cur_holes = ObsHoleVec_new(-1, 64);
+          g_obs.cur_syms = ObsSymVec_new(-1, 64);
+          g_obs.fn_deps = ObsDepVec_new(-1, 32);
+          g_obs.fn_refs = ObsRefVec_new(-1, 64);
+          g_obs.fn_facts = ObsFactVec_new(-1, 64);
+          g_obs.fn_holes = ObsHoleVec_new(-1, 32);
+        }
+        ModSnap *res = NULL;
+        uint16_t fid_2 = src_intern_path(path);
+        const SrcFile *sf_1 = (fid_2 != (uint16_t)0) ? src_get(fid_2) : NULL;
+        if ((sf_1 == NULL) || (sf_1->data == NULL)) {
+          uint16_t dfid = src_load_disk(path);
+          if (dfid != (uint16_t)0) {
+            fid_2 = dfid;
+            sf_1 = src_get(fid_2);
+          }
+        }
+        if ((fid_2 != (uint16_t)0) && (sf_1 != NULL) && (sf_1->data != NULL)) {
+          uint32_t rev = sf_1->rev;
+          uint64_t ep = src_epoch();
+          int32_t *found = ModMap_get_ptr(&g_obs.mod_idx, fid_2);
+          int hit = 0;
+          if (found != NULL) {
+            ModSnap *ms = &g_obs.mods.data[found[0]];
+            if ((ms->valid != (uint8_t)0) && (ms->file_rev == rev) && (ms->src_epoch == ep)) {
+              g_obs.top_hits = g_obs.top_hits + (uint64_t)1;
+              res = ms;
+              hit = 1;
+            }
+          }
+          if ((hit == 0) && (g_obs_compile != NULL)) {
+            g_obs.top_misses = g_obs.top_misses + (uint64_t)1;
+            uint64_t imp_hash = (uint64_t)0;
+            uint64_t top_hash = (uint64_t)0;
+            uint32_t nimp = (uint32_t)0;
+            g_obs.cur_refs.len = (int32_t)0;
+            g_obs.cur_facts.len = (int32_t)0;
+            g_obs.cur_holes.len = (int32_t)0;
+            g_obs.cur_syms.len = (int32_t)0;
+            OriginMap_clear(&g_obs.origins);
+            U32U64Map_clear(&g_obs.env_fps);
+            FieldFpMap_clear(&g_obs.fld_fps);
+            U64U64Map_clear(&g_obs.body_hashes);
+            g_obs.fn_rec = 0;
+            asm_push_unit();
+            UnwindNode unw_2 = { .prev = t_unwind, .kind = (uint8_t)UNW_FREE, .arg = (void *)NULL };
+            t_unwind = &unw_2;
+            g_obs.active = 1;
+            g_obs.cursor_fid = fid_2;
+            g_obs.cursor_off = cfv;
+            diag_begin_collect();
+            Program *prog = g_obs_compile(sf_1->path, &imp_hash, &nimp);
+            if (prog != NULL) {
+              for (int i = 0; i < prog->nprotos; i++) {
+                Proto *pq = prog->protos[i];
+                if ((pq != NULL) && (pq->dbg != NULL) && (pq->dbg->code_hash != (uint64_t)0)) {
+                  uint32_t h = (uint32_t)2166136261.0;
+                  const char *p = pq->name;
+                  while (*p != 0) {
+                    h = (h ^ (uint32_t)(uint8_t)*p) * (uint32_t)16777619;
+                    p = p + 1;
+                  }
+                  U64U64Map_put(&g_obs.body_hashes, h, pq->dbg->code_hash);
+                }
+              }
+              if ((prog->entry != NULL) && (prog->entry->dbg != NULL)) {
+                top_hash = prog->entry->dbg->code_hash;
+              }
+              int _ = qir_pe_check_obs(prog, fid_2);
+              (void)_;
+            }
+            t_unwind = unw_2.prev;
+            g_obs.active = 0;
+            g_obs.fn_rec = 0;
+            diag_end_collect();
+            asm_pop_unit();
+            uint16_t fdv = fid_2;
+            uint64_t ihv = imp_hash;
+            uint64_t thv = top_hash;
+            int32_t idx = -1;
+            int32_t *found_1 = ModMap_get_ptr(&g_obs.mod_idx, fdv);
+            if (found_1 != NULL) {
+              idx = found_1[0];
+              ModSnap *m = &g_obs.mods.data[idx];
+              m->diags.len = (int32_t)0;
+              m->refs.len = (int32_t)0;
+              m->facts.len = (int32_t)0;
+              m->holes.len = (int32_t)0;
+              m->symbols.len = (int32_t)0;
+            } else {
+              ModSnap m = {0};
+              m.diags = ObsDiagVec_new(-1, 16);
+              m.refs = ObsRefVec_new(-1, 64);
+              m.facts = ObsFactVec_new(-1, 64);
+              m.holes = ObsHoleVec_new(-1, 32);
+              m.symbols = ObsSymVec_new(-1, 32);
+              idx = g_obs.mods.len;
+              ModSnapVec_push(&g_obs.mods, m);
+              ModMap_put(&g_obs.mod_idx, fdv, idx);
+            }
+            ModSnap *m = &g_obs.mods.data[idx];
+            m->file_id = fdv;
+            m->valid = (uint8_t)1;
+            m->file_rev = rev;
+            m->cursor_off = cfv;
+            m->src_epoch = src_epoch();
+            m->imports_hash = ihv;
+            m->top_code_hash = thv;
+            for (int i = 0; i < diag_count(); i++) {
+              const Diag *d = diag_at(i);
+              if (d != NULL) {
+                ObsDiagVec_push(&m->diags, (ObsDiag){ .sev = d->sev, .kind = d->kind, .line_hint = d->line_hint, .span = d->span, .gen_span = d->gen_span, .note_span = d->note_span, .msg = d->msg, .note_msg = d->note_msg });
+              }
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_refs.len; i++) {
+              ObsRefVec_push(&m->refs, g_obs.cur_refs.data[i]);
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_facts.len; i++) {
+              ObsFactVec_push(&m->facts, g_obs.cur_facts.data[i]);
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_holes.len; i++) {
+              ObsHoleVec_push(&m->holes, g_obs.cur_holes.data[i]);
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_syms.len; i++) {
+              ObsSymVec_push(&m->symbols, g_obs.cur_syms.data[i]);
+            }
+            res = m;
+          }
+        }
+        ModSnap *ms = res;
+        if (ms != NULL) {
+          int32_t best_fi = -1;
+          uint32_t best_len = ~0u;
+          int best_htv = -1;
+          for (int32_t i = (int32_t)0; i < ms->facts.len; i++) {
+            ObsSpanFact *f = &ms->facts.data[i];
+            uint64_t sp = f->span;
+            uint64_t spv = (uint64_t)sp;
+            uint16_t fv = (uint16_t)fid;
+            uint32_t ov = (uint32_t)off;
+            int ok = 0;
+            if ((spv != (uint64_t)0) && (SPAN_FILE((uint64_t)spv) == fv)) {
+              uint32_t so = SPAN_OFF((uint64_t)spv);
+              uint32_t sl = (uint32_t)SPAN_LEN((uint64_t)spv);
+              uint32_t hi = so + ((sl > (uint32_t)0) ? sl : (uint32_t)1);
+              ok = (int)((ov >= so) && (ov <= hi));
+            }
+            if ((ok != 0) && ((f->val_str != NULL) || (f->type_str != NULL) || (f->sa_k != (uint8_t)0))) {
+              uint32_t ln_1 = (uint32_t)SPAN_LEN((uint64_t)sp);
+              int htv = (int)((f->val_str != NULL) || (f->type_str != NULL));
+              if ((ln_1 < best_len) || ((ln_1 == best_len) && (htv > best_htv))) {
+                best_len = ln_1;
+                best_fi = i;
+                best_htv = htv;
+              }
+            }
+          }
+          int32_t best_ri = -1;
+          uint32_t best_rlen = ~0u;
+          for (int32_t i = (int32_t)0; i < ms->refs.len; i++) {
+            ObsRef *rf = &ms->refs.data[i];
+            uint64_t spv = (uint64_t)rf->use_span;
+            uint16_t fv = (uint16_t)fid;
+            uint32_t ov = (uint32_t)off;
+            int ok = 0;
+            if ((spv != (uint64_t)0) && (SPAN_FILE((uint64_t)spv) == fv)) {
+              uint32_t so = SPAN_OFF((uint64_t)spv);
+              uint32_t sl = (uint32_t)SPAN_LEN((uint64_t)spv);
+              uint32_t hi = so + ((sl > (uint32_t)0) ? sl : (uint32_t)1);
+              ok = (int)((ov >= so) && (ov <= hi));
+            }
+            if ((rf->def_span != (uint64_t)0) && (ok != 0)) {
+              uint32_t ln_1 = (uint32_t)SPAN_LEN((uint64_t)rf->use_span);
+              if (ln_1 <= best_rlen) {
+                best_rlen = ln_1;
+                best_ri = i;
+              }
+            }
+          }
+          uint64_t def_sp = (best_ri >= 0) ? ms->refs.data[best_ri].def_span : (uint64_t)0;
+          ModSnap *msp = (ModSnap *)ms;
+          uint64_t dsp = (uint64_t)def_sp;
+          ObsSymbol *res_1 = NULL;
+          if (dsp != (uint64_t)0) {
+            if (msp != NULL) {
+              for (int32_t i = (int32_t)0; i < msp->symbols.len; i++) {
+                if (msp->symbols.data[i].span == dsp) {
+                  res_1 = &msp->symbols.data[i];
+                  break;
+                }
+              }
+            }
+            if (res_1 == NULL) {
+              for (int32_t i = (int32_t)0; i < g_obs.mods.len; i++) {
+                ModSnap *m = &g_obs.mods.data[i];
+                if (m->valid == (uint8_t)0) {
+                  continue;
+                }
+                for (int32_t i_1 = (int32_t)0; i_1 < m->symbols.len; i_1++) {
+                  if (m->symbols.data[i_1].span == dsp) {
+                    res_1 = &m->symbols.data[i_1];
+                    break;
+                  }
+                }
+                if (res_1 != NULL) {
+                  break;
+                }
+              }
+            }
+          }
+          ObsSymbol *sym_ent = res_1;
+          if (sym_ent == NULL) {
+            for (int32_t i = (int32_t)0; i < ms->symbols.len; i++) {
+              uint64_t spv = (uint64_t)ms->symbols.data[i].span;
+              uint16_t fv = (uint16_t)fid;
+              uint32_t ov = (uint32_t)off;
+              int ok = 0;
+              if ((spv != (uint64_t)0) && (SPAN_FILE((uint64_t)spv) == fv)) {
+                uint32_t so = SPAN_OFF((uint64_t)spv);
+                uint32_t sl = (uint32_t)SPAN_LEN((uint64_t)spv);
+                uint32_t hi = so + ((sl > (uint32_t)0) ? sl : (uint32_t)1);
+                ok = (int)((ov >= so) && (ov <= hi));
+              }
+              if (ok != 0) {
+                sym_ent = &ms->symbols.data[i];
+                break;
+              }
+            }
+          }
+          if ((best_fi >= 0) || (sym_ent != NULL)) {
+            char buf[256] = {0};
+            uint64_t hsp = (uint64_t)0;
+            if (best_fi >= 0) {
+              ObsSpanFact *f = &ms->facts.data[best_fi];
+              hsp = f->span;
+              const char *ty = (f->type_str != NULL) ? f->type_str : (const char *)"";
+              const char *vl = (f->val_str != NULL) ? f->val_str : (const char *)"";
+              const char *sa = (f->sa_k == (uint8_t)1) ? (const char *)"S0 scope" : (f->sa_k == (uint8_t)2) ? (const char *)"S1 caller" : (f->sa_k == (uint8_t)3) ? (const char *)"GC heap" : (const char *)"";
+              if ((ty[0] != (char)0) && (vl[0] != (char)0) && (sa[0] != (char)0)) {
+                snprintf(buf, sizeof(buf), "%s = %s [%s]", ty, vl, sa);
+              } else {
+                if ((ty[0] != (char)0) && (vl[0] != (char)0)) {
+                  snprintf(buf, sizeof(buf), "%s = %s", ty, vl);
+                } else {
+                  if ((ty[0] != (char)0) && (sa[0] != (char)0)) {
+                    snprintf(buf, sizeof(buf), "%s [%s]", ty, sa);
+                  } else {
+                    if ((vl[0] != (char)0) && (sa[0] != (char)0)) {
+                      snprintf(buf, sizeof(buf), "%s [%s]", vl, sa);
+                    } else {
+                      if (ty[0] != (char)0) {
+                        snprintf(buf, sizeof(buf), "%s", ty);
+                      } else {
+                        if (vl[0] != (char)0) {
+                          snprintf(buf, sizeof(buf), "%s", vl);
+                        } else {
+                          snprintf(buf, sizeof(buf), "alloc: %s", sa);
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            } else {
+              hsp = (best_ri >= 0) ? ms->refs.data[best_ri].use_span : sym_ent->span;
+              if ((sym_ent->sig != NULL) && (sym_ent->sig[0] != (char)0)) {
+                snprintf(buf, sizeof(buf), "%s", sym_ent->sig);
+              } else {
+                const char *res_2 = "var";
+                switch ((int)sym_ent->kind) {
+                  case OSK_FN: {
+                    res_2 = "fn";
+                    break;
+                  }
+                  case OSK_LET: {
+                    res_2 = "let";
+                    break;
+                  }
+                  case OSK_VAR: {
+                    res_2 = "var";
+                    break;
+                  }
+                  case OSK_PARAM: {
+                    res_2 = "param";
+                    break;
+                  }
+                  case OSK_TYPE: {
+                    res_2 = "type";
+                    break;
+                  }
+                  case OSK_META: {
+                    res_2 = "meta";
+                    break;
+                  }
+                }
+                snprintf(buf, sizeof(buf), "%s %s", res_2, sym_ent->name);
+              }
+            }
+            ObjTable *t = table_new_unrooted();
+            pins[0] = MKPTR(t);
+            const char *sv = (const char *)buf;
+            GcRoots *rv = &gr;
+            const char *p = (sv != NULL) ? sv : (const char *)"";
+            vm_set_field(t, "text", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
+            if ((sym_ent != NULL) && (sym_ent->sig != NULL)) {
+              const char *sv_1 = (const char *)sym_ent->sig;
+              GcRoots *rv_1 = &gr;
+              const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+              vm_set_field(t, "sig", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+            }
+            uint64_t doc_sp = (sym_ent != NULL) ? sym_ent->span : def_sp;
+            char doc[512] = {0};
+            uint64_t spv = (uint64_t)doc_sp;
+            char *ob = (char *)doc;
+            int bz = (int)sizeof(doc);
+            ob[0] = (char)0;
+            if (spv != (uint64_t)0) {
+              uint32_t ln_1 = (uint32_t)0;
+              const char *_p = span_resolve(spv, &ln_1, NULL, NULL);
+              (void)_p;
+              const SrcFile *sf_2 = src_get(SPAN_FILE((uint64_t)spv));
+              if ((sf_2 != NULL) && (sf_2->data != NULL) && (sf_2->line_offs != NULL) && (ln_1 > (uint32_t)1)) {
+                uint32_t dlines[12] = {0};
+                int ndl = 0;
+                uint32_t cur = ln_1 - (uint32_t)1;
+                while ((cur >= (uint32_t)1) && (ndl < 12)) {
+                  uint32_t ls = sf_2->line_offs[cur - (uint32_t)1];
+                  uint32_t le = (cur < sf_2->nlines) ? (sf_2->line_offs[cur] - (uint32_t)1) : sf_2->len;
+                  if ((le > ls) && (sf_2->data[le - (uint32_t)1] == (char)13)) {
+                    le = le - (uint32_t)1;
+                  }
+                  uint32_t p_1 = ls;
+                  while ((p_1 < le) && ((sf_2->data[p_1] == (char)32) || (sf_2->data[p_1] == (char)9))) {
+                    p_1 = p_1 + (uint32_t)1;
+                  }
+                  if (((p_1 + (uint32_t)1) < le) && (sf_2->data[p_1] == (char)45) && (sf_2->data[p_1 + (uint32_t)1] == (char)45)) {
+                    dlines[ndl] = cur;
+                    ndl = ndl + 1;
+                    cur = cur - (uint32_t)1;
+                  } else {
+                    break;
+                  }
+                }
+                int w = 0;
+                for (int i = ndl; i-- > 0; ) {
+                  uint32_t dln = dlines[i];
+                  uint32_t ls = sf_2->line_offs[dln - (uint32_t)1];
+                  uint32_t le = (dln < sf_2->nlines) ? (sf_2->line_offs[dln] - (uint32_t)1) : sf_2->len;
+                  if ((le > ls) && (sf_2->data[le - (uint32_t)1] == (char)13)) {
+                    le = le - (uint32_t)1;
+                  }
+                  uint32_t p_1 = ls;
+                  while ((p_1 < le) && ((sf_2->data[p_1] == (char)32) || (sf_2->data[p_1] == (char)9))) {
+                    p_1 = p_1 + (uint32_t)1;
+                  }
+                  p_1 = p_1 + (uint32_t)2;
+                  if ((p_1 < le) && (sf_2->data[p_1] == (char)32)) {
+                    p_1 = p_1 + (uint32_t)1;
+                  }
+                  int clen = (int)(le - p_1);
+                  if ((w > 0) && ((w + 1) < bz)) {
+                    ob[w] = (char)10;
+                    w = w + 1;
+                  }
+                  int avail = bz - 1 - w;
+                  int take = (clen < avail) ? clen : avail;
+                  if (take > 0) {
+                    memcpy(ob + w, sf_2->data + p_1, (size_t)take);
+                    w = w + take;
+                  }
+                }
+                ob[w] = (char)0;
+              }
+            }
+            if (doc[0] != (char)0) {
+              const char *sv_1 = (const char *)doc;
+              GcRoots *rv_1 = &gr;
+              const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+              vm_set_field(t, "doc", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+            }
+            if (def_sp != (uint64_t)0) {
+              uint32_t hln = (uint32_t)0;
+              uint32_t dln = (uint32_t)0;
+              const char *_hf = span_resolve(hsp, &hln, NULL, NULL);
+              const char *df = span_resolve(def_sp, &dln, NULL, NULL);
+              (void)_hf;
+              if ((SPAN_FILE((uint64_t)def_sp) != fid) || (dln != hln)) {
+                const char *sv_1 = (const char *)df;
+                GcRoots *rv_1 = &gr;
+                const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+                vm_set_field(t, "def_file", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+                vm_set_field(t, "def_line", MKINT((int32_t)(int32_t)dln));
+              }
+            }
+            uint64_t spv_1 = hsp;
+            GcRoots *rv_1 = &gr;
+            uint32_t ln_1 = (uint32_t)0;
+            uint32_t cl_1 = (uint32_t)0;
+            uint32_t ecl = (uint32_t)0;
+            const char *fpath = span_resolve(spv_1, &ln_1, &cl_1, &ecl);
+            const char *sv_1 = (const char *)fpath;
+            const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+            vm_set_field(t, "file", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+            vm_set_field(t, "line", MKINT((int32_t)(int32_t)ln_1));
+            vm_set_field(t, "col", MKINT((int32_t)(int32_t)cl_1));
+            vm_set_field(t, "end_line", MKINT((int32_t)(int32_t)ln_1));
+            vm_set_field(t, "end_col", MKINT((int32_t)(int32_t)ecl));
+          }
+        }
+        t_unwind = unw_1.prev;
+        pthread_mutex_unlock(mp);
+        t_unwind = unw.prev;
+        gc_pop_roots();
+      } else {
+        const char *path = (const char *)((ObjGrow *)AS_PTR(a[0]))->data;
+        uint16_t fid = (uint16_t)0;
+        int32_t ln = AS_INT(a[1]);
+        int32_t cl = AS_INT(a[2]);
+        uint16_t *ofp = &fid;
+        uint16_t fid_1 = src_intern_path(path);
+        const SrcFile *sf = (fid_1 != (uint16_t)0) ? src_get(fid_1) : NULL;
+        if ((sf == NULL) || (sf->data == NULL)) {
+          uint16_t dfid = src_load_disk(path);
+          if (dfid != (uint16_t)0) {
+            fid_1 = dfid;
+          }
+        }
+        if (ofp != NULL) {
+          ofp[0] = fid_1;
+        }
+        uint32_t off = src_pos_to_off(fid_1, (uint32_t)ln, (uint32_t)cl);
+        pthread_mutex_t *mp = &g_obs_mu;
+        pthread_mutex_lock(mp);
+        UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+        t_unwind = &unw;
+        uint32_t cfv = (uint32_t)~0u;
+        if (g_obs.inited == 0) {
+          g_obs.inited = 1;
+          g_obs.bytes = ObsBytes_new(-1);
+          g_obs.origins = OriginMap_new(-1, (int32_t)256);
+          g_obs.env_fps = U32U64Map_new(-1, (int32_t)128);
+          g_obs.fld_fps = FieldFpMap_new(-1, (int32_t)256);
+          g_obs.body_hashes = U64U64Map_new(-1, (int32_t)128);
+          g_obs.mods = ModSnapVec_new(-1, 16);
+          g_obs.mod_idx = ModMap_new(-1, (int32_t)16);
+          g_obs.fn_entries = FnCacheVec_new(-1, 64);
+          g_obs.fn_idx = FnCacheMap_new(-1, (int32_t)64);
+          g_obs.cur_refs = ObsRefVec_new(-1, 256);
+          g_obs.cur_facts = ObsFactVec_new(-1, 256);
+          g_obs.cur_holes = ObsHoleVec_new(-1, 64);
+          g_obs.cur_syms = ObsSymVec_new(-1, 64);
+          g_obs.fn_deps = ObsDepVec_new(-1, 32);
+          g_obs.fn_refs = ObsRefVec_new(-1, 64);
+          g_obs.fn_facts = ObsFactVec_new(-1, 64);
+          g_obs.fn_holes = ObsHoleVec_new(-1, 32);
+        }
+        ModSnap *res = NULL;
+        uint16_t fid_2 = src_intern_path(path);
+        const SrcFile *sf_1 = (fid_2 != (uint16_t)0) ? src_get(fid_2) : NULL;
+        if ((sf_1 == NULL) || (sf_1->data == NULL)) {
+          uint16_t dfid = src_load_disk(path);
+          if (dfid != (uint16_t)0) {
+            fid_2 = dfid;
+            sf_1 = src_get(fid_2);
+          }
+        }
+        if ((fid_2 != (uint16_t)0) && (sf_1 != NULL) && (sf_1->data != NULL)) {
+          uint32_t rev = sf_1->rev;
+          uint64_t ep = src_epoch();
+          int32_t *found = ModMap_get_ptr(&g_obs.mod_idx, fid_2);
+          int hit = 0;
+          if (found != NULL) {
+            ModSnap *ms = &g_obs.mods.data[found[0]];
+            if ((ms->valid != (uint8_t)0) && (ms->file_rev == rev) && (ms->src_epoch == ep)) {
+              g_obs.top_hits = g_obs.top_hits + (uint64_t)1;
+              res = ms;
+              hit = 1;
+            }
+          }
+          if ((hit == 0) && (g_obs_compile != NULL)) {
+            g_obs.top_misses = g_obs.top_misses + (uint64_t)1;
+            uint64_t imp_hash = (uint64_t)0;
+            uint64_t top_hash = (uint64_t)0;
+            uint32_t nimp = (uint32_t)0;
+            g_obs.cur_refs.len = (int32_t)0;
+            g_obs.cur_facts.len = (int32_t)0;
+            g_obs.cur_holes.len = (int32_t)0;
+            g_obs.cur_syms.len = (int32_t)0;
+            OriginMap_clear(&g_obs.origins);
+            U32U64Map_clear(&g_obs.env_fps);
+            FieldFpMap_clear(&g_obs.fld_fps);
+            U64U64Map_clear(&g_obs.body_hashes);
+            g_obs.fn_rec = 0;
+            asm_push_unit();
+            UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_FREE, .arg = (void *)NULL };
+            t_unwind = &unw_1;
+            g_obs.active = 1;
+            g_obs.cursor_fid = fid_2;
+            g_obs.cursor_off = cfv;
+            diag_begin_collect();
+            Program *prog = g_obs_compile(sf_1->path, &imp_hash, &nimp);
+            if (prog != NULL) {
+              for (int i = 0; i < prog->nprotos; i++) {
+                Proto *pq = prog->protos[i];
+                if ((pq != NULL) && (pq->dbg != NULL) && (pq->dbg->code_hash != (uint64_t)0)) {
+                  uint32_t h = (uint32_t)2166136261.0;
+                  const char *p = pq->name;
+                  while (*p != 0) {
+                    h = (h ^ (uint32_t)(uint8_t)*p) * (uint32_t)16777619;
+                    p = p + 1;
+                  }
+                  U64U64Map_put(&g_obs.body_hashes, h, pq->dbg->code_hash);
+                }
+              }
+              if ((prog->entry != NULL) && (prog->entry->dbg != NULL)) {
+                top_hash = prog->entry->dbg->code_hash;
+              }
+              int _ = qir_pe_check_obs(prog, fid_2);
+              (void)_;
+            }
+            t_unwind = unw_1.prev;
+            g_obs.active = 0;
+            g_obs.fn_rec = 0;
+            diag_end_collect();
+            asm_pop_unit();
+            uint16_t fdv = fid_2;
+            uint64_t ihv = imp_hash;
+            uint64_t thv = top_hash;
+            int32_t idx = -1;
+            int32_t *found_1 = ModMap_get_ptr(&g_obs.mod_idx, fdv);
+            if (found_1 != NULL) {
+              idx = found_1[0];
+              ModSnap *m = &g_obs.mods.data[idx];
+              m->diags.len = (int32_t)0;
+              m->refs.len = (int32_t)0;
+              m->facts.len = (int32_t)0;
+              m->holes.len = (int32_t)0;
+              m->symbols.len = (int32_t)0;
+            } else {
+              ModSnap m = {0};
+              m.diags = ObsDiagVec_new(-1, 16);
+              m.refs = ObsRefVec_new(-1, 64);
+              m.facts = ObsFactVec_new(-1, 64);
+              m.holes = ObsHoleVec_new(-1, 32);
+              m.symbols = ObsSymVec_new(-1, 32);
+              idx = g_obs.mods.len;
+              ModSnapVec_push(&g_obs.mods, m);
+              ModMap_put(&g_obs.mod_idx, fdv, idx);
+            }
+            ModSnap *m = &g_obs.mods.data[idx];
+            m->file_id = fdv;
+            m->valid = (uint8_t)1;
+            m->file_rev = rev;
+            m->cursor_off = cfv;
+            m->src_epoch = src_epoch();
+            m->imports_hash = ihv;
+            m->top_code_hash = thv;
+            for (int i = 0; i < diag_count(); i++) {
+              const Diag *d = diag_at(i);
+              if (d != NULL) {
+                ObsDiagVec_push(&m->diags, (ObsDiag){ .sev = d->sev, .kind = d->kind, .line_hint = d->line_hint, .span = d->span, .gen_span = d->gen_span, .note_span = d->note_span, .msg = d->msg, .note_msg = d->note_msg });
+              }
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_refs.len; i++) {
+              ObsRefVec_push(&m->refs, g_obs.cur_refs.data[i]);
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_facts.len; i++) {
+              ObsFactVec_push(&m->facts, g_obs.cur_facts.data[i]);
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_holes.len; i++) {
+              ObsHoleVec_push(&m->holes, g_obs.cur_holes.data[i]);
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_syms.len; i++) {
+              ObsSymVec_push(&m->symbols, g_obs.cur_syms.data[i]);
+            }
+            res = m;
+          }
+        }
+        ModSnap *ms = res;
+        if (ms != NULL) {
+          int32_t best_fi = -1;
+          uint32_t best_len = ~0u;
+          int best_htv = -1;
+          for (int32_t i = (int32_t)0; i < ms->facts.len; i++) {
+            ObsSpanFact *f = &ms->facts.data[i];
+            uint64_t sp = f->span;
+            uint64_t spv = (uint64_t)sp;
+            uint16_t fv = (uint16_t)fid;
+            uint32_t ov = (uint32_t)off;
+            int ok = 0;
+            if ((spv != (uint64_t)0) && (SPAN_FILE((uint64_t)spv) == fv)) {
+              uint32_t so = SPAN_OFF((uint64_t)spv);
+              uint32_t sl = (uint32_t)SPAN_LEN((uint64_t)spv);
+              uint32_t hi = so + ((sl > (uint32_t)0) ? sl : (uint32_t)1);
+              ok = (int)((ov >= so) && (ov <= hi));
+            }
+            if ((ok != 0) && ((f->val_str != NULL) || (f->type_str != NULL) || (f->sa_k != (uint8_t)0))) {
+              uint32_t ln_1 = (uint32_t)SPAN_LEN((uint64_t)sp);
+              int htv = (int)((f->val_str != NULL) || (f->type_str != NULL));
+              if ((ln_1 < best_len) || ((ln_1 == best_len) && (htv > best_htv))) {
+                best_len = ln_1;
+                best_fi = i;
+                best_htv = htv;
+              }
+            }
+          }
+          int32_t best_ri = -1;
+          uint32_t best_rlen = ~0u;
+          for (int32_t i = (int32_t)0; i < ms->refs.len; i++) {
+            ObsRef *rf = &ms->refs.data[i];
+            uint64_t spv = (uint64_t)rf->use_span;
+            uint16_t fv = (uint16_t)fid;
+            uint32_t ov = (uint32_t)off;
+            int ok = 0;
+            if ((spv != (uint64_t)0) && (SPAN_FILE((uint64_t)spv) == fv)) {
+              uint32_t so = SPAN_OFF((uint64_t)spv);
+              uint32_t sl = (uint32_t)SPAN_LEN((uint64_t)spv);
+              uint32_t hi = so + ((sl > (uint32_t)0) ? sl : (uint32_t)1);
+              ok = (int)((ov >= so) && (ov <= hi));
+            }
+            if ((rf->def_span != (uint64_t)0) && (ok != 0)) {
+              uint32_t ln_1 = (uint32_t)SPAN_LEN((uint64_t)rf->use_span);
+              if (ln_1 <= best_rlen) {
+                best_rlen = ln_1;
+                best_ri = i;
+              }
+            }
+          }
+          uint64_t def_sp = (best_ri >= 0) ? ms->refs.data[best_ri].def_span : (uint64_t)0;
+          ModSnap *msp = (ModSnap *)ms;
+          uint64_t dsp = (uint64_t)def_sp;
+          ObsSymbol *res_1 = NULL;
+          if (dsp != (uint64_t)0) {
+            if (msp != NULL) {
+              for (int32_t i = (int32_t)0; i < msp->symbols.len; i++) {
+                if (msp->symbols.data[i].span == dsp) {
+                  res_1 = &msp->symbols.data[i];
+                  break;
+                }
+              }
+            }
+            if (res_1 == NULL) {
+              for (int32_t i = (int32_t)0; i < g_obs.mods.len; i++) {
+                ModSnap *m = &g_obs.mods.data[i];
+                if (m->valid == (uint8_t)0) {
+                  continue;
+                }
+                for (int32_t i_1 = (int32_t)0; i_1 < m->symbols.len; i_1++) {
+                  if (m->symbols.data[i_1].span == dsp) {
+                    res_1 = &m->symbols.data[i_1];
+                    break;
+                  }
+                }
+                if (res_1 != NULL) {
+                  break;
+                }
+              }
+            }
+          }
+          ObsSymbol *sym_ent = res_1;
+          if (sym_ent == NULL) {
+            for (int32_t i = (int32_t)0; i < ms->symbols.len; i++) {
+              uint64_t spv = (uint64_t)ms->symbols.data[i].span;
+              uint16_t fv = (uint16_t)fid;
+              uint32_t ov = (uint32_t)off;
+              int ok = 0;
+              if ((spv != (uint64_t)0) && (SPAN_FILE((uint64_t)spv) == fv)) {
+                uint32_t so = SPAN_OFF((uint64_t)spv);
+                uint32_t sl = (uint32_t)SPAN_LEN((uint64_t)spv);
+                uint32_t hi = so + ((sl > (uint32_t)0) ? sl : (uint32_t)1);
+                ok = (int)((ov >= so) && (ov <= hi));
+              }
+              if (ok != 0) {
+                sym_ent = &ms->symbols.data[i];
+                break;
+              }
+            }
+          }
+          if ((best_fi >= 0) || (sym_ent != NULL)) {
+            char buf[256] = {0};
+            uint64_t hsp = (uint64_t)0;
+            if (best_fi >= 0) {
+              ObsSpanFact *f = &ms->facts.data[best_fi];
+              hsp = f->span;
+              const char *ty = (f->type_str != NULL) ? f->type_str : (const char *)"";
+              const char *vl = (f->val_str != NULL) ? f->val_str : (const char *)"";
+              const char *sa = (f->sa_k == (uint8_t)1) ? (const char *)"S0 scope" : (f->sa_k == (uint8_t)2) ? (const char *)"S1 caller" : (f->sa_k == (uint8_t)3) ? (const char *)"GC heap" : (const char *)"";
+              if ((ty[0] != (char)0) && (vl[0] != (char)0) && (sa[0] != (char)0)) {
+                snprintf(buf, sizeof(buf), "%s = %s [%s]", ty, vl, sa);
+              } else {
+                if ((ty[0] != (char)0) && (vl[0] != (char)0)) {
+                  snprintf(buf, sizeof(buf), "%s = %s", ty, vl);
+                } else {
+                  if ((ty[0] != (char)0) && (sa[0] != (char)0)) {
+                    snprintf(buf, sizeof(buf), "%s [%s]", ty, sa);
+                  } else {
+                    if ((vl[0] != (char)0) && (sa[0] != (char)0)) {
+                      snprintf(buf, sizeof(buf), "%s [%s]", vl, sa);
+                    } else {
+                      if (ty[0] != (char)0) {
+                        snprintf(buf, sizeof(buf), "%s", ty);
+                      } else {
+                        if (vl[0] != (char)0) {
+                          snprintf(buf, sizeof(buf), "%s", vl);
+                        } else {
+                          snprintf(buf, sizeof(buf), "alloc: %s", sa);
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            } else {
+              hsp = (best_ri >= 0) ? ms->refs.data[best_ri].use_span : sym_ent->span;
+              if ((sym_ent->sig != NULL) && (sym_ent->sig[0] != (char)0)) {
+                snprintf(buf, sizeof(buf), "%s", sym_ent->sig);
+              } else {
+                const char *res_2 = "var";
+                switch ((int)sym_ent->kind) {
+                  case OSK_FN: {
+                    res_2 = "fn";
+                    break;
+                  }
+                  case OSK_LET: {
+                    res_2 = "let";
+                    break;
+                  }
+                  case OSK_VAR: {
+                    res_2 = "var";
+                    break;
+                  }
+                  case OSK_PARAM: {
+                    res_2 = "param";
+                    break;
+                  }
+                  case OSK_TYPE: {
+                    res_2 = "type";
+                    break;
+                  }
+                  case OSK_META: {
+                    res_2 = "meta";
+                    break;
+                  }
+                }
+                snprintf(buf, sizeof(buf), "%s %s", res_2, sym_ent->name);
+              }
+            }
+            ObjTable *t = table_new_unrooted();
+            pins[0] = MKPTR(t);
+            const char *sv = (const char *)buf;
+            GcRoots *rv = &gr;
+            const char *p = (sv != NULL) ? sv : (const char *)"";
+            vm_set_field(t, "text", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
+            if ((sym_ent != NULL) && (sym_ent->sig != NULL)) {
+              const char *sv_1 = (const char *)sym_ent->sig;
+              GcRoots *rv_1 = &gr;
+              const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+              vm_set_field(t, "sig", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+            }
+            uint64_t doc_sp = (sym_ent != NULL) ? sym_ent->span : def_sp;
+            char doc[512] = {0};
+            uint64_t spv = (uint64_t)doc_sp;
+            char *ob = (char *)doc;
+            int bz = (int)sizeof(doc);
+            ob[0] = (char)0;
+            if (spv != (uint64_t)0) {
+              uint32_t ln_1 = (uint32_t)0;
+              const char *_p = span_resolve(spv, &ln_1, NULL, NULL);
+              (void)_p;
+              const SrcFile *sf_2 = src_get(SPAN_FILE((uint64_t)spv));
+              if ((sf_2 != NULL) && (sf_2->data != NULL) && (sf_2->line_offs != NULL) && (ln_1 > (uint32_t)1)) {
+                uint32_t dlines[12] = {0};
+                int ndl = 0;
+                uint32_t cur = ln_1 - (uint32_t)1;
+                while ((cur >= (uint32_t)1) && (ndl < 12)) {
+                  uint32_t ls = sf_2->line_offs[cur - (uint32_t)1];
+                  uint32_t le = (cur < sf_2->nlines) ? (sf_2->line_offs[cur] - (uint32_t)1) : sf_2->len;
+                  if ((le > ls) && (sf_2->data[le - (uint32_t)1] == (char)13)) {
+                    le = le - (uint32_t)1;
+                  }
+                  uint32_t p_1 = ls;
+                  while ((p_1 < le) && ((sf_2->data[p_1] == (char)32) || (sf_2->data[p_1] == (char)9))) {
+                    p_1 = p_1 + (uint32_t)1;
+                  }
+                  if (((p_1 + (uint32_t)1) < le) && (sf_2->data[p_1] == (char)45) && (sf_2->data[p_1 + (uint32_t)1] == (char)45)) {
+                    dlines[ndl] = cur;
+                    ndl = ndl + 1;
+                    cur = cur - (uint32_t)1;
+                  } else {
+                    break;
+                  }
+                }
+                int w = 0;
+                for (int i = ndl; i-- > 0; ) {
+                  uint32_t dln = dlines[i];
+                  uint32_t ls = sf_2->line_offs[dln - (uint32_t)1];
+                  uint32_t le = (dln < sf_2->nlines) ? (sf_2->line_offs[dln] - (uint32_t)1) : sf_2->len;
+                  if ((le > ls) && (sf_2->data[le - (uint32_t)1] == (char)13)) {
+                    le = le - (uint32_t)1;
+                  }
+                  uint32_t p_1 = ls;
+                  while ((p_1 < le) && ((sf_2->data[p_1] == (char)32) || (sf_2->data[p_1] == (char)9))) {
+                    p_1 = p_1 + (uint32_t)1;
+                  }
+                  p_1 = p_1 + (uint32_t)2;
+                  if ((p_1 < le) && (sf_2->data[p_1] == (char)32)) {
+                    p_1 = p_1 + (uint32_t)1;
+                  }
+                  int clen = (int)(le - p_1);
+                  if ((w > 0) && ((w + 1) < bz)) {
+                    ob[w] = (char)10;
+                    w = w + 1;
+                  }
+                  int avail = bz - 1 - w;
+                  int take = (clen < avail) ? clen : avail;
+                  if (take > 0) {
+                    memcpy(ob + w, sf_2->data + p_1, (size_t)take);
+                    w = w + take;
+                  }
+                }
+                ob[w] = (char)0;
+              }
+            }
+            if (doc[0] != (char)0) {
+              const char *sv_1 = (const char *)doc;
+              GcRoots *rv_1 = &gr;
+              const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+              vm_set_field(t, "doc", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+            }
+            if (def_sp != (uint64_t)0) {
+              uint32_t hln = (uint32_t)0;
+              uint32_t dln = (uint32_t)0;
+              const char *_hf = span_resolve(hsp, &hln, NULL, NULL);
+              const char *df = span_resolve(def_sp, &dln, NULL, NULL);
+              (void)_hf;
+              if ((SPAN_FILE((uint64_t)def_sp) != fid) || (dln != hln)) {
+                const char *sv_1 = (const char *)df;
+                GcRoots *rv_1 = &gr;
+                const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+                vm_set_field(t, "def_file", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+                vm_set_field(t, "def_line", MKINT((int32_t)(int32_t)dln));
+              }
+            }
+            uint64_t spv_1 = hsp;
+            GcRoots *rv_1 = &gr;
+            uint32_t ln_1 = (uint32_t)0;
+            uint32_t cl_1 = (uint32_t)0;
+            uint32_t ecl = (uint32_t)0;
+            const char *fpath = span_resolve(spv_1, &ln_1, &cl_1, &ecl);
+            const char *sv_1 = (const char *)fpath;
+            const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+            vm_set_field(t, "file", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+            vm_set_field(t, "line", MKINT((int32_t)(int32_t)ln_1));
+            vm_set_field(t, "col", MKINT((int32_t)(int32_t)cl_1));
+            vm_set_field(t, "end_line", MKINT((int32_t)(int32_t)ln_1));
+            vm_set_field(t, "end_col", MKINT((int32_t)(int32_t)ecl));
+          }
+        }
+        t_unwind = unw.prev;
+        pthread_mutex_unlock(mp);
+      }
+    }
+  }
+  return pins[0];
+}
+
+static Val obs_goto_def_fn(Val *a, int n, GcRoots *r) {
+  if ((n < 3) || !(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(a[0]))->h.aux & 255u) == GK_U8)) || !IS_INT(a[1]) || !IS_INT(a[2])) {
+    vm_error("@.obs.goto_def expects (path: str, line: int, col: int)");
+  }
+  Val pins[1] = { V_NIL };
+  GcRoots gr = { .regs = pins, .mask = (uint32_t)1, .fp = NULL, .extent = (uint32_t)0, .rawmask = (uint32_t)0, .prev = NULL };
+  GcRoots *r0 = r;
+  GcRoots *g0 = &gr;
+  if ((r0 != NULL) && (g0 != NULL)) {
+    gc_push_roots(r0);
+    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r0 };
+    t_unwind = &unw;
+    gc_push_roots(g0);
+    UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)g0 };
+    t_unwind = &unw_1;
+    const char *path = (const char *)((ObjGrow *)AS_PTR(a[0]))->data;
+    uint16_t fid = (uint16_t)0;
+    int32_t ln = AS_INT(a[1]);
+    int32_t cl = AS_INT(a[2]);
+    uint16_t *ofp = &fid;
+    uint16_t fid_1 = src_intern_path(path);
+    const SrcFile *sf = (fid_1 != (uint16_t)0) ? src_get(fid_1) : NULL;
+    if ((sf == NULL) || (sf->data == NULL)) {
+      uint16_t dfid = src_load_disk(path);
+      if (dfid != (uint16_t)0) {
+        fid_1 = dfid;
+      }
+    }
+    if (ofp != NULL) {
+      ofp[0] = fid_1;
+    }
+    uint32_t off = src_pos_to_off(fid_1, (uint32_t)ln, (uint32_t)cl);
+    pthread_mutex_t *mp = &g_obs_mu;
+    pthread_mutex_lock(mp);
+    UnwindNode unw_2 = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+    t_unwind = &unw_2;
+    uint32_t cfv = (uint32_t)~0u;
+    if (g_obs.inited == 0) {
+      g_obs.inited = 1;
+      g_obs.bytes = ObsBytes_new(-1);
+      g_obs.origins = OriginMap_new(-1, (int32_t)256);
+      g_obs.env_fps = U32U64Map_new(-1, (int32_t)128);
+      g_obs.fld_fps = FieldFpMap_new(-1, (int32_t)256);
+      g_obs.body_hashes = U64U64Map_new(-1, (int32_t)128);
+      g_obs.mods = ModSnapVec_new(-1, 16);
+      g_obs.mod_idx = ModMap_new(-1, (int32_t)16);
+      g_obs.fn_entries = FnCacheVec_new(-1, 64);
+      g_obs.fn_idx = FnCacheMap_new(-1, (int32_t)64);
+      g_obs.cur_refs = ObsRefVec_new(-1, 256);
+      g_obs.cur_facts = ObsFactVec_new(-1, 256);
+      g_obs.cur_holes = ObsHoleVec_new(-1, 64);
+      g_obs.cur_syms = ObsSymVec_new(-1, 64);
+      g_obs.fn_deps = ObsDepVec_new(-1, 32);
+      g_obs.fn_refs = ObsRefVec_new(-1, 64);
+      g_obs.fn_facts = ObsFactVec_new(-1, 64);
+      g_obs.fn_holes = ObsHoleVec_new(-1, 32);
+    }
+    ModSnap *res = NULL;
+    uint16_t fid_2 = src_intern_path(path);
+    const SrcFile *sf_1 = (fid_2 != (uint16_t)0) ? src_get(fid_2) : NULL;
+    if ((sf_1 == NULL) || (sf_1->data == NULL)) {
+      uint16_t dfid = src_load_disk(path);
+      if (dfid != (uint16_t)0) {
+        fid_2 = dfid;
+        sf_1 = src_get(fid_2);
+      }
+    }
+    if ((fid_2 != (uint16_t)0) && (sf_1 != NULL) && (sf_1->data != NULL)) {
+      uint32_t rev = sf_1->rev;
+      uint64_t ep = src_epoch();
+      int32_t *found = ModMap_get_ptr(&g_obs.mod_idx, fid_2);
+      int hit = 0;
+      if (found != NULL) {
+        ModSnap *ms = &g_obs.mods.data[found[0]];
+        if ((ms->valid != (uint8_t)0) && (ms->file_rev == rev) && (ms->src_epoch == ep)) {
+          g_obs.top_hits = g_obs.top_hits + (uint64_t)1;
+          res = ms;
+          hit = 1;
+        }
+      }
+      if ((hit == 0) && (g_obs_compile != NULL)) {
+        g_obs.top_misses = g_obs.top_misses + (uint64_t)1;
+        uint64_t imp_hash = (uint64_t)0;
+        uint64_t top_hash = (uint64_t)0;
+        uint32_t nimp = (uint32_t)0;
+        g_obs.cur_refs.len = (int32_t)0;
+        g_obs.cur_facts.len = (int32_t)0;
+        g_obs.cur_holes.len = (int32_t)0;
+        g_obs.cur_syms.len = (int32_t)0;
+        OriginMap_clear(&g_obs.origins);
+        U32U64Map_clear(&g_obs.env_fps);
+        FieldFpMap_clear(&g_obs.fld_fps);
+        U64U64Map_clear(&g_obs.body_hashes);
+        g_obs.fn_rec = 0;
+        asm_push_unit();
+        UnwindNode unw_3 = { .prev = t_unwind, .kind = (uint8_t)UNW_FREE, .arg = (void *)NULL };
+        t_unwind = &unw_3;
+        g_obs.active = 1;
+        g_obs.cursor_fid = fid_2;
+        g_obs.cursor_off = cfv;
+        diag_begin_collect();
+        Program *prog = g_obs_compile(sf_1->path, &imp_hash, &nimp);
+        if (prog != NULL) {
+          for (int i = 0; i < prog->nprotos; i++) {
+            Proto *pq = prog->protos[i];
+            if ((pq != NULL) && (pq->dbg != NULL) && (pq->dbg->code_hash != (uint64_t)0)) {
+              uint32_t h = (uint32_t)2166136261.0;
+              const char *p = pq->name;
+              while (*p != 0) {
+                h = (h ^ (uint32_t)(uint8_t)*p) * (uint32_t)16777619;
+                p = p + 1;
+              }
+              U64U64Map_put(&g_obs.body_hashes, h, pq->dbg->code_hash);
+            }
+          }
+          if ((prog->entry != NULL) && (prog->entry->dbg != NULL)) {
+            top_hash = prog->entry->dbg->code_hash;
+          }
+          int _ = qir_pe_check_obs(prog, fid_2);
+          (void)_;
+        }
+        t_unwind = unw_3.prev;
+        g_obs.active = 0;
+        g_obs.fn_rec = 0;
+        diag_end_collect();
+        asm_pop_unit();
+        uint16_t fdv = fid_2;
+        uint64_t ihv = imp_hash;
+        uint64_t thv = top_hash;
+        int32_t idx = -1;
+        int32_t *found_1 = ModMap_get_ptr(&g_obs.mod_idx, fdv);
+        if (found_1 != NULL) {
+          idx = found_1[0];
+          ModSnap *m = &g_obs.mods.data[idx];
+          m->diags.len = (int32_t)0;
+          m->refs.len = (int32_t)0;
+          m->facts.len = (int32_t)0;
+          m->holes.len = (int32_t)0;
+          m->symbols.len = (int32_t)0;
+        } else {
+          ModSnap m = {0};
+          m.diags = ObsDiagVec_new(-1, 16);
+          m.refs = ObsRefVec_new(-1, 64);
+          m.facts = ObsFactVec_new(-1, 64);
+          m.holes = ObsHoleVec_new(-1, 32);
+          m.symbols = ObsSymVec_new(-1, 32);
+          idx = g_obs.mods.len;
+          ModSnapVec_push(&g_obs.mods, m);
+          ModMap_put(&g_obs.mod_idx, fdv, idx);
+        }
+        ModSnap *m = &g_obs.mods.data[idx];
+        m->file_id = fdv;
+        m->valid = (uint8_t)1;
+        m->file_rev = rev;
+        m->cursor_off = cfv;
+        m->src_epoch = src_epoch();
+        m->imports_hash = ihv;
+        m->top_code_hash = thv;
+        for (int i = 0; i < diag_count(); i++) {
+          const Diag *d = diag_at(i);
+          if (d != NULL) {
+            ObsDiagVec_push(&m->diags, (ObsDiag){ .sev = d->sev, .kind = d->kind, .line_hint = d->line_hint, .span = d->span, .gen_span = d->gen_span, .note_span = d->note_span, .msg = d->msg, .note_msg = d->note_msg });
+          }
+        }
+        for (int32_t i = (int32_t)0; i < g_obs.cur_refs.len; i++) {
+          ObsRefVec_push(&m->refs, g_obs.cur_refs.data[i]);
+        }
+        for (int32_t i = (int32_t)0; i < g_obs.cur_facts.len; i++) {
+          ObsFactVec_push(&m->facts, g_obs.cur_facts.data[i]);
+        }
+        for (int32_t i = (int32_t)0; i < g_obs.cur_holes.len; i++) {
+          ObsHoleVec_push(&m->holes, g_obs.cur_holes.data[i]);
+        }
+        for (int32_t i = (int32_t)0; i < g_obs.cur_syms.len; i++) {
+          ObsSymVec_push(&m->symbols, g_obs.cur_syms.data[i]);
+        }
+        res = m;
+      }
+    }
+    ModSnap *ms = res;
+    if (ms != NULL) {
+      int32_t best = -1;
+      uint32_t best_len = ~0u;
+      for (int32_t i = (int32_t)0; i < ms->refs.len; i++) {
+        ObsRef *rf = &ms->refs.data[i];
+        uint64_t spv = (uint64_t)rf->use_span;
+        uint16_t fv = (uint16_t)fid;
+        uint32_t ov = (uint32_t)off;
+        int ok = 0;
+        if ((spv != (uint64_t)0) && (SPAN_FILE((uint64_t)spv) == fv)) {
+          uint32_t so = SPAN_OFF((uint64_t)spv);
+          uint32_t sl = (uint32_t)SPAN_LEN((uint64_t)spv);
+          uint32_t hi = so + ((sl > (uint32_t)0) ? sl : (uint32_t)1);
+          ok = (int)((ov >= so) && (ov <= hi));
+        }
+        if ((rf->def_span != (uint64_t)0) && (ok != 0)) {
+          uint32_t ln_1 = (uint32_t)SPAN_LEN((uint64_t)rf->use_span);
+          if (ln_1 <= best_len) {
+            best_len = ln_1;
+            best = i;
+          }
+        }
+      }
+      if (best >= 0) {
+        ObjTable *t = table_new_unrooted();
+        pins[0] = MKPTR(t);
+        uint64_t spv = ms->refs.data[best].def_span;
+        GcRoots *rv = &gr;
+        uint32_t ln_1 = (uint32_t)0;
+        uint32_t cl_1 = (uint32_t)0;
+        uint32_t ecl = (uint32_t)0;
+        const char *fpath = span_resolve(spv, &ln_1, &cl_1, &ecl);
+        const char *sv = (const char *)fpath;
+        const char *p = (sv != NULL) ? sv : (const char *)"";
+        vm_set_field(t, "file", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
+        vm_set_field(t, "line", MKINT((int32_t)(int32_t)ln_1));
+        vm_set_field(t, "col", MKINT((int32_t)(int32_t)cl_1));
+        vm_set_field(t, "end_line", MKINT((int32_t)(int32_t)ln_1));
+        vm_set_field(t, "end_col", MKINT((int32_t)(int32_t)ecl));
+      }
+    }
+    t_unwind = unw_2.prev;
+    pthread_mutex_unlock(mp);
+    t_unwind = unw_1.prev;
+    gc_pop_roots();
+    t_unwind = unw.prev;
+    gc_pop_roots();
+  } else {
+    if (r0 != NULL) {
+      gc_push_roots(r0);
+      UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r0 };
+      t_unwind = &unw;
+      const char *path = (const char *)((ObjGrow *)AS_PTR(a[0]))->data;
+      uint16_t fid = (uint16_t)0;
+      int32_t ln = AS_INT(a[1]);
+      int32_t cl = AS_INT(a[2]);
+      uint16_t *ofp = &fid;
+      uint16_t fid_1 = src_intern_path(path);
+      const SrcFile *sf = (fid_1 != (uint16_t)0) ? src_get(fid_1) : NULL;
+      if ((sf == NULL) || (sf->data == NULL)) {
+        uint16_t dfid = src_load_disk(path);
+        if (dfid != (uint16_t)0) {
+          fid_1 = dfid;
+        }
+      }
+      if (ofp != NULL) {
+        ofp[0] = fid_1;
+      }
+      uint32_t off = src_pos_to_off(fid_1, (uint32_t)ln, (uint32_t)cl);
+      pthread_mutex_t *mp = &g_obs_mu;
+      pthread_mutex_lock(mp);
+      UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+      t_unwind = &unw_1;
+      uint32_t cfv = (uint32_t)~0u;
+      if (g_obs.inited == 0) {
+        g_obs.inited = 1;
+        g_obs.bytes = ObsBytes_new(-1);
+        g_obs.origins = OriginMap_new(-1, (int32_t)256);
+        g_obs.env_fps = U32U64Map_new(-1, (int32_t)128);
+        g_obs.fld_fps = FieldFpMap_new(-1, (int32_t)256);
+        g_obs.body_hashes = U64U64Map_new(-1, (int32_t)128);
+        g_obs.mods = ModSnapVec_new(-1, 16);
+        g_obs.mod_idx = ModMap_new(-1, (int32_t)16);
+        g_obs.fn_entries = FnCacheVec_new(-1, 64);
+        g_obs.fn_idx = FnCacheMap_new(-1, (int32_t)64);
+        g_obs.cur_refs = ObsRefVec_new(-1, 256);
+        g_obs.cur_facts = ObsFactVec_new(-1, 256);
+        g_obs.cur_holes = ObsHoleVec_new(-1, 64);
+        g_obs.cur_syms = ObsSymVec_new(-1, 64);
+        g_obs.fn_deps = ObsDepVec_new(-1, 32);
+        g_obs.fn_refs = ObsRefVec_new(-1, 64);
+        g_obs.fn_facts = ObsFactVec_new(-1, 64);
+        g_obs.fn_holes = ObsHoleVec_new(-1, 32);
+      }
+      ModSnap *res = NULL;
+      uint16_t fid_2 = src_intern_path(path);
+      const SrcFile *sf_1 = (fid_2 != (uint16_t)0) ? src_get(fid_2) : NULL;
+      if ((sf_1 == NULL) || (sf_1->data == NULL)) {
+        uint16_t dfid = src_load_disk(path);
+        if (dfid != (uint16_t)0) {
+          fid_2 = dfid;
+          sf_1 = src_get(fid_2);
+        }
+      }
+      if ((fid_2 != (uint16_t)0) && (sf_1 != NULL) && (sf_1->data != NULL)) {
+        uint32_t rev = sf_1->rev;
+        uint64_t ep = src_epoch();
+        int32_t *found = ModMap_get_ptr(&g_obs.mod_idx, fid_2);
+        int hit = 0;
+        if (found != NULL) {
+          ModSnap *ms = &g_obs.mods.data[found[0]];
+          if ((ms->valid != (uint8_t)0) && (ms->file_rev == rev) && (ms->src_epoch == ep)) {
+            g_obs.top_hits = g_obs.top_hits + (uint64_t)1;
+            res = ms;
+            hit = 1;
+          }
+        }
+        if ((hit == 0) && (g_obs_compile != NULL)) {
+          g_obs.top_misses = g_obs.top_misses + (uint64_t)1;
+          uint64_t imp_hash = (uint64_t)0;
+          uint64_t top_hash = (uint64_t)0;
+          uint32_t nimp = (uint32_t)0;
+          g_obs.cur_refs.len = (int32_t)0;
+          g_obs.cur_facts.len = (int32_t)0;
+          g_obs.cur_holes.len = (int32_t)0;
+          g_obs.cur_syms.len = (int32_t)0;
+          OriginMap_clear(&g_obs.origins);
+          U32U64Map_clear(&g_obs.env_fps);
+          FieldFpMap_clear(&g_obs.fld_fps);
+          U64U64Map_clear(&g_obs.body_hashes);
+          g_obs.fn_rec = 0;
+          asm_push_unit();
+          UnwindNode unw_2 = { .prev = t_unwind, .kind = (uint8_t)UNW_FREE, .arg = (void *)NULL };
+          t_unwind = &unw_2;
+          g_obs.active = 1;
+          g_obs.cursor_fid = fid_2;
+          g_obs.cursor_off = cfv;
+          diag_begin_collect();
+          Program *prog = g_obs_compile(sf_1->path, &imp_hash, &nimp);
+          if (prog != NULL) {
+            for (int i = 0; i < prog->nprotos; i++) {
+              Proto *pq = prog->protos[i];
+              if ((pq != NULL) && (pq->dbg != NULL) && (pq->dbg->code_hash != (uint64_t)0)) {
+                uint32_t h = (uint32_t)2166136261.0;
+                const char *p = pq->name;
+                while (*p != 0) {
+                  h = (h ^ (uint32_t)(uint8_t)*p) * (uint32_t)16777619;
+                  p = p + 1;
+                }
+                U64U64Map_put(&g_obs.body_hashes, h, pq->dbg->code_hash);
+              }
+            }
+            if ((prog->entry != NULL) && (prog->entry->dbg != NULL)) {
+              top_hash = prog->entry->dbg->code_hash;
+            }
+            int _ = qir_pe_check_obs(prog, fid_2);
+            (void)_;
+          }
+          t_unwind = unw_2.prev;
+          g_obs.active = 0;
+          g_obs.fn_rec = 0;
+          diag_end_collect();
+          asm_pop_unit();
+          uint16_t fdv = fid_2;
+          uint64_t ihv = imp_hash;
+          uint64_t thv = top_hash;
+          int32_t idx = -1;
+          int32_t *found_1 = ModMap_get_ptr(&g_obs.mod_idx, fdv);
+          if (found_1 != NULL) {
+            idx = found_1[0];
+            ModSnap *m = &g_obs.mods.data[idx];
+            m->diags.len = (int32_t)0;
+            m->refs.len = (int32_t)0;
+            m->facts.len = (int32_t)0;
+            m->holes.len = (int32_t)0;
+            m->symbols.len = (int32_t)0;
+          } else {
+            ModSnap m = {0};
+            m.diags = ObsDiagVec_new(-1, 16);
+            m.refs = ObsRefVec_new(-1, 64);
+            m.facts = ObsFactVec_new(-1, 64);
+            m.holes = ObsHoleVec_new(-1, 32);
+            m.symbols = ObsSymVec_new(-1, 32);
+            idx = g_obs.mods.len;
+            ModSnapVec_push(&g_obs.mods, m);
+            ModMap_put(&g_obs.mod_idx, fdv, idx);
+          }
+          ModSnap *m = &g_obs.mods.data[idx];
+          m->file_id = fdv;
+          m->valid = (uint8_t)1;
+          m->file_rev = rev;
+          m->cursor_off = cfv;
+          m->src_epoch = src_epoch();
+          m->imports_hash = ihv;
+          m->top_code_hash = thv;
+          for (int i = 0; i < diag_count(); i++) {
+            const Diag *d = diag_at(i);
+            if (d != NULL) {
+              ObsDiagVec_push(&m->diags, (ObsDiag){ .sev = d->sev, .kind = d->kind, .line_hint = d->line_hint, .span = d->span, .gen_span = d->gen_span, .note_span = d->note_span, .msg = d->msg, .note_msg = d->note_msg });
+            }
+          }
+          for (int32_t i = (int32_t)0; i < g_obs.cur_refs.len; i++) {
+            ObsRefVec_push(&m->refs, g_obs.cur_refs.data[i]);
+          }
+          for (int32_t i = (int32_t)0; i < g_obs.cur_facts.len; i++) {
+            ObsFactVec_push(&m->facts, g_obs.cur_facts.data[i]);
+          }
+          for (int32_t i = (int32_t)0; i < g_obs.cur_holes.len; i++) {
+            ObsHoleVec_push(&m->holes, g_obs.cur_holes.data[i]);
+          }
+          for (int32_t i = (int32_t)0; i < g_obs.cur_syms.len; i++) {
+            ObsSymVec_push(&m->symbols, g_obs.cur_syms.data[i]);
+          }
+          res = m;
+        }
+      }
+      ModSnap *ms = res;
+      if (ms != NULL) {
+        int32_t best = -1;
+        uint32_t best_len = ~0u;
+        for (int32_t i = (int32_t)0; i < ms->refs.len; i++) {
+          ObsRef *rf = &ms->refs.data[i];
+          uint64_t spv = (uint64_t)rf->use_span;
+          uint16_t fv = (uint16_t)fid;
+          uint32_t ov = (uint32_t)off;
+          int ok = 0;
+          if ((spv != (uint64_t)0) && (SPAN_FILE((uint64_t)spv) == fv)) {
+            uint32_t so = SPAN_OFF((uint64_t)spv);
+            uint32_t sl = (uint32_t)SPAN_LEN((uint64_t)spv);
+            uint32_t hi = so + ((sl > (uint32_t)0) ? sl : (uint32_t)1);
+            ok = (int)((ov >= so) && (ov <= hi));
+          }
+          if ((rf->def_span != (uint64_t)0) && (ok != 0)) {
+            uint32_t ln_1 = (uint32_t)SPAN_LEN((uint64_t)rf->use_span);
+            if (ln_1 <= best_len) {
+              best_len = ln_1;
+              best = i;
+            }
+          }
+        }
+        if (best >= 0) {
+          ObjTable *t = table_new_unrooted();
+          pins[0] = MKPTR(t);
+          uint64_t spv = ms->refs.data[best].def_span;
+          GcRoots *rv = &gr;
+          uint32_t ln_1 = (uint32_t)0;
+          uint32_t cl_1 = (uint32_t)0;
+          uint32_t ecl = (uint32_t)0;
+          const char *fpath = span_resolve(spv, &ln_1, &cl_1, &ecl);
+          const char *sv = (const char *)fpath;
+          const char *p = (sv != NULL) ? sv : (const char *)"";
+          vm_set_field(t, "file", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
+          vm_set_field(t, "line", MKINT((int32_t)(int32_t)ln_1));
+          vm_set_field(t, "col", MKINT((int32_t)(int32_t)cl_1));
+          vm_set_field(t, "end_line", MKINT((int32_t)(int32_t)ln_1));
+          vm_set_field(t, "end_col", MKINT((int32_t)(int32_t)ecl));
+        }
+      }
+      t_unwind = unw_1.prev;
+      pthread_mutex_unlock(mp);
+      t_unwind = unw.prev;
+      gc_pop_roots();
+    } else {
+      if (g0 != NULL) {
+        gc_push_roots(g0);
+        UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)g0 };
+        t_unwind = &unw;
+        const char *path = (const char *)((ObjGrow *)AS_PTR(a[0]))->data;
+        uint16_t fid = (uint16_t)0;
+        int32_t ln = AS_INT(a[1]);
+        int32_t cl = AS_INT(a[2]);
+        uint16_t *ofp = &fid;
+        uint16_t fid_1 = src_intern_path(path);
+        const SrcFile *sf = (fid_1 != (uint16_t)0) ? src_get(fid_1) : NULL;
+        if ((sf == NULL) || (sf->data == NULL)) {
+          uint16_t dfid = src_load_disk(path);
+          if (dfid != (uint16_t)0) {
+            fid_1 = dfid;
+          }
+        }
+        if (ofp != NULL) {
+          ofp[0] = fid_1;
+        }
+        uint32_t off = src_pos_to_off(fid_1, (uint32_t)ln, (uint32_t)cl);
+        pthread_mutex_t *mp = &g_obs_mu;
+        pthread_mutex_lock(mp);
+        UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+        t_unwind = &unw_1;
+        uint32_t cfv = (uint32_t)~0u;
+        if (g_obs.inited == 0) {
+          g_obs.inited = 1;
+          g_obs.bytes = ObsBytes_new(-1);
+          g_obs.origins = OriginMap_new(-1, (int32_t)256);
+          g_obs.env_fps = U32U64Map_new(-1, (int32_t)128);
+          g_obs.fld_fps = FieldFpMap_new(-1, (int32_t)256);
+          g_obs.body_hashes = U64U64Map_new(-1, (int32_t)128);
+          g_obs.mods = ModSnapVec_new(-1, 16);
+          g_obs.mod_idx = ModMap_new(-1, (int32_t)16);
+          g_obs.fn_entries = FnCacheVec_new(-1, 64);
+          g_obs.fn_idx = FnCacheMap_new(-1, (int32_t)64);
+          g_obs.cur_refs = ObsRefVec_new(-1, 256);
+          g_obs.cur_facts = ObsFactVec_new(-1, 256);
+          g_obs.cur_holes = ObsHoleVec_new(-1, 64);
+          g_obs.cur_syms = ObsSymVec_new(-1, 64);
+          g_obs.fn_deps = ObsDepVec_new(-1, 32);
+          g_obs.fn_refs = ObsRefVec_new(-1, 64);
+          g_obs.fn_facts = ObsFactVec_new(-1, 64);
+          g_obs.fn_holes = ObsHoleVec_new(-1, 32);
+        }
+        ModSnap *res = NULL;
+        uint16_t fid_2 = src_intern_path(path);
+        const SrcFile *sf_1 = (fid_2 != (uint16_t)0) ? src_get(fid_2) : NULL;
+        if ((sf_1 == NULL) || (sf_1->data == NULL)) {
+          uint16_t dfid = src_load_disk(path);
+          if (dfid != (uint16_t)0) {
+            fid_2 = dfid;
+            sf_1 = src_get(fid_2);
+          }
+        }
+        if ((fid_2 != (uint16_t)0) && (sf_1 != NULL) && (sf_1->data != NULL)) {
+          uint32_t rev = sf_1->rev;
+          uint64_t ep = src_epoch();
+          int32_t *found = ModMap_get_ptr(&g_obs.mod_idx, fid_2);
+          int hit = 0;
+          if (found != NULL) {
+            ModSnap *ms = &g_obs.mods.data[found[0]];
+            if ((ms->valid != (uint8_t)0) && (ms->file_rev == rev) && (ms->src_epoch == ep)) {
+              g_obs.top_hits = g_obs.top_hits + (uint64_t)1;
+              res = ms;
+              hit = 1;
+            }
+          }
+          if ((hit == 0) && (g_obs_compile != NULL)) {
+            g_obs.top_misses = g_obs.top_misses + (uint64_t)1;
+            uint64_t imp_hash = (uint64_t)0;
+            uint64_t top_hash = (uint64_t)0;
+            uint32_t nimp = (uint32_t)0;
+            g_obs.cur_refs.len = (int32_t)0;
+            g_obs.cur_facts.len = (int32_t)0;
+            g_obs.cur_holes.len = (int32_t)0;
+            g_obs.cur_syms.len = (int32_t)0;
+            OriginMap_clear(&g_obs.origins);
+            U32U64Map_clear(&g_obs.env_fps);
+            FieldFpMap_clear(&g_obs.fld_fps);
+            U64U64Map_clear(&g_obs.body_hashes);
+            g_obs.fn_rec = 0;
+            asm_push_unit();
+            UnwindNode unw_2 = { .prev = t_unwind, .kind = (uint8_t)UNW_FREE, .arg = (void *)NULL };
+            t_unwind = &unw_2;
+            g_obs.active = 1;
+            g_obs.cursor_fid = fid_2;
+            g_obs.cursor_off = cfv;
+            diag_begin_collect();
+            Program *prog = g_obs_compile(sf_1->path, &imp_hash, &nimp);
+            if (prog != NULL) {
+              for (int i = 0; i < prog->nprotos; i++) {
+                Proto *pq = prog->protos[i];
+                if ((pq != NULL) && (pq->dbg != NULL) && (pq->dbg->code_hash != (uint64_t)0)) {
+                  uint32_t h = (uint32_t)2166136261.0;
+                  const char *p = pq->name;
+                  while (*p != 0) {
+                    h = (h ^ (uint32_t)(uint8_t)*p) * (uint32_t)16777619;
+                    p = p + 1;
+                  }
+                  U64U64Map_put(&g_obs.body_hashes, h, pq->dbg->code_hash);
+                }
+              }
+              if ((prog->entry != NULL) && (prog->entry->dbg != NULL)) {
+                top_hash = prog->entry->dbg->code_hash;
+              }
+              int _ = qir_pe_check_obs(prog, fid_2);
+              (void)_;
+            }
+            t_unwind = unw_2.prev;
+            g_obs.active = 0;
+            g_obs.fn_rec = 0;
+            diag_end_collect();
+            asm_pop_unit();
+            uint16_t fdv = fid_2;
+            uint64_t ihv = imp_hash;
+            uint64_t thv = top_hash;
+            int32_t idx = -1;
+            int32_t *found_1 = ModMap_get_ptr(&g_obs.mod_idx, fdv);
+            if (found_1 != NULL) {
+              idx = found_1[0];
+              ModSnap *m = &g_obs.mods.data[idx];
+              m->diags.len = (int32_t)0;
+              m->refs.len = (int32_t)0;
+              m->facts.len = (int32_t)0;
+              m->holes.len = (int32_t)0;
+              m->symbols.len = (int32_t)0;
+            } else {
+              ModSnap m = {0};
+              m.diags = ObsDiagVec_new(-1, 16);
+              m.refs = ObsRefVec_new(-1, 64);
+              m.facts = ObsFactVec_new(-1, 64);
+              m.holes = ObsHoleVec_new(-1, 32);
+              m.symbols = ObsSymVec_new(-1, 32);
+              idx = g_obs.mods.len;
+              ModSnapVec_push(&g_obs.mods, m);
+              ModMap_put(&g_obs.mod_idx, fdv, idx);
+            }
+            ModSnap *m = &g_obs.mods.data[idx];
+            m->file_id = fdv;
+            m->valid = (uint8_t)1;
+            m->file_rev = rev;
+            m->cursor_off = cfv;
+            m->src_epoch = src_epoch();
+            m->imports_hash = ihv;
+            m->top_code_hash = thv;
+            for (int i = 0; i < diag_count(); i++) {
+              const Diag *d = diag_at(i);
+              if (d != NULL) {
+                ObsDiagVec_push(&m->diags, (ObsDiag){ .sev = d->sev, .kind = d->kind, .line_hint = d->line_hint, .span = d->span, .gen_span = d->gen_span, .note_span = d->note_span, .msg = d->msg, .note_msg = d->note_msg });
+              }
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_refs.len; i++) {
+              ObsRefVec_push(&m->refs, g_obs.cur_refs.data[i]);
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_facts.len; i++) {
+              ObsFactVec_push(&m->facts, g_obs.cur_facts.data[i]);
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_holes.len; i++) {
+              ObsHoleVec_push(&m->holes, g_obs.cur_holes.data[i]);
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_syms.len; i++) {
+              ObsSymVec_push(&m->symbols, g_obs.cur_syms.data[i]);
+            }
+            res = m;
+          }
+        }
+        ModSnap *ms = res;
+        if (ms != NULL) {
+          int32_t best = -1;
+          uint32_t best_len = ~0u;
+          for (int32_t i = (int32_t)0; i < ms->refs.len; i++) {
+            ObsRef *rf = &ms->refs.data[i];
+            uint64_t spv = (uint64_t)rf->use_span;
+            uint16_t fv = (uint16_t)fid;
+            uint32_t ov = (uint32_t)off;
+            int ok = 0;
+            if ((spv != (uint64_t)0) && (SPAN_FILE((uint64_t)spv) == fv)) {
+              uint32_t so = SPAN_OFF((uint64_t)spv);
+              uint32_t sl = (uint32_t)SPAN_LEN((uint64_t)spv);
+              uint32_t hi = so + ((sl > (uint32_t)0) ? sl : (uint32_t)1);
+              ok = (int)((ov >= so) && (ov <= hi));
+            }
+            if ((rf->def_span != (uint64_t)0) && (ok != 0)) {
+              uint32_t ln_1 = (uint32_t)SPAN_LEN((uint64_t)rf->use_span);
+              if (ln_1 <= best_len) {
+                best_len = ln_1;
+                best = i;
+              }
+            }
+          }
+          if (best >= 0) {
+            ObjTable *t = table_new_unrooted();
+            pins[0] = MKPTR(t);
+            uint64_t spv = ms->refs.data[best].def_span;
+            GcRoots *rv = &gr;
+            uint32_t ln_1 = (uint32_t)0;
+            uint32_t cl_1 = (uint32_t)0;
+            uint32_t ecl = (uint32_t)0;
+            const char *fpath = span_resolve(spv, &ln_1, &cl_1, &ecl);
+            const char *sv = (const char *)fpath;
+            const char *p = (sv != NULL) ? sv : (const char *)"";
+            vm_set_field(t, "file", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
+            vm_set_field(t, "line", MKINT((int32_t)(int32_t)ln_1));
+            vm_set_field(t, "col", MKINT((int32_t)(int32_t)cl_1));
+            vm_set_field(t, "end_line", MKINT((int32_t)(int32_t)ln_1));
+            vm_set_field(t, "end_col", MKINT((int32_t)(int32_t)ecl));
+          }
+        }
+        t_unwind = unw_1.prev;
+        pthread_mutex_unlock(mp);
+        t_unwind = unw.prev;
+        gc_pop_roots();
+      } else {
+        const char *path = (const char *)((ObjGrow *)AS_PTR(a[0]))->data;
+        uint16_t fid = (uint16_t)0;
+        int32_t ln = AS_INT(a[1]);
+        int32_t cl = AS_INT(a[2]);
+        uint16_t *ofp = &fid;
+        uint16_t fid_1 = src_intern_path(path);
+        const SrcFile *sf = (fid_1 != (uint16_t)0) ? src_get(fid_1) : NULL;
+        if ((sf == NULL) || (sf->data == NULL)) {
+          uint16_t dfid = src_load_disk(path);
+          if (dfid != (uint16_t)0) {
+            fid_1 = dfid;
+          }
+        }
+        if (ofp != NULL) {
+          ofp[0] = fid_1;
+        }
+        uint32_t off = src_pos_to_off(fid_1, (uint32_t)ln, (uint32_t)cl);
+        pthread_mutex_t *mp = &g_obs_mu;
+        pthread_mutex_lock(mp);
+        UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+        t_unwind = &unw;
+        uint32_t cfv = (uint32_t)~0u;
+        if (g_obs.inited == 0) {
+          g_obs.inited = 1;
+          g_obs.bytes = ObsBytes_new(-1);
+          g_obs.origins = OriginMap_new(-1, (int32_t)256);
+          g_obs.env_fps = U32U64Map_new(-1, (int32_t)128);
+          g_obs.fld_fps = FieldFpMap_new(-1, (int32_t)256);
+          g_obs.body_hashes = U64U64Map_new(-1, (int32_t)128);
+          g_obs.mods = ModSnapVec_new(-1, 16);
+          g_obs.mod_idx = ModMap_new(-1, (int32_t)16);
+          g_obs.fn_entries = FnCacheVec_new(-1, 64);
+          g_obs.fn_idx = FnCacheMap_new(-1, (int32_t)64);
+          g_obs.cur_refs = ObsRefVec_new(-1, 256);
+          g_obs.cur_facts = ObsFactVec_new(-1, 256);
+          g_obs.cur_holes = ObsHoleVec_new(-1, 64);
+          g_obs.cur_syms = ObsSymVec_new(-1, 64);
+          g_obs.fn_deps = ObsDepVec_new(-1, 32);
+          g_obs.fn_refs = ObsRefVec_new(-1, 64);
+          g_obs.fn_facts = ObsFactVec_new(-1, 64);
+          g_obs.fn_holes = ObsHoleVec_new(-1, 32);
+        }
+        ModSnap *res = NULL;
+        uint16_t fid_2 = src_intern_path(path);
+        const SrcFile *sf_1 = (fid_2 != (uint16_t)0) ? src_get(fid_2) : NULL;
+        if ((sf_1 == NULL) || (sf_1->data == NULL)) {
+          uint16_t dfid = src_load_disk(path);
+          if (dfid != (uint16_t)0) {
+            fid_2 = dfid;
+            sf_1 = src_get(fid_2);
+          }
+        }
+        if ((fid_2 != (uint16_t)0) && (sf_1 != NULL) && (sf_1->data != NULL)) {
+          uint32_t rev = sf_1->rev;
+          uint64_t ep = src_epoch();
+          int32_t *found = ModMap_get_ptr(&g_obs.mod_idx, fid_2);
+          int hit = 0;
+          if (found != NULL) {
+            ModSnap *ms = &g_obs.mods.data[found[0]];
+            if ((ms->valid != (uint8_t)0) && (ms->file_rev == rev) && (ms->src_epoch == ep)) {
+              g_obs.top_hits = g_obs.top_hits + (uint64_t)1;
+              res = ms;
+              hit = 1;
+            }
+          }
+          if ((hit == 0) && (g_obs_compile != NULL)) {
+            g_obs.top_misses = g_obs.top_misses + (uint64_t)1;
+            uint64_t imp_hash = (uint64_t)0;
+            uint64_t top_hash = (uint64_t)0;
+            uint32_t nimp = (uint32_t)0;
+            g_obs.cur_refs.len = (int32_t)0;
+            g_obs.cur_facts.len = (int32_t)0;
+            g_obs.cur_holes.len = (int32_t)0;
+            g_obs.cur_syms.len = (int32_t)0;
+            OriginMap_clear(&g_obs.origins);
+            U32U64Map_clear(&g_obs.env_fps);
+            FieldFpMap_clear(&g_obs.fld_fps);
+            U64U64Map_clear(&g_obs.body_hashes);
+            g_obs.fn_rec = 0;
+            asm_push_unit();
+            UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_FREE, .arg = (void *)NULL };
+            t_unwind = &unw_1;
+            g_obs.active = 1;
+            g_obs.cursor_fid = fid_2;
+            g_obs.cursor_off = cfv;
+            diag_begin_collect();
+            Program *prog = g_obs_compile(sf_1->path, &imp_hash, &nimp);
+            if (prog != NULL) {
+              for (int i = 0; i < prog->nprotos; i++) {
+                Proto *pq = prog->protos[i];
+                if ((pq != NULL) && (pq->dbg != NULL) && (pq->dbg->code_hash != (uint64_t)0)) {
+                  uint32_t h = (uint32_t)2166136261.0;
+                  const char *p = pq->name;
+                  while (*p != 0) {
+                    h = (h ^ (uint32_t)(uint8_t)*p) * (uint32_t)16777619;
+                    p = p + 1;
+                  }
+                  U64U64Map_put(&g_obs.body_hashes, h, pq->dbg->code_hash);
+                }
+              }
+              if ((prog->entry != NULL) && (prog->entry->dbg != NULL)) {
+                top_hash = prog->entry->dbg->code_hash;
+              }
+              int _ = qir_pe_check_obs(prog, fid_2);
+              (void)_;
+            }
+            t_unwind = unw_1.prev;
+            g_obs.active = 0;
+            g_obs.fn_rec = 0;
+            diag_end_collect();
+            asm_pop_unit();
+            uint16_t fdv = fid_2;
+            uint64_t ihv = imp_hash;
+            uint64_t thv = top_hash;
+            int32_t idx = -1;
+            int32_t *found_1 = ModMap_get_ptr(&g_obs.mod_idx, fdv);
+            if (found_1 != NULL) {
+              idx = found_1[0];
+              ModSnap *m = &g_obs.mods.data[idx];
+              m->diags.len = (int32_t)0;
+              m->refs.len = (int32_t)0;
+              m->facts.len = (int32_t)0;
+              m->holes.len = (int32_t)0;
+              m->symbols.len = (int32_t)0;
+            } else {
+              ModSnap m = {0};
+              m.diags = ObsDiagVec_new(-1, 16);
+              m.refs = ObsRefVec_new(-1, 64);
+              m.facts = ObsFactVec_new(-1, 64);
+              m.holes = ObsHoleVec_new(-1, 32);
+              m.symbols = ObsSymVec_new(-1, 32);
+              idx = g_obs.mods.len;
+              ModSnapVec_push(&g_obs.mods, m);
+              ModMap_put(&g_obs.mod_idx, fdv, idx);
+            }
+            ModSnap *m = &g_obs.mods.data[idx];
+            m->file_id = fdv;
+            m->valid = (uint8_t)1;
+            m->file_rev = rev;
+            m->cursor_off = cfv;
+            m->src_epoch = src_epoch();
+            m->imports_hash = ihv;
+            m->top_code_hash = thv;
+            for (int i = 0; i < diag_count(); i++) {
+              const Diag *d = diag_at(i);
+              if (d != NULL) {
+                ObsDiagVec_push(&m->diags, (ObsDiag){ .sev = d->sev, .kind = d->kind, .line_hint = d->line_hint, .span = d->span, .gen_span = d->gen_span, .note_span = d->note_span, .msg = d->msg, .note_msg = d->note_msg });
+              }
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_refs.len; i++) {
+              ObsRefVec_push(&m->refs, g_obs.cur_refs.data[i]);
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_facts.len; i++) {
+              ObsFactVec_push(&m->facts, g_obs.cur_facts.data[i]);
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_holes.len; i++) {
+              ObsHoleVec_push(&m->holes, g_obs.cur_holes.data[i]);
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_syms.len; i++) {
+              ObsSymVec_push(&m->symbols, g_obs.cur_syms.data[i]);
+            }
+            res = m;
+          }
+        }
+        ModSnap *ms = res;
+        if (ms != NULL) {
+          int32_t best = -1;
+          uint32_t best_len = ~0u;
+          for (int32_t i = (int32_t)0; i < ms->refs.len; i++) {
+            ObsRef *rf = &ms->refs.data[i];
+            uint64_t spv = (uint64_t)rf->use_span;
+            uint16_t fv = (uint16_t)fid;
+            uint32_t ov = (uint32_t)off;
+            int ok = 0;
+            if ((spv != (uint64_t)0) && (SPAN_FILE((uint64_t)spv) == fv)) {
+              uint32_t so = SPAN_OFF((uint64_t)spv);
+              uint32_t sl = (uint32_t)SPAN_LEN((uint64_t)spv);
+              uint32_t hi = so + ((sl > (uint32_t)0) ? sl : (uint32_t)1);
+              ok = (int)((ov >= so) && (ov <= hi));
+            }
+            if ((rf->def_span != (uint64_t)0) && (ok != 0)) {
+              uint32_t ln_1 = (uint32_t)SPAN_LEN((uint64_t)rf->use_span);
+              if (ln_1 <= best_len) {
+                best_len = ln_1;
+                best = i;
+              }
+            }
+          }
+          if (best >= 0) {
+            ObjTable *t = table_new_unrooted();
+            pins[0] = MKPTR(t);
+            uint64_t spv = ms->refs.data[best].def_span;
+            GcRoots *rv = &gr;
+            uint32_t ln_1 = (uint32_t)0;
+            uint32_t cl_1 = (uint32_t)0;
+            uint32_t ecl = (uint32_t)0;
+            const char *fpath = span_resolve(spv, &ln_1, &cl_1, &ecl);
+            const char *sv = (const char *)fpath;
+            const char *p = (sv != NULL) ? sv : (const char *)"";
+            vm_set_field(t, "file", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
+            vm_set_field(t, "line", MKINT((int32_t)(int32_t)ln_1));
+            vm_set_field(t, "col", MKINT((int32_t)(int32_t)cl_1));
+            vm_set_field(t, "end_line", MKINT((int32_t)(int32_t)ln_1));
+            vm_set_field(t, "end_col", MKINT((int32_t)(int32_t)ecl));
+          }
+        }
+        t_unwind = unw.prev;
+        pthread_mutex_unlock(mp);
+      }
+    }
+  }
+  return pins[0];
+}
+
+static Val obs_references_fn(Val *a, int n, GcRoots *r) {
+  if ((n < 3) || !(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(a[0]))->h.aux & 255u) == GK_U8)) || !IS_INT(a[1]) || !IS_INT(a[2])) {
+    vm_error("@.obs.references expects (path: str, line: int, col: int)");
+  }
+  Val pins[2] = { V_NIL, V_NIL };
+  GcRoots gr = { .regs = pins, .mask = (uint32_t)3, .fp = NULL, .extent = (uint32_t)0, .rawmask = (uint32_t)0, .prev = NULL };
+  GcRoots *r0 = r;
+  GcRoots *g0 = &gr;
+  if ((r0 != NULL) && (g0 != NULL)) {
+    gc_push_roots(r0);
+    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r0 };
+    t_unwind = &unw;
+    gc_push_roots(g0);
+    UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)g0 };
+    t_unwind = &unw_1;
+    const char *path = (const char *)((ObjGrow *)AS_PTR(a[0]))->data;
+    uint16_t fid = (uint16_t)0;
+    int32_t ln = AS_INT(a[1]);
+    int32_t cl = AS_INT(a[2]);
+    uint16_t *ofp = &fid;
+    uint16_t fid_1 = src_intern_path(path);
+    const SrcFile *sf = (fid_1 != (uint16_t)0) ? src_get(fid_1) : NULL;
+    if ((sf == NULL) || (sf->data == NULL)) {
+      uint16_t dfid = src_load_disk(path);
+      if (dfid != (uint16_t)0) {
+        fid_1 = dfid;
+      }
+    }
+    if (ofp != NULL) {
+      ofp[0] = fid_1;
+    }
+    uint32_t off = src_pos_to_off(fid_1, (uint32_t)ln, (uint32_t)cl);
+    pins[0] = MKPTR(grow_new((uint8_t)GK_VAL, 8, NULL, &gr));
+    pthread_mutex_t *mp = &g_obs_mu;
+    pthread_mutex_lock(mp);
+    UnwindNode unw_2 = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+    t_unwind = &unw_2;
+    uint32_t cfv = (uint32_t)~0u;
+    if (g_obs.inited == 0) {
+      g_obs.inited = 1;
+      g_obs.bytes = ObsBytes_new(-1);
+      g_obs.origins = OriginMap_new(-1, (int32_t)256);
+      g_obs.env_fps = U32U64Map_new(-1, (int32_t)128);
+      g_obs.fld_fps = FieldFpMap_new(-1, (int32_t)256);
+      g_obs.body_hashes = U64U64Map_new(-1, (int32_t)128);
+      g_obs.mods = ModSnapVec_new(-1, 16);
+      g_obs.mod_idx = ModMap_new(-1, (int32_t)16);
+      g_obs.fn_entries = FnCacheVec_new(-1, 64);
+      g_obs.fn_idx = FnCacheMap_new(-1, (int32_t)64);
+      g_obs.cur_refs = ObsRefVec_new(-1, 256);
+      g_obs.cur_facts = ObsFactVec_new(-1, 256);
+      g_obs.cur_holes = ObsHoleVec_new(-1, 64);
+      g_obs.cur_syms = ObsSymVec_new(-1, 64);
+      g_obs.fn_deps = ObsDepVec_new(-1, 32);
+      g_obs.fn_refs = ObsRefVec_new(-1, 64);
+      g_obs.fn_facts = ObsFactVec_new(-1, 64);
+      g_obs.fn_holes = ObsHoleVec_new(-1, 32);
+    }
+    ModSnap *res = NULL;
+    uint16_t fid_2 = src_intern_path(path);
+    const SrcFile *sf_1 = (fid_2 != (uint16_t)0) ? src_get(fid_2) : NULL;
+    if ((sf_1 == NULL) || (sf_1->data == NULL)) {
+      uint16_t dfid = src_load_disk(path);
+      if (dfid != (uint16_t)0) {
+        fid_2 = dfid;
+        sf_1 = src_get(fid_2);
+      }
+    }
+    if ((fid_2 != (uint16_t)0) && (sf_1 != NULL) && (sf_1->data != NULL)) {
+      uint32_t rev = sf_1->rev;
+      uint64_t ep = src_epoch();
+      int32_t *found = ModMap_get_ptr(&g_obs.mod_idx, fid_2);
+      int hit = 0;
+      if (found != NULL) {
+        ModSnap *ms = &g_obs.mods.data[found[0]];
+        if ((ms->valid != (uint8_t)0) && (ms->file_rev == rev) && (ms->src_epoch == ep)) {
+          g_obs.top_hits = g_obs.top_hits + (uint64_t)1;
+          res = ms;
+          hit = 1;
+        }
+      }
+      if ((hit == 0) && (g_obs_compile != NULL)) {
+        g_obs.top_misses = g_obs.top_misses + (uint64_t)1;
+        uint64_t imp_hash = (uint64_t)0;
+        uint64_t top_hash = (uint64_t)0;
+        uint32_t nimp = (uint32_t)0;
+        g_obs.cur_refs.len = (int32_t)0;
+        g_obs.cur_facts.len = (int32_t)0;
+        g_obs.cur_holes.len = (int32_t)0;
+        g_obs.cur_syms.len = (int32_t)0;
+        OriginMap_clear(&g_obs.origins);
+        U32U64Map_clear(&g_obs.env_fps);
+        FieldFpMap_clear(&g_obs.fld_fps);
+        U64U64Map_clear(&g_obs.body_hashes);
+        g_obs.fn_rec = 0;
+        asm_push_unit();
+        UnwindNode unw_3 = { .prev = t_unwind, .kind = (uint8_t)UNW_FREE, .arg = (void *)NULL };
+        t_unwind = &unw_3;
+        g_obs.active = 1;
+        g_obs.cursor_fid = fid_2;
+        g_obs.cursor_off = cfv;
+        diag_begin_collect();
+        Program *prog = g_obs_compile(sf_1->path, &imp_hash, &nimp);
+        if (prog != NULL) {
+          for (int i = 0; i < prog->nprotos; i++) {
+            Proto *pq = prog->protos[i];
+            if ((pq != NULL) && (pq->dbg != NULL) && (pq->dbg->code_hash != (uint64_t)0)) {
+              uint32_t h = (uint32_t)2166136261.0;
+              const char *p = pq->name;
+              while (*p != 0) {
+                h = (h ^ (uint32_t)(uint8_t)*p) * (uint32_t)16777619;
+                p = p + 1;
+              }
+              U64U64Map_put(&g_obs.body_hashes, h, pq->dbg->code_hash);
+            }
+          }
+          if ((prog->entry != NULL) && (prog->entry->dbg != NULL)) {
+            top_hash = prog->entry->dbg->code_hash;
+          }
+          int _ = qir_pe_check_obs(prog, fid_2);
+          (void)_;
+        }
+        t_unwind = unw_3.prev;
+        g_obs.active = 0;
+        g_obs.fn_rec = 0;
+        diag_end_collect();
+        asm_pop_unit();
+        uint16_t fdv = fid_2;
+        uint64_t ihv = imp_hash;
+        uint64_t thv = top_hash;
+        int32_t idx = -1;
+        int32_t *found_1 = ModMap_get_ptr(&g_obs.mod_idx, fdv);
+        if (found_1 != NULL) {
+          idx = found_1[0];
+          ModSnap *m = &g_obs.mods.data[idx];
+          m->diags.len = (int32_t)0;
+          m->refs.len = (int32_t)0;
+          m->facts.len = (int32_t)0;
+          m->holes.len = (int32_t)0;
+          m->symbols.len = (int32_t)0;
+        } else {
+          ModSnap m = {0};
+          m.diags = ObsDiagVec_new(-1, 16);
+          m.refs = ObsRefVec_new(-1, 64);
+          m.facts = ObsFactVec_new(-1, 64);
+          m.holes = ObsHoleVec_new(-1, 32);
+          m.symbols = ObsSymVec_new(-1, 32);
+          idx = g_obs.mods.len;
+          ModSnapVec_push(&g_obs.mods, m);
+          ModMap_put(&g_obs.mod_idx, fdv, idx);
+        }
+        ModSnap *m = &g_obs.mods.data[idx];
+        m->file_id = fdv;
+        m->valid = (uint8_t)1;
+        m->file_rev = rev;
+        m->cursor_off = cfv;
+        m->src_epoch = src_epoch();
+        m->imports_hash = ihv;
+        m->top_code_hash = thv;
+        for (int i = 0; i < diag_count(); i++) {
+          const Diag *d = diag_at(i);
+          if (d != NULL) {
+            ObsDiagVec_push(&m->diags, (ObsDiag){ .sev = d->sev, .kind = d->kind, .line_hint = d->line_hint, .span = d->span, .gen_span = d->gen_span, .note_span = d->note_span, .msg = d->msg, .note_msg = d->note_msg });
+          }
+        }
+        for (int32_t i = (int32_t)0; i < g_obs.cur_refs.len; i++) {
+          ObsRefVec_push(&m->refs, g_obs.cur_refs.data[i]);
+        }
+        for (int32_t i = (int32_t)0; i < g_obs.cur_facts.len; i++) {
+          ObsFactVec_push(&m->facts, g_obs.cur_facts.data[i]);
+        }
+        for (int32_t i = (int32_t)0; i < g_obs.cur_holes.len; i++) {
+          ObsHoleVec_push(&m->holes, g_obs.cur_holes.data[i]);
+        }
+        for (int32_t i = (int32_t)0; i < g_obs.cur_syms.len; i++) {
+          ObsSymVec_push(&m->symbols, g_obs.cur_syms.data[i]);
+        }
+        res = m;
+      }
+    }
+    ModSnap *ms = res;
+    if (ms != NULL) {
+      uint64_t target = (uint64_t)0;
+      uint32_t best_len = ~0u;
+      for (int32_t i = (int32_t)0; i < ms->refs.len; i++) {
+        ObsRef *rf = &ms->refs.data[i];
+        uint64_t spv = (uint64_t)rf->use_span;
+        uint16_t fv = (uint16_t)fid;
+        uint32_t ov = (uint32_t)off;
+        int ok = 0;
+        if ((spv != (uint64_t)0) && (SPAN_FILE((uint64_t)spv) == fv)) {
+          uint32_t so = SPAN_OFF((uint64_t)spv);
+          uint32_t sl = (uint32_t)SPAN_LEN((uint64_t)spv);
+          uint32_t hi = so + ((sl > (uint32_t)0) ? sl : (uint32_t)1);
+          ok = (int)((ov >= so) && (ov <= hi));
+        }
+        if ((rf->sym != (uint32_t)0) && (rf->def_span != (uint64_t)0) && (ok != 0)) {
+          uint32_t ln_1 = (uint32_t)SPAN_LEN((uint64_t)rf->use_span);
+          if (ln_1 <= best_len) {
+            best_len = ln_1;
+            target = rf->def_span;
+          }
+        }
+      }
+      if (target == (uint64_t)0) {
+        for (int32_t i = (int32_t)0; i < ms->symbols.len; i++) {
+          uint64_t spv = (uint64_t)ms->symbols.data[i].span;
+          uint16_t fv = (uint16_t)fid;
+          uint32_t ov = (uint32_t)off;
+          int ok = 0;
+          if ((spv != (uint64_t)0) && (SPAN_FILE((uint64_t)spv) == fv)) {
+            uint32_t so = SPAN_OFF((uint64_t)spv);
+            uint32_t sl = (uint32_t)SPAN_LEN((uint64_t)spv);
+            uint32_t hi = so + ((sl > (uint32_t)0) ? sl : (uint32_t)1);
+            ok = (int)((ov >= so) && (ov <= hi));
+          }
+          if (ok != 0) {
+            target = ms->symbols.data[i].span;
+            break;
+          }
+        }
+      }
+      if (target != (uint64_t)0) {
+        CStackMark mark = cstk_mark(0);
+        ObsDepVec seen_sp = ObsDepVec_new(0, 16);
+        for (int32_t i = (int32_t)0; i < g_obs.mods.len; i++) {
+          ModSnap *m = &g_obs.mods.data[i];
+          const SrcFile *msf = src_get(m->file_id);
+          if ((m->valid == (uint8_t)0) || (msf == NULL) || (msf->data == NULL)) {
             continue;
           }
-          int dup = 0;
-          if (cur_fn != (uint64_t)0) {
-            for (int32_t i_1 = (int32_t)0; i_1 < ms->symbols.len; i_1++) {
-              ObsSymbol *p = &ms->symbols.data[i_1];
-              if ((SPAN_FILE((uint64_t)p->span) == fid) && (p->parent_span == cur_fn) && (strcmp(p->name, s->name) == 0)) {
-                dup = 1;
+          for (int32_t i_1 = (int32_t)0; i_1 < m->refs.len; i_1++) {
+            ObsRef *rf = &m->refs.data[i_1];
+            if (rf->def_span == target) {
+              int dup = 0;
+              for (int32_t i_2 = (int32_t)0; i_2 < seen_sp.len; i_2++) {
+                if (seen_sp.data[i_2].id == rf->use_span) {
+                  dup = 1;
+                  break;
+                }
+              }
+              if (dup != 0) {
+                continue;
+              }
+              ObsDepVec_push(&seen_sp, (ObsDep){ .kind = (uint8_t)0, .id = rf->use_span, .sym = (uint32_t)0, .fp = (uint64_t)0 });
+              ObjTable *t = table_new_unrooted();
+              pins[1] = MKPTR(t);
+              uint64_t spv = rf->use_span;
+              GcRoots *rv = &gr;
+              uint32_t ln_1 = (uint32_t)0;
+              uint32_t cl_1 = (uint32_t)0;
+              uint32_t ecl = (uint32_t)0;
+              const char *fpath = span_resolve(spv, &ln_1, &cl_1, &ecl);
+              const char *sv = (const char *)fpath;
+              const char *p = (sv != NULL) ? sv : (const char *)"";
+              vm_set_field(t, "file", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
+              vm_set_field(t, "line", MKINT((int32_t)(int32_t)ln_1));
+              vm_set_field(t, "col", MKINT((int32_t)(int32_t)cl_1));
+              vm_set_field(t, "end_line", MKINT((int32_t)(int32_t)ln_1));
+              vm_set_field(t, "end_col", MKINT((int32_t)(int32_t)ecl));
+              vm_set_field(t, "is_def", MKBOOL((rf->kind == (uint8_t)OK_DEF) || (rf->use_span == target)));
+              grow_push_raw(pins[0], pins[1], &gr);
+              pins[1] = V_NIL;
+            }
+          }
+        }
+        cstk_rewind(0, mark);
+      }
+    }
+    t_unwind = unw_2.prev;
+    pthread_mutex_unlock(mp);
+    t_unwind = unw_1.prev;
+    gc_pop_roots();
+    t_unwind = unw.prev;
+    gc_pop_roots();
+  } else {
+    if (r0 != NULL) {
+      gc_push_roots(r0);
+      UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r0 };
+      t_unwind = &unw;
+      const char *path = (const char *)((ObjGrow *)AS_PTR(a[0]))->data;
+      uint16_t fid = (uint16_t)0;
+      int32_t ln = AS_INT(a[1]);
+      int32_t cl = AS_INT(a[2]);
+      uint16_t *ofp = &fid;
+      uint16_t fid_1 = src_intern_path(path);
+      const SrcFile *sf = (fid_1 != (uint16_t)0) ? src_get(fid_1) : NULL;
+      if ((sf == NULL) || (sf->data == NULL)) {
+        uint16_t dfid = src_load_disk(path);
+        if (dfid != (uint16_t)0) {
+          fid_1 = dfid;
+        }
+      }
+      if (ofp != NULL) {
+        ofp[0] = fid_1;
+      }
+      uint32_t off = src_pos_to_off(fid_1, (uint32_t)ln, (uint32_t)cl);
+      pins[0] = MKPTR(grow_new((uint8_t)GK_VAL, 8, NULL, &gr));
+      pthread_mutex_t *mp = &g_obs_mu;
+      pthread_mutex_lock(mp);
+      UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+      t_unwind = &unw_1;
+      uint32_t cfv = (uint32_t)~0u;
+      if (g_obs.inited == 0) {
+        g_obs.inited = 1;
+        g_obs.bytes = ObsBytes_new(-1);
+        g_obs.origins = OriginMap_new(-1, (int32_t)256);
+        g_obs.env_fps = U32U64Map_new(-1, (int32_t)128);
+        g_obs.fld_fps = FieldFpMap_new(-1, (int32_t)256);
+        g_obs.body_hashes = U64U64Map_new(-1, (int32_t)128);
+        g_obs.mods = ModSnapVec_new(-1, 16);
+        g_obs.mod_idx = ModMap_new(-1, (int32_t)16);
+        g_obs.fn_entries = FnCacheVec_new(-1, 64);
+        g_obs.fn_idx = FnCacheMap_new(-1, (int32_t)64);
+        g_obs.cur_refs = ObsRefVec_new(-1, 256);
+        g_obs.cur_facts = ObsFactVec_new(-1, 256);
+        g_obs.cur_holes = ObsHoleVec_new(-1, 64);
+        g_obs.cur_syms = ObsSymVec_new(-1, 64);
+        g_obs.fn_deps = ObsDepVec_new(-1, 32);
+        g_obs.fn_refs = ObsRefVec_new(-1, 64);
+        g_obs.fn_facts = ObsFactVec_new(-1, 64);
+        g_obs.fn_holes = ObsHoleVec_new(-1, 32);
+      }
+      ModSnap *res = NULL;
+      uint16_t fid_2 = src_intern_path(path);
+      const SrcFile *sf_1 = (fid_2 != (uint16_t)0) ? src_get(fid_2) : NULL;
+      if ((sf_1 == NULL) || (sf_1->data == NULL)) {
+        uint16_t dfid = src_load_disk(path);
+        if (dfid != (uint16_t)0) {
+          fid_2 = dfid;
+          sf_1 = src_get(fid_2);
+        }
+      }
+      if ((fid_2 != (uint16_t)0) && (sf_1 != NULL) && (sf_1->data != NULL)) {
+        uint32_t rev = sf_1->rev;
+        uint64_t ep = src_epoch();
+        int32_t *found = ModMap_get_ptr(&g_obs.mod_idx, fid_2);
+        int hit = 0;
+        if (found != NULL) {
+          ModSnap *ms = &g_obs.mods.data[found[0]];
+          if ((ms->valid != (uint8_t)0) && (ms->file_rev == rev) && (ms->src_epoch == ep)) {
+            g_obs.top_hits = g_obs.top_hits + (uint64_t)1;
+            res = ms;
+            hit = 1;
+          }
+        }
+        if ((hit == 0) && (g_obs_compile != NULL)) {
+          g_obs.top_misses = g_obs.top_misses + (uint64_t)1;
+          uint64_t imp_hash = (uint64_t)0;
+          uint64_t top_hash = (uint64_t)0;
+          uint32_t nimp = (uint32_t)0;
+          g_obs.cur_refs.len = (int32_t)0;
+          g_obs.cur_facts.len = (int32_t)0;
+          g_obs.cur_holes.len = (int32_t)0;
+          g_obs.cur_syms.len = (int32_t)0;
+          OriginMap_clear(&g_obs.origins);
+          U32U64Map_clear(&g_obs.env_fps);
+          FieldFpMap_clear(&g_obs.fld_fps);
+          U64U64Map_clear(&g_obs.body_hashes);
+          g_obs.fn_rec = 0;
+          asm_push_unit();
+          UnwindNode unw_2 = { .prev = t_unwind, .kind = (uint8_t)UNW_FREE, .arg = (void *)NULL };
+          t_unwind = &unw_2;
+          g_obs.active = 1;
+          g_obs.cursor_fid = fid_2;
+          g_obs.cursor_off = cfv;
+          diag_begin_collect();
+          Program *prog = g_obs_compile(sf_1->path, &imp_hash, &nimp);
+          if (prog != NULL) {
+            for (int i = 0; i < prog->nprotos; i++) {
+              Proto *pq = prog->protos[i];
+              if ((pq != NULL) && (pq->dbg != NULL) && (pq->dbg->code_hash != (uint64_t)0)) {
+                uint32_t h = (uint32_t)2166136261.0;
+                const char *p = pq->name;
+                while (*p != 0) {
+                  h = (h ^ (uint32_t)(uint8_t)*p) * (uint32_t)16777619;
+                  p = p + 1;
+                }
+                U64U64Map_put(&g_obs.body_hashes, h, pq->dbg->code_hash);
+              }
+            }
+            if ((prog->entry != NULL) && (prog->entry->dbg != NULL)) {
+              top_hash = prog->entry->dbg->code_hash;
+            }
+            int _ = qir_pe_check_obs(prog, fid_2);
+            (void)_;
+          }
+          t_unwind = unw_2.prev;
+          g_obs.active = 0;
+          g_obs.fn_rec = 0;
+          diag_end_collect();
+          asm_pop_unit();
+          uint16_t fdv = fid_2;
+          uint64_t ihv = imp_hash;
+          uint64_t thv = top_hash;
+          int32_t idx = -1;
+          int32_t *found_1 = ModMap_get_ptr(&g_obs.mod_idx, fdv);
+          if (found_1 != NULL) {
+            idx = found_1[0];
+            ModSnap *m = &g_obs.mods.data[idx];
+            m->diags.len = (int32_t)0;
+            m->refs.len = (int32_t)0;
+            m->facts.len = (int32_t)0;
+            m->holes.len = (int32_t)0;
+            m->symbols.len = (int32_t)0;
+          } else {
+            ModSnap m = {0};
+            m.diags = ObsDiagVec_new(-1, 16);
+            m.refs = ObsRefVec_new(-1, 64);
+            m.facts = ObsFactVec_new(-1, 64);
+            m.holes = ObsHoleVec_new(-1, 32);
+            m.symbols = ObsSymVec_new(-1, 32);
+            idx = g_obs.mods.len;
+            ModSnapVec_push(&g_obs.mods, m);
+            ModMap_put(&g_obs.mod_idx, fdv, idx);
+          }
+          ModSnap *m = &g_obs.mods.data[idx];
+          m->file_id = fdv;
+          m->valid = (uint8_t)1;
+          m->file_rev = rev;
+          m->cursor_off = cfv;
+          m->src_epoch = src_epoch();
+          m->imports_hash = ihv;
+          m->top_code_hash = thv;
+          for (int i = 0; i < diag_count(); i++) {
+            const Diag *d = diag_at(i);
+            if (d != NULL) {
+              ObsDiagVec_push(&m->diags, (ObsDiag){ .sev = d->sev, .kind = d->kind, .line_hint = d->line_hint, .span = d->span, .gen_span = d->gen_span, .note_span = d->note_span, .msg = d->msg, .note_msg = d->note_msg });
+            }
+          }
+          for (int32_t i = (int32_t)0; i < g_obs.cur_refs.len; i++) {
+            ObsRefVec_push(&m->refs, g_obs.cur_refs.data[i]);
+          }
+          for (int32_t i = (int32_t)0; i < g_obs.cur_facts.len; i++) {
+            ObsFactVec_push(&m->facts, g_obs.cur_facts.data[i]);
+          }
+          for (int32_t i = (int32_t)0; i < g_obs.cur_holes.len; i++) {
+            ObsHoleVec_push(&m->holes, g_obs.cur_holes.data[i]);
+          }
+          for (int32_t i = (int32_t)0; i < g_obs.cur_syms.len; i++) {
+            ObsSymVec_push(&m->symbols, g_obs.cur_syms.data[i]);
+          }
+          res = m;
+        }
+      }
+      ModSnap *ms = res;
+      if (ms != NULL) {
+        uint64_t target = (uint64_t)0;
+        uint32_t best_len = ~0u;
+        for (int32_t i = (int32_t)0; i < ms->refs.len; i++) {
+          ObsRef *rf = &ms->refs.data[i];
+          uint64_t spv = (uint64_t)rf->use_span;
+          uint16_t fv = (uint16_t)fid;
+          uint32_t ov = (uint32_t)off;
+          int ok = 0;
+          if ((spv != (uint64_t)0) && (SPAN_FILE((uint64_t)spv) == fv)) {
+            uint32_t so = SPAN_OFF((uint64_t)spv);
+            uint32_t sl = (uint32_t)SPAN_LEN((uint64_t)spv);
+            uint32_t hi = so + ((sl > (uint32_t)0) ? sl : (uint32_t)1);
+            ok = (int)((ov >= so) && (ov <= hi));
+          }
+          if ((rf->sym != (uint32_t)0) && (rf->def_span != (uint64_t)0) && (ok != 0)) {
+            uint32_t ln_1 = (uint32_t)SPAN_LEN((uint64_t)rf->use_span);
+            if (ln_1 <= best_len) {
+              best_len = ln_1;
+              target = rf->def_span;
+            }
+          }
+        }
+        if (target == (uint64_t)0) {
+          for (int32_t i = (int32_t)0; i < ms->symbols.len; i++) {
+            uint64_t spv = (uint64_t)ms->symbols.data[i].span;
+            uint16_t fv = (uint16_t)fid;
+            uint32_t ov = (uint32_t)off;
+            int ok = 0;
+            if ((spv != (uint64_t)0) && (SPAN_FILE((uint64_t)spv) == fv)) {
+              uint32_t so = SPAN_OFF((uint64_t)spv);
+              uint32_t sl = (uint32_t)SPAN_LEN((uint64_t)spv);
+              uint32_t hi = so + ((sl > (uint32_t)0) ? sl : (uint32_t)1);
+              ok = (int)((ov >= so) && (ov <= hi));
+            }
+            if (ok != 0) {
+              target = ms->symbols.data[i].span;
+              break;
+            }
+          }
+        }
+        if (target != (uint64_t)0) {
+          CStackMark mark = cstk_mark(0);
+          ObsDepVec seen_sp = ObsDepVec_new(0, 16);
+          for (int32_t i = (int32_t)0; i < g_obs.mods.len; i++) {
+            ModSnap *m = &g_obs.mods.data[i];
+            const SrcFile *msf = src_get(m->file_id);
+            if ((m->valid == (uint8_t)0) || (msf == NULL) || (msf->data == NULL)) {
+              continue;
+            }
+            for (int32_t i_1 = (int32_t)0; i_1 < m->refs.len; i_1++) {
+              ObsRef *rf = &m->refs.data[i_1];
+              if (rf->def_span == target) {
+                int dup = 0;
+                for (int32_t i_2 = (int32_t)0; i_2 < seen_sp.len; i_2++) {
+                  if (seen_sp.data[i_2].id == rf->use_span) {
+                    dup = 1;
+                    break;
+                  }
+                }
+                if (dup != 0) {
+                  continue;
+                }
+                ObsDepVec_push(&seen_sp, (ObsDep){ .kind = (uint8_t)0, .id = rf->use_span, .sym = (uint32_t)0, .fp = (uint64_t)0 });
+                ObjTable *t = table_new_unrooted();
+                pins[1] = MKPTR(t);
+                uint64_t spv = rf->use_span;
+                GcRoots *rv = &gr;
+                uint32_t ln_1 = (uint32_t)0;
+                uint32_t cl_1 = (uint32_t)0;
+                uint32_t ecl = (uint32_t)0;
+                const char *fpath = span_resolve(spv, &ln_1, &cl_1, &ecl);
+                const char *sv = (const char *)fpath;
+                const char *p = (sv != NULL) ? sv : (const char *)"";
+                vm_set_field(t, "file", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
+                vm_set_field(t, "line", MKINT((int32_t)(int32_t)ln_1));
+                vm_set_field(t, "col", MKINT((int32_t)(int32_t)cl_1));
+                vm_set_field(t, "end_line", MKINT((int32_t)(int32_t)ln_1));
+                vm_set_field(t, "end_col", MKINT((int32_t)(int32_t)ecl));
+                vm_set_field(t, "is_def", MKBOOL((rf->kind == (uint8_t)OK_DEF) || (rf->use_span == target)));
+                grow_push_raw(pins[0], pins[1], &gr);
+                pins[1] = V_NIL;
+              }
+            }
+          }
+          cstk_rewind(0, mark);
+        }
+      }
+      t_unwind = unw_1.prev;
+      pthread_mutex_unlock(mp);
+      t_unwind = unw.prev;
+      gc_pop_roots();
+    } else {
+      if (g0 != NULL) {
+        gc_push_roots(g0);
+        UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)g0 };
+        t_unwind = &unw;
+        const char *path = (const char *)((ObjGrow *)AS_PTR(a[0]))->data;
+        uint16_t fid = (uint16_t)0;
+        int32_t ln = AS_INT(a[1]);
+        int32_t cl = AS_INT(a[2]);
+        uint16_t *ofp = &fid;
+        uint16_t fid_1 = src_intern_path(path);
+        const SrcFile *sf = (fid_1 != (uint16_t)0) ? src_get(fid_1) : NULL;
+        if ((sf == NULL) || (sf->data == NULL)) {
+          uint16_t dfid = src_load_disk(path);
+          if (dfid != (uint16_t)0) {
+            fid_1 = dfid;
+          }
+        }
+        if (ofp != NULL) {
+          ofp[0] = fid_1;
+        }
+        uint32_t off = src_pos_to_off(fid_1, (uint32_t)ln, (uint32_t)cl);
+        pins[0] = MKPTR(grow_new((uint8_t)GK_VAL, 8, NULL, &gr));
+        pthread_mutex_t *mp = &g_obs_mu;
+        pthread_mutex_lock(mp);
+        UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+        t_unwind = &unw_1;
+        uint32_t cfv = (uint32_t)~0u;
+        if (g_obs.inited == 0) {
+          g_obs.inited = 1;
+          g_obs.bytes = ObsBytes_new(-1);
+          g_obs.origins = OriginMap_new(-1, (int32_t)256);
+          g_obs.env_fps = U32U64Map_new(-1, (int32_t)128);
+          g_obs.fld_fps = FieldFpMap_new(-1, (int32_t)256);
+          g_obs.body_hashes = U64U64Map_new(-1, (int32_t)128);
+          g_obs.mods = ModSnapVec_new(-1, 16);
+          g_obs.mod_idx = ModMap_new(-1, (int32_t)16);
+          g_obs.fn_entries = FnCacheVec_new(-1, 64);
+          g_obs.fn_idx = FnCacheMap_new(-1, (int32_t)64);
+          g_obs.cur_refs = ObsRefVec_new(-1, 256);
+          g_obs.cur_facts = ObsFactVec_new(-1, 256);
+          g_obs.cur_holes = ObsHoleVec_new(-1, 64);
+          g_obs.cur_syms = ObsSymVec_new(-1, 64);
+          g_obs.fn_deps = ObsDepVec_new(-1, 32);
+          g_obs.fn_refs = ObsRefVec_new(-1, 64);
+          g_obs.fn_facts = ObsFactVec_new(-1, 64);
+          g_obs.fn_holes = ObsHoleVec_new(-1, 32);
+        }
+        ModSnap *res = NULL;
+        uint16_t fid_2 = src_intern_path(path);
+        const SrcFile *sf_1 = (fid_2 != (uint16_t)0) ? src_get(fid_2) : NULL;
+        if ((sf_1 == NULL) || (sf_1->data == NULL)) {
+          uint16_t dfid = src_load_disk(path);
+          if (dfid != (uint16_t)0) {
+            fid_2 = dfid;
+            sf_1 = src_get(fid_2);
+          }
+        }
+        if ((fid_2 != (uint16_t)0) && (sf_1 != NULL) && (sf_1->data != NULL)) {
+          uint32_t rev = sf_1->rev;
+          uint64_t ep = src_epoch();
+          int32_t *found = ModMap_get_ptr(&g_obs.mod_idx, fid_2);
+          int hit = 0;
+          if (found != NULL) {
+            ModSnap *ms = &g_obs.mods.data[found[0]];
+            if ((ms->valid != (uint8_t)0) && (ms->file_rev == rev) && (ms->src_epoch == ep)) {
+              g_obs.top_hits = g_obs.top_hits + (uint64_t)1;
+              res = ms;
+              hit = 1;
+            }
+          }
+          if ((hit == 0) && (g_obs_compile != NULL)) {
+            g_obs.top_misses = g_obs.top_misses + (uint64_t)1;
+            uint64_t imp_hash = (uint64_t)0;
+            uint64_t top_hash = (uint64_t)0;
+            uint32_t nimp = (uint32_t)0;
+            g_obs.cur_refs.len = (int32_t)0;
+            g_obs.cur_facts.len = (int32_t)0;
+            g_obs.cur_holes.len = (int32_t)0;
+            g_obs.cur_syms.len = (int32_t)0;
+            OriginMap_clear(&g_obs.origins);
+            U32U64Map_clear(&g_obs.env_fps);
+            FieldFpMap_clear(&g_obs.fld_fps);
+            U64U64Map_clear(&g_obs.body_hashes);
+            g_obs.fn_rec = 0;
+            asm_push_unit();
+            UnwindNode unw_2 = { .prev = t_unwind, .kind = (uint8_t)UNW_FREE, .arg = (void *)NULL };
+            t_unwind = &unw_2;
+            g_obs.active = 1;
+            g_obs.cursor_fid = fid_2;
+            g_obs.cursor_off = cfv;
+            diag_begin_collect();
+            Program *prog = g_obs_compile(sf_1->path, &imp_hash, &nimp);
+            if (prog != NULL) {
+              for (int i = 0; i < prog->nprotos; i++) {
+                Proto *pq = prog->protos[i];
+                if ((pq != NULL) && (pq->dbg != NULL) && (pq->dbg->code_hash != (uint64_t)0)) {
+                  uint32_t h = (uint32_t)2166136261.0;
+                  const char *p = pq->name;
+                  while (*p != 0) {
+                    h = (h ^ (uint32_t)(uint8_t)*p) * (uint32_t)16777619;
+                    p = p + 1;
+                  }
+                  U64U64Map_put(&g_obs.body_hashes, h, pq->dbg->code_hash);
+                }
+              }
+              if ((prog->entry != NULL) && (prog->entry->dbg != NULL)) {
+                top_hash = prog->entry->dbg->code_hash;
+              }
+              int _ = qir_pe_check_obs(prog, fid_2);
+              (void)_;
+            }
+            t_unwind = unw_2.prev;
+            g_obs.active = 0;
+            g_obs.fn_rec = 0;
+            diag_end_collect();
+            asm_pop_unit();
+            uint16_t fdv = fid_2;
+            uint64_t ihv = imp_hash;
+            uint64_t thv = top_hash;
+            int32_t idx = -1;
+            int32_t *found_1 = ModMap_get_ptr(&g_obs.mod_idx, fdv);
+            if (found_1 != NULL) {
+              idx = found_1[0];
+              ModSnap *m = &g_obs.mods.data[idx];
+              m->diags.len = (int32_t)0;
+              m->refs.len = (int32_t)0;
+              m->facts.len = (int32_t)0;
+              m->holes.len = (int32_t)0;
+              m->symbols.len = (int32_t)0;
+            } else {
+              ModSnap m = {0};
+              m.diags = ObsDiagVec_new(-1, 16);
+              m.refs = ObsRefVec_new(-1, 64);
+              m.facts = ObsFactVec_new(-1, 64);
+              m.holes = ObsHoleVec_new(-1, 32);
+              m.symbols = ObsSymVec_new(-1, 32);
+              idx = g_obs.mods.len;
+              ModSnapVec_push(&g_obs.mods, m);
+              ModMap_put(&g_obs.mod_idx, fdv, idx);
+            }
+            ModSnap *m = &g_obs.mods.data[idx];
+            m->file_id = fdv;
+            m->valid = (uint8_t)1;
+            m->file_rev = rev;
+            m->cursor_off = cfv;
+            m->src_epoch = src_epoch();
+            m->imports_hash = ihv;
+            m->top_code_hash = thv;
+            for (int i = 0; i < diag_count(); i++) {
+              const Diag *d = diag_at(i);
+              if (d != NULL) {
+                ObsDiagVec_push(&m->diags, (ObsDiag){ .sev = d->sev, .kind = d->kind, .line_hint = d->line_hint, .span = d->span, .gen_span = d->gen_span, .note_span = d->note_span, .msg = d->msg, .note_msg = d->note_msg });
+              }
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_refs.len; i++) {
+              ObsRefVec_push(&m->refs, g_obs.cur_refs.data[i]);
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_facts.len; i++) {
+              ObsFactVec_push(&m->facts, g_obs.cur_facts.data[i]);
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_holes.len; i++) {
+              ObsHoleVec_push(&m->holes, g_obs.cur_holes.data[i]);
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_syms.len; i++) {
+              ObsSymVec_push(&m->symbols, g_obs.cur_syms.data[i]);
+            }
+            res = m;
+          }
+        }
+        ModSnap *ms = res;
+        if (ms != NULL) {
+          uint64_t target = (uint64_t)0;
+          uint32_t best_len = ~0u;
+          for (int32_t i = (int32_t)0; i < ms->refs.len; i++) {
+            ObsRef *rf = &ms->refs.data[i];
+            uint64_t spv = (uint64_t)rf->use_span;
+            uint16_t fv = (uint16_t)fid;
+            uint32_t ov = (uint32_t)off;
+            int ok = 0;
+            if ((spv != (uint64_t)0) && (SPAN_FILE((uint64_t)spv) == fv)) {
+              uint32_t so = SPAN_OFF((uint64_t)spv);
+              uint32_t sl = (uint32_t)SPAN_LEN((uint64_t)spv);
+              uint32_t hi = so + ((sl > (uint32_t)0) ? sl : (uint32_t)1);
+              ok = (int)((ov >= so) && (ov <= hi));
+            }
+            if ((rf->sym != (uint32_t)0) && (rf->def_span != (uint64_t)0) && (ok != 0)) {
+              uint32_t ln_1 = (uint32_t)SPAN_LEN((uint64_t)rf->use_span);
+              if (ln_1 <= best_len) {
+                best_len = ln_1;
+                target = rf->def_span;
+              }
+            }
+          }
+          if (target == (uint64_t)0) {
+            for (int32_t i = (int32_t)0; i < ms->symbols.len; i++) {
+              uint64_t spv = (uint64_t)ms->symbols.data[i].span;
+              uint16_t fv = (uint16_t)fid;
+              uint32_t ov = (uint32_t)off;
+              int ok = 0;
+              if ((spv != (uint64_t)0) && (SPAN_FILE((uint64_t)spv) == fv)) {
+                uint32_t so = SPAN_OFF((uint64_t)spv);
+                uint32_t sl = (uint32_t)SPAN_LEN((uint64_t)spv);
+                uint32_t hi = so + ((sl > (uint32_t)0) ? sl : (uint32_t)1);
+                ok = (int)((ov >= so) && (ov <= hi));
+              }
+              if (ok != 0) {
+                target = ms->symbols.data[i].span;
                 break;
               }
             }
           }
-          if (dup == 0) {
-            for (int32_t i_1 = (int32_t)0; i_1 < i; i_1++) {
-              ObsSymbol *p = &ms->symbols.data[i_1];
-              if ((p->parent_span == (uint64_t)0) && (strcmp(p->name, s->name) == 0)) {
-                dup = 1;
+          if (target != (uint64_t)0) {
+            CStackMark mark = cstk_mark(0);
+            ObsDepVec seen_sp = ObsDepVec_new(0, 16);
+            for (int32_t i = (int32_t)0; i < g_obs.mods.len; i++) {
+              ModSnap *m = &g_obs.mods.data[i];
+              const SrcFile *msf = src_get(m->file_id);
+              if ((m->valid == (uint8_t)0) || (msf == NULL) || (msf->data == NULL)) {
+                continue;
+              }
+              for (int32_t i_1 = (int32_t)0; i_1 < m->refs.len; i_1++) {
+                ObsRef *rf = &m->refs.data[i_1];
+                if (rf->def_span == target) {
+                  int dup = 0;
+                  for (int32_t i_2 = (int32_t)0; i_2 < seen_sp.len; i_2++) {
+                    if (seen_sp.data[i_2].id == rf->use_span) {
+                      dup = 1;
+                      break;
+                    }
+                  }
+                  if (dup != 0) {
+                    continue;
+                  }
+                  ObsDepVec_push(&seen_sp, (ObsDep){ .kind = (uint8_t)0, .id = rf->use_span, .sym = (uint32_t)0, .fp = (uint64_t)0 });
+                  ObjTable *t = table_new_unrooted();
+                  pins[1] = MKPTR(t);
+                  uint64_t spv = rf->use_span;
+                  GcRoots *rv = &gr;
+                  uint32_t ln_1 = (uint32_t)0;
+                  uint32_t cl_1 = (uint32_t)0;
+                  uint32_t ecl = (uint32_t)0;
+                  const char *fpath = span_resolve(spv, &ln_1, &cl_1, &ecl);
+                  const char *sv = (const char *)fpath;
+                  const char *p = (sv != NULL) ? sv : (const char *)"";
+                  vm_set_field(t, "file", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
+                  vm_set_field(t, "line", MKINT((int32_t)(int32_t)ln_1));
+                  vm_set_field(t, "col", MKINT((int32_t)(int32_t)cl_1));
+                  vm_set_field(t, "end_line", MKINT((int32_t)(int32_t)ln_1));
+                  vm_set_field(t, "end_col", MKINT((int32_t)(int32_t)ecl));
+                  vm_set_field(t, "is_def", MKBOOL((rf->kind == (uint8_t)OK_DEF) || (rf->use_span == target)));
+                  grow_push_raw(pins[0], pins[1], &gr);
+                  pins[1] = V_NIL;
+                }
+              }
+            }
+            cstk_rewind(0, mark);
+          }
+        }
+        t_unwind = unw_1.prev;
+        pthread_mutex_unlock(mp);
+        t_unwind = unw.prev;
+        gc_pop_roots();
+      } else {
+        const char *path = (const char *)((ObjGrow *)AS_PTR(a[0]))->data;
+        uint16_t fid = (uint16_t)0;
+        int32_t ln = AS_INT(a[1]);
+        int32_t cl = AS_INT(a[2]);
+        uint16_t *ofp = &fid;
+        uint16_t fid_1 = src_intern_path(path);
+        const SrcFile *sf = (fid_1 != (uint16_t)0) ? src_get(fid_1) : NULL;
+        if ((sf == NULL) || (sf->data == NULL)) {
+          uint16_t dfid = src_load_disk(path);
+          if (dfid != (uint16_t)0) {
+            fid_1 = dfid;
+          }
+        }
+        if (ofp != NULL) {
+          ofp[0] = fid_1;
+        }
+        uint32_t off = src_pos_to_off(fid_1, (uint32_t)ln, (uint32_t)cl);
+        pins[0] = MKPTR(grow_new((uint8_t)GK_VAL, 8, NULL, &gr));
+        pthread_mutex_t *mp = &g_obs_mu;
+        pthread_mutex_lock(mp);
+        UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+        t_unwind = &unw;
+        uint32_t cfv = (uint32_t)~0u;
+        if (g_obs.inited == 0) {
+          g_obs.inited = 1;
+          g_obs.bytes = ObsBytes_new(-1);
+          g_obs.origins = OriginMap_new(-1, (int32_t)256);
+          g_obs.env_fps = U32U64Map_new(-1, (int32_t)128);
+          g_obs.fld_fps = FieldFpMap_new(-1, (int32_t)256);
+          g_obs.body_hashes = U64U64Map_new(-1, (int32_t)128);
+          g_obs.mods = ModSnapVec_new(-1, 16);
+          g_obs.mod_idx = ModMap_new(-1, (int32_t)16);
+          g_obs.fn_entries = FnCacheVec_new(-1, 64);
+          g_obs.fn_idx = FnCacheMap_new(-1, (int32_t)64);
+          g_obs.cur_refs = ObsRefVec_new(-1, 256);
+          g_obs.cur_facts = ObsFactVec_new(-1, 256);
+          g_obs.cur_holes = ObsHoleVec_new(-1, 64);
+          g_obs.cur_syms = ObsSymVec_new(-1, 64);
+          g_obs.fn_deps = ObsDepVec_new(-1, 32);
+          g_obs.fn_refs = ObsRefVec_new(-1, 64);
+          g_obs.fn_facts = ObsFactVec_new(-1, 64);
+          g_obs.fn_holes = ObsHoleVec_new(-1, 32);
+        }
+        ModSnap *res = NULL;
+        uint16_t fid_2 = src_intern_path(path);
+        const SrcFile *sf_1 = (fid_2 != (uint16_t)0) ? src_get(fid_2) : NULL;
+        if ((sf_1 == NULL) || (sf_1->data == NULL)) {
+          uint16_t dfid = src_load_disk(path);
+          if (dfid != (uint16_t)0) {
+            fid_2 = dfid;
+            sf_1 = src_get(fid_2);
+          }
+        }
+        if ((fid_2 != (uint16_t)0) && (sf_1 != NULL) && (sf_1->data != NULL)) {
+          uint32_t rev = sf_1->rev;
+          uint64_t ep = src_epoch();
+          int32_t *found = ModMap_get_ptr(&g_obs.mod_idx, fid_2);
+          int hit = 0;
+          if (found != NULL) {
+            ModSnap *ms = &g_obs.mods.data[found[0]];
+            if ((ms->valid != (uint8_t)0) && (ms->file_rev == rev) && (ms->src_epoch == ep)) {
+              g_obs.top_hits = g_obs.top_hits + (uint64_t)1;
+              res = ms;
+              hit = 1;
+            }
+          }
+          if ((hit == 0) && (g_obs_compile != NULL)) {
+            g_obs.top_misses = g_obs.top_misses + (uint64_t)1;
+            uint64_t imp_hash = (uint64_t)0;
+            uint64_t top_hash = (uint64_t)0;
+            uint32_t nimp = (uint32_t)0;
+            g_obs.cur_refs.len = (int32_t)0;
+            g_obs.cur_facts.len = (int32_t)0;
+            g_obs.cur_holes.len = (int32_t)0;
+            g_obs.cur_syms.len = (int32_t)0;
+            OriginMap_clear(&g_obs.origins);
+            U32U64Map_clear(&g_obs.env_fps);
+            FieldFpMap_clear(&g_obs.fld_fps);
+            U64U64Map_clear(&g_obs.body_hashes);
+            g_obs.fn_rec = 0;
+            asm_push_unit();
+            UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_FREE, .arg = (void *)NULL };
+            t_unwind = &unw_1;
+            g_obs.active = 1;
+            g_obs.cursor_fid = fid_2;
+            g_obs.cursor_off = cfv;
+            diag_begin_collect();
+            Program *prog = g_obs_compile(sf_1->path, &imp_hash, &nimp);
+            if (prog != NULL) {
+              for (int i = 0; i < prog->nprotos; i++) {
+                Proto *pq = prog->protos[i];
+                if ((pq != NULL) && (pq->dbg != NULL) && (pq->dbg->code_hash != (uint64_t)0)) {
+                  uint32_t h = (uint32_t)2166136261.0;
+                  const char *p = pq->name;
+                  while (*p != 0) {
+                    h = (h ^ (uint32_t)(uint8_t)*p) * (uint32_t)16777619;
+                    p = p + 1;
+                  }
+                  U64U64Map_put(&g_obs.body_hashes, h, pq->dbg->code_hash);
+                }
+              }
+              if ((prog->entry != NULL) && (prog->entry->dbg != NULL)) {
+                top_hash = prog->entry->dbg->code_hash;
+              }
+              int _ = qir_pe_check_obs(prog, fid_2);
+              (void)_;
+            }
+            t_unwind = unw_1.prev;
+            g_obs.active = 0;
+            g_obs.fn_rec = 0;
+            diag_end_collect();
+            asm_pop_unit();
+            uint16_t fdv = fid_2;
+            uint64_t ihv = imp_hash;
+            uint64_t thv = top_hash;
+            int32_t idx = -1;
+            int32_t *found_1 = ModMap_get_ptr(&g_obs.mod_idx, fdv);
+            if (found_1 != NULL) {
+              idx = found_1[0];
+              ModSnap *m = &g_obs.mods.data[idx];
+              m->diags.len = (int32_t)0;
+              m->refs.len = (int32_t)0;
+              m->facts.len = (int32_t)0;
+              m->holes.len = (int32_t)0;
+              m->symbols.len = (int32_t)0;
+            } else {
+              ModSnap m = {0};
+              m.diags = ObsDiagVec_new(-1, 16);
+              m.refs = ObsRefVec_new(-1, 64);
+              m.facts = ObsFactVec_new(-1, 64);
+              m.holes = ObsHoleVec_new(-1, 32);
+              m.symbols = ObsSymVec_new(-1, 32);
+              idx = g_obs.mods.len;
+              ModSnapVec_push(&g_obs.mods, m);
+              ModMap_put(&g_obs.mod_idx, fdv, idx);
+            }
+            ModSnap *m = &g_obs.mods.data[idx];
+            m->file_id = fdv;
+            m->valid = (uint8_t)1;
+            m->file_rev = rev;
+            m->cursor_off = cfv;
+            m->src_epoch = src_epoch();
+            m->imports_hash = ihv;
+            m->top_code_hash = thv;
+            for (int i = 0; i < diag_count(); i++) {
+              const Diag *d = diag_at(i);
+              if (d != NULL) {
+                ObsDiagVec_push(&m->diags, (ObsDiag){ .sev = d->sev, .kind = d->kind, .line_hint = d->line_hint, .span = d->span, .gen_span = d->gen_span, .note_span = d->note_span, .msg = d->msg, .note_msg = d->note_msg });
+              }
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_refs.len; i++) {
+              ObsRefVec_push(&m->refs, g_obs.cur_refs.data[i]);
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_facts.len; i++) {
+              ObsFactVec_push(&m->facts, g_obs.cur_facts.data[i]);
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_holes.len; i++) {
+              ObsHoleVec_push(&m->holes, g_obs.cur_holes.data[i]);
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_syms.len; i++) {
+              ObsSymVec_push(&m->symbols, g_obs.cur_syms.data[i]);
+            }
+            res = m;
+          }
+        }
+        ModSnap *ms = res;
+        if (ms != NULL) {
+          uint64_t target = (uint64_t)0;
+          uint32_t best_len = ~0u;
+          for (int32_t i = (int32_t)0; i < ms->refs.len; i++) {
+            ObsRef *rf = &ms->refs.data[i];
+            uint64_t spv = (uint64_t)rf->use_span;
+            uint16_t fv = (uint16_t)fid;
+            uint32_t ov = (uint32_t)off;
+            int ok = 0;
+            if ((spv != (uint64_t)0) && (SPAN_FILE((uint64_t)spv) == fv)) {
+              uint32_t so = SPAN_OFF((uint64_t)spv);
+              uint32_t sl = (uint32_t)SPAN_LEN((uint64_t)spv);
+              uint32_t hi = so + ((sl > (uint32_t)0) ? sl : (uint32_t)1);
+              ok = (int)((ov >= so) && (ov <= hi));
+            }
+            if ((rf->sym != (uint32_t)0) && (rf->def_span != (uint64_t)0) && (ok != 0)) {
+              uint32_t ln_1 = (uint32_t)SPAN_LEN((uint64_t)rf->use_span);
+              if (ln_1 <= best_len) {
+                best_len = ln_1;
+                target = rf->def_span;
+              }
+            }
+          }
+          if (target == (uint64_t)0) {
+            for (int32_t i = (int32_t)0; i < ms->symbols.len; i++) {
+              uint64_t spv = (uint64_t)ms->symbols.data[i].span;
+              uint16_t fv = (uint16_t)fid;
+              uint32_t ov = (uint32_t)off;
+              int ok = 0;
+              if ((spv != (uint64_t)0) && (SPAN_FILE((uint64_t)spv) == fv)) {
+                uint32_t so = SPAN_OFF((uint64_t)spv);
+                uint32_t sl = (uint32_t)SPAN_LEN((uint64_t)spv);
+                uint32_t hi = so + ((sl > (uint32_t)0) ? sl : (uint32_t)1);
+                ok = (int)((ov >= so) && (ov <= hi));
+              }
+              if (ok != 0) {
+                target = ms->symbols.data[i].span;
                 break;
               }
             }
           }
-          if (dup != 0) {
+          if (target != (uint64_t)0) {
+            CStackMark mark = cstk_mark(0);
+            ObsDepVec seen_sp = ObsDepVec_new(0, 16);
+            for (int32_t i = (int32_t)0; i < g_obs.mods.len; i++) {
+              ModSnap *m = &g_obs.mods.data[i];
+              const SrcFile *msf = src_get(m->file_id);
+              if ((m->valid == (uint8_t)0) || (msf == NULL) || (msf->data == NULL)) {
+                continue;
+              }
+              for (int32_t i_1 = (int32_t)0; i_1 < m->refs.len; i_1++) {
+                ObsRef *rf = &m->refs.data[i_1];
+                if (rf->def_span == target) {
+                  int dup = 0;
+                  for (int32_t i_2 = (int32_t)0; i_2 < seen_sp.len; i_2++) {
+                    if (seen_sp.data[i_2].id == rf->use_span) {
+                      dup = 1;
+                      break;
+                    }
+                  }
+                  if (dup != 0) {
+                    continue;
+                  }
+                  ObsDepVec_push(&seen_sp, (ObsDep){ .kind = (uint8_t)0, .id = rf->use_span, .sym = (uint32_t)0, .fp = (uint64_t)0 });
+                  ObjTable *t = table_new_unrooted();
+                  pins[1] = MKPTR(t);
+                  uint64_t spv = rf->use_span;
+                  GcRoots *rv = &gr;
+                  uint32_t ln_1 = (uint32_t)0;
+                  uint32_t cl_1 = (uint32_t)0;
+                  uint32_t ecl = (uint32_t)0;
+                  const char *fpath = span_resolve(spv, &ln_1, &cl_1, &ecl);
+                  const char *sv = (const char *)fpath;
+                  const char *p = (sv != NULL) ? sv : (const char *)"";
+                  vm_set_field(t, "file", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
+                  vm_set_field(t, "line", MKINT((int32_t)(int32_t)ln_1));
+                  vm_set_field(t, "col", MKINT((int32_t)(int32_t)cl_1));
+                  vm_set_field(t, "end_line", MKINT((int32_t)(int32_t)ln_1));
+                  vm_set_field(t, "end_col", MKINT((int32_t)(int32_t)ecl));
+                  vm_set_field(t, "is_def", MKBOOL((rf->kind == (uint8_t)OK_DEF) || (rf->use_span == target)));
+                  grow_push_raw(pins[0], pins[1], &gr);
+                  pins[1] = V_NIL;
+                }
+              }
+            }
+            cstk_rewind(0, mark);
+          }
+        }
+        t_unwind = unw.prev;
+        pthread_mutex_unlock(mp);
+      }
+    }
+  }
+  return pins[0];
+}
+
+static Val obs_symbols_fn(Val *a, int n, GcRoots *r) {
+  if ((n < 1) || !(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(a[0]))->h.aux & 255u) == GK_U8))) {
+    vm_error("@.obs.symbols expects (path: str)");
+  }
+  Val pins[2] = { V_NIL, V_NIL };
+  GcRoots gr = { .regs = pins, .mask = (uint32_t)3, .fp = NULL, .extent = (uint32_t)0, .rawmask = (uint32_t)0, .prev = NULL };
+  GcRoots *r0 = r;
+  GcRoots *g0 = &gr;
+  if ((r0 != NULL) && (g0 != NULL)) {
+    gc_push_roots(r0);
+    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r0 };
+    t_unwind = &unw;
+    gc_push_roots(g0);
+    UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)g0 };
+    t_unwind = &unw_1;
+    const char *path = (const char *)((ObjGrow *)AS_PTR(a[0]))->data;
+    pins[0] = MKPTR(grow_new((uint8_t)GK_VAL, 8, NULL, &gr));
+    pthread_mutex_t *mp = &g_obs_mu;
+    pthread_mutex_lock(mp);
+    UnwindNode unw_2 = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+    t_unwind = &unw_2;
+    uint32_t cfv = (uint32_t)~0u;
+    if (g_obs.inited == 0) {
+      g_obs.inited = 1;
+      g_obs.bytes = ObsBytes_new(-1);
+      g_obs.origins = OriginMap_new(-1, (int32_t)256);
+      g_obs.env_fps = U32U64Map_new(-1, (int32_t)128);
+      g_obs.fld_fps = FieldFpMap_new(-1, (int32_t)256);
+      g_obs.body_hashes = U64U64Map_new(-1, (int32_t)128);
+      g_obs.mods = ModSnapVec_new(-1, 16);
+      g_obs.mod_idx = ModMap_new(-1, (int32_t)16);
+      g_obs.fn_entries = FnCacheVec_new(-1, 64);
+      g_obs.fn_idx = FnCacheMap_new(-1, (int32_t)64);
+      g_obs.cur_refs = ObsRefVec_new(-1, 256);
+      g_obs.cur_facts = ObsFactVec_new(-1, 256);
+      g_obs.cur_holes = ObsHoleVec_new(-1, 64);
+      g_obs.cur_syms = ObsSymVec_new(-1, 64);
+      g_obs.fn_deps = ObsDepVec_new(-1, 32);
+      g_obs.fn_refs = ObsRefVec_new(-1, 64);
+      g_obs.fn_facts = ObsFactVec_new(-1, 64);
+      g_obs.fn_holes = ObsHoleVec_new(-1, 32);
+    }
+    ModSnap *res = NULL;
+    uint16_t fid = src_intern_path(path);
+    const SrcFile *sf = (fid != (uint16_t)0) ? src_get(fid) : NULL;
+    if ((sf == NULL) || (sf->data == NULL)) {
+      uint16_t dfid = src_load_disk(path);
+      if (dfid != (uint16_t)0) {
+        fid = dfid;
+        sf = src_get(fid);
+      }
+    }
+    if ((fid != (uint16_t)0) && (sf != NULL) && (sf->data != NULL)) {
+      uint32_t rev = sf->rev;
+      uint64_t ep = src_epoch();
+      int32_t *found = ModMap_get_ptr(&g_obs.mod_idx, fid);
+      int hit = 0;
+      if (found != NULL) {
+        ModSnap *ms = &g_obs.mods.data[found[0]];
+        if ((ms->valid != (uint8_t)0) && (ms->file_rev == rev) && (ms->src_epoch == ep)) {
+          g_obs.top_hits = g_obs.top_hits + (uint64_t)1;
+          res = ms;
+          hit = 1;
+        }
+      }
+      if ((hit == 0) && (g_obs_compile != NULL)) {
+        g_obs.top_misses = g_obs.top_misses + (uint64_t)1;
+        uint64_t imp_hash = (uint64_t)0;
+        uint64_t top_hash = (uint64_t)0;
+        uint32_t nimp = (uint32_t)0;
+        g_obs.cur_refs.len = (int32_t)0;
+        g_obs.cur_facts.len = (int32_t)0;
+        g_obs.cur_holes.len = (int32_t)0;
+        g_obs.cur_syms.len = (int32_t)0;
+        OriginMap_clear(&g_obs.origins);
+        U32U64Map_clear(&g_obs.env_fps);
+        FieldFpMap_clear(&g_obs.fld_fps);
+        U64U64Map_clear(&g_obs.body_hashes);
+        g_obs.fn_rec = 0;
+        asm_push_unit();
+        UnwindNode unw_3 = { .prev = t_unwind, .kind = (uint8_t)UNW_FREE, .arg = (void *)NULL };
+        t_unwind = &unw_3;
+        g_obs.active = 1;
+        g_obs.cursor_fid = fid;
+        g_obs.cursor_off = cfv;
+        diag_begin_collect();
+        Program *prog = g_obs_compile(sf->path, &imp_hash, &nimp);
+        if (prog != NULL) {
+          for (int i = 0; i < prog->nprotos; i++) {
+            Proto *pq = prog->protos[i];
+            if ((pq != NULL) && (pq->dbg != NULL) && (pq->dbg->code_hash != (uint64_t)0)) {
+              uint32_t h = (uint32_t)2166136261.0;
+              const char *p = pq->name;
+              while (*p != 0) {
+                h = (h ^ (uint32_t)(uint8_t)*p) * (uint32_t)16777619;
+                p = p + 1;
+              }
+              U64U64Map_put(&g_obs.body_hashes, h, pq->dbg->code_hash);
+            }
+          }
+          if ((prog->entry != NULL) && (prog->entry->dbg != NULL)) {
+            top_hash = prog->entry->dbg->code_hash;
+          }
+          int _ = qir_pe_check_obs(prog, fid);
+          (void)_;
+        }
+        t_unwind = unw_3.prev;
+        g_obs.active = 0;
+        g_obs.fn_rec = 0;
+        diag_end_collect();
+        asm_pop_unit();
+        uint16_t fdv = fid;
+        uint64_t ihv = imp_hash;
+        uint64_t thv = top_hash;
+        int32_t idx = -1;
+        int32_t *found_1 = ModMap_get_ptr(&g_obs.mod_idx, fdv);
+        if (found_1 != NULL) {
+          idx = found_1[0];
+          ModSnap *m = &g_obs.mods.data[idx];
+          m->diags.len = (int32_t)0;
+          m->refs.len = (int32_t)0;
+          m->facts.len = (int32_t)0;
+          m->holes.len = (int32_t)0;
+          m->symbols.len = (int32_t)0;
+        } else {
+          ModSnap m = {0};
+          m.diags = ObsDiagVec_new(-1, 16);
+          m.refs = ObsRefVec_new(-1, 64);
+          m.facts = ObsFactVec_new(-1, 64);
+          m.holes = ObsHoleVec_new(-1, 32);
+          m.symbols = ObsSymVec_new(-1, 32);
+          idx = g_obs.mods.len;
+          ModSnapVec_push(&g_obs.mods, m);
+          ModMap_put(&g_obs.mod_idx, fdv, idx);
+        }
+        ModSnap *m = &g_obs.mods.data[idx];
+        m->file_id = fdv;
+        m->valid = (uint8_t)1;
+        m->file_rev = rev;
+        m->cursor_off = cfv;
+        m->src_epoch = src_epoch();
+        m->imports_hash = ihv;
+        m->top_code_hash = thv;
+        for (int i = 0; i < diag_count(); i++) {
+          const Diag *d = diag_at(i);
+          if (d != NULL) {
+            ObsDiagVec_push(&m->diags, (ObsDiag){ .sev = d->sev, .kind = d->kind, .line_hint = d->line_hint, .span = d->span, .gen_span = d->gen_span, .note_span = d->note_span, .msg = d->msg, .note_msg = d->note_msg });
+          }
+        }
+        for (int32_t i = (int32_t)0; i < g_obs.cur_refs.len; i++) {
+          ObsRefVec_push(&m->refs, g_obs.cur_refs.data[i]);
+        }
+        for (int32_t i = (int32_t)0; i < g_obs.cur_facts.len; i++) {
+          ObsFactVec_push(&m->facts, g_obs.cur_facts.data[i]);
+        }
+        for (int32_t i = (int32_t)0; i < g_obs.cur_holes.len; i++) {
+          ObsHoleVec_push(&m->holes, g_obs.cur_holes.data[i]);
+        }
+        for (int32_t i = (int32_t)0; i < g_obs.cur_syms.len; i++) {
+          ObsSymVec_push(&m->symbols, g_obs.cur_syms.data[i]);
+        }
+        res = m;
+      }
+    }
+    ModSnap *ms = res;
+    if (ms != NULL) {
+      for (int32_t i = (int32_t)0; i < ms->symbols.len; i++) {
+        ObsSymbol *s = &ms->symbols.data[i];
+        if (SPAN_FILE((uint64_t)s->span) != ms->file_id) {
+          continue;
+        }
+        ObjTable *t = table_new_unrooted();
+        pins[1] = MKPTR(t);
+        const char *sv = (const char *)s->name;
+        GcRoots *rv = &gr;
+        const char *p = (sv != NULL) ? sv : (const char *)"";
+        vm_set_field(t, "name", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
+        const char *res_1 = "var";
+        switch ((int)s->kind) {
+          case OSK_FN: {
+            res_1 = "fn";
+            break;
+          }
+          case OSK_LET: {
+            res_1 = "let";
+            break;
+          }
+          case OSK_VAR: {
+            res_1 = "var";
+            break;
+          }
+          case OSK_PARAM: {
+            res_1 = "param";
+            break;
+          }
+          case OSK_TYPE: {
+            res_1 = "type";
+            break;
+          }
+          case OSK_META: {
+            res_1 = "meta";
+            break;
+          }
+        }
+        const char *sv_1 = (const char *)res_1;
+        GcRoots *rv_1 = &gr;
+        const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+        vm_set_field(t, "kind", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+        if (s->sig != NULL) {
+          const char *sv_2 = (const char *)s->sig;
+          GcRoots *rv_2 = &gr;
+          const char *p_2 = (sv_2 != NULL) ? sv_2 : (const char *)"";
+          vm_set_field(t, "sig", MKPTR(grow_from_str(p_2, (uint32_t)strlen(p_2), rv_2)));
+        }
+        uint64_t spv = s->span;
+        GcRoots *rv_2 = &gr;
+        uint32_t ln = (uint32_t)0;
+        uint32_t cl = (uint32_t)0;
+        uint32_t ecl = (uint32_t)0;
+        const char *fpath = span_resolve(spv, &ln, &cl, &ecl);
+        const char *sv_2 = (const char *)fpath;
+        const char *p_2 = (sv_2 != NULL) ? sv_2 : (const char *)"";
+        vm_set_field(t, "file", MKPTR(grow_from_str(p_2, (uint32_t)strlen(p_2), rv_2)));
+        vm_set_field(t, "line", MKINT((int32_t)(int32_t)ln));
+        vm_set_field(t, "col", MKINT((int32_t)(int32_t)cl));
+        vm_set_field(t, "end_line", MKINT((int32_t)(int32_t)ln));
+        vm_set_field(t, "end_col", MKINT((int32_t)(int32_t)ecl));
+        if (s->body_span != (uint64_t)0) {
+          uint32_t beln = (uint32_t)0;
+          uint32_t becl = (uint32_t)0;
+          uint32_t eoff = SPAN_OFF((uint64_t)s->body_span) + (uint32_t)SPAN_LEN((uint64_t)s->body_span);
+          const char *_bf = span_resolve(MK_SPAN((uint16_t)SPAN_FILE((uint64_t)s->body_span), (uint32_t)eoff, (uint16_t)(uint16_t)0), &beln, &becl, NULL);
+          (void)_bf;
+          vm_set_field(t, "body_end_line", MKINT((int32_t)(int32_t)beln));
+          vm_set_field(t, "body_end_col", MKINT((int32_t)(int32_t)becl));
+        }
+        if (s->parent_span != (uint64_t)0) {
+          uint32_t pln = (uint32_t)0;
+          uint32_t pcl = (uint32_t)0;
+          const char *_pf = span_resolve(s->parent_span, &pln, &pcl, NULL);
+          (void)_pf;
+          vm_set_field(t, "parent_line", MKINT((int32_t)(int32_t)pln));
+          vm_set_field(t, "parent_col", MKINT((int32_t)(int32_t)pcl));
+        }
+        grow_push_raw(pins[0], pins[1], &gr);
+        pins[1] = V_NIL;
+      }
+    }
+    t_unwind = unw_2.prev;
+    pthread_mutex_unlock(mp);
+    t_unwind = unw_1.prev;
+    gc_pop_roots();
+    t_unwind = unw.prev;
+    gc_pop_roots();
+  } else {
+    if (r0 != NULL) {
+      gc_push_roots(r0);
+      UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r0 };
+      t_unwind = &unw;
+      const char *path = (const char *)((ObjGrow *)AS_PTR(a[0]))->data;
+      pins[0] = MKPTR(grow_new((uint8_t)GK_VAL, 8, NULL, &gr));
+      pthread_mutex_t *mp = &g_obs_mu;
+      pthread_mutex_lock(mp);
+      UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+      t_unwind = &unw_1;
+      uint32_t cfv = (uint32_t)~0u;
+      if (g_obs.inited == 0) {
+        g_obs.inited = 1;
+        g_obs.bytes = ObsBytes_new(-1);
+        g_obs.origins = OriginMap_new(-1, (int32_t)256);
+        g_obs.env_fps = U32U64Map_new(-1, (int32_t)128);
+        g_obs.fld_fps = FieldFpMap_new(-1, (int32_t)256);
+        g_obs.body_hashes = U64U64Map_new(-1, (int32_t)128);
+        g_obs.mods = ModSnapVec_new(-1, 16);
+        g_obs.mod_idx = ModMap_new(-1, (int32_t)16);
+        g_obs.fn_entries = FnCacheVec_new(-1, 64);
+        g_obs.fn_idx = FnCacheMap_new(-1, (int32_t)64);
+        g_obs.cur_refs = ObsRefVec_new(-1, 256);
+        g_obs.cur_facts = ObsFactVec_new(-1, 256);
+        g_obs.cur_holes = ObsHoleVec_new(-1, 64);
+        g_obs.cur_syms = ObsSymVec_new(-1, 64);
+        g_obs.fn_deps = ObsDepVec_new(-1, 32);
+        g_obs.fn_refs = ObsRefVec_new(-1, 64);
+        g_obs.fn_facts = ObsFactVec_new(-1, 64);
+        g_obs.fn_holes = ObsHoleVec_new(-1, 32);
+      }
+      ModSnap *res = NULL;
+      uint16_t fid = src_intern_path(path);
+      const SrcFile *sf = (fid != (uint16_t)0) ? src_get(fid) : NULL;
+      if ((sf == NULL) || (sf->data == NULL)) {
+        uint16_t dfid = src_load_disk(path);
+        if (dfid != (uint16_t)0) {
+          fid = dfid;
+          sf = src_get(fid);
+        }
+      }
+      if ((fid != (uint16_t)0) && (sf != NULL) && (sf->data != NULL)) {
+        uint32_t rev = sf->rev;
+        uint64_t ep = src_epoch();
+        int32_t *found = ModMap_get_ptr(&g_obs.mod_idx, fid);
+        int hit = 0;
+        if (found != NULL) {
+          ModSnap *ms = &g_obs.mods.data[found[0]];
+          if ((ms->valid != (uint8_t)0) && (ms->file_rev == rev) && (ms->src_epoch == ep)) {
+            g_obs.top_hits = g_obs.top_hits + (uint64_t)1;
+            res = ms;
+            hit = 1;
+          }
+        }
+        if ((hit == 0) && (g_obs_compile != NULL)) {
+          g_obs.top_misses = g_obs.top_misses + (uint64_t)1;
+          uint64_t imp_hash = (uint64_t)0;
+          uint64_t top_hash = (uint64_t)0;
+          uint32_t nimp = (uint32_t)0;
+          g_obs.cur_refs.len = (int32_t)0;
+          g_obs.cur_facts.len = (int32_t)0;
+          g_obs.cur_holes.len = (int32_t)0;
+          g_obs.cur_syms.len = (int32_t)0;
+          OriginMap_clear(&g_obs.origins);
+          U32U64Map_clear(&g_obs.env_fps);
+          FieldFpMap_clear(&g_obs.fld_fps);
+          U64U64Map_clear(&g_obs.body_hashes);
+          g_obs.fn_rec = 0;
+          asm_push_unit();
+          UnwindNode unw_2 = { .prev = t_unwind, .kind = (uint8_t)UNW_FREE, .arg = (void *)NULL };
+          t_unwind = &unw_2;
+          g_obs.active = 1;
+          g_obs.cursor_fid = fid;
+          g_obs.cursor_off = cfv;
+          diag_begin_collect();
+          Program *prog = g_obs_compile(sf->path, &imp_hash, &nimp);
+          if (prog != NULL) {
+            for (int i = 0; i < prog->nprotos; i++) {
+              Proto *pq = prog->protos[i];
+              if ((pq != NULL) && (pq->dbg != NULL) && (pq->dbg->code_hash != (uint64_t)0)) {
+                uint32_t h = (uint32_t)2166136261.0;
+                const char *p = pq->name;
+                while (*p != 0) {
+                  h = (h ^ (uint32_t)(uint8_t)*p) * (uint32_t)16777619;
+                  p = p + 1;
+                }
+                U64U64Map_put(&g_obs.body_hashes, h, pq->dbg->code_hash);
+              }
+            }
+            if ((prog->entry != NULL) && (prog->entry->dbg != NULL)) {
+              top_hash = prog->entry->dbg->code_hash;
+            }
+            int _ = qir_pe_check_obs(prog, fid);
+            (void)_;
+          }
+          t_unwind = unw_2.prev;
+          g_obs.active = 0;
+          g_obs.fn_rec = 0;
+          diag_end_collect();
+          asm_pop_unit();
+          uint16_t fdv = fid;
+          uint64_t ihv = imp_hash;
+          uint64_t thv = top_hash;
+          int32_t idx = -1;
+          int32_t *found_1 = ModMap_get_ptr(&g_obs.mod_idx, fdv);
+          if (found_1 != NULL) {
+            idx = found_1[0];
+            ModSnap *m = &g_obs.mods.data[idx];
+            m->diags.len = (int32_t)0;
+            m->refs.len = (int32_t)0;
+            m->facts.len = (int32_t)0;
+            m->holes.len = (int32_t)0;
+            m->symbols.len = (int32_t)0;
+          } else {
+            ModSnap m = {0};
+            m.diags = ObsDiagVec_new(-1, 16);
+            m.refs = ObsRefVec_new(-1, 64);
+            m.facts = ObsFactVec_new(-1, 64);
+            m.holes = ObsHoleVec_new(-1, 32);
+            m.symbols = ObsSymVec_new(-1, 32);
+            idx = g_obs.mods.len;
+            ModSnapVec_push(&g_obs.mods, m);
+            ModMap_put(&g_obs.mod_idx, fdv, idx);
+          }
+          ModSnap *m = &g_obs.mods.data[idx];
+          m->file_id = fdv;
+          m->valid = (uint8_t)1;
+          m->file_rev = rev;
+          m->cursor_off = cfv;
+          m->src_epoch = src_epoch();
+          m->imports_hash = ihv;
+          m->top_code_hash = thv;
+          for (int i = 0; i < diag_count(); i++) {
+            const Diag *d = diag_at(i);
+            if (d != NULL) {
+              ObsDiagVec_push(&m->diags, (ObsDiag){ .sev = d->sev, .kind = d->kind, .line_hint = d->line_hint, .span = d->span, .gen_span = d->gen_span, .note_span = d->note_span, .msg = d->msg, .note_msg = d->note_msg });
+            }
+          }
+          for (int32_t i = (int32_t)0; i < g_obs.cur_refs.len; i++) {
+            ObsRefVec_push(&m->refs, g_obs.cur_refs.data[i]);
+          }
+          for (int32_t i = (int32_t)0; i < g_obs.cur_facts.len; i++) {
+            ObsFactVec_push(&m->facts, g_obs.cur_facts.data[i]);
+          }
+          for (int32_t i = (int32_t)0; i < g_obs.cur_holes.len; i++) {
+            ObsHoleVec_push(&m->holes, g_obs.cur_holes.data[i]);
+          }
+          for (int32_t i = (int32_t)0; i < g_obs.cur_syms.len; i++) {
+            ObsSymVec_push(&m->symbols, g_obs.cur_syms.data[i]);
+          }
+          res = m;
+        }
+      }
+      ModSnap *ms = res;
+      if (ms != NULL) {
+        for (int32_t i = (int32_t)0; i < ms->symbols.len; i++) {
+          ObsSymbol *s = &ms->symbols.data[i];
+          if (SPAN_FILE((uint64_t)s->span) != ms->file_id) {
             continue;
           }
           ObjTable *t = table_new_unrooted();
@@ -1873,7 +7974,7 @@ static Val obs_complete_fn(Val *a, int n, GcRoots *r) {
           const char *sv = (const char *)s->name;
           GcRoots *rv = &gr;
           const char *p = (sv != NULL) ? sv : (const char *)"";
-          vm_set_field(t, "label", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
+          vm_set_field(t, "name", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
           const char *res_1 = "var";
           switch ((int)s->kind) {
             case OSK_FN: {
@@ -1905,1199 +8006,531 @@ static Val obs_complete_fn(Val *a, int n, GcRoots *r) {
           GcRoots *rv_1 = &gr;
           const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
           vm_set_field(t, "kind", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
-          const char *sv_2 = (const char *)s->sig;
+          if (s->sig != NULL) {
+            const char *sv_2 = (const char *)s->sig;
+            GcRoots *rv_2 = &gr;
+            const char *p_2 = (sv_2 != NULL) ? sv_2 : (const char *)"";
+            vm_set_field(t, "sig", MKPTR(grow_from_str(p_2, (uint32_t)strlen(p_2), rv_2)));
+          }
+          uint64_t spv = s->span;
           GcRoots *rv_2 = &gr;
+          uint32_t ln = (uint32_t)0;
+          uint32_t cl = (uint32_t)0;
+          uint32_t ecl = (uint32_t)0;
+          const char *fpath = span_resolve(spv, &ln, &cl, &ecl);
+          const char *sv_2 = (const char *)fpath;
           const char *p_2 = (sv_2 != NULL) ? sv_2 : (const char *)"";
-          vm_set_field(t, "detail", MKPTR(grow_from_str(p_2, (uint32_t)strlen(p_2), rv_2)));
+          vm_set_field(t, "file", MKPTR(grow_from_str(p_2, (uint32_t)strlen(p_2), rv_2)));
+          vm_set_field(t, "line", MKINT((int32_t)(int32_t)ln));
+          vm_set_field(t, "col", MKINT((int32_t)(int32_t)cl));
+          vm_set_field(t, "end_line", MKINT((int32_t)(int32_t)ln));
+          vm_set_field(t, "end_col", MKINT((int32_t)(int32_t)ecl));
+          if (s->body_span != (uint64_t)0) {
+            uint32_t beln = (uint32_t)0;
+            uint32_t becl = (uint32_t)0;
+            uint32_t eoff = SPAN_OFF((uint64_t)s->body_span) + (uint32_t)SPAN_LEN((uint64_t)s->body_span);
+            const char *_bf = span_resolve(MK_SPAN((uint16_t)SPAN_FILE((uint64_t)s->body_span), (uint32_t)eoff, (uint16_t)(uint16_t)0), &beln, &becl, NULL);
+            (void)_bf;
+            vm_set_field(t, "body_end_line", MKINT((int32_t)(int32_t)beln));
+            vm_set_field(t, "body_end_col", MKINT((int32_t)(int32_t)becl));
+          }
+          if (s->parent_span != (uint64_t)0) {
+            uint32_t pln = (uint32_t)0;
+            uint32_t pcl = (uint32_t)0;
+            const char *_pf = span_resolve(s->parent_span, &pln, &pcl, NULL);
+            (void)_pf;
+            vm_set_field(t, "parent_line", MKINT((int32_t)(int32_t)pln));
+            vm_set_field(t, "parent_col", MKINT((int32_t)(int32_t)pcl));
+          }
           grow_push_raw(pins[0], pins[1], &gr);
           pins[1] = V_NIL;
         }
       }
-    }
-  }
-  t_unwind = unw.prev;
-  pthread_mutex_unlock(mp);
-  return pins[0];
-}
-
-static Val obs_hover_fn(Val *a, int n, GcRoots *r) {
-  if ((n < 3) || !(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(a[0]))->h.aux & 255u) == GK_U8)) || !IS_INT(a[1]) || !IS_INT(a[2])) {
-    vm_error("@.obs.hover expects (path: str, line: int, col: int)");
-  }
-  const char *path = (const char *)((ObjGrow *)AS_PTR(a[0]))->data;
-  uint16_t fid = (uint16_t)0;
-  int32_t ln = AS_INT(a[1]);
-  int32_t cl = AS_INT(a[2]);
-  uint16_t *ofp = &fid;
-  uint16_t fid_1 = src_intern_path(path);
-  const SrcFile *sf = (fid_1 != (uint16_t)0) ? src_get(fid_1) : NULL;
-  if ((sf == NULL) || (sf->data == NULL)) {
-    uint16_t dfid = src_load_disk(path);
-    if (dfid != (uint16_t)0) {
-      fid_1 = dfid;
-    }
-  }
-  if (ofp != NULL) {
-    ofp[0] = fid_1;
-  }
-  uint32_t off = src_pos_to_off(fid_1, (uint32_t)ln, (uint32_t)cl);
-  Val pins[1] = { V_NIL };
-  GcRoots gr = { .regs = pins, .mask = (uint32_t)1, .fp = NULL, .extent = (uint32_t)0, .rawmask = (uint32_t)0, .prev = r };
-  pthread_mutex_t *mp = &g_obs_mu;
-  pthread_mutex_lock(mp);
-  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
-  t_unwind = &unw;
-  uint32_t cfv = (uint32_t)~0u;
-  if (g_obs.inited == 0) {
-    g_obs.inited = 1;
-    g_obs.bytes = ObsBytes_new(-1);
-    g_obs.origins = OriginMap_new(-1, (int32_t)256);
-    g_obs.env_fps = U32U64Map_new(-1, (int32_t)128);
-    g_obs.fld_fps = FieldFpMap_new(-1, (int32_t)256);
-    g_obs.body_hashes = U64U64Map_new(-1, (int32_t)128);
-    g_obs.mods = ModSnapVec_new(-1, 16);
-    g_obs.mod_idx = ModMap_new(-1, (int32_t)16);
-    g_obs.fn_entries = FnCacheVec_new(-1, 64);
-    g_obs.fn_idx = FnCacheMap_new(-1, (int32_t)64);
-    g_obs.cur_refs = ObsRefVec_new(-1, 256);
-    g_obs.cur_facts = ObsFactVec_new(-1, 256);
-    g_obs.cur_holes = ObsHoleVec_new(-1, 64);
-    g_obs.cur_syms = ObsSymVec_new(-1, 64);
-    g_obs.fn_deps = ObsDepVec_new(-1, 32);
-    g_obs.fn_refs = ObsRefVec_new(-1, 64);
-    g_obs.fn_facts = ObsFactVec_new(-1, 64);
-    g_obs.fn_holes = ObsHoleVec_new(-1, 32);
-  }
-  ModSnap *res = NULL;
-  uint16_t fid_2 = src_intern_path(path);
-  const SrcFile *sf_1 = (fid_2 != (uint16_t)0) ? src_get(fid_2) : NULL;
-  if ((sf_1 == NULL) || (sf_1->data == NULL)) {
-    uint16_t dfid = src_load_disk(path);
-    if (dfid != (uint16_t)0) {
-      fid_2 = dfid;
-      sf_1 = src_get(fid_2);
-    }
-  }
-  if ((fid_2 != (uint16_t)0) && (sf_1 != NULL) && (sf_1->data != NULL)) {
-    uint32_t rev = sf_1->rev;
-    uint64_t ep = src_epoch();
-    int32_t *found = ModMap_get_ptr(&g_obs.mod_idx, fid_2);
-    int hit = 0;
-    if (found != NULL) {
-      ModSnap *ms = &g_obs.mods.data[found[0]];
-      if ((ms->valid != (uint8_t)0) && (ms->file_rev == rev) && (ms->src_epoch == ep)) {
-        g_obs.top_hits = g_obs.top_hits + (uint64_t)1;
-        res = ms;
-        hit = 1;
-      }
-    }
-    if ((hit == 0) && (g_obs_compile != NULL)) {
-      g_obs.top_misses = g_obs.top_misses + (uint64_t)1;
-      uint64_t imp_hash = (uint64_t)0;
-      uint64_t top_hash = (uint64_t)0;
-      uint32_t nimp = (uint32_t)0;
-      g_obs.cur_refs.len = (int32_t)0;
-      g_obs.cur_facts.len = (int32_t)0;
-      g_obs.cur_holes.len = (int32_t)0;
-      g_obs.cur_syms.len = (int32_t)0;
-      OriginMap_clear(&g_obs.origins);
-      U32U64Map_clear(&g_obs.env_fps);
-      FieldFpMap_clear(&g_obs.fld_fps);
-      U64U64Map_clear(&g_obs.body_hashes);
-      g_obs.fn_rec = 0;
-      asm_push_unit();
-      UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_FREE, .arg = (void *)NULL };
-      t_unwind = &unw_1;
-      g_obs.active = 1;
-      g_obs.cursor_fid = fid_2;
-      g_obs.cursor_off = cfv;
-      diag_begin_collect();
-      Program *prog = g_obs_compile(sf_1->path, &imp_hash, &nimp);
-      if (prog != NULL) {
-        for (int i = 0; i < prog->nprotos; i++) {
-          Proto *pq = prog->protos[i];
-          if ((pq != NULL) && (pq->dbg != NULL) && (pq->dbg->code_hash != (uint64_t)0)) {
-            uint32_t h = (uint32_t)2166136261.0;
-            const char *p = pq->name;
-            while (*p != 0) {
-              h = (h ^ (uint32_t)(uint8_t)*p) * (uint32_t)16777619;
-              p = p + 1;
-            }
-            U64U64Map_put(&g_obs.body_hashes, h, pq->dbg->code_hash);
-          }
-        }
-        if ((prog->entry != NULL) && (prog->entry->dbg != NULL)) {
-          top_hash = prog->entry->dbg->code_hash;
-        }
-        int _ = qir_pe_check_obs(prog, fid_2);
-        (void)_;
-      }
       t_unwind = unw_1.prev;
-      g_obs.active = 0;
-      g_obs.fn_rec = 0;
-      diag_end_collect();
-      asm_pop_unit();
-      uint16_t fdv = fid_2;
-      uint64_t ihv = imp_hash;
-      uint64_t thv = top_hash;
-      int32_t idx = -1;
-      int32_t *found_1 = ModMap_get_ptr(&g_obs.mod_idx, fdv);
-      if (found_1 != NULL) {
-        idx = found_1[0];
-        ModSnap *m = &g_obs.mods.data[idx];
-        m->diags.len = (int32_t)0;
-        m->refs.len = (int32_t)0;
-        m->facts.len = (int32_t)0;
-        m->holes.len = (int32_t)0;
-        m->symbols.len = (int32_t)0;
-      } else {
-        ModSnap m = {0};
-        m.diags = ObsDiagVec_new(-1, 16);
-        m.refs = ObsRefVec_new(-1, 64);
-        m.facts = ObsFactVec_new(-1, 64);
-        m.holes = ObsHoleVec_new(-1, 32);
-        m.symbols = ObsSymVec_new(-1, 32);
-        idx = g_obs.mods.len;
-        ModSnapVec_push(&g_obs.mods, m);
-        ModMap_put(&g_obs.mod_idx, fdv, idx);
-      }
-      ModSnap *m = &g_obs.mods.data[idx];
-      m->file_id = fdv;
-      m->valid = (uint8_t)1;
-      m->file_rev = rev;
-      m->cursor_off = cfv;
-      m->src_epoch = src_epoch();
-      m->imports_hash = ihv;
-      m->top_code_hash = thv;
-      for (int i = 0; i < diag_count(); i++) {
-        const Diag *d = diag_at(i);
-        if (d != NULL) {
-          ObsDiagVec_push(&m->diags, (ObsDiag){ .sev = d->sev, .kind = d->kind, .line_hint = d->line_hint, .span = d->span, .gen_span = d->gen_span, .note_span = d->note_span, .msg = d->msg, .note_msg = d->note_msg });
+      pthread_mutex_unlock(mp);
+      t_unwind = unw.prev;
+      gc_pop_roots();
+    } else {
+      if (g0 != NULL) {
+        gc_push_roots(g0);
+        UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)g0 };
+        t_unwind = &unw;
+        const char *path = (const char *)((ObjGrow *)AS_PTR(a[0]))->data;
+        pins[0] = MKPTR(grow_new((uint8_t)GK_VAL, 8, NULL, &gr));
+        pthread_mutex_t *mp = &g_obs_mu;
+        pthread_mutex_lock(mp);
+        UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+        t_unwind = &unw_1;
+        uint32_t cfv = (uint32_t)~0u;
+        if (g_obs.inited == 0) {
+          g_obs.inited = 1;
+          g_obs.bytes = ObsBytes_new(-1);
+          g_obs.origins = OriginMap_new(-1, (int32_t)256);
+          g_obs.env_fps = U32U64Map_new(-1, (int32_t)128);
+          g_obs.fld_fps = FieldFpMap_new(-1, (int32_t)256);
+          g_obs.body_hashes = U64U64Map_new(-1, (int32_t)128);
+          g_obs.mods = ModSnapVec_new(-1, 16);
+          g_obs.mod_idx = ModMap_new(-1, (int32_t)16);
+          g_obs.fn_entries = FnCacheVec_new(-1, 64);
+          g_obs.fn_idx = FnCacheMap_new(-1, (int32_t)64);
+          g_obs.cur_refs = ObsRefVec_new(-1, 256);
+          g_obs.cur_facts = ObsFactVec_new(-1, 256);
+          g_obs.cur_holes = ObsHoleVec_new(-1, 64);
+          g_obs.cur_syms = ObsSymVec_new(-1, 64);
+          g_obs.fn_deps = ObsDepVec_new(-1, 32);
+          g_obs.fn_refs = ObsRefVec_new(-1, 64);
+          g_obs.fn_facts = ObsFactVec_new(-1, 64);
+          g_obs.fn_holes = ObsHoleVec_new(-1, 32);
         }
-      }
-      for (int32_t i = (int32_t)0; i < g_obs.cur_refs.len; i++) {
-        ObsRefVec_push(&m->refs, g_obs.cur_refs.data[i]);
-      }
-      for (int32_t i = (int32_t)0; i < g_obs.cur_facts.len; i++) {
-        ObsFactVec_push(&m->facts, g_obs.cur_facts.data[i]);
-      }
-      for (int32_t i = (int32_t)0; i < g_obs.cur_holes.len; i++) {
-        ObsHoleVec_push(&m->holes, g_obs.cur_holes.data[i]);
-      }
-      for (int32_t i = (int32_t)0; i < g_obs.cur_syms.len; i++) {
-        ObsSymVec_push(&m->symbols, g_obs.cur_syms.data[i]);
-      }
-      res = m;
-    }
-  }
-  ModSnap *ms = res;
-  if (ms != NULL) {
-    int32_t best_fi = -1;
-    uint32_t best_len = ~0u;
-    int best_htv = -1;
-    for (int32_t i = (int32_t)0; i < ms->facts.len; i++) {
-      ObsSpanFact *f = &ms->facts.data[i];
-      uint64_t sp = f->span;
-      uint64_t spv = (uint64_t)sp;
-      uint16_t fv = (uint16_t)fid;
-      uint32_t ov = (uint32_t)off;
-      int ok = 0;
-      if ((spv != (uint64_t)0) && (SPAN_FILE((uint64_t)spv) == fv)) {
-        uint32_t so = SPAN_OFF((uint64_t)spv);
-        uint32_t sl = (uint32_t)SPAN_LEN((uint64_t)spv);
-        uint32_t hi = so + ((sl > (uint32_t)0) ? sl : (uint32_t)1);
-        ok = (int)((ov >= so) && (ov <= hi));
-      }
-      if ((ok != 0) && ((f->val_str != NULL) || (f->type_str != NULL) || (f->sa_k != (uint8_t)0))) {
-        uint32_t ln_1 = (uint32_t)SPAN_LEN((uint64_t)sp);
-        int htv = (int)((f->val_str != NULL) || (f->type_str != NULL));
-        if ((ln_1 < best_len) || ((ln_1 == best_len) && (htv > best_htv))) {
-          best_len = ln_1;
-          best_fi = i;
-          best_htv = htv;
-        }
-      }
-    }
-    int32_t best_ri = -1;
-    uint32_t best_rlen = ~0u;
-    for (int32_t i = (int32_t)0; i < ms->refs.len; i++) {
-      ObsRef *rf = &ms->refs.data[i];
-      uint64_t spv = (uint64_t)rf->use_span;
-      uint16_t fv = (uint16_t)fid;
-      uint32_t ov = (uint32_t)off;
-      int ok = 0;
-      if ((spv != (uint64_t)0) && (SPAN_FILE((uint64_t)spv) == fv)) {
-        uint32_t so = SPAN_OFF((uint64_t)spv);
-        uint32_t sl = (uint32_t)SPAN_LEN((uint64_t)spv);
-        uint32_t hi = so + ((sl > (uint32_t)0) ? sl : (uint32_t)1);
-        ok = (int)((ov >= so) && (ov <= hi));
-      }
-      if ((rf->def_span != (uint64_t)0) && (ok != 0)) {
-        uint32_t ln_1 = (uint32_t)SPAN_LEN((uint64_t)rf->use_span);
-        if (ln_1 <= best_rlen) {
-          best_rlen = ln_1;
-          best_ri = i;
-        }
-      }
-    }
-    uint64_t def_sp = (best_ri >= 0) ? ms->refs.data[best_ri].def_span : (uint64_t)0;
-    ModSnap *msp = (ModSnap *)ms;
-    uint64_t dsp = (uint64_t)def_sp;
-    ObsSymbol *res_1 = NULL;
-    if (dsp != (uint64_t)0) {
-      if (msp != NULL) {
-        for (int32_t i = (int32_t)0; i < msp->symbols.len; i++) {
-          if (msp->symbols.data[i].span == dsp) {
-            res_1 = &msp->symbols.data[i];
-            break;
+        ModSnap *res = NULL;
+        uint16_t fid = src_intern_path(path);
+        const SrcFile *sf = (fid != (uint16_t)0) ? src_get(fid) : NULL;
+        if ((sf == NULL) || (sf->data == NULL)) {
+          uint16_t dfid = src_load_disk(path);
+          if (dfid != (uint16_t)0) {
+            fid = dfid;
+            sf = src_get(fid);
           }
         }
-      }
-      if (res_1 == NULL) {
-        for (int32_t i = (int32_t)0; i < g_obs.mods.len; i++) {
-          ModSnap *m = &g_obs.mods.data[i];
-          if (m->valid == (uint8_t)0) {
-            continue;
-          }
-          for (int32_t i_1 = (int32_t)0; i_1 < m->symbols.len; i_1++) {
-            if (m->symbols.data[i_1].span == dsp) {
-              res_1 = &m->symbols.data[i_1];
-              break;
+        if ((fid != (uint16_t)0) && (sf != NULL) && (sf->data != NULL)) {
+          uint32_t rev = sf->rev;
+          uint64_t ep = src_epoch();
+          int32_t *found = ModMap_get_ptr(&g_obs.mod_idx, fid);
+          int hit = 0;
+          if (found != NULL) {
+            ModSnap *ms = &g_obs.mods.data[found[0]];
+            if ((ms->valid != (uint8_t)0) && (ms->file_rev == rev) && (ms->src_epoch == ep)) {
+              g_obs.top_hits = g_obs.top_hits + (uint64_t)1;
+              res = ms;
+              hit = 1;
             }
           }
-          if (res_1 != NULL) {
-            break;
-          }
-        }
-      }
-    }
-    ObsSymbol *sym_ent = res_1;
-    if (sym_ent == NULL) {
-      for (int32_t i = (int32_t)0; i < ms->symbols.len; i++) {
-        uint64_t spv = (uint64_t)ms->symbols.data[i].span;
-        uint16_t fv = (uint16_t)fid;
-        uint32_t ov = (uint32_t)off;
-        int ok = 0;
-        if ((spv != (uint64_t)0) && (SPAN_FILE((uint64_t)spv) == fv)) {
-          uint32_t so = SPAN_OFF((uint64_t)spv);
-          uint32_t sl = (uint32_t)SPAN_LEN((uint64_t)spv);
-          uint32_t hi = so + ((sl > (uint32_t)0) ? sl : (uint32_t)1);
-          ok = (int)((ov >= so) && (ov <= hi));
-        }
-        if (ok != 0) {
-          sym_ent = &ms->symbols.data[i];
-          break;
-        }
-      }
-    }
-    if ((best_fi >= 0) || (sym_ent != NULL)) {
-      char buf[256] = {0};
-      uint64_t hsp = (uint64_t)0;
-      if (best_fi >= 0) {
-        ObsSpanFact *f = &ms->facts.data[best_fi];
-        hsp = f->span;
-        const char *ty = (f->type_str != NULL) ? f->type_str : (const char *)"";
-        const char *vl = (f->val_str != NULL) ? f->val_str : (const char *)"";
-        const char *sa = (f->sa_k == (uint8_t)1) ? (const char *)"S0 scope" : (f->sa_k == (uint8_t)2) ? (const char *)"S1 caller" : (f->sa_k == (uint8_t)3) ? (const char *)"GC heap" : (const char *)"";
-        if ((ty[0] != (char)0) && (vl[0] != (char)0) && (sa[0] != (char)0)) {
-          snprintf(buf, sizeof(buf), "%s = %s [%s]", ty, vl, sa);
-        } else {
-          if ((ty[0] != (char)0) && (vl[0] != (char)0)) {
-            snprintf(buf, sizeof(buf), "%s = %s", ty, vl);
-          } else {
-            if ((ty[0] != (char)0) && (sa[0] != (char)0)) {
-              snprintf(buf, sizeof(buf), "%s [%s]", ty, sa);
-            } else {
-              if ((vl[0] != (char)0) && (sa[0] != (char)0)) {
-                snprintf(buf, sizeof(buf), "%s [%s]", vl, sa);
-              } else {
-                if (ty[0] != (char)0) {
-                  snprintf(buf, sizeof(buf), "%s", ty);
-                } else {
-                  if (vl[0] != (char)0) {
-                    snprintf(buf, sizeof(buf), "%s", vl);
-                  } else {
-                    snprintf(buf, sizeof(buf), "alloc: %s", sa);
+          if ((hit == 0) && (g_obs_compile != NULL)) {
+            g_obs.top_misses = g_obs.top_misses + (uint64_t)1;
+            uint64_t imp_hash = (uint64_t)0;
+            uint64_t top_hash = (uint64_t)0;
+            uint32_t nimp = (uint32_t)0;
+            g_obs.cur_refs.len = (int32_t)0;
+            g_obs.cur_facts.len = (int32_t)0;
+            g_obs.cur_holes.len = (int32_t)0;
+            g_obs.cur_syms.len = (int32_t)0;
+            OriginMap_clear(&g_obs.origins);
+            U32U64Map_clear(&g_obs.env_fps);
+            FieldFpMap_clear(&g_obs.fld_fps);
+            U64U64Map_clear(&g_obs.body_hashes);
+            g_obs.fn_rec = 0;
+            asm_push_unit();
+            UnwindNode unw_2 = { .prev = t_unwind, .kind = (uint8_t)UNW_FREE, .arg = (void *)NULL };
+            t_unwind = &unw_2;
+            g_obs.active = 1;
+            g_obs.cursor_fid = fid;
+            g_obs.cursor_off = cfv;
+            diag_begin_collect();
+            Program *prog = g_obs_compile(sf->path, &imp_hash, &nimp);
+            if (prog != NULL) {
+              for (int i = 0; i < prog->nprotos; i++) {
+                Proto *pq = prog->protos[i];
+                if ((pq != NULL) && (pq->dbg != NULL) && (pq->dbg->code_hash != (uint64_t)0)) {
+                  uint32_t h = (uint32_t)2166136261.0;
+                  const char *p = pq->name;
+                  while (*p != 0) {
+                    h = (h ^ (uint32_t)(uint8_t)*p) * (uint32_t)16777619;
+                    p = p + 1;
                   }
+                  U64U64Map_put(&g_obs.body_hashes, h, pq->dbg->code_hash);
                 }
               }
+              if ((prog->entry != NULL) && (prog->entry->dbg != NULL)) {
+                top_hash = prog->entry->dbg->code_hash;
+              }
+              int _ = qir_pe_check_obs(prog, fid);
+              (void)_;
             }
-          }
-        }
-      } else {
-        hsp = (best_ri >= 0) ? ms->refs.data[best_ri].use_span : sym_ent->span;
-        if ((sym_ent->sig != NULL) && (sym_ent->sig[0] != (char)0)) {
-          snprintf(buf, sizeof(buf), "%s", sym_ent->sig);
-        } else {
-          const char *res_2 = "var";
-          switch ((int)sym_ent->kind) {
-            case OSK_FN: {
-              res_2 = "fn";
-              break;
-            }
-            case OSK_LET: {
-              res_2 = "let";
-              break;
-            }
-            case OSK_VAR: {
-              res_2 = "var";
-              break;
-            }
-            case OSK_PARAM: {
-              res_2 = "param";
-              break;
-            }
-            case OSK_TYPE: {
-              res_2 = "type";
-              break;
-            }
-            case OSK_META: {
-              res_2 = "meta";
-              break;
-            }
-          }
-          snprintf(buf, sizeof(buf), "%s %s", res_2, sym_ent->name);
-        }
-      }
-      ObjTable *t = table_new_unrooted();
-      pins[0] = MKPTR(t);
-      const char *sv = (const char *)buf;
-      GcRoots *rv = &gr;
-      const char *p = (sv != NULL) ? sv : (const char *)"";
-      vm_set_field(t, "text", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
-      if ((sym_ent != NULL) && (sym_ent->sig != NULL)) {
-        const char *sv_1 = (const char *)sym_ent->sig;
-        GcRoots *rv_1 = &gr;
-        const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
-        vm_set_field(t, "sig", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
-      }
-      uint64_t doc_sp = (sym_ent != NULL) ? sym_ent->span : def_sp;
-      char doc[512] = {0};
-      uint64_t spv = (uint64_t)doc_sp;
-      char *ob = (char *)doc;
-      int bz = (int)sizeof(doc);
-      ob[0] = (char)0;
-      if (spv != (uint64_t)0) {
-        uint32_t ln_1 = (uint32_t)0;
-        const char *_p = span_resolve(spv, &ln_1, NULL, NULL);
-        (void)_p;
-        const SrcFile *sf_2 = src_get(SPAN_FILE((uint64_t)spv));
-        if ((sf_2 != NULL) && (sf_2->data != NULL) && (sf_2->line_offs != NULL) && (ln_1 > (uint32_t)1)) {
-          uint32_t dlines[12] = {0};
-          int ndl = 0;
-          uint32_t cur = ln_1 - (uint32_t)1;
-          while ((cur >= (uint32_t)1) && (ndl < 12)) {
-            uint32_t ls = sf_2->line_offs[cur - (uint32_t)1];
-            uint32_t le = (cur < sf_2->nlines) ? (sf_2->line_offs[cur] - (uint32_t)1) : sf_2->len;
-            if ((le > ls) && (sf_2->data[le - (uint32_t)1] == (char)13)) {
-              le = le - (uint32_t)1;
-            }
-            uint32_t p_1 = ls;
-            while ((p_1 < le) && ((sf_2->data[p_1] == (char)32) || (sf_2->data[p_1] == (char)9))) {
-              p_1 = p_1 + (uint32_t)1;
-            }
-            if (((p_1 + (uint32_t)1) < le) && (sf_2->data[p_1] == (char)45) && (sf_2->data[p_1 + (uint32_t)1] == (char)45)) {
-              dlines[ndl] = cur;
-              ndl = ndl + 1;
-              cur = cur - (uint32_t)1;
+            t_unwind = unw_2.prev;
+            g_obs.active = 0;
+            g_obs.fn_rec = 0;
+            diag_end_collect();
+            asm_pop_unit();
+            uint16_t fdv = fid;
+            uint64_t ihv = imp_hash;
+            uint64_t thv = top_hash;
+            int32_t idx = -1;
+            int32_t *found_1 = ModMap_get_ptr(&g_obs.mod_idx, fdv);
+            if (found_1 != NULL) {
+              idx = found_1[0];
+              ModSnap *m = &g_obs.mods.data[idx];
+              m->diags.len = (int32_t)0;
+              m->refs.len = (int32_t)0;
+              m->facts.len = (int32_t)0;
+              m->holes.len = (int32_t)0;
+              m->symbols.len = (int32_t)0;
             } else {
-              break;
+              ModSnap m = {0};
+              m.diags = ObsDiagVec_new(-1, 16);
+              m.refs = ObsRefVec_new(-1, 64);
+              m.facts = ObsFactVec_new(-1, 64);
+              m.holes = ObsHoleVec_new(-1, 32);
+              m.symbols = ObsSymVec_new(-1, 32);
+              idx = g_obs.mods.len;
+              ModSnapVec_push(&g_obs.mods, m);
+              ModMap_put(&g_obs.mod_idx, fdv, idx);
             }
-          }
-          int w = 0;
-          for (int i = ndl; i-- > 0; ) {
-            uint32_t dln = dlines[i];
-            uint32_t ls = sf_2->line_offs[dln - (uint32_t)1];
-            uint32_t le = (dln < sf_2->nlines) ? (sf_2->line_offs[dln] - (uint32_t)1) : sf_2->len;
-            if ((le > ls) && (sf_2->data[le - (uint32_t)1] == (char)13)) {
-              le = le - (uint32_t)1;
+            ModSnap *m = &g_obs.mods.data[idx];
+            m->file_id = fdv;
+            m->valid = (uint8_t)1;
+            m->file_rev = rev;
+            m->cursor_off = cfv;
+            m->src_epoch = src_epoch();
+            m->imports_hash = ihv;
+            m->top_code_hash = thv;
+            for (int i = 0; i < diag_count(); i++) {
+              const Diag *d = diag_at(i);
+              if (d != NULL) {
+                ObsDiagVec_push(&m->diags, (ObsDiag){ .sev = d->sev, .kind = d->kind, .line_hint = d->line_hint, .span = d->span, .gen_span = d->gen_span, .note_span = d->note_span, .msg = d->msg, .note_msg = d->note_msg });
+              }
             }
-            uint32_t p_1 = ls;
-            while ((p_1 < le) && ((sf_2->data[p_1] == (char)32) || (sf_2->data[p_1] == (char)9))) {
-              p_1 = p_1 + (uint32_t)1;
+            for (int32_t i = (int32_t)0; i < g_obs.cur_refs.len; i++) {
+              ObsRefVec_push(&m->refs, g_obs.cur_refs.data[i]);
             }
-            p_1 = p_1 + (uint32_t)2;
-            if ((p_1 < le) && (sf_2->data[p_1] == (char)32)) {
-              p_1 = p_1 + (uint32_t)1;
+            for (int32_t i = (int32_t)0; i < g_obs.cur_facts.len; i++) {
+              ObsFactVec_push(&m->facts, g_obs.cur_facts.data[i]);
             }
-            int clen = (int)(le - p_1);
-            if ((w > 0) && ((w + 1) < bz)) {
-              ob[w] = (char)10;
-              w = w + 1;
+            for (int32_t i = (int32_t)0; i < g_obs.cur_holes.len; i++) {
+              ObsHoleVec_push(&m->holes, g_obs.cur_holes.data[i]);
             }
-            int avail = bz - 1 - w;
-            int take = (clen < avail) ? clen : avail;
-            if (take > 0) {
-              memcpy(ob + w, sf_2->data + p_1, (size_t)take);
-              w = w + take;
+            for (int32_t i = (int32_t)0; i < g_obs.cur_syms.len; i++) {
+              ObsSymVec_push(&m->symbols, g_obs.cur_syms.data[i]);
             }
-          }
-          ob[w] = (char)0;
-        }
-      }
-      if (doc[0] != (char)0) {
-        const char *sv_1 = (const char *)doc;
-        GcRoots *rv_1 = &gr;
-        const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
-        vm_set_field(t, "doc", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
-      }
-      if (def_sp != (uint64_t)0) {
-        uint32_t hln = (uint32_t)0;
-        uint32_t dln = (uint32_t)0;
-        const char *_hf = span_resolve(hsp, &hln, NULL, NULL);
-        const char *df = span_resolve(def_sp, &dln, NULL, NULL);
-        (void)_hf;
-        if ((SPAN_FILE((uint64_t)def_sp) != fid) || (dln != hln)) {
-          const char *sv_1 = (const char *)df;
-          GcRoots *rv_1 = &gr;
-          const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
-          vm_set_field(t, "def_file", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
-          vm_set_field(t, "def_line", MKINT((int32_t)(int32_t)dln));
-        }
-      }
-      uint64_t spv_1 = hsp;
-      GcRoots *rv_1 = &gr;
-      uint32_t ln_1 = (uint32_t)0;
-      uint32_t cl_1 = (uint32_t)0;
-      uint32_t ecl = (uint32_t)0;
-      const char *fpath = span_resolve(spv_1, &ln_1, &cl_1, &ecl);
-      const char *sv_1 = (const char *)fpath;
-      const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
-      vm_set_field(t, "file", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
-      vm_set_field(t, "line", MKINT((int32_t)(int32_t)ln_1));
-      vm_set_field(t, "col", MKINT((int32_t)(int32_t)cl_1));
-      vm_set_field(t, "end_line", MKINT((int32_t)(int32_t)ln_1));
-      vm_set_field(t, "end_col", MKINT((int32_t)(int32_t)ecl));
-    }
-  }
-  t_unwind = unw.prev;
-  pthread_mutex_unlock(mp);
-  return pins[0];
-}
-
-static Val obs_goto_def_fn(Val *a, int n, GcRoots *r) {
-  if ((n < 3) || !(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(a[0]))->h.aux & 255u) == GK_U8)) || !IS_INT(a[1]) || !IS_INT(a[2])) {
-    vm_error("@.obs.goto_def expects (path: str, line: int, col: int)");
-  }
-  const char *path = (const char *)((ObjGrow *)AS_PTR(a[0]))->data;
-  uint16_t fid = (uint16_t)0;
-  int32_t ln = AS_INT(a[1]);
-  int32_t cl = AS_INT(a[2]);
-  uint16_t *ofp = &fid;
-  uint16_t fid_1 = src_intern_path(path);
-  const SrcFile *sf = (fid_1 != (uint16_t)0) ? src_get(fid_1) : NULL;
-  if ((sf == NULL) || (sf->data == NULL)) {
-    uint16_t dfid = src_load_disk(path);
-    if (dfid != (uint16_t)0) {
-      fid_1 = dfid;
-    }
-  }
-  if (ofp != NULL) {
-    ofp[0] = fid_1;
-  }
-  uint32_t off = src_pos_to_off(fid_1, (uint32_t)ln, (uint32_t)cl);
-  Val pins[1] = { V_NIL };
-  GcRoots gr = { .regs = pins, .mask = (uint32_t)1, .fp = NULL, .extent = (uint32_t)0, .rawmask = (uint32_t)0, .prev = r };
-  pthread_mutex_t *mp = &g_obs_mu;
-  pthread_mutex_lock(mp);
-  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
-  t_unwind = &unw;
-  uint32_t cfv = (uint32_t)~0u;
-  if (g_obs.inited == 0) {
-    g_obs.inited = 1;
-    g_obs.bytes = ObsBytes_new(-1);
-    g_obs.origins = OriginMap_new(-1, (int32_t)256);
-    g_obs.env_fps = U32U64Map_new(-1, (int32_t)128);
-    g_obs.fld_fps = FieldFpMap_new(-1, (int32_t)256);
-    g_obs.body_hashes = U64U64Map_new(-1, (int32_t)128);
-    g_obs.mods = ModSnapVec_new(-1, 16);
-    g_obs.mod_idx = ModMap_new(-1, (int32_t)16);
-    g_obs.fn_entries = FnCacheVec_new(-1, 64);
-    g_obs.fn_idx = FnCacheMap_new(-1, (int32_t)64);
-    g_obs.cur_refs = ObsRefVec_new(-1, 256);
-    g_obs.cur_facts = ObsFactVec_new(-1, 256);
-    g_obs.cur_holes = ObsHoleVec_new(-1, 64);
-    g_obs.cur_syms = ObsSymVec_new(-1, 64);
-    g_obs.fn_deps = ObsDepVec_new(-1, 32);
-    g_obs.fn_refs = ObsRefVec_new(-1, 64);
-    g_obs.fn_facts = ObsFactVec_new(-1, 64);
-    g_obs.fn_holes = ObsHoleVec_new(-1, 32);
-  }
-  ModSnap *res = NULL;
-  uint16_t fid_2 = src_intern_path(path);
-  const SrcFile *sf_1 = (fid_2 != (uint16_t)0) ? src_get(fid_2) : NULL;
-  if ((sf_1 == NULL) || (sf_1->data == NULL)) {
-    uint16_t dfid = src_load_disk(path);
-    if (dfid != (uint16_t)0) {
-      fid_2 = dfid;
-      sf_1 = src_get(fid_2);
-    }
-  }
-  if ((fid_2 != (uint16_t)0) && (sf_1 != NULL) && (sf_1->data != NULL)) {
-    uint32_t rev = sf_1->rev;
-    uint64_t ep = src_epoch();
-    int32_t *found = ModMap_get_ptr(&g_obs.mod_idx, fid_2);
-    int hit = 0;
-    if (found != NULL) {
-      ModSnap *ms = &g_obs.mods.data[found[0]];
-      if ((ms->valid != (uint8_t)0) && (ms->file_rev == rev) && (ms->src_epoch == ep)) {
-        g_obs.top_hits = g_obs.top_hits + (uint64_t)1;
-        res = ms;
-        hit = 1;
-      }
-    }
-    if ((hit == 0) && (g_obs_compile != NULL)) {
-      g_obs.top_misses = g_obs.top_misses + (uint64_t)1;
-      uint64_t imp_hash = (uint64_t)0;
-      uint64_t top_hash = (uint64_t)0;
-      uint32_t nimp = (uint32_t)0;
-      g_obs.cur_refs.len = (int32_t)0;
-      g_obs.cur_facts.len = (int32_t)0;
-      g_obs.cur_holes.len = (int32_t)0;
-      g_obs.cur_syms.len = (int32_t)0;
-      OriginMap_clear(&g_obs.origins);
-      U32U64Map_clear(&g_obs.env_fps);
-      FieldFpMap_clear(&g_obs.fld_fps);
-      U64U64Map_clear(&g_obs.body_hashes);
-      g_obs.fn_rec = 0;
-      asm_push_unit();
-      UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_FREE, .arg = (void *)NULL };
-      t_unwind = &unw_1;
-      g_obs.active = 1;
-      g_obs.cursor_fid = fid_2;
-      g_obs.cursor_off = cfv;
-      diag_begin_collect();
-      Program *prog = g_obs_compile(sf_1->path, &imp_hash, &nimp);
-      if (prog != NULL) {
-        for (int i = 0; i < prog->nprotos; i++) {
-          Proto *pq = prog->protos[i];
-          if ((pq != NULL) && (pq->dbg != NULL) && (pq->dbg->code_hash != (uint64_t)0)) {
-            uint32_t h = (uint32_t)2166136261.0;
-            const char *p = pq->name;
-            while (*p != 0) {
-              h = (h ^ (uint32_t)(uint8_t)*p) * (uint32_t)16777619;
-              p = p + 1;
-            }
-            U64U64Map_put(&g_obs.body_hashes, h, pq->dbg->code_hash);
+            res = m;
           }
         }
-        if ((prog->entry != NULL) && (prog->entry->dbg != NULL)) {
-          top_hash = prog->entry->dbg->code_hash;
-        }
-        int _ = qir_pe_check_obs(prog, fid_2);
-        (void)_;
-      }
-      t_unwind = unw_1.prev;
-      g_obs.active = 0;
-      g_obs.fn_rec = 0;
-      diag_end_collect();
-      asm_pop_unit();
-      uint16_t fdv = fid_2;
-      uint64_t ihv = imp_hash;
-      uint64_t thv = top_hash;
-      int32_t idx = -1;
-      int32_t *found_1 = ModMap_get_ptr(&g_obs.mod_idx, fdv);
-      if (found_1 != NULL) {
-        idx = found_1[0];
-        ModSnap *m = &g_obs.mods.data[idx];
-        m->diags.len = (int32_t)0;
-        m->refs.len = (int32_t)0;
-        m->facts.len = (int32_t)0;
-        m->holes.len = (int32_t)0;
-        m->symbols.len = (int32_t)0;
-      } else {
-        ModSnap m = {0};
-        m.diags = ObsDiagVec_new(-1, 16);
-        m.refs = ObsRefVec_new(-1, 64);
-        m.facts = ObsFactVec_new(-1, 64);
-        m.holes = ObsHoleVec_new(-1, 32);
-        m.symbols = ObsSymVec_new(-1, 32);
-        idx = g_obs.mods.len;
-        ModSnapVec_push(&g_obs.mods, m);
-        ModMap_put(&g_obs.mod_idx, fdv, idx);
-      }
-      ModSnap *m = &g_obs.mods.data[idx];
-      m->file_id = fdv;
-      m->valid = (uint8_t)1;
-      m->file_rev = rev;
-      m->cursor_off = cfv;
-      m->src_epoch = src_epoch();
-      m->imports_hash = ihv;
-      m->top_code_hash = thv;
-      for (int i = 0; i < diag_count(); i++) {
-        const Diag *d = diag_at(i);
-        if (d != NULL) {
-          ObsDiagVec_push(&m->diags, (ObsDiag){ .sev = d->sev, .kind = d->kind, .line_hint = d->line_hint, .span = d->span, .gen_span = d->gen_span, .note_span = d->note_span, .msg = d->msg, .note_msg = d->note_msg });
-        }
-      }
-      for (int32_t i = (int32_t)0; i < g_obs.cur_refs.len; i++) {
-        ObsRefVec_push(&m->refs, g_obs.cur_refs.data[i]);
-      }
-      for (int32_t i = (int32_t)0; i < g_obs.cur_facts.len; i++) {
-        ObsFactVec_push(&m->facts, g_obs.cur_facts.data[i]);
-      }
-      for (int32_t i = (int32_t)0; i < g_obs.cur_holes.len; i++) {
-        ObsHoleVec_push(&m->holes, g_obs.cur_holes.data[i]);
-      }
-      for (int32_t i = (int32_t)0; i < g_obs.cur_syms.len; i++) {
-        ObsSymVec_push(&m->symbols, g_obs.cur_syms.data[i]);
-      }
-      res = m;
-    }
-  }
-  ModSnap *ms = res;
-  if (ms != NULL) {
-    int32_t best = -1;
-    uint32_t best_len = ~0u;
-    for (int32_t i = (int32_t)0; i < ms->refs.len; i++) {
-      ObsRef *rf = &ms->refs.data[i];
-      uint64_t spv = (uint64_t)rf->use_span;
-      uint16_t fv = (uint16_t)fid;
-      uint32_t ov = (uint32_t)off;
-      int ok = 0;
-      if ((spv != (uint64_t)0) && (SPAN_FILE((uint64_t)spv) == fv)) {
-        uint32_t so = SPAN_OFF((uint64_t)spv);
-        uint32_t sl = (uint32_t)SPAN_LEN((uint64_t)spv);
-        uint32_t hi = so + ((sl > (uint32_t)0) ? sl : (uint32_t)1);
-        ok = (int)((ov >= so) && (ov <= hi));
-      }
-      if ((rf->def_span != (uint64_t)0) && (ok != 0)) {
-        uint32_t ln_1 = (uint32_t)SPAN_LEN((uint64_t)rf->use_span);
-        if (ln_1 <= best_len) {
-          best_len = ln_1;
-          best = i;
-        }
-      }
-    }
-    if (best >= 0) {
-      ObjTable *t = table_new_unrooted();
-      pins[0] = MKPTR(t);
-      uint64_t spv = ms->refs.data[best].def_span;
-      GcRoots *rv = &gr;
-      uint32_t ln_1 = (uint32_t)0;
-      uint32_t cl_1 = (uint32_t)0;
-      uint32_t ecl = (uint32_t)0;
-      const char *fpath = span_resolve(spv, &ln_1, &cl_1, &ecl);
-      const char *sv = (const char *)fpath;
-      const char *p = (sv != NULL) ? sv : (const char *)"";
-      vm_set_field(t, "file", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
-      vm_set_field(t, "line", MKINT((int32_t)(int32_t)ln_1));
-      vm_set_field(t, "col", MKINT((int32_t)(int32_t)cl_1));
-      vm_set_field(t, "end_line", MKINT((int32_t)(int32_t)ln_1));
-      vm_set_field(t, "end_col", MKINT((int32_t)(int32_t)ecl));
-    }
-  }
-  t_unwind = unw.prev;
-  pthread_mutex_unlock(mp);
-  return pins[0];
-}
-
-static Val obs_references_fn(Val *a, int n, GcRoots *r) {
-  if ((n < 3) || !(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(a[0]))->h.aux & 255u) == GK_U8)) || !IS_INT(a[1]) || !IS_INT(a[2])) {
-    vm_error("@.obs.references expects (path: str, line: int, col: int)");
-  }
-  const char *path = (const char *)((ObjGrow *)AS_PTR(a[0]))->data;
-  uint16_t fid = (uint16_t)0;
-  int32_t ln = AS_INT(a[1]);
-  int32_t cl = AS_INT(a[2]);
-  uint16_t *ofp = &fid;
-  uint16_t fid_1 = src_intern_path(path);
-  const SrcFile *sf = (fid_1 != (uint16_t)0) ? src_get(fid_1) : NULL;
-  if ((sf == NULL) || (sf->data == NULL)) {
-    uint16_t dfid = src_load_disk(path);
-    if (dfid != (uint16_t)0) {
-      fid_1 = dfid;
-    }
-  }
-  if (ofp != NULL) {
-    ofp[0] = fid_1;
-  }
-  uint32_t off = src_pos_to_off(fid_1, (uint32_t)ln, (uint32_t)cl);
-  ObjGrow *g = grow_new((uint8_t)GK_VAL, 8, NULL, r);
-  Val pins[2] = { MKPTR(g), V_NIL };
-  GcRoots gr = { .regs = pins, .mask = (uint32_t)3, .fp = NULL, .extent = (uint32_t)0, .rawmask = (uint32_t)0, .prev = r };
-  pthread_mutex_t *mp = &g_obs_mu;
-  pthread_mutex_lock(mp);
-  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
-  t_unwind = &unw;
-  uint32_t cfv = (uint32_t)~0u;
-  if (g_obs.inited == 0) {
-    g_obs.inited = 1;
-    g_obs.bytes = ObsBytes_new(-1);
-    g_obs.origins = OriginMap_new(-1, (int32_t)256);
-    g_obs.env_fps = U32U64Map_new(-1, (int32_t)128);
-    g_obs.fld_fps = FieldFpMap_new(-1, (int32_t)256);
-    g_obs.body_hashes = U64U64Map_new(-1, (int32_t)128);
-    g_obs.mods = ModSnapVec_new(-1, 16);
-    g_obs.mod_idx = ModMap_new(-1, (int32_t)16);
-    g_obs.fn_entries = FnCacheVec_new(-1, 64);
-    g_obs.fn_idx = FnCacheMap_new(-1, (int32_t)64);
-    g_obs.cur_refs = ObsRefVec_new(-1, 256);
-    g_obs.cur_facts = ObsFactVec_new(-1, 256);
-    g_obs.cur_holes = ObsHoleVec_new(-1, 64);
-    g_obs.cur_syms = ObsSymVec_new(-1, 64);
-    g_obs.fn_deps = ObsDepVec_new(-1, 32);
-    g_obs.fn_refs = ObsRefVec_new(-1, 64);
-    g_obs.fn_facts = ObsFactVec_new(-1, 64);
-    g_obs.fn_holes = ObsHoleVec_new(-1, 32);
-  }
-  ModSnap *res = NULL;
-  uint16_t fid_2 = src_intern_path(path);
-  const SrcFile *sf_1 = (fid_2 != (uint16_t)0) ? src_get(fid_2) : NULL;
-  if ((sf_1 == NULL) || (sf_1->data == NULL)) {
-    uint16_t dfid = src_load_disk(path);
-    if (dfid != (uint16_t)0) {
-      fid_2 = dfid;
-      sf_1 = src_get(fid_2);
-    }
-  }
-  if ((fid_2 != (uint16_t)0) && (sf_1 != NULL) && (sf_1->data != NULL)) {
-    uint32_t rev = sf_1->rev;
-    uint64_t ep = src_epoch();
-    int32_t *found = ModMap_get_ptr(&g_obs.mod_idx, fid_2);
-    int hit = 0;
-    if (found != NULL) {
-      ModSnap *ms = &g_obs.mods.data[found[0]];
-      if ((ms->valid != (uint8_t)0) && (ms->file_rev == rev) && (ms->src_epoch == ep)) {
-        g_obs.top_hits = g_obs.top_hits + (uint64_t)1;
-        res = ms;
-        hit = 1;
-      }
-    }
-    if ((hit == 0) && (g_obs_compile != NULL)) {
-      g_obs.top_misses = g_obs.top_misses + (uint64_t)1;
-      uint64_t imp_hash = (uint64_t)0;
-      uint64_t top_hash = (uint64_t)0;
-      uint32_t nimp = (uint32_t)0;
-      g_obs.cur_refs.len = (int32_t)0;
-      g_obs.cur_facts.len = (int32_t)0;
-      g_obs.cur_holes.len = (int32_t)0;
-      g_obs.cur_syms.len = (int32_t)0;
-      OriginMap_clear(&g_obs.origins);
-      U32U64Map_clear(&g_obs.env_fps);
-      FieldFpMap_clear(&g_obs.fld_fps);
-      U64U64Map_clear(&g_obs.body_hashes);
-      g_obs.fn_rec = 0;
-      asm_push_unit();
-      UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_FREE, .arg = (void *)NULL };
-      t_unwind = &unw_1;
-      g_obs.active = 1;
-      g_obs.cursor_fid = fid_2;
-      g_obs.cursor_off = cfv;
-      diag_begin_collect();
-      Program *prog = g_obs_compile(sf_1->path, &imp_hash, &nimp);
-      if (prog != NULL) {
-        for (int i = 0; i < prog->nprotos; i++) {
-          Proto *pq = prog->protos[i];
-          if ((pq != NULL) && (pq->dbg != NULL) && (pq->dbg->code_hash != (uint64_t)0)) {
-            uint32_t h = (uint32_t)2166136261.0;
-            const char *p = pq->name;
-            while (*p != 0) {
-              h = (h ^ (uint32_t)(uint8_t)*p) * (uint32_t)16777619;
-              p = p + 1;
+        ModSnap *ms = res;
+        if (ms != NULL) {
+          for (int32_t i = (int32_t)0; i < ms->symbols.len; i++) {
+            ObsSymbol *s = &ms->symbols.data[i];
+            if (SPAN_FILE((uint64_t)s->span) != ms->file_id) {
+              continue;
             }
-            U64U64Map_put(&g_obs.body_hashes, h, pq->dbg->code_hash);
-          }
-        }
-        if ((prog->entry != NULL) && (prog->entry->dbg != NULL)) {
-          top_hash = prog->entry->dbg->code_hash;
-        }
-        int _ = qir_pe_check_obs(prog, fid_2);
-        (void)_;
-      }
-      t_unwind = unw_1.prev;
-      g_obs.active = 0;
-      g_obs.fn_rec = 0;
-      diag_end_collect();
-      asm_pop_unit();
-      uint16_t fdv = fid_2;
-      uint64_t ihv = imp_hash;
-      uint64_t thv = top_hash;
-      int32_t idx = -1;
-      int32_t *found_1 = ModMap_get_ptr(&g_obs.mod_idx, fdv);
-      if (found_1 != NULL) {
-        idx = found_1[0];
-        ModSnap *m = &g_obs.mods.data[idx];
-        m->diags.len = (int32_t)0;
-        m->refs.len = (int32_t)0;
-        m->facts.len = (int32_t)0;
-        m->holes.len = (int32_t)0;
-        m->symbols.len = (int32_t)0;
-      } else {
-        ModSnap m = {0};
-        m.diags = ObsDiagVec_new(-1, 16);
-        m.refs = ObsRefVec_new(-1, 64);
-        m.facts = ObsFactVec_new(-1, 64);
-        m.holes = ObsHoleVec_new(-1, 32);
-        m.symbols = ObsSymVec_new(-1, 32);
-        idx = g_obs.mods.len;
-        ModSnapVec_push(&g_obs.mods, m);
-        ModMap_put(&g_obs.mod_idx, fdv, idx);
-      }
-      ModSnap *m = &g_obs.mods.data[idx];
-      m->file_id = fdv;
-      m->valid = (uint8_t)1;
-      m->file_rev = rev;
-      m->cursor_off = cfv;
-      m->src_epoch = src_epoch();
-      m->imports_hash = ihv;
-      m->top_code_hash = thv;
-      for (int i = 0; i < diag_count(); i++) {
-        const Diag *d = diag_at(i);
-        if (d != NULL) {
-          ObsDiagVec_push(&m->diags, (ObsDiag){ .sev = d->sev, .kind = d->kind, .line_hint = d->line_hint, .span = d->span, .gen_span = d->gen_span, .note_span = d->note_span, .msg = d->msg, .note_msg = d->note_msg });
-        }
-      }
-      for (int32_t i = (int32_t)0; i < g_obs.cur_refs.len; i++) {
-        ObsRefVec_push(&m->refs, g_obs.cur_refs.data[i]);
-      }
-      for (int32_t i = (int32_t)0; i < g_obs.cur_facts.len; i++) {
-        ObsFactVec_push(&m->facts, g_obs.cur_facts.data[i]);
-      }
-      for (int32_t i = (int32_t)0; i < g_obs.cur_holes.len; i++) {
-        ObsHoleVec_push(&m->holes, g_obs.cur_holes.data[i]);
-      }
-      for (int32_t i = (int32_t)0; i < g_obs.cur_syms.len; i++) {
-        ObsSymVec_push(&m->symbols, g_obs.cur_syms.data[i]);
-      }
-      res = m;
-    }
-  }
-  ModSnap *ms = res;
-  if (ms != NULL) {
-    uint64_t target = (uint64_t)0;
-    uint32_t best_len = ~0u;
-    for (int32_t i = (int32_t)0; i < ms->refs.len; i++) {
-      ObsRef *rf = &ms->refs.data[i];
-      uint64_t spv = (uint64_t)rf->use_span;
-      uint16_t fv = (uint16_t)fid;
-      uint32_t ov = (uint32_t)off;
-      int ok = 0;
-      if ((spv != (uint64_t)0) && (SPAN_FILE((uint64_t)spv) == fv)) {
-        uint32_t so = SPAN_OFF((uint64_t)spv);
-        uint32_t sl = (uint32_t)SPAN_LEN((uint64_t)spv);
-        uint32_t hi = so + ((sl > (uint32_t)0) ? sl : (uint32_t)1);
-        ok = (int)((ov >= so) && (ov <= hi));
-      }
-      if ((rf->sym != (uint32_t)0) && (rf->def_span != (uint64_t)0) && (ok != 0)) {
-        uint32_t ln_1 = (uint32_t)SPAN_LEN((uint64_t)rf->use_span);
-        if (ln_1 <= best_len) {
-          best_len = ln_1;
-          target = rf->def_span;
-        }
-      }
-    }
-    if (target == (uint64_t)0) {
-      for (int32_t i = (int32_t)0; i < ms->symbols.len; i++) {
-        uint64_t spv = (uint64_t)ms->symbols.data[i].span;
-        uint16_t fv = (uint16_t)fid;
-        uint32_t ov = (uint32_t)off;
-        int ok = 0;
-        if ((spv != (uint64_t)0) && (SPAN_FILE((uint64_t)spv) == fv)) {
-          uint32_t so = SPAN_OFF((uint64_t)spv);
-          uint32_t sl = (uint32_t)SPAN_LEN((uint64_t)spv);
-          uint32_t hi = so + ((sl > (uint32_t)0) ? sl : (uint32_t)1);
-          ok = (int)((ov >= so) && (ov <= hi));
-        }
-        if (ok != 0) {
-          target = ms->symbols.data[i].span;
-          break;
-        }
-      }
-    }
-    if (target != (uint64_t)0) {
-      CStackMark mark = cstk_mark(0);
-      ObsDepVec seen_sp = ObsDepVec_new(0, 16);
-      for (int32_t i = (int32_t)0; i < g_obs.mods.len; i++) {
-        ModSnap *m = &g_obs.mods.data[i];
-        const SrcFile *msf = src_get(m->file_id);
-        if ((m->valid == (uint8_t)0) || (msf == NULL) || (msf->data == NULL)) {
-          continue;
-        }
-        for (int32_t i_1 = (int32_t)0; i_1 < m->refs.len; i_1++) {
-          ObsRef *rf = &m->refs.data[i_1];
-          if (rf->def_span == target) {
-            int dup = 0;
-            for (int32_t i_2 = (int32_t)0; i_2 < seen_sp.len; i_2++) {
-              if (seen_sp.data[i_2].id == rf->use_span) {
-                dup = 1;
+            ObjTable *t = table_new_unrooted();
+            pins[1] = MKPTR(t);
+            const char *sv = (const char *)s->name;
+            GcRoots *rv = &gr;
+            const char *p = (sv != NULL) ? sv : (const char *)"";
+            vm_set_field(t, "name", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
+            const char *res_1 = "var";
+            switch ((int)s->kind) {
+              case OSK_FN: {
+                res_1 = "fn";
+                break;
+              }
+              case OSK_LET: {
+                res_1 = "let";
+                break;
+              }
+              case OSK_VAR: {
+                res_1 = "var";
+                break;
+              }
+              case OSK_PARAM: {
+                res_1 = "param";
+                break;
+              }
+              case OSK_TYPE: {
+                res_1 = "type";
+                break;
+              }
+              case OSK_META: {
+                res_1 = "meta";
                 break;
               }
             }
-            if (dup != 0) {
-              continue;
+            const char *sv_1 = (const char *)res_1;
+            GcRoots *rv_1 = &gr;
+            const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+            vm_set_field(t, "kind", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+            if (s->sig != NULL) {
+              const char *sv_2 = (const char *)s->sig;
+              GcRoots *rv_2 = &gr;
+              const char *p_2 = (sv_2 != NULL) ? sv_2 : (const char *)"";
+              vm_set_field(t, "sig", MKPTR(grow_from_str(p_2, (uint32_t)strlen(p_2), rv_2)));
             }
-            ObsDepVec_push(&seen_sp, (ObsDep){ .kind = (uint8_t)0, .id = rf->use_span, .sym = (uint32_t)0, .fp = (uint64_t)0 });
-            ObjTable *t = table_new_unrooted();
-            pins[1] = MKPTR(t);
-            uint64_t spv = rf->use_span;
-            GcRoots *rv = &gr;
-            uint32_t ln_1 = (uint32_t)0;
-            uint32_t cl_1 = (uint32_t)0;
+            uint64_t spv = s->span;
+            GcRoots *rv_2 = &gr;
+            uint32_t ln = (uint32_t)0;
+            uint32_t cl = (uint32_t)0;
             uint32_t ecl = (uint32_t)0;
-            const char *fpath = span_resolve(spv, &ln_1, &cl_1, &ecl);
-            const char *sv = (const char *)fpath;
-            const char *p = (sv != NULL) ? sv : (const char *)"";
-            vm_set_field(t, "file", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
-            vm_set_field(t, "line", MKINT((int32_t)(int32_t)ln_1));
-            vm_set_field(t, "col", MKINT((int32_t)(int32_t)cl_1));
-            vm_set_field(t, "end_line", MKINT((int32_t)(int32_t)ln_1));
+            const char *fpath = span_resolve(spv, &ln, &cl, &ecl);
+            const char *sv_2 = (const char *)fpath;
+            const char *p_2 = (sv_2 != NULL) ? sv_2 : (const char *)"";
+            vm_set_field(t, "file", MKPTR(grow_from_str(p_2, (uint32_t)strlen(p_2), rv_2)));
+            vm_set_field(t, "line", MKINT((int32_t)(int32_t)ln));
+            vm_set_field(t, "col", MKINT((int32_t)(int32_t)cl));
+            vm_set_field(t, "end_line", MKINT((int32_t)(int32_t)ln));
             vm_set_field(t, "end_col", MKINT((int32_t)(int32_t)ecl));
-            vm_set_field(t, "is_def", MKBOOL((rf->kind == (uint8_t)OK_DEF) || (rf->use_span == target)));
+            if (s->body_span != (uint64_t)0) {
+              uint32_t beln = (uint32_t)0;
+              uint32_t becl = (uint32_t)0;
+              uint32_t eoff = SPAN_OFF((uint64_t)s->body_span) + (uint32_t)SPAN_LEN((uint64_t)s->body_span);
+              const char *_bf = span_resolve(MK_SPAN((uint16_t)SPAN_FILE((uint64_t)s->body_span), (uint32_t)eoff, (uint16_t)(uint16_t)0), &beln, &becl, NULL);
+              (void)_bf;
+              vm_set_field(t, "body_end_line", MKINT((int32_t)(int32_t)beln));
+              vm_set_field(t, "body_end_col", MKINT((int32_t)(int32_t)becl));
+            }
+            if (s->parent_span != (uint64_t)0) {
+              uint32_t pln = (uint32_t)0;
+              uint32_t pcl = (uint32_t)0;
+              const char *_pf = span_resolve(s->parent_span, &pln, &pcl, NULL);
+              (void)_pf;
+              vm_set_field(t, "parent_line", MKINT((int32_t)(int32_t)pln));
+              vm_set_field(t, "parent_col", MKINT((int32_t)(int32_t)pcl));
+            }
             grow_push_raw(pins[0], pins[1], &gr);
             pins[1] = V_NIL;
           }
         }
-      }
-      cstk_rewind(0, mark);
-    }
-  }
-  t_unwind = unw.prev;
-  pthread_mutex_unlock(mp);
-  return pins[0];
-}
-
-static Val obs_symbols_fn(Val *a, int n, GcRoots *r) {
-  if ((n < 1) || !(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(a[0]))->h.aux & 255u) == GK_U8))) {
-    vm_error("@.obs.symbols expects (path: str)");
-  }
-  const char *path = (const char *)((ObjGrow *)AS_PTR(a[0]))->data;
-  ObjGrow *g = grow_new((uint8_t)GK_VAL, 8, NULL, r);
-  Val pins[2] = { MKPTR(g), V_NIL };
-  GcRoots gr = { .regs = pins, .mask = (uint32_t)3, .fp = NULL, .extent = (uint32_t)0, .rawmask = (uint32_t)0, .prev = r };
-  pthread_mutex_t *mp = &g_obs_mu;
-  pthread_mutex_lock(mp);
-  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
-  t_unwind = &unw;
-  uint32_t cfv = (uint32_t)~0u;
-  if (g_obs.inited == 0) {
-    g_obs.inited = 1;
-    g_obs.bytes = ObsBytes_new(-1);
-    g_obs.origins = OriginMap_new(-1, (int32_t)256);
-    g_obs.env_fps = U32U64Map_new(-1, (int32_t)128);
-    g_obs.fld_fps = FieldFpMap_new(-1, (int32_t)256);
-    g_obs.body_hashes = U64U64Map_new(-1, (int32_t)128);
-    g_obs.mods = ModSnapVec_new(-1, 16);
-    g_obs.mod_idx = ModMap_new(-1, (int32_t)16);
-    g_obs.fn_entries = FnCacheVec_new(-1, 64);
-    g_obs.fn_idx = FnCacheMap_new(-1, (int32_t)64);
-    g_obs.cur_refs = ObsRefVec_new(-1, 256);
-    g_obs.cur_facts = ObsFactVec_new(-1, 256);
-    g_obs.cur_holes = ObsHoleVec_new(-1, 64);
-    g_obs.cur_syms = ObsSymVec_new(-1, 64);
-    g_obs.fn_deps = ObsDepVec_new(-1, 32);
-    g_obs.fn_refs = ObsRefVec_new(-1, 64);
-    g_obs.fn_facts = ObsFactVec_new(-1, 64);
-    g_obs.fn_holes = ObsHoleVec_new(-1, 32);
-  }
-  ModSnap *res = NULL;
-  uint16_t fid = src_intern_path(path);
-  const SrcFile *sf = (fid != (uint16_t)0) ? src_get(fid) : NULL;
-  if ((sf == NULL) || (sf->data == NULL)) {
-    uint16_t dfid = src_load_disk(path);
-    if (dfid != (uint16_t)0) {
-      fid = dfid;
-      sf = src_get(fid);
-    }
-  }
-  if ((fid != (uint16_t)0) && (sf != NULL) && (sf->data != NULL)) {
-    uint32_t rev = sf->rev;
-    uint64_t ep = src_epoch();
-    int32_t *found = ModMap_get_ptr(&g_obs.mod_idx, fid);
-    int hit = 0;
-    if (found != NULL) {
-      ModSnap *ms = &g_obs.mods.data[found[0]];
-      if ((ms->valid != (uint8_t)0) && (ms->file_rev == rev) && (ms->src_epoch == ep)) {
-        g_obs.top_hits = g_obs.top_hits + (uint64_t)1;
-        res = ms;
-        hit = 1;
-      }
-    }
-    if ((hit == 0) && (g_obs_compile != NULL)) {
-      g_obs.top_misses = g_obs.top_misses + (uint64_t)1;
-      uint64_t imp_hash = (uint64_t)0;
-      uint64_t top_hash = (uint64_t)0;
-      uint32_t nimp = (uint32_t)0;
-      g_obs.cur_refs.len = (int32_t)0;
-      g_obs.cur_facts.len = (int32_t)0;
-      g_obs.cur_holes.len = (int32_t)0;
-      g_obs.cur_syms.len = (int32_t)0;
-      OriginMap_clear(&g_obs.origins);
-      U32U64Map_clear(&g_obs.env_fps);
-      FieldFpMap_clear(&g_obs.fld_fps);
-      U64U64Map_clear(&g_obs.body_hashes);
-      g_obs.fn_rec = 0;
-      asm_push_unit();
-      UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_FREE, .arg = (void *)NULL };
-      t_unwind = &unw_1;
-      g_obs.active = 1;
-      g_obs.cursor_fid = fid;
-      g_obs.cursor_off = cfv;
-      diag_begin_collect();
-      Program *prog = g_obs_compile(sf->path, &imp_hash, &nimp);
-      if (prog != NULL) {
-        for (int i = 0; i < prog->nprotos; i++) {
-          Proto *pq = prog->protos[i];
-          if ((pq != NULL) && (pq->dbg != NULL) && (pq->dbg->code_hash != (uint64_t)0)) {
-            uint32_t h = (uint32_t)2166136261.0;
-            const char *p = pq->name;
-            while (*p != 0) {
-              h = (h ^ (uint32_t)(uint8_t)*p) * (uint32_t)16777619;
-              p = p + 1;
-            }
-            U64U64Map_put(&g_obs.body_hashes, h, pq->dbg->code_hash);
+        t_unwind = unw_1.prev;
+        pthread_mutex_unlock(mp);
+        t_unwind = unw.prev;
+        gc_pop_roots();
+      } else {
+        const char *path = (const char *)((ObjGrow *)AS_PTR(a[0]))->data;
+        pins[0] = MKPTR(grow_new((uint8_t)GK_VAL, 8, NULL, &gr));
+        pthread_mutex_t *mp = &g_obs_mu;
+        pthread_mutex_lock(mp);
+        UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+        t_unwind = &unw;
+        uint32_t cfv = (uint32_t)~0u;
+        if (g_obs.inited == 0) {
+          g_obs.inited = 1;
+          g_obs.bytes = ObsBytes_new(-1);
+          g_obs.origins = OriginMap_new(-1, (int32_t)256);
+          g_obs.env_fps = U32U64Map_new(-1, (int32_t)128);
+          g_obs.fld_fps = FieldFpMap_new(-1, (int32_t)256);
+          g_obs.body_hashes = U64U64Map_new(-1, (int32_t)128);
+          g_obs.mods = ModSnapVec_new(-1, 16);
+          g_obs.mod_idx = ModMap_new(-1, (int32_t)16);
+          g_obs.fn_entries = FnCacheVec_new(-1, 64);
+          g_obs.fn_idx = FnCacheMap_new(-1, (int32_t)64);
+          g_obs.cur_refs = ObsRefVec_new(-1, 256);
+          g_obs.cur_facts = ObsFactVec_new(-1, 256);
+          g_obs.cur_holes = ObsHoleVec_new(-1, 64);
+          g_obs.cur_syms = ObsSymVec_new(-1, 64);
+          g_obs.fn_deps = ObsDepVec_new(-1, 32);
+          g_obs.fn_refs = ObsRefVec_new(-1, 64);
+          g_obs.fn_facts = ObsFactVec_new(-1, 64);
+          g_obs.fn_holes = ObsHoleVec_new(-1, 32);
+        }
+        ModSnap *res = NULL;
+        uint16_t fid = src_intern_path(path);
+        const SrcFile *sf = (fid != (uint16_t)0) ? src_get(fid) : NULL;
+        if ((sf == NULL) || (sf->data == NULL)) {
+          uint16_t dfid = src_load_disk(path);
+          if (dfid != (uint16_t)0) {
+            fid = dfid;
+            sf = src_get(fid);
           }
         }
-        if ((prog->entry != NULL) && (prog->entry->dbg != NULL)) {
-          top_hash = prog->entry->dbg->code_hash;
+        if ((fid != (uint16_t)0) && (sf != NULL) && (sf->data != NULL)) {
+          uint32_t rev = sf->rev;
+          uint64_t ep = src_epoch();
+          int32_t *found = ModMap_get_ptr(&g_obs.mod_idx, fid);
+          int hit = 0;
+          if (found != NULL) {
+            ModSnap *ms = &g_obs.mods.data[found[0]];
+            if ((ms->valid != (uint8_t)0) && (ms->file_rev == rev) && (ms->src_epoch == ep)) {
+              g_obs.top_hits = g_obs.top_hits + (uint64_t)1;
+              res = ms;
+              hit = 1;
+            }
+          }
+          if ((hit == 0) && (g_obs_compile != NULL)) {
+            g_obs.top_misses = g_obs.top_misses + (uint64_t)1;
+            uint64_t imp_hash = (uint64_t)0;
+            uint64_t top_hash = (uint64_t)0;
+            uint32_t nimp = (uint32_t)0;
+            g_obs.cur_refs.len = (int32_t)0;
+            g_obs.cur_facts.len = (int32_t)0;
+            g_obs.cur_holes.len = (int32_t)0;
+            g_obs.cur_syms.len = (int32_t)0;
+            OriginMap_clear(&g_obs.origins);
+            U32U64Map_clear(&g_obs.env_fps);
+            FieldFpMap_clear(&g_obs.fld_fps);
+            U64U64Map_clear(&g_obs.body_hashes);
+            g_obs.fn_rec = 0;
+            asm_push_unit();
+            UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_FREE, .arg = (void *)NULL };
+            t_unwind = &unw_1;
+            g_obs.active = 1;
+            g_obs.cursor_fid = fid;
+            g_obs.cursor_off = cfv;
+            diag_begin_collect();
+            Program *prog = g_obs_compile(sf->path, &imp_hash, &nimp);
+            if (prog != NULL) {
+              for (int i = 0; i < prog->nprotos; i++) {
+                Proto *pq = prog->protos[i];
+                if ((pq != NULL) && (pq->dbg != NULL) && (pq->dbg->code_hash != (uint64_t)0)) {
+                  uint32_t h = (uint32_t)2166136261.0;
+                  const char *p = pq->name;
+                  while (*p != 0) {
+                    h = (h ^ (uint32_t)(uint8_t)*p) * (uint32_t)16777619;
+                    p = p + 1;
+                  }
+                  U64U64Map_put(&g_obs.body_hashes, h, pq->dbg->code_hash);
+                }
+              }
+              if ((prog->entry != NULL) && (prog->entry->dbg != NULL)) {
+                top_hash = prog->entry->dbg->code_hash;
+              }
+              int _ = qir_pe_check_obs(prog, fid);
+              (void)_;
+            }
+            t_unwind = unw_1.prev;
+            g_obs.active = 0;
+            g_obs.fn_rec = 0;
+            diag_end_collect();
+            asm_pop_unit();
+            uint16_t fdv = fid;
+            uint64_t ihv = imp_hash;
+            uint64_t thv = top_hash;
+            int32_t idx = -1;
+            int32_t *found_1 = ModMap_get_ptr(&g_obs.mod_idx, fdv);
+            if (found_1 != NULL) {
+              idx = found_1[0];
+              ModSnap *m = &g_obs.mods.data[idx];
+              m->diags.len = (int32_t)0;
+              m->refs.len = (int32_t)0;
+              m->facts.len = (int32_t)0;
+              m->holes.len = (int32_t)0;
+              m->symbols.len = (int32_t)0;
+            } else {
+              ModSnap m = {0};
+              m.diags = ObsDiagVec_new(-1, 16);
+              m.refs = ObsRefVec_new(-1, 64);
+              m.facts = ObsFactVec_new(-1, 64);
+              m.holes = ObsHoleVec_new(-1, 32);
+              m.symbols = ObsSymVec_new(-1, 32);
+              idx = g_obs.mods.len;
+              ModSnapVec_push(&g_obs.mods, m);
+              ModMap_put(&g_obs.mod_idx, fdv, idx);
+            }
+            ModSnap *m = &g_obs.mods.data[idx];
+            m->file_id = fdv;
+            m->valid = (uint8_t)1;
+            m->file_rev = rev;
+            m->cursor_off = cfv;
+            m->src_epoch = src_epoch();
+            m->imports_hash = ihv;
+            m->top_code_hash = thv;
+            for (int i = 0; i < diag_count(); i++) {
+              const Diag *d = diag_at(i);
+              if (d != NULL) {
+                ObsDiagVec_push(&m->diags, (ObsDiag){ .sev = d->sev, .kind = d->kind, .line_hint = d->line_hint, .span = d->span, .gen_span = d->gen_span, .note_span = d->note_span, .msg = d->msg, .note_msg = d->note_msg });
+              }
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_refs.len; i++) {
+              ObsRefVec_push(&m->refs, g_obs.cur_refs.data[i]);
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_facts.len; i++) {
+              ObsFactVec_push(&m->facts, g_obs.cur_facts.data[i]);
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_holes.len; i++) {
+              ObsHoleVec_push(&m->holes, g_obs.cur_holes.data[i]);
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_syms.len; i++) {
+              ObsSymVec_push(&m->symbols, g_obs.cur_syms.data[i]);
+            }
+            res = m;
+          }
         }
-        int _ = qir_pe_check_obs(prog, fid);
-        (void)_;
-      }
-      t_unwind = unw_1.prev;
-      g_obs.active = 0;
-      g_obs.fn_rec = 0;
-      diag_end_collect();
-      asm_pop_unit();
-      uint16_t fdv = fid;
-      uint64_t ihv = imp_hash;
-      uint64_t thv = top_hash;
-      int32_t idx = -1;
-      int32_t *found_1 = ModMap_get_ptr(&g_obs.mod_idx, fdv);
-      if (found_1 != NULL) {
-        idx = found_1[0];
-        ModSnap *m = &g_obs.mods.data[idx];
-        m->diags.len = (int32_t)0;
-        m->refs.len = (int32_t)0;
-        m->facts.len = (int32_t)0;
-        m->holes.len = (int32_t)0;
-        m->symbols.len = (int32_t)0;
-      } else {
-        ModSnap m = {0};
-        m.diags = ObsDiagVec_new(-1, 16);
-        m.refs = ObsRefVec_new(-1, 64);
-        m.facts = ObsFactVec_new(-1, 64);
-        m.holes = ObsHoleVec_new(-1, 32);
-        m.symbols = ObsSymVec_new(-1, 32);
-        idx = g_obs.mods.len;
-        ModSnapVec_push(&g_obs.mods, m);
-        ModMap_put(&g_obs.mod_idx, fdv, idx);
-      }
-      ModSnap *m = &g_obs.mods.data[idx];
-      m->file_id = fdv;
-      m->valid = (uint8_t)1;
-      m->file_rev = rev;
-      m->cursor_off = cfv;
-      m->src_epoch = src_epoch();
-      m->imports_hash = ihv;
-      m->top_code_hash = thv;
-      for (int i = 0; i < diag_count(); i++) {
-        const Diag *d = diag_at(i);
-        if (d != NULL) {
-          ObsDiagVec_push(&m->diags, (ObsDiag){ .sev = d->sev, .kind = d->kind, .line_hint = d->line_hint, .span = d->span, .gen_span = d->gen_span, .note_span = d->note_span, .msg = d->msg, .note_msg = d->note_msg });
+        ModSnap *ms = res;
+        if (ms != NULL) {
+          for (int32_t i = (int32_t)0; i < ms->symbols.len; i++) {
+            ObsSymbol *s = &ms->symbols.data[i];
+            if (SPAN_FILE((uint64_t)s->span) != ms->file_id) {
+              continue;
+            }
+            ObjTable *t = table_new_unrooted();
+            pins[1] = MKPTR(t);
+            const char *sv = (const char *)s->name;
+            GcRoots *rv = &gr;
+            const char *p = (sv != NULL) ? sv : (const char *)"";
+            vm_set_field(t, "name", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
+            const char *res_1 = "var";
+            switch ((int)s->kind) {
+              case OSK_FN: {
+                res_1 = "fn";
+                break;
+              }
+              case OSK_LET: {
+                res_1 = "let";
+                break;
+              }
+              case OSK_VAR: {
+                res_1 = "var";
+                break;
+              }
+              case OSK_PARAM: {
+                res_1 = "param";
+                break;
+              }
+              case OSK_TYPE: {
+                res_1 = "type";
+                break;
+              }
+              case OSK_META: {
+                res_1 = "meta";
+                break;
+              }
+            }
+            const char *sv_1 = (const char *)res_1;
+            GcRoots *rv_1 = &gr;
+            const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+            vm_set_field(t, "kind", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+            if (s->sig != NULL) {
+              const char *sv_2 = (const char *)s->sig;
+              GcRoots *rv_2 = &gr;
+              const char *p_2 = (sv_2 != NULL) ? sv_2 : (const char *)"";
+              vm_set_field(t, "sig", MKPTR(grow_from_str(p_2, (uint32_t)strlen(p_2), rv_2)));
+            }
+            uint64_t spv = s->span;
+            GcRoots *rv_2 = &gr;
+            uint32_t ln = (uint32_t)0;
+            uint32_t cl = (uint32_t)0;
+            uint32_t ecl = (uint32_t)0;
+            const char *fpath = span_resolve(spv, &ln, &cl, &ecl);
+            const char *sv_2 = (const char *)fpath;
+            const char *p_2 = (sv_2 != NULL) ? sv_2 : (const char *)"";
+            vm_set_field(t, "file", MKPTR(grow_from_str(p_2, (uint32_t)strlen(p_2), rv_2)));
+            vm_set_field(t, "line", MKINT((int32_t)(int32_t)ln));
+            vm_set_field(t, "col", MKINT((int32_t)(int32_t)cl));
+            vm_set_field(t, "end_line", MKINT((int32_t)(int32_t)ln));
+            vm_set_field(t, "end_col", MKINT((int32_t)(int32_t)ecl));
+            if (s->body_span != (uint64_t)0) {
+              uint32_t beln = (uint32_t)0;
+              uint32_t becl = (uint32_t)0;
+              uint32_t eoff = SPAN_OFF((uint64_t)s->body_span) + (uint32_t)SPAN_LEN((uint64_t)s->body_span);
+              const char *_bf = span_resolve(MK_SPAN((uint16_t)SPAN_FILE((uint64_t)s->body_span), (uint32_t)eoff, (uint16_t)(uint16_t)0), &beln, &becl, NULL);
+              (void)_bf;
+              vm_set_field(t, "body_end_line", MKINT((int32_t)(int32_t)beln));
+              vm_set_field(t, "body_end_col", MKINT((int32_t)(int32_t)becl));
+            }
+            if (s->parent_span != (uint64_t)0) {
+              uint32_t pln = (uint32_t)0;
+              uint32_t pcl = (uint32_t)0;
+              const char *_pf = span_resolve(s->parent_span, &pln, &pcl, NULL);
+              (void)_pf;
+              vm_set_field(t, "parent_line", MKINT((int32_t)(int32_t)pln));
+              vm_set_field(t, "parent_col", MKINT((int32_t)(int32_t)pcl));
+            }
+            grow_push_raw(pins[0], pins[1], &gr);
+            pins[1] = V_NIL;
+          }
         }
+        t_unwind = unw.prev;
+        pthread_mutex_unlock(mp);
       }
-      for (int32_t i = (int32_t)0; i < g_obs.cur_refs.len; i++) {
-        ObsRefVec_push(&m->refs, g_obs.cur_refs.data[i]);
-      }
-      for (int32_t i = (int32_t)0; i < g_obs.cur_facts.len; i++) {
-        ObsFactVec_push(&m->facts, g_obs.cur_facts.data[i]);
-      }
-      for (int32_t i = (int32_t)0; i < g_obs.cur_holes.len; i++) {
-        ObsHoleVec_push(&m->holes, g_obs.cur_holes.data[i]);
-      }
-      for (int32_t i = (int32_t)0; i < g_obs.cur_syms.len; i++) {
-        ObsSymVec_push(&m->symbols, g_obs.cur_syms.data[i]);
-      }
-      res = m;
     }
   }
-  ModSnap *ms = res;
-  if (ms != NULL) {
-    for (int32_t i = (int32_t)0; i < ms->symbols.len; i++) {
-      ObsSymbol *s = &ms->symbols.data[i];
-      if (SPAN_FILE((uint64_t)s->span) != ms->file_id) {
-        continue;
-      }
-      ObjTable *t = table_new_unrooted();
-      pins[1] = MKPTR(t);
-      const char *sv = (const char *)s->name;
-      GcRoots *rv = &gr;
-      const char *p = (sv != NULL) ? sv : (const char *)"";
-      vm_set_field(t, "name", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
-      const char *res_1 = "var";
-      switch ((int)s->kind) {
-        case OSK_FN: {
-          res_1 = "fn";
-          break;
-        }
-        case OSK_LET: {
-          res_1 = "let";
-          break;
-        }
-        case OSK_VAR: {
-          res_1 = "var";
-          break;
-        }
-        case OSK_PARAM: {
-          res_1 = "param";
-          break;
-        }
-        case OSK_TYPE: {
-          res_1 = "type";
-          break;
-        }
-        case OSK_META: {
-          res_1 = "meta";
-          break;
-        }
-      }
-      const char *sv_1 = (const char *)res_1;
-      GcRoots *rv_1 = &gr;
-      const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
-      vm_set_field(t, "kind", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
-      if (s->sig != NULL) {
-        const char *sv_2 = (const char *)s->sig;
-        GcRoots *rv_2 = &gr;
-        const char *p_2 = (sv_2 != NULL) ? sv_2 : (const char *)"";
-        vm_set_field(t, "sig", MKPTR(grow_from_str(p_2, (uint32_t)strlen(p_2), rv_2)));
-      }
-      uint64_t spv = s->span;
-      GcRoots *rv_2 = &gr;
-      uint32_t ln = (uint32_t)0;
-      uint32_t cl = (uint32_t)0;
-      uint32_t ecl = (uint32_t)0;
-      const char *fpath = span_resolve(spv, &ln, &cl, &ecl);
-      const char *sv_2 = (const char *)fpath;
-      const char *p_2 = (sv_2 != NULL) ? sv_2 : (const char *)"";
-      vm_set_field(t, "file", MKPTR(grow_from_str(p_2, (uint32_t)strlen(p_2), rv_2)));
-      vm_set_field(t, "line", MKINT((int32_t)(int32_t)ln));
-      vm_set_field(t, "col", MKINT((int32_t)(int32_t)cl));
-      vm_set_field(t, "end_line", MKINT((int32_t)(int32_t)ln));
-      vm_set_field(t, "end_col", MKINT((int32_t)(int32_t)ecl));
-      if (s->body_span != (uint64_t)0) {
-        uint32_t beln = (uint32_t)0;
-        uint32_t becl = (uint32_t)0;
-        uint32_t eoff = SPAN_OFF((uint64_t)s->body_span) + (uint32_t)SPAN_LEN((uint64_t)s->body_span);
-        const char *_bf = span_resolve(MK_SPAN((uint16_t)SPAN_FILE((uint64_t)s->body_span), (uint32_t)eoff, (uint16_t)(uint16_t)0), &beln, &becl, NULL);
-        (void)_bf;
-        vm_set_field(t, "body_end_line", MKINT((int32_t)(int32_t)beln));
-        vm_set_field(t, "body_end_col", MKINT((int32_t)(int32_t)becl));
-      }
-      if (s->parent_span != (uint64_t)0) {
-        uint32_t pln = (uint32_t)0;
-        uint32_t pcl = (uint32_t)0;
-        const char *_pf = span_resolve(s->parent_span, &pln, &pcl, NULL);
-        (void)_pf;
-        vm_set_field(t, "parent_line", MKINT((int32_t)(int32_t)pln));
-        vm_set_field(t, "parent_col", MKINT((int32_t)(int32_t)pcl));
-      }
-      grow_push_raw(pins[0], pins[1], &gr);
-      pins[1] = V_NIL;
-    }
-  }
-  t_unwind = unw.prev;
-  pthread_mutex_unlock(mp);
   return pins[0];
 }
 
@@ -3105,383 +8538,1589 @@ static Val obs_inlay_hints_fn(Val *a, int n, GcRoots *r) {
   if ((n < 3) || !(IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(a[0]))->h.aux & 255u) == GK_U8)) || !IS_INT(a[1]) || !IS_INT(a[2])) {
     vm_error("@.obs.inlay_hints expects (path: str, lo_line: int, hi_line: int)");
   }
-  const char *path = (const char *)((ObjGrow *)AS_PTR(a[0]))->data;
-  uint32_t lo_ln = (uint32_t)((AS_INT(a[1]) > 0) ? AS_INT(a[1]) : 1);
-  uint32_t hi_ln = (uint32_t)((AS_INT(a[2]) > 0) ? AS_INT(a[2]) : 1000000);
-  uint16_t fid = src_intern_path(path);
-  ObjGrow *g = grow_new((uint8_t)GK_VAL, 8, NULL, r);
-  Val pins[2] = { MKPTR(g), V_NIL };
-  GcRoots gr = { .regs = pins, .mask = (uint32_t)3, .fp = NULL, .extent = (uint32_t)0, .rawmask = (uint32_t)0, .prev = r };
-  pthread_mutex_t *mp = &g_obs_mu;
-  pthread_mutex_lock(mp);
-  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
-  t_unwind = &unw;
-  uint32_t cfv = (uint32_t)~0u;
-  if (g_obs.inited == 0) {
-    g_obs.inited = 1;
-    g_obs.bytes = ObsBytes_new(-1);
-    g_obs.origins = OriginMap_new(-1, (int32_t)256);
-    g_obs.env_fps = U32U64Map_new(-1, (int32_t)128);
-    g_obs.fld_fps = FieldFpMap_new(-1, (int32_t)256);
-    g_obs.body_hashes = U64U64Map_new(-1, (int32_t)128);
-    g_obs.mods = ModSnapVec_new(-1, 16);
-    g_obs.mod_idx = ModMap_new(-1, (int32_t)16);
-    g_obs.fn_entries = FnCacheVec_new(-1, 64);
-    g_obs.fn_idx = FnCacheMap_new(-1, (int32_t)64);
-    g_obs.cur_refs = ObsRefVec_new(-1, 256);
-    g_obs.cur_facts = ObsFactVec_new(-1, 256);
-    g_obs.cur_holes = ObsHoleVec_new(-1, 64);
-    g_obs.cur_syms = ObsSymVec_new(-1, 64);
-    g_obs.fn_deps = ObsDepVec_new(-1, 32);
-    g_obs.fn_refs = ObsRefVec_new(-1, 64);
-    g_obs.fn_facts = ObsFactVec_new(-1, 64);
-    g_obs.fn_holes = ObsHoleVec_new(-1, 32);
-  }
-  ModSnap *res = NULL;
-  uint16_t fid_1 = src_intern_path(path);
-  const SrcFile *sf = (fid_1 != (uint16_t)0) ? src_get(fid_1) : NULL;
-  if ((sf == NULL) || (sf->data == NULL)) {
-    uint16_t dfid = src_load_disk(path);
-    if (dfid != (uint16_t)0) {
-      fid_1 = dfid;
-      sf = src_get(fid_1);
+  Val pins[2] = { V_NIL, V_NIL };
+  GcRoots gr = { .regs = pins, .mask = (uint32_t)3, .fp = NULL, .extent = (uint32_t)0, .rawmask = (uint32_t)0, .prev = NULL };
+  GcRoots *r0 = r;
+  GcRoots *g0 = &gr;
+  if ((r0 != NULL) && (g0 != NULL)) {
+    gc_push_roots(r0);
+    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r0 };
+    t_unwind = &unw;
+    gc_push_roots(g0);
+    UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)g0 };
+    t_unwind = &unw_1;
+    const char *path = (const char *)((ObjGrow *)AS_PTR(a[0]))->data;
+    uint32_t lo_ln = (uint32_t)((AS_INT(a[1]) > 0) ? AS_INT(a[1]) : 1);
+    uint32_t hi_ln = (uint32_t)((AS_INT(a[2]) > 0) ? AS_INT(a[2]) : 1000000);
+    uint16_t fid = src_intern_path(path);
+    pins[0] = MKPTR(grow_new((uint8_t)GK_VAL, 8, NULL, &gr));
+    pthread_mutex_t *mp = &g_obs_mu;
+    pthread_mutex_lock(mp);
+    UnwindNode unw_2 = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+    t_unwind = &unw_2;
+    uint32_t cfv = (uint32_t)~0u;
+    if (g_obs.inited == 0) {
+      g_obs.inited = 1;
+      g_obs.bytes = ObsBytes_new(-1);
+      g_obs.origins = OriginMap_new(-1, (int32_t)256);
+      g_obs.env_fps = U32U64Map_new(-1, (int32_t)128);
+      g_obs.fld_fps = FieldFpMap_new(-1, (int32_t)256);
+      g_obs.body_hashes = U64U64Map_new(-1, (int32_t)128);
+      g_obs.mods = ModSnapVec_new(-1, 16);
+      g_obs.mod_idx = ModMap_new(-1, (int32_t)16);
+      g_obs.fn_entries = FnCacheVec_new(-1, 64);
+      g_obs.fn_idx = FnCacheMap_new(-1, (int32_t)64);
+      g_obs.cur_refs = ObsRefVec_new(-1, 256);
+      g_obs.cur_facts = ObsFactVec_new(-1, 256);
+      g_obs.cur_holes = ObsHoleVec_new(-1, 64);
+      g_obs.cur_syms = ObsSymVec_new(-1, 64);
+      g_obs.fn_deps = ObsDepVec_new(-1, 32);
+      g_obs.fn_refs = ObsRefVec_new(-1, 64);
+      g_obs.fn_facts = ObsFactVec_new(-1, 64);
+      g_obs.fn_holes = ObsHoleVec_new(-1, 32);
     }
-  }
-  if ((fid_1 != (uint16_t)0) && (sf != NULL) && (sf->data != NULL)) {
-    uint32_t rev = sf->rev;
-    uint64_t ep = src_epoch();
-    int32_t *found = ModMap_get_ptr(&g_obs.mod_idx, fid_1);
-    int hit = 0;
-    if (found != NULL) {
-      ModSnap *ms = &g_obs.mods.data[found[0]];
-      if ((ms->valid != (uint8_t)0) && (ms->file_rev == rev) && (ms->src_epoch == ep)) {
-        g_obs.top_hits = g_obs.top_hits + (uint64_t)1;
-        res = ms;
-        hit = 1;
+    ModSnap *res = NULL;
+    uint16_t fid_1 = src_intern_path(path);
+    const SrcFile *sf = (fid_1 != (uint16_t)0) ? src_get(fid_1) : NULL;
+    if ((sf == NULL) || (sf->data == NULL)) {
+      uint16_t dfid = src_load_disk(path);
+      if (dfid != (uint16_t)0) {
+        fid_1 = dfid;
+        sf = src_get(fid_1);
       }
     }
-    if ((hit == 0) && (g_obs_compile != NULL)) {
-      g_obs.top_misses = g_obs.top_misses + (uint64_t)1;
-      uint64_t imp_hash = (uint64_t)0;
-      uint64_t top_hash = (uint64_t)0;
-      uint32_t nimp = (uint32_t)0;
-      g_obs.cur_refs.len = (int32_t)0;
-      g_obs.cur_facts.len = (int32_t)0;
-      g_obs.cur_holes.len = (int32_t)0;
-      g_obs.cur_syms.len = (int32_t)0;
-      OriginMap_clear(&g_obs.origins);
-      U32U64Map_clear(&g_obs.env_fps);
-      FieldFpMap_clear(&g_obs.fld_fps);
-      U64U64Map_clear(&g_obs.body_hashes);
-      g_obs.fn_rec = 0;
-      asm_push_unit();
-      UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_FREE, .arg = (void *)NULL };
-      t_unwind = &unw_1;
-      g_obs.active = 1;
-      g_obs.cursor_fid = fid_1;
-      g_obs.cursor_off = cfv;
-      diag_begin_collect();
-      Program *prog = g_obs_compile(sf->path, &imp_hash, &nimp);
-      if (prog != NULL) {
-        for (int i = 0; i < prog->nprotos; i++) {
-          Proto *pq = prog->protos[i];
-          if ((pq != NULL) && (pq->dbg != NULL) && (pq->dbg->code_hash != (uint64_t)0)) {
-            uint32_t h = (uint32_t)2166136261.0;
-            const char *p = pq->name;
-            while (*p != 0) {
-              h = (h ^ (uint32_t)(uint8_t)*p) * (uint32_t)16777619;
-              p = p + 1;
+    if ((fid_1 != (uint16_t)0) && (sf != NULL) && (sf->data != NULL)) {
+      uint32_t rev = sf->rev;
+      uint64_t ep = src_epoch();
+      int32_t *found = ModMap_get_ptr(&g_obs.mod_idx, fid_1);
+      int hit = 0;
+      if (found != NULL) {
+        ModSnap *ms = &g_obs.mods.data[found[0]];
+        if ((ms->valid != (uint8_t)0) && (ms->file_rev == rev) && (ms->src_epoch == ep)) {
+          g_obs.top_hits = g_obs.top_hits + (uint64_t)1;
+          res = ms;
+          hit = 1;
+        }
+      }
+      if ((hit == 0) && (g_obs_compile != NULL)) {
+        g_obs.top_misses = g_obs.top_misses + (uint64_t)1;
+        uint64_t imp_hash = (uint64_t)0;
+        uint64_t top_hash = (uint64_t)0;
+        uint32_t nimp = (uint32_t)0;
+        g_obs.cur_refs.len = (int32_t)0;
+        g_obs.cur_facts.len = (int32_t)0;
+        g_obs.cur_holes.len = (int32_t)0;
+        g_obs.cur_syms.len = (int32_t)0;
+        OriginMap_clear(&g_obs.origins);
+        U32U64Map_clear(&g_obs.env_fps);
+        FieldFpMap_clear(&g_obs.fld_fps);
+        U64U64Map_clear(&g_obs.body_hashes);
+        g_obs.fn_rec = 0;
+        asm_push_unit();
+        UnwindNode unw_3 = { .prev = t_unwind, .kind = (uint8_t)UNW_FREE, .arg = (void *)NULL };
+        t_unwind = &unw_3;
+        g_obs.active = 1;
+        g_obs.cursor_fid = fid_1;
+        g_obs.cursor_off = cfv;
+        diag_begin_collect();
+        Program *prog = g_obs_compile(sf->path, &imp_hash, &nimp);
+        if (prog != NULL) {
+          for (int i = 0; i < prog->nprotos; i++) {
+            Proto *pq = prog->protos[i];
+            if ((pq != NULL) && (pq->dbg != NULL) && (pq->dbg->code_hash != (uint64_t)0)) {
+              uint32_t h = (uint32_t)2166136261.0;
+              const char *p = pq->name;
+              while (*p != 0) {
+                h = (h ^ (uint32_t)(uint8_t)*p) * (uint32_t)16777619;
+                p = p + 1;
+              }
+              U64U64Map_put(&g_obs.body_hashes, h, pq->dbg->code_hash);
             }
-            U64U64Map_put(&g_obs.body_hashes, h, pq->dbg->code_hash);
+          }
+          if ((prog->entry != NULL) && (prog->entry->dbg != NULL)) {
+            top_hash = prog->entry->dbg->code_hash;
+          }
+          int _ = qir_pe_check_obs(prog, fid_1);
+          (void)_;
+        }
+        t_unwind = unw_3.prev;
+        g_obs.active = 0;
+        g_obs.fn_rec = 0;
+        diag_end_collect();
+        asm_pop_unit();
+        uint16_t fdv = fid_1;
+        uint64_t ihv = imp_hash;
+        uint64_t thv = top_hash;
+        int32_t idx = -1;
+        int32_t *found_1 = ModMap_get_ptr(&g_obs.mod_idx, fdv);
+        if (found_1 != NULL) {
+          idx = found_1[0];
+          ModSnap *m = &g_obs.mods.data[idx];
+          m->diags.len = (int32_t)0;
+          m->refs.len = (int32_t)0;
+          m->facts.len = (int32_t)0;
+          m->holes.len = (int32_t)0;
+          m->symbols.len = (int32_t)0;
+        } else {
+          ModSnap m = {0};
+          m.diags = ObsDiagVec_new(-1, 16);
+          m.refs = ObsRefVec_new(-1, 64);
+          m.facts = ObsFactVec_new(-1, 64);
+          m.holes = ObsHoleVec_new(-1, 32);
+          m.symbols = ObsSymVec_new(-1, 32);
+          idx = g_obs.mods.len;
+          ModSnapVec_push(&g_obs.mods, m);
+          ModMap_put(&g_obs.mod_idx, fdv, idx);
+        }
+        ModSnap *m = &g_obs.mods.data[idx];
+        m->file_id = fdv;
+        m->valid = (uint8_t)1;
+        m->file_rev = rev;
+        m->cursor_off = cfv;
+        m->src_epoch = src_epoch();
+        m->imports_hash = ihv;
+        m->top_code_hash = thv;
+        for (int i = 0; i < diag_count(); i++) {
+          const Diag *d = diag_at(i);
+          if (d != NULL) {
+            ObsDiagVec_push(&m->diags, (ObsDiag){ .sev = d->sev, .kind = d->kind, .line_hint = d->line_hint, .span = d->span, .gen_span = d->gen_span, .note_span = d->note_span, .msg = d->msg, .note_msg = d->note_msg });
           }
         }
-        if ((prog->entry != NULL) && (prog->entry->dbg != NULL)) {
-          top_hash = prog->entry->dbg->code_hash;
+        for (int32_t i = (int32_t)0; i < g_obs.cur_refs.len; i++) {
+          ObsRefVec_push(&m->refs, g_obs.cur_refs.data[i]);
         }
-        int _ = qir_pe_check_obs(prog, fid_1);
-        (void)_;
+        for (int32_t i = (int32_t)0; i < g_obs.cur_facts.len; i++) {
+          ObsFactVec_push(&m->facts, g_obs.cur_facts.data[i]);
+        }
+        for (int32_t i = (int32_t)0; i < g_obs.cur_holes.len; i++) {
+          ObsHoleVec_push(&m->holes, g_obs.cur_holes.data[i]);
+        }
+        for (int32_t i = (int32_t)0; i < g_obs.cur_syms.len; i++) {
+          ObsSymVec_push(&m->symbols, g_obs.cur_syms.data[i]);
+        }
+        res = m;
+      }
+    }
+    ModSnap *ms = res;
+    if (fid == (uint16_t)0) {
+      fid = src_intern_path(path);
+    }
+    if (ms != NULL) {
+      CStackMark mark = cstk_mark(0);
+      ObsDepVec seen_pos = ObsDepVec_new(0, 32);
+      for (int32_t i = (int32_t)0; i < ms->facts.len; i++) {
+        ObsSpanFact *f = &ms->facts.data[i];
+        if ((f->span == (uint64_t)0) || (SPAN_FILE((uint64_t)f->span) != fid)) {
+          continue;
+        }
+        uint32_t ln = (uint32_t)0;
+        uint32_t cl = (uint32_t)0;
+        uint32_t ecl = (uint32_t)0;
+        const char *_fp = span_resolve(f->span, &ln, &cl, &ecl);
+        (void)_fp;
+        if ((ln < lo_ln) || (ln > hi_ln)) {
+          continue;
+        }
+        int is_decl = 0;
+        for (int32_t i_1 = (int32_t)0; i_1 < ms->symbols.len; i_1++) {
+          ObsSymbol *sym = &ms->symbols.data[i_1];
+          if ((sym->span == f->span) && ((sym->kind == (uint8_t)OSK_LET) || (sym->kind == (uint8_t)OSK_VAR) || (sym->kind == (uint8_t)OSK_PARAM))) {
+            is_decl = 1;
+            break;
+          }
+        }
+        int has_ty = (int)((is_decl != 0) && (f->type_str != NULL) && (f->type_str[0] != (char)0) && (strcmp(f->type_str, "any") != 0) && (strcmp(f->type_str, "table") != 0) && (strcmp(f->type_str, "grow") != 0) && (strcmp(f->type_str, "array") != 0) && (strcmp(f->type_str, "fn") != 0) && (strncmp(f->type_str, "fn ", (size_t)3) != 0));
+        const char *sa = (f->sa_k == (uint8_t)1) ? (const char *)"[S0]" : (f->sa_k == (uint8_t)2) ? (const char *)"[S1]" : (f->sa_k == (uint8_t)3) ? (const char *)"[heap]" : (const char *)"";
+        if ((has_ty == 0) && (sa[0] == (char)0)) {
+          continue;
+        }
+        uint64_t pk = ((uint64_t)ln << 32) | (uint64_t)ecl;
+        int dup = 0;
+        for (int32_t i_1 = (int32_t)0; i_1 < seen_pos.len; i_1++) {
+          if (seen_pos.data[i_1].id == pk) {
+            dup = 1;
+            break;
+          }
+        }
+        if (dup != 0) {
+          continue;
+        }
+        ObsDepVec_push(&seen_pos, (ObsDep){ .kind = (uint8_t)0, .id = pk, .sym = (uint32_t)0, .fp = (uint64_t)0 });
+        char lbuf[128] = {0};
+        if ((has_ty != 0) && (sa[0] != (char)0)) {
+          snprintf(lbuf, sizeof(lbuf), ": %s %s", f->type_str, sa);
+        } else {
+          if (has_ty != 0) {
+            snprintf(lbuf, sizeof(lbuf), ": %s", f->type_str);
+          } else {
+            snprintf(lbuf, sizeof(lbuf), "%s", sa);
+          }
+        }
+        ObjTable *t = table_new_unrooted();
+        pins[1] = MKPTR(t);
+        vm_set_field(t, "line", MKINT((int32_t)(int32_t)ln));
+        vm_set_field(t, "col", MKINT((int32_t)(int32_t)ecl));
+        const char *sv = (const char *)lbuf;
+        GcRoots *rv = &gr;
+        const char *p = (sv != NULL) ? sv : (const char *)"";
+        vm_set_field(t, "label", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
+        vm_set_field(t, "kind", MKINT((int32_t)1));
+        grow_push_raw(pins[0], pins[1], &gr);
+        pins[1] = V_NIL;
+      }
+      cstk_rewind(0, mark);
+    }
+    t_unwind = unw_2.prev;
+    pthread_mutex_unlock(mp);
+    t_unwind = unw_1.prev;
+    gc_pop_roots();
+    t_unwind = unw.prev;
+    gc_pop_roots();
+  } else {
+    if (r0 != NULL) {
+      gc_push_roots(r0);
+      UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r0 };
+      t_unwind = &unw;
+      const char *path = (const char *)((ObjGrow *)AS_PTR(a[0]))->data;
+      uint32_t lo_ln = (uint32_t)((AS_INT(a[1]) > 0) ? AS_INT(a[1]) : 1);
+      uint32_t hi_ln = (uint32_t)((AS_INT(a[2]) > 0) ? AS_INT(a[2]) : 1000000);
+      uint16_t fid = src_intern_path(path);
+      pins[0] = MKPTR(grow_new((uint8_t)GK_VAL, 8, NULL, &gr));
+      pthread_mutex_t *mp = &g_obs_mu;
+      pthread_mutex_lock(mp);
+      UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+      t_unwind = &unw_1;
+      uint32_t cfv = (uint32_t)~0u;
+      if (g_obs.inited == 0) {
+        g_obs.inited = 1;
+        g_obs.bytes = ObsBytes_new(-1);
+        g_obs.origins = OriginMap_new(-1, (int32_t)256);
+        g_obs.env_fps = U32U64Map_new(-1, (int32_t)128);
+        g_obs.fld_fps = FieldFpMap_new(-1, (int32_t)256);
+        g_obs.body_hashes = U64U64Map_new(-1, (int32_t)128);
+        g_obs.mods = ModSnapVec_new(-1, 16);
+        g_obs.mod_idx = ModMap_new(-1, (int32_t)16);
+        g_obs.fn_entries = FnCacheVec_new(-1, 64);
+        g_obs.fn_idx = FnCacheMap_new(-1, (int32_t)64);
+        g_obs.cur_refs = ObsRefVec_new(-1, 256);
+        g_obs.cur_facts = ObsFactVec_new(-1, 256);
+        g_obs.cur_holes = ObsHoleVec_new(-1, 64);
+        g_obs.cur_syms = ObsSymVec_new(-1, 64);
+        g_obs.fn_deps = ObsDepVec_new(-1, 32);
+        g_obs.fn_refs = ObsRefVec_new(-1, 64);
+        g_obs.fn_facts = ObsFactVec_new(-1, 64);
+        g_obs.fn_holes = ObsHoleVec_new(-1, 32);
+      }
+      ModSnap *res = NULL;
+      uint16_t fid_1 = src_intern_path(path);
+      const SrcFile *sf = (fid_1 != (uint16_t)0) ? src_get(fid_1) : NULL;
+      if ((sf == NULL) || (sf->data == NULL)) {
+        uint16_t dfid = src_load_disk(path);
+        if (dfid != (uint16_t)0) {
+          fid_1 = dfid;
+          sf = src_get(fid_1);
+        }
+      }
+      if ((fid_1 != (uint16_t)0) && (sf != NULL) && (sf->data != NULL)) {
+        uint32_t rev = sf->rev;
+        uint64_t ep = src_epoch();
+        int32_t *found = ModMap_get_ptr(&g_obs.mod_idx, fid_1);
+        int hit = 0;
+        if (found != NULL) {
+          ModSnap *ms = &g_obs.mods.data[found[0]];
+          if ((ms->valid != (uint8_t)0) && (ms->file_rev == rev) && (ms->src_epoch == ep)) {
+            g_obs.top_hits = g_obs.top_hits + (uint64_t)1;
+            res = ms;
+            hit = 1;
+          }
+        }
+        if ((hit == 0) && (g_obs_compile != NULL)) {
+          g_obs.top_misses = g_obs.top_misses + (uint64_t)1;
+          uint64_t imp_hash = (uint64_t)0;
+          uint64_t top_hash = (uint64_t)0;
+          uint32_t nimp = (uint32_t)0;
+          g_obs.cur_refs.len = (int32_t)0;
+          g_obs.cur_facts.len = (int32_t)0;
+          g_obs.cur_holes.len = (int32_t)0;
+          g_obs.cur_syms.len = (int32_t)0;
+          OriginMap_clear(&g_obs.origins);
+          U32U64Map_clear(&g_obs.env_fps);
+          FieldFpMap_clear(&g_obs.fld_fps);
+          U64U64Map_clear(&g_obs.body_hashes);
+          g_obs.fn_rec = 0;
+          asm_push_unit();
+          UnwindNode unw_2 = { .prev = t_unwind, .kind = (uint8_t)UNW_FREE, .arg = (void *)NULL };
+          t_unwind = &unw_2;
+          g_obs.active = 1;
+          g_obs.cursor_fid = fid_1;
+          g_obs.cursor_off = cfv;
+          diag_begin_collect();
+          Program *prog = g_obs_compile(sf->path, &imp_hash, &nimp);
+          if (prog != NULL) {
+            for (int i = 0; i < prog->nprotos; i++) {
+              Proto *pq = prog->protos[i];
+              if ((pq != NULL) && (pq->dbg != NULL) && (pq->dbg->code_hash != (uint64_t)0)) {
+                uint32_t h = (uint32_t)2166136261.0;
+                const char *p = pq->name;
+                while (*p != 0) {
+                  h = (h ^ (uint32_t)(uint8_t)*p) * (uint32_t)16777619;
+                  p = p + 1;
+                }
+                U64U64Map_put(&g_obs.body_hashes, h, pq->dbg->code_hash);
+              }
+            }
+            if ((prog->entry != NULL) && (prog->entry->dbg != NULL)) {
+              top_hash = prog->entry->dbg->code_hash;
+            }
+            int _ = qir_pe_check_obs(prog, fid_1);
+            (void)_;
+          }
+          t_unwind = unw_2.prev;
+          g_obs.active = 0;
+          g_obs.fn_rec = 0;
+          diag_end_collect();
+          asm_pop_unit();
+          uint16_t fdv = fid_1;
+          uint64_t ihv = imp_hash;
+          uint64_t thv = top_hash;
+          int32_t idx = -1;
+          int32_t *found_1 = ModMap_get_ptr(&g_obs.mod_idx, fdv);
+          if (found_1 != NULL) {
+            idx = found_1[0];
+            ModSnap *m = &g_obs.mods.data[idx];
+            m->diags.len = (int32_t)0;
+            m->refs.len = (int32_t)0;
+            m->facts.len = (int32_t)0;
+            m->holes.len = (int32_t)0;
+            m->symbols.len = (int32_t)0;
+          } else {
+            ModSnap m = {0};
+            m.diags = ObsDiagVec_new(-1, 16);
+            m.refs = ObsRefVec_new(-1, 64);
+            m.facts = ObsFactVec_new(-1, 64);
+            m.holes = ObsHoleVec_new(-1, 32);
+            m.symbols = ObsSymVec_new(-1, 32);
+            idx = g_obs.mods.len;
+            ModSnapVec_push(&g_obs.mods, m);
+            ModMap_put(&g_obs.mod_idx, fdv, idx);
+          }
+          ModSnap *m = &g_obs.mods.data[idx];
+          m->file_id = fdv;
+          m->valid = (uint8_t)1;
+          m->file_rev = rev;
+          m->cursor_off = cfv;
+          m->src_epoch = src_epoch();
+          m->imports_hash = ihv;
+          m->top_code_hash = thv;
+          for (int i = 0; i < diag_count(); i++) {
+            const Diag *d = diag_at(i);
+            if (d != NULL) {
+              ObsDiagVec_push(&m->diags, (ObsDiag){ .sev = d->sev, .kind = d->kind, .line_hint = d->line_hint, .span = d->span, .gen_span = d->gen_span, .note_span = d->note_span, .msg = d->msg, .note_msg = d->note_msg });
+            }
+          }
+          for (int32_t i = (int32_t)0; i < g_obs.cur_refs.len; i++) {
+            ObsRefVec_push(&m->refs, g_obs.cur_refs.data[i]);
+          }
+          for (int32_t i = (int32_t)0; i < g_obs.cur_facts.len; i++) {
+            ObsFactVec_push(&m->facts, g_obs.cur_facts.data[i]);
+          }
+          for (int32_t i = (int32_t)0; i < g_obs.cur_holes.len; i++) {
+            ObsHoleVec_push(&m->holes, g_obs.cur_holes.data[i]);
+          }
+          for (int32_t i = (int32_t)0; i < g_obs.cur_syms.len; i++) {
+            ObsSymVec_push(&m->symbols, g_obs.cur_syms.data[i]);
+          }
+          res = m;
+        }
+      }
+      ModSnap *ms = res;
+      if (fid == (uint16_t)0) {
+        fid = src_intern_path(path);
+      }
+      if (ms != NULL) {
+        CStackMark mark = cstk_mark(0);
+        ObsDepVec seen_pos = ObsDepVec_new(0, 32);
+        for (int32_t i = (int32_t)0; i < ms->facts.len; i++) {
+          ObsSpanFact *f = &ms->facts.data[i];
+          if ((f->span == (uint64_t)0) || (SPAN_FILE((uint64_t)f->span) != fid)) {
+            continue;
+          }
+          uint32_t ln = (uint32_t)0;
+          uint32_t cl = (uint32_t)0;
+          uint32_t ecl = (uint32_t)0;
+          const char *_fp = span_resolve(f->span, &ln, &cl, &ecl);
+          (void)_fp;
+          if ((ln < lo_ln) || (ln > hi_ln)) {
+            continue;
+          }
+          int is_decl = 0;
+          for (int32_t i_1 = (int32_t)0; i_1 < ms->symbols.len; i_1++) {
+            ObsSymbol *sym = &ms->symbols.data[i_1];
+            if ((sym->span == f->span) && ((sym->kind == (uint8_t)OSK_LET) || (sym->kind == (uint8_t)OSK_VAR) || (sym->kind == (uint8_t)OSK_PARAM))) {
+              is_decl = 1;
+              break;
+            }
+          }
+          int has_ty = (int)((is_decl != 0) && (f->type_str != NULL) && (f->type_str[0] != (char)0) && (strcmp(f->type_str, "any") != 0) && (strcmp(f->type_str, "table") != 0) && (strcmp(f->type_str, "grow") != 0) && (strcmp(f->type_str, "array") != 0) && (strcmp(f->type_str, "fn") != 0) && (strncmp(f->type_str, "fn ", (size_t)3) != 0));
+          const char *sa = (f->sa_k == (uint8_t)1) ? (const char *)"[S0]" : (f->sa_k == (uint8_t)2) ? (const char *)"[S1]" : (f->sa_k == (uint8_t)3) ? (const char *)"[heap]" : (const char *)"";
+          if ((has_ty == 0) && (sa[0] == (char)0)) {
+            continue;
+          }
+          uint64_t pk = ((uint64_t)ln << 32) | (uint64_t)ecl;
+          int dup = 0;
+          for (int32_t i_1 = (int32_t)0; i_1 < seen_pos.len; i_1++) {
+            if (seen_pos.data[i_1].id == pk) {
+              dup = 1;
+              break;
+            }
+          }
+          if (dup != 0) {
+            continue;
+          }
+          ObsDepVec_push(&seen_pos, (ObsDep){ .kind = (uint8_t)0, .id = pk, .sym = (uint32_t)0, .fp = (uint64_t)0 });
+          char lbuf[128] = {0};
+          if ((has_ty != 0) && (sa[0] != (char)0)) {
+            snprintf(lbuf, sizeof(lbuf), ": %s %s", f->type_str, sa);
+          } else {
+            if (has_ty != 0) {
+              snprintf(lbuf, sizeof(lbuf), ": %s", f->type_str);
+            } else {
+              snprintf(lbuf, sizeof(lbuf), "%s", sa);
+            }
+          }
+          ObjTable *t = table_new_unrooted();
+          pins[1] = MKPTR(t);
+          vm_set_field(t, "line", MKINT((int32_t)(int32_t)ln));
+          vm_set_field(t, "col", MKINT((int32_t)(int32_t)ecl));
+          const char *sv = (const char *)lbuf;
+          GcRoots *rv = &gr;
+          const char *p = (sv != NULL) ? sv : (const char *)"";
+          vm_set_field(t, "label", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
+          vm_set_field(t, "kind", MKINT((int32_t)1));
+          grow_push_raw(pins[0], pins[1], &gr);
+          pins[1] = V_NIL;
+        }
+        cstk_rewind(0, mark);
       }
       t_unwind = unw_1.prev;
-      g_obs.active = 0;
-      g_obs.fn_rec = 0;
-      diag_end_collect();
-      asm_pop_unit();
-      uint16_t fdv = fid_1;
-      uint64_t ihv = imp_hash;
-      uint64_t thv = top_hash;
-      int32_t idx = -1;
-      int32_t *found_1 = ModMap_get_ptr(&g_obs.mod_idx, fdv);
-      if (found_1 != NULL) {
-        idx = found_1[0];
-        ModSnap *m = &g_obs.mods.data[idx];
-        m->diags.len = (int32_t)0;
-        m->refs.len = (int32_t)0;
-        m->facts.len = (int32_t)0;
-        m->holes.len = (int32_t)0;
-        m->symbols.len = (int32_t)0;
-      } else {
-        ModSnap m = {0};
-        m.diags = ObsDiagVec_new(-1, 16);
-        m.refs = ObsRefVec_new(-1, 64);
-        m.facts = ObsFactVec_new(-1, 64);
-        m.holes = ObsHoleVec_new(-1, 32);
-        m.symbols = ObsSymVec_new(-1, 32);
-        idx = g_obs.mods.len;
-        ModSnapVec_push(&g_obs.mods, m);
-        ModMap_put(&g_obs.mod_idx, fdv, idx);
-      }
-      ModSnap *m = &g_obs.mods.data[idx];
-      m->file_id = fdv;
-      m->valid = (uint8_t)1;
-      m->file_rev = rev;
-      m->cursor_off = cfv;
-      m->src_epoch = src_epoch();
-      m->imports_hash = ihv;
-      m->top_code_hash = thv;
-      for (int i = 0; i < diag_count(); i++) {
-        const Diag *d = diag_at(i);
-        if (d != NULL) {
-          ObsDiagVec_push(&m->diags, (ObsDiag){ .sev = d->sev, .kind = d->kind, .line_hint = d->line_hint, .span = d->span, .gen_span = d->gen_span, .note_span = d->note_span, .msg = d->msg, .note_msg = d->note_msg });
+      pthread_mutex_unlock(mp);
+      t_unwind = unw.prev;
+      gc_pop_roots();
+    } else {
+      if (g0 != NULL) {
+        gc_push_roots(g0);
+        UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)g0 };
+        t_unwind = &unw;
+        const char *path = (const char *)((ObjGrow *)AS_PTR(a[0]))->data;
+        uint32_t lo_ln = (uint32_t)((AS_INT(a[1]) > 0) ? AS_INT(a[1]) : 1);
+        uint32_t hi_ln = (uint32_t)((AS_INT(a[2]) > 0) ? AS_INT(a[2]) : 1000000);
+        uint16_t fid = src_intern_path(path);
+        pins[0] = MKPTR(grow_new((uint8_t)GK_VAL, 8, NULL, &gr));
+        pthread_mutex_t *mp = &g_obs_mu;
+        pthread_mutex_lock(mp);
+        UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+        t_unwind = &unw_1;
+        uint32_t cfv = (uint32_t)~0u;
+        if (g_obs.inited == 0) {
+          g_obs.inited = 1;
+          g_obs.bytes = ObsBytes_new(-1);
+          g_obs.origins = OriginMap_new(-1, (int32_t)256);
+          g_obs.env_fps = U32U64Map_new(-1, (int32_t)128);
+          g_obs.fld_fps = FieldFpMap_new(-1, (int32_t)256);
+          g_obs.body_hashes = U64U64Map_new(-1, (int32_t)128);
+          g_obs.mods = ModSnapVec_new(-1, 16);
+          g_obs.mod_idx = ModMap_new(-1, (int32_t)16);
+          g_obs.fn_entries = FnCacheVec_new(-1, 64);
+          g_obs.fn_idx = FnCacheMap_new(-1, (int32_t)64);
+          g_obs.cur_refs = ObsRefVec_new(-1, 256);
+          g_obs.cur_facts = ObsFactVec_new(-1, 256);
+          g_obs.cur_holes = ObsHoleVec_new(-1, 64);
+          g_obs.cur_syms = ObsSymVec_new(-1, 64);
+          g_obs.fn_deps = ObsDepVec_new(-1, 32);
+          g_obs.fn_refs = ObsRefVec_new(-1, 64);
+          g_obs.fn_facts = ObsFactVec_new(-1, 64);
+          g_obs.fn_holes = ObsHoleVec_new(-1, 32);
         }
+        ModSnap *res = NULL;
+        uint16_t fid_1 = src_intern_path(path);
+        const SrcFile *sf = (fid_1 != (uint16_t)0) ? src_get(fid_1) : NULL;
+        if ((sf == NULL) || (sf->data == NULL)) {
+          uint16_t dfid = src_load_disk(path);
+          if (dfid != (uint16_t)0) {
+            fid_1 = dfid;
+            sf = src_get(fid_1);
+          }
+        }
+        if ((fid_1 != (uint16_t)0) && (sf != NULL) && (sf->data != NULL)) {
+          uint32_t rev = sf->rev;
+          uint64_t ep = src_epoch();
+          int32_t *found = ModMap_get_ptr(&g_obs.mod_idx, fid_1);
+          int hit = 0;
+          if (found != NULL) {
+            ModSnap *ms = &g_obs.mods.data[found[0]];
+            if ((ms->valid != (uint8_t)0) && (ms->file_rev == rev) && (ms->src_epoch == ep)) {
+              g_obs.top_hits = g_obs.top_hits + (uint64_t)1;
+              res = ms;
+              hit = 1;
+            }
+          }
+          if ((hit == 0) && (g_obs_compile != NULL)) {
+            g_obs.top_misses = g_obs.top_misses + (uint64_t)1;
+            uint64_t imp_hash = (uint64_t)0;
+            uint64_t top_hash = (uint64_t)0;
+            uint32_t nimp = (uint32_t)0;
+            g_obs.cur_refs.len = (int32_t)0;
+            g_obs.cur_facts.len = (int32_t)0;
+            g_obs.cur_holes.len = (int32_t)0;
+            g_obs.cur_syms.len = (int32_t)0;
+            OriginMap_clear(&g_obs.origins);
+            U32U64Map_clear(&g_obs.env_fps);
+            FieldFpMap_clear(&g_obs.fld_fps);
+            U64U64Map_clear(&g_obs.body_hashes);
+            g_obs.fn_rec = 0;
+            asm_push_unit();
+            UnwindNode unw_2 = { .prev = t_unwind, .kind = (uint8_t)UNW_FREE, .arg = (void *)NULL };
+            t_unwind = &unw_2;
+            g_obs.active = 1;
+            g_obs.cursor_fid = fid_1;
+            g_obs.cursor_off = cfv;
+            diag_begin_collect();
+            Program *prog = g_obs_compile(sf->path, &imp_hash, &nimp);
+            if (prog != NULL) {
+              for (int i = 0; i < prog->nprotos; i++) {
+                Proto *pq = prog->protos[i];
+                if ((pq != NULL) && (pq->dbg != NULL) && (pq->dbg->code_hash != (uint64_t)0)) {
+                  uint32_t h = (uint32_t)2166136261.0;
+                  const char *p = pq->name;
+                  while (*p != 0) {
+                    h = (h ^ (uint32_t)(uint8_t)*p) * (uint32_t)16777619;
+                    p = p + 1;
+                  }
+                  U64U64Map_put(&g_obs.body_hashes, h, pq->dbg->code_hash);
+                }
+              }
+              if ((prog->entry != NULL) && (prog->entry->dbg != NULL)) {
+                top_hash = prog->entry->dbg->code_hash;
+              }
+              int _ = qir_pe_check_obs(prog, fid_1);
+              (void)_;
+            }
+            t_unwind = unw_2.prev;
+            g_obs.active = 0;
+            g_obs.fn_rec = 0;
+            diag_end_collect();
+            asm_pop_unit();
+            uint16_t fdv = fid_1;
+            uint64_t ihv = imp_hash;
+            uint64_t thv = top_hash;
+            int32_t idx = -1;
+            int32_t *found_1 = ModMap_get_ptr(&g_obs.mod_idx, fdv);
+            if (found_1 != NULL) {
+              idx = found_1[0];
+              ModSnap *m = &g_obs.mods.data[idx];
+              m->diags.len = (int32_t)0;
+              m->refs.len = (int32_t)0;
+              m->facts.len = (int32_t)0;
+              m->holes.len = (int32_t)0;
+              m->symbols.len = (int32_t)0;
+            } else {
+              ModSnap m = {0};
+              m.diags = ObsDiagVec_new(-1, 16);
+              m.refs = ObsRefVec_new(-1, 64);
+              m.facts = ObsFactVec_new(-1, 64);
+              m.holes = ObsHoleVec_new(-1, 32);
+              m.symbols = ObsSymVec_new(-1, 32);
+              idx = g_obs.mods.len;
+              ModSnapVec_push(&g_obs.mods, m);
+              ModMap_put(&g_obs.mod_idx, fdv, idx);
+            }
+            ModSnap *m = &g_obs.mods.data[idx];
+            m->file_id = fdv;
+            m->valid = (uint8_t)1;
+            m->file_rev = rev;
+            m->cursor_off = cfv;
+            m->src_epoch = src_epoch();
+            m->imports_hash = ihv;
+            m->top_code_hash = thv;
+            for (int i = 0; i < diag_count(); i++) {
+              const Diag *d = diag_at(i);
+              if (d != NULL) {
+                ObsDiagVec_push(&m->diags, (ObsDiag){ .sev = d->sev, .kind = d->kind, .line_hint = d->line_hint, .span = d->span, .gen_span = d->gen_span, .note_span = d->note_span, .msg = d->msg, .note_msg = d->note_msg });
+              }
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_refs.len; i++) {
+              ObsRefVec_push(&m->refs, g_obs.cur_refs.data[i]);
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_facts.len; i++) {
+              ObsFactVec_push(&m->facts, g_obs.cur_facts.data[i]);
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_holes.len; i++) {
+              ObsHoleVec_push(&m->holes, g_obs.cur_holes.data[i]);
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_syms.len; i++) {
+              ObsSymVec_push(&m->symbols, g_obs.cur_syms.data[i]);
+            }
+            res = m;
+          }
+        }
+        ModSnap *ms = res;
+        if (fid == (uint16_t)0) {
+          fid = src_intern_path(path);
+        }
+        if (ms != NULL) {
+          CStackMark mark = cstk_mark(0);
+          ObsDepVec seen_pos = ObsDepVec_new(0, 32);
+          for (int32_t i = (int32_t)0; i < ms->facts.len; i++) {
+            ObsSpanFact *f = &ms->facts.data[i];
+            if ((f->span == (uint64_t)0) || (SPAN_FILE((uint64_t)f->span) != fid)) {
+              continue;
+            }
+            uint32_t ln = (uint32_t)0;
+            uint32_t cl = (uint32_t)0;
+            uint32_t ecl = (uint32_t)0;
+            const char *_fp = span_resolve(f->span, &ln, &cl, &ecl);
+            (void)_fp;
+            if ((ln < lo_ln) || (ln > hi_ln)) {
+              continue;
+            }
+            int is_decl = 0;
+            for (int32_t i_1 = (int32_t)0; i_1 < ms->symbols.len; i_1++) {
+              ObsSymbol *sym = &ms->symbols.data[i_1];
+              if ((sym->span == f->span) && ((sym->kind == (uint8_t)OSK_LET) || (sym->kind == (uint8_t)OSK_VAR) || (sym->kind == (uint8_t)OSK_PARAM))) {
+                is_decl = 1;
+                break;
+              }
+            }
+            int has_ty = (int)((is_decl != 0) && (f->type_str != NULL) && (f->type_str[0] != (char)0) && (strcmp(f->type_str, "any") != 0) && (strcmp(f->type_str, "table") != 0) && (strcmp(f->type_str, "grow") != 0) && (strcmp(f->type_str, "array") != 0) && (strcmp(f->type_str, "fn") != 0) && (strncmp(f->type_str, "fn ", (size_t)3) != 0));
+            const char *sa = (f->sa_k == (uint8_t)1) ? (const char *)"[S0]" : (f->sa_k == (uint8_t)2) ? (const char *)"[S1]" : (f->sa_k == (uint8_t)3) ? (const char *)"[heap]" : (const char *)"";
+            if ((has_ty == 0) && (sa[0] == (char)0)) {
+              continue;
+            }
+            uint64_t pk = ((uint64_t)ln << 32) | (uint64_t)ecl;
+            int dup = 0;
+            for (int32_t i_1 = (int32_t)0; i_1 < seen_pos.len; i_1++) {
+              if (seen_pos.data[i_1].id == pk) {
+                dup = 1;
+                break;
+              }
+            }
+            if (dup != 0) {
+              continue;
+            }
+            ObsDepVec_push(&seen_pos, (ObsDep){ .kind = (uint8_t)0, .id = pk, .sym = (uint32_t)0, .fp = (uint64_t)0 });
+            char lbuf[128] = {0};
+            if ((has_ty != 0) && (sa[0] != (char)0)) {
+              snprintf(lbuf, sizeof(lbuf), ": %s %s", f->type_str, sa);
+            } else {
+              if (has_ty != 0) {
+                snprintf(lbuf, sizeof(lbuf), ": %s", f->type_str);
+              } else {
+                snprintf(lbuf, sizeof(lbuf), "%s", sa);
+              }
+            }
+            ObjTable *t = table_new_unrooted();
+            pins[1] = MKPTR(t);
+            vm_set_field(t, "line", MKINT((int32_t)(int32_t)ln));
+            vm_set_field(t, "col", MKINT((int32_t)(int32_t)ecl));
+            const char *sv = (const char *)lbuf;
+            GcRoots *rv = &gr;
+            const char *p = (sv != NULL) ? sv : (const char *)"";
+            vm_set_field(t, "label", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
+            vm_set_field(t, "kind", MKINT((int32_t)1));
+            grow_push_raw(pins[0], pins[1], &gr);
+            pins[1] = V_NIL;
+          }
+          cstk_rewind(0, mark);
+        }
+        t_unwind = unw_1.prev;
+        pthread_mutex_unlock(mp);
+        t_unwind = unw.prev;
+        gc_pop_roots();
+      } else {
+        const char *path = (const char *)((ObjGrow *)AS_PTR(a[0]))->data;
+        uint32_t lo_ln = (uint32_t)((AS_INT(a[1]) > 0) ? AS_INT(a[1]) : 1);
+        uint32_t hi_ln = (uint32_t)((AS_INT(a[2]) > 0) ? AS_INT(a[2]) : 1000000);
+        uint16_t fid = src_intern_path(path);
+        pins[0] = MKPTR(grow_new((uint8_t)GK_VAL, 8, NULL, &gr));
+        pthread_mutex_t *mp = &g_obs_mu;
+        pthread_mutex_lock(mp);
+        UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+        t_unwind = &unw;
+        uint32_t cfv = (uint32_t)~0u;
+        if (g_obs.inited == 0) {
+          g_obs.inited = 1;
+          g_obs.bytes = ObsBytes_new(-1);
+          g_obs.origins = OriginMap_new(-1, (int32_t)256);
+          g_obs.env_fps = U32U64Map_new(-1, (int32_t)128);
+          g_obs.fld_fps = FieldFpMap_new(-1, (int32_t)256);
+          g_obs.body_hashes = U64U64Map_new(-1, (int32_t)128);
+          g_obs.mods = ModSnapVec_new(-1, 16);
+          g_obs.mod_idx = ModMap_new(-1, (int32_t)16);
+          g_obs.fn_entries = FnCacheVec_new(-1, 64);
+          g_obs.fn_idx = FnCacheMap_new(-1, (int32_t)64);
+          g_obs.cur_refs = ObsRefVec_new(-1, 256);
+          g_obs.cur_facts = ObsFactVec_new(-1, 256);
+          g_obs.cur_holes = ObsHoleVec_new(-1, 64);
+          g_obs.cur_syms = ObsSymVec_new(-1, 64);
+          g_obs.fn_deps = ObsDepVec_new(-1, 32);
+          g_obs.fn_refs = ObsRefVec_new(-1, 64);
+          g_obs.fn_facts = ObsFactVec_new(-1, 64);
+          g_obs.fn_holes = ObsHoleVec_new(-1, 32);
+        }
+        ModSnap *res = NULL;
+        uint16_t fid_1 = src_intern_path(path);
+        const SrcFile *sf = (fid_1 != (uint16_t)0) ? src_get(fid_1) : NULL;
+        if ((sf == NULL) || (sf->data == NULL)) {
+          uint16_t dfid = src_load_disk(path);
+          if (dfid != (uint16_t)0) {
+            fid_1 = dfid;
+            sf = src_get(fid_1);
+          }
+        }
+        if ((fid_1 != (uint16_t)0) && (sf != NULL) && (sf->data != NULL)) {
+          uint32_t rev = sf->rev;
+          uint64_t ep = src_epoch();
+          int32_t *found = ModMap_get_ptr(&g_obs.mod_idx, fid_1);
+          int hit = 0;
+          if (found != NULL) {
+            ModSnap *ms = &g_obs.mods.data[found[0]];
+            if ((ms->valid != (uint8_t)0) && (ms->file_rev == rev) && (ms->src_epoch == ep)) {
+              g_obs.top_hits = g_obs.top_hits + (uint64_t)1;
+              res = ms;
+              hit = 1;
+            }
+          }
+          if ((hit == 0) && (g_obs_compile != NULL)) {
+            g_obs.top_misses = g_obs.top_misses + (uint64_t)1;
+            uint64_t imp_hash = (uint64_t)0;
+            uint64_t top_hash = (uint64_t)0;
+            uint32_t nimp = (uint32_t)0;
+            g_obs.cur_refs.len = (int32_t)0;
+            g_obs.cur_facts.len = (int32_t)0;
+            g_obs.cur_holes.len = (int32_t)0;
+            g_obs.cur_syms.len = (int32_t)0;
+            OriginMap_clear(&g_obs.origins);
+            U32U64Map_clear(&g_obs.env_fps);
+            FieldFpMap_clear(&g_obs.fld_fps);
+            U64U64Map_clear(&g_obs.body_hashes);
+            g_obs.fn_rec = 0;
+            asm_push_unit();
+            UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_FREE, .arg = (void *)NULL };
+            t_unwind = &unw_1;
+            g_obs.active = 1;
+            g_obs.cursor_fid = fid_1;
+            g_obs.cursor_off = cfv;
+            diag_begin_collect();
+            Program *prog = g_obs_compile(sf->path, &imp_hash, &nimp);
+            if (prog != NULL) {
+              for (int i = 0; i < prog->nprotos; i++) {
+                Proto *pq = prog->protos[i];
+                if ((pq != NULL) && (pq->dbg != NULL) && (pq->dbg->code_hash != (uint64_t)0)) {
+                  uint32_t h = (uint32_t)2166136261.0;
+                  const char *p = pq->name;
+                  while (*p != 0) {
+                    h = (h ^ (uint32_t)(uint8_t)*p) * (uint32_t)16777619;
+                    p = p + 1;
+                  }
+                  U64U64Map_put(&g_obs.body_hashes, h, pq->dbg->code_hash);
+                }
+              }
+              if ((prog->entry != NULL) && (prog->entry->dbg != NULL)) {
+                top_hash = prog->entry->dbg->code_hash;
+              }
+              int _ = qir_pe_check_obs(prog, fid_1);
+              (void)_;
+            }
+            t_unwind = unw_1.prev;
+            g_obs.active = 0;
+            g_obs.fn_rec = 0;
+            diag_end_collect();
+            asm_pop_unit();
+            uint16_t fdv = fid_1;
+            uint64_t ihv = imp_hash;
+            uint64_t thv = top_hash;
+            int32_t idx = -1;
+            int32_t *found_1 = ModMap_get_ptr(&g_obs.mod_idx, fdv);
+            if (found_1 != NULL) {
+              idx = found_1[0];
+              ModSnap *m = &g_obs.mods.data[idx];
+              m->diags.len = (int32_t)0;
+              m->refs.len = (int32_t)0;
+              m->facts.len = (int32_t)0;
+              m->holes.len = (int32_t)0;
+              m->symbols.len = (int32_t)0;
+            } else {
+              ModSnap m = {0};
+              m.diags = ObsDiagVec_new(-1, 16);
+              m.refs = ObsRefVec_new(-1, 64);
+              m.facts = ObsFactVec_new(-1, 64);
+              m.holes = ObsHoleVec_new(-1, 32);
+              m.symbols = ObsSymVec_new(-1, 32);
+              idx = g_obs.mods.len;
+              ModSnapVec_push(&g_obs.mods, m);
+              ModMap_put(&g_obs.mod_idx, fdv, idx);
+            }
+            ModSnap *m = &g_obs.mods.data[idx];
+            m->file_id = fdv;
+            m->valid = (uint8_t)1;
+            m->file_rev = rev;
+            m->cursor_off = cfv;
+            m->src_epoch = src_epoch();
+            m->imports_hash = ihv;
+            m->top_code_hash = thv;
+            for (int i = 0; i < diag_count(); i++) {
+              const Diag *d = diag_at(i);
+              if (d != NULL) {
+                ObsDiagVec_push(&m->diags, (ObsDiag){ .sev = d->sev, .kind = d->kind, .line_hint = d->line_hint, .span = d->span, .gen_span = d->gen_span, .note_span = d->note_span, .msg = d->msg, .note_msg = d->note_msg });
+              }
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_refs.len; i++) {
+              ObsRefVec_push(&m->refs, g_obs.cur_refs.data[i]);
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_facts.len; i++) {
+              ObsFactVec_push(&m->facts, g_obs.cur_facts.data[i]);
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_holes.len; i++) {
+              ObsHoleVec_push(&m->holes, g_obs.cur_holes.data[i]);
+            }
+            for (int32_t i = (int32_t)0; i < g_obs.cur_syms.len; i++) {
+              ObsSymVec_push(&m->symbols, g_obs.cur_syms.data[i]);
+            }
+            res = m;
+          }
+        }
+        ModSnap *ms = res;
+        if (fid == (uint16_t)0) {
+          fid = src_intern_path(path);
+        }
+        if (ms != NULL) {
+          CStackMark mark = cstk_mark(0);
+          ObsDepVec seen_pos = ObsDepVec_new(0, 32);
+          for (int32_t i = (int32_t)0; i < ms->facts.len; i++) {
+            ObsSpanFact *f = &ms->facts.data[i];
+            if ((f->span == (uint64_t)0) || (SPAN_FILE((uint64_t)f->span) != fid)) {
+              continue;
+            }
+            uint32_t ln = (uint32_t)0;
+            uint32_t cl = (uint32_t)0;
+            uint32_t ecl = (uint32_t)0;
+            const char *_fp = span_resolve(f->span, &ln, &cl, &ecl);
+            (void)_fp;
+            if ((ln < lo_ln) || (ln > hi_ln)) {
+              continue;
+            }
+            int is_decl = 0;
+            for (int32_t i_1 = (int32_t)0; i_1 < ms->symbols.len; i_1++) {
+              ObsSymbol *sym = &ms->symbols.data[i_1];
+              if ((sym->span == f->span) && ((sym->kind == (uint8_t)OSK_LET) || (sym->kind == (uint8_t)OSK_VAR) || (sym->kind == (uint8_t)OSK_PARAM))) {
+                is_decl = 1;
+                break;
+              }
+            }
+            int has_ty = (int)((is_decl != 0) && (f->type_str != NULL) && (f->type_str[0] != (char)0) && (strcmp(f->type_str, "any") != 0) && (strcmp(f->type_str, "table") != 0) && (strcmp(f->type_str, "grow") != 0) && (strcmp(f->type_str, "array") != 0) && (strcmp(f->type_str, "fn") != 0) && (strncmp(f->type_str, "fn ", (size_t)3) != 0));
+            const char *sa = (f->sa_k == (uint8_t)1) ? (const char *)"[S0]" : (f->sa_k == (uint8_t)2) ? (const char *)"[S1]" : (f->sa_k == (uint8_t)3) ? (const char *)"[heap]" : (const char *)"";
+            if ((has_ty == 0) && (sa[0] == (char)0)) {
+              continue;
+            }
+            uint64_t pk = ((uint64_t)ln << 32) | (uint64_t)ecl;
+            int dup = 0;
+            for (int32_t i_1 = (int32_t)0; i_1 < seen_pos.len; i_1++) {
+              if (seen_pos.data[i_1].id == pk) {
+                dup = 1;
+                break;
+              }
+            }
+            if (dup != 0) {
+              continue;
+            }
+            ObsDepVec_push(&seen_pos, (ObsDep){ .kind = (uint8_t)0, .id = pk, .sym = (uint32_t)0, .fp = (uint64_t)0 });
+            char lbuf[128] = {0};
+            if ((has_ty != 0) && (sa[0] != (char)0)) {
+              snprintf(lbuf, sizeof(lbuf), ": %s %s", f->type_str, sa);
+            } else {
+              if (has_ty != 0) {
+                snprintf(lbuf, sizeof(lbuf), ": %s", f->type_str);
+              } else {
+                snprintf(lbuf, sizeof(lbuf), "%s", sa);
+              }
+            }
+            ObjTable *t = table_new_unrooted();
+            pins[1] = MKPTR(t);
+            vm_set_field(t, "line", MKINT((int32_t)(int32_t)ln));
+            vm_set_field(t, "col", MKINT((int32_t)(int32_t)ecl));
+            const char *sv = (const char *)lbuf;
+            GcRoots *rv = &gr;
+            const char *p = (sv != NULL) ? sv : (const char *)"";
+            vm_set_field(t, "label", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
+            vm_set_field(t, "kind", MKINT((int32_t)1));
+            grow_push_raw(pins[0], pins[1], &gr);
+            pins[1] = V_NIL;
+          }
+          cstk_rewind(0, mark);
+        }
+        t_unwind = unw.prev;
+        pthread_mutex_unlock(mp);
       }
-      for (int32_t i = (int32_t)0; i < g_obs.cur_refs.len; i++) {
-        ObsRefVec_push(&m->refs, g_obs.cur_refs.data[i]);
-      }
-      for (int32_t i = (int32_t)0; i < g_obs.cur_facts.len; i++) {
-        ObsFactVec_push(&m->facts, g_obs.cur_facts.data[i]);
-      }
-      for (int32_t i = (int32_t)0; i < g_obs.cur_holes.len; i++) {
-        ObsHoleVec_push(&m->holes, g_obs.cur_holes.data[i]);
-      }
-      for (int32_t i = (int32_t)0; i < g_obs.cur_syms.len; i++) {
-        ObsSymVec_push(&m->symbols, g_obs.cur_syms.data[i]);
-      }
-      res = m;
     }
   }
-  ModSnap *ms = res;
-  if (fid == (uint16_t)0) {
-    fid = src_intern_path(path);
-  }
-  if (ms != NULL) {
-    CStackMark mark = cstk_mark(0);
-    ObsDepVec seen_pos = ObsDepVec_new(0, 32);
-    for (int32_t i = (int32_t)0; i < ms->facts.len; i++) {
-      ObsSpanFact *f = &ms->facts.data[i];
-      if ((f->span == (uint64_t)0) || (SPAN_FILE((uint64_t)f->span) != fid)) {
-        continue;
-      }
-      uint32_t ln = (uint32_t)0;
-      uint32_t cl = (uint32_t)0;
-      uint32_t ecl = (uint32_t)0;
-      const char *_fp = span_resolve(f->span, &ln, &cl, &ecl);
-      (void)_fp;
-      if ((ln < lo_ln) || (ln > hi_ln)) {
-        continue;
-      }
-      int is_decl = 0;
-      for (int32_t i_1 = (int32_t)0; i_1 < ms->symbols.len; i_1++) {
-        ObsSymbol *sym = &ms->symbols.data[i_1];
-        if ((sym->span == f->span) && ((sym->kind == (uint8_t)OSK_LET) || (sym->kind == (uint8_t)OSK_VAR) || (sym->kind == (uint8_t)OSK_PARAM))) {
-          is_decl = 1;
-          break;
-        }
-      }
-      int has_ty = (int)((is_decl != 0) && (f->type_str != NULL) && (f->type_str[0] != (char)0) && (strcmp(f->type_str, "any") != 0) && (strcmp(f->type_str, "table") != 0) && (strcmp(f->type_str, "grow") != 0) && (strcmp(f->type_str, "array") != 0) && (strcmp(f->type_str, "fn") != 0) && (strncmp(f->type_str, "fn ", (size_t)3) != 0));
-      const char *sa = (f->sa_k == (uint8_t)1) ? (const char *)"[S0]" : (f->sa_k == (uint8_t)2) ? (const char *)"[S1]" : (f->sa_k == (uint8_t)3) ? (const char *)"[heap]" : (const char *)"";
-      if ((has_ty == 0) && (sa[0] == (char)0)) {
-        continue;
-      }
-      uint64_t pk = ((uint64_t)ln << 32) | (uint64_t)ecl;
-      int dup = 0;
-      for (int32_t i_1 = (int32_t)0; i_1 < seen_pos.len; i_1++) {
-        if (seen_pos.data[i_1].id == pk) {
-          dup = 1;
-          break;
-        }
-      }
-      if (dup != 0) {
-        continue;
-      }
-      ObsDepVec_push(&seen_pos, (ObsDep){ .kind = (uint8_t)0, .id = pk, .sym = (uint32_t)0, .fp = (uint64_t)0 });
-      char lbuf[128] = {0};
-      if ((has_ty != 0) && (sa[0] != (char)0)) {
-        snprintf(lbuf, sizeof(lbuf), ": %s %s", f->type_str, sa);
-      } else {
-        if (has_ty != 0) {
-          snprintf(lbuf, sizeof(lbuf), ": %s", f->type_str);
-        } else {
-          snprintf(lbuf, sizeof(lbuf), "%s", sa);
-        }
-      }
-      ObjTable *t = table_new_unrooted();
-      pins[1] = MKPTR(t);
-      vm_set_field(t, "line", MKINT((int32_t)(int32_t)ln));
-      vm_set_field(t, "col", MKINT((int32_t)(int32_t)ecl));
-      const char *sv = (const char *)lbuf;
-      GcRoots *rv = &gr;
-      const char *p = (sv != NULL) ? sv : (const char *)"";
-      vm_set_field(t, "label", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
-      vm_set_field(t, "kind", MKINT((int32_t)1));
-      grow_push_raw(pins[0], pins[1], &gr);
-      pins[1] = V_NIL;
-    }
-    cstk_rewind(0, mark);
-  }
-  t_unwind = unw.prev;
-  pthread_mutex_unlock(mp);
   return pins[0];
 }
 
 static Val obs_workspace_symbols_fn(Val *a, int n, GcRoots *r) {
-  const char *q = ((n >= 1) && IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(a[0]))->h.aux & 255u) == GK_U8)) ? (const char *)((ObjGrow *)AS_PTR(a[0]))->data : (const char *)"";
-  ObjGrow *g = grow_new((uint8_t)GK_VAL, 8, NULL, r);
-  Val pins[2] = { MKPTR(g), V_NIL };
-  GcRoots gr = { .regs = pins, .mask = (uint32_t)3, .fp = NULL, .extent = (uint32_t)0, .rawmask = (uint32_t)0, .prev = r };
-  pthread_mutex_t *mp = &g_obs_mu;
-  pthread_mutex_lock(mp);
-  UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
-  t_unwind = &unw;
-  CStackMark mark = cstk_mark(0);
-  ObsDepVec seen_sp = ObsDepVec_new(0, 32);
-  for (int32_t i = (int32_t)0; i < g_obs.mods.len; i++) {
-    ModSnap *m = &g_obs.mods.data[i];
-    const SrcFile *msf = src_get(m->file_id);
-    if ((m->valid == (uint8_t)0) || (msf == NULL) || (msf->data == NULL)) {
-      continue;
-    }
-    for (int32_t i_1 = (int32_t)0; i_1 < m->symbols.len; i_1++) {
-      if (((ObjGrow *)AS_PTR(pins[0]))->len >= (uint32_t)200) {
-        break;
-      }
-      ObsSymbol *s = &m->symbols.data[i_1];
-      if (s->parent_span != (uint64_t)0) {
+  Val pins[2] = { V_NIL, V_NIL };
+  GcRoots gr = { .regs = pins, .mask = (uint32_t)3, .fp = NULL, .extent = (uint32_t)0, .rawmask = (uint32_t)0, .prev = NULL };
+  GcRoots *r0 = r;
+  GcRoots *g0 = &gr;
+  if ((r0 != NULL) && (g0 != NULL)) {
+    gc_push_roots(r0);
+    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r0 };
+    t_unwind = &unw;
+    gc_push_roots(g0);
+    UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)g0 };
+    t_unwind = &unw_1;
+    const char *q = ((n >= 1) && IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(a[0]))->h.aux & 255u) == GK_U8)) ? (const char *)((ObjGrow *)AS_PTR(a[0]))->data : (const char *)"";
+    pins[0] = MKPTR(grow_new((uint8_t)GK_VAL, 8, NULL, &gr));
+    pthread_mutex_t *mp = &g_obs_mu;
+    pthread_mutex_lock(mp);
+    UnwindNode unw_2 = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+    t_unwind = &unw_2;
+    CStackMark mark = cstk_mark(0);
+    ObsDepVec seen_sp = ObsDepVec_new(0, 32);
+    for (int32_t i = (int32_t)0; i < g_obs.mods.len; i++) {
+      ModSnap *m = &g_obs.mods.data[i];
+      const SrcFile *msf = src_get(m->file_id);
+      if ((m->valid == (uint8_t)0) || (msf == NULL) || (msf->data == NULL)) {
         continue;
       }
-      const SrcFile *ssf = src_get(SPAN_FILE((uint64_t)s->span));
-      if ((ssf == NULL) || (ssf->data == NULL)) {
-        continue;
-      }
-      const char *hp = (const char *)s->name;
-      const char *np = (const char *)q;
-      int hit = 0;
-      if ((np == NULL) || (np[0] == (char)0)) {
-        hit = 1;
-      } else {
-        if (hp != NULL) {
-          size_t nl = strlen(np);
-          size_t hl = strlen(hp);
-          if (nl <= hl) {
-            for (size_t i_2 = (size_t)0; i_2 < (hl - nl + (size_t)1); i_2++) {
-              int ok = 1;
-              for (size_t i_3 = (size_t)0; i_3 < nl; i_3++) {
-                int c1 = (int)(uint8_t)hp[i_2 + i_3];
-                int c2 = (int)(uint8_t)np[i_3];
-                int l1 = ((c1 >= 65) && (c1 <= 90)) ? (c1 + 32) : c1;
-                int l2 = ((c2 >= 65) && (c2 <= 90)) ? (c2 + 32) : c2;
-                if (l1 != l2) {
-                  ok = 0;
+      for (int32_t i_1 = (int32_t)0; i_1 < m->symbols.len; i_1++) {
+        if (((ObjGrow *)AS_PTR(pins[0]))->len >= (uint32_t)200) {
+          break;
+        }
+        ObsSymbol *s = &m->symbols.data[i_1];
+        if (s->parent_span != (uint64_t)0) {
+          continue;
+        }
+        const SrcFile *ssf = src_get(SPAN_FILE((uint64_t)s->span));
+        if ((ssf == NULL) || (ssf->data == NULL)) {
+          continue;
+        }
+        const char *hp = (const char *)s->name;
+        const char *np = (const char *)q;
+        int hit = 0;
+        if ((np == NULL) || (np[0] == (char)0)) {
+          hit = 1;
+        } else {
+          if (hp != NULL) {
+            size_t nl = strlen(np);
+            size_t hl = strlen(hp);
+            if (nl <= hl) {
+              for (size_t i_2 = (size_t)0; i_2 < (hl - nl + (size_t)1); i_2++) {
+                int ok = 1;
+                for (size_t i_3 = (size_t)0; i_3 < nl; i_3++) {
+                  int c1 = (int)(uint8_t)hp[i_2 + i_3];
+                  int c2 = (int)(uint8_t)np[i_3];
+                  int l1 = ((c1 >= 65) && (c1 <= 90)) ? (c1 + 32) : c1;
+                  int l2 = ((c2 >= 65) && (c2 <= 90)) ? (c2 + 32) : c2;
+                  if (l1 != l2) {
+                    ok = 0;
+                    break;
+                  }
+                }
+                if (ok != 0) {
+                  hit = 1;
                   break;
                 }
-              }
-              if (ok != 0) {
-                hit = 1;
-                break;
               }
             }
           }
         }
+        if (hit == 0) {
+          continue;
+        }
+        int dup = 0;
+        for (int32_t i_2 = (int32_t)0; i_2 < seen_sp.len; i_2++) {
+          if (seen_sp.data[i_2].id == s->span) {
+            dup = 1;
+            break;
+          }
+        }
+        if (dup != 0) {
+          continue;
+        }
+        ObsDepVec_push(&seen_sp, (ObsDep){ .kind = (uint8_t)0, .id = s->span, .sym = (uint32_t)0, .fp = (uint64_t)0 });
+        ObjTable *t = table_new_unrooted();
+        pins[1] = MKPTR(t);
+        const char *sv = (const char *)s->name;
+        GcRoots *rv = &gr;
+        const char *p = (sv != NULL) ? sv : (const char *)"";
+        vm_set_field(t, "name", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
+        const char *res = "var";
+        switch ((int)s->kind) {
+          case OSK_FN: {
+            res = "fn";
+            break;
+          }
+          case OSK_LET: {
+            res = "let";
+            break;
+          }
+          case OSK_VAR: {
+            res = "var";
+            break;
+          }
+          case OSK_PARAM: {
+            res = "param";
+            break;
+          }
+          case OSK_TYPE: {
+            res = "type";
+            break;
+          }
+          case OSK_META: {
+            res = "meta";
+            break;
+          }
+        }
+        const char *sv_1 = (const char *)res;
+        GcRoots *rv_1 = &gr;
+        const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+        vm_set_field(t, "kind", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+        uint64_t spv = s->span;
+        GcRoots *rv_2 = &gr;
+        uint32_t ln = (uint32_t)0;
+        uint32_t cl = (uint32_t)0;
+        uint32_t ecl = (uint32_t)0;
+        const char *fpath = span_resolve(spv, &ln, &cl, &ecl);
+        const char *sv_2 = (const char *)fpath;
+        const char *p_2 = (sv_2 != NULL) ? sv_2 : (const char *)"";
+        vm_set_field(t, "file", MKPTR(grow_from_str(p_2, (uint32_t)strlen(p_2), rv_2)));
+        vm_set_field(t, "line", MKINT((int32_t)(int32_t)ln));
+        vm_set_field(t, "col", MKINT((int32_t)(int32_t)cl));
+        vm_set_field(t, "end_line", MKINT((int32_t)(int32_t)ln));
+        vm_set_field(t, "end_col", MKINT((int32_t)(int32_t)ecl));
+        grow_push_raw(pins[0], pins[1], &gr);
+        pins[1] = V_NIL;
       }
-      if (hit == 0) {
-        continue;
-      }
-      int dup = 0;
-      for (int32_t i_2 = (int32_t)0; i_2 < seen_sp.len; i_2++) {
-        if (seen_sp.data[i_2].id == s->span) {
-          dup = 1;
-          break;
+    }
+    cstk_rewind(0, mark);
+    t_unwind = unw_2.prev;
+    pthread_mutex_unlock(mp);
+    t_unwind = unw_1.prev;
+    gc_pop_roots();
+    t_unwind = unw.prev;
+    gc_pop_roots();
+  } else {
+    if (r0 != NULL) {
+      gc_push_roots(r0);
+      UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r0 };
+      t_unwind = &unw;
+      const char *q = ((n >= 1) && IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(a[0]))->h.aux & 255u) == GK_U8)) ? (const char *)((ObjGrow *)AS_PTR(a[0]))->data : (const char *)"";
+      pins[0] = MKPTR(grow_new((uint8_t)GK_VAL, 8, NULL, &gr));
+      pthread_mutex_t *mp = &g_obs_mu;
+      pthread_mutex_lock(mp);
+      UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+      t_unwind = &unw_1;
+      CStackMark mark = cstk_mark(0);
+      ObsDepVec seen_sp = ObsDepVec_new(0, 32);
+      for (int32_t i = (int32_t)0; i < g_obs.mods.len; i++) {
+        ModSnap *m = &g_obs.mods.data[i];
+        const SrcFile *msf = src_get(m->file_id);
+        if ((m->valid == (uint8_t)0) || (msf == NULL) || (msf->data == NULL)) {
+          continue;
+        }
+        for (int32_t i_1 = (int32_t)0; i_1 < m->symbols.len; i_1++) {
+          if (((ObjGrow *)AS_PTR(pins[0]))->len >= (uint32_t)200) {
+            break;
+          }
+          ObsSymbol *s = &m->symbols.data[i_1];
+          if (s->parent_span != (uint64_t)0) {
+            continue;
+          }
+          const SrcFile *ssf = src_get(SPAN_FILE((uint64_t)s->span));
+          if ((ssf == NULL) || (ssf->data == NULL)) {
+            continue;
+          }
+          const char *hp = (const char *)s->name;
+          const char *np = (const char *)q;
+          int hit = 0;
+          if ((np == NULL) || (np[0] == (char)0)) {
+            hit = 1;
+          } else {
+            if (hp != NULL) {
+              size_t nl = strlen(np);
+              size_t hl = strlen(hp);
+              if (nl <= hl) {
+                for (size_t i_2 = (size_t)0; i_2 < (hl - nl + (size_t)1); i_2++) {
+                  int ok = 1;
+                  for (size_t i_3 = (size_t)0; i_3 < nl; i_3++) {
+                    int c1 = (int)(uint8_t)hp[i_2 + i_3];
+                    int c2 = (int)(uint8_t)np[i_3];
+                    int l1 = ((c1 >= 65) && (c1 <= 90)) ? (c1 + 32) : c1;
+                    int l2 = ((c2 >= 65) && (c2 <= 90)) ? (c2 + 32) : c2;
+                    if (l1 != l2) {
+                      ok = 0;
+                      break;
+                    }
+                  }
+                  if (ok != 0) {
+                    hit = 1;
+                    break;
+                  }
+                }
+              }
+            }
+          }
+          if (hit == 0) {
+            continue;
+          }
+          int dup = 0;
+          for (int32_t i_2 = (int32_t)0; i_2 < seen_sp.len; i_2++) {
+            if (seen_sp.data[i_2].id == s->span) {
+              dup = 1;
+              break;
+            }
+          }
+          if (dup != 0) {
+            continue;
+          }
+          ObsDepVec_push(&seen_sp, (ObsDep){ .kind = (uint8_t)0, .id = s->span, .sym = (uint32_t)0, .fp = (uint64_t)0 });
+          ObjTable *t = table_new_unrooted();
+          pins[1] = MKPTR(t);
+          const char *sv = (const char *)s->name;
+          GcRoots *rv = &gr;
+          const char *p = (sv != NULL) ? sv : (const char *)"";
+          vm_set_field(t, "name", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
+          const char *res = "var";
+          switch ((int)s->kind) {
+            case OSK_FN: {
+              res = "fn";
+              break;
+            }
+            case OSK_LET: {
+              res = "let";
+              break;
+            }
+            case OSK_VAR: {
+              res = "var";
+              break;
+            }
+            case OSK_PARAM: {
+              res = "param";
+              break;
+            }
+            case OSK_TYPE: {
+              res = "type";
+              break;
+            }
+            case OSK_META: {
+              res = "meta";
+              break;
+            }
+          }
+          const char *sv_1 = (const char *)res;
+          GcRoots *rv_1 = &gr;
+          const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+          vm_set_field(t, "kind", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+          uint64_t spv = s->span;
+          GcRoots *rv_2 = &gr;
+          uint32_t ln = (uint32_t)0;
+          uint32_t cl = (uint32_t)0;
+          uint32_t ecl = (uint32_t)0;
+          const char *fpath = span_resolve(spv, &ln, &cl, &ecl);
+          const char *sv_2 = (const char *)fpath;
+          const char *p_2 = (sv_2 != NULL) ? sv_2 : (const char *)"";
+          vm_set_field(t, "file", MKPTR(grow_from_str(p_2, (uint32_t)strlen(p_2), rv_2)));
+          vm_set_field(t, "line", MKINT((int32_t)(int32_t)ln));
+          vm_set_field(t, "col", MKINT((int32_t)(int32_t)cl));
+          vm_set_field(t, "end_line", MKINT((int32_t)(int32_t)ln));
+          vm_set_field(t, "end_col", MKINT((int32_t)(int32_t)ecl));
+          grow_push_raw(pins[0], pins[1], &gr);
+          pins[1] = V_NIL;
         }
       }
-      if (dup != 0) {
-        continue;
+      cstk_rewind(0, mark);
+      t_unwind = unw_1.prev;
+      pthread_mutex_unlock(mp);
+      t_unwind = unw.prev;
+      gc_pop_roots();
+    } else {
+      if (g0 != NULL) {
+        gc_push_roots(g0);
+        UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)g0 };
+        t_unwind = &unw;
+        const char *q = ((n >= 1) && IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(a[0]))->h.aux & 255u) == GK_U8)) ? (const char *)((ObjGrow *)AS_PTR(a[0]))->data : (const char *)"";
+        pins[0] = MKPTR(grow_new((uint8_t)GK_VAL, 8, NULL, &gr));
+        pthread_mutex_t *mp = &g_obs_mu;
+        pthread_mutex_lock(mp);
+        UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+        t_unwind = &unw_1;
+        CStackMark mark = cstk_mark(0);
+        ObsDepVec seen_sp = ObsDepVec_new(0, 32);
+        for (int32_t i = (int32_t)0; i < g_obs.mods.len; i++) {
+          ModSnap *m = &g_obs.mods.data[i];
+          const SrcFile *msf = src_get(m->file_id);
+          if ((m->valid == (uint8_t)0) || (msf == NULL) || (msf->data == NULL)) {
+            continue;
+          }
+          for (int32_t i_1 = (int32_t)0; i_1 < m->symbols.len; i_1++) {
+            if (((ObjGrow *)AS_PTR(pins[0]))->len >= (uint32_t)200) {
+              break;
+            }
+            ObsSymbol *s = &m->symbols.data[i_1];
+            if (s->parent_span != (uint64_t)0) {
+              continue;
+            }
+            const SrcFile *ssf = src_get(SPAN_FILE((uint64_t)s->span));
+            if ((ssf == NULL) || (ssf->data == NULL)) {
+              continue;
+            }
+            const char *hp = (const char *)s->name;
+            const char *np = (const char *)q;
+            int hit = 0;
+            if ((np == NULL) || (np[0] == (char)0)) {
+              hit = 1;
+            } else {
+              if (hp != NULL) {
+                size_t nl = strlen(np);
+                size_t hl = strlen(hp);
+                if (nl <= hl) {
+                  for (size_t i_2 = (size_t)0; i_2 < (hl - nl + (size_t)1); i_2++) {
+                    int ok = 1;
+                    for (size_t i_3 = (size_t)0; i_3 < nl; i_3++) {
+                      int c1 = (int)(uint8_t)hp[i_2 + i_3];
+                      int c2 = (int)(uint8_t)np[i_3];
+                      int l1 = ((c1 >= 65) && (c1 <= 90)) ? (c1 + 32) : c1;
+                      int l2 = ((c2 >= 65) && (c2 <= 90)) ? (c2 + 32) : c2;
+                      if (l1 != l2) {
+                        ok = 0;
+                        break;
+                      }
+                    }
+                    if (ok != 0) {
+                      hit = 1;
+                      break;
+                    }
+                  }
+                }
+              }
+            }
+            if (hit == 0) {
+              continue;
+            }
+            int dup = 0;
+            for (int32_t i_2 = (int32_t)0; i_2 < seen_sp.len; i_2++) {
+              if (seen_sp.data[i_2].id == s->span) {
+                dup = 1;
+                break;
+              }
+            }
+            if (dup != 0) {
+              continue;
+            }
+            ObsDepVec_push(&seen_sp, (ObsDep){ .kind = (uint8_t)0, .id = s->span, .sym = (uint32_t)0, .fp = (uint64_t)0 });
+            ObjTable *t = table_new_unrooted();
+            pins[1] = MKPTR(t);
+            const char *sv = (const char *)s->name;
+            GcRoots *rv = &gr;
+            const char *p = (sv != NULL) ? sv : (const char *)"";
+            vm_set_field(t, "name", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
+            const char *res = "var";
+            switch ((int)s->kind) {
+              case OSK_FN: {
+                res = "fn";
+                break;
+              }
+              case OSK_LET: {
+                res = "let";
+                break;
+              }
+              case OSK_VAR: {
+                res = "var";
+                break;
+              }
+              case OSK_PARAM: {
+                res = "param";
+                break;
+              }
+              case OSK_TYPE: {
+                res = "type";
+                break;
+              }
+              case OSK_META: {
+                res = "meta";
+                break;
+              }
+            }
+            const char *sv_1 = (const char *)res;
+            GcRoots *rv_1 = &gr;
+            const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+            vm_set_field(t, "kind", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+            uint64_t spv = s->span;
+            GcRoots *rv_2 = &gr;
+            uint32_t ln = (uint32_t)0;
+            uint32_t cl = (uint32_t)0;
+            uint32_t ecl = (uint32_t)0;
+            const char *fpath = span_resolve(spv, &ln, &cl, &ecl);
+            const char *sv_2 = (const char *)fpath;
+            const char *p_2 = (sv_2 != NULL) ? sv_2 : (const char *)"";
+            vm_set_field(t, "file", MKPTR(grow_from_str(p_2, (uint32_t)strlen(p_2), rv_2)));
+            vm_set_field(t, "line", MKINT((int32_t)(int32_t)ln));
+            vm_set_field(t, "col", MKINT((int32_t)(int32_t)cl));
+            vm_set_field(t, "end_line", MKINT((int32_t)(int32_t)ln));
+            vm_set_field(t, "end_col", MKINT((int32_t)(int32_t)ecl));
+            grow_push_raw(pins[0], pins[1], &gr);
+            pins[1] = V_NIL;
+          }
+        }
+        cstk_rewind(0, mark);
+        t_unwind = unw_1.prev;
+        pthread_mutex_unlock(mp);
+        t_unwind = unw.prev;
+        gc_pop_roots();
+      } else {
+        const char *q = ((n >= 1) && IS_PTR(a[0]) && (((ObjHeader *)AS_PTR(a[0]))->type == OBJ_GROW) && ((((ObjGrow *)AS_PTR(a[0]))->h.aux & 255u) == GK_U8)) ? (const char *)((ObjGrow *)AS_PTR(a[0]))->data : (const char *)"";
+        pins[0] = MKPTR(grow_new((uint8_t)GK_VAL, 8, NULL, &gr));
+        pthread_mutex_t *mp = &g_obs_mu;
+        pthread_mutex_lock(mp);
+        UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_MUTEX, .arg = (void *)mp };
+        t_unwind = &unw;
+        CStackMark mark = cstk_mark(0);
+        ObsDepVec seen_sp = ObsDepVec_new(0, 32);
+        for (int32_t i = (int32_t)0; i < g_obs.mods.len; i++) {
+          ModSnap *m = &g_obs.mods.data[i];
+          const SrcFile *msf = src_get(m->file_id);
+          if ((m->valid == (uint8_t)0) || (msf == NULL) || (msf->data == NULL)) {
+            continue;
+          }
+          for (int32_t i_1 = (int32_t)0; i_1 < m->symbols.len; i_1++) {
+            if (((ObjGrow *)AS_PTR(pins[0]))->len >= (uint32_t)200) {
+              break;
+            }
+            ObsSymbol *s = &m->symbols.data[i_1];
+            if (s->parent_span != (uint64_t)0) {
+              continue;
+            }
+            const SrcFile *ssf = src_get(SPAN_FILE((uint64_t)s->span));
+            if ((ssf == NULL) || (ssf->data == NULL)) {
+              continue;
+            }
+            const char *hp = (const char *)s->name;
+            const char *np = (const char *)q;
+            int hit = 0;
+            if ((np == NULL) || (np[0] == (char)0)) {
+              hit = 1;
+            } else {
+              if (hp != NULL) {
+                size_t nl = strlen(np);
+                size_t hl = strlen(hp);
+                if (nl <= hl) {
+                  for (size_t i_2 = (size_t)0; i_2 < (hl - nl + (size_t)1); i_2++) {
+                    int ok = 1;
+                    for (size_t i_3 = (size_t)0; i_3 < nl; i_3++) {
+                      int c1 = (int)(uint8_t)hp[i_2 + i_3];
+                      int c2 = (int)(uint8_t)np[i_3];
+                      int l1 = ((c1 >= 65) && (c1 <= 90)) ? (c1 + 32) : c1;
+                      int l2 = ((c2 >= 65) && (c2 <= 90)) ? (c2 + 32) : c2;
+                      if (l1 != l2) {
+                        ok = 0;
+                        break;
+                      }
+                    }
+                    if (ok != 0) {
+                      hit = 1;
+                      break;
+                    }
+                  }
+                }
+              }
+            }
+            if (hit == 0) {
+              continue;
+            }
+            int dup = 0;
+            for (int32_t i_2 = (int32_t)0; i_2 < seen_sp.len; i_2++) {
+              if (seen_sp.data[i_2].id == s->span) {
+                dup = 1;
+                break;
+              }
+            }
+            if (dup != 0) {
+              continue;
+            }
+            ObsDepVec_push(&seen_sp, (ObsDep){ .kind = (uint8_t)0, .id = s->span, .sym = (uint32_t)0, .fp = (uint64_t)0 });
+            ObjTable *t = table_new_unrooted();
+            pins[1] = MKPTR(t);
+            const char *sv = (const char *)s->name;
+            GcRoots *rv = &gr;
+            const char *p = (sv != NULL) ? sv : (const char *)"";
+            vm_set_field(t, "name", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
+            const char *res = "var";
+            switch ((int)s->kind) {
+              case OSK_FN: {
+                res = "fn";
+                break;
+              }
+              case OSK_LET: {
+                res = "let";
+                break;
+              }
+              case OSK_VAR: {
+                res = "var";
+                break;
+              }
+              case OSK_PARAM: {
+                res = "param";
+                break;
+              }
+              case OSK_TYPE: {
+                res = "type";
+                break;
+              }
+              case OSK_META: {
+                res = "meta";
+                break;
+              }
+            }
+            const char *sv_1 = (const char *)res;
+            GcRoots *rv_1 = &gr;
+            const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
+            vm_set_field(t, "kind", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
+            uint64_t spv = s->span;
+            GcRoots *rv_2 = &gr;
+            uint32_t ln = (uint32_t)0;
+            uint32_t cl = (uint32_t)0;
+            uint32_t ecl = (uint32_t)0;
+            const char *fpath = span_resolve(spv, &ln, &cl, &ecl);
+            const char *sv_2 = (const char *)fpath;
+            const char *p_2 = (sv_2 != NULL) ? sv_2 : (const char *)"";
+            vm_set_field(t, "file", MKPTR(grow_from_str(p_2, (uint32_t)strlen(p_2), rv_2)));
+            vm_set_field(t, "line", MKINT((int32_t)(int32_t)ln));
+            vm_set_field(t, "col", MKINT((int32_t)(int32_t)cl));
+            vm_set_field(t, "end_line", MKINT((int32_t)(int32_t)ln));
+            vm_set_field(t, "end_col", MKINT((int32_t)(int32_t)ecl));
+            grow_push_raw(pins[0], pins[1], &gr);
+            pins[1] = V_NIL;
+          }
+        }
+        cstk_rewind(0, mark);
+        t_unwind = unw.prev;
+        pthread_mutex_unlock(mp);
       }
-      ObsDepVec_push(&seen_sp, (ObsDep){ .kind = (uint8_t)0, .id = s->span, .sym = (uint32_t)0, .fp = (uint64_t)0 });
-      ObjTable *t = table_new_unrooted();
-      pins[1] = MKPTR(t);
-      const char *sv = (const char *)s->name;
-      GcRoots *rv = &gr;
-      const char *p = (sv != NULL) ? sv : (const char *)"";
-      vm_set_field(t, "name", MKPTR(grow_from_str(p, (uint32_t)strlen(p), rv)));
-      const char *res = "var";
-      switch ((int)s->kind) {
-        case OSK_FN: {
-          res = "fn";
-          break;
-        }
-        case OSK_LET: {
-          res = "let";
-          break;
-        }
-        case OSK_VAR: {
-          res = "var";
-          break;
-        }
-        case OSK_PARAM: {
-          res = "param";
-          break;
-        }
-        case OSK_TYPE: {
-          res = "type";
-          break;
-        }
-        case OSK_META: {
-          res = "meta";
-          break;
-        }
-      }
-      const char *sv_1 = (const char *)res;
-      GcRoots *rv_1 = &gr;
-      const char *p_1 = (sv_1 != NULL) ? sv_1 : (const char *)"";
-      vm_set_field(t, "kind", MKPTR(grow_from_str(p_1, (uint32_t)strlen(p_1), rv_1)));
-      uint64_t spv = s->span;
-      GcRoots *rv_2 = &gr;
-      uint32_t ln = (uint32_t)0;
-      uint32_t cl = (uint32_t)0;
-      uint32_t ecl = (uint32_t)0;
-      const char *fpath = span_resolve(spv, &ln, &cl, &ecl);
-      const char *sv_2 = (const char *)fpath;
-      const char *p_2 = (sv_2 != NULL) ? sv_2 : (const char *)"";
-      vm_set_field(t, "file", MKPTR(grow_from_str(p_2, (uint32_t)strlen(p_2), rv_2)));
-      vm_set_field(t, "line", MKINT((int32_t)(int32_t)ln));
-      vm_set_field(t, "col", MKINT((int32_t)(int32_t)cl));
-      vm_set_field(t, "end_line", MKINT((int32_t)(int32_t)ln));
-      vm_set_field(t, "end_col", MKINT((int32_t)(int32_t)ecl));
-      grow_push_raw(pins[0], pins[1], &gr);
-      pins[1] = V_NIL;
     }
   }
-  cstk_rewind(0, mark);
-  t_unwind = unw.prev;
-  pthread_mutex_unlock(mp);
   return pins[0];
 }
 
 static Val obs_stats_fn(Val *a, int n, GcRoots *r) {
-  (void)a; (void)n; (void)r;
-  ObjTable *t = table_new_unrooted();
-  vm_set_field(t, "top_hits", MKINT((int32_t)(int32_t)g_obs.top_hits));
-  vm_set_field(t, "top_misses", MKINT((int32_t)(int32_t)g_obs.top_misses));
-  vm_set_field(t, "fn_hits", MKINT((int32_t)(int32_t)g_obs.fn_hits));
-  vm_set_field(t, "fn_misses", MKINT((int32_t)(int32_t)g_obs.fn_misses));
-  return MKPTR(t);
+  (void)a; (void)n;
+  Val pins[1] = { V_NIL };
+  GcRoots gr = { .regs = pins, .mask = (uint32_t)1, .fp = NULL, .extent = (uint32_t)0, .rawmask = (uint32_t)0, .prev = NULL };
+  GcRoots *r0 = r;
+  GcRoots *g0 = &gr;
+  if ((r0 != NULL) && (g0 != NULL)) {
+    gc_push_roots(r0);
+    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r0 };
+    t_unwind = &unw;
+    gc_push_roots(g0);
+    UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)g0 };
+    t_unwind = &unw_1;
+    ObjTable *t = table_new_unrooted();
+    pins[0] = MKPTR(t);
+    vm_set_field(t, "top_hits", MKINT((int32_t)(int32_t)g_obs.top_hits));
+    vm_set_field(t, "top_misses", MKINT((int32_t)(int32_t)g_obs.top_misses));
+    vm_set_field(t, "fn_hits", MKINT((int32_t)(int32_t)g_obs.fn_hits));
+    vm_set_field(t, "fn_misses", MKINT((int32_t)(int32_t)g_obs.fn_misses));
+    t_unwind = unw_1.prev;
+    gc_pop_roots();
+    t_unwind = unw.prev;
+    gc_pop_roots();
+  } else {
+    if (r0 != NULL) {
+      gc_push_roots(r0);
+      UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r0 };
+      t_unwind = &unw;
+      ObjTable *t = table_new_unrooted();
+      pins[0] = MKPTR(t);
+      vm_set_field(t, "top_hits", MKINT((int32_t)(int32_t)g_obs.top_hits));
+      vm_set_field(t, "top_misses", MKINT((int32_t)(int32_t)g_obs.top_misses));
+      vm_set_field(t, "fn_hits", MKINT((int32_t)(int32_t)g_obs.fn_hits));
+      vm_set_field(t, "fn_misses", MKINT((int32_t)(int32_t)g_obs.fn_misses));
+      t_unwind = unw.prev;
+      gc_pop_roots();
+    } else {
+      if (g0 != NULL) {
+        gc_push_roots(g0);
+        UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)g0 };
+        t_unwind = &unw;
+        ObjTable *t = table_new_unrooted();
+        pins[0] = MKPTR(t);
+        vm_set_field(t, "top_hits", MKINT((int32_t)(int32_t)g_obs.top_hits));
+        vm_set_field(t, "top_misses", MKINT((int32_t)(int32_t)g_obs.top_misses));
+        vm_set_field(t, "fn_hits", MKINT((int32_t)(int32_t)g_obs.fn_hits));
+        vm_set_field(t, "fn_misses", MKINT((int32_t)(int32_t)g_obs.fn_misses));
+        t_unwind = unw.prev;
+        gc_pop_roots();
+      } else {
+        ObjTable *t = table_new_unrooted();
+        pins[0] = MKPTR(t);
+        vm_set_field(t, "top_hits", MKINT((int32_t)(int32_t)g_obs.top_hits));
+        vm_set_field(t, "top_misses", MKINT((int32_t)(int32_t)g_obs.top_misses));
+        vm_set_field(t, "fn_hits", MKINT((int32_t)(int32_t)g_obs.fn_hits));
+        vm_set_field(t, "fn_misses", MKINT((int32_t)(int32_t)g_obs.fn_misses));
+      }
+    }
+  }
+  return pins[0];
 }
 
 static Val obs_jit_shapes_fn(Val *a, int n, GcRoots *r) {
   (void)a; (void)n;
-  ObjGrow *g = grow_new((uint8_t)GK_VAL, 8, NULL, r);
-  Val gv = MKPTR(g);
-  jit_dump_shapes(gv, r);
-  return gv;
+  Val pins[1] = { V_NIL };
+  GcRoots gr = { .regs = pins, .mask = (uint32_t)1, .fp = NULL, .extent = (uint32_t)0, .rawmask = (uint32_t)0, .prev = NULL };
+  GcRoots *r0 = r;
+  GcRoots *g0 = &gr;
+  if ((r0 != NULL) && (g0 != NULL)) {
+    gc_push_roots(r0);
+    UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r0 };
+    t_unwind = &unw;
+    gc_push_roots(g0);
+    UnwindNode unw_1 = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)g0 };
+    t_unwind = &unw_1;
+    ObjGrow *g = grow_new((uint8_t)GK_VAL, 8, NULL, &gr);
+    pins[0] = MKPTR(g);
+    jit_dump_shapes(pins[0], &gr);
+    t_unwind = unw_1.prev;
+    gc_pop_roots();
+    t_unwind = unw.prev;
+    gc_pop_roots();
+  } else {
+    if (r0 != NULL) {
+      gc_push_roots(r0);
+      UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)r0 };
+      t_unwind = &unw;
+      ObjGrow *g = grow_new((uint8_t)GK_VAL, 8, NULL, &gr);
+      pins[0] = MKPTR(g);
+      jit_dump_shapes(pins[0], &gr);
+      t_unwind = unw.prev;
+      gc_pop_roots();
+    } else {
+      if (g0 != NULL) {
+        gc_push_roots(g0);
+        UnwindNode unw = { .prev = t_unwind, .kind = (uint8_t)UNW_ROOTS, .arg = (void *)g0 };
+        t_unwind = &unw;
+        ObjGrow *g = grow_new((uint8_t)GK_VAL, 8, NULL, &gr);
+        pins[0] = MKPTR(g);
+        jit_dump_shapes(pins[0], &gr);
+        t_unwind = unw.prev;
+        gc_pop_roots();
+      } else {
+        ObjGrow *g = grow_new((uint8_t)GK_VAL, 8, NULL, &gr);
+        pins[0] = MKPTR(g);
+        jit_dump_shapes(pins[0], &gr);
+      }
+    }
+  }
+  return pins[0];
 }
 
 void obs_init(ObjTable *root) {

@@ -240,7 +240,7 @@ typedef enum {
 #define FP_WORDS 4
 #define NRET_SLOTS 8
 #define MAX_FRAMES 9
-#define INLINE_BUDGET 256
+#define INLINE_BUDGET 0
 #define NLOC 64
 #define INLOC 32
 #define MAX_STUB_SITES 16
@@ -680,6 +680,7 @@ typedef struct JitCtx {
   int prof_last_fell;
   int has_avx2;
   VEntry *last_ve;
+  Proto *cur_proto;
   VEntry *rec_ve;
   int rec_n;
   uint8_t rec_vec_only;
@@ -1962,7 +1963,15 @@ static void verify_js_pack_roundtrip(const uint8_t *b, size_t plen);
 static size_t js_pack(const JitState *k, uint8_t *b);
 static size_t ser_logical(const JitState *k, uint8_t *b);
 static VEntry *vlookup_entry(const JitState *k);
+static int qpe_collect_hdr_ins(const Proto *p, uint32_t hdr_pc, uint8_t *in_kind, uint8_t *in_idx);
+static void qpe_fill_ctx_slot(const VVal *vv, QPeCtxSlot *cs, uint8_t *out_has_g, uint8_t *out_has_strong);
+static void qpe_finish_ctx_hash(const Proto *p, QPeCtx *ctx, uint8_t has_g);
 static int qpe_build_ctx_from_js(const JitState *js, QPeCtx *out_ctx);
+static int qpe_ctx_has_strong(const QPeCtx *ctx, int lim);
+static int qpe_discover_live_slot(Val rv, QPeCtxSlot *cs, uint8_t *io_has_g);
+static int qpe_slot_may_discover_green(const VVal *vv);
+static int qpe_build_fn_cycle_ctx(const JitState *js, QPeCtx *out_ctx);
+static int qpe_build_loop_ctx_from_js(const JitState *js, uint32_t hdr_pc, const uint8_t *in_kind, const uint8_t *in_idx, int n_in, QPeCtx *out_ctx);
 static int vstack_lookup_cycle(Proto *proto, const QPeCtx *ctx, uint32_t *out_idx);
 static VEntry *vinsert_entry(const JitState *k, uint8_t *code);
 void jit_prof_hit(const uint64_t *ip);
@@ -9005,6 +9014,100 @@ static VEntry *vlookup_entry(const JitState *k) {
   return NULL;
 }
 
+static int qpe_collect_hdr_ins(const Proto *p, uint32_t hdr_pc, uint8_t *in_kind, uint8_t *in_idx) {
+  if ((p == NULL) || (p->code == NULL) || (p->live == NULL) || (p->loc_live == NULL) || (hdr_pc >= p->ncode)) {
+    return 0;
+  }
+  uint8_t lv = p->live[hdr_pc];
+  uint64_t ll = p->loc_live[hdr_pc];
+  int n = 0;
+  for (int i = 0; i < (int)NBANK; i++) {
+    if ((lv & (uint8_t)((uint32_t)1 << (uint32_t)i)) != (uint8_t)0) {
+      if (n >= 8) {
+        return 0;
+      }
+      in_kind[n] = (uint8_t)0;
+      in_idx[n] = (uint8_t)i;
+      n = n + 1;
+    }
+  }
+  int nloc = ((int)p->nlocals < NLOC) ? (int)p->nlocals : NLOC;
+  for (int i = 0; i < nloc; i++) {
+    if ((ll & ((uint64_t)1 << (uint64_t)i)) != (uint64_t)0) {
+      if (n >= 8) {
+        return 0;
+      }
+      in_kind[n] = (uint8_t)1;
+      in_idx[n] = (uint8_t)i;
+      n = n + 1;
+    }
+  }
+  return n;
+}
+
+static void qpe_fill_ctx_slot(const VVal *vv, QPeCtxSlot *cs, uint8_t *out_has_g, uint8_t *out_has_strong) {
+  if ((vv->loc == (uint8_t)LOC_CONST) && (((vv->flags & (uint8_t)VF_GREEN) != (uint8_t)0) || (IS_PTR(vv->kval) && ((((ObjHeader *)AS_PTR(vv->kval))->flags & (uint8_t)OF_SEALED) != (uint8_t)0) && (jit_may_pin_val(vv->kval) != 0)))) {
+    cs->kind = (uint8_t)QCTX_GREEN_CONST;
+    cs->val = vv->kval;
+    cs->tag = (uint8_t)val_tag(vv->kval);
+    out_has_g[0] = (uint8_t)1;
+    out_has_strong[0] = (uint8_t)1;
+  } else {
+    if ((vv->loc == (uint8_t)LOC_CONST) && IS_PTR(vv->kval) && (((ObjHeader *)AS_PTR(vv->kval))->type == OBJ_CLOSURE)) {
+      cs->kind = (uint8_t)QCTX_CLO;
+      cs->tag = (uint8_t)TG_CLOSURE;
+      cs->proto = ((ObjClosure *)AS_PTR(vv->kval))->proto;
+      if ((cs->proto != NULL) && (cs->proto->nupv == (uint8_t)0) && (cs->proto->closure != NULL)) {
+        out_has_strong[0] = (uint8_t)1;
+      }
+      if ((vv->flags & (uint8_t)VF_GREEN) != (uint8_t)0) {
+        out_has_g[0] = (uint8_t)1;
+      }
+    } else {
+      Fact fc = vv->fact;
+      if ((fc.kind == (uint8_t)FK_CLOSURE) && (g_prog != NULL) && ((int32_t)fc.aux < g_prog->nprotos)) {
+        cs->kind = (uint8_t)QCTX_CLO;
+        cs->tag = (uint8_t)TG_CLOSURE;
+        cs->proto = g_prog->protos[fc.aux];
+        if ((cs->proto != NULL) && (cs->proto->nupv == (uint8_t)0) && (cs->proto->closure != NULL)) {
+          out_has_strong[0] = (uint8_t)1;
+        }
+        if ((vv->flags & (uint8_t)VF_GREEN) != (uint8_t)0) {
+          out_has_g[0] = (uint8_t)1;
+        }
+      } else {
+        if (fc.kind == (uint8_t)FK_SHAPE) {
+          cs->kind = (uint8_t)QCTX_SHAPE;
+          cs->tag = fc.tag;
+          cs->shape = fc.aux;
+        } else {
+          if (fc.kind == (uint8_t)FK_GKIND) {
+            cs->kind = (uint8_t)QCTX_GROW;
+            cs->tag = (uint8_t)TG_GROW;
+            cs->aux8 = (uint8_t)fc.aux;
+          } else {
+            cs->kind = (uint8_t)QCTX_TAG;
+            cs->tag = fc.tag;
+          }
+        }
+      }
+    }
+  }
+}
+
+static void qpe_finish_ctx_hash(const Proto *p, QPeCtx *ctx, uint8_t has_g) {
+  uint64_t h = 14695981039346656037ull;
+  h = (h ^ (uint64_t)(uintptr_t)p) * 1099511628211ull;
+  h = (h ^ (uint64_t)ctx->hdr_pc) * 1099511628211ull;
+  for (int i = 0; i < (int)ctx->nslots; i++) {
+    QPeCtxSlot *cs = &ctx->slots[i];
+    h = (h ^ (uint64_t)cs->kind ^ ((uint64_t)cs->tag << 8) ^ ((uint64_t)cs->aux8 << 16)) * 1099511628211ull;
+    h = (h ^ (uint64_t)cs->shape ^ cs->val ^ (uint64_t)(uintptr_t)cs->proto) * 1099511628211ull;
+  }
+  ctx->has_green = has_g;
+  ctx->hash = h;
+}
+
 static int qpe_build_ctx_from_js(const JitState *js, QPeCtx *out_ctx) {
   if ((js == NULL) || (js->entry == (uint8_t)0) || (js->proto == NULL) || (js->proto->code == NULL)) {
     return 0;
@@ -9012,61 +9115,108 @@ static int qpe_build_ctx_from_js(const JitState *js, QPeCtx *out_ctx) {
   memset(out_ctx, 0, sizeof(QPeCtx));
   int na = ((int)js->proto->nargs <= QPE_MAX_CTX_SLOTS) ? (int)js->proto->nargs : QPE_MAX_CTX_SLOTS;
   out_ctx->nslots = (uint8_t)na;
+  out_ctx->hdr_pc = (uint32_t)0;
   uint8_t has_g = (uint8_t)0;
+  uint8_t has_strong = (uint8_t)0;
   for (int i = 0; i < na; i++) {
     const VVal *vv = (const VVal *)&js->v[i];
-    QPeCtxSlot *cs = &out_ctx->slots[i];
-    if ((vv->loc == (uint8_t)LOC_CONST) && ((vv->flags & (uint8_t)VF_GREEN) != (uint8_t)0)) {
-      cs->kind = (uint8_t)QCTX_GREEN_CONST;
-      cs->val = vv->kval;
-      cs->tag = (uint8_t)val_tag(vv->kval);
-      has_g = (uint8_t)1;
-    } else {
-      if ((vv->loc == (uint8_t)LOC_CONST) && IS_PTR(vv->kval) && (((ObjHeader *)AS_PTR(vv->kval))->type == OBJ_CLOSURE)) {
-        cs->kind = (uint8_t)QCTX_CLO;
-        cs->tag = (uint8_t)TG_CLOSURE;
-        cs->proto = ((ObjClosure *)AS_PTR(vv->kval))->proto;
-        if ((vv->flags & (uint8_t)VF_GREEN) != (uint8_t)0) {
-          has_g = (uint8_t)1;
-        }
-      } else {
-        Fact fc = vv->fact;
-        if ((fc.kind == (uint8_t)FK_CLOSURE) && (g_prog != NULL) && ((int32_t)fc.aux < g_prog->nprotos)) {
-          cs->kind = (uint8_t)QCTX_CLO;
-          cs->tag = (uint8_t)TG_CLOSURE;
-          cs->proto = g_prog->protos[fc.aux];
-          if ((vv->flags & (uint8_t)VF_GREEN) != (uint8_t)0) {
-            has_g = (uint8_t)1;
-          }
-        } else {
-          if (fc.kind == (uint8_t)FK_SHAPE) {
-            cs->kind = (uint8_t)QCTX_SHAPE;
-            cs->tag = fc.tag;
-            cs->shape = fc.aux;
-          } else {
-            if (fc.kind == (uint8_t)FK_GKIND) {
-              cs->kind = (uint8_t)QCTX_GROW;
-              cs->tag = (uint8_t)TG_GROW;
-              cs->aux8 = (uint8_t)fc.aux;
-            } else {
-              cs->kind = (uint8_t)QCTX_TAG;
-              cs->tag = fc.tag;
-            }
-          }
-        }
+    qpe_fill_ctx_slot(vv, &out_ctx->slots[i], &has_g, &has_strong);
+  }
+  qpe_finish_ctx_hash(js->proto, out_ctx, has_g);
+  return (int)(has_strong != (uint8_t)0);
+}
+
+static int qpe_ctx_has_strong(const QPeCtx *ctx, int lim) {
+  int cns = ((int)ctx->nslots < lim) ? (int)ctx->nslots : lim;
+  for (int i = 0; i < cns; i++) {
+    const QPeCtxSlot *cs = (const QPeCtxSlot *)&ctx->slots[i];
+    if ((cs->kind == (uint8_t)QCTX_GREEN_CONST) || ((cs->kind == (uint8_t)QCTX_CLO) && (cs->proto != NULL) && (cs->proto->nupv == (uint8_t)0) && (cs->proto->closure != NULL))) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static int qpe_discover_live_slot(Val rv, QPeCtxSlot *cs, uint8_t *io_has_g) {
+  int is_strong_clo = (int)((cs->kind == (uint8_t)QCTX_CLO) && (cs->proto != NULL) && (cs->proto->nupv == (uint8_t)0) && (cs->proto->closure != NULL));
+  if ((cs->kind == (uint8_t)QCTX_GREEN_CONST) || (is_strong_clo != 0)) {
+    return 0;
+  }
+  if (IS_PTR(rv) && ((((ObjHeader *)AS_PTR(rv))->flags & (uint8_t)OF_SEALED) != (uint8_t)0) && (jit_may_pin_val(rv) != 0) && ((IS_PTR(rv) && (((ObjHeader *)AS_PTR(rv))->type == OBJ_TABLE) && (shape_meta(((ObjTable *)AS_PTR(rv))->h.aux) == NULL)) || (IS_PTR(rv) && (((ObjHeader *)AS_PTR(rv))->type == OBJ_GROW) && (((ObjGrow *)AS_PTR(rv))->meta == NULL)))) {
+    gc_pin_val(rv);
+    cs[0] = (QPeCtxSlot){ .kind = (uint8_t)QCTX_GREEN_CONST, .tag = (uint8_t)val_tag(rv), .aux8 = (uint8_t)0, ._pad = (uint8_t)0, .shape = (uint32_t)0, .val = rv, .proto = NULL };
+    io_has_g[0] = (uint8_t)1;
+    return 1;
+  } else {
+    if (IS_PTR(rv) && (((ObjHeader *)AS_PTR(rv))->type == OBJ_CLOSURE)) {
+      Proto *cp = (Proto *)((ObjClosure *)AS_PTR(rv))->proto;
+      if ((cp != NULL) && (cp->nupv == (uint8_t)0) && (cp->closure != NULL)) {
+        cs[0] = (QPeCtxSlot){ .kind = (uint8_t)QCTX_CLO, .tag = (uint8_t)TG_CLOSURE, .aux8 = (uint8_t)0, ._pad = (uint8_t)0, .shape = (uint32_t)0, .val = V_NIL, .proto = cp };
+        return 1;
       }
     }
   }
-  uint64_t h = 14695981039346656037ull;
-  h = (h ^ (uint64_t)(uintptr_t)js->proto) * 1099511628211ull;
-  for (int i = 0; i < na; i++) {
-    QPeCtxSlot *cs = &out_ctx->slots[i];
-    h = (h ^ (uint64_t)cs->kind ^ ((uint64_t)cs->tag << 8) ^ ((uint64_t)cs->aux8 << 16)) * 1099511628211ull;
-    h = (h ^ (uint64_t)cs->shape ^ cs->val ^ (uint64_t)(uintptr_t)cs->proto) * 1099511628211ull;
+  return 0;
+}
+
+static int qpe_slot_may_discover_green(const VVal *vv) {
+  if (vv->loc == (uint8_t)LOC_DEAD) {
+    return 0;
   }
-  out_ctx->has_green = has_g;
-  out_ctx->hash = h;
-  return (int)(has_g != (uint8_t)0);
+  if (vv->loc == (uint8_t)LOC_CONST) {
+    return 1;
+  }
+  uint8_t fk = vv->fact.kind;
+  if ((fk == (uint8_t)FK_ANY) || (fk == (uint8_t)FK_CLOSURE) || (fk == (uint8_t)FK_SHAPE) || (fk == (uint8_t)FK_GKIND)) {
+    return 1;
+  }
+  if ((fk == (uint8_t)FK_TYPED) && ((int)vv->fact.tag >= TG_CLOSURE)) {
+    return 1;
+  }
+  return 0;
+}
+
+static int qpe_build_fn_cycle_ctx(const JitState *js, QPeCtx *out_ctx) {
+  if (qpe_build_ctx_from_js(js, out_ctx) != 0) {
+    return 1;
+  }
+  if ((js == NULL) || (js->entry == (uint8_t)0) || (js->proto == NULL) || (js->proto->code == NULL)) {
+    return 0;
+  }
+  if ((js->proto->pe_gen > (uint8_t)0) || (js->proto->nupv != (uint8_t)0) || (js->proto->vararg != (uint8_t)0)) {
+    return 0;
+  }
+  int na = (int)out_ctx->nslots;
+  int may_d = 0;
+  int has_g = 0;
+  for (int i = 0; i < na; i++) {
+    const VVal *vv = (const VVal *)&js->v[i];
+    if (qpe_slot_may_discover_green(vv) != 0) {
+      may_d = 1;
+    }
+    const QPeCtxSlot *cs = (const QPeCtxSlot *)&out_ctx->slots[i];
+    if ((cs->kind != (uint8_t)QCTX_TAG) || (cs->tag != (uint8_t)0)) {
+      has_g = 1;
+    }
+  }
+  return (int)((has_g != 0) || (may_d != 0));
+}
+
+static int qpe_build_loop_ctx_from_js(const JitState *js, uint32_t hdr_pc, const uint8_t *in_kind, const uint8_t *in_idx, int n_in, QPeCtx *out_ctx) {
+  if ((js == NULL) || (js->entry != (uint8_t)0) || (js->proto == NULL) || (js->proto->code == NULL) || (n_in <= 0) || (n_in > 8) || (n_in > QPE_MAX_CTX_SLOTS)) {
+    return 0;
+  }
+  memset(out_ctx, 0, sizeof(QPeCtx));
+  out_ctx->nslots = (uint8_t)n_in;
+  out_ctx->hdr_pc = hdr_pc;
+  uint8_t has_g = (uint8_t)0;
+  uint8_t has_strong = (uint8_t)0;
+  for (int i = 0; i < n_in; i++) {
+    const VVal *vv = (in_kind[i] == (uint8_t)0) ? (const VVal *)&js->v[in_idx[i]] : (const VVal *)&js->loc[in_idx[i]];
+    qpe_fill_ctx_slot(vv, &out_ctx->slots[i], &has_g, &has_strong);
+  }
+  qpe_finish_ctx_hash(js->proto, out_ctx, has_g);
+  return (int)(has_strong != (uint8_t)0);
 }
 
 static int vstack_lookup_cycle(Proto *proto, const QPeCtx *ctx, uint32_t *out_idx) {
@@ -9195,9 +9345,9 @@ static VEntry *vinsert_entry(const JitState *k, uint8_t *code) {
       HdrMap_put(&g_jit.hdrmap, hh, ve);
     }
   }
-  if ((k->entry != (uint8_t)0) && (g_jit.vstack != NULL) && (g_jit.emit_target == (uint8_t)EMIT_REAL)) {
+  if ((k->entry != (uint8_t)0) && (k->proto != NULL) && (k->proto->pe_gen < (uint8_t)2) && (jit_tier == 0) && (g_jit.vstack != NULL) && (g_jit.emit_target == (uint8_t)EMIT_REAL)) {
     QPeCtx ec = {0};
-    if (qpe_build_ctx_from_js(k, &ec) != 0) {
+    if (qpe_build_fn_cycle_ctx(k, &ec) != 0) {
       if (g_jit.inited == 0) {
         g_jit.inited = 1;
         g_jit.meta_chunks.stk = (int32_t)-1;
@@ -10153,6 +10303,9 @@ static StubInfo *new_stub(int kind, const JitState *js) {
   memset(si, 0, offsetof(StubInfo, snap));
   si->kind = (uint8_t)kind;
   si->has_js = (uint8_t)(js != NULL);
+  if ((kind == SK_EDGE) && (g_jit.cur_proto != NULL) && (g_jit.cur_proto->pe_gen > (uint8_t)0)) {
+    si->aux2 = (uint8_t)1;
+  }
   if (js != NULL) {
     si->proto = js->proto;
     si->pc = js->pc;
@@ -18758,7 +18911,7 @@ static void emit_edge_reconcile(const JitState *cur_js, const JitState *dst_js) 
 }
 
 static void ve_add_in_site(VEntry *ve, Site s) {
-  if ((s.p != NULL) && (ve != NULL) && (ve->proto != NULL) && (((((ve->proto == NULL) || (ve->proto->code == NULL)) ? 0 : (int)((ve->proto->leader != NULL) && (ve->pc < ve->proto->ncode) && (ve->proto->leader[ve->pc] == (uint8_t)2))) != 0) || ((ve->flags & (uint8_t)VE_IS_ENTRY) != (uint8_t)0)) && ((ve->flags & (uint8_t)VE_IS_VEC) == (uint8_t)0) && ((int)ve->in_nsites < VE_MAX_IN_SITES)) {
+  if ((s.p != NULL) && (ve != NULL) && (ve->proto != NULL) && (((((ve->proto == NULL) || (ve->proto->code == NULL)) ? 0 : (int)((ve->pc < ve->proto->ncode) && (((ve->proto->leader != NULL) && (ve->proto->leader[ve->pc] >= (uint8_t)2)) || ((ve->proto->lmark != NULL) && ((ve->proto->lmark[ve->pc] & (uint8_t)LMARK_HDR) != (uint8_t)0))))) != 0) || ((ve->flags & (uint8_t)VE_IS_ENTRY) != (uint8_t)0)) && ((ve->flags & (uint8_t)VE_IS_VEC) == (uint8_t)0) && ((int)ve->in_nsites < VE_MAX_IN_SITES)) {
     ve->in_sites[(int)ve->in_nsites] = s;
     ve->in_src_ve[(int)ve->in_nsites] = (void *)g_jit.rec_ve;
     ve->in_nsites = ve->in_nsites + (uint8_t)1;
@@ -18766,7 +18919,7 @@ static void ve_add_in_site(VEntry *ve, Site s) {
 }
 
 static int loop_edge_can_tick_from(VEntry *ve, VEntry *src_ve, const JitState *js, int back) {
-  if ((ve == NULL) || (ve->proto == NULL) || (ve->ops == NULL)) {
+  if ((ve == NULL) || (ve->proto == NULL)) {
     return 0;
   }
   if (((ve->flags & (uint8_t)(VE_IS_VEC | VE_IS_ENTRY)) != (uint8_t)0) || ((int)ve->loop_ver >= LOOP_MAX_VER)) {
@@ -18775,11 +18928,31 @@ static int loop_edge_can_tick_from(VEntry *ve, VEntry *src_ve, const JitState *j
   if ((js != NULL) && (js->entry != (uint8_t)0)) {
     return 0;
   }
-  if ((g_jit.emit_target != (uint8_t)EMIT_REAL) || (qbin_is_recording() != 0) || (jit_nocycle != 0) || (jit_nofacts != 0) || (jit_profile != 0) || (g_multithreaded != 0) || (is_lazy() == 0)) {
+  if ((g_jit.emit_target != (uint8_t)EMIT_REAL) || (qbin_is_recording() != 0) || (jit_tier != 0) || (jit_nocycle != 0) || (jit_nofacts != 0) || (jit_profile != 0) || (g_multithreaded != 0) || (is_lazy() == 0)) {
+    return 0;
+  }
+  if ((ve->idepth != (uint8_t)0) || (ve->proto->nupv != (uint8_t)0) || (ve->proto->vararg != (uint8_t)0) || (ve->proto->pe_gen >= (uint8_t)1) || ((((ve->proto == NULL) || (ve->proto->code == NULL)) ? 0 : (int)((ve->pc < ve->proto->ncode) && (((ve->proto->leader != NULL) && (ve->proto->leader[ve->pc] >= (uint8_t)2)) || ((ve->proto->lmark != NULL) && ((ve->proto->lmark[ve->pc] & (uint8_t)LMARK_HDR) != (uint8_t)0))))) == 0) || (ve->proto->depth == NULL) || (ve->proto->depth[ve->pc] != (uint8_t)0)) {
     return 0;
   }
   if (has_any_green(js) == 0) {
-    return 0;
+    if (back == 0) {
+      return 0;
+    }
+    uint8_t lk[8] = {0};
+    uint8_t li[8] = {0};
+    int n_in = qpe_collect_hdr_ins(ve->proto, ve->pc, lk, li);
+    if (n_in <= 0) {
+      return 0;
+    }
+    int may_d = 0;
+    for (int i = 0; i < n_in; i++) {
+      const VVal *vv = (lk[i] == (uint8_t)0) ? (const VVal *)&js->v[li[i]] : (const VVal *)&js->loc[li[i]];
+      if (qpe_slot_may_discover_green(vv) != 0) {
+        may_d = 1;
+        break;
+      }
+    }
+    return may_d;
   }
   if ((back == 0) && (src_ve != NULL) && (ve != src_ve)) {
     return 0;
@@ -19099,14 +19272,27 @@ static StubInfo *emit_revisit_stub(VEntry *ve, uint8_t *run_dst, VEntry *src_ve,
 
 static void emit_edge_to_ve(JitState *js, VEntry *ve, int back) {
   QPeCtx ec = {0};
-  int has_ec = qpe_build_ctx_from_js(js, &ec);
+  int has_ec = 0;
+  if (js->entry != (uint8_t)0) {
+    has_ec = qpe_build_ctx_from_js(js, &ec);
+  } else {
+    if ((back != 0) && (ve != NULL) && (ve->proto != NULL) && ((((ve->proto == NULL) || (ve->proto->code == NULL)) ? 0 : (int)((ve->pc < ve->proto->ncode) && (((ve->proto->leader != NULL) && (ve->proto->leader[ve->pc] >= (uint8_t)2)) || ((ve->proto->lmark != NULL) && ((ve->proto->lmark[ve->pc] & (uint8_t)LMARK_HDR) != (uint8_t)0))))) != 0)) {
+      uint8_t lk[8] = {0};
+      uint8_t li[8] = {0};
+      int n_in = qpe_collect_hdr_ins(ve->proto, ve->pc, lk, li);
+      if (n_in > 0) {
+        has_ec = qpe_build_loop_ctx_from_js(js, ve->pc, lk, li, n_in, &ec);
+      }
+    }
+  }
   JitState vjs;
   js_unpack(&vjs, ve->snap);
   emit_edge_reconcile(js, &vjs);
   int can_rev = loop_edge_can_tick_from(ve, g_jit.rec_ve, js, back);
   int is_vec = (int)((ve->flags & (uint8_t)VE_IS_VEC) != (uint8_t)0);
   int is_fn = (int)((ve->flags & (uint8_t)VE_IS_ENTRY) != (uint8_t)0);
-  int use_cyc = (int)((ve->cycle_code != NULL) && ((is_fn != 0) || ((is_vec != 0) && (back == 0)) || ((is_vec == 0) && (back != 0))));
+  int from_fused = (int)((g_jit.cur_proto != NULL) && (g_jit.cur_proto->pe_gen > (uint8_t)0));
+  int use_cyc = (int)((ve->cycle_code != NULL) && !((is_fn != 0) && (from_fused != 0)) && ((is_fn != 0) || (is_vec == 0) || (back == 0)));
   uint8_t *run_dst = (use_cyc != 0) ? ve->cycle_code : ve->code;
   if ((ve->cycle_code != NULL) && ((can_rev == 0) || (g_jit.rec_ve == NULL))) {
     (void)emit_jmp(run_dst);
@@ -19429,7 +19615,8 @@ static uint8_t *emit_edge_adapter_rec(const JitState *cur_js, VEntry *ve, int ba
   js_unpack(&vjs, ve->snap);
   int is_vec = (int)((ve->flags & (uint8_t)VE_IS_VEC) != (uint8_t)0);
   int is_fn = (int)((ve->flags & (uint8_t)VE_IS_ENTRY) != (uint8_t)0);
-  int use_cyc = (int)((ve->cycle_code != NULL) && ((is_fn != 0) || ((is_vec != 0) && (back == 0)) || ((is_vec == 0) && (back != 0))));
+  int from_fused = (int)((g_jit.cur_proto != NULL) && (g_jit.cur_proto->pe_gen > (uint8_t)0));
+  int use_cyc = (int)((ve->cycle_code != NULL) && !((is_fn != 0) && (from_fused != 0)) && ((is_fn != 0) || (is_vec == 0) || (back == 0)));
   uint8_t *tc = (use_cyc != 0) ? ve->cycle_code : ve->code;
   if (needs_edge_reconcile(cur_js, &vjs) == 0) {
     if (out_rec_ve != NULL) {
@@ -23241,10 +23428,12 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
   for (int i = 0; i < m; i++) {
     int d = i;
     VVal sv = ((self_first != 0) && (i == 0)) ? js->v[self_slot] : js->v[i - self_first];
-    if ((jit_nofacts == 0) && (d < pcount) && (sv.loc == (uint8_t)LOC_CONST) && ((sv.flags & (uint8_t)VF_GREEN) != (uint8_t)0) && (jit_may_pin_val(sv.kval) != 0)) {
+    if ((jit_nofacts == 0) && (d < pcount) && (sv.loc == (uint8_t)LOC_CONST) && (((sv.flags & (uint8_t)VF_GREEN) != (uint8_t)0) || (IS_PTR(sv.kval) && ((((ObjHeader *)AS_PTR(sv.kval))->flags & (uint8_t)OF_SEALED) != (uint8_t)0))) && (jit_may_pin_val(sv.kval) != 0)) {
       gc_pin_val(sv.kval);
       VVal gv = v_const(sv.kval);
-      gv.flags = (uint8_t)VF_GREEN;
+      if ((sv.flags & (uint8_t)VF_GREEN) != (uint8_t)0) {
+        gv.flags = (uint8_t)VF_GREEN;
+      }
       vval_set(&ek, &ek.v[d], gv);
     } else {
       int idx = nitems;
@@ -23310,7 +23499,7 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
         if ((&ek)->entry != (uint8_t)0) {
           QPeCtx ectx = {0};
           uint32_t hpos = (uint32_t)0;
-          int want_cyc = (int)(((ve->flags & (uint8_t)VE_IS_ENTRY) != (uint8_t)0) && (ve->cycle_code == NULL) && ((int)ve->loop_ver < LOOP_MAX_VER) && (pe_budget != 0) && (jit_nocycle == 0) && (jit_nofacts == 0) && (jit_profile == 0) && (g_multithreaded == 0) && (is_lazy() != 0) && (qbin_is_recording() == 0) && (qpe_build_ctx_from_js(&ek, &ectx) != 0) && (vstack_lookup_cycle(ve->proto, &ectx, &hpos) != 0) && (tc == ve->code));
+          int want_cyc = (int)(((ve->flags & (uint8_t)VE_IS_ENTRY) != (uint8_t)0) && (ve->cycle_code == NULL) && ((int)ve->loop_ver < LOOP_MAX_VER) && (pe_budget != 0) && (jit_tier == 0) && (jit_nocycle == 0) && (jit_nofacts == 0) && (jit_profile == 0) && (g_multithreaded == 0) && (is_lazy() != 0) && (qbin_is_recording() == 0) && !((g_jit.cur_proto != NULL) && (g_jit.cur_proto->pe_gen > (uint8_t)0)) && (qpe_build_fn_cycle_ctx(&ek, &ectx) != 0) && (vstack_lookup_cycle(ve->proto, &ectx, &hpos) != 0) && (tc == ve->code));
           if (want_cyc != 0) {
             StubInfo *rsi = emit_revisit_stub(ve, ve->code, g_jit.rec_ve, &ectx);
             rsi->aux_val = (uint64_t)hpos;
@@ -23614,7 +23803,7 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
       if ((&ek)->entry != (uint8_t)0) {
         QPeCtx ectx = {0};
         uint32_t hpos = (uint32_t)0;
-        int want_cyc = (int)(((ve->flags & (uint8_t)VE_IS_ENTRY) != (uint8_t)0) && (ve->cycle_code == NULL) && ((int)ve->loop_ver < LOOP_MAX_VER) && (pe_budget != 0) && (jit_nocycle == 0) && (jit_nofacts == 0) && (jit_profile == 0) && (g_multithreaded == 0) && (is_lazy() != 0) && (qbin_is_recording() == 0) && (qpe_build_ctx_from_js(&ek, &ectx) != 0) && (vstack_lookup_cycle(ve->proto, &ectx, &hpos) != 0) && (tc == ve->code));
+        int want_cyc = (int)(((ve->flags & (uint8_t)VE_IS_ENTRY) != (uint8_t)0) && (ve->cycle_code == NULL) && ((int)ve->loop_ver < LOOP_MAX_VER) && (pe_budget != 0) && (jit_tier == 0) && (jit_nocycle == 0) && (jit_nofacts == 0) && (jit_profile == 0) && (g_multithreaded == 0) && (is_lazy() != 0) && (qbin_is_recording() == 0) && !((g_jit.cur_proto != NULL) && (g_jit.cur_proto->pe_gen > (uint8_t)0)) && (qpe_build_fn_cycle_ctx(&ek, &ectx) != 0) && (vstack_lookup_cycle(ve->proto, &ectx, &hpos) != 0) && (tc == ve->code));
         if (want_cyc != 0) {
           StubInfo *rsi = emit_revisit_stub(ve, ve->code, g_jit.rec_ve, &ectx);
           rsi->aux_val = (uint64_t)hpos;
@@ -33321,7 +33510,7 @@ static void ret_op(Ctx *cx, int cls, int nr_in) {
             items[i] = (MoveItem){ .dst = (uint8_t)i, .rep = (v.loc == (uint8_t)LOC_REG) ? js_1->phys[(int)v.reg].rep : (uint8_t)REP_BOX, .want_box = (uint8_t)1, ._pad = (uint8_t)0, .val = v };
           }
           emit_abi_moves(cx, items, nr, 8ull * (uint64_t)((uint32_t)js_1->bias + (uint32_t)js_1->proto->nlocals + (uint32_t)js_1->vspill), NULL);
-          tile_h(UOP_RET_2 + nr + -2, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint8_t)QH_DEFAULT);
+          tile_h(UOP_RET_2 + nr - 2, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint8_t)QH_DEFAULT);
         }
       }
     }
@@ -38218,6 +38407,8 @@ static void compile_step(Ctx *c) {
 }
 
 static void compile(JitState *js, const Val *peek, const Val *peek_fp, const double *peek_fregs, int force_dbl) {
+  Proto *saved_cp = g_jit.cur_proto;
+  g_jit.cur_proto = js->proto;
   Ctx C = {0};
   Ctx *c = &C;
   c->js = js;
@@ -38361,6 +38552,7 @@ static void compile(JitState *js, const Val *peek, const Val *peek_fp, const dou
   }
   ubuf_flush();
   g_jit.cur_frames_n = (uint8_t)0;
+  g_jit.cur_proto = saved_cp;
 }
 
 static Fact sbbv_vval_fact(const VVal *vp, const JitState *js) {
@@ -80231,10 +80423,9 @@ Proto *jit_install_candidate(Proto *head_proto, const QPeCtx *ctx, Proto *cand, 
 }
 
 static void *resolve_revisit(StubInfo *si, Val *regs, Val *fp, double *fregs, uint64_t t0_) {
-  (void)regs; (void)fp; (void)fregs;
   VEntry *v0 = (VEntry *)si->vhead;
   int is_func = (int)((v0 != NULL) && ((v0->flags & (uint8_t)VE_IS_ENTRY) != (uint8_t)0));
-  if ((v0 == NULL) || ((int)v0->loop_ver >= LOOP_MAX_VER) || (pe_budget == 0) || (jit_nocycle != 0) || (jit_nofacts != 0) || (jit_profile != 0) || (g_multithreaded != 0) || (is_lazy() == 0)) {
+  if ((v0 == NULL) || ((int)v0->loop_ver >= LOOP_MAX_VER) || (pe_budget == 0) || (jit_tier != 0) || (jit_nocycle != 0) || (jit_nofacts != 0) || (jit_profile != 0) || (g_multithreaded != 0) || (is_lazy() == 0)) {
     uint8_t *dst = ((v0 != NULL) && (v0->cycle_code != NULL)) ? v0->cycle_code : si->fallback;
     for (int i = 0; i < (int)si->nsites; i++) {
       switch ((int)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->kind) {
@@ -80348,6 +80539,551 @@ static void *resolve_revisit(StubInfo *si, Val *regs, Val *fp, double *fregs, ui
         return (void *)vc;
       }
     }
+    QPeBudget bud_l = qir_budget_from(pe_budget);
+    if ((v0->idepth == (uint8_t)0) && (v0->proto != NULL) && (v0->proto->nupv == (uint8_t)0) && (v0->proto->vararg == (uint8_t)0) && ((((v0->proto == NULL) || (v0->proto->code == NULL)) ? 0 : (int)((v0->pc < v0->proto->ncode) && (((v0->proto->leader != NULL) && (v0->proto->leader[v0->pc] >= (uint8_t)2)) || ((v0->proto->lmark != NULL) && ((v0->proto->lmark[v0->pc] & (uint8_t)LMARK_HDR) != (uint8_t)0))))) != 0) && (v0->proto->depth != NULL) && (v0->proto->depth[v0->pc] == (uint8_t)0) && ((uintptr_t)g_jit.code_end >= ((uintptr_t)g_jit.code_cur + (size_t)256))) {
+      uint8_t in_kind[8] = {0};
+      uint8_t in_idx[8] = {0};
+      int n_in = qpe_collect_hdr_ins(v0->proto, v0->pc, in_kind, in_idx);
+      if (n_in > 0) {
+        JitState vjs;
+        js_unpack(&vjs, v0->snap);
+        QPeCtx lctx = {0};
+        int has_lctx = 0;
+        if ((si->edge_ctx != NULL) && (si->edge_ctx->hdr_pc == v0->pc) && ((int)si->edge_ctx->nslots == n_in)) {
+          lctx = si->edge_ctx[0];
+          has_lctx = 1;
+        } else {
+          has_lctx = qpe_build_loop_ctx_from_js(&vjs, v0->pc, in_kind, in_idx, n_in, &lctx);
+        }
+        if (regs != NULL) {
+          int disc = 0;
+          uint8_t has_g = lctx.has_green;
+          for (int i = 0; i < n_in; i++) {
+            QPeCtxSlot *cs = &lctx.slots[i];
+            if ((cs->kind != (uint8_t)QCTX_GREEN_CONST) && !((cs->kind == (uint8_t)QCTX_CLO) && (cs->proto != NULL) && (cs->proto->nupv == (uint8_t)0) && (cs->proto->closure != NULL))) {
+              const VVal *vv = (in_kind[i] == (uint8_t)0) ? (const VVal *)&vjs.v[in_idx[i]] : (const VVal *)&vjs.loc[in_idx[i]];
+              Val rv = reconstruct_elem(&vjs, vv, regs, fp, fregs);
+              if (qpe_discover_live_slot(rv, cs, &has_g) != 0) {
+                has_lctx = 1;
+                disc = 1;
+              }
+            }
+          }
+          if (disc != 0) {
+            qpe_finish_ctx_hash(v0->proto, &lctx, has_g);
+          }
+        }
+        if (has_lctx != 0) {
+          Proto *fused = qpe_cache_lookup(v0->proto, &lctx);
+          if ((fused == NULL) && (qpe_cache_len(v0->proto) < bud_l.ver_cap)) {
+            Proto *cand = qir_fuse_loop_cont(v0->proto, v0->pc, &lctx, in_kind, in_idx, n_in, bud_l);
+            if (cand != NULL) {
+              fused = jit_install_candidate_locked(v0->proto, &lctx, cand, bud_l.ver_cap);
+            }
+          }
+          if ((fused != NULL) && (fused->entry != NULL) && (fused->closure != NULL)) {
+            ubuf_flush();
+            if ((g_jit.emit_target == (uint8_t)EMIT_REAL) && (jit_tier == 0)) {
+              uint8_t *p = (&g_jit.code_cur)[0];
+              int pad = (int)(((uint64_t)64 - ((uint64_t)(uintptr_t)p & (uint64_t)63)) & (uint64_t)63);
+              if ((p + pad + 64) > g_jit.code_end) {
+                fatal("code arena full");
+              }
+              while (pad > 0) {
+                int k = (pad > 9) ? 9 : pad;
+                switch (k) {
+                  case 1: {
+                    p[0] = (uint8_t)144;
+                    break;
+                  }
+                  case 2: {
+                    p[0] = (uint8_t)102;
+                    p[1] = (uint8_t)144;
+                    break;
+                  }
+                  case 3: {
+                    p[0] = (uint8_t)15;
+                    p[1] = (uint8_t)31;
+                    p[2] = (uint8_t)0;
+                    break;
+                  }
+                  case 4: {
+                    p[0] = (uint8_t)15;
+                    p[1] = (uint8_t)31;
+                    p[2] = (uint8_t)64;
+                    p[3] = (uint8_t)0;
+                    break;
+                  }
+                  case 5: {
+                    p[0] = (uint8_t)15;
+                    p[1] = (uint8_t)31;
+                    p[2] = (uint8_t)68;
+                    p[3] = (uint8_t)0;
+                    p[4] = (uint8_t)0;
+                    break;
+                  }
+                  case 6: {
+                    p[0] = (uint8_t)102;
+                    p[1] = (uint8_t)15;
+                    p[2] = (uint8_t)31;
+                    p[3] = (uint8_t)68;
+                    p[4] = (uint8_t)0;
+                    p[5] = (uint8_t)0;
+                    break;
+                  }
+                  case 7: {
+                    p[0] = (uint8_t)15;
+                    p[1] = (uint8_t)31;
+                    p[2] = (uint8_t)128;
+                    p[3] = (uint8_t)0;
+                    p[4] = (uint8_t)0;
+                    p[5] = (uint8_t)0;
+                    p[6] = (uint8_t)0;
+                    break;
+                  }
+                  case 8: {
+                    p[0] = (uint8_t)15;
+                    p[1] = (uint8_t)31;
+                    p[2] = (uint8_t)132;
+                    p[3] = (uint8_t)0;
+                    p[4] = (uint8_t)0;
+                    p[5] = (uint8_t)0;
+                    p[6] = (uint8_t)0;
+                    p[7] = (uint8_t)0;
+                    break;
+                  }
+                  case 9: {
+                    p[0] = (uint8_t)102;
+                    p[1] = (uint8_t)15;
+                    p[2] = (uint8_t)31;
+                    p[3] = (uint8_t)132;
+                    p[4] = (uint8_t)0;
+                    p[5] = (uint8_t)0;
+                    p[6] = (uint8_t)0;
+                    p[7] = (uint8_t)0;
+                    p[8] = (uint8_t)0;
+                    break;
+                  }
+                }
+                p = p + k;
+                pad = pad - k;
+              }
+              (&g_jit.code_cur)[0] = p;
+              if (&g_jit.code_cur == &g_jit.code_cur) {
+                g_jit.tail_valid = (uint8_t)0;
+                g_jit.tail_block_start = p;
+              }
+            }
+            uint8_t *entry = g_jit.code_cur;
+            uint8_t **saved_ecur = g_jit.ecur;
+            uint8_t **saved_eend = g_jit.eend;
+            VEntry *saved_rec = g_jit.rec_ve;
+            g_jit.ecur = &g_jit.code_cur;
+            g_jit.eend = &g_jit.code_end;
+            g_jit.rec_ve = NULL;
+            JitState tjs;
+            JitState *d = &tjs;
+            JitState *s = &vjs;
+            memcpy(d, s, offsetof(JitState, loc));
+            int nloc = ((s->proto != NULL) && ((int)s->proto->nlocals < NLOC)) ? (int)s->proto->nlocals : NLOC;
+            if (nloc > 0) {
+              memcpy(d->loc, s->loc, (size_t)nloc * sizeof(VVal));
+            }
+            if (s->nkf != (uint8_t)0) {
+              memcpy(d->kf, s->kf, (size_t)s->nkf * sizeof(KField));
+            }
+            if (s->idepth != (uint8_t)0) {
+              memcpy(d->istack, s->istack, (size_t)s->idepth * sizeof(IFrame));
+            }
+            Ctx cx = {0};
+            cx.js = &tjs;
+            for (int i = 0; i < (int)NREGS; i++) {
+              materialize_view_reg(&cx, i);
+              if ((&tjs)->v[i].loc == (uint8_t)LOC_REG) {
+                int r = (int)(&tjs)->v[i].reg;
+                int vlim = (int)NREGS;
+                for (int i_1 = 0; i_1 < vlim; i_1++) {
+                  if (((&(&tjs)->v[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&(&tjs)->v[i_1])->reg == r)) {
+                    (&(&tjs)->v[i_1])->flags = (&(&tjs)->v[i_1])->flags & (uint8_t)~VF_FRESH;
+                  }
+                }
+                if (((&(&tjs)->clo)->loc == (uint8_t)LOC_REG) && ((int)(&(&tjs)->clo)->reg == r)) {
+                  (&(&tjs)->clo)->flags = (&(&tjs)->clo)->flags & (uint8_t)~VF_FRESH;
+                }
+                int jnl = (((&tjs)->proto != NULL) && ((int)(&tjs)->proto->nlocals < NLOC)) ? (int)(&tjs)->proto->nlocals : NLOC;
+                for (int i_1 = 0; i_1 < jnl; i_1++) {
+                  if (((&(&tjs)->loc[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&(&tjs)->loc[i_1])->reg == r)) {
+                    (&(&tjs)->loc[i_1])->flags = (&(&tjs)->loc[i_1])->flags & (uint8_t)~VF_FRESH;
+                  }
+                }
+                if ((&tjs)->last_nrets >= (int8_t)2) {
+                  for (int i_1 = 1; i_1 < (int)(&tjs)->last_nrets; i_1++) {
+                    if (((&(&tjs)->ret[i_1])->loc == (uint8_t)LOC_REG) && ((int)(&(&tjs)->ret[i_1])->reg == r)) {
+                      (&(&tjs)->ret[i_1])->flags = (&(&tjs)->ret[i_1])->flags & (uint8_t)~VF_FRESH;
+                    }
+                  }
+                }
+                for (int i_1 = 0; i_1 < (int)(&tjs)->idepth; i_1++) {
+                  IFrame *fr = &(&tjs)->istack[i_1];
+                  if (((&fr->clo)->loc == (uint8_t)LOC_REG) && ((int)(&fr->clo)->reg == r)) {
+                    (&fr->clo)->flags = (&fr->clo)->flags & (uint8_t)~VF_FRESH;
+                  }
+                  for (int i_2 = 0; i_2 < NBANK; i_2++) {
+                    if (((&fr->saved[i_2])->loc == (uint8_t)LOC_REG) && ((int)(&fr->saved[i_2])->reg == r)) {
+                      (&fr->saved[i_2])->flags = (&fr->saved[i_2])->flags & (uint8_t)~VF_FRESH;
+                    }
+                  }
+                  int fnl = ((fr->proto != NULL) && ((int)fr->proto->nlocals < INLOC)) ? (int)fr->proto->nlocals : INLOC;
+                  for (int i_2 = 0; i_2 < fnl; i_2++) {
+                    if (((&fr->loc[i_2])->loc == (uint8_t)LOC_REG) && ((int)(&fr->loc[i_2])->reg == r)) {
+                      (&fr->loc[i_2])->flags = (&fr->loc[i_2])->flags & (uint8_t)~VF_FRESH;
+                    }
+                  }
+                }
+              } else {
+                (&tjs)->v[i].flags = (&tjs)->v[i].flags & (uint8_t)~VF_FRESH;
+              }
+            }
+            MoveItem items[8] = {0};
+            for (int i = 0; i < n_in; i++) {
+              VVal sv = (in_kind[i] == (uint8_t)0) ? tjs.v[in_idx[i]] : tjs.loc[in_idx[i]];
+              VVal mv = (sv.loc == (uint8_t)LOC_DEAD) ? v_const(V_NIL) : sv;
+              uint8_t rep = (mv.loc == (uint8_t)LOC_REG) ? tjs.phys[(int)mv.reg].rep : (uint8_t)REP_BOX;
+              items[i] = (MoveItem){ .dst = (uint8_t)i, .rep = rep, .want_box = (uint8_t)1, ._pad = (uint8_t)0, .val = mv };
+            }
+            uint8_t out_reps[8] = {0};
+            emit_abi_moves(&cx, items, n_in, 8ull * (uint64_t)((uint32_t)(&tjs)->bias + (uint32_t)(&tjs)->proto->nlocals + (uint32_t)(&tjs)->vspill), out_reps);
+            rewind_spill(&tjs);
+            JitState ek;
+            entry_key(&ek, fused, NULL);
+            for (int i = 0; i < n_in; i++) {
+              ek.phys[i].rep = (uint8_t)REP_BOX;
+              ek.phys[i].refs = (uint8_t)1;
+              vval_set(&ek, &ek.v[i], v_reg(i, fk_any()));
+            }
+            normalize(&ek);
+            tile(UOP_TAILCALL_STATIC, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)(uintptr_t)fused->closure);
+            if (is_unit_region() != 0) {
+              if (is_analyze() != 0) {
+                if ((&ek)->entry != (uint8_t)0) {
+                  sbbv_record_entry(&ek);
+                } else {
+                  sbbv_record_edge(&ek, 1);
+                }
+              } else {
+                if ((&ek)->entry != (uint8_t)0) {
+                  sbbv_bind_entry_edge(&ek, H_TARGET);
+                } else {
+                  sbbv_bind_site(NULL, &ek, H_TARGET);
+                }
+              }
+            } else {
+              VEntry *ve = vlookup_entry(&ek);
+              if (ve != NULL) {
+                uint8_t *tc = emit_edge_adapter(&ek, ve);
+                if ((&ek)->entry != (uint8_t)0) {
+                  QPeCtx ectx = {0};
+                  uint32_t hpos = (uint32_t)0;
+                  int want_cyc = (int)(((ve->flags & (uint8_t)VE_IS_ENTRY) != (uint8_t)0) && (ve->cycle_code == NULL) && ((int)ve->loop_ver < LOOP_MAX_VER) && (pe_budget != 0) && (jit_tier == 0) && (jit_nocycle == 0) && (jit_nofacts == 0) && (jit_profile == 0) && (g_multithreaded == 0) && (is_lazy() != 0) && (qbin_is_recording() == 0) && !((g_jit.cur_proto != NULL) && (g_jit.cur_proto->pe_gen > (uint8_t)0)) && (qpe_build_fn_cycle_ctx(&ek, &ectx) != 0) && (vstack_lookup_cycle(ve->proto, &ectx, &hpos) != 0) && (tc == ve->code));
+                  if (want_cyc != 0) {
+                    StubInfo *rsi = emit_revisit_stub(ve, ve->code, g_jit.rec_ve, &ectx);
+                    rsi->aux_val = (uint64_t)hpos;
+                    if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
+                      if ((g_jit.rec_ve != NULL) && (g_jit.rec_n > 0) && (rsi != NULL)) {
+                        RecOp *rop = &g_jit.rec_buf[g_jit.rec_n - 1];
+                        rop->t_kind = (uint8_t)RL_STUB;
+                        rop->t_ptr = (void *)rsi;
+                      }
+                      if (g_jit.unbuf > 0) {
+                        g_jit.ubuf[g_jit.uhead + g_jit.unbuf - 1].t_stub = rsi;
+                      } else {
+                        Site s_1[16] = {0};
+                        int n = 0;
+                        for (int i = 0; i < g_jit.nsites; i++) {
+                          if ((int)g_jit.sites[i].sym == H_TARGET) {
+                            s_1[n] = g_jit.sites[i];
+                            n = n + 1;
+                          }
+                        }
+                        for (int i = 0; i < n; i++) {
+                          stub_site(rsi, s_1[i]);
+                        }
+                      }
+                    }
+                    rec_set_last_target((uint8_t)RL_VE, (void *)ve);
+                  } else {
+                    rec_set_last_target((uint8_t)RL_VE, (void *)ve);
+                    if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
+                      if ((g_jit.rec_ve != NULL) && (g_jit.rec_n > 0) && (tc != NULL)) {
+                        RecOp *rop = &g_jit.rec_buf[g_jit.rec_n - 1];
+                        if (rop->t_kind == (uint8_t)RL_NONE) {
+                          rop->t_kind = (uint8_t)RL_CODE;
+                          rop->t_ptr = (void *)tc;
+                        }
+                      }
+                      if (g_jit.unbuf > 0) {
+                        g_jit.ubuf[g_jit.uhead + g_jit.unbuf - 1].t_code = tc;
+                      } else {
+                        for (int i = 0; i < g_jit.nsites; i++) {
+                          if ((int)g_jit.sites[i].sym == H_TARGET) {
+                            switch ((int)(&g_jit.sites[i])->kind) {
+                              case RK_ABS64: case RK_WORD: {
+                                uint64_t v = (uint64_t)(uintptr_t)tc + (uint64_t)(int64_t)(&g_jit.sites[i])->add;
+                                memcpy((&g_jit.sites[i])->p, &v, (size_t)8);
+                                break;
+                              }
+                              case RK_PC32: {
+                                int64_t v = (int64_t)((uint64_t)(uintptr_t)tc + (uint64_t)(int64_t)(&g_jit.sites[i])->add) - (int64_t)(uintptr_t)(&g_jit.sites[i])->p;
+                                if (v != (int64_t)(int32_t)v) {
+                                  fatal("rel32 out of range");
+                                }
+                                int32_t x = (int32_t)v;
+                                memcpy((&g_jit.sites[i])->p, &x, (size_t)4);
+                                break;
+                              }
+                              case RK_ABS32: {
+                                int64_t v = (int64_t)((uint64_t)(uintptr_t)tc + (uint64_t)(int64_t)(&g_jit.sites[i])->add);
+                                if ((v < (int64_t)INT32_MIN) || (v > (int64_t)UINT32_MAX)) {
+                                  fatal("abs32 out of range");
+                                }
+                                uint32_t x = (uint32_t)v;
+                                memcpy((&g_jit.sites[i])->p, &x, (size_t)4);
+                                break;
+                              }
+                              case RK_TPOFF32: {
+                                int64_t v = (int64_t)((uint64_t)(uintptr_t)tc - (uint64_t)g_jit.main_tls_base) + (int64_t)(&g_jit.sites[i])->add;
+                                if (v != (int64_t)(int32_t)v) {
+                                  fatal("tpoff32 out of range");
+                                }
+                                int32_t x = (int32_t)v;
+                                memcpy((&g_jit.sites[i])->p, &x, (size_t)4);
+                                break;
+                              }
+                              default: {
+                                int64_t v = (int64_t)((uint64_t)(uintptr_t)tc + (uint64_t)(int64_t)(&g_jit.sites[i])->add);
+                                if (v != (int64_t)(int32_t)v) {
+                                  fatal("abs32s out of range");
+                                }
+                                int32_t x = (int32_t)v;
+                                memcpy((&g_jit.sites[i])->p, &x, (size_t)4);
+                              }
+                            }
+                            if (qbin_is_recording() != 0) {
+                              qbin_on_patch_site(&g_jit.sites[i], tc);
+                            }
+                          }
+                        }
+                      }
+                    }
+                    if (((ve->flags & (uint8_t)VE_IS_ENTRY) != (uint8_t)0) && (ve->cycle_code == NULL) && (tc == ve->code)) {
+                      ubuf_flush();
+                      for (int i = 0; i < g_jit.nsites; i++) {
+                        if ((int)g_jit.sites[i].sym == H_TARGET) {
+                          ve_add_in_site(ve, g_jit.sites[i]);
+                        }
+                      }
+                    }
+                  }
+                } else {
+                  if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
+                    if ((g_jit.rec_ve != NULL) && (g_jit.rec_n > 0) && (tc != NULL)) {
+                      RecOp *rop = &g_jit.rec_buf[g_jit.rec_n - 1];
+                      if (rop->t_kind == (uint8_t)RL_NONE) {
+                        rop->t_kind = (uint8_t)RL_CODE;
+                        rop->t_ptr = (void *)tc;
+                      }
+                    }
+                    if (g_jit.unbuf > 0) {
+                      g_jit.ubuf[g_jit.uhead + g_jit.unbuf - 1].t_code = tc;
+                    } else {
+                      for (int i = 0; i < g_jit.nsites; i++) {
+                        if ((int)g_jit.sites[i].sym == H_TARGET) {
+                          switch ((int)(&g_jit.sites[i])->kind) {
+                            case RK_ABS64: case RK_WORD: {
+                              uint64_t v = (uint64_t)(uintptr_t)tc + (uint64_t)(int64_t)(&g_jit.sites[i])->add;
+                              memcpy((&g_jit.sites[i])->p, &v, (size_t)8);
+                              break;
+                            }
+                            case RK_PC32: {
+                              int64_t v = (int64_t)((uint64_t)(uintptr_t)tc + (uint64_t)(int64_t)(&g_jit.sites[i])->add) - (int64_t)(uintptr_t)(&g_jit.sites[i])->p;
+                              if (v != (int64_t)(int32_t)v) {
+                                fatal("rel32 out of range");
+                              }
+                              int32_t x = (int32_t)v;
+                              memcpy((&g_jit.sites[i])->p, &x, (size_t)4);
+                              break;
+                            }
+                            case RK_ABS32: {
+                              int64_t v = (int64_t)((uint64_t)(uintptr_t)tc + (uint64_t)(int64_t)(&g_jit.sites[i])->add);
+                              if ((v < (int64_t)INT32_MIN) || (v > (int64_t)UINT32_MAX)) {
+                                fatal("abs32 out of range");
+                              }
+                              uint32_t x = (uint32_t)v;
+                              memcpy((&g_jit.sites[i])->p, &x, (size_t)4);
+                              break;
+                            }
+                            case RK_TPOFF32: {
+                              int64_t v = (int64_t)((uint64_t)(uintptr_t)tc - (uint64_t)g_jit.main_tls_base) + (int64_t)(&g_jit.sites[i])->add;
+                              if (v != (int64_t)(int32_t)v) {
+                                fatal("tpoff32 out of range");
+                              }
+                              int32_t x = (int32_t)v;
+                              memcpy((&g_jit.sites[i])->p, &x, (size_t)4);
+                              break;
+                            }
+                            default: {
+                              int64_t v = (int64_t)((uint64_t)(uintptr_t)tc + (uint64_t)(int64_t)(&g_jit.sites[i])->add);
+                              if (v != (int64_t)(int32_t)v) {
+                                fatal("abs32s out of range");
+                              }
+                              int32_t x = (int32_t)v;
+                              memcpy((&g_jit.sites[i])->p, &x, (size_t)4);
+                            }
+                          }
+                          if (qbin_is_recording() != 0) {
+                            qbin_on_patch_site(&g_jit.sites[i], tc);
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              } else {
+                StubInfo *si_1 = new_stub(SK_EDGE, &ek);
+                if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
+                  if ((g_jit.rec_ve != NULL) && (g_jit.rec_n > 0) && (si_1 != NULL)) {
+                    RecOp *rop = &g_jit.rec_buf[g_jit.rec_n - 1];
+                    rop->t_kind = (uint8_t)RL_STUB;
+                    rop->t_ptr = (void *)si_1;
+                  }
+                  if (g_jit.unbuf > 0) {
+                    g_jit.ubuf[g_jit.uhead + g_jit.unbuf - 1].t_stub = si_1;
+                  } else {
+                    Site s_1[16] = {0};
+                    int n = 0;
+                    for (int i = 0; i < g_jit.nsites; i++) {
+                      if ((int)g_jit.sites[i].sym == H_TARGET) {
+                        s_1[n] = g_jit.sites[i];
+                        n = n + 1;
+                      }
+                    }
+                    for (int i = 0; i < n; i++) {
+                      stub_site(si_1, s_1[i]);
+                    }
+                  }
+                }
+              }
+            }
+            ubuf_flush();
+            g_jit.ecur = saved_ecur;
+            g_jit.eend = saved_eend;
+            g_jit.rec_ve = saved_rec;
+            v0->cycle_code = entry;
+            v0->loop_ver = (uint16_t)LOOP_MAX_VER;
+            for (int i = 0; i < (int)v0->in_nsites; i++) {
+              switch ((int)(&v0->in_sites[i])->kind) {
+                case RK_ABS64: case RK_WORD: {
+                  uint64_t v = (uint64_t)(uintptr_t)entry + (uint64_t)(int64_t)(&v0->in_sites[i])->add;
+                  memcpy((&v0->in_sites[i])->p, &v, (size_t)8);
+                  break;
+                }
+                case RK_PC32: {
+                  int64_t v = (int64_t)((uint64_t)(uintptr_t)entry + (uint64_t)(int64_t)(&v0->in_sites[i])->add) - (int64_t)(uintptr_t)(&v0->in_sites[i])->p;
+                  if (v != (int64_t)(int32_t)v) {
+                    fatal("rel32 out of range");
+                  }
+                  int32_t x = (int32_t)v;
+                  memcpy((&v0->in_sites[i])->p, &x, (size_t)4);
+                  break;
+                }
+                case RK_ABS32: {
+                  int64_t v = (int64_t)((uint64_t)(uintptr_t)entry + (uint64_t)(int64_t)(&v0->in_sites[i])->add);
+                  if ((v < (int64_t)INT32_MIN) || (v > (int64_t)UINT32_MAX)) {
+                    fatal("abs32 out of range");
+                  }
+                  uint32_t x = (uint32_t)v;
+                  memcpy((&v0->in_sites[i])->p, &x, (size_t)4);
+                  break;
+                }
+                case RK_TPOFF32: {
+                  int64_t v = (int64_t)((uint64_t)(uintptr_t)entry - (uint64_t)g_jit.main_tls_base) + (int64_t)(&v0->in_sites[i])->add;
+                  if (v != (int64_t)(int32_t)v) {
+                    fatal("tpoff32 out of range");
+                  }
+                  int32_t x = (int32_t)v;
+                  memcpy((&v0->in_sites[i])->p, &x, (size_t)4);
+                  break;
+                }
+                default: {
+                  int64_t v = (int64_t)((uint64_t)(uintptr_t)entry + (uint64_t)(int64_t)(&v0->in_sites[i])->add);
+                  if (v != (int64_t)(int32_t)v) {
+                    fatal("abs32s out of range");
+                  }
+                  int32_t x = (int32_t)v;
+                  memcpy((&v0->in_sites[i])->p, &x, (size_t)4);
+                }
+              }
+              if (qbin_is_recording() != 0) {
+                qbin_on_patch_site(&v0->in_sites[i], entry);
+              }
+            }
+            for (int i = 0; i < (int)si->nsites; i++) {
+              switch ((int)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->kind) {
+                case RK_ABS64: case RK_WORD: {
+                  uint64_t v = (uint64_t)(uintptr_t)entry + (uint64_t)(int64_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->add;
+                  memcpy(((i == 0) ? &si->site0 : &si->more_sites[i - 1])->p, &v, (size_t)8);
+                  break;
+                }
+                case RK_PC32: {
+                  int64_t v = (int64_t)((uint64_t)(uintptr_t)entry + (uint64_t)(int64_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->add) - (int64_t)(uintptr_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->p;
+                  if (v != (int64_t)(int32_t)v) {
+                    fatal("rel32 out of range");
+                  }
+                  int32_t x = (int32_t)v;
+                  memcpy(((i == 0) ? &si->site0 : &si->more_sites[i - 1])->p, &x, (size_t)4);
+                  break;
+                }
+                case RK_ABS32: {
+                  int64_t v = (int64_t)((uint64_t)(uintptr_t)entry + (uint64_t)(int64_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->add);
+                  if ((v < (int64_t)INT32_MIN) || (v > (int64_t)UINT32_MAX)) {
+                    fatal("abs32 out of range");
+                  }
+                  uint32_t x = (uint32_t)v;
+                  memcpy(((i == 0) ? &si->site0 : &si->more_sites[i - 1])->p, &x, (size_t)4);
+                  break;
+                }
+                case RK_TPOFF32: {
+                  int64_t v = (int64_t)((uint64_t)(uintptr_t)entry - (uint64_t)g_jit.main_tls_base) + (int64_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->add;
+                  if (v != (int64_t)(int32_t)v) {
+                    fatal("tpoff32 out of range");
+                  }
+                  int32_t x = (int32_t)v;
+                  memcpy(((i == 0) ? &si->site0 : &si->more_sites[i - 1])->p, &x, (size_t)4);
+                  break;
+                }
+                default: {
+                  int64_t v = (int64_t)((uint64_t)(uintptr_t)entry + (uint64_t)(int64_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->add);
+                  if (v != (int64_t)(int32_t)v) {
+                    fatal("abs32s out of range");
+                  }
+                  int32_t x = (int32_t)v;
+                  memcpy(((i == 0) ? &si->site0 : &si->more_sites[i - 1])->p, &x, (size_t)4);
+                }
+              }
+              if (qbin_is_recording() != 0) {
+                qbin_on_patch_site((i == 0) ? &si->site0 : &si->more_sites[i - 1], entry);
+              }
+            }
+            __atomic_store_n(&si->result, entry, __ATOMIC_RELEASE);
+            g_jit.st.cycles = g_jit.st.cycles + (uint64_t)1;
+            struct timespec t;
+            clock_gettime(CLOCK_MONOTONIC, &t);
+            g_jit.st.ns = g_jit.st.ns + (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec - t0_;
+            return (void *)entry;
+          }
+        }
+      }
+    }
     v0->loop_ver = (uint16_t)LOOP_MAX_VER;
     uint8_t *fb = (v0->cycle_code != NULL) ? v0->cycle_code : si->fallback;
     for (int i = 0; i < (int)si->nsites; i++) {
@@ -80409,136 +81145,157 @@ static void *resolve_revisit(StubInfo *si, Val *regs, Val *fp, double *fregs, ui
   QPeCtx ctx = {0};
   Proto *fused = NULL;
   uint32_t h_idx = (uint32_t)si->aux_val;
-  int has_ctx = (si->edge_ctx != NULL) ? 1 : qpe_build_ctx_from_js(&vjs, &ctx);
+  int has_ctx = (si->edge_ctx != NULL) ? 1 : qpe_build_fn_cycle_ctx(&vjs, &ctx);
   if (si->edge_ctx != NULL) {
     ctx = si->edge_ctx[0];
   }
   if ((has_ctx != 0) && (v0->proto != NULL)) {
-    fused = qpe_cache_lookup(v0->proto, &ctx);
-    if ((fused == NULL) && (qpe_cache_len(v0->proto) < bud.ver_cap)) {
-      if ((h_idx >= g_jit.vsp) || (g_jit.vstack[h_idx].ve != (void *)v0)) {
-        if (vstack_lookup_cycle(v0->proto, &ctx, &h_idx) == 0) {
-          h_idx = g_jit.vsp;
+    if (regs != NULL) {
+      int disc = 0;
+      uint8_t has_g = ctx.has_green;
+      for (int i = 0; i < (int)ctx.nslots; i++) {
+        QPeCtxSlot *cs = &ctx.slots[i];
+        if ((cs->kind != (uint8_t)QCTX_GREEN_CONST) && !((cs->kind == (uint8_t)QCTX_CLO) && (cs->proto != NULL) && (cs->proto->nupv == (uint8_t)0) && (cs->proto->closure != NULL))) {
+          Val rv = reconstruct_elem(&vjs, (const VVal *)&vjs.v[i], regs, fp, fregs);
+          if (qpe_discover_live_slot(rv, cs, &has_g) != 0) {
+            disc = 1;
+          }
         }
       }
-      if (h_idx < g_jit.vsp) {
-        Proto *cand = qir_fuse_cycle(v0->proto, &ctx, g_jit.vstack, h_idx, g_jit.vsp, bud);
-        if (cand != NULL) {
-          fused = jit_install_candidate_locked(v0->proto, &ctx, cand, bud.ver_cap);
+      if (disc != 0) {
+        qpe_finish_ctx_hash(v0->proto, &ctx, has_g);
+      }
+    }
+    int can_fuse = (int)((qpe_ctx_has_strong(&ctx, (int)v0->proto->nargs) != 0) || (v0->proto->pe_gen == (uint8_t)0));
+    if (can_fuse != 0) {
+      fused = qpe_cache_lookup(v0->proto, &ctx);
+      if ((fused == NULL) && (qpe_cache_len(v0->proto) < bud.ver_cap)) {
+        if ((h_idx >= g_jit.vsp) || (g_jit.vstack[h_idx].ve != (void *)v0)) {
+          if (vstack_lookup_cycle(v0->proto, &ctx, &h_idx) == 0) {
+            h_idx = g_jit.vsp;
+          }
+        }
+        if (h_idx < g_jit.vsp) {
+          Proto *cand = qir_fuse_cycle(v0->proto, &ctx, g_jit.vstack, h_idx, g_jit.vsp, bud);
+          if (cand != NULL) {
+            fused = jit_install_candidate_locked(v0->proto, &ctx, cand, bud.ver_cap);
+          }
         }
       }
     }
   }
   if ((fused != NULL) && (fused->entry != NULL)) {
-    JitState fjs = {0};
-    fjs.proto = fused;
-    fjs.entry = (uint8_t)1;
-    for (int i = 0; i < (int)fused->nargs; i++) {
-      fjs.phys[i].rep = (uint8_t)REP_BOX;
-      fjs.phys[i].refs = (uint8_t)1;
-      fjs.v[i] = v_reg(i, fk_any());
-    }
-    uint8_t *entry = (uint8_t *)fused->entry;
-    if (needs_edge_reconcile(&vjs, &fjs) != 0) {
-      ubuf_flush();
-      if ((g_jit.emit_target == (uint8_t)EMIT_REAL) && (jit_tier == 0)) {
-        uint8_t *p = (&g_jit.code_cur)[0];
-        int pad = (int)(((uint64_t)64 - ((uint64_t)(uintptr_t)p & (uint64_t)63)) & (uint64_t)63);
-        if ((p + pad + 64) > g_jit.code_end) {
-          fatal("code arena full");
-        }
-        while (pad > 0) {
-          int k = (pad > 9) ? 9 : pad;
-          switch (k) {
-            case 1: {
-              p[0] = (uint8_t)144;
-              break;
-            }
-            case 2: {
-              p[0] = (uint8_t)102;
-              p[1] = (uint8_t)144;
-              break;
-            }
-            case 3: {
-              p[0] = (uint8_t)15;
-              p[1] = (uint8_t)31;
-              p[2] = (uint8_t)0;
-              break;
-            }
-            case 4: {
-              p[0] = (uint8_t)15;
-              p[1] = (uint8_t)31;
-              p[2] = (uint8_t)64;
-              p[3] = (uint8_t)0;
-              break;
-            }
-            case 5: {
-              p[0] = (uint8_t)15;
-              p[1] = (uint8_t)31;
-              p[2] = (uint8_t)68;
-              p[3] = (uint8_t)0;
-              p[4] = (uint8_t)0;
-              break;
-            }
-            case 6: {
-              p[0] = (uint8_t)102;
-              p[1] = (uint8_t)15;
-              p[2] = (uint8_t)31;
-              p[3] = (uint8_t)68;
-              p[4] = (uint8_t)0;
-              p[5] = (uint8_t)0;
-              break;
-            }
-            case 7: {
-              p[0] = (uint8_t)15;
-              p[1] = (uint8_t)31;
-              p[2] = (uint8_t)128;
-              p[3] = (uint8_t)0;
-              p[4] = (uint8_t)0;
-              p[5] = (uint8_t)0;
-              p[6] = (uint8_t)0;
-              break;
-            }
-            case 8: {
-              p[0] = (uint8_t)15;
-              p[1] = (uint8_t)31;
-              p[2] = (uint8_t)132;
-              p[3] = (uint8_t)0;
-              p[4] = (uint8_t)0;
-              p[5] = (uint8_t)0;
-              p[6] = (uint8_t)0;
-              p[7] = (uint8_t)0;
-              break;
-            }
-            case 9: {
-              p[0] = (uint8_t)102;
-              p[1] = (uint8_t)15;
-              p[2] = (uint8_t)31;
-              p[3] = (uint8_t)132;
-              p[4] = (uint8_t)0;
-              p[5] = (uint8_t)0;
-              p[6] = (uint8_t)0;
-              p[7] = (uint8_t)0;
-              p[8] = (uint8_t)0;
-              break;
-            }
-          }
-          p = p + k;
-          pad = pad - k;
-        }
-        (&g_jit.code_cur)[0] = p;
-        if (&g_jit.code_cur == &g_jit.code_cur) {
-          g_jit.tail_valid = (uint8_t)0;
-          g_jit.tail_block_start = p;
-        }
+    JitState ek;
+    entry_key(&ek, fused, &vjs);
+    StubInfo *fsi = new_stub(SK_EDGE, &ek);
+    int need_rec = needs_edge_reconcile(&vjs, &ek);
+    ubuf_flush();
+    if ((g_jit.emit_target == (uint8_t)EMIT_REAL) && (jit_tier == 0)) {
+      uint8_t *p = (&g_jit.code_cur)[0];
+      int pad = (int)(((uint64_t)64 - ((uint64_t)(uintptr_t)p & (uint64_t)63)) & (uint64_t)63);
+      if ((p + pad + 64) > g_jit.code_end) {
+        fatal("code arena full");
       }
-      entry = g_jit.code_cur;
-      g_jit.ecur = &g_jit.code_cur;
-      g_jit.eend = &g_jit.code_end;
-      emit_edge_reconcile(&vjs, &fjs);
-      (void)emit_jmp(fused->entry);
-      ubuf_flush();
+      while (pad > 0) {
+        int k = (pad > 9) ? 9 : pad;
+        switch (k) {
+          case 1: {
+            p[0] = (uint8_t)144;
+            break;
+          }
+          case 2: {
+            p[0] = (uint8_t)102;
+            p[1] = (uint8_t)144;
+            break;
+          }
+          case 3: {
+            p[0] = (uint8_t)15;
+            p[1] = (uint8_t)31;
+            p[2] = (uint8_t)0;
+            break;
+          }
+          case 4: {
+            p[0] = (uint8_t)15;
+            p[1] = (uint8_t)31;
+            p[2] = (uint8_t)64;
+            p[3] = (uint8_t)0;
+            break;
+          }
+          case 5: {
+            p[0] = (uint8_t)15;
+            p[1] = (uint8_t)31;
+            p[2] = (uint8_t)68;
+            p[3] = (uint8_t)0;
+            p[4] = (uint8_t)0;
+            break;
+          }
+          case 6: {
+            p[0] = (uint8_t)102;
+            p[1] = (uint8_t)15;
+            p[2] = (uint8_t)31;
+            p[3] = (uint8_t)68;
+            p[4] = (uint8_t)0;
+            p[5] = (uint8_t)0;
+            break;
+          }
+          case 7: {
+            p[0] = (uint8_t)15;
+            p[1] = (uint8_t)31;
+            p[2] = (uint8_t)128;
+            p[3] = (uint8_t)0;
+            p[4] = (uint8_t)0;
+            p[5] = (uint8_t)0;
+            p[6] = (uint8_t)0;
+            break;
+          }
+          case 8: {
+            p[0] = (uint8_t)15;
+            p[1] = (uint8_t)31;
+            p[2] = (uint8_t)132;
+            p[3] = (uint8_t)0;
+            p[4] = (uint8_t)0;
+            p[5] = (uint8_t)0;
+            p[6] = (uint8_t)0;
+            p[7] = (uint8_t)0;
+            break;
+          }
+          case 9: {
+            p[0] = (uint8_t)102;
+            p[1] = (uint8_t)15;
+            p[2] = (uint8_t)31;
+            p[3] = (uint8_t)132;
+            p[4] = (uint8_t)0;
+            p[5] = (uint8_t)0;
+            p[6] = (uint8_t)0;
+            p[7] = (uint8_t)0;
+            p[8] = (uint8_t)0;
+            break;
+          }
+        }
+        p = p + k;
+        pad = pad - k;
+      }
+      (&g_jit.code_cur)[0] = p;
+      if (&g_jit.code_cur == &g_jit.code_cur) {
+        g_jit.tail_valid = (uint8_t)0;
+        g_jit.tail_block_start = p;
+      }
     }
+    uint8_t *entry = g_jit.code_cur;
+    uint8_t **saved_ecur = g_jit.ecur;
+    uint8_t **saved_eend = g_jit.eend;
+    VEntry *saved_rec = g_jit.rec_ve;
+    g_jit.ecur = &g_jit.code_cur;
+    g_jit.eend = &g_jit.code_end;
+    g_jit.rec_ve = NULL;
+    if (need_rec != 0) {
+      emit_edge_reconcile(&vjs, &ek);
+    }
+    Site js_site = emit_jmp(fsi->code);
+    stub_site(fsi, js_site);
+    ubuf_flush();
+    g_jit.ecur = saved_ecur;
+    g_jit.eend = saved_eend;
     if ((h_idx < g_jit.vsp) && (g_jit.vstack[h_idx].ve == (void *)v0)) {
       QPeCtx *cp = g_jit.vstack[h_idx].ctx;
       g_jit.vstack[h_idx] = (QVerFrame){ .proto = fused, .ve = (void *)v0, .ctx = cp, .ctx_hash = ctx.hash, .fused = (uint8_t)0 };
@@ -80548,99 +81305,108 @@ static void *resolve_revisit(StubInfo *si, Val *regs, Val *fp, double *fregs, ui
     v0->flags = v0->flags | (uint8_t)VE_IS_FUNC;
     v0->loop_ver = (uint16_t)LOOP_MAX_VER;
     for (int i = 0; i < (int)v0->in_nsites; i++) {
-      switch ((int)(&v0->in_sites[i])->kind) {
-        case RK_ABS64: case RK_WORD: {
-          uint64_t v = (uint64_t)(uintptr_t)entry + (uint64_t)(int64_t)(&v0->in_sites[i])->add;
-          memcpy((&v0->in_sites[i])->p, &v, (size_t)8);
-          break;
-        }
-        case RK_PC32: {
-          int64_t v = (int64_t)((uint64_t)(uintptr_t)entry + (uint64_t)(int64_t)(&v0->in_sites[i])->add) - (int64_t)(uintptr_t)(&v0->in_sites[i])->p;
-          if (v != (int64_t)(int32_t)v) {
-            fatal("rel32 out of range");
+      if ((need_rec == 0) && ((int)fsi->nsites < MAX_STUB_SITES)) {
+        stub_site(fsi, (&v0->in_sites[i])[0]);
+      } else {
+        switch ((int)(&v0->in_sites[i])->kind) {
+          case RK_ABS64: case RK_WORD: {
+            uint64_t v = (uint64_t)(uintptr_t)entry + (uint64_t)(int64_t)(&v0->in_sites[i])->add;
+            memcpy((&v0->in_sites[i])->p, &v, (size_t)8);
+            break;
           }
-          int32_t x = (int32_t)v;
-          memcpy((&v0->in_sites[i])->p, &x, (size_t)4);
-          break;
-        }
-        case RK_ABS32: {
-          int64_t v = (int64_t)((uint64_t)(uintptr_t)entry + (uint64_t)(int64_t)(&v0->in_sites[i])->add);
-          if ((v < (int64_t)INT32_MIN) || (v > (int64_t)UINT32_MAX)) {
-            fatal("abs32 out of range");
+          case RK_PC32: {
+            int64_t v = (int64_t)((uint64_t)(uintptr_t)entry + (uint64_t)(int64_t)(&v0->in_sites[i])->add) - (int64_t)(uintptr_t)(&v0->in_sites[i])->p;
+            if (v != (int64_t)(int32_t)v) {
+              fatal("rel32 out of range");
+            }
+            int32_t x = (int32_t)v;
+            memcpy((&v0->in_sites[i])->p, &x, (size_t)4);
+            break;
           }
-          uint32_t x = (uint32_t)v;
-          memcpy((&v0->in_sites[i])->p, &x, (size_t)4);
-          break;
-        }
-        case RK_TPOFF32: {
-          int64_t v = (int64_t)((uint64_t)(uintptr_t)entry - (uint64_t)g_jit.main_tls_base) + (int64_t)(&v0->in_sites[i])->add;
-          if (v != (int64_t)(int32_t)v) {
-            fatal("tpoff32 out of range");
+          case RK_ABS32: {
+            int64_t v = (int64_t)((uint64_t)(uintptr_t)entry + (uint64_t)(int64_t)(&v0->in_sites[i])->add);
+            if ((v < (int64_t)INT32_MIN) || (v > (int64_t)UINT32_MAX)) {
+              fatal("abs32 out of range");
+            }
+            uint32_t x = (uint32_t)v;
+            memcpy((&v0->in_sites[i])->p, &x, (size_t)4);
+            break;
           }
-          int32_t x = (int32_t)v;
-          memcpy((&v0->in_sites[i])->p, &x, (size_t)4);
-          break;
-        }
-        default: {
-          int64_t v = (int64_t)((uint64_t)(uintptr_t)entry + (uint64_t)(int64_t)(&v0->in_sites[i])->add);
-          if (v != (int64_t)(int32_t)v) {
-            fatal("abs32s out of range");
+          case RK_TPOFF32: {
+            int64_t v = (int64_t)((uint64_t)(uintptr_t)entry - (uint64_t)g_jit.main_tls_base) + (int64_t)(&v0->in_sites[i])->add;
+            if (v != (int64_t)(int32_t)v) {
+              fatal("tpoff32 out of range");
+            }
+            int32_t x = (int32_t)v;
+            memcpy((&v0->in_sites[i])->p, &x, (size_t)4);
+            break;
           }
-          int32_t x = (int32_t)v;
-          memcpy((&v0->in_sites[i])->p, &x, (size_t)4);
+          default: {
+            int64_t v = (int64_t)((uint64_t)(uintptr_t)entry + (uint64_t)(int64_t)(&v0->in_sites[i])->add);
+            if (v != (int64_t)(int32_t)v) {
+              fatal("abs32s out of range");
+            }
+            int32_t x = (int32_t)v;
+            memcpy((&v0->in_sites[i])->p, &x, (size_t)4);
+          }
         }
-      }
-      if (qbin_is_recording() != 0) {
-        qbin_on_patch_site(&v0->in_sites[i], entry);
+        if (qbin_is_recording() != 0) {
+          qbin_on_patch_site(&v0->in_sites[i], entry);
+        }
       }
     }
     for (int i = 0; i < (int)si->nsites; i++) {
-      switch ((int)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->kind) {
-        case RK_ABS64: case RK_WORD: {
-          uint64_t v = (uint64_t)(uintptr_t)entry + (uint64_t)(int64_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->add;
-          memcpy(((i == 0) ? &si->site0 : &si->more_sites[i - 1])->p, &v, (size_t)8);
-          break;
-        }
-        case RK_PC32: {
-          int64_t v = (int64_t)((uint64_t)(uintptr_t)entry + (uint64_t)(int64_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->add) - (int64_t)(uintptr_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->p;
-          if (v != (int64_t)(int32_t)v) {
-            fatal("rel32 out of range");
+      if ((need_rec == 0) && ((int)fsi->nsites < MAX_STUB_SITES)) {
+        stub_site(fsi, ((i == 0) ? &si->site0 : &si->more_sites[i - 1])[0]);
+      } else {
+        switch ((int)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->kind) {
+          case RK_ABS64: case RK_WORD: {
+            uint64_t v = (uint64_t)(uintptr_t)entry + (uint64_t)(int64_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->add;
+            memcpy(((i == 0) ? &si->site0 : &si->more_sites[i - 1])->p, &v, (size_t)8);
+            break;
           }
-          int32_t x = (int32_t)v;
-          memcpy(((i == 0) ? &si->site0 : &si->more_sites[i - 1])->p, &x, (size_t)4);
-          break;
-        }
-        case RK_ABS32: {
-          int64_t v = (int64_t)((uint64_t)(uintptr_t)entry + (uint64_t)(int64_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->add);
-          if ((v < (int64_t)INT32_MIN) || (v > (int64_t)UINT32_MAX)) {
-            fatal("abs32 out of range");
+          case RK_PC32: {
+            int64_t v = (int64_t)((uint64_t)(uintptr_t)entry + (uint64_t)(int64_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->add) - (int64_t)(uintptr_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->p;
+            if (v != (int64_t)(int32_t)v) {
+              fatal("rel32 out of range");
+            }
+            int32_t x = (int32_t)v;
+            memcpy(((i == 0) ? &si->site0 : &si->more_sites[i - 1])->p, &x, (size_t)4);
+            break;
           }
-          uint32_t x = (uint32_t)v;
-          memcpy(((i == 0) ? &si->site0 : &si->more_sites[i - 1])->p, &x, (size_t)4);
-          break;
-        }
-        case RK_TPOFF32: {
-          int64_t v = (int64_t)((uint64_t)(uintptr_t)entry - (uint64_t)g_jit.main_tls_base) + (int64_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->add;
-          if (v != (int64_t)(int32_t)v) {
-            fatal("tpoff32 out of range");
+          case RK_ABS32: {
+            int64_t v = (int64_t)((uint64_t)(uintptr_t)entry + (uint64_t)(int64_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->add);
+            if ((v < (int64_t)INT32_MIN) || (v > (int64_t)UINT32_MAX)) {
+              fatal("abs32 out of range");
+            }
+            uint32_t x = (uint32_t)v;
+            memcpy(((i == 0) ? &si->site0 : &si->more_sites[i - 1])->p, &x, (size_t)4);
+            break;
           }
-          int32_t x = (int32_t)v;
-          memcpy(((i == 0) ? &si->site0 : &si->more_sites[i - 1])->p, &x, (size_t)4);
-          break;
-        }
-        default: {
-          int64_t v = (int64_t)((uint64_t)(uintptr_t)entry + (uint64_t)(int64_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->add);
-          if (v != (int64_t)(int32_t)v) {
-            fatal("abs32s out of range");
+          case RK_TPOFF32: {
+            int64_t v = (int64_t)((uint64_t)(uintptr_t)entry - (uint64_t)g_jit.main_tls_base) + (int64_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->add;
+            if (v != (int64_t)(int32_t)v) {
+              fatal("tpoff32 out of range");
+            }
+            int32_t x = (int32_t)v;
+            memcpy(((i == 0) ? &si->site0 : &si->more_sites[i - 1])->p, &x, (size_t)4);
+            break;
           }
-          int32_t x = (int32_t)v;
-          memcpy(((i == 0) ? &si->site0 : &si->more_sites[i - 1])->p, &x, (size_t)4);
+          default: {
+            int64_t v = (int64_t)((uint64_t)(uintptr_t)entry + (uint64_t)(int64_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->add);
+            if (v != (int64_t)(int32_t)v) {
+              fatal("abs32s out of range");
+            }
+            int32_t x = (int32_t)v;
+            memcpy(((i == 0) ? &si->site0 : &si->more_sites[i - 1])->p, &x, (size_t)4);
+          }
         }
-      }
-      if (qbin_is_recording() != 0) {
-        qbin_on_patch_site((i == 0) ? &si->site0 : &si->more_sites[i - 1], entry);
+        if (qbin_is_recording() != 0) {
+          qbin_on_patch_site((i == 0) ? &si->site0 : &si->more_sites[i - 1], entry);
+        }
       }
     }
+    g_jit.rec_ve = saved_rec;
     __atomic_store_n(&si->result, entry, __ATOMIC_RELEASE);
     g_jit.st.cycles = g_jit.st.cycles + (uint64_t)1;
     struct timespec t;
@@ -81285,12 +82051,13 @@ void *jit_resolve(void *stub, Val *regs, Val *fp, double *fregs) {
               int want_loop_rev = (int)((loop_edge_can_tick_from(ve, si->rec_ve, &sjs, is_back) != 0) && ((ve->cycle_code == NULL) || (si->rec_ve != NULL)));
               QPeCtx rctx = {0};
               uint32_t rhpos = (uint32_t)0;
-              int want_fn_rev = (int)((is_fn_ent != 0) && (ve->cycle_code == NULL) && ((int)ve->loop_ver < LOOP_MAX_VER) && (pe_budget != 0) && (jit_nocycle == 0) && (jit_nofacts == 0) && (jit_profile == 0) && (g_multithreaded == 0) && (is_lazy() != 0) && (qbin_is_recording() == 0) && (qpe_build_ctx_from_js(&sjs, &rctx) != 0) && (vstack_lookup_cycle(ve->proto, &rctx, &rhpos) != 0));
+              int from_fused = (int)((si->aux2 != (uint8_t)0) || ((si->rec_ve != NULL) && (si->rec_ve->proto != NULL) && (si->rec_ve->proto->pe_gen > (uint8_t)0)));
+              int want_fn_rev = (int)((is_fn_ent != 0) && (ve->cycle_code == NULL) && ((int)ve->loop_ver < LOOP_MAX_VER) && (pe_budget != 0) && (jit_tier == 0) && (jit_nocycle == 0) && (jit_nofacts == 0) && (jit_profile == 0) && (g_multithreaded == 0) && (is_lazy() != 0) && (qbin_is_recording() == 0) && (from_fused == 0) && (qpe_build_fn_cycle_ctx(&sjs, &rctx) != 0) && (vstack_lookup_cycle(ve->proto, &rctx, &rhpos) != 0));
               if ((want_loop_rev == 0) && (want_fn_rev == 0) && (need_rec == 0)) {
                 rec_patch_stub_link(si, (uint8_t)RL_VE, (void *)ve);
                 int is_vec = (int)((ve->flags & (uint8_t)VE_IS_VEC) != (uint8_t)0);
                 int is_fn = (int)((ve->flags & (uint8_t)VE_IS_ENTRY) != (uint8_t)0);
-                int use_cyc = (int)((ve->cycle_code != NULL) && ((is_fn != 0) || ((is_vec != 0) && (is_back == 0)) || ((is_vec == 0) && (is_back != 0))));
+                int use_cyc = (int)((ve->cycle_code != NULL) && !((is_fn != 0) && (from_fused != 0)) && ((is_fn != 0) || (is_vec == 0) || (is_back == 0)));
                 target = (use_cyc != 0) ? ve->cycle_code : ve->code;
               } else {
                 if ((want_fn_rev != 0) && (need_rec == 0)) {

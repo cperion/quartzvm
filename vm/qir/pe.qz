@@ -73,7 +73,7 @@ fun emit_qir_pe () = c.within do
 
   export fun qpe_ctx_eq(a: ptr (const QPeCtx), b: ptr (const QPeCtx)): int =
     if a == null or b == null then return int (a == b) end
-    if a.hash != b.hash or a.nslots != b.nslots or a.nupv != b.nupv or a.has_green != b.has_green then
+    if a.hash != b.hash or a.nslots != b.nslots or a.nupv != b.nupv or a.has_green != b.has_green or a.hdr_pc != b.hdr_pc then
       return 0
     end
     for i in range(0, int (a.nslots)) do
@@ -197,7 +197,9 @@ fun emit_qir_pe () = c.within do
     QPR_EQ_CONST = 1,
     QPR_NE_CONST = 2,
     QPR_NOT      = 3,
-    QPR_IS_PRIM  = 4
+    QPR_IS_PRIM  = 4,
+    QPR_META_OF  = 5,
+    QPR_NO_META  = 6
   ]
 
   struct QPePred = [
@@ -432,6 +434,14 @@ fun emit_qir_pe () = c.within do
   grow_vec PeMems    = QPeMemEnt
   grow_vec PeNegEqs  = QPeNegEq
 
+  struct QPePqLive = [
+    pq      = ptr (const ProtoQir),
+    words   = int,
+    nnodes  = u32,
+    nslots  = u16,
+    live_in = ptr u64
+  ]
+
   struct QPeRt = [
     inited      = int,
     once        = int,
@@ -486,6 +496,9 @@ fun emit_qir_pe () = c.within do
     rl_fr       = arr (ptr QPeFrame) 32,
     rl_env_n    = arr int 32,
     rl_brk      = arr int 32,
+    pq_lives    = arr QPePqLive 16,
+    pq_live_n   = int,
+    pq_live_rr  = int,
     blk_broke   = arr u8 256
   ]
 
@@ -1251,6 +1264,10 @@ fun emit_qir_pe () = c.within do
           if pe_to_concrete(ref (vo.meta), ref mtv) == 0 then ok_tbl = 0
           else if mtv != V_NIL then table_set_raw(ref tv, SYM_META, mtv, null) end
         end
+        if ok_tbl != 0 and vo.sealed != u8 0 then
+          t.h.flags = t.h.flags | u8 OF_SEALED
+          t.h.aux = shape_freeze (t.h.aux)
+        end
       end
       if ok_tbl == 0 then vo.real_val = V_NIL; return 0 end
       out[0] = tv
@@ -1271,6 +1288,7 @@ fun emit_qir_pe () = c.within do
           if pe_to_concrete(ref (vo.els[ei]), ref ev) == 0 then ok_el = 0; break () end
           grow_push_raw(gv, ev, null)
         end
+        if ok_el != 0 and vo.sealed != u8 0 then g.h.flags = g.h.flags | u8 OF_SEALED end
       end
       if ok_el == 0 then vo.real_val = V_NIL; return 0 end
       out[0] = gv
@@ -1697,6 +1715,17 @@ fun emit_qir_pe () = c.within do
   static fun pe_record_cmp_pred(pr: int, a: ptr (const QPeSymVal), b: ptr (const QPeSymVal), res: ptr QPeSymVal): void =
     if res.kind != u8 QSV_TAG or res.tag != u8 TG_BOOL then return end
     if pr != PRIM_EQ and pr != PRIM_NE then return end
+    if (a.kind == u8 QSV_CONST and a.kval == V_NIL and b.kind != u8 QSV_CONST) or
+       (b.kind == u8 QSV_CONST and b.kval == V_NIL and a.kind != u8 QSV_CONST) then
+      let msv = select(b.kind == u8 QSV_CONST, a, b)
+      if msv.pred_id != u16 0 and i32 (msv.pred_id) < g_pe.preds.len and
+         g_pe.preds.data[msv.pred_id].kind == u8 QPR_META_OF then
+        if pr == PRIM_EQ then
+          res.pred_id = pe_new_pred(u8 QPR_NO_META, g_pe.preds.data[msv.pred_id].target_def, u16 0, V_NIL)
+        end
+        return
+      end
+    end
     if pe_sv_hook_free(a, SYM_AT_EQ) == 0 or pe_sv_hook_free(b, SYM_AT_EQ) == 0 or
        pe_sv_hook_free(a, SYM_AT_NE) == 0 or pe_sv_hook_free(b, SYM_AT_NE) == 0 then
       return
@@ -1714,6 +1743,11 @@ fun emit_qir_pe () = c.within do
     if exact == 0 and is_dbl v and stg == TG_DBL then
       let d = val_todbl v
       if d == d and d != 0.0 then exact = 1 end
+    end
+    if exact == 0 and is_obj v OBJ_CLOSURE and stg == TG_CLOSURE then exact = 1 end
+    if exact == 0 and is_ptr v and ((as_hdr v).flags & u8 OF_SEALED) != u8 0 and
+       (is_obj v OBJ_TABLE or is_obj v OBJ_GROW) and stg == val_tag v then
+      exact = 1
     end
     if exact == 0 then return end
     res.pred_id = pe_new_pred(u8 (select(pr == PRIM_EQ, QPR_EQ_CONST, QPR_NE_CONST)), src.def_id, u16 0, v)
@@ -1826,6 +1860,12 @@ fun emit_qir_pe () = c.within do
           if fr.env[s].def_id == pd.target_def and fr.env[s].kind != u8 QSV_CONST and fr.env[s].kind != u8 QSV_VOBJ then
             fr.env[s].neg_tags = fr.env[s].neg_tags | nmask
           end
+        end
+      end
+    else if pd.kind == u8 QPR_NO_META and want_true != 0 then
+      for s in range(0, fr.env_n) do
+        if fr.env[s].def_id == pd.target_def and fr.env[s].kind != u8 QSV_CONST and fr.env[s].kind != u8 QSV_VOBJ then
+          fr.env[s].neg_tags = fr.env[s].neg_tags | u16 32768
         end
       end
     end
@@ -2092,6 +2132,7 @@ fun emit_qir_pe () = c.within do
     if tg == TG_INT or tg == TG_DBL or tg == TG_NIL or tg == TG_BOOL or tg == TG_CLOSURE or tg == TG_ACTOR or tg == TG_CPTR then
       return 0
     end
+    if (sv.neg_tags & u16 32768) != u16 0 then return 0 end
     if sv.kind == u8 QSV_CONST then
       var (ptr ObjTable) mt = null
       if is_obj (sv.kval) OBJ_TABLE then mt = shape_meta ((as_ptr ObjTable (sv.kval)).h.aux)
@@ -2690,7 +2731,7 @@ fun emit_qir_pe () = c.within do
         end
       else if is_obj o OBJ_GROW then
         let g = as_ptr ObjGrow o
-        if dirty_o == 0 and ((g.h.flags & u8 OF_SEALED) != u8 0 or g_pe.dyn_depth == 0) then
+        if dirty_o == 0 and ((g.h.flags & u8 OF_SEALED) != u8 0 or (g_pe.once != 0 and g_pe.dyn_depth == 0)) then
           if sym == SYM_META then
             return pe_const_sv(select(g.meta != null, mk_ptr (g.meta), V_NIL), o_sv.green)
           end
@@ -2698,7 +2739,9 @@ fun emit_qir_pe () = c.within do
             return pe_const_sv(mk_int (i32 (g.len)), o_sv.green)
           end
         end
-        if (dirty_o == 0 or (sym != FSYM_LEN and sym != FSYM_CAP)) and
+        if ((sym != FSYM_LEN and sym != FSYM_CAP) or
+            (dirty_o == 0 and pe_is_world_val o == 0 and
+             ((g.h.flags & u8 OF_SEALED) != u8 0 or (g_pe.once != 0 and g_pe.dyn_depth == 0)))) and
            (g.meta == null or pe_is_dirty_obj (mk_ptr (g.meta)) == 0) then
           var Val fv = V_NIL
           var int ok = 1
@@ -2779,6 +2822,9 @@ fun emit_qir_pe () = c.within do
       r.kind = u8 QSV_TAG; r.tag = u8 TG_INT
     end
     pe_fresh_def (ref r)
+    if sym == u32 SYM_META and o_sv.def_id != u32 0 then
+      r.pred_id = pe_new_pred(u8 QPR_META_OF, o_sv.def_id, u16 0, V_NIL)
+    end
     if sym != SYM_META and pe_sv_hook_free(o_sv, SYM_AT_GET) != 0 and pe_sv_hook_free(o_sv, SYM_AT_SET) != 0 then
       pe_mem_record(o_sv, sym, ref r)
     end
@@ -2932,6 +2978,11 @@ fun emit_qir_pe () = c.within do
     void (pe_emit(fr.out_qb, u8 Q_SETF, u8 0, Q_NO_SLOT, osl, vsl, sym))
     if sym == SYM_META or pe_sv_hook_free(o_sv, SYM_AT_SET) == 0 or pe_sv_hook_free(o_sv, SYM_AT_GET) == 0 then
       pe_mem_clear ()
+      if sym == SYM_META then
+        for s in range(0, fr.env_n) do
+          if fr.env[s].kind != u8 QSV_CONST then fr.env[s].neg_tags = fr.env[s].neg_tags & u16 32767 end
+        end
+      end
     else
       pe_mem_record(o_sv, sym, val_sv)
     end
@@ -2970,7 +3021,7 @@ fun emit_qir_pe () = c.within do
     if o_sv.kind == u8 QSV_CONST and i_sv.kind == u8 QSV_CONST and is_obj (o_sv.kval) OBJ_GROW and
        is_int (i_sv.kval) and pe_is_world_val (o_sv.kval) == 0 and pe_is_dirty_obj (o_sv.kval) == 0 then
       let g = as_ptr ObjGrow (o_sv.kval)
-      if ((g.h.flags & u8 OF_SEALED) != u8 0 or o_sv.green != u8 0 or g_pe.dyn_depth == 0) and
+      if ((g.h.flags & u8 OF_SEALED) != u8 0 or o_sv.green != u8 0 or (g_pe.once != 0 and g_pe.dyn_depth == 0)) and
          as_int (i_sv.kval) >= i32 0 and u32 (as_int (i_sv.kval)) < g.len then
         var int ok = 1
         var Val r = V_NIL
@@ -3324,6 +3375,11 @@ fun emit_qir_pe () = c.within do
 
   static fun pe_invalidate_mut_globals(fr: ptr QPeFrame): void =
     pe_mem_clear ()
+    if fr != null then
+      for s in range(0, fr.env_n) do
+        if fr.env[s].kind != u8 QSV_CONST then fr.env[s].neg_tags = fr.env[s].neg_tags & u16 32767 end
+      end
+    end
     if g_pe.prog == null then return end
     let ng = select(int (g_pe.prog.nglobals) < 4096, int (g_pe.prog.nglobals), 4096)
     for gi in range(1, ng) do
@@ -3626,7 +3682,7 @@ fun emit_qir_pe () = c.within do
     end
     if upv0.kind == u8 QSV_CONST and is_obj (upv0.kval) OBJ_GROW and pe_is_world_val (upv0.kval) == 0 and pe_is_dirty_obj (upv0.kval) == 0 then
       let g = as_ptr ObjGrow (upv0.kval)
-      if (g.h.flags & u8 OF_SEALED) != u8 0 or upv0.green != u8 0 or g_pe.dyn_depth == 0 then
+      if (g.h.flags & u8 OF_SEALED) != u8 0 or upv0.green != u8 0 or (g_pe.once != 0 and g_pe.dyn_depth == 0) then
         g_pe.last_nrets_dyn = u8 0
         if idx < i32 0 or u32 idx >= g.len then
           g_pe.last_nrets = i8 0
@@ -4155,11 +4211,30 @@ fun emit_qir_pe () = c.within do
         let m = shape_meta ((as_ptr ObjTable cv).h.aux)
         let hc = select(m != null, table_get(m, SYM_AT_CALL), V_NIL)
         if is_obj hc OBJ_CLOSURE and nargs < 8 then
-          var (arr QPeSymVal 8) wargs = zero
-          wargs[0] = callee_sv[0]
-          for k in range(0, nargs) do wargs[k + 1] = args[k] end
           let cl = as_ptr ObjClosure hc
-          return pe_call_proto_k(fr, cl, (ptr Proto) (cl.proto), wargs, ((nargs + 1) & 255) | ((is_tail & 3) << 8), call_nid, kctx)
+          let cp = (ptr Proto) (cl.proto)
+          var int use_hook = 1
+          if g_pe.check_mode == 0 and cp != null and cp.cfunc != null then
+            use_hook = int ((cp.pure == u8 1 or (g_pe.once != 0 and g_pe.dyn_depth == 0 and
+                            (cp.pure != u8 0 or pe_is_compiletime_meta_cfunc cp != 0))) and
+                            (cp.nargs == u8 255 or int (cp.nargs) == nargs + 1) and
+                            pe_is_dirty_obj cv == 0 and pe_is_world_val cv == 0)
+            if use_hook != 0 then
+              for k in range(0, nargs) do
+                if pe_sv_is_concrete (ref (args[k])) == 0 or
+                   (args[k].kind == u8 QSV_CONST and
+                    (pe_is_dirty_obj (args[k].kval) != 0 or pe_is_world_val (args[k].kval) != 0)) then
+                  use_hook = 0; break ()
+                end
+              end
+            end
+          end
+          if use_hook != 0 then
+            var (arr QPeSymVal 8) wargs = zero
+            wargs[0] = callee_sv[0]
+            for k in range(0, nargs) do wargs[k + 1] = args[k] end
+            return pe_call_proto_k(fr, cl, cp, wargs, ((nargs + 1) & 255) | ((is_tail & 3) << 8), call_nid, kctx)
+          end
         end
         if g_pe.check_mode != 0 and m != g_meta_type and m != g_meta_named_meta and m != g_type_named_meta and m != g_type_fields_meta then
           var (arr char 160) mb = zero
@@ -4475,7 +4550,139 @@ fun emit_qir_pe () = c.within do
     r
   end
 
+  static fun pe_free_pq_lives(): void =
+    for i in range(0, 16) do
+      if g_pe.pq_lives[i].live_in != null then
+        free (g_pe.pq_lives[i].live_in)
+      end
+    end
+    memset(g_pe.pq_lives, 0, sizeof (g_pe.pq_lives))
+    g_pe.pq_live_n = 0
+    g_pe.pq_live_rr = 0
+  end
+
+  static fun pe_invalidate_pq_live(pq: ptr (const ProtoQir)): void =
+    if pq == null then return end
+    for i in range(0, g_pe.pq_live_n) do
+      if g_pe.pq_lives[i].pq == pq then
+        if g_pe.pq_lives[i].live_in != null then free (g_pe.pq_lives[i].live_in) end
+        let last = g_pe.pq_live_n - 1
+        if i != last then
+          g_pe.pq_lives[i] = g_pe.pq_lives[last]
+        end
+        memset(ref (g_pe.pq_lives[last]), 0, sizeof QPePqLive)
+        g_pe.pq_live_n = last
+        return
+      end
+    end
+  end
+
+  static fun pe_get_pq_live(pq: ptr (const ProtoQir)): ptr QPePqLive =
+    if pq == null or pq.nnodes == u32 0 or pq.nodes == null or pq.nslots == u16 0 or
+       (pq.flags & u8 PQIR_THREADED) == u8 0 then
+      return null
+    end
+    for i in range(0, g_pe.pq_live_n) do
+      if g_pe.pq_lives[i].pq == pq then return ref (g_pe.pq_lives[i]) end
+    end
+    let nn = int (pq.nnodes)
+    let ns = int (pq.nslots)
+    let words = (ns + 63) >> 6
+    let live_in = (ptr u64) (calloc(usize nn * usize words, sizeof u64))
+    let n_in = (ptr u64) (calloc(usize words, sizeof u64))
+    let n_out = (ptr u64) (calloc(usize words, sizeof u64))
+    oom_check live_in; oom_check n_in; oom_check n_out
+    var int changed = 1
+    for changed != 0 do
+      changed = 0
+      var int idx = nn - 1
+      for idx >= 0 do
+        let i = u32 idx
+        let n = ref (pq.nodes[i])
+        let op = int (n.op)
+        let fl = int (qir_info[op].flags)
+        for w in range(0, words) do n_out[w] = u64 0 end
+        if op == Q_IF then
+          let eid = qir_if_else (n[0])
+          let end_id = n.c
+          let tt = select(eid > i + u32 1, i + u32 1, n.next)
+          let ft = select(eid < end_id, eid, n.next)
+          if tt < u32 nn then
+            for w in range(0, words) do n_out[w] = n_out[w] | live_in[usize tt * usize words + usize w] end
+          end
+          if ft < u32 nn then
+            for w in range(0, words) do n_out[w] = n_out[w] | live_in[usize ft * usize words + usize w] end
+          end
+        else if (fl & QF_TERM) != 0 and op != Q_BREAK and op != Q_CONT then
+          nil
+        else if n.next < u32 nn then
+          for w in range(0, words) do n_out[w] = live_in[usize (n.next) * usize words + usize w] end
+        end
+        for w in range(0, words) do n_in[w] = n_out[w] end
+        if (fl & QF_WRITES_DST) != 0 and int (n.dst) < ns then
+          n_in[int (n.dst) >> 6] = n_in[int (n.dst) >> 6] & ~(u64 1 << u64 (int (n.dst) & 63))
+        else if (fl & QF_DST_OPT) != 0 and n.dst != Q_NO_SLOT and int (n.dst) < ns then
+          n_in[int (n.dst) >> 6] = n_in[int (n.dst) >> 6] & ~(u64 1 << u64 (int (n.dst) & 63))
+        else if (fl & QF_WRITES_MULTI) != 0 then
+          for k in range(0, int (n.flags)) do
+            let ds = int (n.dst) + k
+            if ds < ns then
+              n_in[ds >> 6] = n_in[ds >> 6] & ~(u64 1 << u64 (ds & 63))
+            end
+          end
+        end
+        if (fl & QF_B_DST_OPT) != 0 and n.b != Q_NO_SLOT and int (n.b) < ns then
+          n_in[int (n.b) >> 6] = n_in[int (n.b) >> 6] & ~(u64 1 << u64 (int (n.b) & 63))
+        end
+        if (fl & QF_A_SLOT) != 0 and int (n.a) < ns then
+          n_in[int (n.a) >> 6] = n_in[int (n.a) >> 6] | (u64 1 << u64 (int (n.a) & 63))
+        end
+        if (fl & QF_B_SLOT) != 0 and int (n.b) < ns then
+          n_in[int (n.b) >> 6] = n_in[int (n.b) >> 6] | (u64 1 << u64 (int (n.b) & 63))
+        end
+        if (fl & QF_C_SLOT) != 0 and n.c < u32 ns then
+          n_in[int (n.c) >> 6] = n_in[int (n.c) >> 6] | (u64 1 << u64 (int (n.c) & 63))
+        end
+        if (fl & QF_USES_ARGS) != 0 and pq.args != null then
+          for k in range(u32 0, u32 (n.b)) do
+            let sl = pq.args[u32 (n.a) + k]
+            if sl != Q_NO_SLOT and int sl < ns then
+              n_in[int sl >> 6] = n_in[int sl >> 6] | (u64 1 << u64 (int sl & 63))
+            end
+          end
+        end
+        let ob = usize idx * usize words
+        for w in range(0, words) do
+          if live_in[ob + usize w] != n_in[w] then
+            live_in[ob + usize w] = n_in[w]
+            changed = 1
+          end
+        end
+        idx = idx - 1
+      end
+    end
+    free n_in; free n_out
+    var int slot = 0
+    if g_pe.pq_live_n < 16 then
+      slot = g_pe.pq_live_n
+      g_pe.pq_live_n = g_pe.pq_live_n + 1
+    else
+      slot = g_pe.pq_live_rr & 15
+      g_pe.pq_live_rr = g_pe.pq_live_rr + 1
+      if g_pe.pq_lives[slot].live_in != null then free (g_pe.pq_lives[slot].live_in) end
+    end
+    g_pe.pq_lives[slot] = QPePqLive [
+      pq = pq, words = words, nnodes = pq.nnodes, nslots = pq.nslots, live_in = live_in
+    ]
+    ref (g_pe.pq_lives[slot])
+  end
+
   static fun pe_slot_live_after(fr: ptr (const QPeFrame), after_nid: u32, sl: u16): int =
+    let pl = pe_get_pq_live (fr.pq)
+    if pl != null then
+      if after_nid == Q_END or after_nid >= pl.nnodes or int sl >= int (pl.nslots) then return 0 end
+      return int ((pl.live_in[usize after_nid * usize (pl.words) + usize (int sl >> 6)] >> u64 (int sl & 63)) & u64 1)
+    end
     let pq = fr.pq
     if pq == null or pq.nodes == null then return 1 end
     let scan_lo = select(fr.in_loop_d > 0 and fr.loop_lo < after_nid, fr.loop_lo, after_nid)
@@ -4972,7 +5179,7 @@ fun emit_qir_pe () = c.within do
       let is_vg = int (it_sv.kind == u8 QSV_VOBJ and g_pe.vobjs.data[it_sv.vid].kind == u8 QVO_GROW)
       let is_cg_nohook = int (it_sv.kind == u8 QSV_CONST and is_obj (it_sv.kval) OBJ_GROW and
                               pe_is_world_val (it_sv.kval) == 0 and pe_is_dirty_obj (it_sv.kval) == 0 and
-                              (((as_hdr (it_sv.kval)).flags & u8 OF_SEALED) != u8 0 or it_sv.green != u8 0 or g_pe.dyn_depth == 0))
+                              (((as_hdr (it_sv.kval)).flags & u8 OF_SEALED) != u8 0 or it_sv.green != u8 0 or (g_pe.once != 0 and g_pe.dyn_depth == 0)))
       if is_vg != 0 or is_cg_nohook != 0 then
         let it_p = grow_iter_proto ()
         let bcl = select(it_p != null and it_p.nconsts > u32 0, as_ptr ObjClosure (it_p.consts[0]), (ptr ObjClosure) null)
@@ -5025,6 +5232,49 @@ fun emit_qir_pe () = c.within do
     end
   end
 
+  static fun pe_emit_parallel_lc_moves(qb: ptr QBuilder, tfr: ptr QPeFrame, lc: ptr (const u16), en: int): void =
+    if tfr == null or lc == null or tfr.env == null or en <= 0 then return end
+    var (arr u16 256) sd_buf = zero
+    var (arr u16 256) ss_buf = zero
+    var (arr u16 256) st_buf = zero
+    var (ptr u16) dsts = sd_buf
+    var (ptr u16) srcs = ss_buf
+    var (ptr u16) tmps = st_buf
+    let use_heap = int (en > 256)
+    if use_heap != 0 then
+      dsts = (ptr u16) (malloc (usize en * sizeof u16))
+      srcs = (ptr u16) (malloc (usize en * sizeof u16))
+      tmps = (ptr u16) (malloc (usize en * sizeof u16))
+      oom_check dsts; oom_check srcs; oom_check tmps
+    end
+    var int nm = 0
+    for s in range(0, en) do
+      if lc[s] != Q_NO_SLOT then
+        let vsl = pe_demand_sv(tfr, ref (tfr.env[s]))
+        if vsl != lc[s] then
+          dsts[nm] = lc[s]; srcs[nm] = vsl; nm = nm + 1
+        end
+      end
+    end
+    var int conflict = 0
+    for i in range(0, nm) do
+      for j in range(i + 1, nm) do
+        if dsts[i] == srcs[j] then conflict = 1; break () end
+      end
+      if conflict != 0 then break () end
+    end
+    if conflict == 0 then
+      for i in range(0, nm) do pe_emit_mov(qb, dsts[i], srcs[i]) end
+    else
+      for i in range(0, nm) do
+        tmps[i] = pe_alloc_slot qb
+        pe_emit_mov(qb, tmps[i], srcs[i])
+      end
+      for i in range(0, nm) do pe_emit_mov(qb, dsts[i], tmps[i]) end
+    end
+    if use_heap != 0 then free dsts; free srcs; free tmps end
+  end
+
   static fun pe_flush_loop_lc(qb: ptr QBuilder, target_brk: int): void =
     var int ri = g_pe.rl_d - 1
     for ri >= 0 and g_pe.rl_brk[ri] >= target_brk do
@@ -5032,12 +5282,7 @@ fun emit_qir_pe () = c.within do
       let lc = g_pe.rl_lc[ri]
       let en = g_pe.rl_env_n[ri]
       if tfr != null and lc != null then
-        for s in range(0, en) do
-          if lc[s] != Q_NO_SLOT and tfr.env != null then
-            let vsl = pe_demand_sv(tfr, ref (tfr.env[s]))
-            pe_emit_mov(qb, lc[s], vsl)
-          end
-        end
+        pe_emit_parallel_lc_moves(qb, tfr, lc, en)
       end
       ri = ri - 1
     end
@@ -5070,11 +5315,30 @@ fun emit_qir_pe () = c.within do
     var lc_slot = (ptr u16) (malloc (usize (select(fr.env_n > 0, fr.env_n, 1)) * sizeof u16))
     oom_check mod; oom_check lc_slot
     pe_scan_mod_slots(pq.nodes, nid + u32 1, end_id, mod, fr.env_n)
+    let pl = pe_get_pq_live pq
+    var (ptr u64) need_lc = null
+    if pl != null and nid < pl.nnodes then
+      need_lc = (ptr u64) (calloc(usize (pl.words), sizeof u64))
+      oom_check need_lc
+      let nb = usize nid * usize (pl.words)
+      for w in range(0, pl.words) do need_lc[w] = pl.live_in[nb + usize w] end
+      for k in range(nid + u32 1, end_id) do
+        let kn = ref (pq.nodes[k])
+        if (kn.op == u8 Q_BREAK or (kn.op == u8 Q_CONT and kn.next < nid)) and kn.next < pl.nnodes then
+          let kb = usize (kn.next) * usize (pl.words)
+          for w in range(0, pl.words) do need_lc[w] = need_lc[w] | pl.live_in[kb + usize w] end
+        end
+      end
+    end
     fr.cur_nid = nid
     pe_sync_span fr
     for s in range(0, fr.env_n) do
       lc_slot[s] = Q_NO_SLOT
-      if mod[s] != u8 0 then
+      var int is_lc = 1
+      if need_lc != null and pl != null and s < int (pl.nslots) then
+        is_lc = int ((need_lc[usize (s >> 6)] >> u64 (s & 63)) & u64 1)
+      end
+      if mod[s] != u8 0 and is_lc != 0 then
         let ms = pe_alloc_slot qb
         if fr.env[s].kind == u8 QSV_CONST then pe_emit_val_into(qb, fr.fid, ms, fr.env[s].kval)
         else if fr.env[s].kind == u8 QSV_VOBJ then
@@ -5085,8 +5349,11 @@ fun emit_qir_pe () = c.within do
         fr.env[s] = pe_top_sv ()
         fr.env[s].rslot = ms
         pe_fresh_def (ref (fr.env[s]))
+      else if mod[s] != u8 0 then
+        fr.env[s] = pe_top_sv ()
       end
     end
+    if need_lc != null then free need_lc end
     let lid = qir_b_begin_loop(qb, flags)
     let saved_ld = fr.in_loop_d; let saved_ll = fr.loop_lo
     let saved_rld = g_pe.rl_d
@@ -5201,7 +5468,9 @@ fun emit_qir_pe () = c.within do
           pe_join_escaped_vobjs_one_sided(fr, k.if_id, ref k.then_sn, ref else_sn, k.then_end_pos, 0)
         else
           fr.has_ret = k.saved_has_ret
-          pe_join_if(fr, k.if_id, k.end_id, ref k.then_sn, ref else_sn, k.then_end_pos)
+          let if_after = select(fr.pq != null and k.nid < fr.pq.nnodes and (fr.pq.flags & u8 PQIR_THREADED) != u8 0,
+                                fr.pq.nodes[k.nid].next, k.end_id)
+          pe_join_if(fr, k.if_id, if_after, ref k.then_sn, ref else_sn, k.then_end_pos)
         end
         req.dyn_depth = req.dyn_depth - 1
         fr.cur_nid = k.nid
@@ -5288,12 +5557,7 @@ fun emit_qir_pe () = c.within do
         if bail == 0 and io_term[0] == 0 then
           fr.cur_nid = k.end_id
           pe_sync_span fr
-          for s in range(0, fr.env_n) do
-            if k.lc_slot[s] != Q_NO_SLOT then
-              let vsl = pe_demand_sv(fr, ref (fr.env[s]))
-              pe_emit_mov(qb, k.lc_slot[s], vsl)
-            end
-          end
+          pe_emit_parallel_lc_moves(qb, fr, k.lc_slot, fr.env_n)
         end
         req.rl_d = k.saved_rld
         req.dyn_depth = req.dyn_depth - 1
@@ -5307,6 +5571,8 @@ fun emit_qir_pe () = c.within do
             if k.lc_slot[s] != Q_NO_SLOT then
               fr.env[s] = pe_top_sv (); fr.env[s].rslot = k.lc_slot[s]
               pe_fresh_def (ref (fr.env[s]))
+            else if k.mod[s] != u8 0 then
+              fr.env[s] = pe_top_sv ()
             end
           end
         end
@@ -6099,7 +6365,7 @@ fun emit_qir_pe () = c.within do
       if g_pe.unroll_d > 0 and g_pe.dyn_depth == g_pe.unroll_dyn[g_pe.unroll_d - 1] and
          int (n.a) == int (qb.brk_depth) - g_pe.unroll_qbrk[g_pe.unroll_d - 1] then
         g_pe.unroll_broke = u8 1
-      else if int (n.a) >= int (qb.brk_depth) then
+      else if int (n.a) >= int (qb.brk_depth) or qb.brk_is_loop[int (qb.brk_depth) - 1 - int (n.a)] == u8 0 then
         g_pe.top_bail = u8 1
       else
         pe_flush_loop_lc(qb, int (qb.brk_depth) - 1 - int (n.a))
@@ -6112,7 +6378,7 @@ fun emit_qir_pe () = c.within do
       if g_pe.unroll_d > 0 and g_pe.dyn_depth == g_pe.unroll_dyn[g_pe.unroll_d - 1] and
          int (n.a) == int (qb.brk_depth) - g_pe.unroll_qbrk[g_pe.unroll_d - 1] then
         g_pe.unroll_cont = u8 1
-      else if int (n.a) >= int (qb.brk_depth) then
+      else if int (n.a) >= int (qb.brk_depth) or qb.brk_is_loop[int (qb.brk_depth) - 1 - int (n.a)] == u8 0 then
         g_pe.top_bail = u8 1
       else
         pe_flush_loop_lc(qb, int (qb.brk_depth) - 1 - int (n.a))
@@ -6266,6 +6532,7 @@ fun emit_qir_pe () = c.within do
   -- Compile-Time PE Entrypoints (`qir_pe_program`, `qir_pe_chunk`, `qir_pe_check*`)
   -- ==========================================================================
   static fun pe_init_state(prog: ptr Program, once: int, check_mode: int, obs_on: int): void =
+    pe_free_pq_lives ()
     g_pe.inited = 1
     g_pe.once = once; g_pe.check_mode = check_mode; g_pe.obs_on = obs_on
     g_pe.dyn_depth = 0; g_pe.inline_d = 0; g_pe.spec_d = 0
@@ -6311,6 +6578,7 @@ fun emit_qir_pe () = c.within do
 
   static fun pe_clear_state(): void =
     pe_kont_unwind_to(ref g_pe, i32 0)
+    pe_free_pq_lives ()
     g_pe.konts:free ()
     for vi in range(i32 0, g_pe.vobjs.len) do
       let vo = ref (g_pe.vobjs.data[vi])
@@ -6376,6 +6644,7 @@ fun emit_qir_pe () = c.within do
     end
     if ds != u64 0 or bl != u32 0 then asm_fn_set_dbg(fid, ds, bl, null, 0) end
     void (qir_lower_qb(fid, nparams, qb, null, ds, null, 0))
+    pe_invalidate_pq_live (p.qir)
     qir_free_proto (p.qir)
     p.qir = qir_detach_proto(qb, p.nargs, p.nargs, p.consts, p.nconsts)
   end

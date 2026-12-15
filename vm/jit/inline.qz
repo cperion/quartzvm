@@ -868,11 +868,13 @@ fun emit_inline () = c.within do
     for j in range(0, m) do
       let d = j
       let sv = select(self_first != 0 and j == 0, js.v[self_slot], js.v[j - self_first])
-      if jit_nofacts == 0 and d < pcount and
-         sv.loc == u8 LOC_CONST and (sv.flags & u8 VF_GREEN) != u8 0 and jit_may_pin_val (sv.kval) != 0 then
+      if jit_nofacts == 0 and d < pcount and sv.loc == u8 LOC_CONST and
+         ((sv.flags & u8 VF_GREEN) != u8 0 or
+          (is_ptr (sv.kval) and ((as_hdr (sv.kval)).flags & u8 OF_SEALED) != u8 0)) and
+         jit_may_pin_val (sv.kval) != 0 then
         gc_pin_val (sv.kval)
         var VVal gv = v_const (sv.kval)
-        gv.flags = u8 VF_GREEN
+        if (sv.flags & u8 VF_GREEN) != u8 0 then gv.flags = u8 VF_GREEN end
         vval_set(ref ek, ref (ek.v[d]), gv)
       else
         let mi = push_move d sv (int (jit_nofacts != 0))

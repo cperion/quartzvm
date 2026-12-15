@@ -845,3 +845,25 @@ make test-embed
 Rerun prior gates at each step. If a defect appears, reduce it to a permanent test and fix the shared rule. Do not add a workload-specific exception, second evaluator, special-purpose bailout backend or code-reclamation scheme to make a benchmark pass.
 
 **Done means:** one QIR PE, applied twice per generation. The scheduler composes the register-addressed output of interpreter PE. Guarded PE simplifies that computation, the existing registerizer assigns homes anew, and interpreter PE over the new Wordcode yields the next executable and recomposable body. Every invariant in §1.2 has passing evidence. A failed optimization is observationally harmless. A successful one is demonstrated by the program that actually ran.
+
+## 13. Verified Phase 8 implementation notes and gate results
+
+- **Final configuration (`qir-pe-remediation`):**
+  - `INLINE_BUDGET = 0` in `vm/jit/ctx.qz` (speculative LBBV inlining disabled; call/loop specialization flows through QIR PE and native cycle fusion).
+  - Exact reverse fixed-point backward liveness cache (`QPePqLive`) over `ProtoQir` (`PQIR_THREADED`) in `vm/qir/pe.qz`, with pointer-reuse invalidation in `pe_lower_builder_to_proto` before `qir_free_proto`; live-only loop-carried slots in `pe_start_residual_loop` and `K_LOOP_BODY`.
+  - Left-deep `QH_STACK` 2-op operand-stack tree chaining in `vm/qir/lower.qz` (`ql_try_promote_stack`).
+  - Preserved residual C `@call` table targets in `pe_call_sv_k` (`vm/qir/pe.qz`) when not compile-time foldable, keeping JIT `F2I`/`I2F`/`GROW_NEW`/`try_emit_meta_ctor` fast paths intact.
+  - Fused-proto (`pe_gen > 0`) guard fallbacks route `TAILCALL_STATIC` to `ve.code` (never back to `ve.cycle_code`) via `g_jit.cur_proto` / `StubInfo.aux2`; LBBV cycle/loop fusion gated on `jit_tier == 0` (`--interp` safe).
+  - Added `tests/t168_native_pe_cycle.qz` covering 5 zero-`@.interpret` native QIR PE cycle cases.
+- **Verified gates:**
+  - `make -j8 bootstrap && make -j8 && make verify-fixpoint`: `verify-fixpoint OK`, zero C warnings (`-Wall -Wextra -Werror -Wno-unused-function`).
+  - `./quartz qir-test`: `qir selftest: all checks passed`.
+  - `make test-qir-oracle` and `GC_STRESS=1 ./build/test_qir_oracle`: all passed.
+  - `make -j8 test`: `1857 passed, 0 failed`.
+  - `make test-gc` (`GC_STRESS=1 ./tests/run.sh`): `2991 passed, 0 failed`.
+  - `bash tests/lsp/test_lsp.sh`: all checks passed.
+  - `make test-embed`: all checks passed.
+  - Cold-start seed verification (`make seed`, isolated copy in `/tmp/quartz_cold_test` without `build/` or prebuilt binaries): `make -j8 && make -j8 bootstrap && make -j8 && make verify-fixpoint && ./quartz qir-test` → `verify-fixpoint OK`, `qir selftest: all checks passed`.
+- **AWFY vs LuaJIT & Node (`luajit bench/awfy/run.lua`, `INLINE_BUDGET = 0`):**
+  - Scale 1 (3 runs): geomean `int/ljo 1.52×`, `jit/lj 1.17×`, `aot/lj 1.25×`, `jit/nd 4.70×`, `aot/nd 5.03×`.
+  - Scale 10 (3 runs): geomean `jit/lj 1.54×`, `aot/lj 1.57×`, `jit/nd 1.46×`, `aot/nd 1.49×`.

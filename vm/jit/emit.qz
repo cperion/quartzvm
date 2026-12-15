@@ -26,6 +26,12 @@ fun js_nloc js = c.within do select(js.proto != null and int (js.proto.nlocals) 
 fun proto_is_loop_hdr(p, pc) = c.within do
   select(p == null or p.code == null, 0, int (p.leader != null and pc < p.ncode and p.leader[pc] == u8 2))
 end
+fun proto_is_any_loop_hdr(p, pc) = c.within do
+  select(p == null or p.code == null, 0,
+         int (pc < p.ncode and
+              ((p.leader != null and p.leader[pc] >= u8 2) or
+               (p.lmark != null and (p.lmark[pc] & u8 LMARK_HDR) != u8 0))))
+end
 fun proto_is_leader(p, pc) = c.within do
   select(p == null or p.code == null, 0, int (p.leader != null and pc < p.ncode and p.leader[pc] != u8 0))
 end
@@ -63,7 +69,7 @@ fun emit_emit () = c.within do
   use [
     t0 = t0, tA = tA, tA_h = tA_h, tAB = tAB, tK = tK, tK_h = tK_h, tAK = tAK, tAK_h = tAK_h, tGC = tGC,
     proto_nloc = proto_nloc, js_nloc = js_nloc, with_code_buf = with_code_buf,
-    proto_is_loop_hdr = proto_is_loop_hdr, proto_is_leader = proto_is_leader,
+    proto_is_loop_hdr = proto_is_loop_hdr, proto_is_any_loop_hdr = proto_is_any_loop_hdr, proto_is_leader = proto_is_leader,
     proto_loc_live = proto_loc_live, proto_ret_live = proto_ret_live
   ]
 
@@ -280,45 +286,163 @@ fun emit_emit () = c.within do
     nil
   end
 
+  static fun qpe_collect_hdr_ins(p: ptr (const Proto), hdr_pc: u32, in_kind: ptr u8, in_idx: ptr u8): int =
+    if p == null or p.code == null or p.live == null or p.loc_live == null or hdr_pc >= p.ncode then return 0 end
+    let lv = p.live[hdr_pc]
+    let ll = p.loc_live[hdr_pc]
+    var int n = 0
+    for r in range(0, int NBANK) do
+      if (lv & u8 (u32 1 << u32 r)) != u8 0 then
+        if n >= 8 then return 0 end
+        in_kind[n] = u8 0; in_idx[n] = u8 r; n = n + 1
+      end
+    end
+    let nloc = select(int (p.nlocals) < NLOC, int (p.nlocals), NLOC)
+    for l in range(0, nloc) do
+      if (ll & (u64 1 << u64 l)) != u64 0 then
+        if n >= 8 then return 0 end
+        in_kind[n] = u8 1; in_idx[n] = u8 l; n = n + 1
+      end
+    end
+    n
+  end
+
+  static fun qpe_fill_ctx_slot(vv: ptr (const VVal), cs: ptr QPeCtxSlot, out_has_g: ptr u8, out_has_strong: ptr u8): void =
+    if vv.loc == u8 LOC_CONST and
+       ((vv.flags & u8 VF_GREEN) != u8 0 or
+        (is_ptr (vv.kval) and ((as_hdr (vv.kval)).flags & u8 OF_SEALED) != u8 0 and jit_may_pin_val (vv.kval) != 0)) then
+      cs.kind = u8 QCTX_GREEN_CONST; cs.val = vv.kval; cs.tag = u8 (val_tag (vv.kval))
+      out_has_g[0] = u8 1; out_has_strong[0] = u8 1
+    else if vv.loc == u8 LOC_CONST and is_obj (vv.kval) OBJ_CLOSURE then
+      cs.kind = u8 QCTX_CLO; cs.tag = u8 TG_CLOSURE; cs.proto = (as_ptr ObjClosure (vv.kval)).proto
+      if cs.proto != null and cs.proto.nupv == u8 0 and cs.proto.closure != null then out_has_strong[0] = u8 1 end
+      if (vv.flags & u8 VF_GREEN) != u8 0 then out_has_g[0] = u8 1 end
+    else
+      let fc = vv.fact
+      if fc.kind == u8 FK_CLOSURE and g_prog != null and i32 (fc.aux) < g_prog.nprotos then
+        cs.kind = u8 QCTX_CLO; cs.tag = u8 TG_CLOSURE; cs.proto = g_prog.protos[fc.aux]
+        if cs.proto != null and cs.proto.nupv == u8 0 and cs.proto.closure != null then out_has_strong[0] = u8 1 end
+        if (vv.flags & u8 VF_GREEN) != u8 0 then out_has_g[0] = u8 1 end
+      else if fc.kind == u8 FK_SHAPE then
+        cs.kind = u8 QCTX_SHAPE; cs.tag = fc.tag; cs.shape = fc.aux
+      else if fc.kind == u8 FK_GKIND then
+        cs.kind = u8 QCTX_GROW; cs.tag = u8 TG_GROW; cs.aux8 = u8 (fc.aux)
+      else
+        cs.kind = u8 QCTX_TAG; cs.tag = fc.tag
+      end
+    end
+  end
+
+  static fun qpe_finish_ctx_hash(p: ptr (const Proto), ctx: ptr QPeCtx, has_g: u8): void =
+    var u64 h = lit(u64, "14695981039346656037ull")
+    h = (h ^ u64 (uintptr p)) * lit(u64, "1099511628211ull")
+    h = (h ^ u64 (ctx.hdr_pc)) * lit(u64, "1099511628211ull")
+    for i in range(0, int (ctx.nslots)) do
+      let cs = ref (ctx.slots[i])
+      h = (h ^ u64 (cs.kind) ^ (u64 (cs.tag) << 8) ^ (u64 (cs.aux8) << 16)) * lit(u64, "1099511628211ull")
+      h = (h ^ u64 (cs.shape) ^ cs.val ^ u64 (uintptr (cs.proto))) * lit(u64, "1099511628211ull")
+    end
+    ctx.has_green = has_g
+    ctx.hash = h
+  end
+
   static fun qpe_build_ctx_from_js(js: ptr (const JitState), out_ctx: ptr QPeCtx): int =
     if js == null or js.entry == u8 0 or js.proto == null or js.proto.code == null then return 0 end
     memset(out_ctx, 0, sizeof QPeCtx)
     let na = select(int (js.proto.nargs) <= QPE_MAX_CTX_SLOTS, int (js.proto.nargs), QPE_MAX_CTX_SLOTS)
     out_ctx.nslots = u8 na
+    out_ctx.hdr_pc = u32 0
     var u8 has_g = u8 0
+    var u8 has_strong = u8 0
     for i in range(0, na) do
       let vv = (ptr (const VVal)) (ref (js.v[i]))
-      let cs = ref (out_ctx.slots[i])
-      if vv.loc == u8 LOC_CONST and (vv.flags & u8 VF_GREEN) != u8 0 then
-        cs.kind = u8 QCTX_GREEN_CONST; cs.val = vv.kval; cs.tag = u8 (val_tag (vv.kval))
-        has_g = u8 1
-      else if vv.loc == u8 LOC_CONST and is_obj (vv.kval) OBJ_CLOSURE then
-        cs.kind = u8 QCTX_CLO; cs.tag = u8 TG_CLOSURE; cs.proto = (as_ptr ObjClosure (vv.kval)).proto
-        if (vv.flags & u8 VF_GREEN) != u8 0 then has_g = u8 1 end
-      else
-        let fc = vv.fact
-        if fc.kind == u8 FK_CLOSURE and g_prog != null and i32 (fc.aux) < g_prog.nprotos then
-          cs.kind = u8 QCTX_CLO; cs.tag = u8 TG_CLOSURE; cs.proto = g_prog.protos[fc.aux]
-          if (vv.flags & u8 VF_GREEN) != u8 0 then has_g = u8 1 end
-        else if fc.kind == u8 FK_SHAPE then
-          cs.kind = u8 QCTX_SHAPE; cs.tag = fc.tag; cs.shape = fc.aux
-        else if fc.kind == u8 FK_GKIND then
-          cs.kind = u8 QCTX_GROW; cs.tag = u8 TG_GROW; cs.aux8 = u8 (fc.aux)
-        else
-          cs.kind = u8 QCTX_TAG; cs.tag = fc.tag
-        end
+      qpe_fill_ctx_slot(vv, ref (out_ctx.slots[i]), ref has_g, ref has_strong)
+    end
+    qpe_finish_ctx_hash(js.proto, out_ctx, has_g)
+    int (has_strong != u8 0)
+  end
+
+  static fun qpe_ctx_has_strong(ctx: ptr (const QPeCtx), lim: int): int =
+    let cns = select(int (ctx.nslots) < lim, int (ctx.nslots), lim)
+    for k in range(0, cns) do
+      let cs = (ptr (const QPeCtxSlot)) (ref (ctx.slots[k]))
+      if cs.kind == u8 QCTX_GREEN_CONST or
+         (cs.kind == u8 QCTX_CLO and cs.proto != null and cs.proto.nupv == u8 0 and cs.proto.closure != null) then
+        return 1
       end
     end
-    var u64 h = lit(u64, "14695981039346656037ull")
-    h = (h ^ u64 (uintptr (js.proto))) * lit(u64, "1099511628211ull")
-    for i in range(0, na) do
-      let cs = ref (out_ctx.slots[i])
-      h = (h ^ u64 (cs.kind) ^ (u64 (cs.tag) << 8) ^ (u64 (cs.aux8) << 16)) * lit(u64, "1099511628211ull")
-      h = (h ^ u64 (cs.shape) ^ cs.val ^ u64 (uintptr (cs.proto))) * lit(u64, "1099511628211ull")
+    0
+  end
+
+  static fun qpe_discover_live_slot(rv: Val, cs: ptr QPeCtxSlot, io_has_g: ptr u8): int =
+    let is_strong_clo = int (cs.kind == u8 QCTX_CLO and cs.proto != null and cs.proto.nupv == u8 0 and cs.proto.closure != null)
+    if cs.kind == u8 QCTX_GREEN_CONST or is_strong_clo != 0 then return 0 end
+    if is_ptr rv and ((as_hdr rv).flags & u8 OF_SEALED) != u8 0 and jit_may_pin_val rv != 0 and
+       ((is_obj rv OBJ_TABLE and shape_meta ((as_ptr ObjTable rv).h.aux) == null) or
+        (is_obj rv OBJ_GROW and (as_ptr ObjGrow rv).meta == null)) then
+      gc_pin_val rv
+      cs[0] = QPeCtxSlot [
+        kind = u8 QCTX_GREEN_CONST, tag = u8 (val_tag rv), aux8 = u8 0, _pad = u8 0,
+        shape = u32 0, val = rv, proto = null
+      ]
+      io_has_g[0] = u8 1
+      return 1
+    else if is_obj rv OBJ_CLOSURE then
+      let cp = (ptr Proto) ((as_ptr ObjClosure rv).proto)
+      if cp != null and cp.nupv == u8 0 and cp.closure != null then
+        cs[0] = QPeCtxSlot [
+          kind = u8 QCTX_CLO, tag = u8 TG_CLOSURE, aux8 = u8 0, _pad = u8 0,
+          shape = u32 0, val = V_NIL, proto = cp
+        ]
+        return 1
+      end
     end
-    out_ctx.has_green = has_g
-    out_ctx.hash = h
-    int (has_g != u8 0)
+    0
+  end
+
+  static fun qpe_slot_may_discover_green(vv: ptr (const VVal)): int =
+    if vv.loc == u8 LOC_DEAD then return 0 end
+    if vv.loc == u8 LOC_CONST then return 1 end
+    let fk = vv.fact.kind
+    if fk == u8 FK_ANY or fk == u8 FK_CLOSURE or fk == u8 FK_SHAPE or fk == u8 FK_GKIND then return 1 end
+    if fk == u8 FK_TYPED and int (vv.fact.tag) >= TG_CLOSURE then return 1 end
+    0
+  end
+
+  static fun qpe_build_fn_cycle_ctx(js: ptr (const JitState), out_ctx: ptr QPeCtx): int =
+    if qpe_build_ctx_from_js(js, out_ctx) != 0 then return 1 end
+    if js == null or js.entry == u8 0 or js.proto == null or js.proto.code == null then return 0 end
+    if js.proto.pe_gen > u8 0 or js.proto.nupv != u8 0 or js.proto.vararg != u8 0 then return 0 end
+    let na = int (out_ctx.nslots)
+    var int may_d = 0
+    var int has_g = 0
+    for i in range(0, na) do
+      let vv = (ptr (const VVal)) (ref (js.v[i]))
+      if qpe_slot_may_discover_green vv != 0 then may_d = 1 end
+      let cs = (ptr (const QPeCtxSlot)) (ref (out_ctx.slots[i]))
+      if cs.kind != u8 QCTX_TAG or cs.tag != u8 0 then has_g = 1 end
+    end
+    int (has_g != 0 or may_d != 0)
+  end
+
+  static fun qpe_build_loop_ctx_from_js(js: ptr (const JitState), hdr_pc: u32,
+                                        in_kind: ptr (const u8), in_idx: ptr (const u8), n_in: int,
+                                        out_ctx: ptr QPeCtx): int =
+    if js == null or js.entry != u8 0 or js.proto == null or js.proto.code == null or
+       n_in <= 0 or n_in > 8 or n_in > QPE_MAX_CTX_SLOTS then
+      return 0
+    end
+    memset(out_ctx, 0, sizeof QPeCtx)
+    out_ctx.nslots = u8 n_in
+    out_ctx.hdr_pc = hdr_pc
+    var u8 has_g = u8 0
+    var u8 has_strong = u8 0
+    for i in range(0, n_in) do
+      let vv = select(in_kind[i] == u8 0, (ptr (const VVal)) (ref (js.v[in_idx[i]])), (ptr (const VVal)) (ref (js.loc[in_idx[i]])))
+      qpe_fill_ctx_slot(vv, ref (out_ctx.slots[i]), ref has_g, ref has_strong)
+    end
+    qpe_finish_ctx_hash(js.proto, out_ctx, has_g)
+    int (has_strong != u8 0)
   end
 
   static fun vstack_lookup_cycle(proto: ptr Proto, ctx: ptr (const QPeCtx), out_idx: ptr u32): int =
@@ -360,9 +484,10 @@ fun emit_emit () = c.within do
       let hp = g_jit.hdrmap:get_ptr hh
       if hp == null or (hp[0]).code == null then g_jit.hdrmap:put(hh, ve) end
     end
-    if k.entry != u8 0 and g_jit.vstack != null and g_jit.emit_target == u8 EMIT_REAL then
+    if k.entry != u8 0 and k.proto != null and k.proto.pe_gen < u8 2 and
+       jit_tier == 0 and g_jit.vstack != null and g_jit.emit_target == u8 EMIT_REAL then
       var QPeCtx ec = zero
-      if qpe_build_ctx_from_js(k, ref ec) != 0 then
+      if qpe_build_fn_cycle_ctx(k, ref ec) != 0 then
         let cp = (ptr QPeCtx) (jit_alloc (sizeof QPeCtx))
         cp[0] = ec
         if g_jit.vsp >= g_jit.vstack_cap and g_jit.vstack_cap > u32 1 then
@@ -655,6 +780,9 @@ fun emit_emit () = c.within do
     let si = (ptr StubInfo) (jit_alloc (offsetof (StubInfo.snap) + plen))
     memset(si, 0, offsetof (StubInfo.snap))
     si.kind = u8 kind; si.has_js = u8 (js != null)
+    if kind == SK_EDGE and g_jit.cur_proto != null and g_jit.cur_proto.pe_gen > u8 0 then
+      si.aux2 = u8 1
+    end
     if js != null then
       si.proto = js.proto; si.pc = js.pc
       memcpy(si.snap, g_jit.pack_buf, plen)
@@ -1266,7 +1394,7 @@ fun emit_edges () = c.within do
 
   static fun ve_add_in_site(ve: ptr VEntry, s: Site): void =
     if s.p != null and ve != null and ve.proto != null and
-       (proto_is_loop_hdr(ve.proto, ve.pc) != 0 or (ve.flags & u8 VE_IS_ENTRY) != u8 0) and
+       (proto_is_any_loop_hdr(ve.proto, ve.pc) != 0 or (ve.flags & u8 VE_IS_ENTRY) != u8 0) and
        (ve.flags & u8 VE_IS_VEC) == u8 0 and int (ve.in_nsites) < VE_MAX_IN_SITES then
       ve.in_sites[int (ve.in_nsites)] = s
       ve.in_src_ve[int (ve.in_nsites)] = (ptr void) (g_jit.rec_ve)
@@ -1275,16 +1403,30 @@ fun emit_edges () = c.within do
   end
 
   static fun loop_edge_can_tick_from(ve: ptr VEntry, src_ve: ptr VEntry, js: ptr (const JitState), back: int): int =
-    if ve == null or ve.proto == null or ve.ops == null then return 0 end
+    if ve == null or ve.proto == null then return 0 end
     if (ve.flags & u8 (VE_IS_VEC | VE_IS_ENTRY)) != u8 0 or int (ve.loop_ver) >= LOOP_MAX_VER then return 0 end
     if js != null and js.entry != u8 0 then return 0 end
     if g_jit.emit_target != u8 EMIT_REAL or qbin_is_recording() != 0 or
-       jit_nocycle != 0 or jit_nofacts != 0 or jit_profile != 0 or g_multithreaded != 0 or is_lazy() == 0 then
+       jit_tier != 0 or jit_nocycle != 0 or jit_nofacts != 0 or jit_profile != 0 or g_multithreaded != 0 or is_lazy() == 0 then
       return 0
     end
-    -- Version loops are for interpreter loops: a green value (`@.interpret`) marks them. Plain loops stay in
-    -- ordinary LBBV, which already compiles them well.
-    if has_any_green js == 0 then return 0 end
+    if ve.idepth != u8 0 or ve.proto.nupv != u8 0 or ve.proto.vararg != u8 0 or ve.proto.pe_gen >= u8 1 or
+       proto_is_any_loop_hdr(ve.proto, ve.pc) == 0 or ve.proto.depth == null or ve.proto.depth[ve.pc] != u8 0 then
+      return 0
+    end
+    if has_any_green js == 0 then
+      if back == 0 then return 0 end
+      var (arr u8 8) lk = zero
+      var (arr u8 8) li = zero
+      let n_in = qpe_collect_hdr_ins(ve.proto, ve.pc, lk, li)
+      if n_in <= 0 then return 0 end
+      var int may_d = 0
+      for k in range(0, n_in) do
+        let vv = select(lk[k] == u8 0, (ptr (const VVal)) (ref (js.v[li[k]])), (ptr (const VVal)) (ref (js.loc[li[k]])))
+        if qpe_slot_may_discover_green vv != 0 then may_d = 1; break () end
+      end
+      return may_d
+    end
     if back == 0 and src_ve != null and ve != src_ve then return 0 end
     1
   end
@@ -1328,13 +1470,22 @@ fun emit_edges () = c.within do
 
   static fun emit_edge_to_ve(js: ptr JitState, ve: ptr VEntry, back: int): void =
     var QPeCtx ec = zero
-    let has_ec = qpe_build_ctx_from_js(js, ref ec)
+    var int has_ec = 0
+    if js.entry != u8 0 then
+      has_ec = qpe_build_ctx_from_js(js, ref ec)
+    else if back != 0 and ve != null and ve.proto != null and proto_is_any_loop_hdr(ve.proto, ve.pc) != 0 then
+      var (arr u8 8) lk = zero
+      var (arr u8 8) li = zero
+      let n_in = qpe_collect_hdr_ins(ve.proto, ve.pc, lk, li)
+      if n_in > 0 then has_ec = qpe_build_loop_ctx_from_js(js, ve.pc, lk, li, n_in, ref ec) end
+    end
     var JitState vjs = undef; js_unpack(ref vjs, ve.snap)
     emit_edge_reconcile(js, ref vjs)
     let can_rev = loop_edge_can_tick_from(ve, g_jit.rec_ve, js, back)
     let is_vec = int ((ve.flags & u8 VE_IS_VEC) != u8 0)
     let is_fn  = int ((ve.flags & u8 VE_IS_ENTRY) != u8 0)
-    let use_cyc = int (ve.cycle_code != null and (is_fn != 0 or (is_vec != 0 and back == 0) or (is_vec == 0 and back != 0)))
+    let from_fused = int (g_jit.cur_proto != null and g_jit.cur_proto.pe_gen > u8 0)
+    let use_cyc = int (ve.cycle_code != null and not (is_fn != 0 and from_fused != 0) and (is_fn != 0 or is_vec == 0 or back == 0))
     let run_dst = select(use_cyc != 0, ve.cycle_code, ve.code)
     -- If `ve` already has `cycle_code` and we're NOT recording a newly-waking arm closing back into `ve`, jump straight in!
     if ve.cycle_code != null and (can_rev == 0 or g_jit.rec_ve == null) then
@@ -1490,7 +1641,8 @@ fun emit_edges () = c.within do
     var JitState vjs = undef; js_unpack(ref vjs, ve.snap)
     let is_vec = int ((ve.flags & u8 VE_IS_VEC) != u8 0)
     let is_fn  = int ((ve.flags & u8 VE_IS_ENTRY) != u8 0)
-    let use_cyc = int (ve.cycle_code != null and (is_fn != 0 or (is_vec != 0 and back == 0) or (is_vec == 0 and back != 0)))
+    let from_fused = int (g_jit.cur_proto != null and g_jit.cur_proto.pe_gen > u8 0)
+    let use_cyc = int (ve.cycle_code != null and not (is_fn != 0 and from_fused != 0) and (is_fn != 0 or is_vec == 0 or back == 0))
     let tc = select(use_cyc != 0, ve.cycle_code, ve.code)
     if needs_edge_reconcile(cur_js, ref vjs) == 0 then
       if out_rec_ve != null then out_rec_ve[0] = ve end
@@ -1533,10 +1685,11 @@ fun emit_edges () = c.within do
           var QPeCtx ectx = zero
           var u32 hpos = u32 0
           let want_cyc = int ((ve.flags & u8 VE_IS_ENTRY) != u8 0 and ve.cycle_code == null and
-                              int (ve.loop_ver) < LOOP_MAX_VER and pe_budget != 0 and
+                              int (ve.loop_ver) < LOOP_MAX_VER and pe_budget != 0 and jit_tier == 0 and
                               jit_nocycle == 0 and jit_nofacts == 0 and jit_profile == 0 and
                               g_multithreaded == 0 and is_lazy() != 0 and qbin_is_recording() == 0 and
-                              qpe_build_ctx_from_js(key, ref ectx) != 0 and
+                              not (g_jit.cur_proto != null and g_jit.cur_proto.pe_gen > u8 0) and
+                              qpe_build_fn_cycle_ctx(key, ref ectx) != 0 and
                               vstack_lookup_cycle(ve.proto, ref ectx, ref hpos) != 0 and
                               tc == ve.code)
           if want_cyc != 0 then

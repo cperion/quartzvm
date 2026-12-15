@@ -1,0 +1,89 @@
+-- t168: Native QIR PE version-cycle fusion without @.interpret
+
+var g_sel = 0
+
+-- 1. Mutual closure tailcall (`ping <-> pong`)
+fun pong(n: int, f, g, acc: int): int =
+  if n <= 0 then return acc end
+  f(n - 1, f, g, acc + 1)
+end
+
+fun ping(n: int, f, g, acc: int): int =
+  if n <= 0 then return acc end
+  g(n - 1, f, g, acc + 2)
+end
+
+-- 2. Runtime-selected @.freeze table loop with early `return`
+fun make_prog(k: int) =
+  if k == 0 then @.freeze [ op = 1, a = 3, b = 2 ]
+  else @.freeze [ op = 2, a = 5, b = 1 ] end
+end
+
+fun eval_prog(prog, n: int, lim: int): int =
+  var s = 0
+  var i = 0
+  for i < n do
+    if prog.op == 1 then
+      s = s + prog.a + prog.b + i
+    else
+      s = s + prog.a - prog.b + i
+    end
+    if s > lim then return s end
+    i = i + 1
+  end
+  s
+end
+
+-- 3. Runtime-selected closure higher-order loop
+fun step_add(a: int, b: int): int = a + b + 1
+fun step_sub(a: int, b: int): int = a * 2 - b
+
+fun run_ho(cb, n: int): int =
+  var acc = 1
+  var i = 0
+  for i < n do
+    acc = cb(acc, i)
+    i = i + 1
+  end
+  acc
+end
+
+-- 4. Self-recursive non-tail call
+fun fib(n: int): int =
+  if n < 2 then n else fib(n - 1) + fib(n - 2) end
+end
+
+-- 5. Parallel loop-carried swap (`gcd` swap regression test)
+fun gcd(a0: int, b0: int): int =
+  var a = a0
+  var b = b0
+  for b != 0 do
+    let t = a % b
+    a = b
+    b = t
+  end
+  a
+end
+
+fun gcd_sum(n: int): int =
+  var acc = 0
+  var k = n
+  for k > 0 do
+    acc = acc + gcd(k, 1234567)
+    k = k - 1
+  end
+  acc
+end
+
+var tot = 0
+var j = 0
+for j < 12 do
+  g_sel = g_sel + 1
+  let p = make_prog (j % 2)
+  let cb = if j % 2 == 0 then step_add else step_sub end
+  tot = tot + eval_prog(p, 50, 200) + ping(20, ping, pong, 0) + run_ho(cb, 8)
+  j = j + 1
+end
+print tot
+print (fib 18)
+print (gcd_sum 2000)

@@ -702,14 +702,31 @@ fun emit_obs_builtins ot = c.within do
     hit
   end
 
+  fun with_obs_roots(rv, gpv) = fun body do
+    c.within do
+      let r0 = rv; let g0 = gpv
+      if r0 != null and g0 != null then
+        with_root r0 (fun _ do with_root g0 body end)
+      else if r0 != null then
+        with_root r0 body
+      else if g0 != null then
+        with_root g0 body
+      else
+        body []
+      end
+      nil
+    end
+  end
+
   static fun obs_check_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
     if n < 1 or not (is_str (a[0])) then vm_error "@.obs.check expects (path: str)" end
-    let path = cstr ((as_ptr ObjGrow (a[0])).data)
-    let g = grow_new(u8 GK_VAL, 8, null, r)
-    var (arr Val 2) pins = [ mk_ptr g, V_NIL ]
-    var GcRoots gr = [ regs = pins, mask = u32 3, fp = null, extent = u32 0, rawmask = u32 0, prev = r ]
-    with_lock (ref g_obs_mu):
-      let ms = ensure_mod(path, 0, lit(u32, "~0u"))
+    var (arr Val 2) pins = [ V_NIL, V_NIL ]
+    var GcRoots gr = [ regs = pins, mask = u32 3, fp = null, extent = u32 0, rawmask = u32 0, prev = null ]
+    with_obs_roots(r, ref gr):
+      let path = cstr ((as_ptr ObjGrow (a[0])).data)
+      pins[0] = mk_ptr (grow_new(u8 GK_VAL, 8, null, ref gr))
+      with_lock (ref g_obs_mu):
+        let ms = ensure_mod(path, 0, lit(u32, "~0u"))
       if ms != null then
         for i in range(i32 0, ms.diags.len) do
           let d = ref (ms.diags.data[i])
@@ -735,6 +752,7 @@ fun emit_obs_builtins ot = c.within do
           pins[1] = V_NIL
         end
       end
+      end
     end
     pins[0]
   end
@@ -743,14 +761,15 @@ fun emit_obs_builtins ot = c.within do
     if n < 3 or not (is_str (a[0])) or not (is_int (a[1])) or not (is_int (a[2])) then
       vm_error "@.obs.complete expects (path: str, line: int, col: int)"
     end
-    let path = cstr ((as_ptr ObjGrow (a[0])).data)
-    var u16 fid = u16 0
-    let off = obs_resolve_off(path, as_int (a[1]), as_int (a[2]), ref fid)
-    let g = grow_new(u8 GK_VAL, 8, null, r)
-    var (arr Val 2) pins = [ mk_ptr g, V_NIL ]
-    var GcRoots gr = [ regs = pins, mask = u32 3, fp = null, extent = u32 0, rawmask = u32 0, prev = r ]
-    with_lock (ref g_obs_mu):
-      let ms = ensure_mod(path, 1, off)
+    var (arr Val 2) pins = [ V_NIL, V_NIL ]
+    var GcRoots gr = [ regs = pins, mask = u32 3, fp = null, extent = u32 0, rawmask = u32 0, prev = null ]
+    with_obs_roots(r, ref gr):
+      let path = cstr ((as_ptr ObjGrow (a[0])).data)
+      var u16 fid = u16 0
+      let off = obs_resolve_off(path, as_int (a[1]), as_int (a[2]), ref fid)
+      pins[0] = mk_ptr (grow_new(u8 GK_VAL, 8, null, ref gr))
+      with_lock (ref g_obs_mu):
+        let ms = ensure_mod(path, 1, off)
       if ms != null then
         var u32 best_dist = lit(u32, "~0u")
         var u64 best_hsp  = u64 0
@@ -849,6 +868,7 @@ fun emit_obs_builtins ot = c.within do
           end
         end
       end
+      end
     end
     pins[0]
   end
@@ -857,13 +877,14 @@ fun emit_obs_builtins ot = c.within do
     if n < 3 or not (is_str (a[0])) or not (is_int (a[1])) or not (is_int (a[2])) then
       vm_error "@.obs.hover expects (path: str, line: int, col: int)"
     end
-    let path = cstr ((as_ptr ObjGrow (a[0])).data)
-    var u16 fid = u16 0
-    let off = obs_resolve_off(path, as_int (a[1]), as_int (a[2]), ref fid)
     var (arr Val 1) pins = [ V_NIL ]
-    var GcRoots gr = [ regs = pins, mask = u32 1, fp = null, extent = u32 0, rawmask = u32 0, prev = r ]
-    with_lock (ref g_obs_mu):
-      let ms = ensure_mod(path, 0, lit(u32, "~0u"))
+    var GcRoots gr = [ regs = pins, mask = u32 1, fp = null, extent = u32 0, rawmask = u32 0, prev = null ]
+    with_obs_roots(r, ref gr):
+      let path = cstr ((as_ptr ObjGrow (a[0])).data)
+      var u16 fid = u16 0
+      let off = obs_resolve_off(path, as_int (a[1]), as_int (a[2]), ref fid)
+      with_lock (ref g_obs_mu):
+        let ms = ensure_mod(path, 0, lit(u32, "~0u"))
       if ms != null then
         var i32 best_fi = -1; var u32 best_len = lit(u32, "~0u"); var int best_htv = -1
         for i in range(i32 0, ms.facts.len) do
@@ -931,6 +952,7 @@ fun emit_obs_builtins ot = c.within do
           span_pos_fields(t, hsp, 0, ref gr)
         end
       end
+      end
     end
     pins[0]
   end
@@ -939,13 +961,14 @@ fun emit_obs_builtins ot = c.within do
     if n < 3 or not (is_str (a[0])) or not (is_int (a[1])) or not (is_int (a[2])) then
       vm_error "@.obs.goto_def expects (path: str, line: int, col: int)"
     end
-    let path = cstr ((as_ptr ObjGrow (a[0])).data)
-    var u16 fid = u16 0
-    let off = obs_resolve_off(path, as_int (a[1]), as_int (a[2]), ref fid)
     var (arr Val 1) pins = [ V_NIL ]
-    var GcRoots gr = [ regs = pins, mask = u32 1, fp = null, extent = u32 0, rawmask = u32 0, prev = r ]
-    with_lock (ref g_obs_mu):
-      let ms = ensure_mod(path, 0, lit(u32, "~0u"))
+    var GcRoots gr = [ regs = pins, mask = u32 1, fp = null, extent = u32 0, rawmask = u32 0, prev = null ]
+    with_obs_roots(r, ref gr):
+      let path = cstr ((as_ptr ObjGrow (a[0])).data)
+      var u16 fid = u16 0
+      let off = obs_resolve_off(path, as_int (a[1]), as_int (a[2]), ref fid)
+      with_lock (ref g_obs_mu):
+        let ms = ensure_mod(path, 0, lit(u32, "~0u"))
       if ms != null then
         var i32 best = -1; var u32 best_len = lit(u32, "~0u")
         for i in range(i32 0, ms.refs.len) do
@@ -960,6 +983,7 @@ fun emit_obs_builtins ot = c.within do
           span_pos_fields(t, ms.refs.data[best].def_span, 0, ref gr)
         end
       end
+      end
     end
     pins[0]
   end
@@ -968,14 +992,15 @@ fun emit_obs_builtins ot = c.within do
     if n < 3 or not (is_str (a[0])) or not (is_int (a[1])) or not (is_int (a[2])) then
       vm_error "@.obs.references expects (path: str, line: int, col: int)"
     end
-    let path = cstr ((as_ptr ObjGrow (a[0])).data)
-    var u16 fid = u16 0
-    let off = obs_resolve_off(path, as_int (a[1]), as_int (a[2]), ref fid)
-    let g = grow_new(u8 GK_VAL, 8, null, r)
-    var (arr Val 2) pins = [ mk_ptr g, V_NIL ]
-    var GcRoots gr = [ regs = pins, mask = u32 3, fp = null, extent = u32 0, rawmask = u32 0, prev = r ]
-    with_lock (ref g_obs_mu):
-      let ms = ensure_mod(path, 0, lit(u32, "~0u"))
+    var (arr Val 2) pins = [ V_NIL, V_NIL ]
+    var GcRoots gr = [ regs = pins, mask = u32 3, fp = null, extent = u32 0, rawmask = u32 0, prev = null ]
+    with_obs_roots(r, ref gr):
+      let path = cstr ((as_ptr ObjGrow (a[0])).data)
+      var u16 fid = u16 0
+      let off = obs_resolve_off(path, as_int (a[1]), as_int (a[2]), ref fid)
+      pins[0] = mk_ptr (grow_new(u8 GK_VAL, 8, null, ref gr))
+      with_lock (ref g_obs_mu):
+        let ms = ensure_mod(path, 0, lit(u32, "~0u"))
       if ms != null then
         var u64 target = u64 0; var u32 best_len = lit(u32, "~0u")
         for i in range(i32 0, ms.refs.len) do
@@ -1016,18 +1041,20 @@ fun emit_obs_builtins ot = c.within do
           end
         end
       end
+      end
     end
     pins[0]
   end
 
   static fun obs_symbols_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
     if n < 1 or not (is_str (a[0])) then vm_error "@.obs.symbols expects (path: str)" end
-    let path = cstr ((as_ptr ObjGrow (a[0])).data)
-    let g = grow_new(u8 GK_VAL, 8, null, r)
-    var (arr Val 2) pins = [ mk_ptr g, V_NIL ]
-    var GcRoots gr = [ regs = pins, mask = u32 3, fp = null, extent = u32 0, rawmask = u32 0, prev = r ]
-    with_lock (ref g_obs_mu):
-      let ms = ensure_mod(path, 0, lit(u32, "~0u"))
+    var (arr Val 2) pins = [ V_NIL, V_NIL ]
+    var GcRoots gr = [ regs = pins, mask = u32 3, fp = null, extent = u32 0, rawmask = u32 0, prev = null ]
+    with_obs_roots(r, ref gr):
+      let path = cstr ((as_ptr ObjGrow (a[0])).data)
+      pins[0] = mk_ptr (grow_new(u8 GK_VAL, 8, null, ref gr))
+      with_lock (ref g_obs_mu):
+        let ms = ensure_mod(path, 0, lit(u32, "~0u"))
       if ms != null then
         for i in range(i32 0, ms.symbols.len) do
           let s = ref (ms.symbols.data[i])
@@ -1055,6 +1082,7 @@ fun emit_obs_builtins ot = c.within do
           grow_push_raw(pins[0], pins[1], ref gr); pins[1] = V_NIL
         end
       end
+      end
     end
     pins[0]
   end
@@ -1063,15 +1091,16 @@ fun emit_obs_builtins ot = c.within do
     if n < 3 or not (is_str (a[0])) or not (is_int (a[1])) or not (is_int (a[2])) then
       vm_error "@.obs.inlay_hints expects (path: str, lo_line: int, hi_line: int)"
     end
-    let path = cstr ((as_ptr ObjGrow (a[0])).data)
-    let lo_ln = u32 (select(as_int (a[1]) > 0, as_int (a[1]), 1))
-    let hi_ln = u32 (select(as_int (a[2]) > 0, as_int (a[2]), 1000000))
-    var u16 fid = src_intern_path path
-    let g = grow_new(u8 GK_VAL, 8, null, r)
-    var (arr Val 2) pins = [ mk_ptr g, V_NIL ]
-    var GcRoots gr = [ regs = pins, mask = u32 3, fp = null, extent = u32 0, rawmask = u32 0, prev = r ]
-    with_lock (ref g_obs_mu):
-      let ms = ensure_mod(path, 0, lit(u32, "~0u"))
+    var (arr Val 2) pins = [ V_NIL, V_NIL ]
+    var GcRoots gr = [ regs = pins, mask = u32 3, fp = null, extent = u32 0, rawmask = u32 0, prev = null ]
+    with_obs_roots(r, ref gr):
+      let path = cstr ((as_ptr ObjGrow (a[0])).data)
+      let lo_ln = u32 (select(as_int (a[1]) > 0, as_int (a[1]), 1))
+      let hi_ln = u32 (select(as_int (a[2]) > 0, as_int (a[2]), 1000000))
+      var u16 fid = src_intern_path path
+      pins[0] = mk_ptr (grow_new(u8 GK_VAL, 8, null, ref gr))
+      with_lock (ref g_obs_mu):
+        let ms = ensure_mod(path, 0, lit(u32, "~0u"))
       if fid == u16 0 then fid = src_intern_path path end
       if ms != null then
         scoped S0:
@@ -1113,17 +1142,19 @@ fun emit_obs_builtins ot = c.within do
           end
         end
       end
+      end
     end
     pins[0]
   end
 
   static fun obs_workspace_symbols_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    let q = select(n >= 1 and is_str (a[0]), cstr ((as_ptr ObjGrow (a[0])).data), cstr "")
-    let g = grow_new(u8 GK_VAL, 8, null, r)
-    var (arr Val 2) pins = [ mk_ptr g, V_NIL ]
-    var GcRoots gr = [ regs = pins, mask = u32 3, fp = null, extent = u32 0, rawmask = u32 0, prev = r ]
-    with_lock (ref g_obs_mu):
-      scoped S0:
+    var (arr Val 2) pins = [ V_NIL, V_NIL ]
+    var GcRoots gr = [ regs = pins, mask = u32 3, fp = null, extent = u32 0, rawmask = u32 0, prev = null ]
+    with_obs_roots(r, ref gr):
+      let q = select(n >= 1 and is_str (a[0]), cstr ((as_ptr ObjGrow (a[0])).data), cstr "")
+      pins[0] = mk_ptr (grow_new(u8 GK_VAL, 8, null, ref gr))
+      with_lock (ref g_obs_mu):
+        scoped S0:
         var seen_sp = grow_on S0 ObsDepVec 32
         for mi in range(i32 0, g_obs.mods.len) do
           let m = ref (g_obs.mods.data[mi])
@@ -1150,26 +1181,35 @@ fun emit_obs_builtins ot = c.within do
           end
         end
       end
+      end
     end
     pins[0]
   end
 
   static fun obs_stats_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    raw.stmt "(void)a; (void)n; (void)r;"
-    let t = table_new_unrooted ()
-    vm_set_field(t, "top_hits",   mk_int (i32 (g_obs.top_hits)))
-    vm_set_field(t, "top_misses", mk_int (i32 (g_obs.top_misses)))
-    vm_set_field(t, "fn_hits",    mk_int (i32 (g_obs.fn_hits)))
-    vm_set_field(t, "fn_misses",  mk_int (i32 (g_obs.fn_misses)))
-    mk_ptr t
+    raw.stmt "(void)a; (void)n;"
+    var (arr Val 1) pins = [ V_NIL ]
+    var GcRoots gr = [ regs = pins, mask = u32 1, fp = null, extent = u32 0, rawmask = u32 0, prev = null ]
+    with_obs_roots(r, ref gr):
+      let t = table_new_unrooted (); pins[0] = mk_ptr t
+      vm_set_field(t, "top_hits",   mk_int (i32 (g_obs.top_hits)))
+      vm_set_field(t, "top_misses", mk_int (i32 (g_obs.top_misses)))
+      vm_set_field(t, "fn_hits",    mk_int (i32 (g_obs.fn_hits)))
+      vm_set_field(t, "fn_misses",  mk_int (i32 (g_obs.fn_misses)))
+    end
+    pins[0]
   end
 
   static fun obs_jit_shapes_fn(a: ptr Val, n: int, r: ptr GcRoots): Val =
     raw.stmt "(void)a; (void)n;"
-    let g = grow_new(u8 GK_VAL, 8, null, r)
-    let gv = mk_ptr g
-    jit_dump_shapes(gv, r)
-    gv
+    var (arr Val 1) pins = [ V_NIL ]
+    var GcRoots gr = [ regs = pins, mask = u32 1, fp = null, extent = u32 0, rawmask = u32 0, prev = null ]
+    with_obs_roots(r, ref gr):
+      let g = grow_new(u8 GK_VAL, 8, null, ref gr)
+      pins[0] = mk_ptr g
+      jit_dump_shapes(pins[0], ref gr)
+    end
+    pins[0]
   end
 
   fun reg_builtins tbl prefix specs =

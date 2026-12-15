@@ -2990,6 +2990,8 @@ fun emit_ops () = c.within do
   end
 
   static fun compile(js: ptr JitState, peek: ptr (const Val), peek_fp: ptr (const Val), peek_fregs: ptr (const f64), force_dbl: int): void =
+    let saved_cp = g_jit.cur_proto
+    g_jit.cur_proto = js.proto
     var Ctx C = zero; let c = ref C
     c.js = js; c.peek = peek; c.peek_fp = peek_fp; c.peek_fregs = peek_fregs
     c.force_dbl = force_dbl & 1; c.force_generic = (force_dbl >> 1) & 1; c.block_start = 1
@@ -3016,5 +3018,6 @@ fun emit_ops () = c.within do
     end
     ubuf_flush ()
     g_jit.cur_frames_n = u8 0
+    g_jit.cur_proto = saved_cp
   end
 end

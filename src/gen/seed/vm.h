@@ -41,6 +41,171 @@ struct Ins {
   int32_t a;
   int len;
 };
+enum {
+  Q_IF = 0,
+  Q_LOOP = 1,
+  Q_BLOCK = 2,
+  Q_SCOPE = 3,
+  Q_SCOPE_END = 4,
+  Q_BREAK = 5,
+  Q_CONT = 6,
+  Q_RET = 7,
+  Q_RET_PASS = 8,
+  Q_LIT = 9,
+  Q_INT = 10,
+  Q_CONST = 11,
+  Q_MOV = 12,
+  Q_BIN = 13,
+  Q_BINI = 14,
+  Q_UN = 15,
+  Q_CALL_S = 16,
+  Q_CALL = 17,
+  Q_TAIL_S = 18,
+  Q_TAIL = 19,
+  Q_GETG = 20,
+  Q_SETG = 21,
+  Q_GETU = 22,
+  Q_NEWCLO = 23,
+  Q_NEWOBJ = 24,
+  Q_GETF = 25,
+  Q_SETF = 26,
+  Q_NEWGROW = 27,
+  Q_GETI = 28,
+  Q_SETI = 29,
+  Q_PUSH = 30,
+  Q_CHECK = 31,
+  Q_IS = 32,
+  Q_ITER = 33,
+  Q_NRETS = 34,
+  Q_HOLE = 35,
+  Q_PRINT = 36,
+  QIR_OP_COUNT = 37
+};
+#define Q_NO_SLOT ((uint16_t)0xFFFFu)
+#define Q_END     ((uint32_t)0xFFFFFFFFu)
+enum {
+  QLIT_NIL = 0,
+  QLIT_FALSE = 1,
+  QLIT_TRUE = 2
+};
+enum {
+  QSC_HEAP = 0,
+  QSC_S0 = 1,
+  QSC_S1 = 2
+};
+enum {
+  QLF_NONE = 0,
+  QLF_COUNTED = 1
+};
+enum {
+  QBK_IF = 1,
+  QBK_LOOP = 2,
+  QBK_SCOPE = 3,
+  QBK_BLOCK = 4
+};
+enum {
+  QF_CTRL = 1,
+  QF_TERM = 2,
+  QF_WRITES_DST = 4,
+  QF_WRITES_MULTI = 8,
+  QF_DST_OPT = 16,
+  QF_A_SLOT = 32,
+  QF_B_SLOT = 64,
+  QF_C_SLOT = 128,
+  QF_USES_ARGS = 256,
+  QF_C_CONST = 512,
+  QF_C_GLOBAL = 1024,
+  QF_C_SYM = 2048,
+  QF_A_UPV = 4096,
+  QF_B_DST_OPT = 8192
+};
+enum {
+  PQIR_HAS_LOOP = 1,
+  PQIR_HAS_GREEN = 2,
+  PQIR_THREADED = 4
+};
+enum {
+  QCTX_TOP = 0,
+  QCTX_TAG = 1,
+  QCTX_GREEN_CONST = 2,
+  QCTX_CLO = 3,
+  QCTX_SHAPE = 4,
+  QCTX_GROW = 5
+};
+#define QPE_MAX_CTX_SLOTS 16
+#define QPE_MAX_CTX_UPVS  16
+typedef struct QirNode QirNode;
+struct QirNode {
+  uint8_t op;
+  uint8_t flags;
+  uint16_t dst;
+  uint16_t a;
+  uint16_t b;
+  uint32_t c;
+  uint32_t next;
+};
+_Static_assert(sizeof(QirNode) == 16, "QirNode must be 16 bytes");
+typedef struct QirInfo QirInfo;
+struct QirInfo {
+  const char *name;
+  uint16_t flags;
+  uint16_t _pad;
+};
+typedef struct QBuilder QBuilder;
+struct QBuilder {
+  QirNode *nodes;
+  uint64_t *spans;
+  uint32_t nnodes;
+  uint32_t cap_nodes;
+  uint16_t *args;
+  uint32_t nargs;
+  uint32_t cap_args;
+  uint16_t nslots;
+  uint16_t nloops;
+  uint16_t ctrl_depth;
+  uint16_t scope_depth;
+  uint16_t brk_depth;
+  uint16_t _pad;
+  uint32_t ctrl_id[256];
+  uint8_t ctrl_kind[256];
+  uint32_t brk_id[256];
+  uint8_t brk_is_loop[256];
+  uint16_t brk_sdepth[256];
+  uint16_t scope_mark[256];
+  uint8_t scope_sid[256];
+};
+typedef struct ProtoQir ProtoQir;
+struct ProtoQir {
+  QirNode *nodes;
+  uint16_t *args;
+  uint64_t *spans;
+  Val *consts;
+  uint32_t nconsts;
+  uint32_t nnodes;
+  uint32_t nargs_pool;
+  uint16_t nslots;
+  uint16_t nfixed;
+  uint8_t nparams;
+  uint8_t flags;
+};
+typedef struct QPeGuardSpec QPeGuardSpec;
+struct QPeGuardSpec {
+  uint8_t kind;
+  uint8_t _pad0;
+  uint16_t slot;
+  uint32_t shape;
+  Val kval;
+};
+enum { QGS_EQ_CONST = 1, QGS_IS_PRIM = 2 };
+typedef struct QPeBudget QPeBudget;
+struct QPeBudget {
+  int32_t max_nodes;
+  int32_t inline_depth;
+  int32_t unroll_limit;
+  int32_t ver_cap;
+  int32_t call_steps;
+  int32_t stack_cap;
+};
 enum { SYMC_LEADER = 0x80000000u };
 enum { HOLE_ERR = 0, HOLE_DOT = 1, HOLE_COLON = 2, HOLE_SCOPE = 3 };
 enum { SEV_ERR = 1, SEV_WARN = 2, SEV_INFO = 3, SEV_HINT = 4 };
@@ -121,10 +286,43 @@ struct Proto {
   uint8_t over;
   ProtoDbg *dbg;
   uint8_t *clo_live;
-  SymCode *sym;
+  uint8_t *lmark;
+  ProtoQir *qir;
+  void *qpe_cache;
   SymCode *svm;
   uint8_t pure;
+  uint8_t pe_gen;
   int32_t arena_id;
+};
+typedef struct QPeCtxSlot QPeCtxSlot;
+struct QPeCtxSlot {
+  uint8_t kind;
+  uint8_t tag;
+  uint8_t aux8;
+  uint8_t _pad;
+  uint32_t shape;
+  Val val;
+  Proto *proto;
+};
+typedef struct QPeCtx QPeCtx;
+struct QPeCtx {
+  uint64_t hash;
+  uint8_t nslots;
+  uint8_t nupv;
+  uint8_t has_green;
+  uint8_t _pad;
+  uint32_t hdr_pc;
+  QPeCtxSlot slots[16];
+  QPeCtxSlot upvs[16];
+};
+typedef struct QVerFrame QVerFrame;
+struct QVerFrame {
+  Proto *proto;
+  void *ve;
+  QPeCtx *ctx;
+  uint64_t ctx_hash;
+  uint8_t fused;
+  uint8_t _pad[7];
 };
 typedef struct Diag Diag;
 struct Diag {
@@ -251,6 +449,7 @@ struct PbItem {
   uint32_t pos;
   uint64_t span;
   uint64_t gen_span;
+  int lm;
 };
 typedef struct MetaObj MetaObj;
 struct MetaObj {
@@ -348,6 +547,7 @@ struct CatchFrame {
 };
 
 
+extern const QirInfo qir_info[QIR_OP_COUNT];
 extern Val g_globals[MAX_GLOBALS];
 extern Program *g_prog;
 extern Val data_stack[DATA_STACK_SLOTS];
@@ -364,7 +564,11 @@ extern int gc_enabled;
 extern int gc_stress;
 extern GcStats gc_stats;
 extern void (*g_gc_extra_roots)(void (*)(Val));
+extern void (*g_gc_jit_roots)(void (*)(Val));
 extern HookCallFn g_hook_call;
+extern __thread int t_hook_forbid;
+extern __thread int t_hook_blocked;
+extern __thread HookCallFn t_hook_call;
 extern ObjTable *g_string_meta;
 extern uint32_t g_string_class;
 extern ObjTable *g_grow_ns;
@@ -383,11 +587,13 @@ extern int svm_on;
 extern int jit_nofacts;
 extern int jit_nosuper;
 extern int jit_novec;
+extern int jit_nocycle;
 extern int jit_profile;
 extern int jit_trace;
 extern int jit_tier;
 extern int jit_ready;
 extern int jit_self_inline;
+extern int jit_inline_budget;
 extern int jit_cap;
 extern int jit_sbbv;
 extern int jit_sbbv_limit;
@@ -395,8 +601,7 @@ extern int jit_aot_strict;
 extern int lang_nope;
 extern int lang_check_mode;
 extern int diag_pretty;
-extern int sym_pe_budget;
-extern int sym_pe_rec;
+extern int pe_budget;
 extern uint8_t bc_base[256];
 void bc_init(void);
 void bc_verify_proto(Proto *, uint32_t);
@@ -418,10 +623,13 @@ int vm_vals_eq(Val, Val, GcRoots *);
 Val table_get(ObjTable *, uint32_t);
 void table_set_slot(Val *, uint32_t, Val, Val *, Val *, uint32_t, uint32_t);
 void table_set_raw(Val *, uint32_t, Val, GcRoots *);
+void table_set_rooted(Val *, uint32_t, Val, GcRoots *);
 ObjClosure *closure_new(Proto *);
 ObjClosure *closure_new_upv(Proto *);
 ObjTable *table_new_unrooted(void);
 int shape_is_sealed(uint32_t);
+int shape_has_sealed(uint32_t);
+uint32_t shape_freeze(uint32_t);
 int shape_sealed_ok(uint32_t, ObjTable *);
 Val vm_call_closure(ObjClosure *, const Val *, int, GcRoots *);
 Val vm_call_actor(ObjActor *, const Val *, int, GcRoots *);
@@ -500,6 +708,7 @@ ObjGrow *grow_from_str(const char *, uint32_t, GcRoots *);
 ObjGrow *grow_from_str_on(int, const char *, uint32_t, GcRoots *);
 void grow_reserve(ObjGrow *, uint32_t, GcRoots *);
 void grow_widen(ObjGrow *, uint8_t, GcRoots *);
+void grow_check_mut(ObjGrow *);
 Val grow_concat_raw(Val, Val, GcRoots *);
 Val grow_concat_on(int, Val, Val, GcRoots *);
 Val grow_geti_raw(Val, Val, GcRoots *);
@@ -528,6 +737,9 @@ Val ab_c_ptr_add(Val *, int, GcRoots *);
 Val io_append_fn(Val *, int, GcRoots *);
 Val str_at_eq(Val *, int, GcRoots *);
 Val vm_apply_builtin(Val *, int, GcRoots *);
+Val vm_freeze_builtin(Val *, int, GcRoots *);
+Val vm_interpret_builtin(Val *, int, GcRoots *);
+Val vm_stable_builtin(Val *, int, GcRoots *);
 Val meta_of_fn(Val *, int, GcRoots *);
 Val vm_arity_fn(Val *, int, GcRoots *);
 Val str_at_ne(Val *, int, GcRoots *);
@@ -546,6 +758,7 @@ void asm_fn_op(int, int, int32_t);
 void asm_fn_opr(int, int, int, int32_t);
 void asm_fn_jmp(int, int, int);
 void asm_fn_bind(int, int);
+void asm_fn_jmp_back(int, int, int);
 uint32_t asm_fn_const_val(int, Val);
 uint32_t asm_fn_const_fn(int, const char *);
 int asm_fn_reopen(Proto *);
@@ -553,11 +766,11 @@ Proto *asm_fn_proto(int);
 int asm_fn_of(Proto *);
 int asm_fn_nconsts(int);
 Val asm_fn_const_at(int, int);
-int asm_fn_uses_global(int, uint32_t);
+int asm_fn_nitems(int);
+int asm_fn_item_global(int, int);
 void asm_drop_proto(Proto *);
-int asm_fn_mark(int);
-void asm_fn_rewind(int, int);
 Proto *asm_fn_finish(int, int);
+void asm_fn_jmp_lm(int, int, int, int);
 void asm_dump(Program *, FILE *);
 Proto *asm_text(const char *);
 void asm_prelude(const char *);
@@ -571,6 +784,9 @@ uint64_t asm_get_span(void);
 void asm_set_gen_span(uint64_t);
 uint64_t asm_get_gen_span(void);
 void asm_fn_set_dbg(int, uint64_t, uint32_t, LocalDbg *, int);
+void asm_fn_update_locals(int, LocalDbg *, int);
+Proto *asm_fn_seal_qir(int, uint64_t, uint32_t, LocalDbg *, int);
+const char *asm_fn_name(int);
 uint16_t src_from_mem(const char *, const char *, uint32_t, int);
 uint16_t src_load_disk(const char *);
 uint16_t src_intern_path(const char *);
@@ -618,12 +834,12 @@ void obs_set_mod_env_fp(uint32_t, uint64_t);
 uint64_t obs_get_mod_env_fp(uint32_t);
 void obs_set_field_fp(uintptr_t, uint32_t, uint64_t);
 void jit_dump_shapes(Val, GcRoots *);
-int sym_check_obs(Program *, uint16_t);
+int qir_pe_check_obs(Program *, uint16_t);
 int svm_pc_of_ip(const Proto *, uintptr_t, uint32_t *);
 int jit_resolve_frame(const void *, int *, uintptr_t, const Proto *, FrameLoc *, int);
 const char *vm_last_error(void);
-int sym_check(Program *);
-int sym_active_trace(FrameLoc *, int);
+int qir_pe_check(Program *);
+int qir_pe_active_trace(FrameLoc *, int);
 int asm_find_global(const char *);
 uint32_t asm_add_global(const char *, int);
 int asm_nfns(void);
@@ -647,10 +863,20 @@ uint64_t asm_prelude_hash(void);
 void asm_run_prelude_qasm(void);
 Proto *asm_alloc_proto(void);
 uint32_t asm_alloc_global(const char *, int, int);
+int asm_fn_open_private(const char *, int, int, int, int);
+int asm_fn_open_fresh(const char *, int, int, int, int);
+void asm_fn_discard_private(int);
+Proto *asm_fn_link_private(int, int);
+int asm_fn_is_private(int);
+uint8_t asm_fn_nupv(int);
+void asm_fn_visit_lits(int, void (*)(Val));
+Val *asm_fn_copy_lits(int, uint32_t *);
+void asm_proto_free_private(Proto *);
+Proto *asm_proto_publish(Proto *);
 Program *lang_load(const char *, FILE *);
+void lang_init_runtime(void);
 void vm_set_args(int, char **);
 void *svm_thread(Proto *);
-SymCode *svm_thread_sym(Proto *);
 void svm_load(Program *);
 void *svm_patch_resolve(Proto *, uint32_t, Val *, Val *);
 ObjTable *micro_init(void);
@@ -679,10 +905,13 @@ Val vm_union_fn(Val *, int, GcRoots *);
 ObjClosure *vm_mk_builtin(const char *, int, BuiltinFn, int);
 Proto **vm_builtin_protos(int *);
 int ffi_parse_clayout_c(const char *, uint32_t *, uint8_t *, uint32_t *, uint32_t *, int);
-void sym_run(Program *);
-void sym_run_chunk(Proto *, int);
-void *sym_nl_save(void);
-void sym_nl_restore(void *);
+void qir_pe_program(Program *);
+ProtoQir *qir_pe_proto_qir(Proto *, int);
+ProtoQir *qir_pe_proto_qir_fid(Proto *, int, int);
+int qir_bind_wordcode(Proto *, QBuilder *);
+ProtoQir *qir_specialize_wordcode(Proto *, int);
+Proto *qir_compose_guarded_gen(Proto *, const ProtoQir *, const ProtoQir *, const QPeGuardSpec *, int, int, QPeBudget);
+void qir_pe_chunk(Proto *, int);
 void *vm_nl_mark(void);
 void vm_nl_reset(void *);
 void vm_set_field(ObjTable *, const char *, Val);
@@ -692,6 +921,8 @@ void jit_lock(void);
 void jit_unlock(void);
 void jit_load(Program *);
 void jit_attach_proto(Proto *);
+Proto *jit_install_candidate(Proto *, const QPeCtx *, Proto *, int);
+Proto *jit_install_candidate_locked(Proto *, const QPeCtx *, Proto *, int);
 Val jit_run(Program *);
 Val jit_run_closure(ObjClosure *, const Val *, int);
 uint8_t *jit_emit_raw(int, int, const uint64_t *, Site *, Site *);
@@ -706,14 +937,58 @@ int qbin_try_load_prelude(void);
 ObjClosure *qbin_load_file(const char *, Program **, char *, size_t);
 Val qbin_loadbin_fn(Val *, int, GcRoots *);
 Val qbin_savebin_fn(Val *, int, GcRoots *);
+void qir_b_init(QBuilder *, uint16_t);
+void qir_b_free(QBuilder *);
+uint32_t qir_b_emit(QBuilder *, uint8_t, uint8_t, uint16_t, uint16_t, uint16_t, uint32_t);
+uint16_t qir_b_push_args(QBuilder *, const uint16_t *, uint16_t);
+uint32_t qir_b_begin_if(QBuilder *, uint16_t);
+void qir_b_else(QBuilder *, uint32_t);
+void qir_b_end_if(QBuilder *, uint32_t);
+uint32_t qir_b_begin_loop(QBuilder *, uint8_t);
+void qir_b_end_loop(QBuilder *, uint32_t);
+uint32_t qir_b_begin_block(QBuilder *);
+void qir_b_end_block(QBuilder *, uint32_t);
+uint32_t qir_b_emit_break(QBuilder *, uint16_t);
+uint32_t qir_b_emit_cont(QBuilder *, uint16_t);
+uint32_t qir_b_emit_break_to(QBuilder *, uint16_t);
+uint32_t qir_b_emit_cont_to(QBuilder *, uint16_t);
+uint32_t qir_b_emit_ret(QBuilder *, const uint16_t *, uint16_t);
+uint32_t qir_b_emit_ret_pass(QBuilder *);
+uint32_t qir_b_emit_tail_s(QBuilder *, const uint16_t *, uint16_t, uint32_t);
+uint32_t qir_b_emit_tail(QBuilder *, const uint16_t *, uint16_t, uint16_t);
+uint32_t qir_b_begin_scope(QBuilder *, uint8_t, uint16_t);
+void qir_b_end_scope(QBuilder *, uint32_t);
+int qir_thread_next(QBuilder *);
+int qir_verify(const QBuilder *, uint32_t, uint8_t, uint32_t, char *, size_t);
+void qir_dump(const QBuilder *, const char *, uint8_t, FILE *);
+ProtoQir *qir_detach_proto(QBuilder *, uint8_t, uint16_t, const Val *, uint32_t);
+void qir_free_proto(ProtoQir *);
+int qir_mark_counted(QBuilder *);
+QPeBudget qir_budget_from(int);
+Proto *qir_lower_qb(int, int, QBuilder *, const uint8_t *, uint64_t, LocalDbg *, int);
+Proto *qir_fuse_cycle(Proto *, const QPeCtx *, const QVerFrame *, uint32_t, uint32_t, QPeBudget);
+Proto *qir_fuse_loop_cont(Proto *, uint32_t, const QPeCtx *, const uint8_t *, const uint8_t *, int, QPeBudget);
+int qpe_ctx_eq(const QPeCtx *, const QPeCtx *);
+Proto *qpe_cache_lookup(Proto *, const QPeCtx *);
+int qpe_cache_len(Proto *);
+void qpe_cache_insert(Proto *, const QPeCtx *, Proto *, int);
+void qpe_cache_visit_roots(Proto *, void (*)(Val));
+void qpe_set_fail_stage(int);
+int qpe_get_fail_stage(void);
+int qir_selftest(void);
 
 static inline Ins bc_decode(const uint16_t* code, uint32_t pc) {
-  Ins in; uint16_t w = code[pc]; int ext = -1; in.len = 1;
-  if ((w >> 8) == BC_EXT) { ext = w & 0xFF; w = code[pc + 1]; in.len = 2; }
+  Ins in; uint16_t w = code[pc]; uint32_t v = 0; uint8_t n = 0;
+  while ((w >> 8) == BC_EXT && n < 3) { v = (v << 8) | (uint32_t)(w & 0xFFu); n++; w = code[pc + n]; }
+  in.len = (uint8_t)(n + 1);
   int op = w >> 8; in.op = bc_base[op]; in.k = op - in.op;
-  int kind = bc_info[in.op].kind; uint32_t raw = w & 0xFF;
-  if (ext >= 0) { uint32_t v = ((uint32_t)ext << 8) | raw; in.a = (kind == ARG_I || kind == ARG_J) ? (int16_t)v : (int32_t)v; }
-  else in.a = (kind == ARG_I || kind == ARG_J) ? (int8_t)raw : (int32_t)raw;
+  int kind = bc_info[in.op].kind; v = (v << 8) | (uint32_t)(w & 0xFFu);
+  if (kind == ARG_I || kind == ARG_J) {
+    uint32_t sh = (uint32_t)(32 - 8 * in.len);
+    in.a = (int32_t)(v << sh) >> sh;
+  } else {
+    in.a = (int32_t)v;
+  }
   return in;
 }
 static inline uint32_t sym_of_prim(int p) {
@@ -721,5 +996,12 @@ static inline uint32_t sym_of_prim(int p) {
   if (p == PRIM_NOT)    return SYM_AT_NOT;
   if (p >= PRIM_MOD)    return (uint32_t)(SYM_AT_MOD + (p - PRIM_MOD));
   return (uint32_t)(SYM_AT_ADD + p);
+}
+static inline uint32_t qir_if_else(QirNode n) {
+  return ((uint32_t)n.dst << 16) | (uint32_t)n.b;
+}
+static inline void qir_if_set_else(QirNode* n, uint32_t eid) {
+  n->dst = (uint16_t)(eid >> 16);
+  n->b = (uint16_t)(eid & 0xFFFFu);
 }
 #endif

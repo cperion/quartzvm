@@ -60,6 +60,7 @@ static inline void *cstk_alloc(int id, size_t sz);
 static inline CStackMark cstk_mark(int id);
 static inline void cstk_rewind(int id, CStackMark m);
 __attribute__((format(printf, 3, 4))) __attribute__((noreturn)) static void vfail_fn(Proto *p, uint32_t pc, const char *fmt, ...);
+static void mark_loop_hdr(Proto *pv, uint32_t t, uint32_t pc);
 void bc_verify_proto(Proto *p, uint32_t nglobals);
 void bc_verify_slice(Proto *p, uint32_t start_pc, uint32_t nglobals, int is_loop_hdr);
 static inline VecU8 VecU8_new(int stk, int32_t cap);
@@ -144,6 +145,27 @@ __attribute__((format(printf, 3, 4))) __attribute__((noreturn)) static void vfai
   fputc(10, stderr);
   va_end(ap);
   exit(2);
+}
+
+static void mark_loop_hdr(Proto *pv, uint32_t t, uint32_t pc) {
+  int has_idx = 0;
+  uint32_t q = t;
+  while (q <= pc) {
+    Ins qins = bc_decode(pv->code, q);
+    int qcls = (int)bc_info[qins.op].cls;
+    if ((qcls == CLS_GETI) || (qcls == CLS_SETI) || (qcls == CLS_PUSH_NRETS)) {
+      has_idx = 1;
+      break;
+    }
+    q = q + (uint32_t)qins.len;
+  }
+  if (has_idx != 0) {
+    pv->leader[t] = (uint8_t)2;
+  } else {
+    if (pv->leader[t] < (uint8_t)2) {
+      pv->leader[t] = (uint8_t)3;
+    }
+  }
 }
 
 void bc_verify_proto(Proto *p, uint32_t nglobals) {
@@ -522,20 +544,7 @@ void bc_verify_proto(Proto *p, uint32_t nglobals) {
         if (sd != (uint8_t)0) {
           vfail_fn(pv_1, pc, "cross-slice jump with open scope");
         }
-        int has_idx = 0;
-        uint32_t q = (uint32_t)t;
-        while (q <= pc) {
-          Ins qins = bc_decode(pv_1->code, q);
-          int qcls = (int)bc_info[qins.op].cls;
-          if ((qcls == CLS_GETI) || (qcls == CLS_SETI) || (qcls == CLS_PUSH_NRETS)) {
-            has_idx = 1;
-            break;
-          }
-          q = q + (uint32_t)qins.len;
-        }
-        if (has_idx != 0) {
-          pv_1->leader[t] = (uint8_t)2;
-        }
+        mark_loop_hdr(pv_1, (uint32_t)t, pc);
         if ((cls == CLS_JF) || (cls == CLS_JT)) {
           succ[ns] = next;
           ns = ns + 1;
@@ -546,24 +555,7 @@ void bc_verify_proto(Proto *p, uint32_t nglobals) {
         }
         int is_back = (pv_1->lmark != NULL) ? (int)((pv_1->lmark[pc] & (uint8_t)LMARK_BACK) != (uint8_t)0) : (int)((uint32_t)t <= pc);
         if (is_back != 0) {
-          int has_idx = 0;
-          uint32_t q = (uint32_t)t;
-          while (q <= pc) {
-            Ins qins = bc_decode(pv_1->code, q);
-            int qcls = (int)bc_info[qins.op].cls;
-            if ((qcls == CLS_GETI) || (qcls == CLS_SETI) || (qcls == CLS_PUSH_NRETS)) {
-              has_idx = 1;
-              break;
-            }
-            q = q + (uint32_t)qins.len;
-          }
-          if (has_idx != 0) {
-            pv_1->leader[t] = (uint8_t)2;
-          } else {
-            if (pv_1->leader[t] == (uint8_t)0) {
-              pv_1->leader[t] = (uint8_t)1;
-            }
-          }
+          mark_loop_hdr(pv_1, (uint32_t)t, pc);
         } else {
           if (pv_1->leader[t] == (uint8_t)0) {
             pv_1->leader[t] = (uint8_t)1;
@@ -1181,20 +1173,7 @@ void bc_verify_slice(Proto *p, uint32_t start_pc, uint32_t nglobals, int is_loop
         if (sd != (uint8_t)0) {
           vfail_fn(pv, pc, "cross-slice jump with open scope");
         }
-        int has_idx = 0;
-        uint32_t q = (uint32_t)t;
-        while (q <= pc) {
-          Ins qins = bc_decode(pv->code, q);
-          int qcls = (int)bc_info[qins.op].cls;
-          if ((qcls == CLS_GETI) || (qcls == CLS_SETI) || (qcls == CLS_PUSH_NRETS)) {
-            has_idx = 1;
-            break;
-          }
-          q = q + (uint32_t)qins.len;
-        }
-        if (has_idx != 0) {
-          pv->leader[t] = (uint8_t)2;
-        }
+        mark_loop_hdr(pv, (uint32_t)t, pc);
         if ((cls == CLS_JF) || (cls == CLS_JT)) {
           succ[ns] = next;
           ns = ns + 1;
@@ -1205,24 +1184,7 @@ void bc_verify_slice(Proto *p, uint32_t start_pc, uint32_t nglobals, int is_loop
         }
         int is_back = (pv->lmark != NULL) ? (int)((pv->lmark[pc] & (uint8_t)LMARK_BACK) != (uint8_t)0) : (int)((uint32_t)t <= pc);
         if (is_back != 0) {
-          int has_idx = 0;
-          uint32_t q = (uint32_t)t;
-          while (q <= pc) {
-            Ins qins = bc_decode(pv->code, q);
-            int qcls = (int)bc_info[qins.op].cls;
-            if ((qcls == CLS_GETI) || (qcls == CLS_SETI) || (qcls == CLS_PUSH_NRETS)) {
-              has_idx = 1;
-              break;
-            }
-            q = q + (uint32_t)qins.len;
-          }
-          if (has_idx != 0) {
-            pv->leader[t] = (uint8_t)2;
-          } else {
-            if (pv->leader[t] == (uint8_t)0) {
-              pv->leader[t] = (uint8_t)1;
-            }
-          }
+          mark_loop_hdr(pv, (uint32_t)t, pc);
         } else {
           if (pv->leader[t] == (uint8_t)0) {
             pv->leader[t] = (uint8_t)1;

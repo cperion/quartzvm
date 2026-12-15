@@ -393,6 +393,7 @@ let T_QPeCtx = c.ext_struct("QPeCtx", [
   nupv      = c.u8,
   has_green = c.u8,
   _pad      = c.u8,
+  hdr_pc    = c.u32,
   slots     = c.arr T_QPeCtxSlot 16,
   upvs      = c.arr T_QPeCtxSlot 16
 ])
@@ -437,6 +438,7 @@ let PROTO_FIELDS = [
   [ name = "qpe_cache",   ty = c.ptr c.void ],
   [ name = "svm",         ty = c.ptr T_SymCode ],
   [ name = "pure",        ty = c.u8 ],
+  [ name = "pe_gen",      ty = c.u8 ],
   [ name = "arena_id",    ty = c.i32 ]
 ]
 for f in PROTO_FIELDS do T_Proto.fields:push f end
@@ -1228,6 +1230,7 @@ let VM_FNS_UPPER = [
   [ "qir_budget_from",   fun (c.int): T_QPeBudget ],
   [ "qir_lower_qb",      fun (c.int, c.int, c.ptr T_QBuilder, c.ptr (c.const c.u8), c.u64, c.ptr T_LocalDbg, c.int): c.ptr T_Proto ],
   [ "qir_fuse_cycle",    fun (c.ptr T_Proto, c.ptr (c.const T_QPeCtx), c.ptr (c.const T_QVerFrame), c.u32, c.u32, T_QPeBudget): c.ptr T_Proto ],
+  [ "qir_fuse_loop_cont", fun (c.ptr T_Proto, c.u32, c.ptr (c.const T_QPeCtx), c.ptr (c.const c.u8), c.ptr (c.const c.u8), c.int, T_QPeBudget): c.ptr T_Proto ],
   [ "qpe_ctx_eq",        fun (c.ptr (c.const T_QPeCtx), c.ptr (c.const T_QPeCtx)): c.int ],
   [ "qpe_cache_lookup",  fun (c.ptr T_Proto, c.ptr (c.const T_QPeCtx)): c.ptr T_Proto ],
   [ "qpe_cache_len",     fun (c.ptr T_Proto): c.int ],

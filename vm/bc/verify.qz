@@ -87,6 +87,21 @@ c.unit bc_verify = do
     nil
   end
 
+  static fun mark_loop_hdr(pv: ptr Proto, t: u32, pc: u32): void =
+    var int has_idx = 0
+    var u32 q = t
+    for q <= pc do
+      let qins = bc_decode(pv.code, q)
+      let qcls = int (bc_info[qins.op].cls)
+      if qcls == CLS_GETI or qcls == CLS_SETI or qcls == CLS_PUSH_NRETS then
+        has_idx = 1; break ()
+      end
+      q = q + u32 (qins.len)
+    end
+    if has_idx != 0 then pv.leader[t] = u8 2
+    else if pv.leader[t] < u8 2 then pv.leader[t] = u8 3 end
+  end
+
   fun verify_forward(p, start_pc, n, nglobals, def0, sc) = c.within do
     let pv = p; let spv = start_pc; let nv = n; let ngv = nglobals; let scv = sc
     let defmask = scv.defmask
@@ -250,30 +265,13 @@ c.unit bc_verify = do
           if pv.leader[t] == u8 0 or pv.depth[t] != u8 0 then vfail_fn(pv, pc, "bad cross-slice branch target") end
           if nd != 0 then vfail_fn(pv, pc, "cross-slice jump with non-empty stack") end
           if sd != u8 0 then vfail_fn(pv, pc, "cross-slice jump with open scope") end
-          var int has_idx = 0
-          var u32 q = u32 t
-          for q <= pc do
-            let qins = bc_decode(pv.code, q)
-            let qcls = int (bc_info[qins.op].cls)
-            if qcls == CLS_GETI or qcls == CLS_SETI or qcls == CLS_PUSH_NRETS then has_idx = 1; break () end
-            q = q + u32 (qins.len)
-          end
-          if has_idx != 0 then pv.leader[t] = u8 2 end
+          mark_loop_hdr(pv, u32 t, pc)
           if cls_where cls (do(k) k.jump == "cond") then succ[ns] = next; ns = ns + 1 end
         else
           if isstart[t] == u8 0 then vfail_fn(pv, pc, "bad branch target") end
           let is_back = select(pv.lmark != null, int ((pv.lmark[pc] & u8 LMARK_BACK) != u8 0), int (u32 t <= pc))
           if is_back != 0 then
-            var int has_idx = 0
-            var u32 q = u32 t
-            for q <= pc do
-              let qins = bc_decode(pv.code, q)
-              let qcls = int (bc_info[qins.op].cls)
-              if qcls == CLS_GETI or qcls == CLS_SETI or qcls == CLS_PUSH_NRETS then has_idx = 1; break () end
-              q = q + u32 (qins.len)
-            end
-            if has_idx != 0 then pv.leader[t] = u8 2
-            else if pv.leader[t] == u8 0 then pv.leader[t] = u8 1 end
+            mark_loop_hdr(pv, u32 t, pc)
           else if pv.leader[t] == u8 0 then
             pv.leader[t] = u8 1
           end

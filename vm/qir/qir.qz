@@ -628,6 +628,7 @@ fun emit_qir_core () = c.within do
   -- ==========================================================================
   export fun qir_detach_proto(qb: ptr QBuilder, nparams: u8, nfixed: u16, consts: ptr (const Val), nconsts: u32): ptr ProtoQir =
     if qb == null then return null end
+    let threaded = qir_thread_next qb
     let pq = (ptr ProtoQir) (calloc(usize 1, sizeof ProtoQir))
     oom_check pq
     pq.nnodes = qb.nnodes
@@ -635,7 +636,7 @@ fun emit_qir_core () = c.within do
     pq.nslots = qb.nslots
     pq.nfixed = nfixed
     pq.nparams = nparams
-    var u8 fl = u8 0
+    var u8 fl = select(threaded != 0, u8 PQIR_THREADED, u8 0)
     let sym_interp = sym_intern "interpret"
     let sym_stable = sym_intern "stable"
     for i in range(u32 0, qb.nnodes) do

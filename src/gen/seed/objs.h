@@ -14,6 +14,10 @@ typedef uint64_t Val;
 #define NFREGS      8
 #define NREGS       11
 #define REG_T0      8
+#define MAX_LOCALS  244
+#define LMARK_BACK    1
+#define LMARK_HDR     2
+#define LMARK_COUNTED 4
 #define VM_FARGS    double f0, double f1, double f2, double f3, double f4, double f5, double f6, double f7
 #define VM_FPASS    f0, f1, f2, f3, f4, f5, f6, f7
 #define VM_ARGS     Val* fp, Val r0, Val r1, Val r2, Val r3, Val r4, Val r5, Val r6, Val r7, Val t0, Val t1, Val t2, VM_FARGS
@@ -121,6 +125,7 @@ enum {
   OF_SEALED = 16,
   OF_SCHEMA = 32
 };
+#define GROW_AUX_SEALED 0x80000000u
 typedef struct ObjHeader ObjHeader;
 struct ObjHeader {
   uint8_t type;
@@ -251,7 +256,6 @@ extern ObjTable **g_shape_metas;
 Val VM_CC vm_dispatch(VM_IARGS);
 Val VM_CC vm_tailcall_dyn(VM_ARGS);
 Val VM_CC vm_resolve_tramp(VM_ARGS);
-Val VM_CC vm_sym_jmp(VM_ARGS);
 __attribute__((noreturn)) void vm_error_bounds(void);
 void vm_print(Val);
 void vm_print_m(Val, Val *, Val *, uint32_t, uint32_t, uint32_t);
@@ -281,8 +285,6 @@ void *vm_alloc_slow(uint32_t, Val *, Val *, uint32_t, uint32_t, uint32_t);
 __attribute__((preserve_all)) void *vm_salloc(uint32_t, uint32_t);
 void vm_sexit_audit(uint32_t, uint8_t *);
 void *jit_resolve(void *, Val *, Val *, double *);
-const uint64_t *sym_rt(Val *, Val *, const uint64_t *);
-void *sym_rt_k(Val *, Val *, uintptr_t);
 __attribute__((noreturn)) void vm_error_stack(void);
 __attribute__((noreturn)) void vm_error_type(void);
 __attribute__((noreturn)) void vm_error_hole(void);
