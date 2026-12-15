@@ -8,7 +8,7 @@ QuartzVM's **Backward-Residual Loop Compiler** ([vm/jit/loop.qz](vm/jit/loop.qz)
 > - **[examples/metatrace.qz](examples/metatrace.qz)** — Runnable 5-chapter tour (Bytecode VM, DFA Lexer, Query Pipeline, Frame FSM, Decision Tree): `./quartz examples/metatrace.qz` / `./quartz --tier=interp examples/metatrace.qz`
 > - **[examples/wasm.qz](examples/wasm.qz)** & **[lib/wasm.qz](lib/wasm.qz)** — Complete WebAssembly VM (`i32`/`f64`, linear memory, `br_table`, globals, in-loop guest call stack; up to `23.7×` over baseline interpreter)
 > - **[examples/lua55_meta.qz](examples/lua55_meta.qz)** — Complete Lua 5.5.1 `.luac` bytecode VM (`@.freeze` + `@.interpret` + `@.stable`, green trace-inlining, in-loop guest call stack)
-> - **[examples/csv2json.qz](examples/csv2json.qz)** — RFC 4180 CSV → JSON converter designed from the JIT hooks outward as a 4-opcode schema bytecode VM (`134.6 MB/s`)
+> - **[examples/csv2json.qz](examples/csv2json.qz)** — RFC 4180 CSV → JSON converter designed from the JIT hooks outward as a 4-opcode schema bytecode VM (`~100 MB/s`)
 > - **[lib/qpeg.qz](lib/qpeg.qz)** & **[examples/qpeg.qz](examples/qpeg.qz)** — Real-world LPeg-style parser VM built purely on `@.freeze` + `@.interpret`
 > - **[VTRACE_GUIDE.md](VTRACE_GUIDE.md)** & **[lib/vtrace.qz](lib/vtrace.qz)** — Companion pure-Quartz **Version-Cycle Tracer** (`lib.vtrace` -> `@.loadstring`) for virtual-stack VMs, recursive parsers on the native call stack, and custom `fact`-driven specialization
 > - **[METATRACE.md](METATRACE.md)** & **[BACKWARD_RESIDUAL_LBBV.md](BACKWARD_RESIDUAL_LBBV.md)** — Historical notes on Backward-Residual Loop Compilation (`vm/jit/loop.qz`), superseded by unified QIR PE + `L(W)` guarded cycle composition ([QIR_PE.md](QIR_PE.md)).
@@ -173,9 +173,9 @@ All five patterns live as runnable, self-verifying code in **[examples/metatrace
    In Quartz, `==`/`!=` on `grow` performs **deep structural equality (`GENERIC2`)**, not pointer identity. Never write `st.R != old_R` or `callee.upvs == st.upvs` in a hot handler—assign directly or compare integer/tag fields.
 9. **Keep hot loop logic inside the cycle or small inlineable helpers, and `@.freeze` callback plans.**
    Non-escaping small table allocations inside PE-specialized loops stay scalar-replaced in QIR PE (`QPeVObj`) and cost zero GC. Storing pipeline callbacks in a `@.freeze` table (`plan = @.freeze [ pred = ..., map = ... ]`) lets PE/JIT fold and inline known closures (with GC pinning) directly inside the cycle; use `loadstring` staging when you need arbitrary schema-specialized codegen or AoS-to-SoA structural layout transforms.
-10. **Verify compilation with `--uops --stats` and benchmark against `--no-cycle` / `--profile-uops`.**
+10. **Verify compilation with `--uops` / `--uops-qz` and `--stats`, and benchmark against `--no-cycle` / `--profile-uops`.**
     ```bash
-    ./quartz --uops --stats examples/metatrace.qz
+    ./quartz --uops-qz --stats examples/metatrace.qz
     ./quartz --no-cycle examples/metatrace.qz
     ./quartz --tier=interp --stats examples/metatrace.qz
     ```
@@ -189,8 +189,8 @@ Metatracing, version-cycle tracing, and `loadstring` staging complement each oth
 
 | Approach | What it eliminates | Cold compile cost | Measured payoff | Use it when… |
 | --- | --- | ---: | --- | --- |
-| **Plain Quartz (LBBV)** | Type checks, shape checks, boxing, small calls, local non-escape allocs | ~0 ms | Baseline (AWFY 1.91× JIT / 2.00× AOT vs LuaJIT at scale 10) | Regular application code and polymorphic object graphs. |
-| **Metatracing** (`@.freeze` + `@.interpret` + `@.stable`) | **Interpreter dispatch**, `@.freeze` table closures & plan lookups, loop frame-slot / `LHeap` homing, dead stores/copies | ~1–11 ms | **5–93×** (`wasm` up to 23.7×, `lua55_meta`, `metatrace`, `csv2json` 134.6 MB/s, `codec` 498 MB/s) | Production VM/FSM/parser needing sub-10 ms warmup, `--tier=interp`, or `.qbin` AOT / standalone `qvm`. |
+| **Plain Quartz (LBBV + QIR PE)** | Type checks, shape checks, boxing, sealed-type method dispatch, local non-escape allocs | ~0 ms | Baseline (AWFY `1.60×` JIT / `1.64×` AOT vs LuaJIT, `1.47×` / `1.50×` vs Node at scale 10) | Regular application code and polymorphic object graphs. |
+| **Metatracing** (`@.freeze` + `@.interpret` + `@.stable`) | **Interpreter dispatch**, `@.freeze` table closures & plan lookups, guarded QIR PE cycle fusion, dead stores/copies | ~1–11 ms | **5–93×** (`wasm`, `lua55_meta`, `metatrace`, `csv2json` ~100 MB/s, `codec`) | Production VM/FSM/parser needing sub-10 ms warmup, `--tier=interp`, or `.qbin` AOT / standalone `qvm`. |
 | **Version-Cycle Tracing** ([lib/vtrace.qz](lib/vtrace.qz) -> `@.loadstring`) | Dispatch, **virtual stacks (`sp`/`rp`, `bt`/`cs`)**, `pack_flat`/`F_*` opcodes, type tags (`v.guard`), nested loops & DAGs | 20–250 ms | **1.0× native Quartz** (`forth_vtrace` `54.8 ms` sieve vs `79.9 ms` `forth_direct`; `qpeg_vtrace` `229 MB/s` JSON validator) | Pure-Quartz JITs, stack languages, recursive parsers (`entry_cell_with` + `fuse_entry`), or custom abstract semantics with zero C/VM hooks ([VTRACE_GUIDE.md](VTRACE_GUIDE.md)). |
 | **Staging** (`loadstring` / [lib/staged.qz](lib/staged.qz)) | **AoS→SoA layout reshaping** & multi-stage compile-time code specialization | 10–50 ms (parse + lower + PE) | **30–75×** (`Q1` 1.7 ms vs 9.0 ms meta; `Q2–Q4` 1.8–4.5 ms vs 108–133 ms meta) | Hot queries need AoS→SoA memory reorganization or bespoke multi-kernel fusion across long-running datasets. |
 

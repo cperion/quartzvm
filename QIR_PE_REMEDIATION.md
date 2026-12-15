@@ -855,6 +855,7 @@ Rerun prior gates at each step. If a defect appears, reduce it to a permanent te
   - Preserved residual C `@call` table targets in `pe_call_sv_k` (`vm/qir/pe.qz`) when not compile-time foldable, keeping JIT `F2I`/`I2F`/`GROW_NEW`/`try_emit_meta_ctor` fast paths intact.
   - Fused-proto (`pe_gen > 0`) guard fallbacks route `TAILCALL_STATIC` to `ve.code` (never back to `ve.cycle_code`) via `g_jit.cur_proto` / `StubInfo.aux2`; LBBV cycle/loop fusion gated on `jit_tier == 0` (`--interp` safe).
   - Added `tests/t168_native_pe_cycle.qz` covering 5 zero-`@.interpret` native QIR PE cycle cases.
+  - Added `--uops-qz` registerized Quartz micro-op pretty-printer (`vm/spec/cli_spec.qz`, `vm/jit/{emit,ops}.qz`), short-circuit compare-and-branch fusion (`pop.r R; push.r R; jf/jt`), lazy `push.l` before `getf`, power-of-2 `XDIV_FFK → XMUL_FFK` strength reduction, sealed-type `QCTX_SHAPE` guarding & method folding (`Q_IS(x, mt)` + live discovery), `proto_is_any_loop_hdr` cycle fusion, budget-only runtime cycle inlining (`g_pe.priv_fid >= 0 and pe_call_nwant <= 1`), and operator-hook-aware `compute_shape_pure()`.
 - **Verified gates:**
   - `make -j8 bootstrap && make -j8 && make verify-fixpoint`: `verify-fixpoint OK`, zero C warnings (`-Wall -Wextra -Werror -Wno-unused-function`).
   - `./quartz qir-test`: `qir selftest: all checks passed`.
@@ -866,4 +867,5 @@ Rerun prior gates at each step. If a defect appears, reduce it to a permanent te
   - Cold-start seed verification (`make seed`, isolated copy in `/tmp/quartz_cold_test` without `build/` or prebuilt binaries): `make -j8 && make -j8 bootstrap && make -j8 && make verify-fixpoint && ./quartz qir-test` → `verify-fixpoint OK`, `qir selftest: all checks passed`.
 - **AWFY vs LuaJIT & Node (`luajit bench/awfy/run.lua`, `INLINE_BUDGET = 0`):**
   - Scale 1 (3 runs): geomean `int/ljo 1.52×`, `jit/lj 1.17×`, `aot/lj 1.25×`, `jit/nd 4.70×`, `aot/nd 5.03×`.
-  - Scale 10 (3 runs): geomean `jit/lj 1.54×`, `aot/lj 1.57×`, `jit/nd 1.46×`, `aot/nd 1.49×`.
+  - Scale 10 (3 runs): geomean `jit/lj 1.60×`, `aot/lj 1.64×`, `jit/nd 1.47×`, `aot/nd 1.50×` (`havlak` `4.48×`/`4.51×` LuaJIT, `cd` `3.22×`/`3.29×` LuaJIT, `richards` `2.40×`/`2.47×` LuaJIT).
+- **`bench/csv2json.qz` (300k rows, ~17 MB, best of 5):** `163.8–168.5 ms` (`97.7–100.6 MB/s`) vs Node `941.6 ms` (`17.5 MB/s`) and LuaJIT `1034.1 ms` (`15.9 MB/s`).

@@ -377,7 +377,7 @@ let SHARED_OPT_ITEMS = [
   [ usage = "--self-inline=N", desc = "Max recursive self-inline depth (default: 2)",
     kind = "prefix", prefix = "--self-inline=",
     action = fun st v do c.set_ref(st.jit_self_inline, st.atoi v) end ],
-  [ usage = "--inline-budget=N", desc = "Fibonacci JIT inline budget (0 = disable, default: 256)",
+  [ usage = "--inline-budget=N", desc = "Fibonacci JIT inline budget (0 = disable, default: 0)",
     kind = "prefix", prefix = "--inline-budget=",
     action = fun st v do c.set_ref(st.jit_inline_budget, st.atoi v) end ],
   [ usage = "--gc-stress[=N]", desc = "Force GC collection every N allocations (default: 13; 1 = every alloc)",

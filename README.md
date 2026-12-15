@@ -170,7 +170,7 @@ The VM and the Quartz front end are written in staged Quartz in `vm/` (using `li
 | `--no-facts`, `--no-super`, `--no-vec` | Disable Tier-2 LBBV tile removal, peephole superinstruction fusion, or AVX2+FMA loop vectorization |
 | `--cap=N` | Max versions per bytecode position before generic fallback (`1..255`, default `255`) |
 | `--self-inline=N`, `--gc-stress[=N]`, `--gc-audit` | Set recursive self-inline cap (default `2`), force GC every `N` allocs (default `13`; `1` = every alloc), or poison freed scope-stack memory + enable `verify_js` |
-| `--uops`, `--profile-uops`, `--stats`, `--time`, `--dump FILE` | Inspection, profiling, and compiled code-arena dump |
+| `--uops`, `--uops-qz`, `--profile-uops`, `--stats`, `--time`, `--dump FILE` | Inspection (raw or registerized Quartz micro-ops), profiling, and compiled code-arena dump |
 | `--pretty-errors`, `--no-pretty-errors`, `-V` / `--version` | Control caret-underlined error snippets (auto on TTY) or print version (`0.2.0`) |
 
 ### Standalone QuartzVM CLI (`./qvm` / `./quartzvm`)
