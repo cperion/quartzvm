@@ -2318,6 +2318,32 @@ fun emit_ops_calls () = c.within do
     1
   end
 
+  static fun try_lower_intrinsic(cx: ptr Ctx, q: ptr Proto, nargs: int, pop_callee: int, is_tail: int): int =
+    let js = cx.js
+    var int done = 0
+    for it in OP_SPEC.INTRINSICS do
+      if done == 0 and q.cfunc == c.name (it.fn) and nargs == it.args.len then
+        var int ok = 1; var int k = 0
+        for p in it.args do
+          if ok == 1 then ok = intrinsic_arg(cx, k, p) end
+          k = k + 1
+        end
+        if ok == 0 then done = 1 end
+        if ok == 1 then
+          let lr = (INTRINSIC_LOWERINGS[it.lower]) cx
+          if lr != 0 then
+            if pop_callee != 0 then pop_slot js end
+            clear_vrets js; js.last_nrets = i8 1
+            if it.ret == "nil" then set_vconst(cx, 0, V_NIL) end
+            if is_tail != 0 then finish_tail_val(cx, 0) end
+          end
+          done = select(lr != 0 or cx.ended != 0, 1, 0)
+        end
+      end
+    end
+    done
+  end
+
   static fun emit_call_proto(cx: ptr Ctx, const_clo: ptr ObjClosure, q: ptr Proto, mode: int, nargs: int, next: u32, is_tail: int): int =
     let js = cx.js; let self_first = int (mode == -2)
     if proto_call_ok(q, nargs, self_first) == 0 then return 0 end
@@ -2331,29 +2357,7 @@ fun emit_ops_calls () = c.within do
     if q.cfunc != null and q.nargs == u8 255 then call_cfunc_direct(cx, q, nargs, 0, is_tail); return 1 end
     if q.cfunc != null then
       if jit_nofacts == 0 and const_clo != null and try_fold_builtin(cx, q, nargs, 1, is_tail) != 0 then return 1 end
-      var int done = 0
-      if const_clo != null then
-        for it in OP_SPEC.INTRINSICS do
-          if done == 0 and q.cfunc == c.name (it.fn) and nargs == it.args.len then
-            var int ok = 1; var int k = 0
-            for p in it.args do
-              if ok == 1 then ok = intrinsic_arg(cx, k, p) end
-              k = k + 1
-            end
-            if ok == 0 then done = 1 end
-            if ok == 1 then
-              let lr = (INTRINSIC_LOWERINGS[it.lower]) cx
-              if lr != 0 then
-                pop_slot js; clear_vrets js; js.last_nrets = i8 1
-                if it.ret == "nil" then set_vconst(cx, 0, V_NIL) end
-                if is_tail != 0 then finish_tail_val(cx, 0) end
-              end
-              done = select(lr != 0 or cx.ended != 0, 1, 0)
-            end
-          end
-        end
-      end
-      if done != 0 then return 1 end
+      if const_clo != null and try_lower_intrinsic(cx, q, nargs, 1, is_tail) != 0 then return 1 end
       if mode < 0 then pop_slot js end
       emit_call_direct(cx, select(const_clo != null, const_clo, q.closure), q, -1, nargs, next, is_tail)
       return 1
@@ -2758,6 +2762,7 @@ fun emit_ops_common () = c.within do
     let clo = as_ptr ObjClosure kv; let q = (ptr Proto) (clo.proto)
     if try_lower_meta_builtin(cx, q, int (q.nargs), 0, tail) != 0 then nil
     else if jit_nofacts == 0 and q.cfunc != null and try_fold_builtin(cx, q, int (q.nargs), 0, tail) != 0 then nil
+    else if q.cfunc != null and try_lower_intrinsic(cx, q, int (q.nargs), 0, tail) != 0 then nil
     else emit_call_direct(cx, clo, q, -1, -1, next, tail) end
     nil
   end
