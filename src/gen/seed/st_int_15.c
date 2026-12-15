@@ -382,6 +382,41 @@ Val VM_CC ih_GUARD_SHAPE_K(VM_IARGS) {
 #undef TARGET
 #undef BAIL
 #undef BAIL2
+#define NEXT() do { ip += 3; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+#define HOLE_A ((char*)(uintptr_t)0)
+#define HOLE_B ((char*)(uintptr_t)0)
+#define HOLE_C ((char*)(uintptr_t)0)
+#define A32 ((int32_t)0)
+#define AU ((uint32_t)0)
+#define B32 ((int32_t)0)
+#define BU ((uint32_t)0)
+#define C32 ((int32_t)0)
+#define CU ((uint32_t)0)
+#define K64() ((uint64_t)ip[1])
+#define K64B() ((uint64_t)0)
+#define TARGET() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+#define TARGET_ADDR() 0
+#define BAIL() do { ip = (const uint64_t*)ip[2]; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+#define BAIL2() do { ip = (const uint64_t*)0; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
+Val VM_CC ih_GUARD_CUR_CLO(VM_IARGS) {
+  if (g_vm.cf->closure != (ObjClosure*)K64()) BAIL(); NEXT();
+}
+#undef TARGET_ADDR
+#undef NEXT
+#undef HOLE_A
+#undef HOLE_B
+#undef HOLE_C
+#undef A32
+#undef AU
+#undef B32
+#undef BU
+#undef C32
+#undef CU
+#undef K64
+#undef K64B
+#undef TARGET
+#undef BAIL
+#undef BAIL2
 #define NEXT() do { ip += 2; VM_MUSTTAIL return vm_dispatch(VM_IPASS); } while (0)
 #define HOLE_A ((char*)(uintptr_t)ip[1])
 #define HOLE_B ((char*)(uintptr_t)0)

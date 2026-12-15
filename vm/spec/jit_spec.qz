@@ -817,7 +817,7 @@ let SCALAR_UOP_RULES = [
   uop_rule(["GROW_SET_F64", "GROW_SET_F64_NB"], "UC_GROW_ST", "dab_in", "REP_BOX", "DEM_PTR", "DEM_INT", "DEM_F64", false),
   uop_rule(["GROW_SET_VAL", "GROW_SET_VAL_NB"], "UC_GROW_ST", "dab_in", "REP_BOX", "DEM_PTR", "DEM_INT", "DEM_BOX", false),
   uop_rule(["GROW_SET_U8_K", "GROW_SET_I32_K", "GROW_SET_VAL_K", "GROW_SET_U8_K_NB", "GROW_SET_I32_K_NB", "GROW_SET_VAL_K_NB"], "UC_GROW_ST", "ds_in", "REP_BOX", "DEM_PTR", "DEM_INT", "DEM_NONE", false),
-  uop_rule(["GUARD_SHAPE_K"],  "UC_GUARD", "none", "REP_BOX", "DEM_NONE", "DEM_NONE", "DEM_NONE", true),
+  uop_rule(["GUARD_SHAPE_K", "GUARD_CUR_CLO"],  "UC_GUARD", "none", "REP_BOX", "DEM_NONE", "DEM_NONE", "DEM_NONE", true),
   uop_rule(["CHECK_EPOCH_FP"], "UC_GUARD", "none", "REP_BOX", "DEM_NONE", "DEM_NONE", "DEM_NONE", false),
   uop_pfx_rule(["GUARD_", "TEST_VAL_BIT", "TEST_SHAPE_BIT"], "UC_GUARD", "d_in", "REP_BOX", "AUTO_P", "DEM_NONE", "DEM_NONE", true),
   uop_rule(["JMP"],       "UC_JMP",     "none", "REP_BOX", "DEM_NONE", "DEM_NONE", "DEM_NONE", false),

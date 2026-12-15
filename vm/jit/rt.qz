@@ -446,8 +446,8 @@ fun emit_rt_resolve () = c.within do
       if v0.idepth == u8 0 and v0.proto != null and v0.proto.nupv == u8 0 and v0.proto.vararg == u8 0 and
          proto_is_any_loop_hdr(v0.proto, v0.pc) != 0 and v0.proto.depth != null and v0.proto.depth[v0.pc] == u8 0 and
          uintptr (g_jit.code_end) >= uintptr (g_jit.code_cur) + usize 256 then
-        var (arr u8 8) in_kind = zero
-        var (arr u8 8) in_idx = zero
+        var (arr u8 16) in_kind = zero
+        var (arr u8 16) in_idx = zero
         let n_in = qpe_collect_hdr_ins(v0.proto, v0.pc, in_kind, in_idx)
         if n_in > 0 then
           var JitState vjs = undef; js_unpack(ref vjs, v0.snap)
@@ -472,7 +472,13 @@ fun emit_rt_resolve () = c.within do
             end
             if disc != 0 then qpe_finish_ctx_hash(v0.proto, ref lctx, has_g) end
           end
-          if has_lctx != 0 then
+          var int n_params = 0
+          for k in range(0, n_in) do
+            if not (lctx.slots[k].kind == u8 QCTX_GREEN_CONST and lctx.slots[k].aux8 != u8 0) then
+              n_params = n_params + 1
+            end
+          end
+          if has_lctx != 0 and n_params <= 8 then
             var (ptr Proto) fused = qpe_cache_lookup(v0.proto, ref lctx)
             if fused == null and qpe_cache_len (v0.proto) < bud_l.ver_cap then
               let cand = qir_fuse_loop_cont(v0.proto, v0.pc, ref lctx, in_kind, in_idx, n_in, bud_l)
@@ -490,17 +496,20 @@ fun emit_rt_resolve () = c.within do
                 clear_fresh(ref tjs, r)
               end
               var (arr MoveItem 8) items = zero
+              var int pi = 0
               for k in range(0, n_in) do
+                if lctx.slots[k].kind == u8 QCTX_GREEN_CONST and lctx.slots[k].aux8 != u8 0 then continue () end
                 let sv = select(in_kind[k] == u8 0, tjs.v[in_idx[k]], tjs.loc[in_idx[k]])
                 let mv = select(sv.loc == u8 LOC_DEAD, v_const V_NIL, sv)
                 let rep = select(mv.loc == u8 LOC_REG, tjs.phys[int (mv.reg)].rep, u8 REP_BOX)
-                items[k] = MoveItem [ dst = u8 k, rep = rep, want_box = u8 1, _pad = u8 0, val = mv ]
+                items[pi] = MoveItem [ dst = u8 pi, rep = rep, want_box = u8 1, _pad = u8 0, val = mv ]
+                pi = pi + 1
               end
               var (arr u8 8) out_reps = zero
-              emit_abi_moves(ref cx, items, n_in, lit(u64, "8ull") * u64 (extent (ref tjs)), out_reps)
+              emit_abi_moves(ref cx, items, n_params, lit(u64, "8ull") * u64 (extent (ref tjs)), out_reps)
               rewind_spill (ref tjs)
               var JitState ek = undef; entry_key(ref ek, fused, null)
-              for k in range(0, n_in) do
+              for k in range(0, n_params) do
                 ek.phys[k].rep = u8 REP_BOX; ek.phys[k].refs = u8 1
                 vval_set(ref ek, ref (ek.v[k]), v_reg(k, fk_any ()))
               end
@@ -529,6 +538,69 @@ fun emit_rt_resolve () = c.within do
     end
     let bud = qir_budget_from pe_budget
     var JitState vjs = undef; js_unpack(ref vjs, v0.snap)
+    if v0.proto != null and v0.proto.nupv > u8 0 then
+      let clo = g_vm.cf.closure
+      if clo != null and (ptr Proto) (clo.proto) == v0.proto and v0.proto.nupv <= u8 16 and
+         v0.proto.vararg == u8 0 and v0.proto.pe_gen == u8 0 and v0.cycle_code == null then
+        var QPeCtx cctx = zero
+        cctx.nslots = v0.proto.nargs
+        cctx.nupv = v0.proto.nupv
+        var int ok_u = 1
+        for ui in range(0, int (v0.proto.nupv)) do
+          let uv = clo.upv[ui]
+          if is_ptr uv and jit_may_pin_val uv == 0 then ok_u = 0; break () end
+          cctx.upvs[ui] = QPeCtxSlot [
+            kind = u8 QCTX_GREEN_CONST, tag = u8 (val_tag uv), aux8 = u8 0, _pad = u8 0,
+            shape = u32 0, val = uv, proto = null
+          ]
+        end
+        if ok_u != 0 then
+          qpe_finish_ctx_hash(v0.proto, ref cctx, u8 1)
+          var (ptr Proto) cfused = qpe_cache_lookup(v0.proto, ref cctx)
+          if cfused == null and qpe_cache_len (v0.proto) < bud.ver_cap then
+            let cand = qir_fuse_clo_cycle(v0.proto, clo, ref cctx, bud)
+            if cand != null then cfused = jit_install_candidate_locked(v0.proto, ref cctx, cand, bud.ver_cap) end
+          end
+          if cfused != null and cfused.entry != null then
+            for ui in range(0, int (v0.proto.nupv)) do
+              if is_ptr (clo.upv[ui]) then gc_pin_val (clo.upv[ui]) end
+            end
+            gc_pin_val (mk_ptr clo)
+            var JitState ek = undef; entry_key(ref ek, cfused, ref vjs)
+            let fsi = new_stub(SK_EDGE, ref ek)
+            let need_rec = needs_edge_reconcile(ref vjs, ref ek)
+            ubuf_flush (); align_code(ref (g_jit.code_cur), g_jit.code_end)
+            let entry = g_jit.code_cur
+            let saved_ecur = g_jit.ecur; let saved_eend = g_jit.eend; let saved_rec = g_jit.rec_ve
+            g_jit.ecur = ref (g_jit.code_cur); g_jit.eend = ref (g_jit.code_end); g_jit.rec_ve = null
+            tK UOP_GUARD_CUR_CLO (u64 (uintptr clo))
+            bind_code BAIL (v0.code)
+            if need_rec != 0 then emit_edge_reconcile(ref vjs, ref ek) end
+            let js_site = emit_jmp (fsi.code)
+            stub_site(fsi, js_site)
+            ubuf_flush ()
+            g_jit.ecur = saved_ecur; g_jit.eend = saved_eend; g_jit.rec_ve = saved_rec
+            v0.cycle_code = entry
+            v0.flags = v0.flags | u8 VE_IS_FUNC
+            v0.loop_ver = u16 LOOP_MAX_VER
+            for i in range(0, int (v0.in_nsites)) do patch_site(ref (v0.in_sites[i]), entry) end
+            for i in range(0, int (si.nsites)) do patch_site(stub_get_site(si, i), entry) end
+            atomic.store_rel(v0.proto.entry, (ptr void) entry)
+            atomic.store_rel(si.result, entry)
+            g_jit.st.cycles = g_jit.st.cycles + u64 1
+            g_jit.st.ns = g_jit.st.ns + (nsnow () - t0_)
+            return (ptr void) entry
+          end
+        end
+      end
+      v0.loop_ver = u16 LOOP_MAX_VER
+      let fb = select(v0.cycle_code != null, v0.cycle_code, si.fallback)
+      for i in range(0, int (si.nsites)) do patch_site(stub_get_site(si, i), fb) end
+      atomic.store_rel(v0.proto.entry, (ptr void) fb)
+      atomic.store_rel(si.result, fb)
+      g_jit.st.ns = g_jit.st.ns + (nsnow () - t0_)
+      return (ptr void) fb
+    end
     var QPeCtx ctx = zero
     var (ptr Proto) fused = null
     var u32 h_idx = u32 (si.aux_val)
@@ -757,12 +829,15 @@ fun emit_rt_resolve () = c.within do
                 var QPeCtx rctx = zero
                 var u32 rhpos = u32 0
                 let from_fused = int (si.aux2 != u8 0 or (si.rec_ve != null and si.rec_ve.proto != null and si.rec_ve.proto.pe_gen > u8 0))
+                let is_clo_cyc = int (ve.proto != null and ve.proto.nupv > u8 0 and ve.proto.nupv <= u8 16 and
+                                      ve.proto.vararg == u8 0 and ve.proto.pe_gen == u8 0)
                 let want_fn_rev = int (is_fn_ent != 0 and ve.cycle_code == null and int (ve.loop_ver) < LOOP_MAX_VER and
                                        pe_budget != 0 and jit_tier == 0 and jit_nocycle == 0 and jit_nofacts == 0 and jit_profile == 0 and
                                        g_multithreaded == 0 and is_lazy() != 0 and qbin_is_recording() == 0 and
                                        from_fused == 0 and
-                                       qpe_build_fn_cycle_ctx(ref sjs, ref rctx) != 0 and
-                                       vstack_lookup_cycle(ve.proto, ref rctx, ref rhpos) != 0)
+                                       (is_clo_cyc != 0 or
+                                        (qpe_build_fn_cycle_ctx(ref sjs, ref rctx) != 0 and
+                                         vstack_lookup_cycle(ve.proto, ref rctx, ref rhpos) != 0)))
                 if want_loop_rev == 0 and want_fn_rev == 0 and need_rec == 0 then
                   rec_patch_stub_link(si, u8 RL_VE, (ptr void) ve)
                   let is_vec = int ((ve.flags & u8 VE_IS_VEC) != u8 0)
@@ -865,7 +940,18 @@ fun emit_rt_resolve () = c.within do
               end
             end
             if si.kind == u8 SK_ENTRY then
-              atomic.store_rel(si.entry_proto.entry, (ptr void) target)
+              var (ptr u8) ent_dst = target
+              let ep = si.entry_proto
+              let eve = select(dst_ve != null, dst_ve, g_jit.last_ve)
+              if eve != null and ep != null and ep.nupv > u8 0 and ep.nupv <= u8 16 and
+                 ep.vararg == u8 0 and ep.pe_gen == u8 0 and eve.cycle_code == null and
+                 int (eve.loop_ver) < LOOP_MAX_VER and pe_budget != 0 and jit_tier == 0 and
+                 jit_nocycle == 0 and jit_nofacts == 0 and jit_profile == 0 and g_multithreaded == 0 and
+                 is_lazy() != 0 and qbin_is_recording() == 0 then
+                let crsi = emit_revisit_stub(eve, target, null, null)
+                ent_dst = crsi.code
+              end
+              atomic.store_rel(si.entry_proto.entry, (ptr void) ent_dst)
             end
             atomic.store_rel(si.result, target)
             g_jit.st.ns = g_jit.st.ns + (nsnow () - t0_)

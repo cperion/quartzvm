@@ -1,0 +1,136 @@
+# QuartzVM Full Benchmark Results — 2026-12-15T06:16:40+01:00
+# Commit: 8858afd (Consolidate documentation into docs/{architecture,language,guides,history})
+# CPU: AMD Ryzen 7 PRO 8840HS w/ Radeon 780M Graphics
+# Versions: quartz quartz 0.2.0, luajit LuaJIT 2.1.1785763465 -- Copyright (C) 2005-2026 Mike Pall. https://luajit.org/, node v22.22.2
+
+================================================================================
+1. AWFY — Scale 1 (luajit bench/awfy/run.lua 5)
+================================================================================
+benchmark   |  int-no int-sup   sup |  lj-off int/ljo ||  jit-no jit-sup   sup |  luajit  jit/lj ||     aot  aot/lj ||    node  jit/nd  aot/nd
+----------------------------------------------------------------------------------------------------------------------------------------------
+bounce      |   67.8m   68.0m 1.00x |  103.8m   1.53x ||   23.2m   23.6m 0.99x |   19.3m   0.82x ||   22.7m   0.85x ||  287.4m  12.20x  12.68x
+list        |   79.4m   62.5m 1.27x |   83.6m   1.34x ||   25.9m   27.8m 0.93x |   40.8m   1.47x ||   24.7m   1.65x ||  241.0m   8.66x   9.75x
+mandelbrot  |  158.0m  104.4m 1.51x |  216.5m   2.07x ||   53.9m   51.7m 1.04x |   50.5m   0.98x ||   50.8m   0.99x ||  164.7m   3.19x   3.24x
+nbody       |  256.7m  241.2m 1.06x |  436.1m   1.81x ||   48.1m   48.8m 0.98x |   46.2m   0.95x ||   47.7m   0.97x ||  139.9m   2.86x   2.93x
+permute     |   39.5m   40.1m 0.98x |   55.3m   1.38x ||   16.8m   17.7m 0.95x |    7.0m   0.40x ||   16.5m   0.42x ||  118.8m   6.73x   7.21x
+queens      |   35.7m   35.2m 1.01x |   36.0m   1.02x ||   13.6m   14.2m 0.96x |   11.5m   0.81x ||   14.1m   0.81x ||  117.1m   8.22x   8.30x
+sieve       |   27.4m   25.0m 1.10x |   39.7m   1.59x ||   11.1m   11.8m 0.94x |   12.6m   1.07x ||   11.5m   1.09x ||  115.5m   9.81x  10.03x
+storage     |   36.2m   35.1m 1.03x |  100.0m   2.85x ||   24.9m   24.6m 1.01x |   64.8m   2.63x ||   24.9m   2.60x ||  125.5m   5.09x   5.04x
+towers      |   70.3m   62.5m 1.13x |   97.6m   1.56x ||   21.1m   21.1m 1.00x |   22.9m   1.08x ||   20.3m   1.13x ||  122.0m   5.77x   6.02x
+richards    |   39.4m   36.1m 1.09x |   49.9m   1.38x ||   19.0m   19.9m 0.96x |   23.5m   1.18x ||   17.6m   1.33x ||  122.8m   6.17x   6.96x
+deltablue   |   30.3m   29.3m 1.03x |   17.5m   0.60x ||   37.0m   37.4m 0.99x |   17.0m   0.45x ||   30.3m   0.56x ||  125.5m   3.36x   4.14x
+json        |   23.0m   22.5m 1.02x |   30.2m   1.34x ||   21.9m   21.9m 1.00x |   21.9m   1.00x ||   17.5m   1.25x ||  121.2m   5.54x   6.91x
+cd          |  293.5m  269.5m 1.09x |  429.3m   1.59x ||  103.9m  104.1m 1.00x |  239.3m   2.30x ||   99.7m   2.40x ||  168.5m   1.62x   1.69x
+havlak      | 1233.1m 1129.7m 1.09x | 2570.3m   2.28x ||  556.9m  552.2m 1.01x | 2056.5m   3.72x ||  550.9m   3.73x ||  309.6m   0.56x   0.56x
+----------------------------------------------------------------------------------------------------------------------------------------------
+geomean     |                 1.10x |           1.51x ||                 0.98x |           1.12x ||           1.20x ||           4.54x   4.86x
+
+================================================================================
+2. AWFY — Scale 10 (luajit bench/awfy/run.lua 3 10)
+================================================================================
+benchmark   |  int-no int-sup   sup |  lj-off int/ljo ||  jit-no jit-sup   sup |  luajit  jit/lj ||     aot  aot/lj ||    node  jit/nd  aot/nd
+----------------------------------------------------------------------------------------------------------------------------------------------
+bounce      |    nanm    nanm  nanx |    nanm    nanx ||   55.7m   52.2m 1.07x |   56.6m   1.08x ||   54.1m   1.05x ||  134.3m   2.57x   2.48x
+list        |    nanm    nanm  nanx |    nanm    nanx ||   70.0m   66.2m 1.06x |  136.6m   2.06x ||   65.4m   2.09x ||  141.4m   2.14x   2.16x
+mandelbrot  |    nanm    nanm  nanx |    nanm    nanx ||  468.3m  464.4m 1.01x |  453.6m   0.98x ||  462.0m   0.98x ||  545.8m   1.18x   1.18x
+nbody       |    nanm    nanm  nanx |    nanm    nanx ||  408.2m  417.0m 0.98x |  416.7m   1.00x ||  417.7m   1.00x ||  360.3m   0.86x   0.86x
+permute     |    nanm    nanm  nanx |    nanm    nanx ||  102.2m  100.1m 1.02x |   41.0m   0.41x ||   99.2m   0.41x ||  160.2m   1.60x   1.61x
+queens      |    nanm    nanm  nanx |    nanm    nanx ||   67.7m   68.3m 0.99x |   72.5m   1.06x ||   68.2m   1.06x ||  151.5m   2.22x   2.22x
+sieve       |    nanm    nanm  nanx |    nanm    nanx ||   61.9m   61.7m 1.00x |   79.5m   1.29x ||   57.9m   1.37x ||  160.4m   2.60x   2.77x
+storage     |    nanm    nanm  nanx |    nanm    nanx ||  184.7m  182.8m 1.01x |  603.8m   3.30x ||  185.8m   3.25x ||  227.3m   1.24x   1.22x
+towers      |    nanm    nanm  nanx |    nanm    nanx ||  158.1m  153.7m 1.03x |  190.2m   1.24x ||  153.4m   1.24x ||  207.9m   1.35x   1.36x
+richards    |    nanm    nanm  nanx |    nanm    nanx ||   82.8m   80.8m 1.03x |  192.4m   2.38x ||   81.6m   2.36x ||  148.6m   1.84x   1.82x
+deltablue   |    nanm    nanm  nanx |    nanm    nanx ||   56.2m   54.5m 1.03x |  102.5m   1.88x ||   46.5m   2.20x ||  146.1m   2.68x   3.14x
+json        |    nanm    nanm  nanx |    nanm    nanx ||   44.4m   43.4m 1.02x |   97.6m   2.25x ||   38.6m   2.53x ||  148.7m   3.43x   3.85x
+cd          |    nanm    nanm  nanx |    nanm    nanx ||  640.1m  651.8m 0.98x | 2252.2m   3.46x ||  637.2m   3.53x ||  436.0m   0.67x   0.68x
+havlak      |    nanm    nanm  nanx |    nanm    nanx || 5095.0m 5074.0m 1.00x | 20889.1m   4.12x || 5169.3m   4.04x || 1460.6m   0.29x   0.28x
+----------------------------------------------------------------------------------------------------------------------------------------------
+geomean     |                  nanx |            nanx ||                 1.02x |           1.60x ||           1.64x ||           1.50x   1.53x
+
+================================================================================
+3. Core Microbenchmarks (N=3 bash bench/run.sh)
+================================================================================
+bench      jit jit-qz  nofacts  interp   stack  lua5.4    C-O2  (ms)
+fib         74     71      461     164     619     302      19
+loop       134    115     2907     239    3462     995      35
+dbl        100    102     2039     145    2181     756      96
+field       55     55     2652     125    3331     716      19
+inline     436    441     3358     844    4175    2292      36
+alloc       63     56     1425     124    1477    1020      69
+
+================================================================================
+4. Real-World Races (CSV -> JSON, Actors, FFI)
+================================================================================
+
+-- CSV -> JSON (300k rows, 16.4 MB) --
+Quartz JIT:  quartz: 372.49496098957 ms, 44.209966969274 MB/s
+Quartz AOT:  quartz: 373.85180301499 ms, 44.049513172763 MB/s
+Node:        node: 917.8 ms, 17.9 MB/s
+LuaJIT:      luajit: 1000.9 ms, 16.5 MB/s
+-- Actors: log pipeline (1M lines, 50 MB) --
+Quartz: lines=1000000 200=561054 201=105492 304=103759 404=115804 500=113891 bytes=16502975853.0 us=147753841364.0 paths=4998
+quartz pipeline: 458.99808700779 ms
+Node:   lines=1000000 200=561054 201=105492 304=103759 404=115804 500=113891 bytes=16502975853 us=147753841364 paths=4998
+node pipeline: 591.6 ms
+
+-- Actors: ping-pong round trip --
+Quartz: ping-pong: 9.7806428998592 us per round trip (102.24276770338 k round trips/s)
+parallel pi: 218.97927799728 ms, pi = 3.14159265359
+Node:   ping-pong: 15.957 us per round trip (62.7 k round trips/s)
+parallel pi: 349.7 ms, pi = 3.141592653590041
+
+-- FFI: 10M calls to libm hypot --
+Quartz: 10M hypot calls: 150.39795899065 ms (15.039795899065 ns/call) acc=49999995000008.0
+LuaJIT: 10M hypot calls: 121.7 ms (12.17 ns/call) acc=4.9999995e+13
+
+-- FFI: 200k-particle simulation --
+Quartz: LuaJIT: AoS (ffi struct): 44.141 ms (226.5 M psteps/s) chk=30254.0372423592
+SoA (ffi double): 27.558 ms (362.9 M psteps/s) chk=37644.1674865566
+Node:   AoS (Float64Array stride 5): 70.531 ms (141.8 M psteps/s) chk=30254.037242358867
+SoA (Float64Array x5): 50.408 ms (198.4 M psteps/s) chk=37644.16748655765
+
+================================================================================
+5. Metatracing VM Benchmarks (wasm, qpeg, metatrace)
+================================================================================
+
+-- examples/wasm.qz --
+=== WebAssembly on Metatraced Quartz (791 bytes .wasm) ===
+  1. collatz_sum(50000) = 5025114 (ok=true)
+    interp: 1168.9 ms   cold: 137.3 ms   warm: 137.5 ms   (8.4x interpreter)
+  2. mandelbrot(150) = 8942 (ok=true)
+    interp: 290.4 ms   cold: 37.9 ms   warm: 35.8 ms   (8.1x interpreter)
+  3. sieve(100000) = 9592 (ok=true)
+    interp: 40.6 ms   cold: 8.9 ms   warm: 7.3 ms   (5.5x interpreter)
+  4. fib(28) = 317811 (ok=true)
+    interp: 351.8 ms   cold: 64.4 ms   warm: 63.3 ms   (5.5x interpreter)
+  5. state_vm(100000) = 461228720 (ok=true)
+    interp: 163.3 ms   cold: 28.5 ms   warm: 25.2 ms   (6.4x interpreter)
+
+-- examples/qpeg.qz --
+=== 1. JSON Parser (11165 bytes, 120 objects) ===
+  verified vs lib/json.qz: true (items=120)
+  qpeg.interpret           121.8 ms
+  qpeg.compile (cold)      24.9 ms   (ops=124)
+  qpeg.compile (warm)      1.1 ms   (102.5x interpreter)
+  hand-written lib/json    0.9 ms
+  JSON validator (0 caps)  0.2 ms   (~47.5 MB/s, ok=true)
+
+=== 2. Recursive Arithmetic Evaluator ===
+  1 + 2 * 3  =  7  (interp=7, match=true)
+  (1 + 2) * (3 + 4)  =  21  (interp=21, match=true)
+  100 - 30 - 20 + 5 * 4 / 2  =  60  (interp=60, match=true)
+  -(10 + 2 * (3 + 4)) + 50  =  26  (interp=26, match=true)
+  17 % 5 + 3 * (2 + 4 * (1 + 1))  =  32  (interp=32, match=true)
+
+=== 3. Structured Log Scanner (3 lines) ===
+  level=INFO service=auth keys=3
+  level=WARN service=cache keys=3
+  level=ERROR service=db keys=3
+
+-- examples/metatrace.qz --
+1. Bytecode VM: checksum=62625000 base=8.8ms meta=3.3ms
+2. DFA Lexer: idents*1000+nums=5004
+3. Query Pipeline: sum=89500
+4. Frame Protocol FSM: checksum=3150
+5. Decision Tree: score=5970
+done

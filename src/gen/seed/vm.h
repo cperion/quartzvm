@@ -967,6 +967,7 @@ int qir_mark_counted(QBuilder *);
 QPeBudget qir_budget_from(int);
 Proto *qir_lower_qb(int, int, QBuilder *, const uint8_t *, uint64_t, LocalDbg *, int);
 Proto *qir_fuse_cycle(Proto *, const QPeCtx *, const QVerFrame *, uint32_t, uint32_t, QPeBudget);
+Proto *qir_fuse_clo_cycle(Proto *, ObjClosure *, const QPeCtx *, QPeBudget);
 Proto *qir_fuse_loop_cont(Proto *, uint32_t, const QPeCtx *, const uint8_t *, const uint8_t *, int, QPeBudget);
 int qpe_ctx_eq(const QPeCtx *, const QPeCtx *);
 Proto *qpe_cache_lookup(Proto *, const QPeCtx *);

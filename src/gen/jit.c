@@ -8810,7 +8810,7 @@ static int qpe_collect_hdr_ins(const Proto *p, uint32_t hdr_pc, uint8_t *in_kind
   int n = 0;
   for (int i = 0; i < (int)NBANK; i++) {
     if ((lv & (uint8_t)((uint32_t)1 << (uint32_t)i)) != (uint8_t)0) {
-      if (n >= 8) {
+      if (n >= QPE_MAX_CTX_SLOTS) {
         return 0;
       }
       in_kind[n] = (uint8_t)0;
@@ -8821,7 +8821,7 @@ static int qpe_collect_hdr_ins(const Proto *p, uint32_t hdr_pc, uint8_t *in_kind
   int nloc = ((int)p->nlocals < NLOC) ? (int)p->nlocals : NLOC;
   for (int i = 0; i < nloc; i++) {
     if ((ll & ((uint64_t)1 << (uint64_t)i)) != (uint64_t)0) {
-      if (n >= 8) {
+      if (n >= QPE_MAX_CTX_SLOTS) {
         return 0;
       }
       in_kind[n] = (uint8_t)1;
@@ -8894,6 +8894,11 @@ static void qpe_finish_ctx_hash(const Proto *p, QPeCtx *ctx, uint8_t has_g) {
   h = (h ^ (uint64_t)ctx->hdr_pc) * 1099511628211ull;
   for (int i = 0; i < (int)ctx->nslots; i++) {
     QPeCtxSlot *cs = &ctx->slots[i];
+    h = (h ^ (uint64_t)cs->kind ^ ((uint64_t)cs->tag << 8) ^ ((uint64_t)cs->aux8 << 16)) * 1099511628211ull;
+    h = (h ^ (uint64_t)cs->shape ^ cs->val ^ (uint64_t)(uintptr_t)cs->proto) * 1099511628211ull;
+  }
+  for (int i = 0; i < (int)ctx->nupv; i++) {
+    QPeCtxSlot *cs = &ctx->upvs[i];
     h = (h ^ (uint64_t)cs->kind ^ ((uint64_t)cs->tag << 8) ^ ((uint64_t)cs->aux8 << 16)) * 1099511628211ull;
     h = (h ^ (uint64_t)cs->shape ^ cs->val ^ (uint64_t)(uintptr_t)cs->proto) * 1099511628211ull;
   }
@@ -9006,7 +9011,7 @@ static int qpe_build_fn_cycle_ctx(const JitState *js, QPeCtx *out_ctx) {
 }
 
 static int qpe_build_loop_ctx_from_js(const JitState *js, uint32_t hdr_pc, const uint8_t *in_kind, const uint8_t *in_idx, int n_in, QPeCtx *out_ctx) {
-  if ((js == NULL) || (js->entry != (uint8_t)0) || (js->proto == NULL) || (js->proto->code == NULL) || (n_in <= 0) || (n_in > 8) || (n_in > QPE_MAX_CTX_SLOTS)) {
+  if ((js == NULL) || (js->entry != (uint8_t)0) || (js->proto == NULL) || (js->proto->code == NULL) || (n_in <= 0) || (n_in > QPE_MAX_CTX_SLOTS)) {
     return 0;
   }
   memset(out_ctx, 0, sizeof(QPeCtx));
@@ -9014,9 +9019,22 @@ static int qpe_build_loop_ctx_from_js(const JitState *js, uint32_t hdr_pc, const
   out_ctx->hdr_pc = hdr_pc;
   uint8_t has_g = (uint8_t)0;
   uint8_t has_strong = (uint8_t)0;
+  int n_dyn = 0;
   for (int i = 0; i < n_in; i++) {
     const VVal *vv = (in_kind[i] == (uint8_t)0) ? (const VVal *)&js->v[in_idx[i]] : (const VVal *)&js->loc[in_idx[i]];
-    qpe_fill_ctx_slot(vv, &out_ctx->slots[i], &has_g, &has_strong);
+    QPeCtxSlot *cs = &out_ctx->slots[i];
+    qpe_fill_ctx_slot(vv, cs, &has_g, &has_strong);
+    if ((vv->loc == (uint8_t)LOC_CONST) && (!IS_PTR(vv->kval) || (jit_may_pin_val(vv->kval) != 0))) {
+      cs->kind = (uint8_t)QCTX_GREEN_CONST;
+      cs->val = vv->kval;
+      cs->tag = (uint8_t)val_tag(vv->kval);
+      cs->aux8 = (uint8_t)1;
+    } else {
+      n_dyn = n_dyn + 1;
+    }
+  }
+  if (n_dyn > 8) {
+    return 0;
   }
   qpe_finish_ctx_hash(js->proto, out_ctx, has_g);
   return (int)(has_strong != (uint8_t)0);
@@ -19271,8 +19289,8 @@ static int loop_edge_can_tick_from(VEntry *ve, VEntry *src_ve, const JitState *j
     if (back == 0) {
       return 0;
     }
-    uint8_t lk[8] = {0};
-    uint8_t li[8] = {0};
+    uint8_t lk[16] = {0};
+    uint8_t li[16] = {0};
     int n_in = qpe_collect_hdr_ins(ve->proto, ve->pc, lk, li);
     if (n_in <= 0) {
       return 0;
@@ -19615,8 +19633,8 @@ static void emit_edge_to_ve(JitState *js, VEntry *ve, int back) {
     has_ec = qpe_build_ctx_from_js(js, &ec);
   } else {
     if ((back != 0) && (ve != NULL) && (ve->proto != NULL) && ((((ve->proto == NULL) || (ve->proto->code == NULL)) ? 0 : (int)((ve->pc < ve->proto->ncode) && (((ve->proto->leader != NULL) && (ve->proto->leader[ve->pc] >= (uint8_t)2)) || ((ve->proto->lmark != NULL) && ((ve->proto->lmark[ve->pc] & (uint8_t)LMARK_HDR) != (uint8_t)0))))) != 0)) {
-      uint8_t lk[8] = {0};
-      uint8_t li[8] = {0};
+      uint8_t lk[16] = {0};
+      uint8_t li[16] = {0};
       int n_in = qpe_collect_hdr_ins(ve->proto, ve->pc, lk, li);
       if (n_in > 0) {
         has_ec = qpe_build_loop_ctx_from_js(js, ve->pc, lk, li, n_in, &ec);
@@ -23713,9 +23731,10 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
       if ((&ek)->entry != (uint8_t)0) {
         QPeCtx ectx = {0};
         uint32_t hpos = (uint32_t)0;
-        int want_cyc = (int)(((ve->flags & (uint8_t)VE_IS_ENTRY) != (uint8_t)0) && (ve->cycle_code == NULL) && ((int)ve->loop_ver < LOOP_MAX_VER) && (pe_budget != 0) && (jit_tier == 0) && (jit_nocycle == 0) && (jit_nofacts == 0) && (jit_profile == 0) && (g_multithreaded == 0) && (is_lazy() != 0) && (qbin_is_recording() == 0) && !((g_jit.cur_proto != NULL) && (g_jit.cur_proto->pe_gen > (uint8_t)0)) && (qpe_build_fn_cycle_ctx(&ek, &ectx) != 0) && (vstack_lookup_cycle(ve->proto, &ectx, &hpos) != 0) && (tc == ve->code));
+        int is_clo_cyc = (int)((ve->proto != NULL) && (ve->proto->nupv > (uint8_t)0) && (ve->proto->nupv <= (uint8_t)16) && (ve->proto->vararg == (uint8_t)0) && (ve->proto->pe_gen == (uint8_t)0));
+        int want_cyc = (int)(((ve->flags & (uint8_t)VE_IS_ENTRY) != (uint8_t)0) && (ve->cycle_code == NULL) && ((int)ve->loop_ver < LOOP_MAX_VER) && (pe_budget != 0) && (jit_tier == 0) && (jit_nocycle == 0) && (jit_nofacts == 0) && (jit_profile == 0) && (g_multithreaded == 0) && (is_lazy() != 0) && (qbin_is_recording() == 0) && !((g_jit.cur_proto != NULL) && (g_jit.cur_proto->pe_gen > (uint8_t)0)) && ((is_clo_cyc != 0) || ((qpe_build_fn_cycle_ctx(&ek, &ectx) != 0) && (vstack_lookup_cycle(ve->proto, &ectx, &hpos) != 0))) && (tc == ve->code));
         if (want_cyc != 0) {
-          StubInfo *rsi = emit_revisit_stub(ve, ve->code, g_jit.rec_ve, &ectx);
+          StubInfo *rsi = emit_revisit_stub(ve, ve->code, g_jit.rec_ve, (is_clo_cyc != 0) ? (const QPeCtx *)NULL : &ectx);
           rsi->aux_val = (uint64_t)hpos;
           if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
             if ((g_jit.rec_ve != NULL) && (g_jit.rec_n > 0) && (rsi != NULL)) {
@@ -24001,9 +24020,10 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
     if ((&ek)->entry != (uint8_t)0) {
       QPeCtx ectx = {0};
       uint32_t hpos = (uint32_t)0;
-      int want_cyc = (int)(((ve->flags & (uint8_t)VE_IS_ENTRY) != (uint8_t)0) && (ve->cycle_code == NULL) && ((int)ve->loop_ver < LOOP_MAX_VER) && (pe_budget != 0) && (jit_tier == 0) && (jit_nocycle == 0) && (jit_nofacts == 0) && (jit_profile == 0) && (g_multithreaded == 0) && (is_lazy() != 0) && (qbin_is_recording() == 0) && !((g_jit.cur_proto != NULL) && (g_jit.cur_proto->pe_gen > (uint8_t)0)) && (qpe_build_fn_cycle_ctx(&ek, &ectx) != 0) && (vstack_lookup_cycle(ve->proto, &ectx, &hpos) != 0) && (tc == ve->code));
+      int is_clo_cyc = (int)((ve->proto != NULL) && (ve->proto->nupv > (uint8_t)0) && (ve->proto->nupv <= (uint8_t)16) && (ve->proto->vararg == (uint8_t)0) && (ve->proto->pe_gen == (uint8_t)0));
+      int want_cyc = (int)(((ve->flags & (uint8_t)VE_IS_ENTRY) != (uint8_t)0) && (ve->cycle_code == NULL) && ((int)ve->loop_ver < LOOP_MAX_VER) && (pe_budget != 0) && (jit_tier == 0) && (jit_nocycle == 0) && (jit_nofacts == 0) && (jit_profile == 0) && (g_multithreaded == 0) && (is_lazy() != 0) && (qbin_is_recording() == 0) && !((g_jit.cur_proto != NULL) && (g_jit.cur_proto->pe_gen > (uint8_t)0)) && ((is_clo_cyc != 0) || ((qpe_build_fn_cycle_ctx(&ek, &ectx) != 0) && (vstack_lookup_cycle(ve->proto, &ectx, &hpos) != 0))) && (tc == ve->code));
       if (want_cyc != 0) {
-        StubInfo *rsi = emit_revisit_stub(ve, ve->code, g_jit.rec_ve, &ectx);
+        StubInfo *rsi = emit_revisit_stub(ve, ve->code, g_jit.rec_ve, (is_clo_cyc != 0) ? (const QPeCtx *)NULL : &ectx);
         rsi->aux_val = (uint64_t)hpos;
         if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
           if ((g_jit.rec_ve != NULL) && (g_jit.rec_n > 0) && (rsi != NULL)) {
@@ -45263,8 +45283,25 @@ static void decode_uop(int id, UopMeta *out) {
       out->flags = fl;
       break;
     }
-    case UOP_SET_SHAPE ... UOP_SET_SHAPE + NREGS - 1: {
+    case UOP_GUARD_CUR_CLO: {
       out->tpl_idx = (uint16_t)292;
+      out->cls = (uint8_t)UC_GUARD;
+      out->dst_rep = (uint8_t)REP_BOX;
+      out->s0_dem = (uint8_t)DEM_NONE;
+      out->s1_dem = (uint8_t)DEM_NONE;
+      out->s2_dem = (uint8_t)DEM_NONE;
+      out->sym_kind = (uint8_t)SYM_OPAQUE;
+      out->sym_aux = (int8_t)0;
+      uint8_t sfl = (uint8_t)0;
+      out->sym_flags = sfl;
+      uint8_t fl = (uint8_t)0;
+      fl = fl | (uint8_t)UF_HAS_BAIL;
+      fl = fl | (uint8_t)UF_HOIST;
+      out->flags = fl;
+      break;
+    }
+    case UOP_SET_SHAPE ... UOP_SET_SHAPE + NREGS - 1: {
+      out->tpl_idx = (uint16_t)293;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_PTR;
@@ -45282,7 +45319,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_SET_GROW_META ... UOP_SET_GROW_META + NREGS - 1: {
-      out->tpl_idx = (uint16_t)293;
+      out->tpl_idx = (uint16_t)294;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_PTR;
@@ -45300,7 +45337,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_GUARD_PROTO ... UOP_GUARD_PROTO + NREGS - 1: {
-      out->tpl_idx = (uint16_t)294;
+      out->tpl_idx = (uint16_t)295;
       out->cls = (uint8_t)UC_GUARD;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_BOX;
@@ -45320,7 +45357,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_GUARD_PROTO_P ... UOP_GUARD_PROTO_P + NREGS - 1: {
-      out->tpl_idx = (uint16_t)295;
+      out->tpl_idx = (uint16_t)296;
       out->cls = (uint8_t)UC_GUARD;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_PTR;
@@ -45341,7 +45378,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_GUARD_ARITY ... UOP_GUARD_ARITY + NREGS - 1: {
-      out->tpl_idx = (uint16_t)296;
+      out->tpl_idx = (uint16_t)297;
       out->cls = (uint8_t)UC_GUARD;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_BOX;
@@ -45361,7 +45398,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_GET_FIELD ... UOP_GET_FIELD + NREGS * NREGS - 1: {
-      out->tpl_idx = (uint16_t)297;
+      out->tpl_idx = (uint16_t)298;
       out->cls = (uint8_t)UC_FLD_LD;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_PTR;
@@ -45381,7 +45418,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_GET_FIELD_G2F ... UOP_GET_FIELD_G2F + NFREGS * NREGS - 1: {
-      out->tpl_idx = (uint16_t)298;
+      out->tpl_idx = (uint16_t)299;
       out->cls = (uint8_t)UC_FLD_LD;
       out->dst_rep = (uint8_t)REP_F;
       out->s0_dem = (uint8_t)DEM_PTR;
@@ -45402,7 +45439,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_GET_FIELD_EXT ... UOP_GET_FIELD_EXT + NREGS * NREGS - 1: {
-      out->tpl_idx = (uint16_t)299;
+      out->tpl_idx = (uint16_t)300;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_PTR;
@@ -45422,7 +45459,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_SET_FIELD ... UOP_SET_FIELD + NREGS * NREGS - 1: {
-      out->tpl_idx = (uint16_t)300;
+      out->tpl_idx = (uint16_t)301;
       out->cls = (uint8_t)UC_FLD_ST;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_PTR;
@@ -45442,7 +45479,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_SET_FIELD_K ... UOP_SET_FIELD_K + NREGS - 1: {
-      out->tpl_idx = (uint16_t)301;
+      out->tpl_idx = (uint16_t)302;
       out->cls = (uint8_t)UC_FLD_ST;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_PTR;
@@ -45460,7 +45497,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_SET_FIELD_I ... UOP_SET_FIELD_I + NREGS * NREGS - 1: {
-      out->tpl_idx = (uint16_t)302;
+      out->tpl_idx = (uint16_t)303;
       out->cls = (uint8_t)UC_FLD_ST;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_PTR;
@@ -45480,7 +45517,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_SET_FIELD_P ... UOP_SET_FIELD_P + NREGS * NREGS - 1: {
-      out->tpl_idx = (uint16_t)303;
+      out->tpl_idx = (uint16_t)304;
       out->cls = (uint8_t)UC_FLD_ST;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_PTR;
@@ -45500,7 +45537,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_SET_FIELD_F ... UOP_SET_FIELD_F + NREGS * NFREGS - 1: {
-      out->tpl_idx = (uint16_t)304;
+      out->tpl_idx = (uint16_t)305;
       out->cls = (uint8_t)UC_FLD_ST;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_PTR;
@@ -45521,7 +45558,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_COPY_FP_FIELD ... UOP_COPY_FP_FIELD + NREGS - 1: {
-      out->tpl_idx = (uint16_t)305;
+      out->tpl_idx = (uint16_t)306;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_PTR;
@@ -45539,7 +45576,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_SET_FIELD_EXT ... UOP_SET_FIELD_EXT + NREGS * NREGS - 1: {
-      out->tpl_idx = (uint16_t)306;
+      out->tpl_idx = (uint16_t)307;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_PTR;
@@ -45559,7 +45596,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_SET_FIELD_ADD ... UOP_SET_FIELD_ADD + NREGS * NREGS - 1: {
-      out->tpl_idx = (uint16_t)307;
+      out->tpl_idx = (uint16_t)308;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_PTR;
@@ -45579,7 +45616,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_ALLOC_TABLE ... UOP_ALLOC_TABLE + NREGS - 1: {
-      out->tpl_idx = (uint16_t)308;
+      out->tpl_idx = (uint16_t)309;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_PTR;
       out->s0_dem = (uint8_t)DEM_NONE;
@@ -45598,7 +45635,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_ALLOC_CLOSURE ... UOP_ALLOC_CLOSURE + NREGS - 1: {
-      out->tpl_idx = (uint16_t)309;
+      out->tpl_idx = (uint16_t)310;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_PTR;
       out->s0_dem = (uint8_t)DEM_NONE;
@@ -45617,7 +45654,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_LOAD_UPV ... UOP_LOAD_UPV + NREGS - 1: {
-      out->tpl_idx = (uint16_t)310;
+      out->tpl_idx = (uint16_t)311;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_NONE;
@@ -45635,7 +45672,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_LOAD_FP_UPV ... UOP_LOAD_FP_UPV + NREGS - 1: {
-      out->tpl_idx = (uint16_t)311;
+      out->tpl_idx = (uint16_t)312;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_NONE;
@@ -45653,7 +45690,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_GENERIC_SETU ... UOP_GENERIC_SETU + NREGS * NREGS - 1: {
-      out->tpl_idx = (uint16_t)312;
+      out->tpl_idx = (uint16_t)313;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_BOX;
@@ -45673,7 +45710,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_LOAD_GLOBAL ... UOP_LOAD_GLOBAL + NREGS - 1: {
-      out->tpl_idx = (uint16_t)313;
+      out->tpl_idx = (uint16_t)314;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_NONE;
@@ -45691,7 +45728,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_LOAD_GLOBAL_MUT ... UOP_LOAD_GLOBAL_MUT + NREGS - 1: {
-      out->tpl_idx = (uint16_t)314;
+      out->tpl_idx = (uint16_t)315;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_NONE;
@@ -45710,7 +45747,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_STORE_GLOBAL ... UOP_STORE_GLOBAL + NREGS - 1: {
-      out->tpl_idx = (uint16_t)315;
+      out->tpl_idx = (uint16_t)316;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_BOX;
@@ -45728,7 +45765,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_STORE_GLOBAL_K: {
-      out->tpl_idx = (uint16_t)316;
+      out->tpl_idx = (uint16_t)317;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_NONE;
@@ -45744,7 +45781,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_GENERIC2 ... UOP_GENERIC2 + NREGS * NREGS * NREGS - 1: {
-      out->tpl_idx = (uint16_t)317;
+      out->tpl_idx = (uint16_t)318;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_BOX;
@@ -45767,7 +45804,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_GENERIC2_K ... UOP_GENERIC2_K + NREGS * NREGS - 1: {
-      out->tpl_idx = (uint16_t)318;
+      out->tpl_idx = (uint16_t)319;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_BOX;
@@ -45788,7 +45825,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_GENERIC1 ... UOP_GENERIC1 + NREGS * NREGS - 1: {
-      out->tpl_idx = (uint16_t)319;
+      out->tpl_idx = (uint16_t)320;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_BOX;
@@ -45809,7 +45846,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_GENERIC_GETF ... UOP_GENERIC_GETF + NREGS * NREGS - 1: {
-      out->tpl_idx = (uint16_t)320;
+      out->tpl_idx = (uint16_t)321;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_BOX;
@@ -45830,7 +45867,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_GENERIC_SETF ... UOP_GENERIC_SETF + NREGS * NREGS - 1: {
-      out->tpl_idx = (uint16_t)321;
+      out->tpl_idx = (uint16_t)322;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_BOX;
@@ -45851,7 +45888,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_CALL_CFUNC: {
-      out->tpl_idx = (uint16_t)322;
+      out->tpl_idx = (uint16_t)323;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_NONE;
@@ -45867,7 +45904,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_CALL_META ... UOP_CALL_META + NREGS - 1: {
-      out->tpl_idx = (uint16_t)323;
+      out->tpl_idx = (uint16_t)324;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_BOX;
@@ -45886,7 +45923,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_PRINT ... UOP_PRINT + NREGS - 1: {
-      out->tpl_idx = (uint16_t)324;
+      out->tpl_idx = (uint16_t)325;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_BOX;
@@ -45905,7 +45942,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_JMP: {
-      out->tpl_idx = (uint16_t)325;
+      out->tpl_idx = (uint16_t)326;
       out->cls = (uint8_t)UC_JMP;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_NONE;
@@ -45920,7 +45957,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_CALL_STATIC: {
-      out->tpl_idx = (uint16_t)326;
+      out->tpl_idx = (uint16_t)327;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_NONE;
@@ -45936,7 +45973,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_CALL_CLO ... UOP_CALL_CLO + NREGS - 1: {
-      out->tpl_idx = (uint16_t)327;
+      out->tpl_idx = (uint16_t)328;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_BOX;
@@ -45955,7 +45992,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_CALL_DYN ... UOP_CALL_DYN + NREGS - 1: {
-      out->tpl_idx = (uint16_t)328;
+      out->tpl_idx = (uint16_t)329;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_BOX;
@@ -45974,7 +46011,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_TAILCALL_STATIC: {
-      out->tpl_idx = (uint16_t)329;
+      out->tpl_idx = (uint16_t)330;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_NONE;
@@ -45989,7 +46026,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_TAILCALL_CLO ... UOP_TAILCALL_CLO + NREGS - 1: {
-      out->tpl_idx = (uint16_t)330;
+      out->tpl_idx = (uint16_t)331;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_BOX;
@@ -46007,7 +46044,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_TAILCALL_DYN ... UOP_TAILCALL_DYN + NREGS - 1: {
-      out->tpl_idx = (uint16_t)331;
+      out->tpl_idx = (uint16_t)332;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_BOX;
@@ -46025,7 +46062,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_RET: {
-      out->tpl_idx = (uint16_t)332;
+      out->tpl_idx = (uint16_t)333;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_NONE;
@@ -46040,7 +46077,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_RET_0: {
-      out->tpl_idx = (uint16_t)333;
+      out->tpl_idx = (uint16_t)334;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_NONE;
@@ -46055,7 +46092,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_RET_PASS: {
-      out->tpl_idx = (uint16_t)334;
+      out->tpl_idx = (uint16_t)335;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_NONE;
@@ -46070,7 +46107,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_RET_2: {
-      out->tpl_idx = (uint16_t)335;
+      out->tpl_idx = (uint16_t)336;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_NONE;
@@ -46085,7 +46122,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_RET_3: {
-      out->tpl_idx = (uint16_t)336;
+      out->tpl_idx = (uint16_t)337;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_NONE;
@@ -46100,7 +46137,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_RET_4: {
-      out->tpl_idx = (uint16_t)337;
+      out->tpl_idx = (uint16_t)338;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_NONE;
@@ -46115,7 +46152,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_RET_5: {
-      out->tpl_idx = (uint16_t)338;
+      out->tpl_idx = (uint16_t)339;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_NONE;
@@ -46130,7 +46167,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_RET_6: {
-      out->tpl_idx = (uint16_t)339;
+      out->tpl_idx = (uint16_t)340;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_NONE;
@@ -46145,7 +46182,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_RET_7: {
-      out->tpl_idx = (uint16_t)340;
+      out->tpl_idx = (uint16_t)341;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_NONE;
@@ -46160,7 +46197,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_RET_8: {
-      out->tpl_idx = (uint16_t)341;
+      out->tpl_idx = (uint16_t)342;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_NONE;
@@ -46175,7 +46212,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_STORE_RET ... UOP_STORE_RET + NREGS - 1: {
-      out->tpl_idx = (uint16_t)342;
+      out->tpl_idx = (uint16_t)343;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_BOX;
@@ -46193,7 +46230,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_STORE_RET_K: {
-      out->tpl_idx = (uint16_t)343;
+      out->tpl_idx = (uint16_t)344;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_NONE;
@@ -46208,7 +46245,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_STORE_RET_I ... UOP_STORE_RET_I + NREGS - 1: {
-      out->tpl_idx = (uint16_t)344;
+      out->tpl_idx = (uint16_t)345;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_BOX;
@@ -46226,7 +46263,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_STORE_RET_P ... UOP_STORE_RET_P + NREGS - 1: {
-      out->tpl_idx = (uint16_t)345;
+      out->tpl_idx = (uint16_t)346;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_BOX;
@@ -46244,7 +46281,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_STORE_RET_F ... UOP_STORE_RET_F + NFREGS - 1: {
-      out->tpl_idx = (uint16_t)346;
+      out->tpl_idx = (uint16_t)347;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_F64;
@@ -46263,7 +46300,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_STORE_NRETS: {
-      out->tpl_idx = (uint16_t)347;
+      out->tpl_idx = (uint16_t)348;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_NONE;
@@ -46278,7 +46315,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_LOAD_RET ... UOP_LOAD_RET + NREGS - 1: {
-      out->tpl_idx = (uint16_t)348;
+      out->tpl_idx = (uint16_t)349;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_NONE;
@@ -46296,7 +46333,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_LOAD_NRETS ... UOP_LOAD_NRETS + NREGS - 1: {
-      out->tpl_idx = (uint16_t)349;
+      out->tpl_idx = (uint16_t)350;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_INT;
       out->s0_dem = (uint8_t)DEM_NONE;
@@ -46314,7 +46351,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_GENERIC_ITER ... UOP_GENERIC_ITER + NREGS * NREGS - 1: {
-      out->tpl_idx = (uint16_t)350;
+      out->tpl_idx = (uint16_t)351;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_BOX;
@@ -46335,7 +46372,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_CALL_C: {
-      out->tpl_idx = (uint16_t)351;
+      out->tpl_idx = (uint16_t)352;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_NONE;
@@ -46351,21 +46388,6 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_ERROR_TYPE: {
-      out->tpl_idx = (uint16_t)352;
-      out->cls = (uint8_t)UC_BARRIER;
-      out->dst_rep = (uint8_t)REP_BOX;
-      out->s0_dem = (uint8_t)DEM_NONE;
-      out->s1_dem = (uint8_t)DEM_NONE;
-      out->s2_dem = (uint8_t)DEM_NONE;
-      out->sym_kind = (uint8_t)SYM_OPAQUE;
-      out->sym_aux = (int8_t)0;
-      uint8_t sfl = (uint8_t)0;
-      out->sym_flags = sfl;
-      uint8_t fl = (uint8_t)0;
-      out->flags = fl;
-      break;
-    }
-    case UOP_ERROR_HOLE: {
       out->tpl_idx = (uint16_t)353;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
@@ -46380,8 +46402,23 @@ static void decode_uop(int id, UopMeta *out) {
       out->flags = fl;
       break;
     }
-    case UOP_PROLOGUE_0: {
+    case UOP_ERROR_HOLE: {
       out->tpl_idx = (uint16_t)354;
+      out->cls = (uint8_t)UC_BARRIER;
+      out->dst_rep = (uint8_t)REP_BOX;
+      out->s0_dem = (uint8_t)DEM_NONE;
+      out->s1_dem = (uint8_t)DEM_NONE;
+      out->s2_dem = (uint8_t)DEM_NONE;
+      out->sym_kind = (uint8_t)SYM_OPAQUE;
+      out->sym_aux = (int8_t)0;
+      uint8_t sfl = (uint8_t)0;
+      out->sym_flags = sfl;
+      uint8_t fl = (uint8_t)0;
+      out->flags = fl;
+      break;
+    }
+    case UOP_PROLOGUE_0: {
+      out->tpl_idx = (uint16_t)355;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_NONE;
@@ -46397,7 +46434,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_PROLOGUE_1: {
-      out->tpl_idx = (uint16_t)355;
+      out->tpl_idx = (uint16_t)356;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_NONE;
@@ -46413,7 +46450,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_PROLOGUE_2: {
-      out->tpl_idx = (uint16_t)356;
+      out->tpl_idx = (uint16_t)357;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_NONE;
@@ -46429,7 +46466,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_PROLOGUE_3: {
-      out->tpl_idx = (uint16_t)357;
+      out->tpl_idx = (uint16_t)358;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_NONE;
@@ -46445,7 +46482,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_PROLOGUE_4: {
-      out->tpl_idx = (uint16_t)358;
+      out->tpl_idx = (uint16_t)359;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_NONE;
@@ -46461,7 +46498,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_PROLOGUE_5: {
-      out->tpl_idx = (uint16_t)359;
+      out->tpl_idx = (uint16_t)360;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_NONE;
@@ -46477,7 +46514,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_PROLOGUE_6: {
-      out->tpl_idx = (uint16_t)360;
+      out->tpl_idx = (uint16_t)361;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_NONE;
@@ -46493,7 +46530,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_PROLOGUE_7: {
-      out->tpl_idx = (uint16_t)361;
+      out->tpl_idx = (uint16_t)362;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_NONE;
@@ -46509,7 +46546,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_PROLOGUE_8: {
-      out->tpl_idx = (uint16_t)362;
+      out->tpl_idx = (uint16_t)363;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_NONE;
@@ -46525,7 +46562,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_PROLOGUE: {
-      out->tpl_idx = (uint16_t)363;
+      out->tpl_idx = (uint16_t)364;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_NONE;
@@ -46541,7 +46578,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_LAZY_STUB: {
-      out->tpl_idx = (uint16_t)364;
+      out->tpl_idx = (uint16_t)365;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_NONE;
@@ -46556,7 +46593,7 @@ static void decode_uop(int id, UopMeta *out) {
       break;
     }
     case UOP_ERROR_STACK: {
-      out->tpl_idx = (uint16_t)365;
+      out->tpl_idx = (uint16_t)366;
       out->cls = (uint8_t)UC_BARRIER;
       out->dst_rep = (uint8_t)REP_BOX;
       out->s0_dem = (uint8_t)DEM_NONE;
@@ -48039,371 +48076,376 @@ static int encode_uop(uint16_t tpl_idx, int dst, int s0, int s1, int s2) {
       break;
     }
     case 292: {
+      int base = UOP_GUARD_CUR_CLO;
+      res = base;
+      break;
+    }
+    case 293: {
       int base = UOP_SET_SHAPE;
       res = base + (int)s0;
       break;
     }
-    case 293: {
+    case 294: {
       int base = UOP_SET_GROW_META;
       res = base + (int)s0;
       break;
     }
-    case 294: {
+    case 295: {
       int base = UOP_GUARD_PROTO;
       res = base + (int)s0;
       break;
     }
-    case 295: {
+    case 296: {
       int base = UOP_GUARD_PROTO_P;
       res = base + (int)s0;
       break;
     }
-    case 296: {
+    case 297: {
       int base = UOP_GUARD_ARITY;
       res = base + (int)s0;
       break;
     }
-    case 297: {
+    case 298: {
       int base = UOP_GET_FIELD;
       res = base + (int)dst * NREGS + (int)s0;
       break;
     }
-    case 298: {
+    case 299: {
       int base = UOP_GET_FIELD_G2F;
       res = base + (int)dst * NREGS + (int)s0;
       break;
     }
-    case 299: {
+    case 300: {
       int base = UOP_GET_FIELD_EXT;
       res = base + (int)dst * NREGS + (int)s0;
       break;
     }
-    case 300: {
+    case 301: {
       int base = UOP_SET_FIELD;
       res = base + (int)s0 * NREGS + (int)s1;
       break;
     }
-    case 301: {
+    case 302: {
       int base = UOP_SET_FIELD_K;
       res = base + (int)s0;
       break;
     }
-    case 302: {
+    case 303: {
       int base = UOP_SET_FIELD_I;
       res = base + (int)s0 * NREGS + (int)s1;
       break;
     }
-    case 303: {
+    case 304: {
       int base = UOP_SET_FIELD_P;
       res = base + (int)s0 * NREGS + (int)s1;
       break;
     }
-    case 304: {
+    case 305: {
       int base = UOP_SET_FIELD_F;
       res = base + (int)s0 * NFREGS + (int)s1;
       break;
     }
-    case 305: {
+    case 306: {
       int base = UOP_COPY_FP_FIELD;
       res = base + (int)s0;
       break;
     }
-    case 306: {
+    case 307: {
       int base = UOP_SET_FIELD_EXT;
       res = base + (int)s0 * NREGS + (int)s1;
       break;
     }
-    case 307: {
+    case 308: {
       int base = UOP_SET_FIELD_ADD;
       res = base + (int)s0 * NREGS + (int)s1;
       break;
     }
-    case 308: {
+    case 309: {
       int base = UOP_ALLOC_TABLE;
       res = base + (int)dst;
       break;
     }
-    case 309: {
+    case 310: {
       int base = UOP_ALLOC_CLOSURE;
       res = base + (int)dst;
       break;
     }
-    case 310: {
+    case 311: {
       int base = UOP_LOAD_UPV;
       res = base + (int)dst;
       break;
     }
-    case 311: {
+    case 312: {
       int base = UOP_LOAD_FP_UPV;
       res = base + (int)dst;
       break;
     }
-    case 312: {
+    case 313: {
       int base = UOP_GENERIC_SETU;
       res = base + (int)s0 * NREGS + (int)s1;
       break;
     }
-    case 313: {
+    case 314: {
       int base = UOP_LOAD_GLOBAL;
       res = base + (int)dst;
       break;
     }
-    case 314: {
+    case 315: {
       int base = UOP_LOAD_GLOBAL_MUT;
       res = base + (int)dst;
       break;
     }
-    case 315: {
+    case 316: {
       int base = UOP_STORE_GLOBAL;
       res = base + (int)s0;
       break;
     }
-    case 316: {
+    case 317: {
       int base = UOP_STORE_GLOBAL_K;
       res = base;
       break;
     }
-    case 317: {
+    case 318: {
       int base = UOP_GENERIC2;
       res = base + ((int)dst * NREGS + (int)s0) * NREGS + (int)s1;
       break;
     }
-    case 318: {
+    case 319: {
       int base = UOP_GENERIC2_K;
       res = base + (int)dst * NREGS + (int)s0;
       break;
     }
-    case 319: {
+    case 320: {
       int base = UOP_GENERIC1;
       res = base + (int)dst * NREGS + (int)s0;
       break;
     }
-    case 320: {
+    case 321: {
       int base = UOP_GENERIC_GETF;
       res = base + (int)dst * NREGS + (int)s0;
       break;
     }
-    case 321: {
+    case 322: {
       int base = UOP_GENERIC_SETF;
       res = base + (int)s0 * NREGS + (int)s1;
       break;
     }
-    case 322: {
+    case 323: {
       int base = UOP_CALL_CFUNC;
       res = base;
       break;
     }
-    case 323: {
+    case 324: {
       int base = UOP_CALL_META;
       res = base + (int)s0;
       break;
     }
-    case 324: {
+    case 325: {
       int base = UOP_PRINT;
       res = base + (int)s0;
       break;
     }
-    case 325: {
+    case 326: {
       int base = UOP_JMP;
       res = base;
       break;
     }
-    case 326: {
+    case 327: {
       int base = UOP_CALL_STATIC;
       res = base;
       break;
     }
-    case 327: {
+    case 328: {
       int base = UOP_CALL_CLO;
       res = base + (int)s0;
       break;
     }
-    case 328: {
+    case 329: {
       int base = UOP_CALL_DYN;
       res = base + (int)s0;
       break;
     }
-    case 329: {
+    case 330: {
       int base = UOP_TAILCALL_STATIC;
       res = base;
       break;
     }
-    case 330: {
+    case 331: {
       int base = UOP_TAILCALL_CLO;
       res = base + (int)s0;
       break;
     }
-    case 331: {
+    case 332: {
       int base = UOP_TAILCALL_DYN;
       res = base + (int)s0;
       break;
     }
-    case 332: {
+    case 333: {
       int base = UOP_RET;
       res = base;
       break;
     }
-    case 333: {
+    case 334: {
       int base = UOP_RET_0;
       res = base;
       break;
     }
-    case 334: {
+    case 335: {
       int base = UOP_RET_PASS;
       res = base;
       break;
     }
-    case 335: {
+    case 336: {
       int base = UOP_RET_2;
       res = base;
       break;
     }
-    case 336: {
+    case 337: {
       int base = UOP_RET_3;
       res = base;
       break;
     }
-    case 337: {
+    case 338: {
       int base = UOP_RET_4;
       res = base;
       break;
     }
-    case 338: {
+    case 339: {
       int base = UOP_RET_5;
       res = base;
       break;
     }
-    case 339: {
+    case 340: {
       int base = UOP_RET_6;
       res = base;
       break;
     }
-    case 340: {
+    case 341: {
       int base = UOP_RET_7;
       res = base;
       break;
     }
-    case 341: {
+    case 342: {
       int base = UOP_RET_8;
       res = base;
       break;
     }
-    case 342: {
+    case 343: {
       int base = UOP_STORE_RET;
       res = base + (int)s0;
       break;
     }
-    case 343: {
+    case 344: {
       int base = UOP_STORE_RET_K;
       res = base;
       break;
     }
-    case 344: {
+    case 345: {
       int base = UOP_STORE_RET_I;
       res = base + (int)s0;
       break;
     }
-    case 345: {
+    case 346: {
       int base = UOP_STORE_RET_P;
       res = base + (int)s0;
       break;
     }
-    case 346: {
+    case 347: {
       int base = UOP_STORE_RET_F;
       res = base + (int)s0;
       break;
     }
-    case 347: {
+    case 348: {
       int base = UOP_STORE_NRETS;
       res = base;
       break;
     }
-    case 348: {
+    case 349: {
       int base = UOP_LOAD_RET;
       res = base + (int)dst;
       break;
     }
-    case 349: {
+    case 350: {
       int base = UOP_LOAD_NRETS;
       res = base + (int)dst;
       break;
     }
-    case 350: {
+    case 351: {
       int base = UOP_GENERIC_ITER;
       res = base + (int)dst * NREGS + (int)s0;
       break;
     }
-    case 351: {
+    case 352: {
       int base = UOP_CALL_C;
       res = base;
       break;
     }
-    case 352: {
+    case 353: {
       int base = UOP_ERROR_TYPE;
       res = base;
       break;
     }
-    case 353: {
+    case 354: {
       int base = UOP_ERROR_HOLE;
       res = base;
       break;
     }
-    case 354: {
+    case 355: {
       int base = UOP_PROLOGUE_0;
       res = base;
       break;
     }
-    case 355: {
+    case 356: {
       int base = UOP_PROLOGUE_1;
       res = base;
       break;
     }
-    case 356: {
+    case 357: {
       int base = UOP_PROLOGUE_2;
       res = base;
       break;
     }
-    case 357: {
+    case 358: {
       int base = UOP_PROLOGUE_3;
       res = base;
       break;
     }
-    case 358: {
+    case 359: {
       int base = UOP_PROLOGUE_4;
       res = base;
       break;
     }
-    case 359: {
+    case 360: {
       int base = UOP_PROLOGUE_5;
       res = base;
       break;
     }
-    case 360: {
+    case 361: {
       int base = UOP_PROLOGUE_6;
       res = base;
       break;
     }
-    case 361: {
+    case 362: {
       int base = UOP_PROLOGUE_7;
       res = base;
       break;
     }
-    case 362: {
+    case 363: {
       int base = UOP_PROLOGUE_8;
       res = base;
       break;
     }
-    case 363: {
+    case 364: {
       int base = UOP_PROLOGUE;
       res = base;
       break;
     }
-    case 364: {
+    case 365: {
       int base = UOP_LAZY_STUB;
       res = base;
       break;
     }
-    case 365: {
+    case 366: {
       int base = UOP_ERROR_STACK;
       res = base;
       break;
@@ -73965,7 +74007,7 @@ static void qbin_on_emit_jit(const uint8_t *dst, int id, const uint64_t *hv, uin
             qbin_add_hole_reloc(dst, h, QR_CONST_PTR, qbin_intern_const_obj(&clo->h));
           }
         } else {
-          if ((hsym == H_K64) && ((0 || ((id) >= UOP_BR_META && (id) < UOP_BR_NMETA) || ((id) >= UOP_BR_NMETA && (id) < UOP_BR_META_P) || ((id) >= UOP_BR_META_P && (id) < UOP_BR_NMETA_P) || ((id) >= UOP_BR_NMETA_P && (id) < UOP_GUARD_INT) || ((id) >= UOP_GUARD_META && (id) < UOP_GUARD_META_P) || ((id) >= UOP_GUARD_META_P && (id) < UOP_GUARD_ACTOR_K) || ((id) >= UOP_GUARD_SHAPE_K && (id) < UOP_SET_SHAPE) || ((id) >= UOP_SET_GROW_META && (id) < UOP_GUARD_PROTO)) != 0)) {
+          if ((hsym == H_K64) && ((0 || ((id) >= UOP_BR_META && (id) < UOP_BR_NMETA) || ((id) >= UOP_BR_NMETA && (id) < UOP_BR_META_P) || ((id) >= UOP_BR_META_P && (id) < UOP_BR_NMETA_P) || ((id) >= UOP_BR_NMETA_P && (id) < UOP_GUARD_INT) || ((id) >= UOP_GUARD_META && (id) < UOP_GUARD_META_P) || ((id) >= UOP_GUARD_META_P && (id) < UOP_GUARD_ACTOR_K) || ((id) >= UOP_GUARD_SHAPE_K && (id) < UOP_GUARD_CUR_CLO) || ((id) >= UOP_SET_GROW_META && (id) < UOP_GUARD_PROTO)) != 0)) {
             ObjHeader *oh = (ObjHeader *)(uintptr_t)v;
             if (oh != NULL) {
               qbin_add_hole_reloc(dst, h, QR_CONST_PTR, qbin_intern_const_obj(oh));
@@ -73990,7 +74032,7 @@ static void qbin_on_emit_jit(const uint8_t *dst, int id, const uint64_t *hv, uin
               if ((hsym == H_A) && ((0 || ((id) >= UOP_GENERIC_GETF && (id) < UOP_GENERIC_SETF) || ((id) >= UOP_GENERIC_SETF && (id) < UOP_CALL_CFUNC)) != 0)) {
                 qbin_add_hole_reloc(dst, h, QR_SYM, qbin_intern_sym((uint32_t)v));
               } else {
-                if ((hsym == H_A) && ((0 || ((id) >= UOP_GUARD_SHAPE_K && (id) < UOP_SET_SHAPE)) != 0)) {
+                if ((hsym == H_A) && ((0 || ((id) >= UOP_GUARD_SHAPE_K && (id) < UOP_GUARD_CUR_CLO)) != 0)) {
                   if (qhint == (uint8_t)QH_GROW_AUX) {
                     qbin_add_hole_reloc(dst, h, QR_GROW_AUX, qbin_intern_grow_aux((uint32_t)v));
                   } else {
@@ -79900,8 +79942,8 @@ static void *resolve_revisit(StubInfo *si, Val *regs, Val *fp, double *fregs, ui
     }
     QPeBudget bud_l = qir_budget_from(pe_budget);
     if ((v0->idepth == (uint8_t)0) && (v0->proto != NULL) && (v0->proto->nupv == (uint8_t)0) && (v0->proto->vararg == (uint8_t)0) && ((((v0->proto == NULL) || (v0->proto->code == NULL)) ? 0 : (int)((v0->pc < v0->proto->ncode) && (((v0->proto->leader != NULL) && (v0->proto->leader[v0->pc] >= (uint8_t)2)) || ((v0->proto->lmark != NULL) && ((v0->proto->lmark[v0->pc] & (uint8_t)LMARK_HDR) != (uint8_t)0))))) != 0) && (v0->proto->depth != NULL) && (v0->proto->depth[v0->pc] == (uint8_t)0) && ((uintptr_t)g_jit.code_end >= ((uintptr_t)g_jit.code_cur + (size_t)256))) {
-      uint8_t in_kind[8] = {0};
-      uint8_t in_idx[8] = {0};
+      uint8_t in_kind[16] = {0};
+      uint8_t in_idx[16] = {0};
       int n_in = qpe_collect_hdr_ins(v0->proto, v0->pc, in_kind, in_idx);
       if (n_in > 0) {
         JitState vjs;
@@ -79932,7 +79974,13 @@ static void *resolve_revisit(StubInfo *si, Val *regs, Val *fp, double *fregs, ui
             qpe_finish_ctx_hash(v0->proto, &lctx, has_g);
           }
         }
-        if (has_lctx != 0) {
+        int n_params = 0;
+        for (int i = 0; i < n_in; i++) {
+          if (!((lctx.slots[i].kind == (uint8_t)QCTX_GREEN_CONST) && (lctx.slots[i].aux8 != (uint8_t)0))) {
+            n_params = n_params + 1;
+          }
+        }
+        if ((has_lctx != 0) && (n_params <= 8)) {
           Proto *fused = qpe_cache_lookup(v0->proto, &lctx);
           if ((fused == NULL) && (qpe_cache_len(v0->proto) < bud_l.ver_cap)) {
             Proto *cand = qir_fuse_loop_cont(v0->proto, v0->pc, &lctx, in_kind, in_idx, n_in, bud_l);
@@ -80104,18 +80152,23 @@ static void *resolve_revisit(StubInfo *si, Val *regs, Val *fp, double *fregs, ui
               }
             }
             MoveItem items[8] = {0};
+            int pi = 0;
             for (int i = 0; i < n_in; i++) {
+              if ((lctx.slots[i].kind == (uint8_t)QCTX_GREEN_CONST) && (lctx.slots[i].aux8 != (uint8_t)0)) {
+                continue;
+              }
               VVal sv = (in_kind[i] == (uint8_t)0) ? tjs.v[in_idx[i]] : tjs.loc[in_idx[i]];
               VVal mv = (sv.loc == (uint8_t)LOC_DEAD) ? v_const(V_NIL) : sv;
               uint8_t rep = (mv.loc == (uint8_t)LOC_REG) ? tjs.phys[(int)mv.reg].rep : (uint8_t)REP_BOX;
-              items[i] = (MoveItem){ .dst = (uint8_t)i, .rep = rep, .want_box = (uint8_t)1, ._pad = (uint8_t)0, .val = mv };
+              items[pi] = (MoveItem){ .dst = (uint8_t)pi, .rep = rep, .want_box = (uint8_t)1, ._pad = (uint8_t)0, .val = mv };
+              pi = pi + 1;
             }
             uint8_t out_reps[8] = {0};
-            emit_abi_moves(&cx, items, n_in, 8ull * (uint64_t)((uint32_t)(&tjs)->bias + (uint32_t)(&tjs)->proto->nlocals + (uint32_t)(&tjs)->vspill), out_reps);
+            emit_abi_moves(&cx, items, n_params, 8ull * (uint64_t)((uint32_t)(&tjs)->bias + (uint32_t)(&tjs)->proto->nlocals + (uint32_t)(&tjs)->vspill), out_reps);
             rewind_spill(&tjs);
             JitState ek;
             entry_key(&ek, fused, NULL);
-            for (int i = 0; i < n_in; i++) {
+            for (int i = 0; i < n_params; i++) {
               ek.phys[i].rep = (uint8_t)REP_BOX;
               ek.phys[i].refs = (uint8_t)1;
               vval_set(&ek, &ek.v[i], v_reg(i, fk_any()));
@@ -80128,9 +80181,10 @@ static void *resolve_revisit(StubInfo *si, Val *regs, Val *fp, double *fregs, ui
               if ((&ek)->entry != (uint8_t)0) {
                 QPeCtx ectx = {0};
                 uint32_t hpos = (uint32_t)0;
-                int want_cyc = (int)(((ve->flags & (uint8_t)VE_IS_ENTRY) != (uint8_t)0) && (ve->cycle_code == NULL) && ((int)ve->loop_ver < LOOP_MAX_VER) && (pe_budget != 0) && (jit_tier == 0) && (jit_nocycle == 0) && (jit_nofacts == 0) && (jit_profile == 0) && (g_multithreaded == 0) && (is_lazy() != 0) && (qbin_is_recording() == 0) && !((g_jit.cur_proto != NULL) && (g_jit.cur_proto->pe_gen > (uint8_t)0)) && (qpe_build_fn_cycle_ctx(&ek, &ectx) != 0) && (vstack_lookup_cycle(ve->proto, &ectx, &hpos) != 0) && (tc == ve->code));
+                int is_clo_cyc = (int)((ve->proto != NULL) && (ve->proto->nupv > (uint8_t)0) && (ve->proto->nupv <= (uint8_t)16) && (ve->proto->vararg == (uint8_t)0) && (ve->proto->pe_gen == (uint8_t)0));
+                int want_cyc = (int)(((ve->flags & (uint8_t)VE_IS_ENTRY) != (uint8_t)0) && (ve->cycle_code == NULL) && ((int)ve->loop_ver < LOOP_MAX_VER) && (pe_budget != 0) && (jit_tier == 0) && (jit_nocycle == 0) && (jit_nofacts == 0) && (jit_profile == 0) && (g_multithreaded == 0) && (is_lazy() != 0) && (qbin_is_recording() == 0) && !((g_jit.cur_proto != NULL) && (g_jit.cur_proto->pe_gen > (uint8_t)0)) && ((is_clo_cyc != 0) || ((qpe_build_fn_cycle_ctx(&ek, &ectx) != 0) && (vstack_lookup_cycle(ve->proto, &ectx, &hpos) != 0))) && (tc == ve->code));
                 if (want_cyc != 0) {
-                  StubInfo *rsi = emit_revisit_stub(ve, ve->code, g_jit.rec_ve, &ectx);
+                  StubInfo *rsi = emit_revisit_stub(ve, ve->code, g_jit.rec_ve, (is_clo_cyc != 0) ? (const QPeCtx *)NULL : &ectx);
                   rsi->aux_val = (uint64_t)hpos;
                   if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
                     if ((g_jit.rec_ve != NULL) && (g_jit.rec_n > 0) && (rsi != NULL)) {
@@ -80485,6 +80539,376 @@ static void *resolve_revisit(StubInfo *si, Val *regs, Val *fp, double *fregs, ui
   QPeBudget bud = qir_budget_from(pe_budget);
   JitState vjs;
   js_unpack(&vjs, v0->snap);
+  if ((v0->proto != NULL) && (v0->proto->nupv > (uint8_t)0)) {
+    ObjClosure *clo = g_vm.cf->closure;
+    if ((clo != NULL) && ((Proto *)clo->proto == v0->proto) && (v0->proto->nupv <= (uint8_t)16) && (v0->proto->vararg == (uint8_t)0) && (v0->proto->pe_gen == (uint8_t)0) && (v0->cycle_code == NULL)) {
+      QPeCtx cctx = {0};
+      cctx.nslots = v0->proto->nargs;
+      cctx.nupv = v0->proto->nupv;
+      int ok_u = 1;
+      for (int i = 0; i < (int)v0->proto->nupv; i++) {
+        Val uv = clo->upv[i];
+        if (IS_PTR(uv) && (jit_may_pin_val(uv) == 0)) {
+          ok_u = 0;
+          break;
+        }
+        cctx.upvs[i] = (QPeCtxSlot){ .kind = (uint8_t)QCTX_GREEN_CONST, .tag = (uint8_t)val_tag(uv), .aux8 = (uint8_t)0, ._pad = (uint8_t)0, .shape = (uint32_t)0, .val = uv, .proto = NULL };
+      }
+      if (ok_u != 0) {
+        qpe_finish_ctx_hash(v0->proto, &cctx, (uint8_t)1);
+        Proto *cfused = qpe_cache_lookup(v0->proto, &cctx);
+        if ((cfused == NULL) && (qpe_cache_len(v0->proto) < bud.ver_cap)) {
+          Proto *cand = qir_fuse_clo_cycle(v0->proto, clo, &cctx, bud);
+          if (cand != NULL) {
+            cfused = jit_install_candidate_locked(v0->proto, &cctx, cand, bud.ver_cap);
+          }
+        }
+        if ((cfused != NULL) && (cfused->entry != NULL)) {
+          for (int i = 0; i < (int)v0->proto->nupv; i++) {
+            if (IS_PTR(clo->upv[i])) {
+              gc_pin_val(clo->upv[i]);
+            }
+          }
+          gc_pin_val(MKPTR(clo));
+          JitState ek;
+          entry_key(&ek, cfused, &vjs);
+          StubInfo *fsi = new_stub(SK_EDGE, &ek);
+          int need_rec = needs_edge_reconcile(&vjs, &ek);
+          ubuf_flush();
+          if ((g_jit.emit_target == (uint8_t)EMIT_REAL) && (jit_tier == 0)) {
+            uint8_t *p = (&g_jit.code_cur)[0];
+            int pad = (int)(((uint64_t)64 - ((uint64_t)(uintptr_t)p & (uint64_t)63)) & (uint64_t)63);
+            if ((p + pad + 64) > g_jit.code_end) {
+              fatal("code arena full");
+            }
+            while (pad > 0) {
+              int k = (pad > 9) ? 9 : pad;
+              switch (k) {
+                case 1: {
+                  p[0] = (uint8_t)144;
+                  break;
+                }
+                case 2: {
+                  p[0] = (uint8_t)102;
+                  p[1] = (uint8_t)144;
+                  break;
+                }
+                case 3: {
+                  p[0] = (uint8_t)15;
+                  p[1] = (uint8_t)31;
+                  p[2] = (uint8_t)0;
+                  break;
+                }
+                case 4: {
+                  p[0] = (uint8_t)15;
+                  p[1] = (uint8_t)31;
+                  p[2] = (uint8_t)64;
+                  p[3] = (uint8_t)0;
+                  break;
+                }
+                case 5: {
+                  p[0] = (uint8_t)15;
+                  p[1] = (uint8_t)31;
+                  p[2] = (uint8_t)68;
+                  p[3] = (uint8_t)0;
+                  p[4] = (uint8_t)0;
+                  break;
+                }
+                case 6: {
+                  p[0] = (uint8_t)102;
+                  p[1] = (uint8_t)15;
+                  p[2] = (uint8_t)31;
+                  p[3] = (uint8_t)68;
+                  p[4] = (uint8_t)0;
+                  p[5] = (uint8_t)0;
+                  break;
+                }
+                case 7: {
+                  p[0] = (uint8_t)15;
+                  p[1] = (uint8_t)31;
+                  p[2] = (uint8_t)128;
+                  p[3] = (uint8_t)0;
+                  p[4] = (uint8_t)0;
+                  p[5] = (uint8_t)0;
+                  p[6] = (uint8_t)0;
+                  break;
+                }
+                case 8: {
+                  p[0] = (uint8_t)15;
+                  p[1] = (uint8_t)31;
+                  p[2] = (uint8_t)132;
+                  p[3] = (uint8_t)0;
+                  p[4] = (uint8_t)0;
+                  p[5] = (uint8_t)0;
+                  p[6] = (uint8_t)0;
+                  p[7] = (uint8_t)0;
+                  break;
+                }
+                case 9: {
+                  p[0] = (uint8_t)102;
+                  p[1] = (uint8_t)15;
+                  p[2] = (uint8_t)31;
+                  p[3] = (uint8_t)132;
+                  p[4] = (uint8_t)0;
+                  p[5] = (uint8_t)0;
+                  p[6] = (uint8_t)0;
+                  p[7] = (uint8_t)0;
+                  p[8] = (uint8_t)0;
+                  break;
+                }
+              }
+              p = p + k;
+              pad = pad - k;
+            }
+            (&g_jit.code_cur)[0] = p;
+            if (&g_jit.code_cur == &g_jit.code_cur) {
+              g_jit.tail_valid = (uint8_t)0;
+              g_jit.tail_block_start = p;
+            }
+          }
+          uint8_t *entry = g_jit.code_cur;
+          uint8_t **saved_ecur = g_jit.ecur;
+          uint8_t **saved_eend = g_jit.eend;
+          VEntry *saved_rec = g_jit.rec_ve;
+          g_jit.ecur = &g_jit.code_cur;
+          g_jit.eend = &g_jit.code_end;
+          g_jit.rec_ve = NULL;
+          tile_h(UOP_GUARD_CUR_CLO, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)(uint64_t)(uintptr_t)clo, (uint64_t)0, (uint8_t)QH_DEFAULT);
+          uint8_t *t = v0->code;
+          if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
+            if ((g_jit.rec_ve != NULL) && (g_jit.rec_n > 0) && (t != NULL)) {
+              RecOp *rop = &g_jit.rec_buf[g_jit.rec_n - 1];
+              if (rop->b_kind == (uint8_t)RL_NONE) {
+                rop->b_kind = (uint8_t)RL_CODE;
+                rop->b_ptr = (void *)t;
+              }
+            }
+            if (g_jit.unbuf > 0) {
+              g_jit.ubuf[g_jit.uhead + g_jit.unbuf - 1].b_code = t;
+            } else {
+              for (int i = 0; i < g_jit.nsites; i++) {
+                if ((int)g_jit.sites[i].sym == H_BAIL) {
+                  switch ((int)(&g_jit.sites[i])->kind) {
+                    case RK_ABS64: case RK_WORD: {
+                      uint64_t v = (uint64_t)(uintptr_t)t + (uint64_t)(int64_t)(&g_jit.sites[i])->add;
+                      memcpy((&g_jit.sites[i])->p, &v, (size_t)8);
+                      break;
+                    }
+                    case RK_PC32: {
+                      int64_t v = (int64_t)((uint64_t)(uintptr_t)t + (uint64_t)(int64_t)(&g_jit.sites[i])->add) - (int64_t)(uintptr_t)(&g_jit.sites[i])->p;
+                      if (v != (int64_t)(int32_t)v) {
+                        fatal("rel32 out of range");
+                      }
+                      int32_t x = (int32_t)v;
+                      memcpy((&g_jit.sites[i])->p, &x, (size_t)4);
+                      break;
+                    }
+                    case RK_ABS32: {
+                      int64_t v = (int64_t)((uint64_t)(uintptr_t)t + (uint64_t)(int64_t)(&g_jit.sites[i])->add);
+                      if ((v < (int64_t)INT32_MIN) || (v > (int64_t)UINT32_MAX)) {
+                        fatal("abs32 out of range");
+                      }
+                      uint32_t x = (uint32_t)v;
+                      memcpy((&g_jit.sites[i])->p, &x, (size_t)4);
+                      break;
+                    }
+                    case RK_TPOFF32: {
+                      int64_t v = (int64_t)((uint64_t)(uintptr_t)t - (uint64_t)g_jit.main_tls_base) + (int64_t)(&g_jit.sites[i])->add;
+                      if (v != (int64_t)(int32_t)v) {
+                        fatal("tpoff32 out of range");
+                      }
+                      int32_t x = (int32_t)v;
+                      memcpy((&g_jit.sites[i])->p, &x, (size_t)4);
+                      break;
+                    }
+                    default: {
+                      int64_t v = (int64_t)((uint64_t)(uintptr_t)t + (uint64_t)(int64_t)(&g_jit.sites[i])->add);
+                      if (v != (int64_t)(int32_t)v) {
+                        fatal("abs32s out of range");
+                      }
+                      int32_t x = (int32_t)v;
+                      memcpy((&g_jit.sites[i])->p, &x, (size_t)4);
+                    }
+                  }
+                  if (qbin_is_recording() != 0) {
+                    qbin_on_patch_site(&g_jit.sites[i], t);
+                  }
+                }
+              }
+            }
+          }
+          if (need_rec != 0) {
+            emit_edge_reconcile(&vjs, &ek);
+          }
+          Site js_site = emit_jmp(fsi->code);
+          stub_site(fsi, js_site);
+          ubuf_flush();
+          g_jit.ecur = saved_ecur;
+          g_jit.eend = saved_eend;
+          g_jit.rec_ve = saved_rec;
+          v0->cycle_code = entry;
+          v0->flags = v0->flags | (uint8_t)VE_IS_FUNC;
+          v0->loop_ver = (uint16_t)LOOP_MAX_VER;
+          for (int i = 0; i < (int)v0->in_nsites; i++) {
+            switch ((int)(&v0->in_sites[i])->kind) {
+              case RK_ABS64: case RK_WORD: {
+                uint64_t v = (uint64_t)(uintptr_t)entry + (uint64_t)(int64_t)(&v0->in_sites[i])->add;
+                memcpy((&v0->in_sites[i])->p, &v, (size_t)8);
+                break;
+              }
+              case RK_PC32: {
+                int64_t v = (int64_t)((uint64_t)(uintptr_t)entry + (uint64_t)(int64_t)(&v0->in_sites[i])->add) - (int64_t)(uintptr_t)(&v0->in_sites[i])->p;
+                if (v != (int64_t)(int32_t)v) {
+                  fatal("rel32 out of range");
+                }
+                int32_t x = (int32_t)v;
+                memcpy((&v0->in_sites[i])->p, &x, (size_t)4);
+                break;
+              }
+              case RK_ABS32: {
+                int64_t v = (int64_t)((uint64_t)(uintptr_t)entry + (uint64_t)(int64_t)(&v0->in_sites[i])->add);
+                if ((v < (int64_t)INT32_MIN) || (v > (int64_t)UINT32_MAX)) {
+                  fatal("abs32 out of range");
+                }
+                uint32_t x = (uint32_t)v;
+                memcpy((&v0->in_sites[i])->p, &x, (size_t)4);
+                break;
+              }
+              case RK_TPOFF32: {
+                int64_t v = (int64_t)((uint64_t)(uintptr_t)entry - (uint64_t)g_jit.main_tls_base) + (int64_t)(&v0->in_sites[i])->add;
+                if (v != (int64_t)(int32_t)v) {
+                  fatal("tpoff32 out of range");
+                }
+                int32_t x = (int32_t)v;
+                memcpy((&v0->in_sites[i])->p, &x, (size_t)4);
+                break;
+              }
+              default: {
+                int64_t v = (int64_t)((uint64_t)(uintptr_t)entry + (uint64_t)(int64_t)(&v0->in_sites[i])->add);
+                if (v != (int64_t)(int32_t)v) {
+                  fatal("abs32s out of range");
+                }
+                int32_t x = (int32_t)v;
+                memcpy((&v0->in_sites[i])->p, &x, (size_t)4);
+              }
+            }
+            if (qbin_is_recording() != 0) {
+              qbin_on_patch_site(&v0->in_sites[i], entry);
+            }
+          }
+          for (int i = 0; i < (int)si->nsites; i++) {
+            switch ((int)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->kind) {
+              case RK_ABS64: case RK_WORD: {
+                uint64_t v = (uint64_t)(uintptr_t)entry + (uint64_t)(int64_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->add;
+                memcpy(((i == 0) ? &si->site0 : &si->more_sites[i - 1])->p, &v, (size_t)8);
+                break;
+              }
+              case RK_PC32: {
+                int64_t v = (int64_t)((uint64_t)(uintptr_t)entry + (uint64_t)(int64_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->add) - (int64_t)(uintptr_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->p;
+                if (v != (int64_t)(int32_t)v) {
+                  fatal("rel32 out of range");
+                }
+                int32_t x = (int32_t)v;
+                memcpy(((i == 0) ? &si->site0 : &si->more_sites[i - 1])->p, &x, (size_t)4);
+                break;
+              }
+              case RK_ABS32: {
+                int64_t v = (int64_t)((uint64_t)(uintptr_t)entry + (uint64_t)(int64_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->add);
+                if ((v < (int64_t)INT32_MIN) || (v > (int64_t)UINT32_MAX)) {
+                  fatal("abs32 out of range");
+                }
+                uint32_t x = (uint32_t)v;
+                memcpy(((i == 0) ? &si->site0 : &si->more_sites[i - 1])->p, &x, (size_t)4);
+                break;
+              }
+              case RK_TPOFF32: {
+                int64_t v = (int64_t)((uint64_t)(uintptr_t)entry - (uint64_t)g_jit.main_tls_base) + (int64_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->add;
+                if (v != (int64_t)(int32_t)v) {
+                  fatal("tpoff32 out of range");
+                }
+                int32_t x = (int32_t)v;
+                memcpy(((i == 0) ? &si->site0 : &si->more_sites[i - 1])->p, &x, (size_t)4);
+                break;
+              }
+              default: {
+                int64_t v = (int64_t)((uint64_t)(uintptr_t)entry + (uint64_t)(int64_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->add);
+                if (v != (int64_t)(int32_t)v) {
+                  fatal("abs32s out of range");
+                }
+                int32_t x = (int32_t)v;
+                memcpy(((i == 0) ? &si->site0 : &si->more_sites[i - 1])->p, &x, (size_t)4);
+              }
+            }
+            if (qbin_is_recording() != 0) {
+              qbin_on_patch_site((i == 0) ? &si->site0 : &si->more_sites[i - 1], entry);
+            }
+          }
+          __atomic_store_n(&v0->proto->entry, (void *)entry, __ATOMIC_RELEASE);
+          __atomic_store_n(&si->result, entry, __ATOMIC_RELEASE);
+          g_jit.st.cycles = g_jit.st.cycles + (uint64_t)1;
+          struct timespec t_1;
+          clock_gettime(CLOCK_MONOTONIC, &t_1);
+          g_jit.st.ns = g_jit.st.ns + (uint64_t)t_1.tv_sec * 1000000000ull + (uint64_t)t_1.tv_nsec - t0_;
+          return (void *)entry;
+        }
+      }
+    }
+    v0->loop_ver = (uint16_t)LOOP_MAX_VER;
+    uint8_t *fb = (v0->cycle_code != NULL) ? v0->cycle_code : si->fallback;
+    for (int i = 0; i < (int)si->nsites; i++) {
+      switch ((int)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->kind) {
+        case RK_ABS64: case RK_WORD: {
+          uint64_t v = (uint64_t)(uintptr_t)fb + (uint64_t)(int64_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->add;
+          memcpy(((i == 0) ? &si->site0 : &si->more_sites[i - 1])->p, &v, (size_t)8);
+          break;
+        }
+        case RK_PC32: {
+          int64_t v = (int64_t)((uint64_t)(uintptr_t)fb + (uint64_t)(int64_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->add) - (int64_t)(uintptr_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->p;
+          if (v != (int64_t)(int32_t)v) {
+            fatal("rel32 out of range");
+          }
+          int32_t x = (int32_t)v;
+          memcpy(((i == 0) ? &si->site0 : &si->more_sites[i - 1])->p, &x, (size_t)4);
+          break;
+        }
+        case RK_ABS32: {
+          int64_t v = (int64_t)((uint64_t)(uintptr_t)fb + (uint64_t)(int64_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->add);
+          if ((v < (int64_t)INT32_MIN) || (v > (int64_t)UINT32_MAX)) {
+            fatal("abs32 out of range");
+          }
+          uint32_t x = (uint32_t)v;
+          memcpy(((i == 0) ? &si->site0 : &si->more_sites[i - 1])->p, &x, (size_t)4);
+          break;
+        }
+        case RK_TPOFF32: {
+          int64_t v = (int64_t)((uint64_t)(uintptr_t)fb - (uint64_t)g_jit.main_tls_base) + (int64_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->add;
+          if (v != (int64_t)(int32_t)v) {
+            fatal("tpoff32 out of range");
+          }
+          int32_t x = (int32_t)v;
+          memcpy(((i == 0) ? &si->site0 : &si->more_sites[i - 1])->p, &x, (size_t)4);
+          break;
+        }
+        default: {
+          int64_t v = (int64_t)((uint64_t)(uintptr_t)fb + (uint64_t)(int64_t)((i == 0) ? &si->site0 : &si->more_sites[i - 1])->add);
+          if (v != (int64_t)(int32_t)v) {
+            fatal("abs32s out of range");
+          }
+          int32_t x = (int32_t)v;
+          memcpy(((i == 0) ? &si->site0 : &si->more_sites[i - 1])->p, &x, (size_t)4);
+        }
+      }
+      if (qbin_is_recording() != 0) {
+        qbin_on_patch_site((i == 0) ? &si->site0 : &si->more_sites[i - 1], fb);
+      }
+    }
+    __atomic_store_n(&v0->proto->entry, (void *)fb, __ATOMIC_RELEASE);
+    __atomic_store_n(&si->result, fb, __ATOMIC_RELEASE);
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    g_jit.st.ns = g_jit.st.ns + (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec - t0_;
+    return (void *)fb;
+  }
   QPeCtx ctx = {0};
   Proto *fused = NULL;
   uint32_t h_idx = (uint32_t)si->aux_val;
@@ -81395,7 +81819,8 @@ void *jit_resolve(void *stub, Val *regs, Val *fp, double *fregs) {
               QPeCtx rctx = {0};
               uint32_t rhpos = (uint32_t)0;
               int from_fused = (int)((si->aux2 != (uint8_t)0) || ((si->rec_ve != NULL) && (si->rec_ve->proto != NULL) && (si->rec_ve->proto->pe_gen > (uint8_t)0)));
-              int want_fn_rev = (int)((is_fn_ent != 0) && (ve->cycle_code == NULL) && ((int)ve->loop_ver < LOOP_MAX_VER) && (pe_budget != 0) && (jit_tier == 0) && (jit_nocycle == 0) && (jit_nofacts == 0) && (jit_profile == 0) && (g_multithreaded == 0) && (is_lazy() != 0) && (qbin_is_recording() == 0) && (from_fused == 0) && (qpe_build_fn_cycle_ctx(&sjs, &rctx) != 0) && (vstack_lookup_cycle(ve->proto, &rctx, &rhpos) != 0));
+              int is_clo_cyc = (int)((ve->proto != NULL) && (ve->proto->nupv > (uint8_t)0) && (ve->proto->nupv <= (uint8_t)16) && (ve->proto->vararg == (uint8_t)0) && (ve->proto->pe_gen == (uint8_t)0));
+              int want_fn_rev = (int)((is_fn_ent != 0) && (ve->cycle_code == NULL) && ((int)ve->loop_ver < LOOP_MAX_VER) && (pe_budget != 0) && (jit_tier == 0) && (jit_nocycle == 0) && (jit_nofacts == 0) && (jit_profile == 0) && (g_multithreaded == 0) && (is_lazy() != 0) && (qbin_is_recording() == 0) && (from_fused == 0) && ((is_clo_cyc != 0) || ((qpe_build_fn_cycle_ctx(&sjs, &rctx) != 0) && (vstack_lookup_cycle(ve->proto, &rctx, &rhpos) != 0))));
               if ((want_loop_rev == 0) && (want_fn_rev == 0) && (need_rec == 0)) {
                 rec_patch_stub_link(si, (uint8_t)RL_VE, (void *)ve);
                 int is_vec = (int)((ve->flags & (uint8_t)VE_IS_VEC) != (uint8_t)0);
@@ -81954,7 +82379,14 @@ void *jit_resolve(void *stub, Val *regs, Val *fp, double *fregs) {
             }
           }
           if (si->kind == (uint8_t)SK_ENTRY) {
-            __atomic_store_n(&si->entry_proto->entry, (void *)target, __ATOMIC_RELEASE);
+            uint8_t *ent_dst = target;
+            Proto *ep = si->entry_proto;
+            VEntry *eve = (dst_ve != NULL) ? dst_ve : g_jit.last_ve;
+            if ((eve != NULL) && (ep != NULL) && (ep->nupv > (uint8_t)0) && (ep->nupv <= (uint8_t)16) && (ep->vararg == (uint8_t)0) && (ep->pe_gen == (uint8_t)0) && (eve->cycle_code == NULL) && ((int)eve->loop_ver < LOOP_MAX_VER) && (pe_budget != 0) && (jit_tier == 0) && (jit_nocycle == 0) && (jit_nofacts == 0) && (jit_profile == 0) && (g_multithreaded == 0) && (is_lazy() != 0) && (qbin_is_recording() == 0)) {
+              StubInfo *crsi = emit_revisit_stub(eve, target, NULL, NULL);
+              ent_dst = crsi->code;
+            }
+            __atomic_store_n(&si->entry_proto->entry, (void *)ent_dst, __ATOMIC_RELEASE);
           }
           __atomic_store_n(&si->result, target, __ATOMIC_RELEASE);
           struct timespec t_1;

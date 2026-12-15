@@ -293,14 +293,14 @@ fun emit_emit () = c.within do
     var int n = 0
     for r in range(0, int NBANK) do
       if (lv & u8 (u32 1 << u32 r)) != u8 0 then
-        if n >= 8 then return 0 end
+        if n >= QPE_MAX_CTX_SLOTS then return 0 end
         in_kind[n] = u8 0; in_idx[n] = u8 r; n = n + 1
       end
     end
     let nloc = select(int (p.nlocals) < NLOC, int (p.nlocals), NLOC)
     for l in range(0, nloc) do
       if (ll & (u64 1 << u64 l)) != u64 0 then
-        if n >= 8 then return 0 end
+        if n >= QPE_MAX_CTX_SLOTS then return 0 end
         in_kind[n] = u8 1; in_idx[n] = u8 l; n = n + 1
       end
     end
@@ -346,6 +346,11 @@ fun emit_emit () = c.within do
     h = (h ^ u64 (ctx.hdr_pc)) * lit(u64, "1099511628211ull")
     for i in range(0, int (ctx.nslots)) do
       let cs = ref (ctx.slots[i])
+      h = (h ^ u64 (cs.kind) ^ (u64 (cs.tag) << 8) ^ (u64 (cs.aux8) << 16)) * lit(u64, "1099511628211ull")
+      h = (h ^ u64 (cs.shape) ^ cs.val ^ u64 (uintptr (cs.proto))) * lit(u64, "1099511628211ull")
+    end
+    for i in range(0, int (ctx.nupv)) do
+      let cs = ref (ctx.upvs[i])
       h = (h ^ u64 (cs.kind) ^ (u64 (cs.tag) << 8) ^ (u64 (cs.aux8) << 16)) * lit(u64, "1099511628211ull")
       h = (h ^ u64 (cs.shape) ^ cs.val ^ u64 (uintptr (cs.proto))) * lit(u64, "1099511628211ull")
     end
@@ -450,7 +455,7 @@ fun emit_emit () = c.within do
                                         in_kind: ptr (const u8), in_idx: ptr (const u8), n_in: int,
                                         out_ctx: ptr QPeCtx): int =
     if js == null or js.entry != u8 0 or js.proto == null or js.proto.code == null or
-       n_in <= 0 or n_in > 8 or n_in > QPE_MAX_CTX_SLOTS then
+       n_in <= 0 or n_in > QPE_MAX_CTX_SLOTS then
       return 0
     end
     memset(out_ctx, 0, sizeof QPeCtx)
@@ -458,10 +463,18 @@ fun emit_emit () = c.within do
     out_ctx.hdr_pc = hdr_pc
     var u8 has_g = u8 0
     var u8 has_strong = u8 0
+    var int n_dyn = 0
     for i in range(0, n_in) do
       let vv = select(in_kind[i] == u8 0, (ptr (const VVal)) (ref (js.v[in_idx[i]])), (ptr (const VVal)) (ref (js.loc[in_idx[i]])))
-      qpe_fill_ctx_slot(vv, ref (out_ctx.slots[i]), ref has_g, ref has_strong)
+      let cs = ref (out_ctx.slots[i])
+      qpe_fill_ctx_slot(vv, cs, ref has_g, ref has_strong)
+      if vv.loc == u8 LOC_CONST and (not (is_ptr (vv.kval)) or jit_may_pin_val (vv.kval) != 0) then
+        cs.kind = u8 QCTX_GREEN_CONST; cs.val = vv.kval; cs.tag = u8 (val_tag (vv.kval)); cs.aux8 = u8 1
+      else
+        n_dyn = n_dyn + 1
+      end
     end
+    if n_dyn > 8 then return 0 end
     qpe_finish_ctx_hash(js.proto, out_ctx, has_g)
     int (has_strong != u8 0)
   end
@@ -1681,8 +1694,8 @@ fun emit_edges () = c.within do
     end
     if has_any_green js == 0 then
       if back == 0 then return 0 end
-      var (arr u8 8) lk = zero
-      var (arr u8 8) li = zero
+      var (arr u8 16) lk = zero
+      var (arr u8 16) li = zero
       let n_in = qpe_collect_hdr_ins(ve.proto, ve.pc, lk, li)
       if n_in <= 0 then return 0 end
       var int may_d = 0
@@ -1739,8 +1752,8 @@ fun emit_edges () = c.within do
     if js.entry != u8 0 then
       has_ec = qpe_build_ctx_from_js(js, ref ec)
     else if back != 0 and ve != null and ve.proto != null and proto_is_any_loop_hdr(ve.proto, ve.pc) != 0 then
-      var (arr u8 8) lk = zero
-      var (arr u8 8) li = zero
+      var (arr u8 16) lk = zero
+      var (arr u8 16) li = zero
       let n_in = qpe_collect_hdr_ins(ve.proto, ve.pc, lk, li)
       if n_in > 0 then has_ec = qpe_build_loop_ctx_from_js(js, ve.pc, lk, li, n_in, ref ec) end
     end
@@ -1941,16 +1954,19 @@ fun emit_edges () = c.within do
       if k.sym == "H_TARGET" and key.entry != u8 0 then
         var QPeCtx ectx = zero
         var u32 hpos = u32 0
+        let is_clo_cyc = int (ve.proto != null and ve.proto.nupv > u8 0 and ve.proto.nupv <= u8 16 and
+                              ve.proto.vararg == u8 0 and ve.proto.pe_gen == u8 0)
         let want_cyc = int ((ve.flags & u8 VE_IS_ENTRY) != u8 0 and ve.cycle_code == null and
                             int (ve.loop_ver) < LOOP_MAX_VER and pe_budget != 0 and jit_tier == 0 and
                             jit_nocycle == 0 and jit_nofacts == 0 and jit_profile == 0 and
                             g_multithreaded == 0 and is_lazy() != 0 and qbin_is_recording() == 0 and
                             not (g_jit.cur_proto != null and g_jit.cur_proto.pe_gen > u8 0) and
-                            qpe_build_fn_cycle_ctx(key, ref ectx) != 0 and
-                            vstack_lookup_cycle(ve.proto, ref ectx, ref hpos) != 0 and
+                            (is_clo_cyc != 0 or
+                             (qpe_build_fn_cycle_ctx(key, ref ectx) != 0 and
+                              vstack_lookup_cycle(ve.proto, ref ectx, ref hpos) != 0)) and
                             tc == ve.code)
         if want_cyc != 0 then
-          let rsi = emit_revisit_stub(ve, ve.code, g_jit.rec_ve, ref ectx)
+          let rsi = emit_revisit_stub(ve, ve.code, g_jit.rec_ve, select(is_clo_cyc != 0, (ptr (const QPeCtx)) null, ref ectx))
           rsi.aux_val = u64 hpos
           bind_stub k rsi
           rec_set_last_target(u8 RL_VE, (ptr void) ve)

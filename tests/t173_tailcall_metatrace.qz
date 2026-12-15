@@ -1,0 +1,79 @@
+-- Verify plain-Quartz direct-threaded tailcall closures automatically metatrace
+-- through QIR PE closure-cycle fusion + loop-carried grow promotion (zero @.interpret).
+let OP_CONST = 0; let OP_MOV = 1; let OP_ADDI = 3
+let OP_MULI = 4; let OP_ANDI = 5; let OP_SHRI = 6
+let OP_BLT = 7; let OP_BGTI = 8; let OP_BEQZI = 9; let OP_JMP = 10; let OP_RET = 11
+
+fun compile_threaded(code: grow.i32) =
+  let n = int (code.len / 4)
+  let fns = grow n
+  let jump = grow n
+  var i = 0
+  for i < n:
+    let pc = i * 4
+    let op = code[pc]; let a = code[pc + 1]; let b = code[pc + 2]; let d = code[pc + 3]
+    let nxt = i + 1
+    let tgt = int (d / 4)
+    if op == OP_CONST then
+      fns[i] = fun (ri: grow.i32) do ri[a] = b; jump[nxt](ri) end
+    else if op == OP_MOV then
+      fns[i] = fun (ri: grow.i32) do ri[a] = ri[b]; jump[nxt](ri) end
+    else if op == OP_ADDI then
+      fns[i] = fun (ri: grow.i32) do ri[a] = ri[b] + d; jump[nxt](ri) end
+    else if op == OP_MULI then
+      fns[i] = fun (ri: grow.i32) do ri[a] = ri[b] * d; jump[nxt](ri) end
+    else if op == OP_ANDI then
+      fns[i] = fun (ri: grow.i32) do ri[a] = ri[b] & d; jump[nxt](ri) end
+    else if op == OP_SHRI then
+      fns[i] = fun (ri: grow.i32) do ri[a] = ri[b] >> d; jump[nxt](ri) end
+    else if op == OP_BLT then
+      fns[i] = fun (ri: grow.i32) do if ri[a] < ri[b] then jump[tgt](ri) else jump[nxt](ri) end end
+    else if op == OP_BGTI then
+      fns[i] = fun (ri: grow.i32) do if ri[a] > b then jump[tgt](ri) else jump[nxt](ri) end end
+    else if op == OP_BEQZI then
+      fns[i] = fun (ri: grow.i32) do if ri[a] == 0 then jump[tgt](ri) else jump[nxt](ri) end end
+    else if op == OP_JMP then
+      fns[i] = fun (ri: grow.i32) do jump[tgt](ri) end
+    else
+      fns[i] = fun (ri: grow.i32) do ri[a] end
+    end
+    i = i + 1
+  end
+  var j = 0
+  for j < n do jump[j] = fns[j]; j = j + 1 end
+  @.freeze jump
+  jump[0]
+end
+
+let c = grow.i32 ()
+fun emit(op, a, b, d) =
+  c:push op; c:push a; c:push b; c:push d
+end
+emit(OP_CONST, 1, 1, 0)
+emit(OP_CONST, 2, 0, 0)
+emit(OP_BLT,   0, 1, 64)
+emit(OP_MOV,   3, 1, 0)
+emit(OP_BGTI,  3, 1, 24)
+emit(OP_JMP,   0, 0, 56)
+emit(OP_ADDI,  2, 2, 1)
+emit(OP_ANDI,  4, 3, 1)
+emit(OP_BEQZI, 4, 0, 48)
+emit(OP_MULI,  3, 3, 3)
+emit(OP_ADDI,  3, 3, 1)
+emit(OP_JMP,   0, 0, 16)
+emit(OP_SHRI,  3, 3, 1)
+emit(OP_JMP,   0, 0, 16)
+emit(OP_ADDI,  1, 1, 1)
+emit(OP_JMP,   0, 0, 8)
+emit(OP_RET,   2, 0, 0)
+
+let entry = compile_threaded c
+let ri = grow.i32 8
+ri[0] = 200
+let r1 = entry ri
+print r1
+print ri[1]
+print ri[2]
+ri[0] = 500
+let r2 = entry ri
+print r2

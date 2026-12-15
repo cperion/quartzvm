@@ -103122,6 +103122,7 @@ Val VM_CC ih_TEST_SHAPE_BIT_P__t0(VM_IARGS);
 Val VM_CC ih_TEST_SHAPE_BIT_P__t1(VM_IARGS);
 Val VM_CC ih_TEST_SHAPE_BIT_P__t2(VM_IARGS);
 Val VM_CC ih_GUARD_SHAPE_K(VM_IARGS);
+Val VM_CC ih_GUARD_CUR_CLO(VM_IARGS);
 Val VM_CC ih_SET_SHAPE__r0(VM_IARGS);
 Val VM_CC ih_SET_SHAPE__r1(VM_IARGS);
 Val VM_CC ih_SET_SHAPE__r2(VM_IARGS);
@@ -214158,6 +214159,7 @@ const void* const uop_handler[] = {
 (const void*)ih_TEST_SHAPE_BIT_P__t1,
 (const void*)ih_TEST_SHAPE_BIT_P__t2,
 (const void*)ih_GUARD_SHAPE_K,
+(const void*)ih_GUARD_CUR_CLO,
 (const void*)ih_SET_SHAPE__r0,
 (const void*)ih_SET_SHAPE__r1,
 (const void*)ih_SET_SHAPE__r2,

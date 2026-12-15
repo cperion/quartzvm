@@ -207,6 +207,9 @@ Val VM_CC st_TEST_SHAPE_BIT_P__t2(VM_ARGS) {
 Val VM_CC st_GUARD_SHAPE_K(VM_ARGS) {
   if (((ObjHeader*)K64())->aux != AU) BAIL(); NEXT();
 }
+Val VM_CC st_GUARD_CUR_CLO(VM_ARGS) {
+  if (g_vm.cf->closure != (ObjClosure*)K64()) BAIL(); NEXT();
+}
 Val VM_CC st_SET_SHAPE__r0(VM_ARGS) {
   ((ObjHeader*)(uintptr_t)r0)->aux = AU; NEXT();
 }

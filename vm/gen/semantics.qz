@@ -785,6 +785,7 @@ tpl("GUARD_SHAPE_P", "d",   "if (((ObjHeader*)(uintptr_t)$D)->aux != AU) BAIL();
 tpl("TEST_SHAPE_BIT",   "d", "if ((((ObjHeader*)AS_PTR($D))->aux & AU) != 0u) BAIL(); NEXT();")
 tpl("TEST_SHAPE_BIT_P", "d", "if ((((ObjHeader*)(uintptr_t)$D)->aux & AU) != 0u) BAIL(); NEXT();")
 tpl("GUARD_SHAPE_K", "",    "if (((ObjHeader*)K64())->aux != AU) BAIL(); NEXT();")
+tpl("GUARD_CUR_CLO", "",    "if (g_vm.cf->closure != (ObjClosure*)K64()) BAIL(); NEXT();")
 set_fam "raw"
 tpl("SET_SHAPE",     "d",   "((ObjHeader*)(uintptr_t)$D)->aux = AU; NEXT();")
 tpl("SET_GROW_META", "d",   "ObjGrow* _g = (ObjGrow*)(uintptr_t)$D; _g->meta = (ObjTable*)K64(); _g->h.aux = AU; NEXT();")
