@@ -28,10 +28,6 @@ fun emit_qir_pe () = c.within do
   let QPE_CHECK_INLINE_DEPTH   = 4
   let QPE_MAX_REC_INLINE       = 16
   let QPE_MAX_SPEC_DEPTH       = 4
-  let QPE_MAX_INLINE_SLOTS     = 200
-  let QPE_MAX_HELPER_OUT_SLOTS = 180
-  let QPE_HELPER_MAX_SLOTS     = 64
-  let QPE_HELPER_MAX_NODES     = 250
 
   static fun pe_clamp_i64(x: i64, lo: i64, hi: i64): i64 =
     select(x < lo, lo, select(x > hi, hi, x))
@@ -47,19 +43,19 @@ fun emit_qir_pe () = c.within do
       bud.ver_cap = i32 0
       bud.call_steps = i32 0
     else if b < 0 then
-      bud.max_nodes = i32 262144
-      bud.inline_depth = i32 1024
-      bud.unroll_limit = i32 1000000
-      bud.ver_cap = i32 1000000
+      bud.max_nodes = i32 2147483647
+      bud.inline_depth = i32 2147483647
+      bud.unroll_limit = i32 2147483647
+      bud.ver_cap = i32 2147483647
       bud.call_steps = i32 (-1)
     else
       let b64 = i64 b
-      bud.max_nodes = i32 (pe_clamp_i64(b64 * i64 2048, i64 2048, i64 262144))
+      bud.max_nodes = i32 (pe_clamp_i64(b64 * i64 2048, i64 2048, i64 2147483647))
       let raw_id = select(b <= 8, i64 b * i64 2, i64 16 + (b64 - i64 8))
-      bud.inline_depth = i32 (pe_clamp_i64(raw_id, i64 4, i64 1024))
-      bud.unroll_limit = i32 (pe_clamp_i64(b64 * i64 8, i64 1, i64 1000000))
-      bud.ver_cap = i32 (pe_clamp_i64(b64 * i64 4, i64 1, i64 1000000))
-      bud.call_steps = i32 (pe_clamp_i64(b64 * i64 16, i64 1, i64 1000000))
+      bud.inline_depth = i32 (pe_clamp_i64(raw_id, i64 4, i64 2147483647))
+      bud.unroll_limit = i32 (pe_clamp_i64(b64 * i64 8, i64 1, i64 2147483647))
+      bud.ver_cap = i32 (pe_clamp_i64(b64 * i64 4, i64 1, i64 2147483647))
+      bud.call_steps = i32 (pe_clamp_i64(b64 * i64 16, i64 1, i64 2147483647))
     end
     bud
   end
@@ -7637,7 +7633,7 @@ fun emit_qir_pe () = c.within do
           hfail = 1
         end)
         g_pe.nframes = 0; g_pe.cur_fr = null
-        if hfail == 0 and g_pe.top_bail == u8 0 and g_pe.skip_pe == u8 0 and hqb.nslots < u16 QPE_MAX_HELPER_OUT_SLOTS then
+        if hfail == 0 and g_pe.top_bail == u8 0 and g_pe.skip_pe == u8 0 then
           pe_lower_builder_to_proto(hfid, q, ref hqb)
         end
         qir_b_free (ref hqb)

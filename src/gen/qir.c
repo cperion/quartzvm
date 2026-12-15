@@ -4940,19 +4940,19 @@ QPeBudget qir_budget_from(int b) {
     bud.call_steps = (int32_t)0;
   } else {
     if (b < 0) {
-      bud.max_nodes = (int32_t)262144;
-      bud.inline_depth = (int32_t)1024;
-      bud.unroll_limit = (int32_t)1000000;
-      bud.ver_cap = (int32_t)1000000;
+      bud.max_nodes = (int32_t)2147483647;
+      bud.inline_depth = (int32_t)2147483647;
+      bud.unroll_limit = (int32_t)2147483647;
+      bud.ver_cap = (int32_t)2147483647;
       bud.call_steps = (int32_t)-1;
     } else {
       int64_t b64 = (int64_t)b;
-      bud.max_nodes = (int32_t)pe_clamp_i64(b64 * (int64_t)2048, (int64_t)2048, (int64_t)262144);
+      bud.max_nodes = (int32_t)pe_clamp_i64(b64 * (int64_t)2048, (int64_t)2048, (int64_t)2147483647);
       int64_t raw_id = (b <= 8) ? (int64_t)b * (int64_t)2 : ((int64_t)16 + b64 - (int64_t)8);
-      bud.inline_depth = (int32_t)pe_clamp_i64(raw_id, (int64_t)4, (int64_t)1024);
-      bud.unroll_limit = (int32_t)pe_clamp_i64(b64 * (int64_t)8, (int64_t)1, (int64_t)1000000);
-      bud.ver_cap = (int32_t)pe_clamp_i64(b64 * (int64_t)4, (int64_t)1, (int64_t)1000000);
-      bud.call_steps = (int32_t)pe_clamp_i64(b64 * (int64_t)16, (int64_t)1, (int64_t)1000000);
+      bud.inline_depth = (int32_t)pe_clamp_i64(raw_id, (int64_t)4, (int64_t)2147483647);
+      bud.unroll_limit = (int32_t)pe_clamp_i64(b64 * (int64_t)8, (int64_t)1, (int64_t)2147483647);
+      bud.ver_cap = (int32_t)pe_clamp_i64(b64 * (int64_t)4, (int64_t)1, (int64_t)2147483647);
+      bud.call_steps = (int32_t)pe_clamp_i64(b64 * (int64_t)16, (int64_t)1, (int64_t)2147483647);
     }
   }
   return bud;
@@ -14901,7 +14901,7 @@ static void pe_optimize_helpers(Program *prog, int start_pid, int end_pid, Proto
     vm_catch_leave(&cf);
     g_pe.nframes = 0;
     g_pe.cur_fr = NULL;
-    if ((hfail == 0) && (g_pe.top_bail == (uint8_t)0) && (g_pe.skip_pe == (uint8_t)0) && (hqb.nslots < (uint16_t)180)) {
+    if ((hfail == 0) && (g_pe.top_bail == (uint8_t)0) && (g_pe.skip_pe == (uint8_t)0)) {
       pe_lower_builder_to_proto(hfid, q, &hqb);
     }
     qir_b_free(&hqb);
