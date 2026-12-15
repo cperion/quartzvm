@@ -174,7 +174,9 @@ c.unit qir_concrete = do
     end,
     const_val = fun ci do
       let fr = cur_qc_ctx.fr
-      select(ci < fr.proto.nconsts, fr.proto.consts[ci], V_NIL)
+      let cp = select(fr.pq != null and fr.pq.consts != null, fr.pq.consts, fr.proto.consts)
+      let nc = select(fr.pq != null and fr.pq.consts != null, fr.pq.nconsts, fr.proto.nconsts)
+      select(ci < nc, cp[ci], V_NIL)
     end,
     read = fun sl do
       let fr = cur_qc_ctx.fr
@@ -218,7 +220,9 @@ c.unit qir_concrete = do
     newclo = fun (fl, ci, ao, nu, n) do
       raw.stmt ("(void)" .. fl._c .. ";")
       let fr = n.fr
-      let base_cl = as_ptr ObjClosure (fr.proto.consts[ci])
+      let cp = select(fr.pq != null and fr.pq.consts != null, fr.pq.consts, fr.proto.consts)
+      let nc = select(fr.pq != null and fr.pq.consts != null, fr.pq.nconsts, fr.proto.nconsts)
+      let base_cl = select(ci < nc, as_ptr ObjClosure (cp[ci]), (ptr ObjClosure) null)
       let qp = (ptr Proto) (base_cl.proto)
       let cl = closure_new_upv qp
       for k in range(0, int nu) do
@@ -307,8 +311,10 @@ c.unit qir_concrete = do
       var Val rv = V_NIL
       if is_static then
         let is_self = int (is_tail and n.c == Q_END)
+        let cp = select(pq != null and pq.consts != null, pq.consts, fr.proto.consts)
+        let nc = select(pq != null and pq.consts != null, pq.nconsts, fr.proto.nconsts)
         let clo = select(is_self != 0, fr.clo,
-                  select(n.c < fr.proto.nconsts, as_ptr ObjClosure (fr.proto.consts[n.c]), (ptr ObjClosure) null))
+                  select(n.c < nc, as_ptr ObjClosure (cp[n.c]), (ptr ObjClosure) null))
         rv = qc_call_closure_ex(clo, cargs, nu, 1, ref (fr.roots))
       else
         let cval = select(int (n.c) < fr.nslots, fr.slots[n.c], V_NIL)

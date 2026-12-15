@@ -7,10 +7,28 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <errno.h>
 
+static int parse_pe_budget(const char *s, int *out);
 static double now_s(void);
 static void show_usage(FILE *f);
 int main(int argc, char **argv);
+
+static int parse_pe_budget(const char *s, int *out) {
+  if ((s == NULL) || (s[0] == (char)0)) {
+    fprintf(stderr, "quartz: invalid --pe-budget '%s' (expected integer >= -1)\n", (s != NULL) ? s : (const char *)"");
+    return 0;
+  }
+  char *endp = NULL;
+  errno = 0;
+  long long v = strtoll(s, &endp, 10);
+  if ((endp == s) || (endp == NULL) || (endp[0] != (char)0) || (errno == ERANGE) || (v < (int64_t)-1) || (v > (int64_t)1000000000)) {
+    fprintf(stderr, "quartz: invalid --pe-budget '%s' (expected integer >= -1)\n", s);
+    return 0;
+  }
+  out[0] = (int)v;
+  return 1;
+}
 
 static double now_s(void) {
   struct timespec ts;
@@ -162,20 +180,28 @@ int main(int argc, char **argv) {
     }
     bool cond_5 = strcmp(a, "--pe") == 0;
     if (cond_5) {
+      if (pe_budget == 0) {
+        pe_budget = -1;
+        pe_budget_set = 0;
+      }
       pe_override = 1;
       continue;
     }
     bool cond_6 = strcmp(a, "--no-pe") == 0;
     if (cond_6) {
       pe_override = 0;
+      pe_budget = 0;
+      pe_budget_set = 1;
       continue;
     }
     if (strncmp(a, "--pe-budget=", (size_t)12) == 0) {
-      pe_budget = atoi(a + 12);
-      pe_budget_set = 1;
-      if (pe_override < 0) {
-        pe_override = 1;
+      int bv = 0;
+      if (parse_pe_budget(a + 12, &bv) == 0) {
+        return 2;
       }
+      pe_budget = bv;
+      pe_budget_set = 1;
+      pe_override = (bv == 0) ? 0 : 1;
       continue;
     }
     bool cond_7 = strcmp(a, "--no-facts") == 0;
@@ -338,6 +364,7 @@ int main(int argc, char **argv) {
     } else {
       if (pe_override == 0) {
         lang_nope = 1;
+        pe_budget = 0;
       } else {
         lang_nope = (mode == 2) ? 1 : 0;
       }
@@ -402,11 +429,12 @@ int main(int argc, char **argv) {
     if (is_qb != 0) {
       if (pe_override == 0) {
         lang_nope = 1;
+        pe_budget = 0;
       } else {
         lang_nope = 0;
-      }
-      if ((lang_nope == 0) && (pe_budget_set == 0)) {
-        pe_budget = 8;
+        if (pe_budget_set == 0) {
+          pe_budget = 8;
+        }
       }
       asm_begin(path);
       lang_init_runtime();

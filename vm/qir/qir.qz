@@ -651,6 +651,8 @@ fun emit_qir_core () = c.within do
         end
       end
     end
+    pq.consts = null
+    pq.nconsts = u32 0
     pq.flags = fl
     if qb.nnodes > u32 0 and qb.nodes != null then
       pq.nodes = (ptr QirNode) (malloc (usize (qb.nnodes) * sizeof QirNode))
@@ -675,6 +677,7 @@ fun emit_qir_core () = c.within do
     if pq.nodes != null then free (pq.nodes) end
     if pq.args != null then free (pq.args) end
     if pq.spans != null then free (pq.spans) end
+    if pq.consts != null then free (pq.consts) end
     free pq
   end
 

@@ -711,6 +711,9 @@ c.unit gc = do
           let q = g_prog.protos[k]
           if q.closure != null then visit_obj (ref (q.closure.h)) end
           for i in range(u32 0, q.nconsts) do visit_val (q.consts[i]) end
+          if q.qir != null and q.qir.consts != null then
+            for i in range(u32 0, q.qir.nconsts) do visit_val (q.qir.consts[i]) end
+          end
         end
       end
       if gc_audit != 0 then t_audit_src = "asm_roots"; t_audit_idx = 0 end

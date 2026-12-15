@@ -7,10 +7,28 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <errno.h>
 
+static int parse_pe_budget(const char *s, int *out);
 static double now_s(void);
 static void show_usage(FILE *f);
 int main(int argc, char **argv);
+
+static int parse_pe_budget(const char *s, int *out) {
+  if ((s == NULL) || (s[0] == (char)0)) {
+    fprintf(stderr, "quartz: invalid --pe-budget '%s' (expected integer >= -1)\n", (s != NULL) ? s : (const char *)"");
+    return 0;
+  }
+  char *endp = NULL;
+  errno = 0;
+  long long v = strtoll(s, &endp, 10);
+  if ((endp == s) || (endp == NULL) || (endp[0] != (char)0) || (errno == ERANGE) || (v < (int64_t)-1) || (v > (int64_t)1000000000)) {
+    fprintf(stderr, "quartz: invalid --pe-budget '%s' (expected integer >= -1)\n", s);
+    return 0;
+  }
+  out[0] = (int)v;
+  return 1;
+}
 
 static double now_s(void) {
   struct timespec ts;

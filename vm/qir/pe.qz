@@ -18,6 +18,21 @@ fun emit_qir_pe () = c.within do
 
   export var int pe_budget = -1
 
+  let QPE_CHECK_BUDGET         = 8192
+  let QPE_MAX_FRAMES_SAFE      = 450
+  let QPE_MAX_UNROLL_DEPTH     = 32
+  let QPE_CHECK_INLINE_DEPTH   = 4
+  let QPE_MAX_REC_INLINE       = 16
+  let QPE_MAX_SPEC_DEPTH       = 4
+  let QPE_MAX_INLINE_SLOTS     = 200
+  let QPE_MAX_HELPER_OUT_SLOTS = 180
+  let QPE_HELPER_MAX_SLOTS     = 64
+  let QPE_HELPER_MAX_NODES     = 250
+
+  static fun pe_clamp_i64(x: i64, lo: i64, hi: i64): i64 =
+    select(x < lo, lo, select(x > hi, hi, x))
+  end
+
   export fun qir_budget_from(b: int): QPeBudget =
     var QPeBudget bud = zero
     bud.stack_cap = i32 64
@@ -34,11 +49,13 @@ fun emit_qir_pe () = c.within do
       bud.ver_cap = i32 32
       bud.call_steps = i32 (-1)
     else
-      bud.max_nodes = i32 16384
-      bud.inline_depth = i32 16
-      bud.unroll_limit = i32 (b * 8)
-      bud.ver_cap = i32 32
-      bud.call_steps = i32 (b * 16)
+      let b64 = i64 b
+      bud.max_nodes = i32 (pe_clamp_i64(b64 * i64 2048, i64 2048, i64 262144))
+      let raw_id = select(b <= 8, i64 b * i64 2, i64 16 + (b64 - i64 8))
+      bud.inline_depth = i32 (pe_clamp_i64(raw_id, i64 4, i64 1024))
+      bud.unroll_limit = i32 (pe_clamp_i64(b64 * i64 8, i64 1, i64 1000000))
+      bud.ver_cap = i32 (pe_clamp_i64(b64 * i64 4, i64 1, i64 32))
+      bud.call_steps = i32 (pe_clamp_i64(b64 * i64 16, i64 1, i64 1000000))
     end
     bud
   end
@@ -164,9 +181,15 @@ fun emit_qir_pe () = c.within do
     ufac        = u16,
     vid         = i32,
     pred_id     = u16,
-    _pad        = u16,
+    neg_tags    = u16,
     def_id      = u32,
     kval        = Val
+  ]
+
+  struct QPeNegEq = [
+    def_id = u32,
+    _pad   = u32,
+    kval   = Val
   ]
 
   enum QPredKind = [
@@ -311,8 +334,10 @@ fun emit_qir_pe () = c.within do
     nglob  = i32,
     g_kn   = ptr u8,
     g_val  = ptr QPeSymVal,
-    nmem   = i32,
-    mem    = ptr QPeMemEnt
+    nmem    = i32,
+    mem     = ptr QPeMemEnt,
+    nneg_eq = i32,
+    neg_eqs = ptr QPeNegEq
   ]
 
   enum QPeKontKind = [
@@ -405,6 +430,7 @@ fun emit_qir_pe () = c.within do
   grow_vec PeSymVals = QPeSymVal
   grow_vec PeKonts   = QPeKont
   grow_vec PeMems    = QPeMemEnt
+  grow_vec PeNegEqs  = QPeNegEq
 
   struct QPeRt = [
     inited      = int,
@@ -443,6 +469,7 @@ fun emit_qir_pe () = c.within do
     next_scope_gen = u32,
     undos       = PeUndos,
     mem         = PeMems,
+    neg_eqs     = PeNegEqs,
     specs       = PeSpecs,
     nframes     = int,
     frames      = arr QPeFrame 512,
@@ -622,6 +649,11 @@ fun emit_qir_pe () = c.within do
         if is_ptr (sn.mem[mi].val.kval) then visit (sn.mem[mi].val.kval) end
       end
     end
+    if sn.neg_eqs != null then
+      for ni in range(i32 0, sn.nneg_eq) do
+        if is_ptr (sn.neg_eqs[ni].kval) then visit (sn.neg_eqs[ni].kval) end
+      end
+    end
   end
 
   static fun pe_gc_visit(visit: ptr (fun (Val): void)): void =
@@ -667,10 +699,18 @@ fun emit_qir_pe () = c.within do
     for mi in range(i32 0, g_pe.mem.len) do
       if is_ptr (g_pe.mem.data[mi].val.kval) then visit (g_pe.mem.data[mi].val.kval) end
     end
+    for ni in range(i32 0, g_pe.neg_eqs.len) do
+      if is_ptr (g_pe.neg_eqs.data[ni].kval) then visit (g_pe.neg_eqs.data[ni].kval) end
+    end
     if g_pe.active != u8 0 and g_pe.priv_fid >= 0 then asm_fn_visit_lits(g_pe.priv_fid, visit) end
     if g_pe.priv_proto != null and g_pe.priv_proto.consts != null then
       for ci in range(u32 0, g_pe.priv_proto.nconsts) do
         if is_ptr (g_pe.priv_proto.consts[ci]) then visit (g_pe.priv_proto.consts[ci]) end
+      end
+    end
+    if g_pe.priv_proto != null and g_pe.priv_proto.qir != null and g_pe.priv_proto.qir.consts != null then
+      for ci in range(u32 0, g_pe.priv_proto.qir.nconsts) do
+        if is_ptr (g_pe.priv_proto.qir.consts[ci]) then visit (g_pe.priv_proto.qir.consts[ci]) end
       end
     end
     for fi in range(0, g_pe.nframes) do
@@ -689,6 +729,19 @@ fun emit_qir_pe () = c.within do
       if is_ptr (fr.clo_sv.kval) then visit (fr.clo_sv.kval) end
       for k in range(0, 8) do
         if is_ptr (fr.rets[k].kval) then visit (fr.rets[k].kval) end
+      end
+      if g_pe.active != u8 0 and fr.fid >= 0 then asm_fn_visit_lits(fr.fid, visit) end
+      if fr.pq != null and fr.pq.consts != null then
+        for ci in range(u32 0, fr.pq.nconsts) do
+          if is_ptr (fr.pq.consts[ci]) then visit (fr.pq.consts[ci]) end
+        end
+      end
+    end
+    for si in range(i32 0, g_pe.specs.len) do
+      let sr = ref (g_pe.specs.data[si])
+      if g_pe.active != u8 0 and sr.spec_fid >= 0 and sr.done == u8 0 then asm_fn_visit_lits(sr.spec_fid, visit) end
+      for ui in range(0, sr.nupv) do
+        if is_ptr (sr.upv[ui].kval) then visit (sr.upv[ui].kval) end
       end
     end
     if g_pe.konts.data != null then
@@ -1113,8 +1166,30 @@ fun emit_qir_pe () = c.within do
     end
   end
 
+  static inline fun pq_consts_ptr(pq: ptr (const ProtoQir), p: ptr (const Proto)): ptr Val =
+    if pq != null and pq.consts != null then return pq.consts end
+    if p != null then return p.consts end
+    null
+  end
+
+  static inline fun pq_nconsts(pq: ptr (const ProtoQir), p: ptr (const Proto)): u32 =
+    if pq != null and pq.consts != null then return pq.nconsts end
+    if p != null then return p.nconsts end
+    u32 0
+  end
+
   static fun pe_const_idx(fr: ptr QPeFrame, v: Val): u32 =
-    if fr.fid < 0 then return u32 0 end
+    if fr.fid < 0 then
+      let cp = pq_consts_ptr(fr.pq, fr.proto)
+      let nc = pq_nconsts(fr.pq, fr.proto)
+      if cp != null then
+        for k in range(u32 0, nc) do
+          if cp[k] == v then return k end
+        end
+      end
+      if g_pe.check_mode == 0 then g_pe.top_bail = u8 1 end
+      return u32 0
+    end
     asm_fn_const_val(fr.fid, v)
   end
 
@@ -1130,6 +1205,22 @@ fun emit_qir_pe () = c.within do
     else if fid >= 0 then
       let ki = asm_fn_const_val(fid, v)
       void (pe_emit(qb, u8 Q_CONST, u8 0, sl, u16 0, u16 0, ki))
+    else if g_pe.cur_fr != null then
+      let fr = g_pe.cur_fr
+      let cp = pq_consts_ptr(fr.pq, fr.proto)
+      let nc = pq_nconsts(fr.pq, fr.proto)
+      var int found = 0
+      if cp != null then
+        for k in range(u32 0, nc) do
+          if cp[k] == v then
+            void (pe_emit(qb, u8 Q_CONST, u8 0, sl, u16 0, u16 0, k))
+            found = 1; break ()
+          end
+        end
+      end
+      if found == 0 and g_pe.check_mode == 0 then g_pe.top_bail = u8 1 end
+    else if g_pe.check_mode == 0 then
+      g_pe.top_bail = u8 1
     end
   end
 
@@ -1703,6 +1794,15 @@ fun emit_qir_pe () = c.within do
         end
       end
     else if (pd.kind == u8 QPR_EQ_CONST and want_true == 0) or (pd.kind == u8 QPR_NE_CONST and want_true != 0) then
+      if pd.target_def != u32 0 and g_pe.neg_eqs.len < i32 256 then
+        var int dup = 0
+        for ni in range(i32 0, g_pe.neg_eqs.len) do
+          if g_pe.neg_eqs.data[ni].def_id == pd.target_def and g_pe.neg_eqs.data[ni].kval == pd.kval then
+            dup = 1; break ()
+          end
+        end
+        if dup == 0 then g_pe.neg_eqs:push (QPeNegEq [ def_id = pd.target_def, _pad = u32 0, kval = pd.kval ]) end
+      end
       if pd.kval == V_TRUE or pd.kval == V_FALSE then
         let opp = select(pd.kval == V_TRUE, V_FALSE, V_TRUE)
         for s in range(0, fr.env_n) do
@@ -1716,16 +1816,25 @@ fun emit_qir_pe () = c.within do
           end
         end
       end
-    else if pd.kind == u8 QPR_IS_PRIM and want_true != 0 then
-      for s in range(0, fr.env_n) do
-        if fr.env[s].def_id == pd.target_def and fr.env[s].kind != u8 QSV_CONST and fr.env[s].kind != u8 QSV_VOBJ then
-          if fr.env[s].kind == u8 QSV_TOP then
-            fr.env[s].kind = u8 QSV_TAG
-            fr.env[s].tag = pd.tag
+    else if pd.kind == u8 QPR_IS_PRIM then
+      if want_true != 0 then
+        for s in range(0, fr.env_n) do
+          if fr.env[s].def_id == pd.target_def and fr.env[s].kind != u8 QSV_CONST and fr.env[s].kind != u8 QSV_VOBJ then
+            if fr.env[s].kind == u8 QSV_TOP then
+              fr.env[s].kind = u8 QSV_TAG
+              fr.env[s].tag = pd.tag
+            end
+            if pd.gk != u8 0 then fr.env[s].gk = pd.gk end
+            if pd.meta != null and fr.env[s].ufac == u16 0 then
+              fr.env[s].ufac = pe_new_ufac(int (pd.tag), int (pd.gk), pd.meta, pd.ty_val, u64 0)
+            end
           end
-          if pd.gk != u8 0 then fr.env[s].gk = pd.gk end
-          if pd.meta != null and fr.env[s].ufac == u16 0 then
-            fr.env[s].ufac = pe_new_ufac(int (pd.tag), int (pd.gk), pd.meta, pd.ty_val, u64 0)
+        end
+      else if pd.meta == null and pd.gk == u8 0 and pd.tag > u8 0 and pd.tag < u8 16 then
+        let nmask = u16 (u32 1 << u32 (pd.tag))
+        for s in range(0, fr.env_n) do
+          if fr.env[s].def_id == pd.target_def and fr.env[s].kind != u8 QSV_CONST and fr.env[s].kind != u8 QSV_VOBJ then
+            fr.env[s].neg_tags = fr.env[s].neg_tags | nmask
           end
         end
       end
@@ -2166,6 +2275,19 @@ fun emit_qir_pe () = c.within do
               return pe_const_sv(r, u8 (a.green & b.green))
             end
           end
+        else if (a.kind != u8 QSV_CONST and a.def_id != u32 0 and b.kind == u8 QSV_CONST) or
+                (b.kind != u8 QSV_CONST and b.def_id != u32 0 and a.kind == u8 QSV_CONST) then
+          let dyn = select(b.kind == u8 QSV_CONST, a, b)
+          let kv = select(b.kind == u8 QSV_CONST, b, a)
+          let safe_dbl = select(is_dbl (kv.kval), int (val_todbl (kv.kval) == val_todbl (kv.kval) and val_todbl (kv.kval) != 0.0), 1)
+          if safe_dbl != 0 then
+            for ni in range(i32 0, g_pe.neg_eqs.len) do
+              let ne = ref (g_pe.neg_eqs.data[ni])
+              if ne.def_id == dyn.def_id and ne.kval == kv.kval then
+                return pe_const_sv(select(pr == PRIM_EQ, V_FALSE, V_TRUE), u8 (a.green & b.green))
+              end
+            end
+          end
         end
       end
     else
@@ -2546,7 +2668,7 @@ fun emit_qir_pe () = c.within do
             if dsp != u64 0 then obs_add_ref(sp, dsp, sym, u8 1) end
             obs_add_dep(u8 2, u64 (pe_obs_owner o), sym, pe_obs_val_fp fv)
           end
-          if dirty_o == 0 and (g_pe.dyn_depth == 0 or ((as_hdr o).flags & u8 OF_SEALED) != u8 0 or o_sv.green != u8 0) then
+          if dirty_o == 0 and (((g_pe.once != 0 or g_pe.check_mode != 0) and g_pe.dyn_depth == 0) or o == g_globals[0] or ((as_hdr o).flags & u8 OF_SEALED) != u8 0 or o_sv.green != u8 0) then
             let is_g = u8 (select(o_sv.green != u8 0 and ((as_hdr o).flags & u8 OF_SEALED) != u8 0, 1, 0))
             return pe_const_sv(fv, is_g)
           end
@@ -2557,7 +2679,7 @@ fun emit_qir_pe () = c.within do
             var QPeSymVal hsv = pe_top_sv ()
             let rc = pe_lookup_meta_chain_ex(sm, sym, ref mv, ref hsv)
             if rc > 0 and dirty_o == 0 then return pe_const_sv(mv, u8 0) end
-            if rc == 0 and dirty_o == 0 and (((as_hdr o).flags & u8 OF_SEALED) != u8 0 or g_pe.dyn_depth == 0) then
+            if rc == 0 and dirty_o == 0 and (((as_hdr o).flags & u8 OF_SEALED) != u8 0 or ((g_pe.once != 0 or g_pe.check_mode != 0) and g_pe.dyn_depth == 0) or o == g_globals[0]) then
               return pe_const_sv(V_NIL, u8 0)
             end
             if rc == -2 and g_pe.check_mode == 0 and g_pe.once != 0 and g_pe.dyn_depth == 0 and dirty_o == 0 then
@@ -3158,6 +3280,7 @@ fun emit_qir_pe () = c.within do
   end
 
   static fun pe_find_or_spawn_spec(src: ptr Proto, upv: ptr QPeSymVal, nupv: int): ptr QPeSpecReq =
+    if g_pe.check_mode != 0 then return null end
     for i in range(i32 0, g_pe.specs.len) do
       let r = ref (g_pe.specs.data[i])
       if r.src_proto == src and r.nupv == nupv then
@@ -3748,7 +3871,7 @@ fun emit_qir_pe () = c.within do
       g_pe.visited.data[callee.id] = u8 1
     end
 
-    let can_try_pe = int (pq != null and g_pe.bud.call_steps != i32 0 and g_pe.nframes < 450 and g_pe.top_bail == u8 0)
+    let can_try_pe = int (pq != null and g_pe.bud.call_steps != i32 0 and g_pe.nframes < QPE_MAX_FRAMES_SAFE and g_pe.top_bail == u8 0)
     let has_green = int (pq != null and (pq.flags & u8 PQIR_HAS_GREEN) != u8 0 and g_pe.fuse_mode == 0)
 
     -- Check recursion / self-spec proto hit (e.g. `step__s1` tail-calling itself!)
@@ -3827,11 +3950,11 @@ fun emit_qir_pe () = c.within do
         var int rec_cnt = 0
         for fi in range(0, g_pe.nframes) do if g_pe.frames[fi].proto == callee then rec_cnt = rec_cnt + 1 end end
         if g_pe.check_mode != 0 then
-          do_inline = int (rec_cnt == 0 and g_pe.inline_d < 4)
+          do_inline = int (rec_cnt == 0 and g_pe.inline_d < QPE_CHECK_INLINE_DEPTH)
         else if g_pe.dyn_depth > 0 and rec_cnt > 0 then
           do_inline = 0
-        else if rec_cnt < 16 or all_k != 0 then
-          if is_vclo == 0 and all_k == 0 and clo != null and int (callee.nupv) > 0 and g_pe.once != 0 and g_pe.spec_d < 4 and
+        else if rec_cnt < QPE_MAX_REC_INLINE or all_k != 0 then
+          if is_vclo == 0 and all_k == 0 and clo != null and int (callee.nupv) > 0 and g_pe.once != 0 and g_pe.spec_d < QPE_MAX_SPEC_DEPTH and
              pe_has_spec_reason(args, nargs, upvs, nupv) != 0 then
             pe_invalidate_mut_globals fr
             let req = pe_find_or_spawn_spec(callee, upvs, nupv)
@@ -3881,7 +4004,7 @@ fun emit_qir_pe () = c.within do
       if g_pe.bud.call_steps >= i32 0 and g_pe.steps >= g_pe.bud.call_steps then
         do_inline = 0
       else if not (all_k != 0 and g_pe.once != 0 and g_pe.dyn_depth == 0) and
-              fr.out_qb != null and g_pe.fuse_mode == 0 and int (fr.out_qb.nslots) + int (pq.nslots) >= 200 then
+              fr.out_qb != null and g_pe.fuse_mode == 0 and int (fr.out_qb.nslots) + int (pq.nslots) >= QPE_MAX_INLINE_SLOTS then
         do_inline = 0
       end
     end
@@ -4194,6 +4317,12 @@ fun emit_qir_pe () = c.within do
       oom_check (sn.mem)
       memcpy(sn.mem, g_pe.mem.data, usize (sn.nmem) * sizeof QPeMemEnt)
     end
+    sn.nneg_eq = g_pe.neg_eqs.len
+    if sn.nneg_eq > i32 0 then
+      sn.neg_eqs = (ptr QPeNegEq) (malloc (usize (sn.nneg_eq) * sizeof QPeNegEq))
+      oom_check (sn.neg_eqs)
+      memcpy(sn.neg_eqs, g_pe.neg_eqs.data, usize (sn.nneg_eq) * sizeof QPeNegEq)
+    end
     sn
   end
 
@@ -4208,6 +4337,10 @@ fun emit_qir_pe () = c.within do
     g_pe.mem:clear ()
     for mi in range(i32 0, sn.nmem) do
       g_pe.mem:push (sn.mem[mi])
+    end
+    g_pe.neg_eqs:clear ()
+    for ni in range(i32 0, sn.nneg_eq) do
+      g_pe.neg_eqs:push (sn.neg_eqs[ni])
     end
     for i in range(i32 0, sn.nvobj) do
       let dst = ref (g_pe.vobjs.data[i])
@@ -4243,6 +4376,7 @@ fun emit_qir_pe () = c.within do
       free (sn.vobjs)
     end
     if sn.mem != null then free (sn.mem) end
+    if sn.neg_eqs != null then free (sn.neg_eqs) end
   end
 
   static fun pe_kont_push(req: ptr QPeRt, kind: u8): i32 =
@@ -4289,13 +4423,23 @@ fun emit_qir_pe () = c.within do
     end
   end
 
+  static fun pe_eff_neg_tags(sv: ptr (const QPeSymVal)): u16 =
+    let ta = pe_sv_known_tag sv
+    if ta > 0 and ta < 16 then return u16 (~(u32 1 << u32 ta)) end
+    sv.neg_tags
+  end
+
+  static fun pe_join_neg_tags(a: ptr (const QPeSymVal), b: ptr (const QPeSymVal)): u16 =
+    pe_eff_neg_tags a & pe_eff_neg_tags b
+  end
+
   static fun pe_sv_equal(a: ptr (const QPeSymVal), b: ptr (const QPeSymVal)): int =
     if a.kind != b.kind then return 0 end
     if a.kind == u8 QSV_CONST then return int (a.kval == b.kval) end
     if a.kind == u8 QSV_VOBJ then return int (a.vid == b.vid) end
-    if a.kind == u8 QSV_TOP then return int (a.rslot == b.rslot) end
+    if a.kind == u8 QSV_TOP then return int (a.rslot == b.rslot and a.neg_tags == b.neg_tags) end
     if a.kind == u8 QSV_POISON then return int (a.rslot == b.rslot) end
-    if a.kind == u8 QSV_TAG then return int (a.tag == b.tag and a.ufac == b.ufac and a.rslot == b.rslot) end
+    if a.kind == u8 QSV_TAG then return int (a.tag == b.tag and a.ufac == b.ufac and a.rslot == b.rslot and a.neg_tags == b.neg_tags) end
     0
   end
 
@@ -4308,6 +4452,7 @@ fun emit_qir_pe () = c.within do
       r.rslot = a.rslot
       r.def_id = a.def_id
       r.green = u8 (a.green & b.green)
+      r.neg_tags = pe_join_neg_tags(a, b)
       if (a.kind == u8 QSV_TAG or a.kind == u8 QSV_CONST) and (b.kind == u8 QSV_TAG or b.kind == u8 QSV_CONST) and
          a.tag == b.tag and a.tag != u8 0 then
         r.kind = u8 QSV_TAG; r.tag = a.tag
@@ -4367,6 +4512,7 @@ fun emit_qir_pe () = c.within do
     if (a.kind == u8 QSV_TAG or a.kind == u8 QSV_CONST) and (b.kind == u8 QSV_TAG or b.kind == u8 QSV_CONST) and a.tag == b.tag and a.tag != u8 0 then
       r.kind = u8 QSV_TAG; r.tag = a.tag
     end
+    r.neg_tags = pe_join_neg_tags(a, b)
     r.rslot = ms
     pe_fresh_def (ref r)
     r
@@ -4395,6 +4541,17 @@ fun emit_qir_pe () = c.within do
     var QBuilder phi_then = zero
     qir_b_init(ref phi_then, fr.out_qb.nslots)
     phi_then.scope_depth = fr.out_qb.scope_depth
+    g_pe.neg_eqs:clear ()
+    for ti in range(i32 0, then_sn.nneg_eq) do
+      let te = ref (then_sn.neg_eqs[ti])
+      var int both = 0
+      for ei in range(i32 0, else_sn.nneg_eq) do
+        if else_sn.neg_eqs[ei].def_id == te.def_id and else_sn.neg_eqs[ei].kval == te.kval then
+          both = 1; break ()
+        end
+      end
+      if both != 0 then g_pe.neg_eqs:push (te[0]) end
+    end
     for s in range(0, fr.env_n) do
       if pe_slot_live_after(fr, end_id, u16 s) == 0 then
         fr.env[s] = pe_top_sv ()
@@ -4796,6 +4953,27 @@ fun emit_qir_pe () = c.within do
       var Val rv = V_FALSE
       if pe_eval_is_const(a.kval, b.kval, ref rv) != 0 then
         return pe_const_sv(rv, u8 (a.green & b.green))
+      end
+    end
+    if b.kind == u8 QSV_CONST and pe_is_dirty_obj (b.kval) == 0 then
+      var int tg = -1; var int gk = -1; var (ptr ObjTable) mt = null
+      pe_expected_tag_of_ty(b.kval, ref tg, ref gk, ref mt)
+      if tg > 0 then
+        let atg = pe_sv_known_tag a
+        if atg > 0 and atg != tg then
+          return pe_const_sv(V_FALSE, u8 (a.green & b.green))
+        end
+        if atg == tg and mt == null then
+          if gk < 0 then
+            return pe_const_sv(V_TRUE, u8 (a.green & b.green))
+          end
+          if a.gk != u8 0 then
+            return pe_const_sv(select(int (a.gk) == gk, V_TRUE, V_FALSE), u8 (a.green & b.green))
+          end
+        end
+        if tg < 16 and (a.neg_tags & u16 (u32 1 << u32 tg)) != u16 0 then
+          return pe_const_sv(V_FALSE, u8 (a.green & b.green))
+        end
       end
     end
     let qb = fr.out_qb
@@ -5425,7 +5603,9 @@ fun emit_qir_pe () = c.within do
     const_val = fun ci do
       let n = cur_pe_ctx
       let fr = n.fr
-      var QPeSymVal sv = select(ci < fr.proto.nconsts, pe_const_sv(fr.proto.consts[ci], u8 0), pe_top_sv ())
+      let cp = pq_consts_ptr(fr.pq, fr.proto)
+      let nc = pq_nconsts(fr.pq, fr.proto)
+      var QPeSymVal sv = select(cp != null and ci < nc, pe_const_sv(cp[ci], u8 0), pe_top_sv ())
       pe_fresh_def (ref sv)
       sv
     end,
@@ -5541,8 +5721,10 @@ fun emit_qir_pe () = c.within do
       let fr = n.fr
       let pq = fr.pq
       var QPeSymVal r = pe_top_sv ()
-      if ci < fr.proto.nconsts then
-        let base_cl = as_ptr ObjClosure (fr.proto.consts[ci])
+      let cp_arr = pq_consts_ptr(pq, fr.proto)
+      let nc = pq_nconsts(pq, fr.proto)
+      if cp_arr != null and ci < nc then
+        let base_cl = as_ptr ObjClosure (cp_arr[ci])
         let cp = (ptr Proto) (base_cl.proto)
         if cp != null then
           let vid = pe_new_vobj(u8 QVO_CLO, fl, u8 0, cp)
@@ -5703,8 +5885,10 @@ fun emit_qir_pe () = c.within do
         else
           let self_clo = select(fr.clo_sv.kind == u8 QSV_CONST and is_obj (fr.clo_sv.kval) OBJ_CLOSURE,
                                 as_ptr ObjClosure (fr.clo_sv.kval), fr.proto.closure)
+          let cp_arr = pq_consts_ptr(pq, fr.proto)
+          let nc = pq_nconsts(pq, fr.proto)
           let clo = select(is_self != 0, self_clo,
-                    select(n.c < fr.proto.nconsts, as_ptr ObjClosure (fr.proto.consts[n.c]), (ptr ObjClosure) null))
+                    select(cp_arr != null and n.c < nc, as_ptr ObjClosure (cp_arr[n.c]), (ptr ObjClosure) null))
           let cp = select(is_self != 0, fr.proto,
                    select(clo != null, (ptr Proto) (clo.proto), (ptr Proto) null))
           res = pe_call_proto_k(fr, clo, cp, cargs, (nu & 255) | (((ist | 2) & 3) << 8), n.nid, ref kctx)
@@ -5802,7 +5986,7 @@ fun emit_qir_pe () = c.within do
       let qb = fr.out_qb
       let i = n.nid
       let end_id = n.end_pc
-      if g_pe.dyn_depth == 0 and g_pe.fuse_mode == 0 and g_pe.check_mode == 0 and g_pe.bud.unroll_limit > i32 0 and g_pe.unroll_d < 32 then
+      if g_pe.dyn_depth == 0 and g_pe.fuse_mode == 0 and g_pe.check_mode == 0 and g_pe.bud.unroll_limit > i32 0 and g_pe.unroll_d < QPE_MAX_UNROLL_DEPTH then
         let q_mk = qb.nnodes; let a_mk = qb.nargs; let s_mk = qb.nslots
         let u_mk = pe_undo_mark ()
         var QPeSnap lp_sn = pe_snap_take fr
@@ -6154,7 +6338,8 @@ fun emit_qir_pe () = c.within do
     if g_pe.visited.data == null then g_pe.visited.stk = -1 end
     if g_pe.konts.data == null then g_pe.konts.stk = -1 end
     if g_pe.mem.data == null then g_pe.mem.stk = -1 end
-    g_pe.vobjs:clear (); g_pe.ufacts:clear (); g_pe.preds:clear (); g_pe.undos:clear (); g_pe.mem:clear ()
+    if g_pe.neg_eqs.data == null then g_pe.neg_eqs.stk = -1 end
+    g_pe.vobjs:clear (); g_pe.ufacts:clear (); g_pe.preds:clear (); g_pe.undos:clear (); g_pe.mem:clear (); g_pe.neg_eqs:clear ()
     g_pe.konts:clear ()
     g_pe.ksp = i32 0
     g_pe.nodes_vis = u64 0
@@ -6175,7 +6360,7 @@ fun emit_qir_pe () = c.within do
       if vo.fields != null then free (vo.fields) end
       if vo.els != null then free (vo.els) end
     end
-    g_pe.vobjs:free (); g_pe.ufacts:free (); g_pe.preds:free (); g_pe.undos:free (); g_pe.mem:free ()
+    g_pe.vobjs:free (); g_pe.ufacts:free (); g_pe.preds:free (); g_pe.undos:free (); g_pe.mem:free (); g_pe.neg_eqs:free ()
     for si in range(i32 0, g_pe.specs.len) do
       if g_pe.specs.data[si].upv != null then free (g_pe.specs.data[si].upv) end
     end
@@ -6390,6 +6575,113 @@ fun emit_qir_pe () = c.within do
     free (st.live); free (st.gseen); free (st.pwork); free (st.owork); free (st.seen)
   end
 
+  static fun pe_run_specs_worklist(caller_fr: ptr QPeFrame, saved_once: int): void =
+    var i32 si = i32 0
+    for si < g_pe.specs.len do
+      let sr = ref (g_pe.specs.data[si])
+      si = si + i32 1
+      if sr.done != u8 0 then continue () end
+      sr.done = u8 1
+      let sp = sr.spec_proto
+      let src = sr.src_proto
+      let spq = src.qir
+      if spq == null then continue () end
+      var QBuilder sqb = zero
+      qir_b_init(ref sqb, spq.nslots)
+      let s_ns = int (spq.nslots)
+      var senv = (ptr QPeSymVal) (calloc(usize (select(s_ns > 0, s_ns, 1)), sizeof QPeSymVal))
+      oom_check senv
+      for k in range(0, s_ns) do senv[k] = pe_top_sv (); pe_fresh_def (ref (senv[k])) end
+      for k in range(0, int (src.nargs)) do senv[k].rslot = u16 k end
+      let sfr = ref (g_pe.frames[1])
+      memset(sfr, 0, sizeof QPeFrame)
+      sfr.proto = src; sfr.pq = spq; sfr.fid = sr.spec_fid; sfr.nparams = int (src.nargs)
+      sfr.out_qb = ref sqb; sfr.env = senv; sfr.env_n = s_ns
+      sfr.upv = sr.upv; sfr.nupv = sr.nupv
+      sfr.in_tail_pos = 1; sfr.clo_sv = pe_top_sv ()
+      g_pe.nframes = 2; g_pe.cur_fr = sfr; g_pe.once = 0; g_pe.spec_d = g_pe.spec_d + 1
+      var int sterm = 0
+      void (pe_run_threaded(sfr, u32 0, spq.nnodes, ref sterm))
+      g_pe.spec_d = g_pe.spec_d - 1; g_pe.once = saved_once; g_pe.nframes = 1; g_pe.cur_fr = caller_fr
+      if sterm == 0 then
+        var (arr u16 1) ra = zero
+        let rsl = pe_alloc_slot (ref sqb)
+        pe_emit_val_into(ref sqb, sr.spec_fid, rsl, V_NIL)
+        ra[0] = rsl
+        void (pe_emit_ret(ref sqb, ra, u16 1))
+      end
+      pe_lower_builder_to_proto(sr.spec_fid, sp, ref sqb)
+      qir_b_free (ref sqb)
+      free senv
+    end
+  end
+
+  static fun pe_optimize_helpers(prog: ptr Program, start_pid: int, end_pid: int, skip_proto: ptr Proto): void =
+    if g_pe.prog == null or g_pe.bud.max_nodes <= i32 0 then return end
+    g_pe.dirty_overflow = u8 0
+    g_pe.ndirty = 0
+    let ng_h = select(int (g_pe.prog.nglobals) < 4096, int (g_pe.prog.nglobals), 4096)
+    for gi in range(1, ng_h) do
+      if g_pe.prog.gconst[gi] == u8 0 or g_pe.g_vals[gi].kind != u8 QSV_CONST then
+        g_pe.g_known[gi] = u8 0
+      else
+        pe_mark_dirty_arg_sv (ref (g_pe.g_vals[gi]))
+      end
+    end
+    g_pe.once = 0; g_pe.dyn_depth = 0
+    let lo = select(start_pid > 0, start_pid, 0)
+    let hi = select(end_pid < prog.nprotos, end_pid, prog.nprotos)
+    with_saved_int (ref t_hook_forbid) 1:
+      for pi in range(lo, hi) do
+        let q = prog.protos[pi]
+        if q == null or q == skip_proto or q.cfunc != null or q.code != null or q.qir == null then continue () end
+        let hpq = q.qir
+        if (hpq.flags & u8 PQIR_HAS_GREEN) != u8 0 or q.nupv != u8 0 or
+           hpq.nslots > u16 QPE_HELPER_MAX_SLOTS or hpq.nnodes > u32 QPE_HELPER_MAX_NODES then
+          continue ()
+        end
+        let hfid = asm_fn_reopen q
+        if hfid < 0 then continue () end
+        let hns = int (hpq.nslots)
+        var henv = (ptr QPeSymVal) (calloc(usize (select(hns > 0, hns, 1)), sizeof QPeSymVal))
+        oom_check henv
+        for k in range(0, hns) do henv[k] = pe_top_sv (); pe_fresh_def (ref (henv[k])) end
+        for k in range(0, int (q.nargs)) do if k < hns then henv[k].rslot = u16 k end end
+        var QBuilder hqb = zero
+        qir_b_init(ref hqb, hpq.nslots)
+        let hfr = ref (g_pe.frames[0])
+        memset(hfr, 0, sizeof QPeFrame)
+        hfr.proto = q; hfr.pq = hpq; hfr.fid = hfid; hfr.nparams = int (q.nargs)
+        hfr.out_qb = ref hqb; hfr.env = henv; hfr.env_n = hns; hfr.in_tail_pos = 1
+        hfr.clo_sv = pe_top_sv ()
+        g_pe.nframes = 1; g_pe.cur_fr = hfr
+        g_pe.inline_d = 0; g_pe.dyn_depth = 0; g_pe.rl_d = 0; g_pe.steps = i32 0; g_pe.top_bail = u8 0; g_pe.skip_pe = u8 0; g_pe.unroll_d = 0
+        var int hterm = 0
+        var int hfail = 0
+        let h_ksp = g_pe.ksp
+        with_catch (fun () do
+          void (pe_run_threaded(hfr, u32 0, hpq.nnodes, ref hterm))
+          if hterm == 0 and g_pe.top_bail == u8 0 and g_pe.skip_pe == u8 0 then
+            var (arr u16 1) ra = zero
+            let rsl = pe_alloc_slot (ref hqb)
+            pe_emit_val_into(ref hqb, hfid, rsl, V_NIL)
+            ra[0] = rsl
+            void (pe_emit_ret(ref hqb, ra, u16 1))
+          end
+        end) (fun () do
+          pe_kont_unwind_to(ref g_pe, h_ksp)
+          hfail = 1
+        end)
+        g_pe.nframes = 0; g_pe.cur_fr = null
+        if hfail == 0 and g_pe.top_bail == u8 0 and g_pe.skip_pe == u8 0 and hqb.nslots < u16 QPE_MAX_HELPER_OUT_SLOTS then
+          pe_lower_builder_to_proto(hfid, q, ref hqb)
+        end
+        qir_b_free (ref hqb)
+        free henv
+      end
+    end
+  end
+
   export fun qir_pe_program(prog: ptr Program): void =
     if prog == null or prog.entry == null then return end
     let bud = qir_budget_from pe_budget
@@ -6439,45 +6731,7 @@ fun emit_qir_pe () = c.within do
           ra[0] = rsl
           void (pe_emit_ret(ref main_qb, ra, u16 1))
         end
-        -- Run specialization worklist (`p13`: `step__s1` etc.)
-        var i32 si = i32 0
-        for si < g_pe.specs.len do
-          let sr = ref (g_pe.specs.data[si])
-          si = si + i32 1
-          if sr.done != u8 0 then continue () end
-          sr.done = u8 1
-          let sp = sr.spec_proto
-          let src = sr.src_proto
-          let spq = src.qir
-          if spq == null then continue () end
-          var QBuilder sqb = zero
-          qir_b_init(ref sqb, spq.nslots)
-          let s_ns = int (spq.nslots)
-          var senv = (ptr QPeSymVal) (calloc(usize (select(s_ns > 0, s_ns, 1)), sizeof QPeSymVal))
-          oom_check senv
-          for k in range(0, s_ns) do senv[k] = pe_top_sv (); pe_fresh_def (ref (senv[k])) end
-          for k in range(0, int (src.nargs)) do senv[k].rslot = u16 k end
-          let sfr = ref (g_pe.frames[1])
-          memset(sfr, 0, sizeof QPeFrame)
-          sfr.proto = src; sfr.pq = spq; sfr.fid = sr.spec_fid; sfr.nparams = int (src.nargs)
-          sfr.out_qb = ref sqb; sfr.env = senv; sfr.env_n = s_ns
-          sfr.upv = sr.upv; sfr.nupv = sr.nupv
-          sfr.in_tail_pos = 1; sfr.clo_sv = pe_top_sv ()
-          g_pe.nframes = 2; g_pe.cur_fr = sfr; g_pe.once = 0; g_pe.spec_d = g_pe.spec_d + 1
-          var int sterm = 0
-          void (pe_run_threaded(sfr, u32 0, spq.nnodes, ref sterm))
-          g_pe.spec_d = g_pe.spec_d - 1; g_pe.once = 1; g_pe.nframes = 1; g_pe.cur_fr = mfr
-          if sterm == 0 then
-            var (arr u16 1) ra = zero
-            let rsl = pe_alloc_slot (ref sqb)
-            pe_emit_val_into(ref sqb, sr.spec_fid, rsl, V_NIL)
-            ra[0] = rsl
-            void (pe_emit_ret(ref sqb, ra, u16 1))
-          end
-          pe_lower_builder_to_proto(sr.spec_fid, sp, ref sqb)
-          qir_b_free (ref sqb)
-          free senv
-        end
+        pe_run_specs_worklist(mfr, 1)
       end) (fun () do
         pe_kont_unwind_to(ref g_pe, saved_ksp)
         failed = 1
@@ -6534,78 +6788,20 @@ fun emit_qir_pe () = c.within do
     end
     pe_lower_builder_to_proto(mf_fid, ep, ref main_qb)
     qir_b_free (ref main_qb)
-    -- Run single-pass non-side-effecting PE on helper protos (folds `@.spread`, `@.error`, constants)
-    if g_pe.prog != null and g_pe.bud.max_nodes > i32 0 then
-      g_pe.dirty_overflow = u8 0
-      g_pe.ndirty = 0
-      let ng_h = select(int (g_pe.prog.nglobals) < 4096, int (g_pe.prog.nglobals), 4096)
-      for gi in range(1, ng_h) do
-        if g_pe.prog.gconst[gi] == u8 0 or g_pe.g_vals[gi].kind != u8 QSV_CONST then
-          g_pe.g_known[gi] = u8 0
-        else
-          pe_mark_dirty_arg_sv (ref (g_pe.g_vals[gi]))
-        end
-      end
-      g_pe.once = 0; g_pe.dyn_depth = 0
-      with_saved_int (ref t_hook_forbid) 1:
-        for pi in range(0, prog.nprotos) do
-          let q = prog.protos[pi]
-          if q == null or q == ep or q.cfunc != null or q.code != null or q.qir == null then continue () end
-          let hpq = q.qir
-          if (hpq.flags & u8 PQIR_HAS_GREEN) != u8 0 or q.nupv != u8 0 or hpq.nslots > u16 64 or hpq.nnodes > u32 250 then continue () end
-          let hfid = asm_fn_reopen q
-          if hfid < 0 then continue () end
-          let hns = int (hpq.nslots)
-          var henv = (ptr QPeSymVal) (calloc(usize (select(hns > 0, hns, 1)), sizeof QPeSymVal))
-          oom_check henv
-          for k in range(0, hns) do henv[k] = pe_top_sv (); pe_fresh_def (ref (henv[k])) end
-          for k in range(0, int (q.nargs)) do if k < hns then henv[k].rslot = u16 k end end
-          var QBuilder hqb = zero
-          qir_b_init(ref hqb, hpq.nslots)
-          let hfr = ref (g_pe.frames[0])
-          memset(hfr, 0, sizeof QPeFrame)
-          hfr.proto = q; hfr.pq = hpq; hfr.fid = hfid; hfr.nparams = int (q.nargs)
-          hfr.out_qb = ref hqb; hfr.env = henv; hfr.env_n = hns; hfr.in_tail_pos = 1
-          hfr.clo_sv = pe_top_sv ()
-          g_pe.nframes = 1; g_pe.cur_fr = hfr
-          g_pe.inline_d = 0; g_pe.dyn_depth = 0; g_pe.rl_d = 0; g_pe.steps = i32 0; g_pe.top_bail = u8 0; g_pe.skip_pe = u8 0; g_pe.unroll_d = 0
-          var int hterm = 0
-          var int hfail = 0
-          let h_ksp = g_pe.ksp
-          with_catch (fun () do
-            void (pe_run_threaded(hfr, u32 0, hpq.nnodes, ref hterm))
-            if hterm == 0 and g_pe.top_bail == u8 0 and g_pe.skip_pe == u8 0 then
-              var (arr u16 1) ra = zero
-              let rsl = pe_alloc_slot (ref hqb)
-              pe_emit_val_into(ref hqb, hfid, rsl, V_NIL)
-              ra[0] = rsl
-              void (pe_emit_ret(ref hqb, ra, u16 1))
-            end
-          end) (fun () do
-            pe_kont_unwind_to(ref g_pe, h_ksp)
-            hfail = 1
-          end)
-          g_pe.nframes = 0; g_pe.cur_fr = null
-          if hfail == 0 and g_pe.top_bail == u8 0 and g_pe.skip_pe == u8 0 and hqb.nslots < u16 180 then
-            pe_lower_builder_to_proto(hfid, q, ref hqb)
-          end
-          qir_b_free (ref hqb)
-          free henv
-        end
-      end
-    end
+    pe_optimize_helpers(prog, 0, prog.nprotos, ep)
     pe_clear_state ()
     g_gc_extra_roots = gc_extra0
     for i in range(0, prog.nprotos) do pe_lower_proto_from_qir (prog.protos[i]) end
     pe_prune_dead_protos prog
   end
 
-  export fun qir_pe_proto_qir(p: ptr Proto, bud_nodes: int): ptr ProtoQir =
+  export fun qir_pe_proto_qir_fid(p: ptr Proto, fid: int, bud_nodes: int): ptr ProtoQir =
     if p == null or p.qir == null then return null end
     let pq = p.qir
     let gc_extra0 = g_gc_extra_roots
     pe_clear_state ()
     pe_init_state(g_prog, 0, 0, 0)
+    if fid >= 0 and asm_fn_is_private fid != 0 then g_pe.priv_fid = fid end
     g_pe.bud = qir_budget_from bud_nodes
     if bud_nodes > 0 and bud_nodes < int (g_pe.bud.max_nodes) then
       g_pe.bud.max_nodes = i32 bud_nodes
@@ -6620,7 +6816,7 @@ fun emit_qir_pe () = c.within do
     for k in range(0, int (p.nargs)) do if k < nslots then env[k].rslot = u16 k end end
     let fr = ref (g_pe.frames[0])
     memset(fr, 0, sizeof QPeFrame)
-    fr.proto = p; fr.pq = pq; fr.fid = -1; fr.nparams = int (p.nargs)
+    fr.proto = p; fr.pq = pq; fr.fid = fid; fr.nparams = int (p.nargs)
     fr.out_qb = ref qb; fr.env = env; fr.env_n = nslots
     fr.in_tail_pos = 1; fr.clo_sv = pe_top_sv ()
     g_pe.nframes = 1; g_pe.cur_fr = fr
@@ -6639,9 +6835,15 @@ fun emit_qir_pe () = c.within do
     var (ptr ProtoQir) res = null
     if failed == 0 and g_pe.top_bail == u8 0 and g_pe.skip_pe == u8 0 then
       if qir_thread_next (ref qb) != 0 then
+        var u32 fid_nc = u32 0
+        var (ptr Val) copy_c = null
+        if fid >= 0 then copy_c = asm_fn_copy_lits(fid, ref fid_nc) end
+        let base_nc = pq_nconsts(pq, p)
+        let nc = select(fid_nc > base_nc, fid_nc, base_nc)
+        if copy_c != null then free copy_c end
         var (arr char 256) vmsg = zero
-        if qir_verify(ref qb, p.nconsts, p.nupv, select(g_prog != null, g_prog.nglobals, u32 0), vmsg, sizeof vmsg) != 0 then
-          res = qir_detach_proto(ref qb, p.nargs, p.nargs, p.consts, p.nconsts)
+        if qir_verify(ref qb, nc, p.nupv, select(g_prog != null, g_prog.nglobals, u32 0), vmsg, sizeof vmsg) != 0 then
+          res = qir_detach_proto(ref qb, p.nargs, p.nargs, select(pq.consts != null, pq.consts, p.consts), nc)
         end
       end
     end
@@ -6651,20 +6853,92 @@ fun emit_qir_pe () = c.within do
     res
   end
 
+  export fun qir_pe_proto_qir(p: ptr Proto, bud_nodes: int): ptr ProtoQir =
+    qir_pe_proto_qir_fid(p, -1, bud_nodes)
+  end
+
   export fun qir_pe_chunk(entry: ptr Proto, min_pid: int): void =
     if g_prog == null then return end
-    for i in range(select(min_pid > 0, min_pid, 0), g_prog.nprotos) do
+    let lo_pid = select(min_pid > 0, min_pid, 0)
+    let bud = qir_budget_from pe_budget
+    if entry == null or entry.qir == null or bud.max_nodes <= i32 0 or g_pe.active != u8 0 then
+      for i in range(lo_pid, g_prog.nprotos) do
+        pe_lower_proto_from_qir (g_prog.protos[i])
+      end
+      return
+    end
+    let orig_nprotos = g_prog.nprotos
+    let epq = entry.qir
+    let cfid = asm_fn_reopen entry
+    if cfid < 0 then
+      for i in range(lo_pid, g_prog.nprotos) do
+        pe_lower_proto_from_qir (g_prog.protos[i])
+      end
+      return
+    end
+    pe_clear_state ()
+    pe_init_state(g_prog, 0, 0, 0)
+    let gc_extra0 = g_gc_extra_roots
+    g_gc_extra_roots = pe_gc_visit
+    var QBuilder cqb = zero
+    qir_b_init(ref cqb, epq.nslots)
+    let nslots = int (epq.nslots)
+    var cenv = (ptr QPeSymVal) (calloc(usize (select(nslots > 0, nslots, 1)), sizeof QPeSymVal))
+    oom_check cenv
+    for s in range(0, nslots) do cenv[s] = pe_top_sv (); pe_fresh_def (ref (cenv[s])) end
+    for k in range(0, int (entry.nargs)) do if k < nslots then cenv[k].rslot = u16 k end end
+    let cfr = ref (g_pe.frames[0])
+    memset(cfr, 0, sizeof QPeFrame)
+    cfr.proto = entry; cfr.pq = epq; cfr.fid = cfid; cfr.nparams = int (entry.nargs)
+    cfr.out_qb = ref cqb; cfr.env = cenv; cfr.env_n = nslots
+    cfr.in_tail_pos = 1; cfr.clo_sv = pe_top_sv ()
+    g_pe.nframes = 1; g_pe.cur_fr = cfr
+    var int cterm = 0
+    var int failed = 0
+    let saved_ksp = g_pe.ksp
+    with_saved_int (ref t_hook_forbid) 1:
+      with_catch (fun () do
+        void (pe_run_threaded(cfr, u32 0, epq.nnodes, ref cterm))
+        if cterm == 0 then
+          var (arr u16 1) ra = zero
+          let rsl = pe_alloc_slot (ref cqb)
+          pe_emit_val_into(ref cqb, cfid, rsl, V_NIL)
+          ra[0] = rsl
+          void (pe_emit_ret(ref cqb, ra, u16 1))
+        end
+        pe_run_specs_worklist(cfr, 0)
+      end) (fun () do
+        pe_kont_unwind_to(ref g_pe, saved_ksp)
+        failed = 1
+      end)
+    end
+    free cenv
+    g_pe.nframes = 0; g_pe.cur_fr = null
+    if failed != 0 or g_pe.skip_pe != u8 0 or g_pe.top_bail != u8 0 then
+      for g_prog.nprotos > orig_nprotos do asm_drop_proto (g_prog.protos[g_prog.nprotos - 1]) end
+      qir_b_free (ref cqb)
+      pe_clear_state ()
+      g_gc_extra_roots = gc_extra0
+      for i in range(lo_pid, g_prog.nprotos) do
+        pe_lower_proto_from_qir (g_prog.protos[i])
+      end
+      return
+    end
+    pe_lower_builder_to_proto(cfid, entry, ref cqb)
+    qir_b_free (ref cqb)
+    pe_optimize_helpers(g_prog, lo_pid, orig_nprotos, entry)
+    pe_clear_state ()
+    g_gc_extra_roots = gc_extra0
+    for i in range(lo_pid, g_prog.nprotos) do
       pe_lower_proto_from_qir (g_prog.protos[i])
     end
-    raw.stmt ("(void)" .. entry._c .. ";")
   end
 
   static fun pe_run_check(prog: ptr Program, is_obs: int, target_fid: u16): int =
     if prog == null or prog.entry == null then return 0 end
-    let bud0 = pe_budget
-    if pe_budget <= 0 then pe_budget = 8192 end
     pe_clear_state ()
     pe_init_state(prog, 1, 1, is_obs)
+    g_pe.bud = qir_budget_from QPE_CHECK_BUDGET
     let gc_extra0 = g_gc_extra_roots
     g_gc_extra_roots = pe_gc_visit
     let orig_nprotos = prog.nprotos
@@ -6752,7 +7026,6 @@ fun emit_qir_pe () = c.within do
     qir_b_free (ref sink)
     pe_clear_state ()
     g_gc_extra_roots = gc_extra0
-    pe_budget = bud0
     asm_set_span (u64 0)
     diag_err_count ()
   end

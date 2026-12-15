@@ -17,16 +17,32 @@ let QUARTZ_FE = [
     action = fun st v do c.set_ref(st.out_path, v) end ],
   [ usage = "--pe", desc = "Run Transition 1 symbolic PE (default for run/aot/emit; implied by --pe-budget)",
     kind = "exact", flags = ["--pe"],
-    action = fun st v do c.set_ref(st.pe_override, 1) end ],
+    action = fun st v do
+      if st.pe_budget == 0 then
+        c.set_ref(st.pe_budget, -1)
+        c.set_ref(st.pe_budget_set, 0)
+      end
+      c.set_ref(st.pe_override, 1)
+    end ],
   [ usage = "--no-pe", desc = "Emit/run the plain lowering without Transition 1 PE (default for check)",
     kind = "exact", flags = ["--no-pe"],
-    action = fun st v do c.set_ref(st.pe_override, 0) end ],
+    action = fun st v do
+      c.set_ref(st.pe_override, 0)
+      c.set_ref(st.pe_budget, 0)
+      c.set_ref(st.pe_budget_set, 1)
+    end ],
   [ usage = "--pe-budget=N", desc = "Max PE loop/rec unroll steps per function (implies --pe; default: 8 for run/aot/emit, -1 = unlimited)",
     kind = "prefix", prefix = "--pe-budget=",
     action = fun st v do
-      c.set_ref(st.pe_budget, st.atoi v)
-      c.set_ref(st.pe_budget_set, 1)
-      if st.pe_override < 0 then c.set_ref(st.pe_override, 1) end
+      c.within do
+        var int bv = 0
+        if st.parse_pe_budget(v, ref bv) == 0 then
+          return 2
+        end
+        c.set_ref(st.pe_budget, bv)
+        c.set_ref(st.pe_budget_set, 1)
+        c.set_ref(st.pe_override, select(bv == 0, 0, 1))
+      end
     end ]
 ]
 

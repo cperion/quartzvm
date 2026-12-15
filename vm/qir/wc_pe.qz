@@ -1,0 +1,1377 @@
+-- vm/qir/wc_pe.qz — Wordcode Interpreter PE (`L(W) = PE(interpreter, W)`) & Guarded Multi-Gen Composer
+--
+-- Phase 6B:
+--   - `qir_bind_wordcode`: recovers verified structured QIR directly from Wordcode (`W -> raw QIR`)
+--     using dominator / natural-loop / post-dominator structural analysis (`MAX_BB = 256`).
+--   - `qir_specialize_wordcode`: runs the ONE existing QIR PE over the bound interpreter QIR
+--     (`L(W) = PE(interpreter, W)`), returning `V` with owned constants (`ProtoQir.consts`)
+--     and zero dependency on frontend `Proto.qir` or `H`.
+--   - `qir_compose_guarded_gen`: composes `V` bodies into two-branch guarded form
+--     (`if guards then NEW else ORIG_OR_FALLBACK end`), lowers `H -> W`, frees `H`/scratch,
+--     and computes the next generation's retained `V = L(W)` cleanly (`V_k -> H_{k+1} -> W_{k+1} -> V_{k+1}`).
+
+import lib.c
+import lib.c_arena
+import vm.kit.c_kit
+import vm.spec.abi
+import vm.spec.prim_spec
+import vm.spec.op_spec
+import vm.spec.bc_spec
+import vm.spec.qir_spec
+
+fun emit_wc_pe () = c.within do
+  let WC_MAX_BB = 256
+  let WC_MAX_LOOPS = 64
+  let WC_MAX_SCOPES = 64
+  let WC_MAX_EMIT_STEPS = 2048
+  let WC_MAX_REC_DEPTH = 64
+  let WC_MAX_SLOTS = 2048
+
+  struct WcBitSet = [
+    w = arr u64 4
+  ]
+
+  static inline fun bs_zero(b: ptr WcBitSet): void =
+    b.w[0] = u64 0; b.w[1] = u64 0; b.w[2] = u64 0; b.w[3] = u64 0
+  end
+
+  static inline fun bs_set(b: ptr WcBitSet, idx: int): void =
+    let wi = idx >> 6
+    let bi = idx & 63
+    b.w[wi] = b.w[wi] | (u64 1 << u64 bi)
+  end
+
+  static inline fun bs_has(b: ptr (const WcBitSet), idx: int): int =
+    let wi = idx >> 6
+    let bi = idx & 63
+    int ((b.w[wi] & (u64 1 << u64 bi)) != u64 0)
+  end
+
+  static inline fun bs_eq(a: ptr (const WcBitSet), b: ptr (const WcBitSet)): int =
+    int (a.w[0] == b.w[0] and a.w[1] == b.w[1] and a.w[2] == b.w[2] and a.w[3] == b.w[3])
+  end
+
+  static inline fun bs_popcount(b: ptr (const WcBitSet)): int =
+    raw.expr(int, "__builtin_popcountll((unsigned long long)" .. b._c .. "->w[0]) + __builtin_popcountll((unsigned long long)" .. b._c .. "->w[1]) + __builtin_popcountll((unsigned long long)" .. b._c .. "->w[2]) + __builtin_popcountll((unsigned long long)" .. b._c .. "->w[3])")
+  end
+
+  struct WcScopeRec = [
+    sid   = u8,
+    _pad0 = u8,
+    mfp   = u16,
+    sc_id = u32
+  ]
+
+  struct WcLoopRec = [
+    hdr      = int,
+    exit_bb  = int,
+    brk_idx  = u16,
+    _pad0    = u16,
+    entry_sc = int
+  ]
+
+  struct WcBindCtx = [
+    p         = ptr (const Proto),
+    qb        = ptr QBuilder,
+    nbb       = int,
+    bb_lo     = arr u32 WC_MAX_BB,
+    bb_hi     = arr u32 WC_MAX_BB,
+    bb_last   = arr u32 WC_MAX_BB,
+    succ      = arr (arr int 2) WC_MAX_BB,
+    nsucc     = arr int WC_MAX_BB,
+    reach     = WcBitSet,
+    dom       = arr WcBitSet WC_MAX_BB,
+    is_hdr    = arr u8 WC_MAX_BB,
+    loop_body = arr WcBitSet WC_MAX_BB,
+    loop_exit = arr int WC_MAX_BB,
+    pdom      = arr WcBitSet WC_MAX_BB,
+    ipdom     = arr int WC_MAX_BB,
+    pc_to_bb  = ptr int,
+    slot_fp0  = u16,
+    slot_stk0 = u16,
+    slot_ret0 = u16,
+    slot_tmp  = u16,
+    sc_sp     = int,
+    sc_stk    = arr WcScopeRec WC_MAX_SCOPES,
+    lp_sp     = int,
+    lp_stk    = arr WcLoopRec WC_MAX_LOOPS,
+    steps     = int,
+    failed    = int
+  ]
+
+  static inline fun wc_r(ctx: ptr (const WcBindCtx), r: int): u16 =
+    void ctx
+    u16 r
+  end
+  static inline fun wc_fp(ctx: ptr (const WcBindCtx), l: int): u16 = u16 (int (ctx.slot_fp0) + l)
+  static inline fun wc_stk(ctx: ptr (const WcBindCtx), d: int): u16 = u16 (int (ctx.slot_stk0) + d)
+  static inline fun wc_ret(ctx: ptr (const WcBindCtx), i: int): u16 = u16 (int (ctx.slot_ret0) + i)
+
+  static fun wc_alloc_tmp(ctx: ptr WcBindCtx): u16 =
+    let qb = ctx.qb
+    if int (qb.nslots) >= WC_MAX_SLOTS then
+      ctx.failed = 1
+      return u16 0
+    end
+    let sl = qb.nslots
+    qb.nslots = sl + u16 1
+    sl
+  end
+
+  static fun wc_emit_const_slot(ctx: ptr WcBindCtx, sl: u16, op_cls: int, ins: Ins, val_lit: Val): void =
+    let qb = ctx.qb
+    if op_cls == CLS_PUSH_I or op_cls == CLS_MOVI then
+      void (qir_b_emit(qb, u8 Q_INT, u8 0, sl, u16 0, u16 0, u32 (ins.a)))
+    else if op_cls == CLS_PUSH_K or op_cls == CLS_MOVK then
+      void (qir_b_emit(qb, u8 Q_CONST, u8 0, sl, u16 0, u16 0, u32 (ins.a)))
+    else
+      let lk = select(val_lit == V_FALSE, u8 QLIT_FALSE, select(val_lit == V_TRUE, u8 QLIT_TRUE, u8 QLIT_NIL))
+      void (qir_b_emit(qb, u8 Q_LIT, lk, sl, u16 0, u16 0, u32 0))
+    end
+  end
+
+  static fun wc_find_loop(ctx: ptr (const WcBindCtx), hdr_bb: int): int =
+    var int idx = ctx.lp_sp - 1
+    for idx >= 0 do
+      if ctx.lp_stk[idx].hdr == hdr_bb then return idx end
+      idx = idx - 1
+    end
+    -1
+  end
+
+  static fun wc_find_loop_exit(ctx: ptr (const WcBindCtx), ex_bb: int): int =
+    var int idx = ctx.lp_sp - 1
+    for idx >= 0 do
+      if ctx.lp_stk[idx].exit_bb == ex_bb then return idx end
+      idx = idx - 1
+    end
+    -1
+  end
+
+  static fun wc_unwind_scopes_for_jump(ctx: ptr WcBindCtx, pc: u32, n_exits: int, target_sc: int): int =
+    if ctx.sc_sp - n_exits != target_sc then return 0 end
+    var u32 cur = pc
+    var int checked = 0
+    for checked < n_exits do
+      let ins = bc_decode(ctx.p.code, cur)
+      let cls = int (bc_info[ins.op].cls)
+      if cls != CLS_SCOPE_EXIT then return 0 end
+      let sid = u8 (ins.a & i32 1)
+      let mfp = u16 (ins.a >> 1)
+      let rec = ref (ctx.sc_stk[ctx.sc_sp - 1 - checked])
+      if rec.sid != sid or rec.mfp != mfp then return 0 end
+      cur = cur + u32 (ins.len)
+      checked = checked + 1
+    end
+    1
+  end
+
+  static fun wc_build_cfg(ctx: ptr WcBindCtx): int =
+    let p = ctx.p
+    let n = p.ncode
+    let bb_start = (ptr u8) (calloc(usize (n + u32 1), usize 1))
+    let is_reach = (ptr u8) (calloc(usize (n + u32 1), usize 1))
+    oom_check bb_start; oom_check is_reach
+    for i in range(u32 0, n) do ctx.pc_to_bb[i] = -1 end
+
+    -- Mark reachable PCs via p.depth[pc] != 255
+    var u32 pc = u32 0
+    for pc < n do
+      if p.depth[pc] == u8 255 then pc = pc + u32 1; continue () end
+      let ins = bc_decode(p.code, pc)
+      let cls = int (bc_info[ins.op].cls)
+      if cls == CLS_PATCH then
+        free bb_start; free is_reach
+        return 0
+      end
+      is_reach[pc] = u8 1
+      let next = pc + u32 (ins.len)
+      if pc == u32 0 or p.leader[pc] != u8 0 then bb_start[pc] = u8 1 end
+      if cls_where cls (do(k) k.jump != nil) then
+        let t = u32 (i64 next + i64 (ins.a))
+        if t < n then bb_start[t] = u8 1 end
+        if next < n then bb_start[next] = u8 1 end
+      else if cls_where cls (do(k) k.ret != nil or k.tail == true) then
+        if next < n then bb_start[next] = u8 1 end
+      end
+      pc = next
+    end
+
+    -- Collect basic blocks
+    var int nb = 0
+    var int cur_b = -1
+    pc = u32 0
+    for pc < n do
+      if is_reach[pc] == u8 0 then
+        cur_b = -1
+        pc = pc + u32 1
+        continue ()
+      end
+      let ins = bc_decode(p.code, pc)
+      if bb_start[pc] != u8 0 or cur_b < 0 then
+        if nb >= WC_MAX_BB then
+          free bb_start; free is_reach
+          return 0
+        end
+        cur_b = nb
+        nb = nb + 1
+        ctx.bb_lo[cur_b] = pc
+      end
+      ctx.pc_to_bb[pc] = cur_b
+      ctx.bb_last[cur_b] = pc
+      ctx.bb_hi[cur_b] = pc + u32 (ins.len)
+      let cls = int (bc_info[ins.op].cls)
+      if cls_where cls (do(k) k.jump != nil or k.ret != nil or k.tail == true) then
+        cur_b = -1
+      end
+      pc = pc + u32 (ins.len)
+    end
+    free bb_start; free is_reach
+    if nb <= 0 then return 0 end
+    ctx.nbb = nb
+
+    -- Build successor edges
+    for b in range(0, nb) do
+      let lpc = ctx.bb_last[b]
+      let lins = bc_decode(p.code, lpc)
+      let lcls = int (bc_info[lins.op].cls)
+      let next = lpc + u32 (lins.len)
+      if lcls == CLS_JMP then
+        let t = u32 (i64 next + i64 (lins.a))
+        ctx.succ[b][0] = ctx.pc_to_bb[t]
+        ctx.nsucc[b] = 1
+      else if lcls == CLS_JF then
+        let t = u32 (i64 next + i64 (lins.a))
+        ctx.succ[b][0] = ctx.pc_to_bb[next]
+        ctx.succ[b][1] = ctx.pc_to_bb[t]
+        ctx.nsucc[b] = 2
+      else if lcls == CLS_JT then
+        let t = u32 (i64 next + i64 (lins.a))
+        ctx.succ[b][0] = ctx.pc_to_bb[t]
+        ctx.succ[b][1] = ctx.pc_to_bb[next]
+        ctx.nsucc[b] = 2
+      else if cls_where lcls (do(k) k.ret != nil or k.tail == true) then
+        ctx.nsucc[b] = 0
+      else if next < n and ctx.pc_to_bb[next] >= 0 then
+        ctx.succ[b][0] = ctx.pc_to_bb[next]
+        ctx.nsucc[b] = 1
+      else
+        return 0
+      end
+      for si in range(0, ctx.nsucc[b]) do
+        if ctx.succ[b][si] < 0 or ctx.succ[b][si] >= nb then return 0 end
+      end
+    end
+
+    -- Reachability DFS from block 0
+    bs_zero (ref (ctx.reach))
+    var (arr int WC_MAX_BB) dfs = zero
+    var int dsp = 1
+    dfs[0] = 0
+    bs_set(ref (ctx.reach), 0)
+    for dsp > 0 do
+      dsp = dsp - 1
+      let u = dfs[dsp]
+      for si in range(0, ctx.nsucc[u]) do
+        let v = ctx.succ[u][si]
+        if bs_has(ref (ctx.reach), v) == 0 then
+          bs_set(ref (ctx.reach), v)
+          dfs[dsp] = v; dsp = dsp + 1
+        end
+      end
+    end
+
+    -- Predecessors for dataflow
+    var (arr int (WC_MAX_BB * 2)) phead = zero
+    var (arr int (WC_MAX_BB * 2)) pfrom = zero
+    var (arr int (WC_MAX_BB * 2)) pnext = zero
+    var int ne = 0
+    for b in range(0, nb) do phead[b] = -1 end
+    for u in range(0, nb) do
+      if bs_has(ref (ctx.reach), u) == 0 then continue () end
+      for si in range(0, ctx.nsucc[u]) do
+        let v = ctx.succ[u][si]
+        if ne < WC_MAX_BB * 2 then
+          pfrom[ne] = u; pnext[ne] = phead[v]; phead[v] = ne; ne = ne + 1
+        end
+      end
+    end
+
+    -- Dominators via iterative bitset fixed point
+    bs_zero (ref (ctx.dom[0])); bs_set(ref (ctx.dom[0]), 0)
+    for b in range(1, nb) do
+      ctx.dom[b] = ctx.reach
+    end
+    var int chg = 1
+    for chg != 0 do
+      chg = 0
+      for b in range(1, nb) do
+        if bs_has(ref (ctx.reach), b) == 0 then continue () end
+        var WcBitSet nd = zero
+        var int first = 1
+        var int ei = phead[b]
+        for ei >= 0 do
+          let pr = pfrom[ei]
+          if first != 0 then nd = ctx.dom[pr]; first = 0
+          else
+            nd.w[0] = nd.w[0] & ctx.dom[pr].w[0]
+            nd.w[1] = nd.w[1] & ctx.dom[pr].w[1]
+            nd.w[2] = nd.w[2] & ctx.dom[pr].w[2]
+            nd.w[3] = nd.w[3] & ctx.dom[pr].w[3]
+          end
+          ei = pnext[ei]
+        end
+        bs_set(ref nd, b)
+        if bs_eq(ref nd, ref (ctx.dom[b])) == 0 then
+          ctx.dom[b] = nd; chg = 1
+        end
+      end
+    end
+
+    -- Natural loops: backedge (u -> h) when dom[u] contains h
+    for b in range(0, nb) do
+      ctx.is_hdr[b] = u8 0
+      bs_zero (ref (ctx.loop_body[b]))
+      ctx.loop_exit[b] = -1
+    end
+    for u in range(0, nb) do
+      if bs_has(ref (ctx.reach), u) == 0 then continue () end
+      for si in range(0, ctx.nsucc[u]) do
+        let h = ctx.succ[u][si]
+        if bs_has(ref (ctx.dom[u]), h) != 0 then
+          ctx.is_hdr[h] = u8 1
+          bs_set(ref (ctx.loop_body[h]), h)
+          if u != h and bs_has(ref (ctx.loop_body[h]), u) == 0 then
+            var (arr int WC_MAX_BB) work = zero
+            var int nw = 1
+            work[0] = u
+            bs_set(ref (ctx.loop_body[h]), u)
+            for nw > 0 do
+              nw = nw - 1
+              let x = work[nw]
+              var int ei = phead[x]
+              for ei >= 0 do
+                let pr = pfrom[ei]
+                if bs_has(ref (ctx.loop_body[h]), pr) == 0 then
+                  bs_set(ref (ctx.loop_body[h]), pr)
+                  work[nw] = pr; nw = nw + 1
+                end
+                ei = pnext[ei]
+              end
+            end
+          end
+        else if ctx.bb_lo[h] <= ctx.bb_last[u] then
+          -- Backward jump without dominance -> irreducible loop
+          return 0
+        end
+      end
+    end
+
+    -- Verify strict loop nesting / disjointness and identify single distinct non-terminal loop exit per header
+    for h1 in range(0, nb) do
+      if ctx.is_hdr[h1] == u8 0 then continue () end
+      for h2 in range(h1 + 1, nb) do
+        if ctx.is_hdr[h2] == u8 0 then continue () end
+        let h1_in_h2 = bs_has(ref (ctx.loop_body[h2]), h1)
+        let h2_in_h1 = bs_has(ref (ctx.loop_body[h1]), h2)
+        var int overlap = 0
+        for x in range(0, nb) do
+          if bs_has(ref (ctx.loop_body[h1]), x) != 0 and bs_has(ref (ctx.loop_body[h2]), x) != 0 then
+            overlap = 1; break ()
+          end
+        end
+        if overlap != 0 and h1_in_h2 == 0 and h2_in_h1 == 0 then return 0 end
+      end
+
+      var int nt_exit = -1
+      var int t_exit = -1
+      var int n_nt = 0
+      for u in range(0, nb) do
+        if bs_has(ref (ctx.loop_body[h1]), u) == 0 then continue () end
+        for si in range(0, ctx.nsucc[u]) do
+          let v = ctx.succ[u][si]
+          if bs_has(ref (ctx.loop_body[h1]), v) == 0 then
+            -- Skip ancestor-loop backedge (`continue` to outer loop dominating u)
+            if bs_has(ref (ctx.dom[u]), v) != 0 then continue () end
+            if ctx.nsucc[v] == 0 then
+              if t_exit < 0 then t_exit = v end
+            else
+              if nt_exit < 0 then nt_exit = v; n_nt = 1
+              else if v != nt_exit then return 0 end
+              end
+          end
+        end
+      end
+      if n_nt > 0 then ctx.loop_exit[h1] = nt_exit
+      else if t_exit >= 0 then ctx.loop_exit[h1] = t_exit end
+    end
+
+    -- Post-dominators over the forward DAG (omitting backedges and loop exits; treated as paths to EXIT)
+    for b in range(0, nb) do
+      if bs_has(ref (ctx.reach), b) != 0 then
+        ctx.pdom[b] = ctx.reach
+      else
+        bs_zero (ref (ctx.pdom[b]))
+      end
+    end
+    chg = 1
+    for chg != 0 do
+      chg = 0
+      var int b = nb - 1
+      for b >= 0 do
+        if bs_has(ref (ctx.reach), b) == 0 then b = b - 1; continue () end
+        var WcBitSet np = zero
+        var int first = 1
+        var int hits_exit = int (ctx.nsucc[b] == 0)
+        for si in range(0, ctx.nsucc[b]) do
+          let v = ctx.succ[b][si]
+          if bs_has(ref (ctx.dom[b]), v) != 0 then
+            hits_exit = 1
+          else
+            if first != 0 then np = ctx.pdom[v]; first = 0
+            else
+              np.w[0] = np.w[0] & ctx.pdom[v].w[0]
+              np.w[1] = np.w[1] & ctx.pdom[v].w[1]
+              np.w[2] = np.w[2] & ctx.pdom[v].w[2]
+              np.w[3] = np.w[3] & ctx.pdom[v].w[3]
+            end
+          end
+        end
+        if hits_exit != 0 then bs_zero (ref np) end
+        bs_set(ref np, b)
+        if bs_eq(ref np, ref (ctx.pdom[b])) == 0 then
+          ctx.pdom[b] = np; chg = 1
+        end
+        b = b - 1
+      end
+    end
+
+    for b in range(0, nb) do
+      var int best = -1
+      var int best_sz = -1
+      for d in range(0, nb) do
+        if d != b and bs_has(ref (ctx.pdom[b]), d) != 0 then
+          let sz = bs_popcount (ref (ctx.pdom[d]))
+          if sz > best_sz then best_sz = sz; best = d end
+        end
+      end
+      ctx.ipdom[b] = best
+    end
+    1
+  end
+
+  static fun wc_emit_insn_seq(ctx: ptr WcBindCtx, bb: int, lo_pc: u32, hi_pc: u32, out_unw: ptr int): int =
+    let p = ctx.p
+    let qb = ctx.qb
+    out_unw[0] = 0
+    var u32 pc = lo_pc
+    for pc < hi_pc do
+      if ctx.failed != 0 then return 0 end
+      let ins = bc_decode(p.code, pc)
+      let bi = ref (bc_info[ins.op])
+      let cls = int (bi.cls)
+      let d = int (p.depth[pc])
+      let next = pc + u32 (ins.len)
+      asm_set_span (proto_pc_span(p, pc))
+
+      if cls == CLS_NOP then
+        pc = next; continue ()
+      end
+      if cls == CLS_PUSH_R then
+        void (qir_b_emit(qb, u8 Q_MOV, u8 0, wc_stk(ctx, d), wc_r(ctx, ins.k), u16 0, u32 0))
+        pc = next; continue ()
+      end
+      if cls == CLS_POP_R then
+        void (qir_b_emit(qb, u8 Q_MOV, u8 0, wc_r(ctx, ins.k), wc_stk(ctx, d - 1), u16 0, u32 0))
+        pc = next; continue ()
+      end
+      if cls == CLS_LDL then
+        void (qir_b_emit(qb, u8 Q_MOV, u8 0, wc_r(ctx, ins.k), wc_fp(ctx, ins.a), u16 0, u32 0))
+        pc = next; continue ()
+      end
+      if cls == CLS_STL then
+        void (qir_b_emit(qb, u8 Q_MOV, u8 0, wc_fp(ctx, ins.a), wc_r(ctx, ins.k), u16 0, u32 0))
+        pc = next; continue ()
+      end
+      if cls == CLS_PUSH_L then
+        void (qir_b_emit(qb, u8 Q_MOV, u8 0, wc_stk(ctx, d), wc_fp(ctx, ins.a), u16 0, u32 0))
+        pc = next; continue ()
+      end
+      if cls == CLS_POP_L then
+        void (qir_b_emit(qb, u8 Q_MOV, u8 0, wc_fp(ctx, ins.a), wc_stk(ctx, d - 1), u16 0, u32 0))
+        pc = next; continue ()
+      end
+      if cls == CLS_MOVI or cls == CLS_MOVK then
+        wc_emit_const_slot(ctx, wc_r(ctx, ins.k), cls, ins, bi.lit)
+        pc = next; continue ()
+      end
+      if cls == CLS_PUSH_I or cls == CLS_PUSH_K or cls == CLS_PUSH_LIT then
+        wc_emit_const_slot(ctx, wc_stk(ctx, d), cls, ins, bi.lit)
+        pc = next; continue ()
+      end
+      if cls == CLS_DUP then
+        void (qir_b_emit(qb, u8 Q_MOV, u8 0, wc_stk(ctx, d), wc_stk(ctx, d - 1), u16 0, u32 0))
+        pc = next; continue ()
+      end
+      if cls == CLS_DROP then
+        -- stack depth shrinks in subsequent insns
+        pc = next; continue ()
+      end
+      if cls == CLS_SWAP then
+        void (qir_b_emit(qb, u8 Q_MOV, u8 0, ctx.slot_tmp, wc_stk(ctx, d - 2), u16 0, u32 0))
+        void (qir_b_emit(qb, u8 Q_MOV, u8 0, wc_stk(ctx, d - 2), wc_stk(ctx, d - 1), u16 0, u32 0))
+        void (qir_b_emit(qb, u8 Q_MOV, u8 0, wc_stk(ctx, d - 1), ctx.slot_tmp, u16 0, u32 0))
+        pc = next; continue ()
+      end
+      if cls == CLS_REG_PRIM then
+        let imm = select(bi.has_imm != u8 0, i32 (bi.imm), ins.a)
+        let rsl = wc_r(ctx, ins.k)
+        void (qir_b_emit(qb, u8 Q_BINI, u8 (bi.prim), rsl, rsl, u16 0, u32 imm))
+        pc = next; continue ()
+      end
+      if cls == CLS_BINOP_S then
+        void (qir_b_emit(qb, u8 Q_BIN, u8 (bi.prim), wc_stk(ctx, d - 2), wc_stk(ctx, d - 2), wc_stk(ctx, d - 1), u32 0))
+        pc = next; continue ()
+      end
+      if cls == CLS_BINOP_SI then
+        void (qir_b_emit(qb, u8 Q_BINI, u8 (bi.prim), wc_stk(ctx, d - 1), wc_stk(ctx, d - 1), u16 0, u32 (ins.a)))
+        pc = next; continue ()
+      end
+      if cls == CLS_UNOP_S then
+        void (qir_b_emit(qb, u8 Q_UN, u8 (bi.prim), wc_stk(ctx, d - 1), wc_stk(ctx, d - 1), u16 0, u32 0))
+        pc = next; continue ()
+      end
+      if cls == CLS_GETG then
+        void (qir_b_emit(qb, u8 Q_GETG, u8 0, wc_stk(ctx, d), u16 0, u16 0, u32 (ins.a)))
+        pc = next; continue ()
+      end
+      if cls == CLS_SETG then
+        void (qir_b_emit(qb, u8 Q_SETG, u8 0, Q_NO_SLOT, wc_stk(ctx, d - 1), u16 0, u32 (ins.a)))
+        pc = next; continue ()
+      end
+      if cls == CLS_GETU then
+        void (qir_b_emit(qb, u8 Q_GETU, u8 0, wc_stk(ctx, d), u16 (ins.a), u16 0, u32 0))
+        pc = next; continue ()
+      end
+      if cls == CLS_NEWOBJ or cls == CLS_NEWOBJ_S then
+        let qsc = select(cls == CLS_NEWOBJ, u8 QSC_HEAP, u8 ((ins.a & i32 1) + i32 1))
+        void (qir_b_emit(qb, u8 Q_NEWOBJ, qsc, wc_stk(ctx, d), u16 0, u16 0, u32 0))
+        pc = next; continue ()
+      end
+      if cls == CLS_GETF then
+        void (qir_b_emit(qb, u8 Q_GETF, u8 0, wc_stk(ctx, d - 1), wc_stk(ctx, d - 1), u16 0, u32 (ins.a)))
+        pc = next; continue ()
+      end
+      if cls == CLS_SETF then
+        void (qir_b_emit(qb, u8 Q_SETF, u8 0, Q_NO_SLOT, wc_stk(ctx, d - 2), wc_stk(ctx, d - 1), u32 (ins.a)))
+        pc = next; continue ()
+      end
+      if cls == CLS_NEWGROW then
+        void (qir_b_emit(qb, u8 Q_NEWGROW, u8 QSC_HEAP, wc_stk(ctx, d), u16 (ins.a), u16 0, u32 0))
+        pc = next; continue ()
+      end
+      if cls == CLS_NEWGROW_S then
+        let qsc = u8 ((ins.a & i32 1) + i32 1)
+        let gk = u16 (ins.a >> 1)
+        void (qir_b_emit(qb, u8 Q_NEWGROW, qsc, wc_stk(ctx, d), gk, u16 0, u32 0))
+        pc = next; continue ()
+      end
+      if cls == CLS_GETI then
+        void (qir_b_emit(qb, u8 Q_GETI, u8 0, wc_stk(ctx, d - 2), wc_stk(ctx, d - 2), wc_stk(ctx, d - 1), u32 0))
+        pc = next; continue ()
+      end
+      if cls == CLS_SETI then
+        void (qir_b_emit(qb, u8 Q_SETI, u8 0, Q_NO_SLOT, wc_stk(ctx, d - 3), wc_stk(ctx, d - 2), u32 (wc_stk(ctx, d - 1))))
+        pc = next; continue ()
+      end
+      if cls == CLS_PUSH then
+        void (qir_b_emit(qb, u8 Q_PUSH, u8 0, Q_NO_SLOT, wc_stk(ctx, d - 2), wc_stk(ctx, d - 1), u32 0))
+        pc = next; continue ()
+      end
+      if cls == CLS_CHECK then
+        void (qir_b_emit(qb, u8 Q_CHECK, u8 0, wc_stk(ctx, d - 2), wc_stk(ctx, d - 2), wc_stk(ctx, d - 1), u32 0))
+        pc = next; continue ()
+      end
+      if cls == CLS_IS then
+        void (qir_b_emit(qb, u8 Q_IS, u8 0, wc_stk(ctx, d - 2), wc_stk(ctx, d - 2), wc_stk(ctx, d - 1), u32 0))
+        pc = next; continue ()
+      end
+      if cls == CLS_GET_RET then
+        void (qir_b_emit(qb, u8 Q_MOV, u8 0, wc_stk(ctx, d), wc_ret(ctx, ins.a), u16 0, u32 0))
+        pc = next; continue ()
+      end
+      if cls == CLS_PUSH_NRETS then
+        void (qir_b_emit(qb, u8 Q_NRETS, u8 0, wc_stk(ctx, d), u16 0, u16 0, u32 0))
+        pc = next; continue ()
+      end
+      if cls == CLS_ITER then
+        let has_st = int (next < p.ncode and (p.ret_live[next] & u8 2) != u8 0)
+        let bsl = select(has_st != 0, wc_ret(ctx, 1), Q_NO_SLOT)
+        void (qir_b_emit(qb, u8 Q_ITER, u8 0, wc_stk(ctx, d - 1), wc_stk(ctx, d - 1), bsl, u32 0))
+        pc = next; continue ()
+      end
+      if cls == CLS_PRINT then
+        void (qir_b_emit(qb, u8 Q_PRINT, u8 0, Q_NO_SLOT, wc_stk(ctx, d - 1), u16 0, u32 0))
+        pc = next; continue ()
+      end
+      if cls == CLS_HOLE then
+        void (qir_b_emit(qb, u8 Q_HOLE, u8 (ins.a), wc_stk(ctx, d - 1), wc_stk(ctx, d - 1), u16 0, u32 0))
+        pc = next; continue ()
+      end
+      if cls == CLS_CALL_STATIC or cls == CLS_CALL_S then
+        let is_dyn = int (cls == CLS_CALL_S)
+        let na = select(is_dyn != 0, int (ins.a), int ((as_ptr ObjClosure (p.consts[ins.a])).proto.nargs))
+        var (arr u16 8) cargs = zero
+        for k in range(0, na) do cargs[k] = wc_r(ctx, k) end
+        let ao = qir_b_push_args(qb, cargs, u16 na)
+        let next_is_rp = int (next < p.ncode and int (bc_info[bc_decode(p.code, next).op].cls) == CLS_RET_PASS)
+        if next_is_rp != 0 then
+          if is_dyn != 0 then void (qir_b_emit(qb, u8 Q_CALL, u8 0, Q_NO_SLOT, ao, u16 na, u32 (wc_stk(ctx, d - 1))))
+          else void (qir_b_emit(qb, u8 Q_CALL_S, u8 0, Q_NO_SLOT, ao, u16 na, u32 (ins.a))) end
+        else
+          let rl = select(next < p.ncode, p.ret_live[next], u8 1)
+          var int nw = 1
+          for rk in range(1, 8) do
+            if (rl & u8 (u32 1 << rk)) != u8 0 then nw = rk + 1 end
+          end
+          let r0d = wc_ret(ctx, 0)
+          if is_dyn != 0 then void (qir_b_emit(qb, u8 Q_CALL, u8 nw, r0d, ao, u16 na, u32 (wc_stk(ctx, d - 1))))
+          else void (qir_b_emit(qb, u8 Q_CALL_S, u8 nw, r0d, ao, u16 na, u32 (ins.a))) end
+          void (qir_b_emit(qb, u8 Q_MOV, u8 0, wc_r(ctx, 0), r0d, u16 0, u32 0))
+        end
+        pc = next; continue ()
+      end
+      if cls == CLS_NEWCLO or cls == CLS_NEWCLO_S0 or cls == CLS_NEWCLO_S1 then
+        let qsc = select(cls == CLS_NEWCLO, u8 QSC_HEAP, select(cls == CLS_NEWCLO_S0, u8 QSC_S0, u8 QSC_S1))
+        let base_cl = as_ptr ObjClosure (p.consts[ins.a])
+        let nu = int (base_cl.proto.nupv)
+        var (arr u16 64) uslots = zero
+        if nu > 64 then return 0 end
+        var u32 spc = next
+        for ui in range(0, nu) do
+          if spc >= hi_pc then return 0 end
+          let i_dup = bc_decode(p.code, spc)
+          if int (bc_info[i_dup.op].cls) != CLS_DUP then return 0 end
+          spc = spc + u32 (i_dup.len)
+          if spc >= hi_pc then return 0 end
+          let i_val = bc_decode(p.code, spc)
+          let vbi = ref (bc_info[i_val.op])
+          let vcls = int (vbi.cls)
+          spc = spc + u32 (i_val.len)
+          if vcls == CLS_DUP then
+            uslots[ui] = Q_NO_SLOT
+          else if vcls == CLS_PUSH_R then
+            uslots[ui] = wc_r(ctx, i_val.k)
+          else if vcls == CLS_PUSH_L then
+            uslots[ui] = wc_fp(ctx, i_val.a)
+          else if vcls == CLS_PUSH_I or vcls == CLS_PUSH_K or vcls == CLS_PUSH_LIT then
+            let tsl = wc_alloc_tmp ctx
+            if ctx.failed != 0 then return 0 end
+            wc_emit_const_slot(ctx, tsl, vcls, i_val, vbi.lit)
+            uslots[ui] = tsl
+          else
+            return 0
+          end
+          if spc >= hi_pc then return 0 end
+          let i_setu = bc_decode(p.code, spc)
+          if int (bc_info[i_setu.op].cls) != CLS_SETU or i_setu.a != i32 ui then return 0 end
+          spc = spc + u32 (i_setu.len)
+        end
+        let ao = qir_b_push_args(qb, uslots, u16 nu)
+        void (qir_b_emit(qb, u8 Q_NEWCLO, qsc, wc_stk(ctx, d), ao, u16 nu, u32 (ins.a)))
+        pc = spc
+        continue ()
+      end
+      if cls == CLS_SETU then
+        return 0
+      end
+      if cls == CLS_SCOPE_ENTER then
+        if ctx.sc_sp >= WC_MAX_SCOPES then return 0 end
+        let sid = u8 (ins.a & i32 1)
+        let mfp = u16 (ins.a >> 1)
+        let sc_id = qir_b_begin_scope(qb, sid, wc_fp(ctx, int mfp))
+        ctx.sc_stk[ctx.sc_sp] = WcScopeRec [ sid = sid, _pad0 = u8 0, mfp = mfp, sc_id = sc_id ]
+        ctx.sc_sp = ctx.sc_sp + 1
+        pc = next; continue ()
+      end
+      if cls == CLS_SCOPE_EXIT then
+        -- Count trailing SCOPE_EXITs reaching hi_pc (or directly preceding block terminator).
+        var u32 chk_pc = pc
+        var int rem_sc = 0
+        var int all_exits = 1
+        for chk_pc < hi_pc do
+          let ci_ins = bc_decode(p.code, chk_pc)
+          if int (bc_info[ci_ins.op].cls) != CLS_SCOPE_EXIT then all_exits = 0; break () end
+          rem_sc = rem_sc + 1
+          chk_pc = chk_pc + u32 (ci_ins.len)
+        end
+        if all_exits != 0 and hi_pc == ctx.bb_last[bb] and rem_sc > 0 then
+          let lins = bc_decode(p.code, ctx.bb_last[bb])
+          let lcls = int (bc_info[lins.op].cls)
+          let is_term_u = cls_where lcls (do(k) k.ret != nil or k.tail == true)
+          if is_term_u then
+            if wc_unwind_scopes_for_jump(ctx, pc, rem_sc, 0) == 0 then return 0 end
+            out_unw[0] = rem_sc
+            return 1
+          end
+          if lcls == CLS_JMP then
+            let t = u32 (i64 (ctx.bb_hi[bb]) + i64 (lins.a))
+            let tbb = ctx.pc_to_bb[t]
+            let li_h = wc_find_loop(ctx, tbb)
+            let li_e = wc_find_loop_exit(ctx, tbb)
+            if li_h >= 0 then
+              if wc_unwind_scopes_for_jump(ctx, pc, rem_sc, ctx.lp_stk[li_h].entry_sc) == 0 then return 0 end
+              out_unw[0] = rem_sc
+              return 1
+            end
+            if li_e >= 0 then
+              if wc_unwind_scopes_for_jump(ctx, pc, rem_sc, ctx.lp_stk[li_e].entry_sc) == 0 then return 0 end
+              out_unw[0] = rem_sc
+              return 1
+            end
+          end
+        end
+        let sid = u8 (ins.a & i32 1)
+        let mfp = u16 (ins.a >> 1)
+        if ctx.sc_sp <= 0 then return 0 end
+        let top = ref (ctx.sc_stk[ctx.sc_sp - 1])
+        if top.sid != sid or top.mfp != mfp then return 0 end
+        ctx.sc_sp = ctx.sc_sp - 1
+        qir_b_end_scope(qb, top.sc_id)
+        pc = next; continue ()
+      end
+      return 0
+    end
+    1
+  end
+
+  raw.decl "static int wc_emit_region(WcBindCtx* ctx, int bb, int stop_bb, int cur_loop_hdr, int depth);"
+
+  static fun wc_emit_loop(ctx: ptr WcBindCtx, hdr: int, cur_loop_hdr: int, depth: int): int =
+    void cur_loop_hdr
+    if ctx.lp_sp >= WC_MAX_LOOPS or depth >= WC_MAX_REC_DEPTH then return 0 end
+    let qb = ctx.qb
+    let ex_bb = ctx.loop_exit[hdr]
+    let lid = qir_b_begin_loop(qb, u8 0)
+    let brk_idx = u16 (int (qb.brk_depth) - 1)
+    let lpi = ctx.lp_sp
+    ctx.lp_stk[lpi] = WcLoopRec [ hdr = hdr, exit_bb = ex_bb, brk_idx = brk_idx, _pad0 = u16 0, entry_sc = ctx.sc_sp ]
+    ctx.lp_sp = lpi + 1
+
+    -- Emit header block `hdr` itself first so `hdr` isn't mistaken for a backedge on entry.
+    ctx.steps = ctx.steps + 1
+    if ctx.steps > WC_MAX_EMIT_STEPS then ctx.lp_sp = lpi; return 0 end
+    let p = ctx.p
+    let lpc = ctx.bb_last[hdr]
+    let lins = bc_decode(p.code, lpc)
+    let lcls = int (bc_info[lins.op].cls)
+    let has_term = cls_where lcls (do(k) k.jump != nil or k.ret != nil or k.tail == true)
+    let seq_hi = select(has_term, lpc, ctx.bb_hi[hdr])
+    var int unw = 0
+    if wc_emit_insn_seq(ctx, hdr, ctx.bb_lo[hdr], seq_hi, ref unw) == 0 then ctx.lp_sp = lpi; return 0 end
+    var int ok = 1
+    if lcls == CLS_RET or lcls == CLS_RET_N or lcls == CLS_RET_PASS or lcls == CLS_TAILCALL_STATIC or lcls == CLS_TAILCALL_S then
+      var (arr u16 8) rv = zero
+      if lcls == CLS_RET then
+        rv[0] = wc_r(ctx, 0); void (qir_b_emit_ret(qb, rv, u16 1))
+      else if lcls == CLS_RET_N then
+        for k in range(0, int (lins.a)) do rv[k] = wc_r(ctx, k) end
+        void (qir_b_emit_ret(qb, rv, u16 (lins.a)))
+      else if lcls == CLS_RET_PASS then
+        void (qir_b_emit_ret_pass qb)
+      else if lcls == CLS_TAILCALL_STATIC then
+        let na = int ((as_ptr ObjClosure (p.consts[lins.a])).proto.nargs)
+        for k in range(0, na) do rv[k] = wc_r(ctx, k) end
+        void (qir_b_emit_tail_s(qb, rv, u16 na, u32 (lins.a)))
+      else
+        let na = int (lins.a)
+        for k in range(0, na) do rv[k] = wc_r(ctx, k) end
+        void (qir_b_emit_tail(qb, rv, u16 na, wc_stk(ctx, int (p.depth[lpc]) - 1)))
+      end
+    else if lcls == CLS_JF or lcls == CLS_JT then
+      let csl = wc_stk(ctx, int (p.depth[lpc]) - 1)
+      let t_bb = ctx.succ[hdr][0]
+      let f_bb = ctx.succ[hdr][1]
+      var int join_bb = ctx.ipdom[hdr]
+      if join_bb >= 0 and bs_has(ref (ctx.loop_body[hdr]), join_bb) == 0 then join_bb = -1 end
+      let sc0 = ctx.sc_sp
+      let if_id = qir_b_begin_if(qb, csl)
+      ok = wc_emit_region(ctx, t_bb, join_bb, hdr, depth + 1)
+      if ok == 0 then ctx.lp_sp = lpi; return 0 end
+      let sc_t = ctx.sc_sp
+      ctx.sc_sp = sc0
+      qir_b_else(qb, if_id)
+      ok = wc_emit_region(ctx, f_bb, join_bb, hdr, depth + 1)
+      if ok == 0 then ctx.lp_sp = lpi; return 0 end
+      if sc_t != sc0 and ctx.sc_sp == sc0 and join_bb >= 0 then ctx.lp_sp = lpi; return 0 end
+      ctx.sc_sp = select(ctx.sc_sp != sc0 and sc_t == sc0, sc0, sc_t)
+      qir_b_end_if(qb, if_id)
+      if join_bb >= 0 then
+        ok = wc_emit_region(ctx, join_bb, -1, hdr, depth + 1)
+      end
+    else
+      ok = wc_emit_region(ctx, ctx.succ[hdr][0], -1, hdr, depth + 1)
+    end
+    ctx.lp_sp = lpi
+    qir_b_end_loop(qb, lid)
+    ok
+  end
+
+  static fun wc_emit_region(ctx: ptr WcBindCtx, start_bb: int, stop_bb: int, cur_loop_hdr: int, depth: int): int =
+    if depth >= WC_MAX_REC_DEPTH then return 0 end
+    let p = ctx.p
+    let qb = ctx.qb
+    var int bb = start_bb
+    for bb >= 0 and bb != stop_bb do
+      let li_e = wc_find_loop_exit(ctx, bb)
+      if li_e >= 0 then
+        void (qir_b_emit_break_to(qb, ctx.lp_stk[li_e].brk_idx))
+        return 1
+      end
+      let li_h = wc_find_loop(ctx, bb)
+      if li_h >= 0 then
+        void (qir_b_emit_cont_to(qb, ctx.lp_stk[li_h].brk_idx))
+        return 1
+      end
+      if ctx.is_hdr[bb] != u8 0 then
+        if cur_loop_hdr >= 0 and bs_has(ref (ctx.loop_body[cur_loop_hdr]), bb) == 0 then return 0 end
+        if wc_emit_loop(ctx, bb, cur_loop_hdr, depth + 1) == 0 then return 0 end
+        bb = ctx.loop_exit[bb]
+        continue ()
+      end
+
+      ctx.steps = ctx.steps + 1
+      if ctx.steps > WC_MAX_EMIT_STEPS then return 0 end
+      let lpc = ctx.bb_last[bb]
+      let lins = bc_decode(p.code, lpc)
+      let lcls = int (bc_info[lins.op].cls)
+      let has_term = cls_where lcls (do(k) k.jump != nil or k.ret != nil or k.tail == true)
+      let seq_hi = select(has_term, lpc, ctx.bb_hi[bb])
+      var int unw = 0
+      if wc_emit_insn_seq(ctx, bb, ctx.bb_lo[bb], seq_hi, ref unw) == 0 then return 0 end
+      let saved_sc = ctx.sc_sp
+      if unw > 0 and unw <= ctx.sc_sp then ctx.sc_sp = ctx.sc_sp - unw end
+
+      if lcls == CLS_RET or lcls == CLS_RET_N or lcls == CLS_RET_PASS or lcls == CLS_TAILCALL_STATIC or lcls == CLS_TAILCALL_S then
+        var (arr u16 8) rv = zero
+        if lcls == CLS_RET then
+          rv[0] = wc_r(ctx, 0); void (qir_b_emit_ret(qb, rv, u16 1))
+        else if lcls == CLS_RET_N then
+          for k in range(0, int (lins.a)) do rv[k] = wc_r(ctx, k) end
+          void (qir_b_emit_ret(qb, rv, u16 (lins.a)))
+        else if lcls == CLS_RET_PASS then
+          void (qir_b_emit_ret_pass qb)
+        else if lcls == CLS_TAILCALL_STATIC then
+          let na = int ((as_ptr ObjClosure (p.consts[lins.a])).proto.nargs)
+          for k in range(0, na) do rv[k] = wc_r(ctx, k) end
+          void (qir_b_emit_tail_s(qb, rv, u16 na, u32 (lins.a)))
+        else
+          let na = int (lins.a)
+          for k in range(0, na) do rv[k] = wc_r(ctx, k) end
+          void (qir_b_emit_tail(qb, rv, u16 na, wc_stk(ctx, int (p.depth[lpc]) - 1)))
+        end
+        return 1
+      else if lcls == CLS_JF or lcls == CLS_JT then
+        let csl = wc_stk(ctx, int (p.depth[lpc]) - 1)
+        let t_bb = ctx.succ[bb][0]
+        let f_bb = ctx.succ[bb][1]
+        var int join_bb = ctx.ipdom[bb]
+        if cur_loop_hdr >= 0 and join_bb >= 0 and bs_has(ref (ctx.loop_body[cur_loop_hdr]), join_bb) == 0 then
+          join_bb = -1
+        end
+        if join_bb >= 0 and stop_bb >= 0 and bs_has(ref (ctx.dom[join_bb]), stop_bb) != 0 and join_bb != stop_bb then
+          join_bb = stop_bb
+        end
+        let jstop = select(join_bb >= 0, join_bb, stop_bb)
+        let sc0 = ctx.sc_sp
+        let if_id = qir_b_begin_if(qb, csl)
+        if wc_emit_region(ctx, t_bb, jstop, cur_loop_hdr, depth + 1) == 0 then return 0 end
+        let sc_t = ctx.sc_sp
+        ctx.sc_sp = sc0
+        qir_b_else(qb, if_id)
+        if wc_emit_region(ctx, f_bb, jstop, cur_loop_hdr, depth + 1) == 0 then return 0 end
+        ctx.sc_sp = select(ctx.sc_sp == sc0, ctx.sc_sp, sc_t)
+        qir_b_end_if(qb, if_id)
+        bb = jstop
+      else
+        if unw > 0 then
+          -- Restore sc_sp after emitting jump with unwound scopes? Wait: if jump lands on loop exit/header, check loop_stk!
+          let nbb = ctx.succ[bb][0]
+          let h_i = wc_find_loop(ctx, nbb)
+          let e_i = wc_find_loop_exit(ctx, nbb)
+          if h_i >= 0 then
+            ctx.sc_sp = saved_sc
+            void (qir_b_emit_cont_to(qb, ctx.lp_stk[h_i].brk_idx))
+            return 1
+          end
+          if e_i >= 0 then
+            ctx.sc_sp = saved_sc
+            void (qir_b_emit_break_to(qb, ctx.lp_stk[e_i].brk_idx))
+            return 1
+          end
+          return 0
+        end
+        bb = ctx.succ[bb][0]
+      end
+    end
+    1
+  end
+
+  -- Bind verified Wordcode `p->code` directly to an equivalent verified interpreter QIR builder `out_qb`.
+  export fun qir_bind_wordcode(p: ptr Proto, out_qb: ptr QBuilder): int =
+    if p == null or out_qb == null or p.code == null or p.ncode == u32 0 or
+       p.depth == null or p.leader == null or p.ret_live == null then
+      return 0
+    end
+    let nloc = int (p.nlocals)
+    let nslots = 8 + nloc + 12
+    if nslots > WC_MAX_SLOTS then return 0 end
+    let ctx = (ptr WcBindCtx) (calloc(usize 1, sizeof WcBindCtx))
+    oom_check ctx
+    ctx.p = p
+    ctx.qb = out_qb
+    ctx.pc_to_bb = (ptr int) (malloc (usize (p.ncode + u32 1) * sizeof int))
+    oom_check (ctx.pc_to_bb)
+    ctx.slot_fp0 = u16 8
+    ctx.slot_stk0 = u16 (8 + nloc)
+    ctx.slot_ret0 = u16 (8 + nloc + 3)
+    ctx.slot_tmp = u16 (8 + nloc + 11)
+    qir_b_init(out_qb, u16 nslots)
+    if wc_build_cfg ctx == 0 or wc_emit_region(ctx, 0, -1, -1, 0) == 0 or ctx.sc_sp != 0 or ctx.failed != 0 then
+      free (ctx.pc_to_bb)
+      free ctx
+      qir_b_free out_qb
+      return 0
+    end
+    free (ctx.pc_to_bb)
+    free ctx
+    if qir_thread_next out_qb == 0 then
+      qir_b_free out_qb
+      return 0
+    end
+    void (qir_mark_counted out_qb)
+    var (arr char 256) err = zero
+    let ng = select(g_prog != null, g_prog.nglobals, u32 0)
+    if qir_verify(out_qb, p.nconsts, p.nupv, ng, err, sizeof err) == 0 then
+      qir_b_free out_qb
+      return 0
+    end
+    1
+  end
+
+  -- `L(W) = PE(interpreter, W)`: compute verified register-addressed `V` directly from Wordcode `p->code`
+  -- without consulting frontend `p->qir` or `H`.
+  export fun qir_specialize_wordcode(p: ptr Proto, bud_nodes: int): ptr ProtoQir =
+    if p == null or p.code == null then return null end
+    var QBuilder raw_qb = zero
+    if qir_bind_wordcode(p, ref raw_qb) == 0 then return null end
+    let raw_pq = qir_detach_proto(ref raw_qb, p.nargs, p.nargs, p.consts, p.nconsts)
+    qir_b_free (ref raw_qb)
+    if raw_pq == null then return null end
+
+    var Proto tmp = p[0]
+    tmp.qir = raw_pq
+    tmp.closure = null
+    let fid = asm_fn_open_private(p.name, int (p.nargs), int (p.nupv), int (p.vararg), int (p.over))
+    if fid < 0 then
+      qir_free_proto raw_pq
+      return null
+    end
+    if p.consts != null and p.nconsts > u32 0 then
+      for ci in range(u32 0, p.nconsts) do void (asm_fn_const_val(fid, p.consts[ci])) end
+    end
+    let res = qir_pe_proto_qir_fid(ref tmp, fid, bud_nodes)
+    if res != null then
+      res.consts = asm_fn_copy_lits(fid, ref (res.nconsts))
+    end
+    asm_fn_discard_private fid
+    qir_free_proto raw_pq
+    res
+  end
+
+  -- ==========================================================================
+  -- Guarded Multi-Generation Body Cloning & Composer (`qir_compose_guarded_gen`)
+  -- ==========================================================================
+  static fun clone_remap_c(fid: int, cp: ptr (const Val), nc: u32, old_c: u32, head_clo: Val): u32 =
+    if old_c == Q_END then
+      if head_clo != V_NIL then return asm_fn_const_val(fid, head_clo) end
+      return Q_END
+    end
+    if cp != null and old_c < nc then
+      return asm_fn_const_val(fid, cp[old_c])
+    end
+    u32 0
+  end
+
+  struct WcCloneCtx = [
+    dst_qb   = ptr QBuilder,
+    src_pq   = ptr (const ProtoQir),
+    cp       = ptr (const Val),
+    head_clo = Val,
+    nc       = u32,
+    base_sl  = u16,
+    fid      = int
+  ]
+
+  static fun qir_clone_range(cc: ptr (const WcCloneCtx), lo: u32, hi: u32): void =
+    let dst_qb = cc.dst_qb
+    let fid = cc.fid
+    let src_pq = cc.src_pq
+    let cp = cc.cp
+    let nc = cc.nc
+    let base_sl = cc.base_sl
+    let head_clo = cc.head_clo
+    var u32 i = lo
+    for i < hi do
+      let n = ref (src_pq.nodes[i])
+      let op = int (n.op)
+      let sp = select(src_pq.spans != null, src_pq.spans[i], u64 0)
+      asm_set_span sp
+      if op == Q_IF then
+        let eid = qir_if_else n[0]
+        let end_id = n.c
+        let nif = qir_b_begin_if(dst_qb, base_sl + n.a)
+        if eid > i + u32 1 then qir_clone_range(cc, i + u32 1, eid) end
+        if eid < end_id then
+          qir_b_else(dst_qb, nif)
+          qir_clone_range(cc, eid, end_id)
+        end
+        qir_b_end_if(dst_qb, nif)
+        i = end_id
+      else if op == Q_LOOP then
+        let lid = qir_b_begin_loop(dst_qb, n.flags)
+        if i + u32 1 < n.c then qir_clone_range(cc, i + u32 1, n.c) end
+        qir_b_end_loop(dst_qb, lid)
+        i = n.c
+      else if op == Q_BLOCK then
+        let bid = qir_b_begin_block dst_qb
+        if i + u32 1 < n.c then qir_clone_range(cc, i + u32 1, n.c) end
+        qir_b_end_block(dst_qb, bid)
+        i = n.c
+      else if op == Q_SCOPE then
+        let scid = qir_b_begin_scope(dst_qb, n.flags, base_sl + n.dst)
+        if i + u32 1 < n.c - u32 1 then
+          qir_clone_range(cc, i + u32 1, n.c - u32 1)
+        end
+        if src_pq.spans != null and n.c > u32 0 then asm_set_span (src_pq.spans[n.c - u32 1]) end
+        qir_b_end_scope(dst_qb, scid)
+        i = n.c
+      else if op == Q_BREAK then
+        void (qir_b_emit_break(dst_qb, n.a))
+        i = i + u32 1
+      else if op == Q_CONT then
+        void (qir_b_emit_cont(dst_qb, n.a))
+        i = i + u32 1
+      else if op == Q_RET then
+        var (arr u16 16) argv = zero
+        let nr = int (n.b)
+        for k in range(0, nr) do argv[k] = base_sl + src_pq.args[u32 (n.a) + u32 k] end
+        void (qir_b_emit_ret(dst_qb, argv, n.b))
+        i = i + u32 1
+      else if op == Q_RET_PASS then
+        void (qir_b_emit_ret_pass dst_qb)
+        i = i + u32 1
+      else if op == Q_TAIL_S or op == Q_TAIL then
+        var (arr u16 16) argv = zero
+        let na = int (n.b)
+        for k in range(0, na) do argv[k] = base_sl + src_pq.args[u32 (n.a) + u32 k] end
+        if op == Q_TAIL_S then
+          void (qir_b_emit_tail_s(dst_qb, argv, n.b, clone_remap_c(fid, cp, nc, n.c, head_clo)))
+        else
+          void (qir_b_emit_tail(dst_qb, argv, n.b, base_sl + u16 (n.c)))
+        end
+        i = i + u32 1
+      else
+        let fl = int (qir_info[op].flags)
+        let ndst = select((fl & QF_WRITES_DST) != 0 or (fl & QF_WRITES_MULTI) != 0 or
+                          ((fl & QF_DST_OPT) != 0 and n.dst != Q_NO_SLOT), base_sl + n.dst, n.dst)
+        var u16 na = n.a
+        var u16 nb = n.b
+        if (fl & QF_USES_ARGS) != 0 then
+          var (arr u16 64) argv = zero
+          let cnt = int (n.b)
+          for k in range(0, cnt) do
+            let s0 = src_pq.args[u32 (n.a) + u32 k]
+            argv[k] = select(op == Q_NEWCLO and s0 == Q_NO_SLOT, Q_NO_SLOT, base_sl + s0)
+          end
+          na = qir_b_push_args(dst_qb, argv, n.b)
+        else
+          if (fl & QF_A_SLOT) != 0 then na = base_sl + n.a end
+          if (fl & QF_B_SLOT) != 0 or ((fl & QF_B_DST_OPT) != 0 and n.b != Q_NO_SLOT) then nb = base_sl + n.b end
+        end
+        var u32 nc_v = n.c
+        if (fl & QF_C_SLOT) != 0 then nc_v = u32 (base_sl + u16 (n.c))
+        else if (fl & QF_C_CONST) != 0 then nc_v = clone_remap_c(fid, cp, nc, n.c, head_clo) end
+        void (qir_b_emit(dst_qb, n.op, n.flags, ndst, na, nb, nc_v))
+        i = i + u32 1
+      end
+    end
+  end
+
+  static fun guard_alloc_slot(qb: ptr QBuilder): u16 =
+    let sl = qb.nslots
+    qb.nslots = sl + u16 1
+    sl
+  end
+
+  static fun guard_emit_val(qb: ptr QBuilder, fid: int, sl: u16, v: Val): void =
+    if v == V_NIL then void (qir_b_emit(qb, u8 Q_LIT, u8 QLIT_NIL, sl, u16 0, u16 0, u32 0))
+    else if v == V_FALSE then void (qir_b_emit(qb, u8 Q_LIT, u8 QLIT_FALSE, sl, u16 0, u16 0, u32 0))
+    else if v == V_TRUE then void (qir_b_emit(qb, u8 Q_LIT, u8 QLIT_TRUE, sl, u16 0, u16 0, u32 0))
+    else if is_int v then void (qir_b_emit(qb, u8 Q_INT, u8 0, sl, u16 0, u16 0, u32 (as_int v)))
+    else
+      let ci = asm_fn_const_val(fid, v)
+      void (qir_b_emit(qb, u8 Q_CONST, u8 0, sl, u16 0, u16 0, ci))
+    end
+  end
+
+  static fun guard_prim_type_val(tg: int): Val =
+    if g_globals[0] == V_NIL or not (is_obj (g_globals[0]) OBJ_TABLE) then return V_NIL end
+    var cstr nm = null
+    switch tg:
+      case TG_INT     do nm = "int" end
+      case TG_DBL     do nm = "dbl" end
+      case TG_BOOL    do nm = "bool" end
+      case TG_NIL     do nm = "nil" end
+      case TG_CLOSURE do nm = "fn" end
+      case TG_TABLE   do nm = "table" end
+      case TG_GROW    do nm = "grow" end
+      case TG_ACTOR   do nm = "actor" end
+      case TG_CPTR    do nm = "cptr" end
+      default do nm = null end
+    end
+    if nm == null then return V_NIL end
+    table_get(as_ptr ObjTable (g_globals[0]), sym_intern nm)
+  end
+
+  static fun guard_emit_fallback(qb: ptr QBuilder, fid: int, head_proto: ptr Proto,
+                                 orig_v: ptr (const ProtoQir), can_inline_orig: int): void =
+    if (can_inline_orig != 0 or head_proto.closure == null) and orig_v != null then
+      let base_o = qb.nslots
+      qb.nslots = u16 (int base_o + int (orig_v.nslots))
+      for k in range(0, int (head_proto.nargs)) do
+        if k < int (orig_v.nslots) then
+          void (qir_b_emit(qb, u8 Q_MOV, u8 0, u16 (int base_o + k), u16 k, u16 0, u32 0))
+        end
+      end
+      let o_cp = select(orig_v.consts != null, orig_v.consts, head_proto.consts)
+      let o_nc = select(orig_v.consts != null, orig_v.nconsts, head_proto.nconsts)
+      let hclo = select(head_proto.closure != null, mk_ptr (head_proto.closure), V_NIL)
+      let cc = WcCloneCtx [ dst_qb = qb, src_pq = orig_v, cp = o_cp, head_clo = hclo, nc = o_nc, base_sl = base_o, fid = fid ]
+      qir_clone_range(ref cc, u32 0, orig_v.nnodes)
+      return
+    end
+    var (arr u16 8) argv = zero
+    for k in range(0, int (head_proto.nargs)) do argv[k] = u16 k end
+    let hci = asm_fn_const_val(fid, mk_ptr (head_proto.closure))
+    void (qir_b_emit_tail_s(qb, argv, head_proto.nargs, hci))
+  end
+
+  static fun guard_emit_cond(qb: ptr QBuilder, fid: int, g: ptr (const QPeGuardSpec), out_ty_if: ptr u32): u16 =
+    out_ty_if[0] = Q_END
+    let gsl = g.slot
+    if g.kind == u8 QGS_IS_PRIM then
+      let tyv = select(g.kval != V_NIL, g.kval, guard_prim_type_val (int (g.shape)))
+      let tsl = guard_alloc_slot qb
+      let csl = guard_alloc_slot qb
+      guard_emit_val(qb, fid, tsl, tyv)
+      void (qir_b_emit(qb, u8 Q_IS, u8 0, csl, gsl, tsl, u32 0))
+      return csl
+    end
+    -- QGS_EQ_CONST: narrow primitive tag via Q_IS before Q_BIN(PRIM_EQ) so hook-free equality facts learn `pc` + `neg_eq`
+    let tg = select(is_int (g.kval), TG_INT, select(is_dbl (g.kval), TG_DBL,
+             select(g.kval == V_TRUE or g.kval == V_FALSE, TG_BOOL, select(g.kval == V_NIL, TG_NIL, -1))))
+    if tg > 0 then
+      let tyv = guard_prim_type_val tg
+      if tyv != V_NIL then
+        let tsl = guard_alloc_slot qb
+        let is_sl = guard_alloc_slot qb
+        guard_emit_val(qb, fid, tsl, tyv)
+        void (qir_b_emit(qb, u8 Q_IS, u8 0, is_sl, gsl, tsl, u32 0))
+        out_ty_if[0] = qir_b_begin_if(qb, is_sl)
+      end
+    end
+    let ksl = guard_alloc_slot qb
+    let csl = guard_alloc_slot qb
+    guard_emit_val(qb, fid, ksl, g.kval)
+    void (qir_b_emit(qb, u8 Q_BIN, u8 PRIM_EQ, csl, gsl, ksl, u32 0))
+    csl
+  end
+
+  -- Two-branch guarded composition across `new_v` and `orig_v`:
+  --   P = guard(guards, new_v, orig_v_or_tail)
+  --   H = PE(P) -> lower -> W -> release P, H -> V = L(W) -> return private W (with W.qir = V)
+  export fun qir_compose_guarded_gen(head_proto: ptr Proto,
+                                     new_v: ptr (const ProtoQir), orig_v: ptr (const ProtoQir),
+                                     guards: ptr (const QPeGuardSpec), nguards: int,
+                                     gen_depth: int, bud: QPeBudget): ptr Proto =
+    if head_proto == null or new_v == null or bud.max_nodes <= i32 0 then return null end
+    let na = int (head_proto.nargs)
+    var int init_slots = na
+    for i in range(0, nguards) do
+      if int (guards[i].slot) >= init_slots then init_slots = int (guards[i].slot) + 1 end
+    end
+    let inline_orig = int (orig_v != null and gen_depth < 2 and
+                           int (new_v.nnodes) + int (orig_v.nnodes) <= 512 and
+                           init_slots + int (new_v.nslots) + int (orig_v.nslots) < 180)
+    if inline_orig == 0 and head_proto.closure == null then return null end
+
+    var QBuilder gqb = zero
+    qir_b_init(ref gqb, u16 init_slots)
+    let p_fid = asm_fn_open_private(head_proto.name, na, 0, int (head_proto.vararg), int (head_proto.over))
+    if p_fid < 0 then qir_b_free (ref gqb); return null end
+
+    let emit_new = fun () do
+      let base_n = gqb.nslots
+      gqb.nslots = u16 (int base_n + int (new_v.nslots))
+      for k in range(0, na) do
+        if k < int (new_v.nslots) then
+          void (qir_b_emit(ref gqb, u8 Q_MOV, u8 0, u16 (int base_n + k), u16 k, u16 0, u32 0))
+        end
+      end
+      let n_cp = select(new_v.consts != null, new_v.consts, head_proto.consts)
+      let n_nc = select(new_v.consts != null, new_v.nconsts, head_proto.nconsts)
+      let hclo = select(head_proto.closure != null, mk_ptr (head_proto.closure), V_NIL)
+      let cc = WcCloneCtx [ dst_qb = ref gqb, src_pq = new_v, cp = n_cp, head_clo = hclo, nc = n_nc, base_sl = base_n, fid = p_fid ]
+      qir_clone_range(ref cc, u32 0, new_v.nnodes)
+      nil
+    end
+
+    if nguards <= 0 then
+      emit_new ()
+    else if nguards == 1 then
+      var u32 ty_if = Q_END
+      let csl = guard_emit_cond(ref gqb, p_fid, ref (guards[0]), ref ty_if)
+      let if_id = qir_b_begin_if(ref gqb, csl)
+      emit_new ()
+      qir_b_else(ref gqb, if_id)
+      guard_emit_fallback(ref gqb, p_fid, head_proto, orig_v, inline_orig)
+      qir_b_end_if(ref gqb, if_id)
+      if ty_if != Q_END then
+        qir_b_else(ref gqb, ty_if)
+        guard_emit_fallback(ref gqb, p_fid, head_proto, orig_v, 0)
+        qir_b_end_if(ref gqb, ty_if)
+      end
+    else
+      let ok_sl = guard_alloc_slot (ref gqb)
+      guard_emit_val(ref gqb, p_fid, ok_sl, V_TRUE)
+      let blk = qir_b_begin_block (ref gqb)
+      for gi in range(0, nguards) do
+        var u32 ty_if = Q_END
+        let csl = guard_emit_cond(ref gqb, p_fid, ref (guards[gi]), ref ty_if)
+        let gi_if = qir_b_begin_if(ref gqb, csl)
+        qir_b_else(ref gqb, gi_if)
+        guard_emit_val(ref gqb, p_fid, ok_sl, V_FALSE)
+        void (qir_b_emit_break(ref gqb, u16 0))
+        qir_b_end_if(ref gqb, gi_if)
+        if ty_if != Q_END then
+          qir_b_else(ref gqb, ty_if)
+          guard_emit_val(ref gqb, p_fid, ok_sl, V_FALSE)
+          void (qir_b_emit_break(ref gqb, u16 0))
+          qir_b_end_if(ref gqb, ty_if)
+        end
+      end
+      qir_b_end_block(ref gqb, blk)
+      let main_if = qir_b_begin_if(ref gqb, ok_sl)
+      emit_new ()
+      qir_b_else(ref gqb, main_if)
+      guard_emit_fallback(ref gqb, p_fid, head_proto, orig_v, inline_orig)
+      qir_b_end_if(ref gqb, main_if)
+    end
+
+    if qir_thread_next (ref gqb) == 0 then
+      asm_fn_discard_private p_fid
+      qir_b_free (ref gqb)
+      return null
+    end
+    var u32 p_nc = u32 0
+    let p_consts = asm_fn_copy_lits(p_fid, ref p_nc)
+    var (arr char 256) verr = zero
+    if qir_verify(ref gqb, p_nc, u8 0, select(g_prog != null, g_prog.nglobals, u32 0), verr, sizeof verr) == 0 then
+      if p_consts != null then free p_consts end
+      asm_fn_discard_private p_fid
+      qir_b_free (ref gqb)
+      return null
+    end
+    let p_pq = qir_detach_proto(ref gqb, head_proto.nargs, head_proto.nargs, p_consts, p_nc)
+    qir_b_free (ref gqb)
+    if p_pq == null then
+      if p_consts != null then free p_consts end
+      asm_fn_discard_private p_fid
+      return null
+    end
+    p_pq.consts = p_consts
+    p_pq.nconsts = p_nc
+
+    -- Run ordinary QIR PE (`H = PE(P)`), freeing `P` immediately afterwards.
+    var Proto tmp_p = zero
+    snprintf(tmp_p.name, sizeof (tmp_p.name), "%s", head_proto.name)
+    tmp_p.nargs = head_proto.nargs
+    tmp_p.vararg = head_proto.vararg
+    tmp_p.over = head_proto.over
+    tmp_p.qir = p_pq
+    let h_fid = asm_fn_open_private(head_proto.name, na, 0, int (head_proto.vararg), int (head_proto.over))
+    if h_fid < 0 then
+      qir_free_proto p_pq
+      asm_fn_discard_private p_fid
+      return null
+    end
+    if p_consts != null and p_nc > u32 0 then
+      for ci in range(u32 0, p_nc) do void (asm_fn_const_val(h_fid, p_consts[ci])) end
+    end
+    let h_pq = qir_pe_proto_qir_fid(ref tmp_p, h_fid, int (bud.max_nodes))
+    let h_consts = select(h_pq != null, asm_fn_copy_lits(h_fid, ref (p_nc)), (ptr Val) null)
+    asm_fn_discard_private h_fid
+    asm_fn_discard_private p_fid
+    qir_free_proto p_pq
+    if h_pq == null then
+      if h_consts != null then free h_consts end
+      return null
+    end
+    h_pq.consts = h_consts
+    h_pq.nconsts = p_nc
+
+    -- Lower verified `H` privately (`W = lower(verify(H))`), then free `H` before `V = L(W)`!
+    let w_fid = asm_fn_open_private(head_proto.name, na, 0, int (head_proto.vararg), int (head_proto.over))
+    if w_fid < 0 then
+      qir_free_proto h_pq
+      return null
+    end
+    if h_pq.consts != null and h_pq.nconsts > u32 0 then
+      for ci in range(u32 0, h_pq.nconsts) do void (asm_fn_const_val(w_fid, h_pq.consts[ci])) end
+    end
+    var QBuilder h_qb = zero
+    qir_b_init(ref h_qb, h_pq.nslots)
+    if h_pq.nnodes > u32 0 and h_pq.nodes != null then
+      for k in range(u32 0, h_pq.nnodes) do
+        let nd = ref (h_pq.nodes[k])
+        if h_pq.spans != null then asm_set_span (h_pq.spans[k]) end
+        void (qir_b_emit(ref h_qb, nd.op, nd.flags, nd.dst, nd.a, nd.b, nd.c))
+        if int (nd.op) == Q_LOOP then h_qb.nloops = h_qb.nloops + u16 1 end
+      end
+      memcpy(h_qb.nodes, h_pq.nodes, usize (h_pq.nnodes) * sizeof QirNode)
+    end
+    if h_pq.nargs_pool > u32 0 and h_pq.args != null then
+      void (qir_b_push_args(ref h_qb, h_pq.args, u16 (h_pq.nargs_pool)))
+    end
+    void (qir_thread_next (ref h_qb))
+    void (qir_mark_counted (ref h_qb))
+    var (ptr Proto) w_proto = null
+    with_immortal:
+      w_proto = qir_lower_qb(w_fid, na, ref h_qb, null, u64 0, null, 0)
+    end
+    asm_fn_discard_private w_fid
+    qir_b_free (ref h_qb)
+    qir_free_proto h_pq
+    if w_proto == null then return null end
+
+    -- Retain ONLY `V = L(W)` on `w_proto->qir` for subsequent recomposition!
+    let v_pq = qir_specialize_wordcode(w_proto, int (bud.max_nodes))
+    if v_pq == null then
+      asm_proto_free_private w_proto
+      return null
+    end
+    w_proto.qir = v_pq
+    w_proto
+  end
+end

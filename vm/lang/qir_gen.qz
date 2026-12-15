@@ -53,9 +53,9 @@ fun emit_lang_qir_gen () = c.within do
     tmp_top    = u16,
     tmp_hwm    = u16,
     qhk_n      = int,
-    qhk_hv     = arr u16 32,
-    qhk_name   = arr cstr 32,
-    qhk_ldepth = arr u16 32,
+    qhk_hv     = arr u16 256,
+    qhk_name   = arr cstr 256,
+    qhk_ldepth = arr u16 256,
     err_seen   = int
   ]
 
@@ -745,7 +745,7 @@ fun emit_lang_qir_gen () = c.within do
   end
 
   static fun qhk_push(qg: ptr QGen, hv: u16, hook: cstr, wrapper_ldepth: u16): void =
-    if qg.qhk_n >= 32 then lerr(0, "staging constructs nested more than 32 deep in '%s'", fn_of(qg.f).name) end
+    if qg.qhk_n >= 256 then lerr(0, "staging constructs nested more than 256 deep in '%s'", fn_of(qg.f).name) end
     qg.qhk_hv[qg.qhk_n] = hv
     qg.qhk_name[qg.qhk_n] = hook
     qg.qhk_ldepth[qg.qhk_n] = wrapper_ldepth
@@ -2184,7 +2184,7 @@ fun emit_lang_qir_gen () = c.within do
       end
       fp.proto = asm_fn_seal_qir(fp.fid, fp.decl_span, fp.body_len, ldbg.data, int (ldbg.len))
       fp.proto.qir = qir_detach_proto(ref (qg.qb), u8 (fp.nparams), qg.nfixed, fp.proto.consts, fp.proto.nconsts)
-      if lang_nope != 0 or lang_check_mode != 0 or (L.runtime != 0 and L.chunk_run_pe == 0) then
+      if lang_nope != 0 or pe_budget == 0 or lang_check_mode != 0 or (L.runtime != 0 and L.chunk_run_pe == 0) then
         fp.proto = qir_lower_qb(fp.fid, fp.nparams, ref (qg.qb), v_nm.data, fp.decl_span, ldbg.data, int (ldbg.len))
       end
       qir_b_free (ref (qg.qb))

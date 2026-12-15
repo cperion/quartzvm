@@ -1069,6 +1069,11 @@ void gc_collect(GcRoots *roots) {
         for (uint32_t i_1 = (uint32_t)0; i_1 < q->nconsts; i_1++) {
           visit_val(q->consts[i_1]);
         }
+        if ((q->qir != NULL) && (q->qir->consts != NULL)) {
+          for (uint32_t i_1 = (uint32_t)0; i_1 < q->qir->nconsts; i_1++) {
+            visit_val(q->qir->consts[i_1]);
+          }
+        }
       }
     }
     if (gc_audit != 0) {

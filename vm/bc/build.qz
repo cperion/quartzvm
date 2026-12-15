@@ -1447,6 +1447,18 @@ c.unit bc_build = do
     end
   end
 
+  export fun asm_fn_copy_lits(fid: int, out_n: ptr u32): ptr Val =
+    if out_n != null then out_n[0] = u32 0 end
+    if fid < 0 or fid >= int (g_fns.len) then return null end
+    let f = ref (g_fns.data[fid])
+    let n = u32 (f.lits.len)
+    let arr = (ptr Val) (calloc(usize (n + u32 1), sizeof Val))
+    oom_check arr
+    for k in range(u32 0, n) do arr[k] = resolve_lit (ref (f.lits.data[k])) end
+    if out_n != null then out_n[0] = n end
+    arr
+  end
+
   export fun asm_proto_free_private(p: ptr Proto): void =
     if p == null then return end
     if p.code != null then free (p.code) end

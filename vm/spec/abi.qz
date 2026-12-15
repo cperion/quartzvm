@@ -354,12 +354,21 @@ let T_ProtoQir = c.ext_struct("ProtoQir", [
   nodes      = c.ptr T_QirNode,
   args       = c.ptr c.u16,
   spans      = c.ptr c.u64,
+  consts     = c.ptr T_VAL,
+  nconsts    = c.u32,
   nnodes     = c.u32,
   nargs_pool = c.u32,
   nslots     = c.u16,
   nfixed     = c.u16,
   nparams    = c.u8,
   flags      = c.u8
+])
+let T_QPeGuardSpec = c.ext_struct("QPeGuardSpec", [
+  kind   = c.u8,
+  _pad0  = c.u8,
+  slot   = c.u16,
+  shape  = c.u32,
+  kval   = T_VAL
 ])
 let T_QPeBudget = c.ext_struct("QPeBudget", [
   max_nodes    = c.i32,
@@ -578,6 +587,7 @@ let TYPE_BINDS = [
   VmGlobals = T_VmGlobals, AllocState = T_AllocState, GcRoots = T_GcRoots,
   Proto = T_Proto, SymCode = T_SymCode, Program = T_Program, Ins = T_Ins,
   QirNode = T_QirNode, QirInfo = T_QirInfo, QBuilder = T_QBuilder, ProtoQir = T_ProtoQir,
+  QPeGuardSpec = T_QPeGuardSpec,
   QPeBudget = T_QPeBudget, QPeCtxSlot = T_QPeCtxSlot, QPeCtx = T_QPeCtx, QVerFrame = T_QVerFrame,
   PbItem = T_PbItem, MetaObj = T_MetaObj, Site = T_Site,
   SrcFile = T_SrcFile, LocalDbg = T_LocalDbg, ProtoDbg = T_ProtoDbg, Diag = T_Diag, FrameLoc = T_FrameLoc,
@@ -599,7 +609,7 @@ let U32_CONSTS = [
   "OF_LARGE", "OF_IMMORTAL", "OF_S0", "OF_S1", "OF_SEALED", "OF_SCHEMA", "GROW_AUX_SEALED",
   "GK_EMPTY", "GK_U8", "GK_I32", "GK_F64", "GK_VAL", "GK_RAW", "GK_CARRAY",
   "SYM__META_COUNT", "SYM__PREINTERN_COUNT", "SYMC_LEADER", "SYM_TAG_U", "SYM_TAG_V", "SYM_RETS",
-  "UF_NONE", "UF_POISON", "LMARK_BACK", "LMARK_HDR", "LMARK_COUNTED", "Q_END"
+  "UF_NONE", "UF_POISON", "LMARK_BACK", "LMARK_HDR", "LMARK_COUNTED", "Q_END", "QGS_EQ_CONST", "QGS_IS_PRIM"
 ]
 for n in U32_CONSTS do vm_bind n (c.lit(c.u32, n)) end
 vm_bind "Q_NO_SLOT" (c.lit(c.u16, "Q_NO_SLOT"))
@@ -1121,6 +1131,7 @@ let VM_FNS_UPPER = [
   [ "asm_fn_is_private",     fun (c.int): c.int ],
   [ "asm_fn_nupv",           fun (c.int): c.u8 ],
   [ "asm_fn_visit_lits",     fun (c.int, c.ptr (fun (T_VAL): c.void)): c.void ],
+  [ "asm_fn_copy_lits",      fun (c.int, c.ptr c.u32): c.ptr T_VAL ],
   [ "asm_proto_free_private", fun (c.ptr T_Proto): c.void ],
   [ "asm_proto_publish",     fun (c.ptr T_Proto): c.ptr T_Proto ],
   [ "lang_load",         fun (c.cstr, c.ptr T_FILE): c.ptr T_Program ],
@@ -1157,6 +1168,10 @@ let VM_FNS_UPPER = [
   [ "ffi_parse_clayout_c", fun (c.cstr, c.ptr c.u32, c.ptr c.u8, c.ptr c.u32, c.ptr c.u32, c.int): c.int ],
   [ "qir_pe_program",  fun (c.ptr T_Program): c.void ],
   [ "qir_pe_proto_qir", fun (c.ptr T_Proto, c.int): c.ptr T_ProtoQir ],
+  [ "qir_pe_proto_qir_fid", fun (c.ptr T_Proto, c.int, c.int): c.ptr T_ProtoQir ],
+  [ "qir_bind_wordcode", fun (c.ptr T_Proto, c.ptr T_QBuilder): c.int ],
+  [ "qir_specialize_wordcode", fun (c.ptr T_Proto, c.int): c.ptr T_ProtoQir ],
+  [ "qir_compose_guarded_gen", fun (c.ptr T_Proto, c.ptr (c.const T_ProtoQir), c.ptr (c.const T_ProtoQir), c.ptr (c.const T_QPeGuardSpec), c.int, c.int, T_QPeBudget): c.ptr T_Proto ],
   [ "qir_pe_chunk",    fun (c.ptr T_Proto, c.int): c.void ],
   [ "vm_nl_mark",      fun (): c.ptr c.void ],
   [ "vm_nl_reset",     fun (c.ptr c.void): c.void ],
@@ -1273,7 +1288,7 @@ let ABI = [
   T_CallFrame = T_CallFrame, T_ProtoHead = T_ProtoHead, T_VmGlobals = T_VmGlobals,
   T_AllocState = T_AllocState, T_GcRoots = T_GcRoots,
   T_Proto = T_Proto, T_SymCode = T_SymCode, T_Program = T_Program,
-  T_ProtoQir = T_ProtoQir, T_QPeBudget = T_QPeBudget, T_QPeCtxSlot = T_QPeCtxSlot, T_QPeCtx = T_QPeCtx, T_QVerFrame = T_QVerFrame,
+  T_ProtoQir = T_ProtoQir, T_QPeGuardSpec = T_QPeGuardSpec, T_QPeBudget = T_QPeBudget, T_QPeCtxSlot = T_QPeCtxSlot, T_QPeCtx = T_QPeCtx, T_QVerFrame = T_QVerFrame,
   T_SrcFile = T_SrcFile, T_LocalDbg = T_LocalDbg, T_ProtoDbg = T_ProtoDbg, T_Diag = T_Diag, T_FrameLoc = T_FrameLoc,
   T_Ins = T_Ins, T_QirNode = T_QirNode, T_QirInfo = T_QirInfo, T_QBuilder = T_QBuilder, T_PbItem = T_PbItem, T_MetaObj = T_MetaObj, T_Site = T_Site, T_CFnSpec = T_CFnSpec,
   T_GcStats = T_GcStats, T_BcInfo = T_BcInfo, T_PrimSel = T_PrimSel,

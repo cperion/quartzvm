@@ -728,9 +728,9 @@ typedef struct QGen {
   uint16_t tmp_top;
   uint16_t tmp_hwm;
   int qhk_n;
-  uint16_t qhk_hv[32];
-  const char *qhk_name[32];
-  uint16_t qhk_ldepth[32];
+  uint16_t qhk_hv[256];
+  const char *qhk_name[256];
+  uint16_t qhk_ldepth[256];
   int err_seen;
 } QGen;
 
@@ -26573,8 +26573,8 @@ static void qstage_check(QGen *qg, QStageVars *s, int second, int line, int loop
 }
 
 static void qhk_push(QGen *qg, uint16_t hv, const char *hook, uint16_t wrapper_ldepth) {
-  if (qg->qhk_n >= 32) {
-    lerr(0, "staging constructs nested more than 32 deep in '%s'", (&(L.fns.pages.data[((uint32_t)(int32_t)qg->f) >> 6].data[((uint32_t)(int32_t)qg->f) & 63]))->name);
+  if (qg->qhk_n >= 256) {
+    lerr(0, "staging constructs nested more than 256 deep in '%s'", (&(L.fns.pages.data[((uint32_t)(int32_t)qg->f) >> 6].data[((uint32_t)(int32_t)qg->f) & 63]))->name);
   }
   qg->qhk_hv[qg->qhk_n] = hv;
   qg->qhk_name[qg->qhk_n] = hook;
@@ -28531,7 +28531,7 @@ static void finish_fn_qir(int32_t f) {
   }
   fp->proto = asm_fn_seal_qir(fp->fid, fp->decl_span, fp->body_len, ldbg.data, (int)ldbg.len);
   fp->proto->qir = qir_detach_proto(&qg.qb, (uint8_t)fp->nparams, qg.nfixed, fp->proto->consts, fp->proto->nconsts);
-  if ((lang_nope != 0) || (lang_check_mode != 0) || ((L.runtime != 0) && (L.chunk_run_pe == 0))) {
+  if ((lang_nope != 0) || (pe_budget == 0) || (lang_check_mode != 0) || ((L.runtime != 0) && (L.chunk_run_pe == 0))) {
     fp->proto = qir_lower_qb(fp->fid, fp->nparams, &qg.qb, v_nm.data, fp->decl_span, ldbg.data, (int)ldbg.len);
   }
   qir_b_free(&qg.qb);
@@ -29039,10 +29039,6 @@ static void assemble_reach(void) {
       continue;
     }
     finish_fn(rf);
-    if (L.runtime != 0) {
-      (&(L.fns.pages.data[((uint32_t)(int32_t)rf) >> 6].data[((uint32_t)(int32_t)rf) & 63]))->proto->shape_pure = (uint8_t)0;
-      jit_attach_proto((&(L.fns.pages.data[((uint32_t)(int32_t)rf) >> 6].data[((uint32_t)(int32_t)rf) & 63]))->proto);
-    }
   }
   for (int32_t i = (int32_t)0; i < L.reach.len; i++) {
     int32_t rf = L.reach.data[i];
@@ -29053,10 +29049,6 @@ static void assemble_reach(void) {
       preinit_top_types(rf);
     }
     finish_fn(rf);
-    if (L.runtime != 0) {
-      (&(L.fns.pages.data[((uint32_t)(int32_t)rf) >> 6].data[((uint32_t)(int32_t)rf) & 63]))->proto->shape_pure = (uint8_t)0;
-      jit_attach_proto((&(L.fns.pages.data[((uint32_t)(int32_t)rf) >> 6].data[((uint32_t)(int32_t)rf) & 63]))->proto);
-    }
   }
   Ids_trunc(&L.reach, (int32_t)(int32_t)0);
 }
@@ -29335,14 +29327,17 @@ static ObjClosure *lang_compile_chunk(const char *src, const char *chunk_name, V
   saved_1.slot[0] = saved_1.old;
   t_unwind = unw_1.prev;
   saved.slot[0] = saved.old;
-  if ((run_pe != 0) && (lang_nope == 0)) {
+  if ((run_pe != 0) && (lang_nope == 0) && (pe_budget != 0)) {
     qir_pe_chunk(m_proto, chunk_p0);
   }
   if (g_prog != NULL) {
     for (int i = (chunk_p0 > 0) ? chunk_p0 : 0; i < g_prog->nprotos; i++) {
       Proto *pq = g_prog->protos[i];
-      if ((pq != NULL) && (pq->entry == NULL)) {
-        jit_attach_proto(pq);
+      if (pq != NULL) {
+        pq->shape_pure = (uint8_t)0;
+        if (pq->entry == NULL) {
+          jit_attach_proto(pq);
+        }
       }
     }
   }

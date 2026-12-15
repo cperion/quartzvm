@@ -266,6 +266,7 @@ void asm_fn_discard_private(int fid);
 int asm_fn_is_private(int fid);
 uint8_t asm_fn_nupv(int fid);
 void asm_fn_visit_lits(int fid, void (*visit)(Val));
+Val *asm_fn_copy_lits(int fid, uint32_t *out_n);
 void asm_proto_free_private(Proto *p);
 Proto *asm_fn_link_private(int fid, int nlocals);
 Proto *asm_proto_publish(Proto *p);
@@ -2713,6 +2714,50 @@ void asm_fn_visit_lits(int fid, void (*visit)(Val)) {
       visit(f->lits.data[i].v);
     }
   }
+}
+
+Val *asm_fn_copy_lits(int fid, uint32_t *out_n) {
+  if (out_n != NULL) {
+    out_n[0] = (uint32_t)0;
+  }
+  if ((fid < 0) || (fid >= (int)g_fns.len)) {
+    return NULL;
+  }
+  FnSrc *f = &g_fns.data[fid];
+  uint32_t n = (uint32_t)f->lits.len;
+  Val *arr = (Val *)calloc((size_t)(n + (uint32_t)1), sizeof(Val));
+  if (arr == NULL) {
+    fprintf(stderr, "out of memory\n");
+    exit(3);
+  }
+  for (uint32_t i = (uint32_t)0; i < n; i++) {
+    Lit *lp = &f->lits.data[i];
+    Val res = V_NIL;
+    if (lp->kind == 0) {
+      res = lp->v;
+    } else {
+      if (lp->kind == 1) {
+        int i_1 = asm_find_fn(lp->name);
+        if (i_1 >= 0) {
+          res = MKPTR(g_fns.data[i_1].proto->closure);
+        } else {
+          Proto *bp = asm_find_base_proto(lp->name);
+          if (bp != NULL) {
+            res = MKPTR(bp->closure);
+          } else {
+            die("unknown function '%s'", lp->name);
+          }
+        }
+      } else {
+        res = asm_resolve_name(lp->name);
+      }
+    }
+    arr[i] = res;
+  }
+  if (out_n != NULL) {
+    out_n[0] = n;
+  }
+  return arr;
 }
 
 void asm_proto_free_private(Proto *p) {

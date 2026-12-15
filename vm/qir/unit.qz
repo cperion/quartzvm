@@ -4,6 +4,7 @@
 --   vm/qir/qir.qz   — QBuilder, qir_thread_next, qir_verify, qir_dump, qir_detach_proto, qir_mark_counted, selftest
 --   vm/qir/lower.qz — QIR -> Wordcode + exact liveness, regalloc & LMARK emission
 --   vm/qir/pe.qz    — Unified QIR -> QIR partial evaluator, check/obs walker, & LBBV cycle fuser
+--   vm/qir/wc_pe.qz — Wordcode interpreter PE (`L(W)`) & guarded multi-generation composer
 
 import lib.c
 import lib.c_arena
@@ -16,6 +17,7 @@ import vm.spec.qir_spec
 import vm.qir.qir
 import vm.qir.lower
 import vm.qir.pe
+import vm.qir.wc_pe
 
 c.unit qir = do
   use ABI.VM
@@ -29,6 +31,7 @@ c.unit qir = do
   emit_qir_core ()
   emit_qir_lower ()
   emit_qir_pe ()
+  emit_wc_pe ()
 end
 
 write_cli_unit qir

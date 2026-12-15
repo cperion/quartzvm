@@ -421,6 +421,52 @@ static const char* ORACLE_QZ_SRC =
   "fun ref_swap_sub(a) = 10 - a\n"
   "fun ref_const_add() = 17 + 25\n"
   "\n"
+  "fun p6a_neg_tag x =\n"
+  "  if x is int then\n"
+  "    if x is int then x + 1 else 999 end\n"
+  "  else\n"
+  "    if x is int then 888 else 777 end\n"
+  "  end\n"
+  "end\n"
+  "\n"
+  "fun p6a_neg_eq(pc: int) =\n"
+  "  if pc == 3 then\n"
+  "    if pc == 3 then pc + 10 else 999 end\n"
+  "  else\n"
+  "    if pc == 3 then 888 else pc + 1 end\n"
+  "  end\n"
+  "end\n"
+  "\n"
+  "fun p6a_two_branch_loop(x, n) =\n"
+  "  var acc = 0\n"
+  "  var i = 0\n"
+  "  if x is int then\n"
+  "    for i < n do\n"
+  "      acc = acc + x + i\n"
+  "      i = i + 1\n"
+  "    end\n"
+  "  else\n"
+  "    for i < n do\n"
+  "      if x is int then acc = acc + 1000\n"
+  "      else acc = acc + 1 end\n"
+  "      i = i + 1\n"
+  "    end\n"
+  "  end\n"
+  "  acc\n"
+  "end\n"
+  "\n"
+  "fun p6a_chunk_test() =\n"
+  "  let f_pe = (@loadstring(\"fun add30_pe(x) = (10 + 20) + x\\nadd30_pe\", \"p6a_pe\", nil, true)) ()\n"
+  "  let f_raw = (@loadstring(\"fun add30_raw(x) = (10 + 20) + x\\nadd30_raw\", \"p6a_raw\", nil, false)) ()\n"
+  "  let log = [ n = 0 ]\n"
+  "  let c_eff = @loadstring(\"log.n = log.n + 1\\nlog.n + (10 + 20)\", \"p6a_eff\", [ log = log ], true)\n"
+  "  let load_n = log.n\n"
+  "  let r1 = c_eff ()\n"
+  "  let r2 = c_eff ()\n"
+  "  let f_pe2 = (@loadstring(\"fun add50_pe(x) = (25 + 25) + x\\nadd50_pe\", \"p6a_pe2\", nil, true)) ()\n"
+  "  [ f_pe, f_raw, load_n, r1, r2, f_pe2 ]\n"
+  "end\n"
+  "\n"
   "let oracle_keep = [\n"
   "  case_arith, case_ctrl, case_tables, case_chain, case_grows,\n"
   "  case_closures, case_multi_ret, case_types, case_hooks_ops, case_hooks_iter,\n"
@@ -429,6 +475,7 @@ static const char* ORACLE_QZ_SRC =
   "  p4_mut_bump, p4_cyc, p4_join_grow_clo, p4_nested_ret, p4_nested_ret_use,\n"
   "  p5_mk_adder, p5_self_rec, p5_shared_cap, p5_vvar_fn, p5_call_vclo, p5_call_vvar,\n"
   "  p5_green_step, p5_green_loop, p5_green_caller,\n"
+  "  p6a_neg_tag, p6a_neg_eq, p6a_two_branch_loop, p6a_chunk_test,\n"
   "  mk_box, ref_add, ref_swap_sub, ref_const_add\n"
   "]\n"
   "if (@.args).len > 9999 then print oracle_keep end\n";
@@ -792,6 +839,200 @@ static void run_phase5_commit_tests(Program* prog) {
   printf("qir_phase5_commit: fail stages 1..3 + locked commit + distinct contexts + cap + non-tail caller PASSED\n");
 }
 
+static uint32_t count_qir_prim_eq(const ProtoQir* pq) {
+  if (!pq || !pq->nodes) return 0;
+  uint32_t c = 0;
+  for (uint32_t i = 0; i < pq->nnodes; i++) {
+    uint8_t op = pq->nodes[i].op;
+    if ((op == Q_BIN || op == Q_BINI) && pq->nodes[i].flags == PRIM_EQ) c++;
+  }
+  return c;
+}
+
+static uint32_t count_qir_bin_ops(const ProtoQir* pq) {
+  if (!pq || !pq->nodes) return 0;
+  uint32_t c = 0;
+  for (uint32_t i = 0; i < pq->nnodes; i++) {
+    uint8_t op = pq->nodes[i].op;
+    if (op == Q_BIN || op == Q_BINI) c++;
+  }
+  return c;
+}
+
+static void check_oracle_fn(Proto* p, const Val* args, int nargs, Val exp) {
+  HookCallFn saved_hc = g_hook_call;
+  Val vj = jit_run_closure(p->closure, args, nargs);
+  g_hook_call = NULL;
+  Val vc = qir_concrete_exec(p, args, nargs);
+  g_hook_call = saved_hc;
+  if (!val_eq_deep(vj, exp, 0) || !val_eq_deep(vc, exp, 0)) {
+    char bj[128], bc[128], be[128];
+    fmt_val(vj, bj, sizeof bj); fmt_val(vc, bc, sizeof bc); fmt_val(exp, be, sizeof be);
+    fprintf(stderr, "FAIL phase6a %s: jit=%s concrete=%s exp=%s\n", p->name, bj, bc, be);
+    exit(1);
+  }
+}
+
+static void run_phase6a_tests(Program* prog, int use_pe, int use_jit) {
+  Proto* p_tag = find_proto_by_name(prog, "p6a_neg_tag");
+  Proto* p_eq  = find_proto_by_name(prog, "p6a_neg_eq");
+  Proto* p_lp  = find_proto_by_name(prog, "p6a_two_branch_loop");
+  Proto* p_chk = find_proto_by_name(prog, "p6a_chunk_test");
+  if (!p_tag || !p_eq || !p_lp || !p_chk || !p_tag->qir || !p_eq->qir || !p_lp->qir) {
+    fprintf(stderr, "FAIL phase6a: missing p6a_* test protos\n");
+    exit(1);
+  }
+
+  /* 1. Negative branch refinement & two-branch guarded loop parity + residual structure */
+  Val ti = MKINT(5), td = val_mkdbl(2.5), tn = V_NIL;
+  check_oracle_fn(p_tag, &ti, 1, MKINT(6));
+  check_oracle_fn(p_tag, &td, 1, MKINT(777));
+  check_oracle_fn(p_tag, &tn, 1, MKINT(777));
+
+  Val e3 = MKINT(3), e5 = MKINT(5), em1 = MKINT(-1);
+  check_oracle_fn(p_eq, &e3, 1, MKINT(13));
+  check_oracle_fn(p_eq, &e5, 1, MKINT(6));
+  check_oracle_fn(p_eq, &em1, 1, MKINT(0));
+
+  Val l_int[2] = { MKINT(10), MKINT(4) };
+  Val l_dbl[2] = { val_mkdbl(2.5), MKINT(4) };
+  Val l_nil[2] = { V_NIL, MKINT(5) };
+  check_oracle_fn(p_lp, l_int, 2, MKINT(46));
+  check_oracle_fn(p_lp, l_dbl, 2, MKINT(4));
+  check_oracle_fn(p_lp, l_nil, 2, MKINT(5));
+
+  if (use_pe) {
+    if (count_qir_op(p_tag->qir, Q_IS) != 1) {
+      fprintf(stderr, "FAIL phase6a p6a_neg_tag expected 1 Q_IS, got %u\n", count_qir_op(p_tag->qir, Q_IS));
+      exit(1);
+    }
+    if (count_qir_prim_eq(p_eq->qir) != 1) {
+      fprintf(stderr, "FAIL phase6a p6a_neg_eq expected 1 PRIM_EQ, got %u\n", count_qir_prim_eq(p_eq->qir));
+      exit(1);
+    }
+    if (count_qir_op(p_lp->qir, Q_IS) != 1) {
+      fprintf(stderr, "FAIL phase6a p6a_two_branch_loop expected 1 Q_IS, got %u\n", count_qir_op(p_lp->qir, Q_IS));
+      exit(1);
+    }
+  }
+
+  /* 2. Budget monotonicity / saturation & qir_pe_check non-mutation of pe_budget */
+  QPeBudget b0 = qir_budget_from(0);
+  QPeBudget b1 = qir_budget_from(1);
+  QPeBudget b8 = qir_budget_from(8);
+  QPeBudget bmax = qir_budget_from(1000000000);
+  QPeBudget bunl = qir_budget_from(-1);
+  if (b0.max_nodes != 0 || b0.inline_depth != 0 || b0.unroll_limit != 0 || b0.ver_cap != 0 || b0.call_steps != 0) {
+    fprintf(stderr, "FAIL phase6a qir_budget_from(0) non-zero fields\n");
+    exit(1);
+  }
+  if (!(0 < b1.max_nodes && b1.max_nodes <= b8.max_nodes && b8.max_nodes <= bmax.max_nodes && bmax.max_nodes <= bunl.max_nodes) ||
+      !(0 < b1.inline_depth && b1.inline_depth <= b8.inline_depth && b8.inline_depth <= bmax.inline_depth && bmax.inline_depth <= bunl.inline_depth) ||
+      !(0 < b1.unroll_limit && b1.unroll_limit <= b8.unroll_limit && b8.unroll_limit <= bmax.unroll_limit && bmax.unroll_limit <= bunl.unroll_limit) ||
+      !(0 < b1.ver_cap && b1.ver_cap <= b8.ver_cap && b8.ver_cap <= bmax.ver_cap && bmax.ver_cap <= bunl.ver_cap) ||
+      !(0 < b1.call_steps && b1.call_steps <= b8.call_steps && b8.call_steps <= bmax.call_steps)) {
+    fprintf(stderr, "FAIL phase6a qir_budget_from monotonicity/saturation violated\n");
+    exit(1);
+  }
+  int saved_bud = pe_budget;
+  pe_budget = 0;
+  (void)qir_pe_check(prog);
+  if (pe_budget != 0) {
+    fprintf(stderr, "FAIL phase6a qir_pe_check mutated global pe_budget (%d)\n", pe_budget);
+    exit(1);
+  }
+  pe_budget = saved_bud;
+
+  /* 3. Real qir_pe_chunk: structural folding with pe=true, zero load-time side effects, prior protos untouched */
+  if (use_pe && use_jit) {
+    uint16_t* orig_tag_code = p_tag->code;
+    int nprotos_before = prog->nprotos;
+    Val cv = jit_run_closure(p_chk->closure, NULL, 0);
+    if (val_tag(cv) != TG_GROW) {
+      fprintf(stderr, "FAIL phase6a p6a_chunk_test did not return grow\n");
+      exit(1);
+    }
+    if (p_tag->code != orig_tag_code || prog->nprotos <= nprotos_before) {
+      fprintf(stderr, "FAIL phase6a chunk PE mutated prior proto code or skipped attaching chunk protos\n");
+      exit(1);
+    }
+    Val f_pe   = grow_geti_raw(cv, MKINT(0), NULL);
+    Val f_raw  = grow_geti_raw(cv, MKINT(1), NULL);
+    Val load_n = grow_geti_raw(cv, MKINT(2), NULL);
+    Val r1     = grow_geti_raw(cv, MKINT(3), NULL);
+    Val r2     = grow_geti_raw(cv, MKINT(4), NULL);
+    Val f_pe2  = grow_geti_raw(cv, MKINT(5), NULL);
+    if (val_tag(f_pe) != TG_CLOSURE || val_tag(f_raw) != TG_CLOSURE || val_tag(f_pe2) != TG_CLOSURE) {
+      fprintf(stderr, "FAIL phase6a chunk closures missing\n");
+      exit(1);
+    }
+    Proto* pp_pe  = (Proto*)((ObjClosure*)AS_PTR(f_pe))->proto;
+    Proto* pp_raw = (Proto*)((ObjClosure*)AS_PTR(f_raw))->proto;
+    Proto* pp_pe2 = (Proto*)((ObjClosure*)AS_PTR(f_pe2))->proto;
+    uint32_t bins_pe  = count_qir_bin_ops(pp_pe->qir);
+    uint32_t bins_raw = count_qir_bin_ops(pp_raw->qir);
+    uint32_t bins_pe2 = count_qir_bin_ops(pp_pe2->qir);
+    if (bins_pe != 1 || bins_raw != 2 || bins_pe2 != 1) {
+      fprintf(stderr, "FAIL phase6a chunk PE folding mismatch: bins_pe=%u bins_raw=%u bins_pe2=%u\n",
+              bins_pe, bins_raw, bins_pe2);
+      exit(1);
+    }
+    Val a7 = MKINT(7);
+    if (jit_run_closure((ObjClosure*)AS_PTR(f_pe), &a7, 1) != MKINT(37) ||
+        jit_run_closure((ObjClosure*)AS_PTR(f_raw), &a7, 1) != MKINT(37) ||
+        jit_run_closure((ObjClosure*)AS_PTR(f_pe2), &a7, 1) != MKINT(57)) {
+      fprintf(stderr, "FAIL phase6a chunk closure execution mismatch\n");
+      exit(1);
+    }
+    if (load_n != MKINT(0) || r1 != MKINT(31) || r2 != MKINT(32)) {
+      fprintf(stderr, "FAIL phase6a chunk side-effect isolation mismatch\n");
+      exit(1);
+    }
+    printf("qir_phase6a: neg refinement (Q_IS/PRIM_EQ/2-branch loop), chunk PE (pe=true bins=%u vs pe=false bins=%u), budget & check PASSED\n",
+           bins_pe, bins_raw);
+  }
+}
+
+static void run_phase6b_tests(Program* prog, int use_pe, int use_jit) {
+  int checked = 0;
+  HookCallFn saved_hc = g_hook_call;
+  for (int i = 0; i < prog->nprotos; i++) {
+    Proto* p = prog->protos[i];
+    if (!p || strncmp(p->name, "case_", 5) != 0 || p->nargs != 0) continue;
+    checked++;
+    ProtoQir* saved_qir = p->qir;
+    p->qir = NULL;
+    ProtoQir* v = qir_specialize_wordcode(p, -1);
+    p->qir = saved_qir;
+    if (!v) {
+      fprintf(stderr, "FAIL phase6b [pe=%d %s]: qir_specialize_wordcode returned NULL on %s\n",
+              use_pe, use_jit ? "jit" : "svm", p->name);
+      exit(1);
+    }
+    p->qir = v;
+    g_hook_call = NULL;
+    Val va = qir_concrete_exec(p, NULL, 0);
+    uint32_t na = g_vm.nrets;
+    g_hook_call = saved_hc;
+    p->qir = saved_qir;
+
+    Val vb = jit_run_closure(p->closure, NULL, 0);
+    uint32_t nb = g_vm.nrets;
+    if (na != nb || !val_eq_deep(va, vb, 0)) {
+      char ba[128], bb[128];
+      fmt_val(va, ba, sizeof(ba));
+      fmt_val(vb, bb, sizeof(bb));
+      fprintf(stderr, "FAIL phase6b [pe=%d %s] %s L(W) parity: concrete=(%s, nrets=%u) exec=(%s, nrets=%u)\n",
+              use_pe, use_jit ? "jit" : "svm", p->name, ba, na, bb, nb);
+      qir_free_proto(v);
+      exit(1);
+    }
+    qir_free_proto(v);
+  }
+  printf("qir_phase6b [pe=%d %s]: L(W) verified on all %d case_* protos with p->qir=NULL PASSED\n",
+         use_pe, use_jit ? "jit" : "svm", checked);
+}
+
 static int run_pass(const char* path, int use_pe, int use_jit, const char* out_path) {
   bc_init();
   gc_init();
@@ -857,6 +1098,8 @@ static int run_pass(const char* path, int use_pe, int use_jit, const char* out_p
   if (use_pe && !use_jit) run_handler_pe_demo(prog);
   if (!use_jit) run_phase4_memory_tests(prog, use_pe);
   if (use_pe && use_jit) run_phase5_commit_tests(prog);
+  run_phase6a_tests(prog, use_pe, use_jit);
+  run_phase6b_tests(prog, use_pe, use_jit);
   printf("qir_oracle [pe=%d %s]: %d cases checked, %d failed\n", use_pe, use_jit ? "jit" : "svm", ncases, nfails);
   return nfails > 0 ? 1 : 0;
 }
@@ -1100,6 +1343,357 @@ static int run_stack_stress_in_child(void) {
   return 0;
 }
 
+static Program* load_qasm_str(const char* src) {
+  char tmpl[] = "/tmp/qir_p6b_XXXXXX.qasm";
+  int fd = mkstemps(tmpl, 5);
+  if (fd < 0) { perror("mkstemps qasm"); return NULL; }
+  size_t len = strlen(src);
+  ssize_t w = write(fd, src, len);
+  close(fd);
+  if (w != (ssize_t)len) { unlink(tmpl); return NULL; }
+  bc_init();
+  gc_init();
+  jit_init();
+  gc_enabled = 0;
+  gc_set_loading(1);
+  Program* prog = asm_load(tmpl);
+  unlink(tmpl);
+  if (!prog) return NULL;
+  gc_set_loading(0);
+  gc_enabled = 1;
+  svm_on = 0;
+  jit_tier = 0;
+  jit_load(prog);
+  (void)jit_run(prog);
+  return prog;
+}
+
+static int run_phase6b_qasm_tests_pass(void) {
+  /* 2a. Stack-machine elimination + JIT/concrete overflow parity */
+  {
+    const char* q2a =
+      "module:\n"
+      "  proto add2 = 2\n"
+      "  proto main = 0\n"
+      "  define add2:\n"
+      "    push.r r0\n"
+      "    push.r r1\n"
+      "    add.s ()\n"
+      "    pop.r r0\n"
+      "    ret.s ()\n"
+      "  end\n"
+      "  define main:\n"
+      "    mov.i r0 0\n"
+      "    ret.s ()\n"
+      "  end\n"
+      "  entry main\n"
+      "end\n";
+    Program* prog = load_qasm_str(q2a);
+    Proto* p = prog ? find_proto_by_name(prog, "add2") : NULL;
+    if (!p || p->qir != NULL) {
+      fprintf(stderr, "FAIL phase6b 2a: add2 proto missing or p->qir != NULL\n");
+      return 1;
+    }
+    ProtoQir* v = qir_specialize_wordcode(p, -1);
+    if (!v) {
+      fprintf(stderr, "FAIL phase6b 2a: qir_specialize_wordcode returned NULL\n");
+      return 1;
+    }
+    uint32_t nmov = count_qir_op(v, Q_MOV);
+    uint32_t nbin = count_qir_op(v, Q_BIN);
+    uint32_t nret = count_qir_op(v, Q_RET);
+    if (nmov != 0 || nbin != 1 || nret != 1) {
+      fprintf(stderr, "FAIL phase6b 2a: expected 0 Q_MOV / 1 Q_BIN / 1 Q_RET, got mov=%u bin=%u ret=%u\n",
+              nmov, nbin, nret);
+      qir_free_proto(v);
+      return 1;
+    }
+    p->qir = v;
+    Val a1[2] = { MKINT(3), MKINT(4) };
+    Val a2[2] = { MKINT(INT32_MAX), MKINT(1) };
+    HookCallFn saved = g_hook_call;
+    g_hook_call = NULL;
+    Val c1 = qir_concrete_exec(p, a1, 2);
+    Val c2 = qir_concrete_exec(p, a2, 2);
+    g_hook_call = saved;
+    Val j1 = jit_run_closure(p->closure, a1, 2);
+    Val j2 = jit_run_closure(p->closure, a2, 2);
+    p->qir = NULL;
+    qir_free_proto(v);
+    if (c1 != MKINT(7) || j1 != MKINT(7) || !val_eq_deep(c2, j2, 0) ||
+        val_tag(c2) != TG_DBL || val_todbl(c2) != 2147483648.0) {
+      fprintf(stderr, "FAIL phase6b 2a: arithmetic/overflow mismatch\n");
+      return 1;
+    }
+  }
+
+  /* 2b. Dead local spill/reload elimination */
+  {
+    const char* q2b =
+      "module:\n"
+      "  proto spill_fn = 1\n"
+      "  proto main = 0\n"
+      "  define spill_fn [locals = 2]:\n"
+      "    stl r0 0\n"
+      "    mov.i r1 1\n"
+      "    push.l 0\n"
+      "    push.r r1\n"
+      "    add.s ()\n"
+      "    pop.l 1\n"
+      "    push.l 1\n"
+      "    push.i 2\n"
+      "    mul.s ()\n"
+      "    pop.r r0\n"
+      "    ret.s ()\n"
+      "  end\n"
+      "  define main:\n"
+      "    mov.i r0 0\n"
+      "    ret.s ()\n"
+      "  end\n"
+      "  entry main\n"
+      "end\n";
+    Program* prog = load_qasm_str(q2b);
+    Proto* p = prog ? find_proto_by_name(prog, "spill_fn") : NULL;
+    if (!p || p->qir != NULL) {
+      fprintf(stderr, "FAIL phase6b 2b: spill_fn missing or p->qir != NULL\n");
+      return 1;
+    }
+    ProtoQir* v = qir_specialize_wordcode(p, -1);
+    if (!v || count_qir_op(v, Q_MOV) != 0) {
+      fprintf(stderr, "FAIL phase6b 2b: expected spill elimination (0 Q_MOV), got v=%p mov=%u\n",
+              (void*)v, v ? count_qir_op(v, Q_MOV) : 999u);
+      if (v) qir_free_proto(v);
+      return 1;
+    }
+    p->qir = v;
+    Val x5 = MKINT(5), xn3 = MKINT(-3);
+    HookCallFn saved = g_hook_call;
+    g_hook_call = NULL;
+    Val c1 = qir_concrete_exec(p, &x5, 1);
+    Val c2 = qir_concrete_exec(p, &xn3, 1);
+    g_hook_call = saved;
+    Val j1 = jit_run_closure(p->closure, &x5, 1);
+    Val j2 = jit_run_closure(p->closure, &xn3, 1);
+    p->qir = NULL;
+    qir_free_proto(v);
+    if (c1 != MKINT(12) || j1 != MKINT(12) || c2 != MKINT(-4) || j2 != MKINT(-4)) {
+      fprintf(stderr, "FAIL phase6b 2b: spill_fn parity mismatch\n");
+      return 1;
+    }
+  }
+
+  /* 2c. Unsupported bytecode (PATCH) clean NULL decline */
+  {
+    const char* q2c =
+      "module:\n"
+      "  proto bad_fn = 0\n"
+      "  proto main = 0\n"
+      "  define bad_fn:\n"
+      "    patch 0\n"
+      "    mov.i r0 0\n"
+      "    ret.s ()\n"
+      "  end\n"
+      "  define main:\n"
+      "    mov.i r0 0\n"
+      "    ret.s ()\n"
+      "  end\n"
+      "  entry main\n"
+      "end\n";
+    Program* prog = load_qasm_str(q2c);
+    Proto* p = prog ? find_proto_by_name(prog, "bad_fn") : NULL;
+    if (!p) {
+      fprintf(stderr, "FAIL phase6b 2c: bad_fn missing\n");
+      return 1;
+    }
+    if (qir_specialize_wordcode(p, -1) != NULL) {
+      fprintf(stderr, "FAIL phase6b 2c: expected NULL decline on CLS_PATCH\n");
+      return 1;
+    }
+  }
+
+  /* 3. Two-generation standalone .qasm feedback V0 -> H1 -> W1 -> V1 -> H2 -> W2 -> V2 + neg_eq */
+  {
+    const char* q3 =
+      "module:\n"
+      "  proto dispatch_loop = 2\n"
+      "  proto main = 0\n"
+      "  define dispatch_loop:\n"
+      "    label loop = ()\n"
+      "    label else_b = ()\n"
+      "    label next_i = ()\n"
+      "    label done = ()\n"
+      "    mov.i r2 0\n"
+      "    mov.i r3 0\n"
+      "    bind loop\n"
+      "    push.r r3\n"
+      "    push.r r1\n"
+      "    lt.s ()\n"
+      "    jf done\n"
+      "    push.r r0\n"
+      "    push.i 3\n"
+      "    eq.s ()\n"
+      "    jf else_b\n"
+      "    push.r r2\n"
+      "    push.i 13\n"
+      "    add.s ()\n"
+      "    pop.r r2\n"
+      "    jmp next_i\n"
+      "    bind else_b\n"
+      "    push.r r2\n"
+      "    push.i 1\n"
+      "    add.s ()\n"
+      "    pop.r r2\n"
+      "    bind next_i\n"
+      "    reg.inc r3\n"
+      "    jmp loop\n"
+      "    bind done\n"
+      "    push.r r2\n"
+      "    pop.r r0\n"
+      "    ret.s ()\n"
+      "  end\n"
+      "  define main:\n"
+      "    mov.i r0 0\n"
+      "    ret.s ()\n"
+      "  end\n"
+      "  entry main\n"
+      "end\n";
+    Program* prog = load_qasm_str(q3);
+    Proto* p0 = prog ? find_proto_by_name(prog, "dispatch_loop") : NULL;
+    if (!p0 || p0->qir != NULL) {
+      fprintf(stderr, "FAIL phase6b 3: dispatch_loop missing or p0->qir != NULL\n");
+      return 1;
+    }
+    ProtoQir* v0 = qir_specialize_wordcode(p0, -1);
+    if (!v0) {
+      fprintf(stderr, "FAIL phase6b 3: V0 = L(W0) failed\n");
+      return 1;
+    }
+    uint32_t eq0 = count_qir_prim_eq(v0);
+    QPeBudget bud = qir_budget_from(8);
+    QPeGuardSpec g1;
+    memset(&g1, 0, sizeof g1);
+    g1.kind = QGS_EQ_CONST;
+    g1.slot = 0;
+    g1.kval = MKINT(3);
+
+    /* Private candidate discard smoke test */
+    Proto* w_disc = qir_compose_guarded_gen(p0, v0, v0, &g1, 1, 0, bud);
+    if (!w_disc) {
+      fprintf(stderr, "FAIL phase6b 3: w_disc composition failed\n");
+      qir_free_proto(v0);
+      return 1;
+    }
+    asm_proto_free_private(w_disc);
+
+    /* Gen 1 */
+    Proto* w1 = qir_compose_guarded_gen(p0, v0, v0, &g1, 1, 0, bud);
+    if (!w1 || !w1->qir) {
+      fprintf(stderr, "FAIL phase6b 3: W1 / V1 generation 1 failed\n");
+      qir_free_proto(v0);
+      return 1;
+    }
+    uint32_t eq1 = count_qir_prim_eq(w1->qir);
+    if (eq1 != 1) {
+      fprintf(stderr, "FAIL phase6b 3: expected eq1=1 after two-branch G/!G loop folding, got %u\n", eq1);
+      asm_proto_free_private(w1);
+      qir_free_proto(v0);
+      return 1;
+    }
+    QPeCtx ctx1;
+    memset(&ctx1, 0, sizeof ctx1);
+    ctx1.nslots = 2;
+    ctx1.hash = 0x101ULL;
+    Proto* pub1 = jit_install_candidate(p0, &ctx1, w1, 4);
+    if (!pub1 || !pub1->closure || !pub1->qir) {
+      fprintf(stderr, "FAIL phase6b 3: pub1 install failed\n");
+      qir_free_proto(v0);
+      return 1;
+    }
+
+    Val args35[2] = { MKINT(3), MKINT(5) };
+    Val args75[2] = { MKINT(7), MKINT(5) };
+    Val args95[2] = { MKINT(9), MKINT(5) };
+    HookCallFn saved = g_hook_call;
+    g_hook_call = NULL;
+    Val c1_3 = qir_concrete_exec(pub1, args35, 2);
+    Val c1_7 = qir_concrete_exec(pub1, args75, 2);
+    Val c1_9 = qir_concrete_exec(pub1, args95, 2);
+    g_hook_call = saved;
+    Val j1_3 = jit_run_closure(pub1->closure, args35, 2);
+    Val j1_7 = jit_run_closure(pub1->closure, args75, 2);
+    Val j1_9 = jit_run_closure(pub1->closure, args95, 2);
+    if (c1_3 != MKINT(65) || j1_3 != MKINT(65) ||
+        c1_7 != MKINT(5) || j1_7 != MKINT(5) ||
+        c1_9 != MKINT(5) || j1_9 != MKINT(5)) {
+      fprintf(stderr, "FAIL phase6b 3: pub1 (Gen 1) execution mismatch\n");
+      qir_free_proto(v0);
+      return 1;
+    }
+
+    /* Gen 2: re-compose retaining V1 from pub1->qir */
+    QPeGuardSpec g2;
+    memset(&g2, 0, sizeof g2);
+    g2.kind = QGS_EQ_CONST;
+    g2.slot = 0;
+    g2.kval = MKINT(7);
+    Proto* w2 = qir_compose_guarded_gen(p0, pub1->qir, pub1->qir, &g2, 1, 1, bud);
+    if (!w2 || !w2->qir) {
+      fprintf(stderr, "FAIL phase6b 3: W2 / V2 generation 2 failed\n");
+      qir_free_proto(v0);
+      return 1;
+    }
+    QPeCtx ctx2;
+    memset(&ctx2, 0, sizeof ctx2);
+    ctx2.nslots = 2;
+    ctx2.hash = 0x202ULL;
+    Proto* pub2 = jit_install_candidate(p0, &ctx2, w2, 4);
+    if (!pub2 || !pub2->closure || !pub2->qir) {
+      fprintf(stderr, "FAIL phase6b 3: pub2 install failed\n");
+      qir_free_proto(v0);
+      return 1;
+    }
+    g_hook_call = NULL;
+    Val c2_3 = qir_concrete_exec(pub2, args35, 2);
+    Val c2_7 = qir_concrete_exec(pub2, args75, 2);
+    Val c2_9 = qir_concrete_exec(pub2, args95, 2);
+    g_hook_call = saved;
+    Val j2_3 = jit_run_closure(pub2->closure, args35, 2);
+    Val j2_7 = jit_run_closure(pub2->closure, args75, 2);
+    Val j2_9 = jit_run_closure(pub2->closure, args95, 2);
+    qir_free_proto(v0);
+    if (c2_3 != MKINT(65) || j2_3 != MKINT(65) ||
+        c2_7 != MKINT(5) || j2_7 != MKINT(5) ||
+        c2_9 != MKINT(5) || j2_9 != MKINT(5)) {
+      fprintf(stderr, "FAIL phase6b 3: pub2 (Gen 2) execution mismatch\n");
+      return 1;
+    }
+    printf("qir_phase6b_qasm: standalone .qasm L(W) (stack elim, spill promo, patch decline) + 2-gen V0->W1->V1->W2->V2 (eq0=%u eq1=%u) PASSED\n",
+           eq0, eq1);
+  }
+  return 0;
+}
+
+static int run_phase6b_qasm_tests_in_child(void) {
+  fflush(stdout);
+  fflush(stderr);
+  pid_t pid = fork();
+  if (pid < 0) { perror("fork"); return 1; }
+  if (pid == 0) {
+    _exit(run_phase6b_qasm_tests_pass());
+  }
+  int st = 0;
+  if (waitpid(pid, &st, 0) < 0) { perror("waitpid"); return 1; }
+  if (WIFSIGNALED(st)) {
+    fprintf(stderr, "FAIL: phase6b qasm child killed by signal %d\n", WTERMSIG(st));
+    return 1;
+  }
+  if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) {
+    fprintf(stderr, "FAIL: phase6b qasm child exited %d\n", WEXITSTATUS(st));
+    return 1;
+  }
+  return 0;
+}
+
 int main(void) {
   char tmpl[] = "/tmp/qir_oracle_XXXXXX.qz";
   int fd = mkstemps(tmpl, 3);
@@ -1129,6 +1723,7 @@ int main(void) {
     return 1;
   }
   if (run_stack_stress_in_child() != 0) return 1;
-  printf("qir_oracle_test: ALL PASSED (5-way ladder A=B=C=D=E + 256 KB stack stress + budget bail, g_hook_call=NULL)\n");
+  if (run_phase6b_qasm_tests_in_child() != 0) return 1;
+  printf("qir_oracle_test: ALL PASSED (5-way ladder A=B=C=D=E + 256 KB stack stress + Phase 6B L(W) & 2-gen .qasm)\n");
   return 0;
 }

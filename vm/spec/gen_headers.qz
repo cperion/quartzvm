@@ -277,6 +277,8 @@ c.header vm = do
     c.struct_text ABI.T_QirInfo .. "\n" ..
     c.struct_text ABI.T_QBuilder .. "\n" ..
     c.struct_text ABI.T_ProtoQir .. "\n" ..
+    c.struct_text ABI.T_QPeGuardSpec .. "\n" ..
+    "enum { QGS_EQ_CONST = 1, QGS_IS_PRIM = 2 };\n" ..
     c.struct_text ABI.T_QPeBudget .. "\n" ..
     "enum { SYMC_LEADER = 0x80000000u };\n" ..
     "enum { HOLE_ERR = 0, HOLE_DOT = 1, HOLE_COLON = 2, HOLE_SCOPE = 3 };\n" ..

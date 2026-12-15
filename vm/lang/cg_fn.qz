@@ -294,10 +294,6 @@ fun emit_lang_cg_fn () = c.within do
       let rf = L.reach[i]
       if fn_of(rf).is_main != 0 then continue () end
       finish_fn rf
-      if L.runtime != 0 then
-        fn_of(rf).proto.shape_pure = u8 0
-        jit_attach_proto (fn_of(rf).proto)
-      end
     end
     for i in range(i32 0, L.reach.len) do
       let rf = L.reach[i]
@@ -306,10 +302,6 @@ fun emit_lang_cg_fn () = c.within do
         preinit_top_types rf
       end
       finish_fn rf
-      if L.runtime != 0 then
-        fn_of(rf).proto.shape_pure = u8 0
-        jit_attach_proto (fn_of(rf).proto)
-      end
     end
     L.reach:trunc (i32 0)
   end
