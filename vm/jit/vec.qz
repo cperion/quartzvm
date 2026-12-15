@@ -130,22 +130,6 @@ fun emit_vec () = c.within do
         end
       end
     end
-    for fi in range(0, int (hjs.idepth)) do
-      let fr = (ptr (const IFrame)) (ref (hjs.istack[fi]))
-      for k in range(0, 8) do
-        if (fr.saved[k].loc == u8 LOC_REG or fr.saved[k].loc == u8 LOC_VVIEW) and int (fr.saved[k].reg) == r then
-          return fr.saved[k].fact
-        end
-      end
-      if fr.proto != null then
-        let fnl = select(int (fr.proto.nlocals) < int INLOC, int (fr.proto.nlocals), int INLOC)
-        for l in range(0, fnl) do
-          if (fr.loc[l].loc == u8 LOC_REG or fr.loc[l].loc == u8 LOC_VVIEW) and int (fr.loc[l].reg) == r then
-            return fr.loc[l].fact
-          end
-        end
-      end
-    end
     if hjs.last_nrets >= i8 2 then
       for j in range(1, int (hjs.last_nrets)) do
         if hjs.ret[j].loc == u8 LOC_REG and int (hjs.ret[j].reg) == r then return hjs.ret[j].fact end
@@ -162,17 +146,6 @@ fun emit_vec () = c.within do
     let vlim = int REG_T0 + int (hjs.depth)
     for b in range(0, vlim) do
       if hjs.v[b].loc == u8 LOC_FP and i64 (u32 (hjs.v[b].fp_slot)) == ps then return hjs.v[b].fact end
-    end
-    for fi in range(0, int (hjs.idepth)) do
-      let fr = (ptr (const IFrame)) (ref (hjs.istack[fi]))
-      for k in range(0, 8) do
-        if fr.saved[k].loc == u8 LOC_FP and i64 (u32 (fr.saved[k].fp_slot)) == ps then return fr.saved[k].fact end
-      end
-      if fr.proto != null then
-        let fnl = select(int (fr.proto.nlocals) < int INLOC, int (fr.proto.nlocals), int INLOC)
-        let fsl = ps - i64 (fr.bias)
-        if fsl >= i64 0 and fsl < i64 fnl and fr.loc[fsl].loc == u8 LOC_FP then return fr.loc[fsl].fact end
-      end
     end
     fk_any ()
   end

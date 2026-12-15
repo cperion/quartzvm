@@ -282,13 +282,12 @@ fun emit_loop_dag () = c.within do
     end
     if is_func != 0 then
       if (nxt.flags & u8 VE_IS_ENTRY) != u8 0 then return 0 end
-      if nxt.proto == null or v0_green != 0 or nxt.idepth > v0.idepth or nxt.proto == v0.proto then return 1 end
+      if nxt.proto == null or v0_green != 0 or nxt.proto == v0.proto then return 1 end
       return 0
     end
     if nxt == v0 then return 1 end
     if nxt.proto == null then return 1 end
     if v0_green != 0 then return 1 end
-    if nxt.idepth > v0.idepth then return 1 end
     if nxt.proto.clo_live != null and (nxt.proto.clo_live[nxt.pc] & u8 PCF_IN_LOOP) != u8 0 then return 1 end
     0
   end

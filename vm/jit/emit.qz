@@ -81,19 +81,18 @@ fun emit_emit () = c.within do
     let nloc = js_nloc s
     if nloc > 0 then memcpy(d.loc, s.loc, usize nloc * sizeof VVal) end
     if s.nkf != u8 0 then memcpy(d.kf, s.kf, usize (s.nkf) * sizeof KField) end
-    if s.idepth != u8 0 then memcpy(d.istack, s.istack, usize (s.idepth) * sizeof IFrame) end
     nil
   end
 
   fun jit_schema_env () = c.within do [
-    Fact = Fact, VVal = VVal, IFrame = IFrame, KField = KField,
+    Fact = Fact, VVal = VVal, KField = KField,
     NBANK = NBANK, NREGS = NREGS, REG_T0 = REG_T0,
-    MAX_KFIELDS = MAX_KFIELDS, INLOC = INLOC,
+    MAX_KFIELDS = MAX_KFIELDS,
     FK_ANY = FK_ANY, FK_TYPED = FK_TYPED, FK_SHAPE = FK_SHAPE, FK_CLOSURE = FK_CLOSURE, FK_RANGE = FK_RANGE,
     FK_META = FK_META, FK_GKIND = FK_GKIND,
     LOC_DEAD = LOC_DEAD, LOC_CONST = LOC_CONST, LOC_VVIEW = LOC_VVIEW,
     LOC_REG = LOC_REG, LOC_FP = LOC_FP, LOC_RET = LOC_RET,
-    TG_GROW = TG_GROW, VF_FRESH = VF_FRESH,
+    TG_GROW = TG_GROW, VF_FRESH = VF_FRESH, VF_FACT = VF_FACT,
     jit_sbbv = jit_sbbv, vval_gid = vval_gid,
     js_nloc = js_nloc, proto_nloc = proto_nloc
   ] end
@@ -230,22 +229,12 @@ fun emit_emit () = c.within do
 
   fun hdr_hash(js, pc) = c.within do
     let k = js; let pcv = pc
-    var u64 h = (u64 (uintptr (k.proto)) ^ (u64 pcv << 40) ^ (u64 (k.idepth) << 56)) * lit(u64, "0x9E3779B97F4A7C15ull")
-    for i in range(0, int (k.idepth)) do
-      let f = (ptr (const IFrame)) (ref (k.istack[i]))
-      h = (h ^ u64 (uintptr (f.proto)) ^ (u64 (f.call_pc) << 32) ^ (u64 (f.ret_pc) << 48)) * lit(u64, "0xC2B2AE3D27D4EB4Full")
-    end
+    let h = (u64 (uintptr (k.proto)) ^ (u64 pcv << 40)) * lit(u64, "0x9E3779B97F4A7C15ull")
     select(h == u64 0, u64 1, h)
   end
 
   fun vcount(js, pc) = c.within do
-    if js.idepth == u8 0 then
-      ref (js.proto.nver[pc])
-    else
-      var u64 h = (u64 (uintptr (js.istack[0].proto)) ^ (u64 (js.istack[0].ret_pc) << 48)) * lit(u64, "0x9E3779B97F4A7C15ull")
-      h = (h ^ u64 (uintptr (js.proto)) ^ (u64 pc << 40)) * lit(u64, "0xC2B2AE3D27D4EB4Full")
-      ref (g_jit.iver[h >> (64 - IVER_BITS)])
-    end
+    ref (js.proto.nver[pc])
   end
 
   static fun vlookup_entry(k: ptr (const JitState)): ptr VEntry =
@@ -309,7 +298,8 @@ fun emit_emit () = c.within do
 
   static fun qpe_fill_ctx_slot(vv: ptr (const VVal), cs: ptr QPeCtxSlot, out_has_g: ptr u8, out_has_strong: ptr u8): void =
     if vv.loc == u8 LOC_CONST and
-       (is_ptr (vv.kval) and ((as_hdr (vv.kval)).flags & u8 OF_SEALED) != u8 0 and jit_may_pin_val (vv.kval) != 0) then
+       (((vv.flags & u8 VF_FACT) != u8 0 and jit_may_pin_val (vv.kval) != 0) or
+        (is_ptr (vv.kval) and ((as_hdr (vv.kval)).flags & u8 OF_SEALED) != u8 0 and jit_may_pin_val (vv.kval) != 0)) then
       cs.kind = u8 QCTX_GREEN_CONST; cs.val = vv.kval; cs.tag = u8 (val_tag (vv.kval))
       out_has_g[0] = u8 1; out_has_strong[0] = u8 1
     else if vv.loc == u8 LOC_CONST and is_obj (vv.kval) OBJ_CLOSURE then
@@ -505,7 +495,7 @@ fun emit_emit () = c.within do
     let plen = js_pack(k, g_jit.pack_buf)
     let ve = (ptr VEntry) (jit_alloc (offsetof (VEntry.snap) + plen))
     memset(ve, 0, offsetof (VEntry.snap))
-    ve.code = code; ve.proto = k.proto; ve.pc = k.pc; ve.idepth = k.idepth
+    ve.code = code; ve.proto = k.proto; ve.pc = k.pc
     if k.entry != u8 0 then ve.flags = ve.flags | u8 VE_IS_ENTRY end
     memcpy(ve.snap, g_jit.pack_buf, plen)
     let vk = VKey [ p = kp, len = u16 n, hash = u32 (h ^ (h >> 32)) ]
@@ -720,7 +710,7 @@ fun emit_emit () = c.within do
     let plen = js_pack(k, g_jit.pack_buf)
     let ve = (ptr VEntry) (jit_alloc (offsetof (VEntry.snap) + plen))
     memset(ve, 0, offsetof (VEntry.snap))
-    ve.proto = k.proto; ve.pc = k.pc; ve.idepth = k.idepth
+    ve.proto = k.proto; ve.pc = k.pc
     if k.entry != u8 0 then ve.flags = ve.flags | u8 VE_IS_ENTRY end
     memcpy(ve.snap, g_jit.pack_buf, plen)
     ve
@@ -1700,7 +1690,7 @@ fun emit_edges () = c.within do
     end
     let l_nupv = int (ve.proto.nupv)
     let l_upv_ok = int (l_nupv == 0 or (g_prog != null and g_prog.upv_immutable != u8 0 and l_nupv <= 16))
-    if ve.idepth != u8 0 or l_upv_ok == 0 or ve.proto.vararg != u8 0 or ve.proto.pe_gen >= u8 1 or
+    if l_upv_ok == 0 or ve.proto.vararg != u8 0 or ve.proto.pe_gen >= u8 1 or
        proto_is_any_loop_hdr(ve.proto, ve.pc) == 0 or ve.proto.depth == null or ve.proto.depth[ve.pc] != u8 0 then
       return 0
     end
@@ -2036,7 +2026,7 @@ fun emit_edges () = c.within do
     var (ptr VEntry) hve = null
     if hvp != null then
       let cand = hvp[0]
-      if cand.code != null and cand.proto == js.proto and cand.pc == target and cand.idepth == js.idepth then hve = cand end
+      if cand.code != null and cand.proto == js.proto and cand.pc == target then hve = cand end
     end
     hve
   end

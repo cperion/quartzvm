@@ -79,6 +79,7 @@ fun emit_ctx () = c.within do
   ]
 
   define VF_FRESH         = 1
+  define VF_FACT          = 2
 
   define QH_DEFAULT       = 0
   define QH_GROW_AUX      = 1
@@ -100,7 +101,6 @@ fun emit_ctx () = c.within do
   define MAX_FRAMES       = 9
   define INLINE_BUDGET    = 0
   define NLOC             = 64
-  define INLOC            = 32
   define MAX_STUB_SITES   = 16
   define MAX_KSHAPES      = 8
   define MAX_KFIELDS      = 8
@@ -108,12 +108,8 @@ fun emit_ctx () = c.within do
   define JS_SCRATCH_CAP   = 8192
   define UBUF_CAP         = 8
   define UBUF_SLOTS       = 64
-  define MAX_INLINE_DEPTH = 6
-  define MAX_TAIL_HOPS    = 4
   define MAX_SELF_INLINE  = 2
   define IVER_BITS        = 16
-  define INL_CNT_BITS     = 14
-  define INL_CNT_SIZE     = 16384
   define GTREE_MAX        = 32
   define GT_SHAPE         = 0
   define GT_VAL           = 1
@@ -171,27 +167,17 @@ fun emit_ctx () = c.within do
   struct KShape = [ obj = u64, shape = u32 ]
   struct KField = [ reg = u8, idx = u8, tag = u8, dst = u8, shape = u32, aux = u32 ]
 
-  struct IFrame = [
-    ret_pc = u32, call_pc = u32, proto = ptr Proto,
-    bias = u8, ret_dst = i8, ret_depth = u8,
-    tail_hops = u8,
-    clo = VVal,
-    saved = arr VVal NBANK,
-    loc = arr VVal INLOC
-  ]
-
   struct JitState = [
     phys = arr PhysReg NREGS,
     v = arr VVal NREGS,
     clo = VVal,
     ret = arr VVal NRET_SLOTS,
-    depth = u8, idepth = u8, bias = u8, vspill = u8, fp_hwm = u8,
+    depth = u8, bias = u8, vspill = u8, fp_hwm = u8,
     entry = u8, nksh = u8, nkf = u8, last_nrets = i8,
     ksh = arr KShape MAX_KSHAPES,
     proto = ptr Proto, pc = u32,
     loc = arr VVal NLOC,
-    kf = arr KField MAX_KFIELDS,
-    istack = arr IFrame MAX_INLINE_DEPTH
+    kf = arr KField MAX_KFIELDS
   ]
 
   struct UopMeta = [
@@ -224,9 +210,9 @@ fun emit_ctx () = c.within do
     cycle_code = ptr u8,
     proto      = ptr Proto,
     pc         = u32,
-    idepth     = u8,
     flags      = u8,
-    _pad0      = u16,
+    _pad0      = u8,
+    _pad1      = u16,
     in_nsites  = u32,
     in_cap     = u32,
     ops        = ptr RecOp,
@@ -356,7 +342,6 @@ fun emit_ctx () = c.within do
     vcache_buf = arr u8 JS_SCRATCH_CAP,
     pack_buf = arr u8 JS_SCRATCH_CAP,
     iver = arr u8 65536,
-    inl_cnt = arr u8 INL_CNT_SIZE,
     prof_next_leader = int,
     code_base = ptr u8, code_cur = ptr u8, code_end = ptr u8,
     stub_base = ptr u8, stub_cur = ptr u8, stub_end = ptr u8,
@@ -399,12 +384,6 @@ fun emit_ctx () = c.within do
   static fun js_in_loop(js: ptr (const JitState), target: u32): int =
     if js.proto != null and js.proto.clo_live != null and (js.proto.clo_live[target] & u8 PCF_IN_LOOP) != u8 0 then
       return 1
-    end
-    for fi in range(0, int (js.idepth)) do
-      let fr = (ptr (const IFrame)) (ref (js.istack[fi]))
-      if fr.proto != null and fr.proto.clo_live != null and (fr.proto.clo_live[fr.call_pc] & u8 PCF_IN_LOOP) != u8 0 then
-        return 1
-      end
     end
     0
   end
@@ -547,30 +526,14 @@ fun emit_ctx () = c.within do
   raw.decl "static void* resolve_revisit(StubInfo* si, Val* regs, Val* fp, double* fregs, uint64_t t0_);"
 
   fun copy_frames_to js dst_n dst_arr =
-    var u8 idep = js.idepth
-    if idep > u8 MAX_INLINE_DEPTH then idep = u8 MAX_INLINE_DEPTH end
-    let n = idep + u8 1
-    c.set_ref(dst_n, n)
+    c.set_ref(dst_n, u8 1)
     dst_arr[0] = FrameLoc [ proto = js.proto, pc = js.pc, has_pc = u8 1 ]
-    for i in range(u8 1, n) do
-      let f = ref (js.istack[int idep - int i])
-      dst_arr[i] = FrameLoc [ proto = f.proto, pc = f.call_pc, has_pc = u8 1 ]
-    end
   end
 
   fun code_span_sync js = c.within do
     if g_jit.emit_target == u8 EMIT_REAL then
       let jsp = js
-      var u8 idep = jsp.idepth
-      if idep > u8 MAX_INLINE_DEPTH then idep = u8 MAX_INLINE_DEPTH end
-      let n = idep + u8 1
-      var int same_ch = int (n == g_jit.cur_frames_n and g_jit.cur_frames[0].proto == jsp.proto)
-      if same_ch != 0 then
-        for i in range(u8 1, n) do
-          let f = ref (jsp.istack[int idep - int i])
-          if g_jit.cur_frames[i].proto != f.proto or g_jit.cur_frames[i].pc != f.call_pc then same_ch = 0; break () end
-        end
-      end
+      let same_ch = int (g_jit.cur_frames_n == u8 1 and g_jit.cur_frames[0].proto == jsp.proto)
       if same_ch == 0 then
         ubuf_flush ()
         copy_frames_to jsp (g_jit.cur_frames_n) (g_jit.cur_frames)

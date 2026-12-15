@@ -466,7 +466,7 @@ fun emit_rt_resolve () = c.within do
       let bud_l = qir_budget_from pe_budget
       let l_nupv = select(v0.proto != null, int (v0.proto.nupv), 0)
       let l_upv_ok = int (l_nupv == 0 or (g_prog != null and g_prog.upv_immutable != u8 0 and l_nupv <= 16))
-      if v0.idepth == u8 0 and v0.proto != null and l_upv_ok != 0 and v0.proto.vararg == u8 0 and
+      if v0.proto != null and l_upv_ok != 0 and v0.proto.vararg == u8 0 and
          proto_is_any_loop_hdr(v0.proto, v0.pc) != 0 and v0.proto.depth != null and v0.proto.depth[v0.pc] == u8 0 and
          uintptr (g_jit.code_end) >= uintptr (g_jit.code_cur) + usize 256 then
         var (arr u8 16) in_kind = zero
@@ -964,7 +964,7 @@ fun emit_rt_resolve () = c.within do
               if nv[0] < u8 255 then nv[0] = nv[0] + u8 1 end
               if inplace != 0 and si.kind == u8 SK_PEEK and
                  g_jit.tail_valid != u8 0 and g_jit.tail_end == si.site0.insn and
-                 g_jit.tail_frames_n == sjs.idepth + u8 1 and g_jit.tail_proto == sjs.proto then
+                 g_jit.tail_frames_n == u8 1 and g_jit.tail_proto == sjs.proto then
                 g_jit.code_cur = g_jit.tail_addr; code_span_rewind (uintptr (g_jit.code_cur))
                 copy_frames_to (ref sjs) (g_jit.cur_frames_n) (g_jit.cur_frames)
                 g_jit.ubuf[0] = g_jit.tail_op; g_jit.uhead = 0; g_jit.unbuf = 1

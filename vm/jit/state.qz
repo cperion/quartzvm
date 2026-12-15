@@ -47,8 +47,8 @@ fun store_ret_rep cx r idx       = emit_store_rep_names cx 0 r idx OPS_STORE_RET
 
 -- Single source-of-truth visitors over active `VVal`s in `JitState` (backed by `JIT_SPEC.visit_vvals`).
 fun jit_vval_env () = c.within do [
-  NBANK = NBANK, NREGS = NREGS, REG_T0 = REG_T0, INLOC = INLOC,
-  VVal = VVal, IFrame = IFrame, js_nloc = js_nloc, proto_nloc = proto_nloc
+  NBANK = NBANK, NREGS = NREGS, REG_T0 = REG_T0,
+  VVal = VVal, js_nloc = js_nloc, proto_nloc = proto_nloc
 ] end
 
 fun each_vval js fn = c.within do
@@ -1068,19 +1068,6 @@ fun emit_state () = c.within do
         vval_set(js, ref (js.loc[l]), nv)
       end
     end
-    for fi in range(0, int (js.idepth)) do
-      let fr = ref (js.istack[fi])
-      let fnl = proto_nloc(fr.proto, INLOC)
-      for l in range(0, fnl) do
-        if fr.loc[l].loc == u8 LOC_REG and int (fr.loc[l].reg) == p then
-          let sl = u8 (u32 (fr.bias) + u32 l)
-          store_fp_slot cx p (u32 sl)
-          var VVal nv = v_fp(sl, select(jit_nofacts != 0, fk_any (), fr.loc[l].fact))
-          if jit_nofacts == 0 then nv = v_with_gid(nv, fr.loc[l].flags) end
-          vval_set(js, ref (fr.loc[l]), nv)
-        end
-      end
-    end
   end
 
   use [
@@ -1137,17 +1124,6 @@ fun emit_state () = c.within do
   static fun alloc_spill_slot(js: ptr JitState): u8 =
     let base = u32 (js.bias) + u32 (js.proto.nlocals)
     let ext = extent js
-    -- In an inlined frame, slots between the caller frame's end and this frame's base held what was passed in
-    -- (spilled arguments, a virtual closure's upvalues); every value there is a tracked VVal, so a free one is
-    -- reusable. A curried self-loop then spills its next first group into the slots of the closure it replaces.
-    if js.idepth > u8 0 then
-      let cf = ref (js.istack[int (js.idepth) - 1])
-      let lo = u32 (cf.bias) + u32 (cf.proto.nlocals)
-      if lo < u32 (js.bias) then
-        let fl = find_free_spill_slot(js, lo, u32 (js.bias))
-        if fl >= 0 then return u8 fl end
-      end
-    end
     let f = find_free_spill_slot(js, base, ext)
     if f >= 0 then return u8 f end
     if ext >= u32 255 then fatal "spill slot overflow" end
@@ -1161,7 +1137,7 @@ fun emit_state () = c.within do
     switch (int (v.loc)):
       case(LOC_DEAD)  do v[0] = v_dead () end
       case(LOC_CONST) do
-        let fl = u8 0
+        let fl = v.flags & u8 VF_FACT
         v[0] = v_const (v.kval); v.flags = fl
       end
       case(LOC_REG)   do
@@ -1322,27 +1298,7 @@ fun emit_state () = c.within do
   end
 
   static fun evict_outer_bank_gpr(cx: ptr Ctx, want_f: int, pin_mask: u32): int =
-    let js = cx.js
-    if js.idepth == u8 0 then return -1 end
-    var u32 cur_used = pin_mask
-    for i in range(0, int REG_T0 + int (js.depth)) do
-      if vval_uses_reg (ref (js.v[i])) != 0 then cur_used = cur_used | (u32 1 << int (js.v[i].reg)) end
-    end
-    for l in range(0, js_nloc js) do
-      if vval_uses_reg (ref (js.loc[l])) != 0 then cur_used = cur_used | (u32 1 << int (js.loc[l].reg)) end
-    end
-    if vval_uses_reg (ref (js.clo)) != 0 then cur_used = cur_used | (u32 1 << int (js.clo.reg)) end
-    if js.last_nrets >= i8 2 then
-      for j in range(1, int (js.last_nrets)) do
-        if vval_uses_reg (ref (js.ret[j])) != 0 then cur_used = cur_used | (u32 1 << int (js.ret[j].reg)) end
-      end
-    end
-    for r in down(8, 0) do
-      if (cur_used & (u32 1 << r)) == u32 0 and (want_f == 0 or FHOME[r] >= i8 0) and js.phys[r].refs > u8 0 then
-        flush_loc_reg_to_home(cx, r)
-        if js.phys[r].refs == u8 0 then return r end
-      end
-    end
+    void cx; void want_f; void pin_mask
     -1
   end
 
@@ -1522,22 +1478,12 @@ fun emit_state () = c.within do
       if jit_nofacts == 0 then nv = v_with_gid(nv, src.flags) end
     end
     vval_set(js, vp, nv)
-    -- Promote any other `js.v[k]` and caller `istack[].saved[k]` sharing spill slot `sl`
-    -- to bank GPR `d` so repeated reads (and enclosing callers across inlined calls) reuse `d`!
+    -- Promote any other `js.v[k]` sharing spill slot `sl` to bank GPR `d` so repeated reads reuse `d`!
     if d < 8 and jit_nofacts == 0 then
       for k in range(0, int REG_T0 + int (js.depth)) do
         if js.v[k].loc == u8 LOC_FP and js.v[k].fp_slot == sl then
           let pf = select(nv.fact.kind > js.v[k].fact.kind, nv.fact, js.v[k].fact)
           vval_set(js, ref (js.v[k]), v_with_gid(v_reg(d, pf), nv.flags | js.v[k].flags))
-        end
-      end
-      for fi in range(0, int (js.idepth)) do
-        let fr = ref (js.istack[fi])
-        for k in range(0, 8) do
-          if fr.saved[k].loc == u8 LOC_FP and fr.saved[k].fp_slot == sl then
-            let pf = select(nv.fact.kind > fr.saved[k].fact.kind, nv.fact, fr.saved[k].fact)
-            vval_set(js, ref (fr.saved[k]), v_with_gid(v_reg(d, pf), nv.flags | fr.saved[k].flags))
-          end
         end
       end
       rewind_spill js
@@ -1611,15 +1557,6 @@ fun emit_state () = c.within do
         var int pref = -1
         for b in range(0, 8) do
           if js.v[b].loc == u8 LOC_FP and js.v[b].fp_slot == v.fp_slot then pref = b; break () end
-        end
-        if pref < 0 then
-          for fi in range(0, int (js.idepth)) do
-            let fr = ref (js.istack[fi])
-            for k in range(0, 8) do
-              if fr.saved[k].loc == u8 LOC_FP and fr.saved[k].fp_slot == v.fp_slot then pref = k; break () end
-            end
-            if pref >= 0 then break () end
-          end
         end
         if pref >= 0 then d = pick_free_bank_gpr(js, pref, want_f, pin_mask) end
       end
@@ -1896,12 +1833,6 @@ fun emit_state () = c.within do
     if js.last_nrets >= i8 2 then
       for j in range(1, int (js.last_nrets)) do widen_fact (ref (js.ret[j].fact)) end
     end
-    for fi in range(0, int (js.idepth)) do
-      let fr = ref (js.istack[fi])
-      widen_fact (ref (fr.clo.fact))
-      for k in range(0, 8) do widen_fact (ref (fr.saved[k].fact)) end
-      for l in range(0, proto_nloc(fr.proto, INLOC)) do widen_fact (ref (fr.loc[l].fact)) end
-    end
     for i in range(0, int NREGS) do
       if js.v[i].loc == u8 LOC_FP then widen_fact (ref (js.v[i].fact)) end
     end
@@ -1920,26 +1851,18 @@ fun emit_state () = c.within do
     if js.last_nrets >= i8 0 then flush_vrets cx; clear_vrets js end
     widen_saved js
     invalidate_all_gids js
-    for fi in range(0, int (js.idepth)) do
-      let fr = ref (js.istack[fi])
-      for k in range(0, 8) do
-        if vval_uses_reg (ref (fr.saved[k])) != 0 then
-          spill_reg_to_fp(cx, int (fr.saved[k].reg))
-        end
-      end
-      for l in range(0, proto_nloc(fr.proto, INLOC)) do
-        flush_vval_to_fp(cx, ref (fr.loc[l]), u8 (u32 (fr.bias) + u32 l), 1)
-      end
-    end
     let vlim = int REG_T0 + int (js.depth)
     for i in range(0, vlim) do
-      if js.v[i].loc != u8 LOC_DEAD then
+      if js.v[i].loc != u8 LOC_DEAD and
+         not (js.v[i].loc == u8 LOC_CONST and (js.v[i].flags & u8 VF_FACT) != u8 0) then
         let r = to_box(cx, i, u32 0)
         vval_set(js, ref (js.v[i]), v_reg(r, fk_any ()))
       end
     end
     for l in range(0, js_nloc js) do
-      flush_vval_to_fp(cx, ref (js.loc[l]), u8 (u32 (js.bias) + u32 l), 1)
+      if not (js.loc[l].loc == u8 LOC_CONST and (js.loc[l].flags & u8 VF_FACT) != u8 0) then
+        flush_vval_to_fp(cx, ref (js.loc[l]), u8 (u32 (js.bias) + u32 l), 1)
+      end
     end
     clear_sloc js
   end
@@ -2085,8 +2008,8 @@ fun emit_state () = c.within do
   end
 
   static fun promote_reg_const(js: ptr JitState, r: int, val: Val, is_green: int): void =
-    void is_green
     var VVal cv = v_const val
+    if is_green != 0 then cv.flags = u8 VF_FACT end
     let sl = js.phys[r].sloc
     each_vval js (fun (vp) do
       if vp.loc == u8 LOC_REG and int (vp.reg) == r then vval_set(js, vp, cv) end
@@ -2107,8 +2030,8 @@ fun emit_state () = c.within do
   end
 
   static fun promote_fp_const(js: ptr JitState, fp_sl: u8, val: Val, is_green: int): void =
-    void is_green
     var VVal cv = v_const val
+    if is_green != 0 then cv.flags = u8 VF_FACT end
     each_vval js (fun (vp) do
       if vp.loc == u8 LOC_FP and vp.fp_slot == fp_sl then vval_set(js, vp, cv) end
     end)

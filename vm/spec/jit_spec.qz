@@ -417,11 +417,10 @@ let FUSION = fusion_rules do
 end
 
 -- ============================================================================
--- Unified JitState / IFrame Schema & Active-VVal Walker
+-- Unified JitState Schema & Active-VVal Walker
 -- ============================================================================
 let JSTATE_HDR_FIELDS = [
   [ name = "depth",      kind = "u8",  logical = true  ],
-  [ name = "idepth",     kind = "u8",  logical = true  ],
   [ name = "bias",       kind = "u8",  logical = true  ],
   [ name = "vspill",     kind = "u8",  logical = false ],
   [ name = "fp_hwm",     kind = "u8",  logical = false ],
@@ -431,16 +430,6 @@ let JSTATE_HDR_FIELDS = [
   [ name = "last_nrets", kind = "i8",  logical = false ],
   [ name = "proto",      kind = "mem", logical = true  ],
   [ name = "pc",         kind = "mem", logical = true  ]
-]
-
-let IFRAME_HDR_FIELDS = [
-  [ name = "ret_pc",    kind = "mem", logical = true  ],
-  [ name = "call_pc",   kind = "mem", logical = true  ],
-  [ name = "proto",     kind = "mem", logical = true  ],
-  [ name = "bias",      kind = "u8",  logical = true  ],
-  [ name = "ret_dst",   kind = "i8",  logical = true  ],
-  [ name = "ret_depth", kind = "u8",  logical = true  ],
-  [ name = "tail_hops", kind = "u8",  logical = false ]
 ]
 
 fun visit_vvals js env opts fn = c.within do
@@ -463,13 +452,6 @@ fun visit_vvals js env opts fn = c.within do
   end
   if js.last_nrets >= i8 2 then
     for j in range(1, int (js.last_nrets)) do emit_vp (ref (js.ret[j])) end
-  end
-  for fi in range(0, int (js.idepth)) do
-    let fr = if opts.const_ptr then (ptr (const (env.IFrame))) (ref (js.istack[fi])) else ref (js.istack[fi]) end
-    emit_vp (ref (fr.clo))
-    for k in range(0, env.NBANK) do emit_vp (ref (fr.saved[k])) end
-    let fnl = env.proto_nloc(fr.proto, env.INLOC)
-    for l in range(0, fnl) do emit_vp (ref (fr.loc[l])) end
   end
   nil
 end
@@ -504,20 +486,6 @@ fun visit_vvals_pair a b env opts fn = c.within do
     let rsrc = if opts.ret_src == "b" then b else a end
     if rsrc.last_nrets >= i8 2 then
       for j in range(1, int (rsrc.last_nrets)) do emit_pair (ref (a.ret[j])) (ref (b.ret[j])) "ret" j (-1) end
-    end
-  end
-  if opts.frame_src != "none" then
-    let fsrc = if opts.frame_src == "b" then b else a end
-    for fi in range(0, int (fsrc.idepth)) do
-      let fa = if opts.const_ptr then (ptr (const (env.IFrame))) (ref (a.istack[fi])) else ref (a.istack[fi]) end
-      let fb = if opts.const_ptr then (ptr (const (env.IFrame))) (ref (b.istack[fi])) else ref (b.istack[fi]) end
-      emit_pair (ref (fa.clo)) (ref (fb.clo)) "fclo" 0 fi
-      for r in range(0, int (env.NBANK)) do emit_pair (ref (fa.saved[r])) (ref (fb.saved[r])) "fsaved" r fi end
-      if opts.include_locals then
-        let fproto = if opts.flocal_proto == "b" then fb.proto else fa.proto end
-        let fnl = env.proto_nloc(fproto, env.INLOC)
-        for l in range(0, fnl) do emit_pair (ref (fa.loc[l])) (ref (fb.loc[l])) "flocal" l fi end
-      end
     end
   end
   nil
@@ -562,7 +530,7 @@ end
 fun emit_vval_pack k b n vp env codec = c.within do
   codec.put_b(b, n, vp.loc)
   switch (int (vp.loc)):
-    case(env.LOC_CONST) do codec.put_val(b, n, vp.kval); codec.put_b(b, n, u8 0) end
+    case(env.LOC_CONST) do codec.put_val(b, n, vp.kval); codec.put_b(b, n, vp.flags & u8 (env.VF_FACT)) end
     case(env.LOC_VVIEW) do
       if codec.logical then
         let r = int (vp.reg)
@@ -661,25 +629,6 @@ fun emit_js_pack k b n env codec = c.within do
   end
   if codec.logical then codec.put_b(b, n, k.nksh) end
   for i in range(0, int (k.nksh)) do codec.put_ksh(b, n, ref (k.ksh[i])) end
-  for i in range(0, int (k.idepth)) do
-    let f = (ptr (const (env.IFrame))) (ref (k.istack[i]))
-    for fld in IFRAME_HDR_FIELDS do
-      if not codec.logical or fld.logical then
-        if fld.name == "proto" then codec.put_proto(b, n, f.proto)
-        else if fld.kind == "mem" then codec.put_m(b, n, f[fld.name])
-        else codec.put_b(b, n, f[fld.name]) end
-      end
-    end
-    emit_vval_pack k b n ((ptr (const (env.VVal))) (ref (f.clo))) env codec
-    var u8 sm = u8 0
-    for r in range(0, env.NBANK) do if f.saved[r].loc != u8 (env.LOC_DEAD) then sm = sm | u8 (u32 1 << r) end end
-    codec.put_b(b, n, sm)
-    for r in range(0, env.NBANK) do
-      if (u32 sm & (u32 1 << r)) != u32 0 then emit_vval_pack k b n ((ptr (const (env.VVal))) (ref (f.saved[r]))) env codec end
-    end
-    let fnl = env.proto_nloc(f.proto, env.INLOC)
-    for l in range(0, fnl) do emit_vval_pack k b n ((ptr (const (env.VVal))) (ref (f.loc[l]))) env codec end
-  end
   if codec.logical then
     var u8 nkf_res = u8 0
     for i in range(0, int (k.nkf)) do
@@ -716,23 +665,6 @@ fun emit_js_unpack d b n env codec = c.within do
     for j in range(1, int (d.last_nrets)) do d.ret[j] = emit_vval_unpack b n env codec end
   end
   for i in range(0, int (d.nksh)) do codec.get_ksh(b, n, ref (d.ksh[i])) end
-  for i in range(0, int (d.idepth)) do
-    let f = ref (d.istack[i])
-    for fld in IFRAME_HDR_FIELDS do
-      if fld.name == "proto" then codec.get_proto(b, n, f.proto)
-      else if fld.kind == "i8" then f[fld.name] = i8 (codec.get_b(b, n))
-      else if fld.kind == "u8" then f[fld.name] = codec.get_b(b, n)
-      else codec.get_m(b, n, f[fld.name]) end
-    end
-    f.clo = emit_vval_unpack b n env codec
-    let sm = codec.get_b(b, n)
-    for r in range(0, env.NBANK) do
-      if (u32 sm & (u32 1 << r)) != u32 0 then f.saved[r] = emit_vval_unpack b n env codec
-      else memset(ref (f.saved[r]), 0, sizeof (env.VVal)) end
-    end
-    let fnl = env.proto_nloc(f.proto, env.INLOC)
-    for l in range(0, fnl) do f.loc[l] = emit_vval_unpack b n env codec end
-  end
   for i in range(0, int (d.nkf)) do codec.get_kf(b, n, ref (d.kf[i])) end
   if int (d.nkf) < int (env.MAX_KFIELDS) then
     memset(ref (d.kf[int (d.nkf)]), 0, usize (int (env.MAX_KFIELDS) - int (d.nkf)) * sizeof (env.KField))
@@ -1188,7 +1120,6 @@ let JIT_SPEC = [
   emit_rec_op_blocks_vec = emit_rec_op_blocks_vec,
   SCALAR_UOPS = SCALAR_UOPS,
   JSTATE_HDR_FIELDS = JSTATE_HDR_FIELDS,
-  IFRAME_HDR_FIELDS = IFRAME_HDR_FIELDS,
   visit_vvals = visit_vvals,
   visit_vvals_pair = visit_vvals_pair,
   emit_js_pack = emit_js_pack,

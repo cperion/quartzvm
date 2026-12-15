@@ -47,7 +47,7 @@ fun emit_qbin () = c.within do
   raw.decl "extern const uint8_t qz_prelude_qbin_end[];"
 
   define QBIN_MAGIC          = lit(u32, "0x4E494251u")
-  define QBIN_VERSION        = 7
+  define QBIN_VERSION        = 8
   define QBIN_HYBRID         = 1
   define QBIN_STRICT         = 2
   define QBIN_FEAT_AVX2_FMA  = 4
