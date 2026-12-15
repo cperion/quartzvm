@@ -379,6 +379,7 @@ fun emit_ctx () = c.within do
     has_avx2 = int,
     last_ve = ptr VEntry,
     cur_proto = ptr Proto,
+    in_nontail_call = u8,
     rec_ve = ptr VEntry, rec_n = int, rec_vec_only = u8, rec_buf = arr RecOp REC_BUF_CAP,
     vec_entry = ptr u8, vec_ve = ptr VEntry, vec_b1_ve = ptr VEntry,
     compile_mode = u8, region_kind = u8,

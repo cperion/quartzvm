@@ -810,7 +810,7 @@ fun emit_emit () = c.within do
     let si = (ptr StubInfo) (jit_alloc (offsetof (StubInfo.snap) + plen))
     memset(si, 0, offsetof (StubInfo.snap))
     si.kind = u8 kind; si.has_js = u8 (js != null)
-    if kind == SK_EDGE and g_jit.cur_proto != null and g_jit.cur_proto.pe_gen > u8 0 and
+    if kind == SK_EDGE and g_jit.in_nontail_call == u8 0 and g_jit.cur_proto != null and g_jit.cur_proto.pe_gen > u8 0 and
        (js == null or js.proto == null or js.proto.nupv == u8 0) then
       si.aux2 = u8 1
     end
@@ -1770,7 +1770,7 @@ fun emit_edges () = c.within do
     let can_rev = loop_edge_can_tick_from(ve, g_jit.rec_ve, js, back)
     let is_vec = int ((ve.flags & u8 VE_IS_VEC) != u8 0)
     let is_fn  = int ((ve.flags & u8 VE_IS_ENTRY) != u8 0)
-    let from_fused = int (g_jit.cur_proto != null and g_jit.cur_proto.pe_gen > u8 0)
+    let from_fused = int (g_jit.in_nontail_call == u8 0 and g_jit.cur_proto != null and g_jit.cur_proto.pe_gen > u8 0)
     let use_cyc = int (ve.cycle_code != null and not (is_fn != 0 and from_fused != 0 and (ve.proto == null or ve.proto.nupv == u8 0)) and (is_fn != 0 or is_vec == 0 or back == 0))
     let run_dst = select(use_cyc != 0, ve.cycle_code, ve.code)
     -- If `ve` already has `cycle_code` and we're NOT recording a newly-waking arm closing back into `ve`, jump straight in!
@@ -1927,7 +1927,7 @@ fun emit_edges () = c.within do
     var JitState vjs = undef; js_unpack(ref vjs, ve.snap)
     let is_vec = int ((ve.flags & u8 VE_IS_VEC) != u8 0)
     let is_fn  = int ((ve.flags & u8 VE_IS_ENTRY) != u8 0)
-    let from_fused = int (g_jit.cur_proto != null and g_jit.cur_proto.pe_gen > u8 0)
+    let from_fused = int (g_jit.in_nontail_call == u8 0 and g_jit.cur_proto != null and g_jit.cur_proto.pe_gen > u8 0)
     let use_cyc = int (ve.cycle_code != null and not (is_fn != 0 and from_fused != 0 and (ve.proto == null or ve.proto.nupv == u8 0)) and (is_fn != 0 or is_vec == 0 or back == 0))
     let tc = select(use_cyc != 0, ve.cycle_code, ve.code)
     if needs_edge_reconcile(cur_js, ref vjs) == 0 then

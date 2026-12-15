@@ -911,7 +911,11 @@ fun emit_inline () = c.within do
     emit_postcall_continuation c after (int (q.shape_pure)) is_tail next (fun ep do
       if cr_reg >= 0 then tA (U1 UOP_CALL_CLO cr_reg) (lit(u64, "8ull") * u64 ep)
       else tile(UOP_CALL_STATIC, lit(u64, "8ull") * u64 ep, u64 0, u64 0, u64 0, u64 (uintptr clo)) end
-      bind_stub BAIL (new_stub(SK_ERR_STACK, js)); bind_edge (ref ek) TARGET; ubuf_flush ()
+      bind_stub BAIL (new_stub(SK_ERR_STACK, js))
+      g_jit.in_nontail_call = u8 1
+      bind_edge (ref ek) TARGET
+      g_jit.in_nontail_call = u8 0
+      ubuf_flush ()
     end)
   end
 

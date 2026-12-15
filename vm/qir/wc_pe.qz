@@ -1769,7 +1769,7 @@ fun emit_wc_pe () = c.within do
         if tgt_p != null and inl_depth < 8 then
           for m in range(1, cc.ncyc) do
             if cc.cyc_p[m] == tgt_p and cc.cyc_v[m] != null and na == int (tgt_p.nargs) and
-               int (dst_qb.nslots) + int (cc.cyc_v[m].nslots) < 280 then
+               int (dst_qb.nslots) + int (cc.cyc_v[m].nslots) < 64500 then
               match_m = m; break ()
             end
           end
@@ -1820,10 +1820,10 @@ fun emit_wc_pe () = c.within do
           tgt_p = (ptr Proto) ((as_ptr ObjClosure (cp[n.c])).proto)
         end
         var int match_m = -1
-        if n.flags <= u8 1 and tgt_p != null and inl_depth < 2 then
+        if n.flags <= u8 1 and tgt_p != null and inl_depth < 3 then
           for m in range(0, cc.ncyc) do
             if cc.cyc_p[m] == tgt_p and cc.cyc_v[m] != null and cc.cyc_splice_ok[m] != u8 0 and
-               int (n.b) == int (tgt_p.nargs) and int (dst_qb.nslots) + int (cc.cyc_v[m].nslots) < 280 then
+               int (n.b) == int (tgt_p.nargs) and int (dst_qb.nslots) + int (cc.cyc_v[m].nslots) < 64500 then
               match_m = m; break ()
             end
           end

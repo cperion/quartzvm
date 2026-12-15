@@ -17530,7 +17530,7 @@ static void wc_clone_cycle_range(WcCycCtx *cc, int src_idx, uint16_t base_sl, in
                       int match_m = -1;
                       if ((tgt_p != NULL) && (inl_depth < 8)) {
                         for (int i_1 = 1; i_1 < cc->ncyc; i_1++) {
-                          if ((cc->cyc_p[i_1] == tgt_p) && (cc->cyc_v[i_1] != NULL) && (na == (int)tgt_p->nargs) && (((int)dst_qb->nslots + (int)cc->cyc_v[i_1]->nslots) < 280)) {
+                          if ((cc->cyc_p[i_1] == tgt_p) && (cc->cyc_v[i_1] != NULL) && (na == (int)tgt_p->nargs) && (((int)dst_qb->nslots + (int)cc->cyc_v[i_1]->nslots) < 64500)) {
                             match_m = i_1;
                             break;
                           }
@@ -17590,9 +17590,9 @@ static void wc_clone_cycle_range(WcCycCtx *cc, int src_idx, uint16_t base_sl, in
                             }
                           }
                           int match_m = -1;
-                          if ((n->flags <= (uint8_t)1) && (tgt_p != NULL) && (inl_depth < 2)) {
+                          if ((n->flags <= (uint8_t)1) && (tgt_p != NULL) && (inl_depth < 3)) {
                             for (int i_1 = 0; i_1 < cc->ncyc; i_1++) {
-                              if ((cc->cyc_p[i_1] == tgt_p) && (cc->cyc_v[i_1] != NULL) && (cc->cyc_splice_ok[i_1] != (uint8_t)0) && ((int)n->b == (int)tgt_p->nargs) && (((int)dst_qb->nslots + (int)cc->cyc_v[i_1]->nslots) < 280)) {
+                              if ((cc->cyc_p[i_1] == tgt_p) && (cc->cyc_v[i_1] != NULL) && (cc->cyc_splice_ok[i_1] != (uint8_t)0) && ((int)n->b == (int)tgt_p->nargs) && (((int)dst_qb->nslots + (int)cc->cyc_v[i_1]->nslots) < 64500)) {
                                 match_m = i_1;
                                 break;
                               }

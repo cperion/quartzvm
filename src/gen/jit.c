@@ -681,6 +681,7 @@ typedef struct JitCtx {
   int has_avx2;
   VEntry *last_ve;
   Proto *cur_proto;
+  uint8_t in_nontail_call;
   VEntry *rec_ve;
   int rec_n;
   uint8_t rec_vec_only;
@@ -10124,7 +10125,7 @@ static StubInfo *new_stub(int kind, const JitState *js) {
   memset(si, 0, offsetof(StubInfo, snap));
   si->kind = (uint8_t)kind;
   si->has_js = (uint8_t)(js != NULL);
-  if ((kind == SK_EDGE) && (g_jit.cur_proto != NULL) && (g_jit.cur_proto->pe_gen > (uint8_t)0) && ((js == NULL) || (js->proto == NULL) || (js->proto->nupv == (uint8_t)0))) {
+  if ((kind == SK_EDGE) && (g_jit.in_nontail_call == (uint8_t)0) && (g_jit.cur_proto != NULL) && (g_jit.cur_proto->pe_gen > (uint8_t)0) && ((js == NULL) || (js->proto == NULL) || (js->proto->nupv == (uint8_t)0))) {
     si->aux2 = (uint8_t)1;
   }
   if (js != NULL) {
@@ -19662,7 +19663,7 @@ static void emit_edge_to_ve(JitState *js, VEntry *ve, int back) {
   int can_rev = loop_edge_can_tick_from(ve, g_jit.rec_ve, js, back);
   int is_vec = (int)((ve->flags & (uint8_t)VE_IS_VEC) != (uint8_t)0);
   int is_fn = (int)((ve->flags & (uint8_t)VE_IS_ENTRY) != (uint8_t)0);
-  int from_fused = (int)((g_jit.cur_proto != NULL) && (g_jit.cur_proto->pe_gen > (uint8_t)0));
+  int from_fused = (int)((g_jit.in_nontail_call == (uint8_t)0) && (g_jit.cur_proto != NULL) && (g_jit.cur_proto->pe_gen > (uint8_t)0));
   int use_cyc = (int)((ve->cycle_code != NULL) && !((is_fn != 0) && (from_fused != 0) && ((ve->proto == NULL) || (ve->proto->nupv == (uint8_t)0))) && ((is_fn != 0) || (is_vec == 0) || (back == 0)));
   uint8_t *run_dst = (use_cyc != 0) ? ve->cycle_code : ve->code;
   if ((ve->cycle_code != NULL) && ((can_rev == 0) || (g_jit.rec_ve == NULL))) {
@@ -19986,7 +19987,7 @@ static uint8_t *emit_edge_adapter_rec(const JitState *cur_js, VEntry *ve, int ba
   js_unpack(&vjs, ve->snap);
   int is_vec = (int)((ve->flags & (uint8_t)VE_IS_VEC) != (uint8_t)0);
   int is_fn = (int)((ve->flags & (uint8_t)VE_IS_ENTRY) != (uint8_t)0);
-  int from_fused = (int)((g_jit.cur_proto != NULL) && (g_jit.cur_proto->pe_gen > (uint8_t)0));
+  int from_fused = (int)((g_jit.in_nontail_call == (uint8_t)0) && (g_jit.cur_proto != NULL) && (g_jit.cur_proto->pe_gen > (uint8_t)0));
   int use_cyc = (int)((ve->cycle_code != NULL) && !((is_fn != 0) && (from_fused != 0) && ((ve->proto == NULL) || (ve->proto->nupv == (uint8_t)0))) && ((is_fn != 0) || (is_vec == 0) || (back == 0)));
   uint8_t *tc = (use_cyc != 0) ? ve->cycle_code : ve->code;
   if (needs_edge_reconcile(cur_js, &vjs) == 0) {
@@ -24086,6 +24087,7 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
       }
     }
   }
+  g_jit.in_nontail_call = (uint8_t)1;
   VEntry *ve = vlookup_entry(&ek);
   if (ve != NULL) {
     if ((&ek)->entry != (uint8_t)0) {
@@ -24367,6 +24369,7 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
       }
     }
   }
+  g_jit.in_nontail_call = (uint8_t)0;
   ubuf_flush();
   fp_clamp_hwm(js_1);
   if (tail_inl != 0) {
