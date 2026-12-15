@@ -648,27 +648,33 @@ fun emit_qir_lower () = c.within do
     end
   end
 
-  static fun ql_add_edge(ql: ptr QLower, a: int, b: int): void =
-    if a == b or a < 0 or b < 0 or a >= ql.nslots or b >= ql.nslots then return end
-    if ql.adj != null then
-      ql_bit_set(ql.adj, ql.words, a, b)
-      ql_bit_set(ql.adj, ql.words, b, a)
+  static fun ql_node_defs(ql: ptr (const QLower), nid: int, defs: ptr int): int =
+    let n = ref (ql.qb.nodes[nid])
+    let op = int (n.op)
+    let fl = int (qir_info[op].flags)
+    let ns = ql.nslots
+    var int nd = 0
+    if (fl & QF_WRITES_DST) != 0 and int (n.dst) < ns and ql_skip_alloc (ql.home_kind[n.dst]) == 0 then
+      defs[nd] = int (n.dst); nd = nd + 1
+    else if (fl & QF_DST_OPT) != 0 and n.dst != Q_NO_SLOT and int (n.dst) < ns and ql_skip_alloc (ql.home_kind[n.dst]) == 0 then
+      defs[nd] = int (n.dst); nd = nd + 1
+    else if (fl & QF_WRITES_MULTI) != 0 then
+      for k in range(0, int (n.flags)) do
+        let ds = int (n.dst) + k
+        if ds < ns and ql_skip_alloc (ql.home_kind[ds]) == 0 and nd < 9 then defs[nd] = ds; nd = nd + 1 end
+      end
     end
+    if (fl & QF_B_DST_OPT) != 0 and n.b != Q_NO_SLOT and int (n.b) < ns and ql_skip_alloc (ql.home_kind[n.b]) == 0 and nd < 9 then
+      defs[nd] = int (n.b); nd = nd + 1
+    end
+    nd
   end
 
-  static fun ql_slots_conflict(ql: ptr QLower, a: int, b: int): int =
-    if a == b then return 0 end
-    if ql.adj != null then
-      return ql_bit_get(ql.adj, ql.words, a, b)
-    end
-    let fa = ql.first_nid[a]; let la = ql.last_nid[a]
-    let fb = ql.first_nid[b]; let lb = ql.last_nid[b]
-    if fa < i32 0 or fb < i32 0 then return 0 end
-    int (la >= fb and lb >= fa)
-  end
-
+  -- Exact O(N * live) def-list + live-propagation register allocator (zero O(S^2) interference bitmatrix).
+  -- Two slots interfere iff both are in (params U live_in[0]) or one is live-out / co-defined at a def of the other.
+  -- Allocating in priority order (LOOP > PARAM > LOCAL, weighted by 10^depth) and propagating each chosen home
+  -- to `forbid_r`/`forbid_fp` of slots live at its defs yields exact interference for any slot count `ns`.
   static fun ql_regalloc(ql: ptr QLower): void =
-    let qb = ql.qb
     let nn = ql.nnodes
     let ns = ql.nslots
     let words = ql.words
@@ -676,11 +682,25 @@ fun emit_qir_lower () = c.within do
 
     ql_try_promote_stack ql
 
-    -- Determine which slots are actually live / needed (keep params, pin_fp, and non-stack used/defined slots)
     activity S0:
       var need = tmp U8s ns
+      var in_entry = tmp U8s ns
+      var forbid_r = tmp U8s ns
+      var forbid_fp = tmp U64s (ns * 4)
+      var def_head = tmp I32s ns
       need:resize_zero ns
-      for p in range(0, ql.nparams) do need[p] = u8 1 end
+      in_entry:resize_zero ns
+      forbid_r:resize_zero ns
+      forbid_fp:resize_zero (ns * 4)
+      def_head:resize_zero ns
+      for s in range(0, ns) do
+        def_head[s] = i32 (-1)
+        forbid_r[s] = ql.forbid[s]
+      end
+      for p in range(0, ql.nparams) do
+        need[p] = u8 1
+        in_entry[p] = u8 1
+      end
       for s in range(0, ns) do
         if ql_skip_alloc (ql.home_kind[s]) != 0 then continue () end
         if ql.pin_fp[s] != u8 0 or ql.use_cnt[s] > u32 0 then
@@ -688,95 +708,33 @@ fun emit_qir_lower () = c.within do
         end
       end
 
-      -- Slots live-in at node 0 are alive from entry (`first_nid = 0`) and interfere with params and each other
+      -- Mark slots live-in at entry (node 0)
       if nn > 0 then
         for w in range(0, words) do
           var u64 bits = ql.live_in[usize w]
-          var int b = 0
-          for bits != u64 0 and b < 64 do
-            if (bits & u64 1) != u64 0 then
-              let s = w * 64 + b
-              if s < ns and ql_skip_alloc (ql.home_kind[s]) == 0 then
-                ql.first_nid[s] = i32 0
-                if ql.last_nid[s] < i32 0 then ql.last_nid[s] = i32 0 end
-              end
+          for bits != u64 0 do
+            let b = raw.expr(int, "__builtin_ctzll(" .. bits._c .. ")")
+            bits = bits & (bits - u64 1)
+            let s = w * 64 + b
+            if s < ns and ql_skip_alloc (ql.home_kind[s]) == 0 then
+              in_entry[s] = u8 1
             end
-            bits = bits >> u64 1
-            b = b + 1
           end
         end
       end
 
-      -- Build exact interference bitmatrix (`ns <= 1024`)
-      if ql.adj != null then
-        for i in range(0, ql.nparams) do
-          for j in range(i + 1, ql.nparams) do ql_add_edge(ql, i, j) end
-        end
-        if nn > 0 then
-          for w in range(0, words) do
-            var u64 bits = ql.live_in[usize w]
-            var int b = 0
-            for bits != u64 0 and b < 64 do
-              if (bits & u64 1) != u64 0 then
-                let s = w * 64 + b
-                if s < ns and ql_skip_alloc (ql.home_kind[s]) == 0 then
-                  for p in range(0, ql.nparams) do ql_add_edge(ql, p, s) end
-                  for w2 in range(w, words) do
-                    var u64 b2v = ql.live_in[usize w2]
-                    var int b2 = 0
-                    for b2v != u64 0 and b2 < 64 do
-                      if (b2v & u64 1) != u64 0 then
-                        let s2 = w2 * 64 + b2
-                        if s2 > s and s2 < ns and ql_skip_alloc (ql.home_kind[s2]) == 0 then
-                          ql_add_edge(ql, s, s2)
-                        end
-                      end
-                      b2v = b2v >> u64 1
-                      b2 = b2 + 1
-                    end
-                  end
-                end
-              end
-              bits = bits >> u64 1
-              b = b + 1
-            end
-          end
-        end
-        for nid in range(0, nn) do
-          let n = ref (qb.nodes[nid])
-          let op = int (n.op)
-          let fl = int (qir_info[op].flags)
-          var (arr int 9) defs = zero
-          var int nd = 0
-          if (fl & QF_WRITES_DST) != 0 and int (n.dst) < ns and ql_skip_alloc (ql.home_kind[n.dst]) == 0 then
-            defs[nd] = int (n.dst); nd = nd + 1
-          else if (fl & QF_DST_OPT) != 0 and n.dst != Q_NO_SLOT and int (n.dst) < ns and ql_skip_alloc (ql.home_kind[n.dst]) == 0 then
-            defs[nd] = int (n.dst); nd = nd + 1
-          else if (fl & QF_WRITES_MULTI) != 0 then
-            for k in range(0, int (n.flags)) do
-              let ds = int (n.dst) + k
-              if ds < ns and ql_skip_alloc (ql.home_kind[ds]) == 0 and nd < 9 then defs[nd] = ds; nd = nd + 1 end
-            end
-          end
-          if (fl & QF_B_DST_OPT) != 0 and n.b != Q_NO_SLOT and int (n.b) < ns and ql_skip_alloc (ql.home_kind[n.b]) == 0 and nd < 9 then
-            defs[nd] = int (n.b); nd = nd + 1
-          end
-          for di in range(0, nd) do
-            let d = defs[di]
-            for dj in range(di + 1, nd) do ql_add_edge(ql, d, defs[dj]) end
-            for w in range(0, words) do
-              var u64 bits = ql.live_out[usize nid * usize words + usize w]
-              var int b = 0
-              for bits != u64 0 and b < 64 do
-                if (bits & u64 1) != u64 0 then
-                  let t = w * 64 + b
-                  if t < ns and t != d and ql_skip_alloc (ql.home_kind[t]) == 0 then ql_add_edge(ql, d, t) end
-                end
-                bits = bits >> u64 1
-                b = b + 1
-              end
-            end
-          end
+      -- Build per-slot def singly-linked list in one O(N) pass
+      var def_nids = tmp I32s (select(nn > 0, nn, 1))
+      var def_next = tmp I32s (select(nn > 0, nn, 1))
+      for nid in range(0, nn) do
+        var (arr int 9) defs = zero
+        let nd = ql_node_defs(ql, nid, defs)
+        for di in range(0, nd) do
+          let d = defs[di]
+          let e = int (def_nids.len)
+          def_nids:push (i32 nid)
+          def_next:push (def_head[d])
+          def_head[d] = i32 e
         end
       end
 
@@ -807,25 +765,44 @@ fun emit_qir_lower () = c.within do
         order[j + 1] = key
       end
 
-      var (arr int 8) max_fp_mark = zero
-      raw.stmt ("(void)" .. max_fp_mark._c .. ";")
       var int nfp_used = 0
-      var fp_busy = tmp U64s 4
-      fp_busy:resize_zero 4
+      var int entry_r_busy = 0
+      var (arr u64 4) entry_fp_busy = zero
+      var (arr u64 4) fp_busy = zero
 
       for idx in range(0, no) do
         let s = int (order[idx])
         var int chosen_reg = -1
         if ql.pin_fp[s] == u8 0 then
-          var int rbusy = int (ql.forbid[s])
-          for j in range(0, idx) do
-            let t = int (order[j])
-            if ql.home_kind[t] == u8 QH_REG and ql_slots_conflict(ql, s, t) != 0 then
-              rbusy = rbusy | (1 << int (ql.home_idx[t]))
+          var int rbusy = int (forbid_r[s])
+          if in_entry[s] != u8 0 then rbusy = rbusy | entry_r_busy end
+          var i32 e = def_head[s]
+          for e >= i32 0 do
+            let d = int (def_nids[int e])
+            var (arr int 9) defs = zero
+            let nd = ql_node_defs(ql, d, defs)
+            for di in range(0, nd) do
+              let t = defs[di]
+              if t != s and ql.home_kind[t] == u8 QH_REG and ql.home_idx[t] >= i32 0 then
+                rbusy = rbusy | (1 << int (ql.home_idx[t]))
+              end
             end
+            let row = usize d * usize words
+            for w in range(0, words) do
+              var u64 bits = ql.live_out[row + usize w]
+              for bits != u64 0 do
+                let b = raw.expr(int, "__builtin_ctzll(" .. bits._c .. ")")
+                bits = bits & (bits - u64 1)
+                let t = w * 64 + b
+                if t < ns and t != s and ql.home_kind[t] == u8 QH_REG and ql.home_idx[t] >= i32 0 then
+                  rbusy = rbusy | (1 << int (ql.home_idx[t]))
+                end
+              end
+            end
+            e = def_next[int e]
           end
           let cp = int (ql.coal[s])
-          if cp >= 0 and ql.home_kind[cp] == u8 QH_REG then
+          if cp >= 0 and ql.home_kind[cp] == u8 QH_REG and ql.home_idx[cp] >= i32 0 then
             let cr = int (ql.home_idx[cp])
             if (rbusy & (1 << cr)) == 0 then chosen_reg = cr end
           end
@@ -843,16 +820,60 @@ fun emit_qir_lower () = c.within do
         if chosen_reg >= 0 then
           ql.home_kind[s] = u8 QH_REG
           ql.home_idx[s] = i32 chosen_reg
-        else
-          for wi in range(0, 4) do fp_busy[wi] = u64 0 end
-          for j in range(0, idx) do
-            let t = int (order[j])
-            if ql.home_kind[t] == u8 QH_FP and ql_slots_conflict(ql, s, t) != 0 then
-              let fl = int (ql.home_idx[t])
-              if fl >= 0 and fl < 256 then
-                fp_busy[fl >> 6] = fp_busy[fl >> 6] | (lit(u64, "1ull") << u64 (fl & 63))
+          let rbit = u8 (1 << chosen_reg)
+          if in_entry[s] != u8 0 then entry_r_busy = entry_r_busy | int rbit end
+          var i32 e = def_head[s]
+          for e >= i32 0 do
+            let d = int (def_nids[int e])
+            var (arr int 9) defs = zero
+            let nd = ql_node_defs(ql, d, defs)
+            for di in range(0, nd) do
+              let u = defs[di]
+              if u != s then forbid_r[u] = forbid_r[u] | rbit end
+            end
+            let row = usize d * usize words
+            for w in range(0, words) do
+              var u64 bits = ql.live_out[row + usize w]
+              for bits != u64 0 do
+                let b = raw.expr(int, "__builtin_ctzll(" .. bits._c .. ")")
+                bits = bits & (bits - u64 1)
+                let u = w * 64 + b
+                if u < ns and u != s then forbid_r[u] = forbid_r[u] | rbit end
               end
             end
+            e = def_next[int e]
+          end
+        else
+          for wi in range(0, 4) do
+            fp_busy[wi] = forbid_fp[s * 4 + wi]
+            if in_entry[s] != u8 0 then fp_busy[wi] = fp_busy[wi] | entry_fp_busy[wi] end
+          end
+          var i32 e = def_head[s]
+          for e >= i32 0 do
+            let d = int (def_nids[int e])
+            var (arr int 9) defs = zero
+            let nd = ql_node_defs(ql, d, defs)
+            for di in range(0, nd) do
+              let t = defs[di]
+              if t != s and ql.home_kind[t] == u8 QH_FP and ql.home_idx[t] >= i32 0 then
+                let fl = int (ql.home_idx[t])
+                if fl < 256 then fp_busy[fl >> 6] = fp_busy[fl >> 6] | (lit(u64, "1ull") << u64 (fl & 63)) end
+              end
+            end
+            let row = usize d * usize words
+            for w in range(0, words) do
+              var u64 bits = ql.live_out[row + usize w]
+              for bits != u64 0 do
+                let b = raw.expr(int, "__builtin_ctzll(" .. bits._c .. ")")
+                bits = bits & (bits - u64 1)
+                let t = w * 64 + b
+                if t < ns and t != s and ql.home_kind[t] == u8 QH_FP and ql.home_idx[t] >= i32 0 then
+                  let fl = int (ql.home_idx[t])
+                  if fl < 256 then fp_busy[fl >> 6] = fp_busy[fl >> 6] | (lit(u64, "1ull") << u64 (fl & 63)) end
+                end
+              end
+            end
+            e = def_next[int e]
           end
           var int lslot = 0
           for lslot < int MAX_LOCALS do
@@ -866,6 +887,30 @@ fun emit_qir_lower () = c.within do
           ql.home_kind[s] = u8 QH_FP
           ql.home_idx[s] = i32 lslot
           if lslot + 1 > nfp_used then nfp_used = lslot + 1 end
+          let fw = lslot >> 6
+          let fb = lit(u64, "1ull") << u64 (lslot & 63)
+          if in_entry[s] != u8 0 then entry_fp_busy[fw] = entry_fp_busy[fw] | fb end
+          var i32 ep = def_head[s]
+          for ep >= i32 0 do
+            let d = int (def_nids[int ep])
+            var (arr int 9) defs = zero
+            let nd = ql_node_defs(ql, d, defs)
+            for di in range(0, nd) do
+              let u = defs[di]
+              if u != s then forbid_fp[u * 4 + fw] = forbid_fp[u * 4 + fw] | fb end
+            end
+            let row = usize d * usize words
+            for w in range(0, words) do
+              var u64 bits = ql.live_out[row + usize w]
+              for bits != u64 0 do
+                let b = raw.expr(int, "__builtin_ctzll(" .. bits._c .. ")")
+                bits = bits & (bits - u64 1)
+                let u = w * 64 + b
+                if u < ns and u != s then forbid_fp[u * 4 + fw] = forbid_fp[u * 4 + fw] | fb end
+              end
+            end
+            ep = def_next[int ep]
+          end
         end
       end
       ql.nlocals = nfp_used
@@ -1675,8 +1720,6 @@ fun emit_qir_lower () = c.within do
 
       var v_lin   = tmp U64s (select(nn > 0, nn * words, 1)); v_lin:resize_zero (select(nn > 0, nn * words, 1))
       var v_lout  = tmp U64s (select(nn > 0, nn * words, 1)); v_lout:resize_zero (select(nn > 0, nn * words, 1))
-      let adj_sz  = select(ns > 0 and ns <= 1024, ns * words, 0)
-      var v_adj   = tmp U64s (select(adj_sz > 0, adj_sz, 1)); v_adj:resize_zero (select(adj_sz > 0, adj_sz, 1))
       let svec_n  = select(ns > 0, ns, 1)
       var v_forb  = tmp U8s svec_n;  v_forb:resize_zero svec_n
       var v_pin   = tmp U8s svec_n;  v_pin:resize_zero svec_n
@@ -1698,7 +1741,7 @@ fun emit_qir_lower () = c.within do
       var v_unw   = tmp U16s (select(nn > 0, nn * unw_w, 1)); v_unw:resize_zero (select(nn > 0, nn * unw_w, 1))
 
       ql.live_in = v_lin.data; ql.live_out = v_lout.data
-      ql.adj = select(adj_sz > 0, v_adj.data, (ptr u64) null)
+      ql.adj = null
       ql.forbid = v_forb.data; ql.pin_fp = v_pin.data; ql.is_named = v_nm.data; ql.in_loop = v_inlp.data
       ql.def_cnt = v_dcnt.data; ql.use_cnt = v_ucnt.data; ql.def_nid = v_dnid.data; ql.use_nid = v_unid.data
       ql.first_nid = v_fnid.data; ql.last_nid = v_lnid.data; ql.weight = v_wt.data

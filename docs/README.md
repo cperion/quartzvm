@@ -24,6 +24,7 @@ QuartzVM is built around **one partial evaluator over QIR** (`vm/qir/pe.qz`), **
 
 - **[QIR_PE.md](architecture/QIR_PE.md)** — The complete architecture: unified `QIR -> QIR` partial evaluation, guarded plain-table loop-field promotion, Wordcode as a temporary registerization/placement boundary, `L(W)` Wordcode interpreter specialization, clean `H_0` Version-Tree Rebake, and N-tier curried tailcall / closure-cycle fusion (`nupv <= 16`).
 - **[QIR.md](architecture/QIR.md)** — QIR instruction set, SSA/slot representation, symbolic heap (`Constant | Dynamic | Ref`), analysis, and lowering to Wordcode.
+- **[TREE_REGALLOC.md](architecture/TREE_REGALLOC.md)** — Recursive 2-pass $O(N)$ tree register allocation generalizing Sethi-Ullman from the 3-slot eval stack to the full structured QIR tree (`Q_LOOP`, `Q_IF`, `Q_BLOCK`, Version Trees).
 - **[SPEC.md](architecture/SPEC.md)** — Normative QuartzVM & Quartz architecture specification (value representation, ABI, Wordcode opcodes, micro-op templates, and execution tiers).
 - **[GC.md](architecture/GC.md)** — Per-actor Immix mark-region collector and static `S0`/`S1` lexical scope-stack escape analysis & destination specialization.
 

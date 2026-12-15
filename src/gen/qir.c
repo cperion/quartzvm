@@ -809,8 +809,7 @@ static int op_is_stack_producer(int op);
 static int op_is_2op_consumer(int op);
 static int prev_emit_nid(QLower *ql, int nid);
 static void ql_try_promote_stack(QLower *ql);
-static void ql_add_edge(QLower *ql, int a, int b);
-static int ql_slots_conflict(QLower *ql, int a, int b);
+static int ql_node_defs(const QLower *ql, int nid, int *defs);
 static void ql_regalloc(QLower *ql);
 static void emit_push_val_const(int fid, Val v);
 static inline Val ql_lit_val(int lk);
@@ -1118,6 +1117,7 @@ static inline I32s I32s_new(int stk, int32_t cap);
 static inline U8s U8s_new(int stk, int32_t cap);
 static inline void I32s_resize_zero(I32s *g, int32_t n);
 static inline void U8s_resize_zero(U8s *g, int32_t n);
+static inline void I32s_push(I32s *g, int32_t v);
 static inline I64s I64s_new(int stk, int32_t cap);
 static inline void I64s_resize_zero(I64s *g, int32_t n);
 static inline U32s U32s_new(int stk, int32_t cap);
@@ -3481,35 +3481,39 @@ static void ql_try_promote_stack(QLower *ql) {
   cstk_rewind(1, mark);
 }
 
-static void ql_add_edge(QLower *ql, int a, int b) {
-  if ((a == b) || (a < 0) || (b < 0) || (a >= ql->nslots) || (b >= ql->nslots)) {
-    return;
+static int ql_node_defs(const QLower *ql, int nid, int *defs) {
+  QirNode *n = &ql->qb->nodes[nid];
+  int op = (int)n->op;
+  int fl = (int)qir_info[op].flags;
+  int ns = ql->nslots;
+  int nd = 0;
+  if (((fl & QF_WRITES_DST) != 0) && ((int)n->dst < ns) && (ql_skip_alloc(ql->home_kind[n->dst]) == 0)) {
+    defs[nd] = (int)n->dst;
+    nd = nd + 1;
+  } else {
+    if (((fl & QF_DST_OPT) != 0) && (n->dst != 65535) && ((int)n->dst < ns) && (ql_skip_alloc(ql->home_kind[n->dst]) == 0)) {
+      defs[nd] = (int)n->dst;
+      nd = nd + 1;
+    } else {
+      if ((fl & QF_WRITES_MULTI) != 0) {
+        for (int i = 0; i < (int)n->flags; i++) {
+          int ds = (int)n->dst + i;
+          if ((ds < ns) && (ql_skip_alloc(ql->home_kind[ds]) == 0) && (nd < 9)) {
+            defs[nd] = ds;
+            nd = nd + 1;
+          }
+        }
+      }
+    }
   }
-  if (ql->adj != NULL) {
-    ql_bit_set(ql->adj, ql->words, a, b);
-    ql_bit_set(ql->adj, ql->words, b, a);
+  if (((fl & QF_B_DST_OPT) != 0) && (n->b != 65535) && ((int)n->b < ns) && (ql_skip_alloc(ql->home_kind[n->b]) == 0) && (nd < 9)) {
+    defs[nd] = (int)n->b;
+    nd = nd + 1;
   }
-}
-
-static int ql_slots_conflict(QLower *ql, int a, int b) {
-  if (a == b) {
-    return 0;
-  }
-  if (ql->adj != NULL) {
-    return ql_bit_get(ql->adj, ql->words, a, b);
-  }
-  int32_t fa = ql->first_nid[a];
-  int32_t la = ql->last_nid[a];
-  int32_t fb = ql->first_nid[b];
-  int32_t lb = ql->last_nid[b];
-  if ((fa < (int32_t)0) || (fb < (int32_t)0)) {
-    return 0;
-  }
-  return (int)((la >= fb) && (lb >= fa));
+  return nd;
 }
 
 static void ql_regalloc(QLower *ql) {
-  QBuilder *qb = ql->qb;
   int nn = ql->nnodes;
   int ns = ql->nslots;
   int words = ql->words;
@@ -3520,9 +3524,22 @@ static void ql_regalloc(QLower *ql) {
   ql_try_promote_stack(ql);
   CStackMark mark = cstk_mark(1);
   U8s need = U8s_new(1, ns);
+  U8s in_entry = U8s_new(1, ns);
+  U8s forbid_r = U8s_new(1, ns);
+  U64s forbid_fp = U64s_new(1, ns * 4);
+  I32s def_head = I32s_new(1, ns);
   U8s_resize_zero(&need, (int32_t)ns);
+  U8s_resize_zero(&in_entry, (int32_t)ns);
+  U8s_resize_zero(&forbid_r, (int32_t)ns);
+  U64s_resize_zero(&forbid_fp, (int32_t)(ns * 4));
+  I32s_resize_zero(&def_head, (int32_t)ns);
+  for (int i = 0; i < ns; i++) {
+    def_head.data[i] = (int32_t)-1;
+    forbid_r.data[i] = ql->forbid[i];
+  }
   for (int i = 0; i < ql->nparams; i++) {
     need.data[i] = (uint8_t)1;
+    in_entry.data[i] = (uint8_t)1;
   }
   for (int i = 0; i < ns; i++) {
     if (ql_skip_alloc(ql->home_kind[i]) != 0) {
@@ -3535,109 +3552,27 @@ static void ql_regalloc(QLower *ql) {
   if (nn > 0) {
     for (int i = 0; i < words; i++) {
       uint64_t bits = ql->live_in[(size_t)i];
-      int b = 0;
-      while ((bits != (uint64_t)0) && (b < 64)) {
-        if ((bits & (uint64_t)1) != (uint64_t)0) {
-          int s = i * 64 + b;
-          if ((s < ns) && (ql_skip_alloc(ql->home_kind[s]) == 0)) {
-            ql->first_nid[s] = (int32_t)0;
-            if (ql->last_nid[s] < (int32_t)0) {
-              ql->last_nid[s] = (int32_t)0;
-            }
-          }
+      while (bits != (uint64_t)0) {
+        int b = __builtin_ctzll(bits);
+        bits = bits & (bits - (uint64_t)1);
+        int s = i * 64 + b;
+        if ((s < ns) && (ql_skip_alloc(ql->home_kind[s]) == 0)) {
+          in_entry.data[s] = (uint8_t)1;
         }
-        bits = bits >> (uint64_t)1;
-        b = b + 1;
       }
     }
   }
-  if (ql->adj != NULL) {
-    for (int i = 0; i < ql->nparams; i++) {
-      for (int i_1 = i + 1; i_1 < ql->nparams; i_1++) {
-        ql_add_edge(ql, i, i_1);
-      }
-    }
-    if (nn > 0) {
-      for (int i = 0; i < words; i++) {
-        uint64_t bits = ql->live_in[(size_t)i];
-        int b = 0;
-        while ((bits != (uint64_t)0) && (b < 64)) {
-          if ((bits & (uint64_t)1) != (uint64_t)0) {
-            int s = i * 64 + b;
-            if ((s < ns) && (ql_skip_alloc(ql->home_kind[s]) == 0)) {
-              for (int i_1 = 0; i_1 < ql->nparams; i_1++) {
-                ql_add_edge(ql, i_1, s);
-              }
-              for (int i_1 = i; i_1 < words; i_1++) {
-                uint64_t b2v = ql->live_in[(size_t)i_1];
-                int b2 = 0;
-                while ((b2v != (uint64_t)0) && (b2 < 64)) {
-                  if ((b2v & (uint64_t)1) != (uint64_t)0) {
-                    int s2 = i_1 * 64 + b2;
-                    if ((s2 > s) && (s2 < ns) && (ql_skip_alloc(ql->home_kind[s2]) == 0)) {
-                      ql_add_edge(ql, s, s2);
-                    }
-                  }
-                  b2v = b2v >> (uint64_t)1;
-                  b2 = b2 + 1;
-                }
-              }
-            }
-          }
-          bits = bits >> (uint64_t)1;
-          b = b + 1;
-        }
-      }
-    }
-    for (int i = 0; i < nn; i++) {
-      QirNode *n = &qb->nodes[i];
-      int op = (int)n->op;
-      int fl = (int)qir_info[op].flags;
-      int defs[9] = {0};
-      int nd = 0;
-      if (((fl & QF_WRITES_DST) != 0) && ((int)n->dst < ns) && (ql_skip_alloc(ql->home_kind[n->dst]) == 0)) {
-        defs[nd] = (int)n->dst;
-        nd = nd + 1;
-      } else {
-        if (((fl & QF_DST_OPT) != 0) && (n->dst != 65535) && ((int)n->dst < ns) && (ql_skip_alloc(ql->home_kind[n->dst]) == 0)) {
-          defs[nd] = (int)n->dst;
-          nd = nd + 1;
-        } else {
-          if ((fl & QF_WRITES_MULTI) != 0) {
-            for (int i_1 = 0; i_1 < (int)n->flags; i_1++) {
-              int ds = (int)n->dst + i_1;
-              if ((ds < ns) && (ql_skip_alloc(ql->home_kind[ds]) == 0) && (nd < 9)) {
-                defs[nd] = ds;
-                nd = nd + 1;
-              }
-            }
-          }
-        }
-      }
-      if (((fl & QF_B_DST_OPT) != 0) && (n->b != 65535) && ((int)n->b < ns) && (ql_skip_alloc(ql->home_kind[n->b]) == 0) && (nd < 9)) {
-        defs[nd] = (int)n->b;
-        nd = nd + 1;
-      }
-      for (int i_1 = 0; i_1 < nd; i_1++) {
-        int d = defs[i_1];
-        for (int i_2 = i_1 + 1; i_2 < nd; i_2++) {
-          ql_add_edge(ql, d, defs[i_2]);
-        }
-        for (int i_2 = 0; i_2 < words; i_2++) {
-          uint64_t bits = ql->live_out[(size_t)i * (size_t)words + (size_t)i_2];
-          int b = 0;
-          while ((bits != (uint64_t)0) && (b < 64)) {
-            if ((bits & (uint64_t)1) != (uint64_t)0) {
-              int t = i_2 * 64 + b;
-              if ((t < ns) && (t != d) && (ql_skip_alloc(ql->home_kind[t]) == 0)) {
-                ql_add_edge(ql, d, t);
-              }
-            }
-            bits = bits >> (uint64_t)1;
-            b = b + 1;
-          }
-        }
-      }
+  I32s def_nids = I32s_new(1, (nn > 0) ? nn : 1);
+  I32s def_next = I32s_new(1, (nn > 0) ? nn : 1);
+  for (int i = 0; i < nn; i++) {
+    int defs[9] = {0};
+    int nd = ql_node_defs(ql, i, defs);
+    for (int i_1 = 0; i_1 < nd; i_1++) {
+      int d = defs[i_1];
+      int e = (int)def_nids.len;
+      I32s_push(&def_nids, (int32_t)i);
+      I32s_push(&def_next, def_head.data[d]);
+      def_head.data[d] = (int32_t)e;
     }
   }
   I64s prio = I64s_new(1, ns);
@@ -3666,24 +3601,45 @@ static void ql_regalloc(QLower *ql) {
     }
     order.data[j + 1] = key;
   }
-  int max_fp_mark[8] = {0};
-  (void)max_fp_mark;
   int nfp_used = 0;
-  U64s fp_busy = U64s_new(1, 4);
-  U64s_resize_zero(&fp_busy, (int32_t)4);
+  int entry_r_busy = 0;
+  uint64_t entry_fp_busy[4] = {0};
+  uint64_t fp_busy[4] = {0};
   for (int i = 0; i < no; i++) {
     int s = (int)order.data[i];
     int chosen_reg = -1;
     if (ql->pin_fp[s] == (uint8_t)0) {
-      int rbusy = (int)ql->forbid[s];
-      for (int i_1 = 0; i_1 < i; i_1++) {
-        int t = (int)order.data[i_1];
-        if ((ql->home_kind[t] == (uint8_t)QH_REG) && (ql_slots_conflict(ql, s, t) != 0)) {
-          rbusy = rbusy | (1 << (int)ql->home_idx[t]);
+      int rbusy = (int)forbid_r.data[s];
+      if (in_entry.data[s] != (uint8_t)0) {
+        rbusy = rbusy | entry_r_busy;
+      }
+      int32_t e = def_head.data[s];
+      while (e >= (int32_t)0) {
+        int d = (int)def_nids.data[(int)e];
+        int defs[9] = {0};
+        int nd = ql_node_defs(ql, d, defs);
+        for (int i_1 = 0; i_1 < nd; i_1++) {
+          int t = defs[i_1];
+          if ((t != s) && (ql->home_kind[t] == (uint8_t)QH_REG) && (ql->home_idx[t] >= (int32_t)0)) {
+            rbusy = rbusy | (1 << (int)ql->home_idx[t]);
+          }
         }
+        size_t row = (size_t)d * (size_t)words;
+        for (int i_1 = 0; i_1 < words; i_1++) {
+          uint64_t bits = ql->live_out[row + (size_t)i_1];
+          while (bits != (uint64_t)0) {
+            int b = __builtin_ctzll(bits);
+            bits = bits & (bits - (uint64_t)1);
+            int t = i_1 * 64 + b;
+            if ((t < ns) && (t != s) && (ql->home_kind[t] == (uint8_t)QH_REG) && (ql->home_idx[t] >= (int32_t)0)) {
+              rbusy = rbusy | (1 << (int)ql->home_idx[t]);
+            }
+          }
+        }
+        e = def_next.data[(int)e];
       }
       int cp = (int)ql->coal[s];
-      if ((cp >= 0) && (ql->home_kind[cp] == (uint8_t)QH_REG)) {
+      if ((cp >= 0) && (ql->home_kind[cp] == (uint8_t)QH_REG) && (ql->home_idx[cp] >= (int32_t)0)) {
         int cr = (int)ql->home_idx[cp];
         if ((rbusy & (1 << cr)) == 0) {
           chosen_reg = cr;
@@ -3707,22 +3663,76 @@ static void ql_regalloc(QLower *ql) {
     if (chosen_reg >= 0) {
       ql->home_kind[s] = (uint8_t)QH_REG;
       ql->home_idx[s] = (int32_t)chosen_reg;
-    } else {
-      for (int i_1 = 0; i_1 < 4; i_1++) {
-        fp_busy.data[i_1] = (uint64_t)0;
+      uint8_t rbit = (uint8_t)(1 << chosen_reg);
+      if (in_entry.data[s] != (uint8_t)0) {
+        entry_r_busy = entry_r_busy | (int)rbit;
       }
-      for (int i_1 = 0; i_1 < i; i_1++) {
-        int t = (int)order.data[i_1];
-        if ((ql->home_kind[t] == (uint8_t)QH_FP) && (ql_slots_conflict(ql, s, t) != 0)) {
-          int fl = (int)ql->home_idx[t];
-          if ((fl >= 0) && (fl < 256)) {
-            fp_busy.data[fl >> 6] = fp_busy.data[fl >> 6] | (1ull << (uint64_t)(fl & 63));
+      int32_t e = def_head.data[s];
+      while (e >= (int32_t)0) {
+        int d = (int)def_nids.data[(int)e];
+        int defs[9] = {0};
+        int nd = ql_node_defs(ql, d, defs);
+        for (int i_1 = 0; i_1 < nd; i_1++) {
+          int u = defs[i_1];
+          if (u != s) {
+            forbid_r.data[u] = forbid_r.data[u] | rbit;
           }
         }
+        size_t row = (size_t)d * (size_t)words;
+        for (int i_1 = 0; i_1 < words; i_1++) {
+          uint64_t bits = ql->live_out[row + (size_t)i_1];
+          while (bits != (uint64_t)0) {
+            int b = __builtin_ctzll(bits);
+            bits = bits & (bits - (uint64_t)1);
+            int u = i_1 * 64 + b;
+            if ((u < ns) && (u != s)) {
+              forbid_r.data[u] = forbid_r.data[u] | rbit;
+            }
+          }
+        }
+        e = def_next.data[(int)e];
+      }
+    } else {
+      for (int i_1 = 0; i_1 < 4; i_1++) {
+        fp_busy[i_1] = forbid_fp.data[s * 4 + i_1];
+        if (in_entry.data[s] != (uint8_t)0) {
+          fp_busy[i_1] = fp_busy[i_1] | entry_fp_busy[i_1];
+        }
+      }
+      int32_t e = def_head.data[s];
+      while (e >= (int32_t)0) {
+        int d = (int)def_nids.data[(int)e];
+        int defs[9] = {0};
+        int nd = ql_node_defs(ql, d, defs);
+        for (int i_1 = 0; i_1 < nd; i_1++) {
+          int t = defs[i_1];
+          if ((t != s) && (ql->home_kind[t] == (uint8_t)QH_FP) && (ql->home_idx[t] >= (int32_t)0)) {
+            int fl = (int)ql->home_idx[t];
+            if (fl < 256) {
+              fp_busy[fl >> 6] = fp_busy[fl >> 6] | (1ull << (uint64_t)(fl & 63));
+            }
+          }
+        }
+        size_t row = (size_t)d * (size_t)words;
+        for (int i_1 = 0; i_1 < words; i_1++) {
+          uint64_t bits = ql->live_out[row + (size_t)i_1];
+          while (bits != (uint64_t)0) {
+            int b = __builtin_ctzll(bits);
+            bits = bits & (bits - (uint64_t)1);
+            int t = i_1 * 64 + b;
+            if ((t < ns) && (t != s) && (ql->home_kind[t] == (uint8_t)QH_FP) && (ql->home_idx[t] >= (int32_t)0)) {
+              int fl = (int)ql->home_idx[t];
+              if (fl < 256) {
+                fp_busy[fl >> 6] = fp_busy[fl >> 6] | (1ull << (uint64_t)(fl & 63));
+              }
+            }
+          }
+        }
+        e = def_next.data[(int)e];
       }
       int lslot = 0;
       while (lslot < (int)MAX_LOCALS) {
-        if ((fp_busy.data[lslot >> 6] & (1ull << (uint64_t)(lslot & 63))) == (uint64_t)0) {
+        if ((fp_busy[lslot >> 6] & (1ull << (uint64_t)(lslot & 63))) == (uint64_t)0) {
           break;
         }
         lslot = lslot + 1;
@@ -3739,6 +3749,36 @@ static void ql_regalloc(QLower *ql) {
       ql->home_idx[s] = (int32_t)lslot;
       if ((lslot + 1) > nfp_used) {
         nfp_used = lslot + 1;
+      }
+      int fw = lslot >> 6;
+      uint64_t fb = 1ull << (uint64_t)(lslot & 63);
+      if (in_entry.data[s] != (uint8_t)0) {
+        entry_fp_busy[fw] = entry_fp_busy[fw] | fb;
+      }
+      int32_t ep = def_head.data[s];
+      while (ep >= (int32_t)0) {
+        int d = (int)def_nids.data[(int)ep];
+        int defs[9] = {0};
+        int nd = ql_node_defs(ql, d, defs);
+        for (int i_1 = 0; i_1 < nd; i_1++) {
+          int u = defs[i_1];
+          if (u != s) {
+            forbid_fp.data[u * 4 + fw] = forbid_fp.data[u * 4 + fw] | fb;
+          }
+        }
+        size_t row = (size_t)d * (size_t)words;
+        for (int i_1 = 0; i_1 < words; i_1++) {
+          uint64_t bits = ql->live_out[row + (size_t)i_1];
+          while (bits != (uint64_t)0) {
+            int b = __builtin_ctzll(bits);
+            bits = bits & (bits - (uint64_t)1);
+            int u = i_1 * 64 + b;
+            if ((u < ns) && (u != s)) {
+              forbid_fp.data[u * 4 + fw] = forbid_fp.data[u * 4 + fw] | fb;
+            }
+          }
+        }
+        ep = def_next.data[(int)ep];
       }
     }
   }
@@ -4745,9 +4785,6 @@ Proto *qir_lower_qb(int fid, int nparams, QBuilder *qb, const uint8_t *is_named,
   U64s_resize_zero(&v_lin, (int32_t)((nn > 0) ? nn * words : 1));
   U64s v_lout = U64s_new(1, (nn > 0) ? nn * words : 1);
   U64s_resize_zero(&v_lout, (int32_t)((nn > 0) ? nn * words : 1));
-  int adj_sz = ((ns > 0) && (ns <= 1024)) ? ns * words : 0;
-  U64s v_adj = U64s_new(1, (adj_sz > 0) ? adj_sz : 1);
-  U64s_resize_zero(&v_adj, (int32_t)((adj_sz > 0) ? adj_sz : 1));
   int svec_n = (ns > 0) ? ns : 1;
   U8s v_forb = U8s_new(1, svec_n);
   U8s_resize_zero(&v_forb, (int32_t)svec_n);
@@ -4787,7 +4824,7 @@ Proto *qir_lower_qb(int fid, int nparams, QBuilder *qb, const uint8_t *is_named,
   U16s_resize_zero(&v_unw, (int32_t)((nn > 0) ? nn * 16 : 1));
   ql.live_in = v_lin.data;
   ql.live_out = v_lout.data;
-  ql.adj = (adj_sz > 0) ? v_adj.data : (uint64_t *)NULL;
+  ql.adj = NULL;
   ql.forbid = v_forb.data;
   ql.pin_fp = v_pin.data;
   ql.is_named = v_nm.data;
@@ -18474,6 +18511,14 @@ static inline void U8s_resize_zero(U8s *g, int32_t n) {
     memset(g->data + g->len, 0, (size_t)(n - g->len) * sizeof(uint8_t));
   }
   g->len = n;
+}
+
+static inline void I32s_push(I32s *g, int32_t v) {
+  if (__builtin_expect(!!(g->len == g->cap), 0)) {
+    I32s_grow(g, g->len + (int32_t)1);
+  }
+  g->data[g->len] = v;
+  g->len = g->len + (int32_t)1;
 }
 
 static inline I64s I64s_new(int stk, int32_t cap) {
