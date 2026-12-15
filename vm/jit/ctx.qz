@@ -79,7 +79,6 @@ fun emit_ctx () = c.within do
   ]
 
   define VF_FRESH         = 1
-  define VF_GREEN         = 2
 
   define QH_DEFAULT       = 0
   define QH_GROW_AUX      = 1
@@ -538,7 +537,6 @@ fun emit_ctx () = c.within do
   raw.decl "static void qbin_on_patch_site(const Site* s, const void* target);"
   raw.decl "static void qbin_on_stub_site(const StubInfo* si, const Site* s);"
   raw.decl "static void qbin_record_span(uintptr_t lo, uintptr_t hi);"
-  raw.decl "static int has_any_green(const JitState* js);"
   raw.decl "static void recount_phys(JitState* js);"
   raw.decl "static Site emit_jmp(const void* target);"
   raw.decl "static void stub_site(StubInfo* si, Site s);"

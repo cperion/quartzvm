@@ -59,7 +59,7 @@ fun prom_cap_test(n: int): int =
   s
 end
 
--- 3. Flat-pc Guest Bytecode VM (1-arg @.interpret pc and 2-arg @.interpret(code, pc))
+-- 3. Flat-pc Guest Bytecode VM (1-arg pc and 2-arg @.interpret(code, pc))
 -- Instruction encoding (4 ints per insn): [op, a, b, c]
 let OP_LOADI  = 1
 let OP_ADD    = 2
@@ -78,7 +78,6 @@ fun vm_run_1arg(raw_code, n: int): int =
   r[3] = 0
   var pc = 0
   for true do
-    pc = @.interpret pc
     let op = code[pc]
     let a  = code[pc + 1]
     let b  = code[pc + 2]
@@ -117,7 +116,6 @@ fun vm_run_2arg(code, n: int): int =
   r[3] = 0
   var pc = 0
   for true do
-    pc = @.interpret(code, pc)
     let op = code[pc]
     let a  = code[pc + 1]
     let b  = code[pc + 2]

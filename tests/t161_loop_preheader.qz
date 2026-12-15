@@ -2,11 +2,10 @@
 
 fun cond_vm(raw_code, regs, cond: bool, n: int): int =
   let code = @.freeze raw_code
-  var pc = @.interpret 0
+  var pc = 0
   var i = 0
   var acc = 0
   for true do
-    pc = @.interpret(code, pc)
     let op = code[pc]
     if op == 1 then
       if cond then
@@ -25,11 +24,10 @@ end
 
 fun grow_vm(raw_code, regs, n: int): int =
   let code = @.freeze raw_code
-  var pc = @.interpret 0
+  var pc = 0
   var i = 0
   var acc = 0
   for true do
-    pc = @.interpret(code, pc)
     let op = code[pc]
     if op == 1 then
       let v = regs[0] + 1

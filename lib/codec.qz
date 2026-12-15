@@ -177,7 +177,6 @@ fun codec_module () =
     var acc = nil             -- set by BEGIN, once `code` (and so the sink) is a constant
     var done = nil
     for true do
-      pc = @.interpret(code, pc)
       let sink = code[0]
       let op = code[pc]; let key = code[pc + 1]; let fi = code[pc + 3]
       if op == C_F64 then

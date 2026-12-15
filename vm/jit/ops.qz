@@ -204,9 +204,7 @@ fun emit_ops_helpers () = c.within do
         folded = prim_fold2(p, av0, bv, ref r)
       end
       if folded != 0 then
-        let keep_green = int (((js.v[a].flags & u8 VF_GREEN) != u8 0 or (b >= 0 and (js.v[b].flags & u8 VF_GREEN) != u8 0)) and is_int r)
         commit_dst_const(cx, dst_slot, pop_from, r)
-        if keep_green != 0 then js.v[dst_slot].flags = js.v[dst_slot].flags | u8 VF_GREEN end
         return
       end
     end
@@ -417,9 +415,7 @@ fun emit_ops_helpers () = c.within do
     var Val r = u64 0; var int done = 0
     var int skip_not_fold = select(p == PRIM_NOT and aconst0 != 0, int (has_meta_val av0 != 0), 0)
     if jit_nofacts == 0 and aconst0 != 0 and skip_not_fold == 0 and prim_fold1(p, av0, ref r) != 0 then
-      let keep_green = int ((js.v[a].flags & u8 VF_GREEN) != u8 0 and is_int r)
       set_vconst(cx, dst_slot, r)
-      if keep_green != 0 then js.v[dst_slot].flags = js.v[dst_slot].flags | u8 VF_GREEN end
       done = 1
     end
     var int ta = 0; var int force_gen = 0
@@ -902,11 +898,8 @@ fun emit_ops_helpers () = c.within do
   end
 
   static fun set_vconst_keep_green(c: ptr Ctx, slot: int, fv: Val, parent_flags: u8): void =
-    let keep = int ((parent_flags & u8 VF_GREEN) != u8 0 and (is_obj fv OBJ_GROW or is_obj fv OBJ_TABLE) and ((as_hdr fv).flags & u8 OF_SEALED) != u8 0)
+    void parent_flags
     set_vconst(c, slot, fv)
-    if keep != 0 then
-      c.js.v[slot].flags = c.js.v[slot].flags | u8 VF_GREEN
-    end
   end
 
   static fun getf(c: ptr Ctx, sym: u32, next: u32): void =
@@ -2303,47 +2296,22 @@ fun emit_ops_calls () = c.within do
   end
 
   static fun try_lower_meta_builtin(cx: ptr Ctx, q: ptr Proto, nargs: int, pop_callee: int, is_tail: int): int =
-    if q.cfunc == null then return 0 end
-    let is_prom = int (q.cfunc == vm_stable_builtin and nargs == 1)
-    let is_merge = int (q.cfunc == vm_interpret_builtin and (nargs == 1 or nargs == 2))
-    if is_prom == 0 and is_merge == 0 then return 0 end
+    if q.cfunc == null or q.cfunc != vm_stable_builtin or nargs != 1 then return 0 end
     let js = cx.js
     let can_spec = int (jit_nofacts == 0 and cx.force_generic == 0 and
                         is_unit_region() == 0 and qbin_is_recording() == 0)
-    var (arr Val 2) pvals = zero
-    var (arr int 2) need_prom = zero
-    if can_spec != 0 then
-      for k in range(0, nargs) do
-        if js.v[k].loc != u8 LOC_CONST then
-          var int pk = peek_val_boxed(cx, k, ref (pvals[k]))
-          if pk == 0 then defer_compile cx; return 1 end
-          if pk > 0 and jit_may_pin_val (pvals[k]) != 0 then need_prom[k] = 1 end
-        end
-      end
-      for k in range(0, nargs) do
-        let is_green_arg = is_merge
-        if need_prom[k] != 0 then
-          let pin = select(nargs == 2 and k == 0, reg_pin(js, 1), u32 0)
-          let orig_fp = select(js.v[k].loc == u8 LOC_FP, int (js.v[k].fp_slot), -1)
-          let r = to_box(cx, k, pin)
-          gc_pin_val (pvals[k])
-          emit_val_guard(cx, k, r, pvals[k], is_green_arg)
-          if orig_fp >= 0 then promote_fp_const(js, u8 orig_fp, pvals[k], is_green_arg) end
-        else if js.v[k].loc == u8 LOC_CONST and is_green_arg != 0 and jit_may_pin_val (js.v[k].kval) != 0 then
-          js.v[k].flags = js.v[k].flags | u8 VF_GREEN
-          g_jit.rec_vec_only = u8 0
-          if nargs == 2 and k == 0 then
-            let nloc = js_nloc js
-            for l in range(0, nloc) do
-              if js.loc[l].loc == u8 LOC_CONST and js.loc[l].kval == js.v[0].kval then
-                js.loc[l].flags = js.loc[l].flags | u8 VF_GREEN
-              end
-            end
-          end
-        end
+    if can_spec != 0 and js.v[0].loc != u8 LOC_CONST then
+      var Val pval = V_NIL
+      let pk = peek_val_boxed(cx, 0, ref pval)
+      if pk == 0 then defer_compile cx; return 1 end
+      if pk > 0 and jit_may_pin_val pval != 0 then
+        let orig_fp = select(js.v[0].loc == u8 LOC_FP, int (js.v[0].fp_slot), -1)
+        let r = to_box(cx, 0, u32 0)
+        gc_pin_val pval
+        emit_val_guard(cx, 0, r, pval, 0)
+        if orig_fp >= 0 then promote_fp_const(js, u8 orig_fp, pval, 0) end
       end
     end
-    if nargs == 2 then vassign(cx, 0, 1) end
     if pop_callee != 0 then pop_slot js end
     clear_vrets js; js.last_nrets = i8 1
     if is_tail != 0 then finish_tail_val(cx, 0) end

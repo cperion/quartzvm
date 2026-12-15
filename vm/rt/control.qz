@@ -389,12 +389,6 @@ c.unit control = do
     v
   end
 
-  export fun vm_interpret_builtin(a: ptr Val, n: int, r: ptr GcRoots): Val =
-    raw.stmt "(void)r;"
-    if n < 1 or n > 2 then vm_error "@.interpret expects 1 or 2 arguments" end
-    a[n - 1]
-  end
-
   export fun vm_stable_builtin(a: ptr Val, n: int, r: ptr GcRoots): Val =
     raw.stmt "(void)n; (void)r;"
     a[0]
@@ -416,7 +410,6 @@ c.unit control = do
     ]
     reg_builtins dot "@." [
       [ name = "freeze",      nargs = 1,   fn = vm_freeze_builtin,    world = true ],
-      [ name = "interpret",   nargs = 255, fn = vm_interpret_builtin, world = true ],
       [ name = "stable",      nargs = 1,   fn = vm_stable_builtin,    world = true ]
     ]
   end

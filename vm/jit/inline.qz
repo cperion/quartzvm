@@ -155,7 +155,7 @@ fun emit_inline () = c.within do
           let qn = proto_body_words q
           let has_loop = int (q.code != null and q.leader != null and q.ncode > u32 0 and memchr(q.leader, 2, usize (q.ncode)) != null)
           let thops = select(tail_f != 0, int (js.istack[int (js.idepth) - 1].tail_hops), 0)
-          let occ = select(has_any_green js != 0, u32 1, u32 ((inl_site_slot js)[0]) + u32 1)
+          let occ = u32 ((inl_site_slot js)[0]) + u32 1
           let eff_d = 2 * int (js.idepth) + (u32_log2 occ >> 1) + 2 * self_k + thops + 2 * int (has_loop != 0 and spec_f == 0)
           if eff_d < 12 and u64 qn * u64 (INLINE_FIB[eff_d]) <= u64 jit_inline_budget then
             res = 1
@@ -278,7 +278,7 @@ fun emit_inline () = c.within do
       end
     end
     let base_caller = extent js
-    if is_lazy() != 0 and has_any_green js == 0 and not (is_tail != 0 and P == q) then
+    if is_lazy() != 0 and not (is_tail != 0 and P == q) then
       let islot = inl_site_slot js
       if islot[0] < u8 255 then islot[0] = islot[0] + u8 1 end
     end
@@ -865,13 +865,10 @@ fun emit_inline () = c.within do
       let d = j
       let sv = select(self_first != 0 and j == 0, js.v[self_slot], js.v[j - self_first])
       if jit_nofacts == 0 and d < pcount and sv.loc == u8 LOC_CONST and
-         ((sv.flags & u8 VF_GREEN) != u8 0 or
-          (is_ptr (sv.kval) and ((as_hdr (sv.kval)).flags & u8 OF_SEALED) != u8 0)) and
+         (is_ptr (sv.kval) and ((as_hdr (sv.kval)).flags & u8 OF_SEALED) != u8 0) and
          jit_may_pin_val (sv.kval) != 0 then
         gc_pin_val (sv.kval)
-        var VVal gv = v_const (sv.kval)
-        if (sv.flags & u8 VF_GREEN) != u8 0 then gv.flags = u8 VF_GREEN end
-        vval_set(ref ek, ref (ek.v[d]), gv)
+        vval_set(ref ek, ref (ek.v[d]), v_const (sv.kval))
       else
         let mi = push_move d sv (int (jit_nofacts != 0))
         item_is_arg[mi] = u8 1

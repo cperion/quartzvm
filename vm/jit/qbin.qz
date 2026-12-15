@@ -902,8 +902,11 @@ fun emit_qbin () = c.within do
       put_val      = fun (b, n, v) do var QVal qv = qbin_intern_val v; qp_m(b, n, qv) end,
       put_grow_aux = fun (b, n, a) do var u32 ga = qbin_intern_grow_aux a; qp_m(b, n, ga) end,
       put_ksh      = fun (b, n, ks) do
-        var u32 kobj = qbin_intern_const_obj ((ptr ObjHeader) (uintptr (ks.obj)))
-        var u32 ksh = qbin_intern_shape (ks.shape)
+        let oh = (ptr ObjHeader) (uintptr (ks.obj))
+        var u32 kobj = qbin_intern_const_obj oh
+        var u32 ksh = u32 0
+        if oh.type == u8 OBJ_GROW then ksh = qbin_intern_grow_aux (ks.shape)
+        else ksh = qbin_intern_shape (ks.shape) end
         qp_m(b, n, kobj); qp_m(b, n, ksh)
       end,
       put_kf       = fun (b, n, kf) do
@@ -1688,9 +1691,16 @@ fun emit_qbin () = c.within do
       get_ksh = fun (b, n, ks) do
         var u32 ci = u32 0; var u32 si = u32 0
         qu_m(b, n, ci); qu_m(b, n, si)
-        if ci >= lt.nconsts or si >= lt.nshapes then return 0 end
-        ks.obj = u64 (uintptr (as_hdr (lt.consts[ci])))
-        ks.shape = lt.shapes[si]
+        if ci >= lt.nconsts then return 0 end
+        let oh = as_hdr (lt.consts[ci])
+        ks.obj = u64 (uintptr oh)
+        if oh.type == u8 OBJ_GROW then
+          if si >= lt.ngrow_aux then return 0 end
+          ks.shape = lt.grow_auxs[si]
+        else
+          if si >= lt.nshapes then return 0 end
+          ks.shape = lt.shapes[si]
+        end
       end,
       get_kf = fun (b, n, kf) do
         kf.reg = qu_b(b, n); kf.idx = qu_b(b, n); kf.tag = qu_b(b, n); kf.dst = qu_b(b, n)

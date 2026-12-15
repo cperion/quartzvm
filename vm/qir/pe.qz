@@ -3460,12 +3460,10 @@ fun emit_qir_pe () = c.within do
   static fun pe_call_cfunc(fr: ptr QPeFrame, q: ptr Proto, args: ptr QPeSymVal, nargs: int, is_tail: int, call_nid: u32): QPeSymVal =
     g_pe.last_nrets = i8 1; g_pe.last_nrets_dyn = u8 0
     let emit_tail = int (is_tail != 0 and fr.inlined == 0)
-    -- Green promotion intrinsics `@.interpret` / `@.stable`
-    if q.cfunc == vm_interpret_builtin or q.cfunc == vm_stable_builtin then
-      let vidx = select(q.cfunc == vm_interpret_builtin and nargs == 2, 1, 0)
-      if args[vidx].kind == u8 QSV_CONST then
-        var QPeSymVal r = args[vidx]
-        if q.cfunc == vm_interpret_builtin then r.green = u8 1 end
+    -- Value specialization intrinsic `@.stable`
+    if q.cfunc == vm_stable_builtin then
+      if nargs >= 1 and args[0].kind == u8 QSV_CONST then
+        var QPeSymVal r = args[0]
         if is_tail != 0 then
           if emit_tail != 0 then
             let rsl = pe_demand_sv(fr, ref r)
@@ -3478,7 +3476,7 @@ fun emit_qir_pe () = c.within do
         end
         return r
       end
-      -- Else emit residual builtin call (`@.interpret` has nargs == 255 -> must use Q_CALL/Q_TAIL, not Q_CALL_S!)
+      -- Else emit residual builtin call
       let qb = fr.out_qb
       var (arr u16 8) aslots = zero
       for k in range(0, nargs) do aslots[k] = pe_demand_sv(fr, ref (args[k])) end

@@ -1,4 +1,4 @@
--- examples/lua55_meta.qz — Metatraced Lua 5.5.1 Bytecode VM (@.freeze + @.interpret + @.stable)
+-- examples/lua55_meta.qz — Metatraced Lua 5.5.1 Bytecode VM (@.freeze + + @.stable)
 --
 -- Decodes official Lua 5.5.1 `.luac` binary chunks into frozen stride-5 wordcode
 -- tables (`@.freeze`) and runs a single flat dispatch loop keyed by `@.interpret(proto, pc)`:
@@ -6,7 +6,7 @@
 --   - `Version Cycles` compile hot Lua loops straight to native code (Tier 0) or
 --     specialized micro-ops (Tier 1 `--tier=interp`).
 --   - `reg0..reg4` pin Lua registers `R[0..4]` in host x86-64 GPRs/XMMs (`LOC_REG`),
---     green-specialized guest calls (`exec_loop(sub_p, @.interpret 0, ...)`)
+--     green-specialized guest calls (`exec_loop(sub_p, 0, ...)`)
 --     compile via Stage 2 Version Function Regions (`VE_FUNC_LEAF | VE_FUNC_PURE`
 --     leaf-splicing into loops, 1-level self-recursion unrolling, and frame
 --     compaction), and `exec_cold` handles general dynamic calls on demand.
@@ -1010,7 +1010,7 @@ fun exec_cold(proto, pc, reg0, reg1, reg2, reg3, reg4, st) =
   end
 
   let R2 = st.R
-  return exec_loop(cur_proto, cur_pc, R2[0], R2[1], R2[2], st.upvs, @.interpret false, st)
+  return exec_loop(cur_proto, cur_pc, R2[0], R2[1], R2[2], st.upvs, false, st)
 end
 
 fun call_cold(proto, pc, reg0, reg1, reg2, reg3, reg4, upvs, fast_frame, st) =
@@ -1035,9 +1035,9 @@ fun call_cold(proto, pc, reg0, reg1, reg2, reg3, reg4, upvs, fast_frame, st) =
 end
 
 fun exec_loop(proto_in, pc_in, reg0_in, reg1_in, reg2_in, upvs_in, fast_in, st) =
-  var proto       = @.interpret proto_in
-  var pc          = @.interpret pc_in
-  let fast_frame  = @.interpret fast_in
+  var proto       = proto_in
+  var pc          = pc_in
+  let fast_frame  = fast_in
   var reg0        = reg0_in
   var reg1        = reg1_in
   var reg2        = reg2_in
@@ -1047,7 +1047,6 @@ fun exec_loop(proto_in, pc_in, reg0_in, reg1_in, reg2_in, upvs_in, fast_in, st) 
   var bail        = false
 
   for not bail do
-    pc = @.interpret(proto, pc)
     let op = proto.code[pc]
 
     if op == 0 then                          -- MOVE
@@ -1345,7 +1344,7 @@ fun exec_loop(proto_in, pc_in, reg0_in, reg1_in, reg2_in, upvs_in, fast_in, st) 
           if callee is table then
             let cp = callee.proto
             if cp != nil then
-              let sub_p = @.interpret cp
+              let sub_p = cp
               let np = sub_p.numparams
               if c == 2 and nargs <= np and np <= 3 and sub_p.maxstack <= 5 and (sub_p.flag & 3) == 0 and (fast_frame or st.cur_open == nil) then
                 var c0 = nil
@@ -1364,8 +1363,8 @@ fun exec_loop(proto_in, pc_in, reg0_in, reg1_in, reg2_in, upvs_in, fast_in, st) 
                   c2 = if i2 == 0 then reg0 else if i2 == 1 then reg1 else if i2 == 2 then reg2 else if i2 == 3 then reg3 else if i2 == 4 then reg4 else st.R[i2] end
                 end
                 -- Green-specialized host recursion (`CALL_STATIC` / native `ret`, zero `st` traffic)
-                let cal_upvs = if sub_p.nupv > 0 and not sub_p.has_setupval then @.interpret (callee.upvs) else callee.upvs end
-                let rv = exec_loop(sub_p, @.interpret 0, c0, c1, c2, cal_upvs, @.interpret true, st)
+                let cal_upvs = if sub_p.nupv > 0 and not sub_p.has_setupval then (callee.upvs) else callee.upvs end
+                let rv = exec_loop(sub_p, 0, c0, c1, c2, cal_upvs, true, st)
                 if a == 0 then reg0 = rv else if a == 1 then reg1 = rv else if a == 2 then reg2 = rv else if a == 3 then reg3 = rv else if a == 4 then reg4 = rv else let fR = ensure_frame_R st; fR[a] = rv end
                 pc = pc + STRIDE
               else
@@ -1410,7 +1409,7 @@ fun exec_loop(proto_in, pc_in, reg0_in, reg1_in, reg2_in, upvs_in, fast_in, st) 
                   st.cur_open = nil
                   st.cur_varg = nil
                   proto = sub_p
-                  pc    = @.interpret 0
+                  pc    = 0
                   reg0  = c0
                   reg1  = c1
                   reg2  = c2
@@ -1495,7 +1494,7 @@ fun exec_loop(proto_in, pc_in, reg0_in, reg1_in, reg2_in, upvs_in, fast_in, st) 
         fast = nargs <= np and np <= 3 and cp.maxstack <= 5 and (cp.flag & 3) == 0
       end
       if fast then
-        let sub_p = @.interpret (callee.proto)
+        let sub_p = (callee.proto)
         let np = sub_p.numparams
         var c0 = nil
         var c1 = nil
@@ -1515,7 +1514,7 @@ fun exec_loop(proto_in, pc_in, reg0_in, reg1_in, reg2_in, upvs_in, fast_in, st) 
         upvs = callee.upvs
         if not fast_frame then st.upvs = upvs end
         proto = sub_p
-        pc    = @.interpret 0
+        pc    = 0
         reg0 = c0
         reg1 = c1
         reg2 = c2
@@ -1560,7 +1559,7 @@ fun exec_closure(root_clo, env, entry_args) =
     f_pc = grow.i32 64, f_reta = grow.i32 64, f_retc = grow.i32 64,
     f_open = grow.val 64, f_varg = grow.val 64
   ]
-  exec_loop(@.interpret proto, @.interpret 0, R[0], R[1], R[2], root_clo.upvs, @.interpret false, st)
+  exec_loop(proto, 0, R[0], R[1], R[2], root_clo.upvs, false, st)
 end
 
 -- ============================================================================

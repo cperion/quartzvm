@@ -169,7 +169,7 @@ fun emit_sbbv () = c.within do
           align_code(g_jit.ecur, deref (g_jit.eend))
         end
         let start = deref (g_jit.ecur)
-        if sjs.entry == u8 0 and has_any_green (ref sjs) == 0 and int (nv[0]) >= jit_cap then
+        if sjs.entry == u8 0 and int (nv[0]) >= jit_cap then
           var Ctx wc = zero; wc.js = ref sjs
           widen_generic (ref wc); normalize (ref sjs); g_jit.st.generic = g_jit.st.generic + u64 1
           let ve = vlookup_entry (ref sjs)
@@ -186,7 +186,7 @@ fun emit_sbbv () = c.within do
           target = start
         else
           void (vinsert_entry(ref sjs, start))
-          if has_any_green (ref sjs) == 0 and nv[0] < u8 255 then nv[0] = nv[0] + u8 1 end
+          if nv[0] < u8 255 then nv[0] = nv[0] + u8 1 end
           g_jit.st.sbbv_blocks = g_jit.st.sbbv_blocks + u64 1
           compile(ref sjs, null, null, null, 0)
           ubuf_flush ()

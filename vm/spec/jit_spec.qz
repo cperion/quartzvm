@@ -47,7 +47,6 @@ let JIT_GLOBALS = [
   [ "str_at_eq",   ABI.T_BuiltinFn ],         -- `string`'s @eq / @ne: inline compares (string_cmp)
   [ "str_at_ne",   ABI.T_BuiltinFn ],
   [ "vm_freeze_builtin",    ABI.T_BuiltinFn ],
-  [ "vm_interpret_builtin", ABI.T_BuiltinFn ],
   [ "vm_stable_builtin",   ABI.T_BuiltinFn ]
 ]
 
@@ -563,7 +562,7 @@ end
 fun emit_vval_pack k b n vp env codec = c.within do
   codec.put_b(b, n, vp.loc)
   switch (int (vp.loc)):
-    case(env.LOC_CONST) do codec.put_val(b, n, vp.kval); codec.put_b(b, n, vp.flags & u8 (env.VF_GREEN)) end
+    case(env.LOC_CONST) do codec.put_val(b, n, vp.kval); codec.put_b(b, n, u8 0) end
     case(env.LOC_VVIEW) do
       if codec.logical then
         let r = int (vp.reg)

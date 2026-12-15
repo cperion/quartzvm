@@ -1,4 +1,4 @@
--- t162: Polyvariant green-argument host call specialization (@.interpret at CALL_STATIC / TAILCALL_STATIC)
+-- t162: Polyvariant green-argument host call specialization (at CALL_STATIC / TAILCALL_STATIC)
 
 let OP_LT_J  = 1   -- if r0 < a then pc = b else pc = pc + 3
 let OP_SUBI  = 2   -- push (r0 - a)
@@ -24,14 +24,13 @@ fun mk_prog(fns_list) =
 end
 
 fun exec_vm(fns, fn_in, pc_in, arg0) =
-  let fn = @.interpret fn_in
-  var pc = @.interpret pc_in
+  let fn = fn_in
+  var pc = pc_in
   var r0 = arg0
   var s0 = 0
   var s1 = 0
   var sp = 0
   for true do
-    pc = @.interpret(fn, pc)
     let code = fn.code
     let op = code[pc]
     let a  = code[pc + 1]
@@ -49,7 +48,7 @@ fun exec_vm(fns, fn_in, pc_in, arg0) =
       sp = sp - 1
       let av = if sp == 0 then s0 else s1 end
       let sub = fns[a]
-      let rv = exec_vm(fns, @.interpret sub, @.interpret 0, av)
+      let rv = exec_vm(fns, sub, 0, av)
       if sp == 0 then s0 = rv else s1 = rv end
       sp = sp + 1
       pc = pc + 3
@@ -57,7 +56,7 @@ fun exec_vm(fns, fn_in, pc_in, arg0) =
       sp = sp - 1
       let av = if sp == 0 then s0 else s1 end
       let sub = fns[a]
-      return exec_vm(fns, @.interpret sub, @.interpret 0, av)
+      return exec_vm(fns, sub, 0, av)
     else if op == OP_ADD then
       let sum = s0 + s1
       s0 = sum
@@ -73,7 +72,7 @@ end
 
 -- Mixed green constant + int + dbl + table shape
 fun mix_step(op, x: int, y: dbl, cfg) =
-  let gop = @.interpret op
+  let gop = op
   if gop == 1 then int (dbl (x * cfg.scale) + y)
   else if gop == 2 then int (dbl (x + cfg.bias) * y)
   else 0 end
@@ -83,8 +82,8 @@ fun mix_driver(n: int, cfg) =
   var acc = 0
   var i = 0
   for i < n do
-    let a = mix_step(@.interpret 1, i, 2.5, cfg)
-    let b = mix_step(@.interpret 2, i, 1.5, cfg)
+    let a = mix_step(1, i, 2.5, cfg)
+    let b = mix_step(2, i, 1.5, cfg)
     acc = acc + a + b
     i = i + 1
   end
@@ -121,10 +120,10 @@ let p_mut = mk_prog [
   ]
 ]
 
-print (exec_vm(p_fib, @.interpret (p_fib[0]), @.interpret 0, 20))
-print (exec_vm(p_mut, @.interpret (p_mut[0]), @.interpret 0, 100))
-print (exec_vm(p_mut, @.interpret (p_mut[1]), @.interpret 0, 99))
-print (exec_vm(p_mut, @.interpret (p_mut[0]), @.interpret 0, 17))
+print (exec_vm(p_fib, (p_fib[0]), 0, 20))
+print (exec_vm(p_mut, (p_mut[0]), 0, 100))
+print (exec_vm(p_mut, (p_mut[1]), 0, 99))
+print (exec_vm(p_mut, (p_mut[0]), 0, 17))
 
 let cfg = [ scale = 3, bias = 5 ]
 print (mix_driver(100, cfg))

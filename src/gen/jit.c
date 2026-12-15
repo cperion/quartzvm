@@ -220,7 +220,6 @@ typedef enum {
 } ConvKind;
 
 #define VF_FRESH 1
-#define VF_GREEN 2
 #define QH_DEFAULT 0
 #define QH_GROW_AUX 1
 #define QH_NONE 2
@@ -1879,7 +1878,6 @@ static void recount_phys(JitState *js);
 static void verify_js(JitState *js, const char *where);
 static inline int jit_may_trust_obj(const ObjHeader *h);
 static inline int jit_may_fold(void);
-static int has_any_green(const JitState *js);
 static inline int jit_may_speculate(const Ctx *cx);
 static inline int obj_hdr_to_tag(const ObjHeader *h);
 static inline int peek_val_tag(Val pv, int is_p);
@@ -2352,7 +2350,6 @@ static void qbin_on_emit_jit(const uint8_t* dst, int id, const uint64_t* hv, uin
 static void qbin_on_patch_site(const Site* s, const void* target);
 static void qbin_on_stub_site(const StubInfo* si, const Site* s);
 static void qbin_record_span(uintptr_t lo, uintptr_t hi);
-static int has_any_green(const JitState* js);
 static void recount_phys(JitState* js);
 static Site emit_jmp(const void* target);
 static void stub_site(StubInfo* si, Site s);
@@ -3864,7 +3861,7 @@ static size_t js_pack_raw(const JitState *k, uint8_t *b) {
         if ((n + (size_t)1) > (size_t)JS_SCRATCH_CAP) {
           fatal("js snapshot buffer overflow");
         }
-        b[n] = (uint8_t)(((const VVal *)&k->v[i])->flags & (uint8_t)VF_GREEN);
+        b[n] = (uint8_t)(uint8_t)0;
         n = n + (size_t)1;
         break;
       }
@@ -4043,7 +4040,7 @@ static size_t js_pack_raw(const JitState *k, uint8_t *b) {
       if ((n + (size_t)1) > (size_t)JS_SCRATCH_CAP) {
         fatal("js snapshot buffer overflow");
       }
-      b[n] = (uint8_t)(((const VVal *)&k->clo)->flags & (uint8_t)VF_GREEN);
+      b[n] = (uint8_t)(uint8_t)0;
       n = n + (size_t)1;
       break;
     }
@@ -4224,7 +4221,7 @@ static size_t js_pack_raw(const JitState *k, uint8_t *b) {
           if ((n + (size_t)1) > (size_t)JS_SCRATCH_CAP) {
             fatal("js snapshot buffer overflow");
           }
-          b[n] = (uint8_t)(((const VVal *)&k->loc[i])->flags & (uint8_t)VF_GREEN);
+          b[n] = (uint8_t)(uint8_t)0;
           n = n + (size_t)1;
           break;
         }
@@ -4406,7 +4403,7 @@ static size_t js_pack_raw(const JitState *k, uint8_t *b) {
           if ((n + (size_t)1) > (size_t)JS_SCRATCH_CAP) {
             fatal("js snapshot buffer overflow");
           }
-          b[n] = (uint8_t)(((const VVal *)&k->ret[i])->flags & (uint8_t)VF_GREEN);
+          b[n] = (uint8_t)(uint8_t)0;
           n = n + (size_t)1;
           break;
         }
@@ -4635,7 +4632,7 @@ static size_t js_pack_raw(const JitState *k, uint8_t *b) {
         if ((n + (size_t)1) > (size_t)JS_SCRATCH_CAP) {
           fatal("js snapshot buffer overflow");
         }
-        b[n] = (uint8_t)(((const VVal *)&f->clo)->flags & (uint8_t)VF_GREEN);
+        b[n] = (uint8_t)(uint8_t)0;
         n = n + (size_t)1;
         break;
       }
@@ -4826,7 +4823,7 @@ static size_t js_pack_raw(const JitState *k, uint8_t *b) {
             if ((n + (size_t)1) > (size_t)JS_SCRATCH_CAP) {
               fatal("js snapshot buffer overflow");
             }
-            b[n] = (uint8_t)(((const VVal *)&f->saved[i_1])->flags & (uint8_t)VF_GREEN);
+            b[n] = (uint8_t)(uint8_t)0;
             n = n + (size_t)1;
             break;
           }
@@ -5008,7 +5005,7 @@ static size_t js_pack_raw(const JitState *k, uint8_t *b) {
           if ((n + (size_t)1) > (size_t)JS_SCRATCH_CAP) {
             fatal("js snapshot buffer overflow");
           }
-          b[n] = (uint8_t)(((const VVal *)&f->loc[i_1])->flags & (uint8_t)VF_GREEN);
+          b[n] = (uint8_t)(uint8_t)0;
           n = n + (size_t)1;
           break;
         }
@@ -6231,7 +6228,7 @@ static size_t ser_logical(const JitState *k, uint8_t *b) {
         if ((n + (size_t)1) > (size_t)JS_SCRATCH_CAP) {
           fatal("js snapshot buffer overflow");
         }
-        b[n] = (uint8_t)(((const VVal *)&k->v[i])->flags & (uint8_t)VF_GREEN);
+        b[n] = (uint8_t)(uint8_t)0;
         n = n + (size_t)1;
         break;
       }
@@ -6577,7 +6574,7 @@ static size_t ser_logical(const JitState *k, uint8_t *b) {
       if ((n + (size_t)1) > (size_t)JS_SCRATCH_CAP) {
         fatal("js snapshot buffer overflow");
       }
-      b[n] = (uint8_t)(((const VVal *)&k->clo)->flags & (uint8_t)VF_GREEN);
+      b[n] = (uint8_t)(uint8_t)0;
       n = n + (size_t)1;
       break;
     }
@@ -6925,7 +6922,7 @@ static size_t ser_logical(const JitState *k, uint8_t *b) {
           if ((n + (size_t)1) > (size_t)JS_SCRATCH_CAP) {
             fatal("js snapshot buffer overflow");
           }
-          b[n] = (uint8_t)(((const VVal *)&k->loc[i])->flags & (uint8_t)VF_GREEN);
+          b[n] = (uint8_t)(uint8_t)0;
           n = n + (size_t)1;
           break;
         }
@@ -7279,7 +7276,7 @@ static size_t ser_logical(const JitState *k, uint8_t *b) {
           if ((n + (size_t)1) > (size_t)JS_SCRATCH_CAP) {
             fatal("js snapshot buffer overflow");
           }
-          b[n] = (uint8_t)(((const VVal *)&k->ret[i])->flags & (uint8_t)VF_GREEN);
+          b[n] = (uint8_t)(uint8_t)0;
           n = n + (size_t)1;
           break;
         }
@@ -7675,7 +7672,7 @@ static size_t ser_logical(const JitState *k, uint8_t *b) {
         if ((n + (size_t)1) > (size_t)JS_SCRATCH_CAP) {
           fatal("js snapshot buffer overflow");
         }
-        b[n] = (uint8_t)(((const VVal *)&f->clo)->flags & (uint8_t)VF_GREEN);
+        b[n] = (uint8_t)(uint8_t)0;
         n = n + (size_t)1;
         break;
       }
@@ -8033,7 +8030,7 @@ static size_t ser_logical(const JitState *k, uint8_t *b) {
             if ((n + (size_t)1) > (size_t)JS_SCRATCH_CAP) {
               fatal("js snapshot buffer overflow");
             }
-            b[n] = (uint8_t)(((const VVal *)&f->saved[i_1])->flags & (uint8_t)VF_GREEN);
+            b[n] = (uint8_t)(uint8_t)0;
             n = n + (size_t)1;
             break;
           }
@@ -8382,7 +8379,7 @@ static size_t ser_logical(const JitState *k, uint8_t *b) {
           if ((n + (size_t)1) > (size_t)JS_SCRATCH_CAP) {
             fatal("js snapshot buffer overflow");
           }
-          b[n] = (uint8_t)(((const VVal *)&f->loc[i_1])->flags & (uint8_t)VF_GREEN);
+          b[n] = (uint8_t)(uint8_t)0;
           n = n + (size_t)1;
           break;
         }
@@ -8833,7 +8830,7 @@ static int qpe_collect_hdr_ins(const Proto *p, uint32_t hdr_pc, uint8_t *in_kind
 }
 
 static void qpe_fill_ctx_slot(const VVal *vv, QPeCtxSlot *cs, uint8_t *out_has_g, uint8_t *out_has_strong) {
-  if ((vv->loc == (uint8_t)LOC_CONST) && (((vv->flags & (uint8_t)VF_GREEN) != (uint8_t)0) || (IS_PTR(vv->kval) && ((((ObjHeader *)AS_PTR(vv->kval))->flags & (uint8_t)OF_SEALED) != (uint8_t)0) && (jit_may_pin_val(vv->kval) != 0)))) {
+  if ((vv->loc == (uint8_t)LOC_CONST) && IS_PTR(vv->kval) && ((((ObjHeader *)AS_PTR(vv->kval))->flags & (uint8_t)OF_SEALED) != (uint8_t)0) && (jit_may_pin_val(vv->kval) != 0)) {
     cs->kind = (uint8_t)QCTX_GREEN_CONST;
     cs->val = vv->kval;
     cs->tag = (uint8_t)val_tag(vv->kval);
@@ -8847,9 +8844,6 @@ static void qpe_fill_ctx_slot(const VVal *vv, QPeCtxSlot *cs, uint8_t *out_has_g
       if ((cs->proto != NULL) && (cs->proto->nupv == (uint8_t)0) && (cs->proto->closure != NULL)) {
         out_has_strong[0] = (uint8_t)1;
       }
-      if ((vv->flags & (uint8_t)VF_GREEN) != (uint8_t)0) {
-        out_has_g[0] = (uint8_t)1;
-      }
     } else {
       Fact fc = vv->fact;
       if ((fc.kind == (uint8_t)FK_CLOSURE) && (g_prog != NULL) && ((int32_t)fc.aux < g_prog->nprotos)) {
@@ -8858,9 +8852,6 @@ static void qpe_fill_ctx_slot(const VVal *vv, QPeCtxSlot *cs, uint8_t *out_has_g
         cs->proto = g_prog->protos[fc.aux];
         if ((cs->proto != NULL) && (cs->proto->nupv == (uint8_t)0) && (cs->proto->closure != NULL)) {
           out_has_strong[0] = (uint8_t)1;
-        }
-        if ((vv->flags & (uint8_t)VF_GREEN) != (uint8_t)0) {
-          out_has_g[0] = (uint8_t)1;
         }
       } else {
         if (fc.kind == (uint8_t)FK_SHAPE) {
@@ -9243,9 +9234,6 @@ void jit_prof_hit(const uint64_t *ip) {
 static int rec_should_record(const JitState *js) {
   if ((g_jit.emit_target != (uint8_t)EMIT_REAL) || (is_lazy() == 0) || (jit_nofacts != 0) || (jit_profile != 0) || (jit_sbbv != 0) || (qbin_is_recording() != 0) || (g_multithreaded != 0) || (js == NULL)) {
     return 0;
-  }
-  if ((jit_nocycle == 0) && (has_any_green(js) != 0)) {
-    return 1;
   }
   if (js->entry != (uint8_t)0) {
     return 0;
@@ -15123,34 +15111,6 @@ static inline int jit_may_fold(void) {
   return (int)(jit_nofacts == 0);
 }
 
-static int has_any_green(const JitState *js) {
-  int vlim = (int)REG_T0 + (int)js->depth;
-  for (int i = 0; i < vlim; i++) {
-    if ((js->v[i].loc == (uint8_t)LOC_CONST) && ((js->v[i].flags & (uint8_t)VF_GREEN) != (uint8_t)0)) {
-      return 1;
-    }
-  }
-  int nloc = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
-  for (int i = 0; i < nloc; i++) {
-    if ((js->loc[i].loc == (uint8_t)LOC_CONST) && ((js->loc[i].flags & (uint8_t)VF_GREEN) != (uint8_t)0)) {
-      return 1;
-    }
-  }
-  for (int i = 0; i < (int)js->idepth; i++) {
-    for (int i_1 = 0; i_1 < 8; i_1++) {
-      if ((js->istack[i].saved[i_1].loc == (uint8_t)LOC_CONST) && ((js->istack[i].saved[i_1].flags & (uint8_t)VF_GREEN) != (uint8_t)0)) {
-        return 1;
-      }
-    }
-    for (int i_1 = 0; i_1 < (((js->istack[i].proto != NULL) && ((int)js->istack[i].proto->nlocals < INLOC)) ? (int)js->istack[i].proto->nlocals : INLOC); i_1++) {
-      if ((js->istack[i].loc[i_1].loc == (uint8_t)LOC_CONST) && ((js->istack[i].loc[i_1].flags & (uint8_t)VF_GREEN) != (uint8_t)0)) {
-        return 1;
-      }
-    }
-  }
-  return 0;
-}
-
 static inline int jit_may_speculate(const Ctx *cx) {
   uint8_t *t;
   if (cx->js->idepth == (uint8_t)0) {
@@ -15160,7 +15120,7 @@ static inline int jit_may_speculate(const Ctx *cx) {
     h = (h ^ (uint64_t)(uintptr_t)cx->js->proto ^ ((uint64_t)cx->js->pc << 40)) * 0xC2B2AE3D27D4EB4Full;
     t = &g_jit.iver[h >> (64 - IVER_BITS)];
   }
-  return (int)((cx->force_generic == 0) && (jit_nofacts == 0) && !((is_unit_region() != 0) && (jit_aot_strict != 0)) && ((has_any_green(cx->js) != 0) || ((int)t[0] < jit_cap)));
+  return (int)((cx->force_generic == 0) && (jit_nofacts == 0) && !((is_unit_region() != 0) && (jit_aot_strict != 0)) && ((int)t[0] < jit_cap));
 }
 
 static inline int obj_hdr_to_tag(const ObjHeader *h) {
@@ -15479,7 +15439,7 @@ static void normalize(JitState *js) {
         break;
       }
       case LOC_CONST: {
-        uint8_t fl = (&js->v[i])->flags & (uint8_t)VF_GREEN;
+        uint8_t fl = (uint8_t)0;
         (&js->v[i])[0] = v_const((&js->v[i])->kval);
         (&js->v[i])->flags = fl;
         break;
@@ -15545,7 +15505,7 @@ static void normalize(JitState *js) {
       break;
     }
     case LOC_CONST: {
-      uint8_t fl = (&js->clo)->flags & (uint8_t)VF_GREEN;
+      uint8_t fl = (uint8_t)0;
       (&js->clo)[0] = v_const((&js->clo)->kval);
       (&js->clo)->flags = fl;
       break;
@@ -15612,7 +15572,7 @@ static void normalize(JitState *js) {
         break;
       }
       case LOC_CONST: {
-        uint8_t fl = (&js->loc[i])->flags & (uint8_t)VF_GREEN;
+        uint8_t fl = (uint8_t)0;
         (&js->loc[i])[0] = v_const((&js->loc[i])->kval);
         (&js->loc[i])->flags = fl;
         break;
@@ -15680,7 +15640,7 @@ static void normalize(JitState *js) {
           break;
         }
         case LOC_CONST: {
-          uint8_t fl = (&js->ret[i])->flags & (uint8_t)VF_GREEN;
+          uint8_t fl = (uint8_t)0;
           (&js->ret[i])[0] = v_const((&js->ret[i])->kval);
           (&js->ret[i])->flags = fl;
           break;
@@ -15749,7 +15709,7 @@ static void normalize(JitState *js) {
         break;
       }
       case LOC_CONST: {
-        uint8_t fl = (&fr->clo)->flags & (uint8_t)VF_GREEN;
+        uint8_t fl = (uint8_t)0;
         (&fr->clo)[0] = v_const((&fr->clo)->kval);
         (&fr->clo)->flags = fl;
         break;
@@ -15815,7 +15775,7 @@ static void normalize(JitState *js) {
           break;
         }
         case LOC_CONST: {
-          uint8_t fl = (&fr->saved[i_1])->flags & (uint8_t)VF_GREEN;
+          uint8_t fl = (uint8_t)0;
           (&fr->saved[i_1])[0] = v_const((&fr->saved[i_1])->kval);
           (&fr->saved[i_1])->flags = fl;
           break;
@@ -15883,7 +15843,7 @@ static void normalize(JitState *js) {
           break;
         }
         case LOC_CONST: {
-          uint8_t fl = (&fr->loc[i_1])->flags & (uint8_t)VF_GREEN;
+          uint8_t fl = (uint8_t)0;
           (&fr->loc[i_1])[0] = v_const((&fr->loc[i_1])->kval);
           (&fr->loc[i_1])->flags = fl;
           break;
@@ -17096,9 +17056,6 @@ static void load_vval(Ctx *cx, int dst_idx, VVal u) {
   JitState *js = cx->js;
   if (u.loc == (uint8_t)LOC_CONST) {
     set_vconst(cx, dst_idx, u.kval);
-    if (jit_nofacts == 0) {
-      js->v[dst_idx].flags = js->v[dst_idx].flags | (u.flags & (uint8_t)VF_GREEN);
-    }
     return;
   }
   if ((u.loc == (uint8_t)LOC_REG) || (u.loc == (uint8_t)LOC_VVIEW)) {
@@ -17157,9 +17114,6 @@ static void flush_vval_to_fp(Ctx *cx, VVal *vp, uint8_t home, int widen) {
     tile_h(UOP_STORE_FP_IMM, (uint64_t)(8ull * (uint64_t)s), (uint64_t)0, (uint64_t)0, (uint64_t)cur.kval, (uint64_t)0, (uint8_t)QH_DEFAULT);
     Fact nf = ((widen != 0) || (jit_nofacts != 0)) ? fk_any() : fact_of_val(cur.kval);
     VVal nv = v_fp(home, nf);
-    if ((widen == 0) && (jit_nofacts == 0)) {
-      nv.flags = cur.flags & (uint8_t)VF_GREEN;
-    }
     vval_set(js, vp, nv);
   } else {
     if (cur.loc == (uint8_t)LOC_REG) {
@@ -17211,7 +17165,6 @@ static void load_local(Ctx *cx, int dst_idx, uint32_t loc_idx) {
     VVal l = js->loc[loc_idx];
     if (l.loc == (uint8_t)LOC_CONST) {
       set_vconst(cx, dst_idx, l.kval);
-      js->v[dst_idx].flags = js->v[dst_idx].flags | (l.flags & (uint8_t)VF_GREEN);
       return;
     }
     if (l.loc == (uint8_t)LOC_REG) {
@@ -17343,7 +17296,6 @@ static void store_local(Ctx *cx, int src_idx, int loc_idx, int do_pop) {
     Val kv = sv.kval;
     if ((jit_nofacts == 0) && (loc_idx < NLOC)) {
       VVal nv = v_const(kv);
-      nv.flags = sv.flags & (uint8_t)VF_GREEN;
       vval_set(js, &js->loc[loc_idx], nv);
     } else {
       uint32_t s = (uint32_t)((uint32_t)js->bias + (uint32_t)loc_idx);
@@ -17752,7 +17704,8 @@ static void guard_shape_k(Ctx *cx, void *obj, uint32_t sh) {
       }
     }
   }
-  tile_h(UOP_GUARD_SHAPE_K, (uint64_t)sh, (uint64_t)0, (uint64_t)0, (uint64_t)a, (uint64_t)0, (uint8_t)QH_DEFAULT);
+  uint8_t qh = (uint8_t)((((ObjHeader *)obj)->type == (uint8_t)OBJ_GROW) ? QH_GROW_AUX : QH_DEFAULT);
+  tile_h(UOP_GUARD_SHAPE_K, (uint64_t)sh, (uint64_t)0, (uint64_t)0, (uint64_t)a, (uint64_t)0, qh);
   if (cx->bail == NULL) {
     cx->bail = new_stub(SK_PEEK, cx->js);
     if (cx->bail != NULL) {
@@ -17851,10 +17804,8 @@ static int peek_val_boxed(const Ctx *cx, int idx, Val *out_v) {
 }
 
 static void promote_reg_const(JitState *js, int r, Val val, int is_green) {
+  (void)is_green;
   VVal cv = v_const(val);
-  if ((is_green != 0) && (jit_may_pin_val(val) != 0)) {
-    cv.flags = (uint8_t)VF_GREEN;
-  }
   uint8_t sl = js->phys[r].sloc;
   int vlim = (int)NREGS;
   for (int i = 0; i < vlim; i++) {
@@ -17945,10 +17896,8 @@ static void promote_reg_const(JitState *js, int r, Val val, int is_green) {
 }
 
 static void promote_fp_const(JitState *js, uint8_t fp_sl, Val val, int is_green) {
+  (void)is_green;
   VVal cv = v_const(val);
-  if ((is_green != 0) && (jit_may_pin_val(val) != 0)) {
-    cv.flags = (uint8_t)VF_GREEN;
-  }
   int vlim = (int)NREGS;
   for (int i = 0; i < vlim; i++) {
     if (((&js->v[i])->loc == (uint8_t)LOC_FP) && ((&js->v[i])->fp_slot == fp_sl)) {
@@ -19270,6 +19219,7 @@ static void ve_add_in_site(VEntry *ve, Site s) {
 }
 
 static int loop_edge_can_tick_from(VEntry *ve, VEntry *src_ve, const JitState *js, int back) {
+  (void)src_ve;
   if ((ve == NULL) || (ve->proto == NULL)) {
     return 0;
   }
@@ -19285,30 +19235,24 @@ static int loop_edge_can_tick_from(VEntry *ve, VEntry *src_ve, const JitState *j
   if ((ve->idepth != (uint8_t)0) || (ve->proto->nupv != (uint8_t)0) || (ve->proto->vararg != (uint8_t)0) || (ve->proto->pe_gen >= (uint8_t)1) || ((((ve->proto == NULL) || (ve->proto->code == NULL)) ? 0 : (int)((ve->pc < ve->proto->ncode) && (((ve->proto->leader != NULL) && (ve->proto->leader[ve->pc] >= (uint8_t)2)) || ((ve->proto->lmark != NULL) && ((ve->proto->lmark[ve->pc] & (uint8_t)LMARK_HDR) != (uint8_t)0))))) == 0) || (ve->proto->depth == NULL) || (ve->proto->depth[ve->pc] != (uint8_t)0)) {
     return 0;
   }
-  if (has_any_green(js) == 0) {
-    if (back == 0) {
-      return 0;
-    }
-    uint8_t lk[16] = {0};
-    uint8_t li[16] = {0};
-    int n_in = qpe_collect_hdr_ins(ve->proto, ve->pc, lk, li);
-    if (n_in <= 0) {
-      return 0;
-    }
-    int may_d = 0;
-    for (int i = 0; i < n_in; i++) {
-      const VVal *vv = (lk[i] == (uint8_t)0) ? (const VVal *)&js->v[li[i]] : (const VVal *)&js->loc[li[i]];
-      if (qpe_slot_may_discover_green(vv) != 0) {
-        may_d = 1;
-        break;
-      }
-    }
-    return may_d;
-  }
-  if ((back == 0) && (src_ve != NULL) && (ve != src_ve)) {
+  if (back == 0) {
     return 0;
   }
-  return 1;
+  uint8_t lk[16] = {0};
+  uint8_t li[16] = {0};
+  int n_in = qpe_collect_hdr_ins(ve->proto, ve->pc, lk, li);
+  if (n_in <= 0) {
+    return 0;
+  }
+  int may_d = 0;
+  for (int i = 0; i < n_in; i++) {
+    const VVal *vv = (lk[i] == (uint8_t)0) ? (const VVal *)&js->v[li[i]] : (const VVal *)&js->loc[li[i]];
+    if (qpe_slot_may_discover_green(vv) != 0) {
+      may_d = 1;
+      break;
+    }
+  }
+  return may_d;
 }
 
 static StubInfo *emit_revisit_stub(VEntry *ve, uint8_t *run_dst, VEntry *src_ve, const QPeCtx *edge_ctx) {
@@ -19661,7 +19605,7 @@ static void emit_edge_to_ve(JitState *js, VEntry *ve, int back) {
     if ((is_vec == 0) && ((ve->cycle_code == NULL) || (back != 0))) {
       ve_add_in_site(ve, js_site);
     }
-    if ((has_any_green(js) == 0) && (back != 0) && (g_jit.has_avx2 != 0) && (jit_novec == 0) && (jit_nofacts == 0) && (jit_profile == 0) && (g_multithreaded == 0) && (is_lazy() != 0) && (qbin_is_recording() == 0) && (g_jit.ecur == &g_jit.code_cur) && ((ve->ops != NULL) || (g_jit.rec_ve == ve)) && (ve->cycle_code == NULL) && ((ve->flags & (uint8_t)(VE_IS_VEC | VE_VEC_TRIED)) == (uint8_t)0)) {
+    if ((back != 0) && (g_jit.has_avx2 != 0) && (jit_novec == 0) && (jit_nofacts == 0) && (jit_profile == 0) && (g_multithreaded == 0) && (is_lazy() != 0) && (qbin_is_recording() == 0) && (g_jit.ecur == &g_jit.code_cur) && ((ve->ops != NULL) || (g_jit.rec_ve == ve)) && (ve->cycle_code == NULL) && ((ve->flags & (uint8_t)(VE_IS_VEC | VE_VEC_TRIED)) == (uint8_t)0)) {
       rec_commit();
       uint8_t *vc = loop_try_vec_plain(ve);
       if (vc != NULL) {
@@ -20063,17 +20007,8 @@ static void generalize_backedge_consts(Ctx *cx, uint32_t target) {
   for (int i = 0; i < vlim; i++) {
     if (js->v[i].loc == (uint8_t)LOC_CONST) {
       Val kv = js->v[i].kval;
-      if ((js->v[i].flags & (uint8_t)VF_GREEN) != (uint8_t)0) {
+      if ((has_hjs != 0) && (i < ((int)REG_T0 + (int)hjs.depth)) && (hjs.v[i].loc == (uint8_t)LOC_CONST) && (hjs.v[i].kval == kv)) {
         continue;
-      }
-      if ((has_hjs != 0) && (i < ((int)REG_T0 + (int)hjs.depth)) && (hjs.v[i].loc == (uint8_t)LOC_CONST)) {
-        if ((hjs.v[i].flags & (uint8_t)VF_GREEN) != (uint8_t)0) {
-          js->v[i].flags = js->v[i].flags | (uint8_t)VF_GREEN;
-          continue;
-        }
-        if (hjs.v[i].kval == kv) {
-          continue;
-        }
       }
       int dr = ensure_gpr(cx, i, 0, (uint32_t)0);
       if ((jit_nofacts == 0) && IS_INT(kv) && (has_hjs != 0) && (i < ((int)REG_T0 + (int)hjs.depth)) && (js->v[i].loc == (uint8_t)LOC_REG)) {
@@ -20095,17 +20030,8 @@ static void generalize_backedge_consts(Ctx *cx, uint32_t target) {
   for (int i = 0; i < (((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC); i++) {
     if (js->loc[i].loc == (uint8_t)LOC_CONST) {
       Val kv = js->loc[i].kval;
-      if ((js->loc[i].flags & (uint8_t)VF_GREEN) != (uint8_t)0) {
+      if ((has_hjs != 0) && (i < ((((&hjs)->proto != NULL) && ((int)(&hjs)->proto->nlocals < NLOC)) ? (int)(&hjs)->proto->nlocals : NLOC)) && (hjs.loc[i].loc == (uint8_t)LOC_CONST) && (hjs.loc[i].kval == kv)) {
         continue;
-      }
-      if ((has_hjs != 0) && (i < ((((&hjs)->proto != NULL) && ((int)(&hjs)->proto->nlocals < NLOC)) ? (int)(&hjs)->proto->nlocals : NLOC)) && (hjs.loc[i].loc == (uint8_t)LOC_CONST)) {
-        if ((hjs.loc[i].flags & (uint8_t)VF_GREEN) != (uint8_t)0) {
-          js->loc[i].flags = js->loc[i].flags | (uint8_t)VF_GREEN;
-          continue;
-        }
-        if (hjs.loc[i].kval == kv) {
-          continue;
-        }
       }
       Fact nf = fk_typed(val_tag(kv));
       if ((jit_nofacts == 0) && IS_INT(kv) && (has_hjs != 0) && (i < ((((&hjs)->proto != NULL) && ((int)(&hjs)->proto->nlocals < NLOC)) ? (int)(&hjs)->proto->nlocals : NLOC))) {
@@ -20198,7 +20124,7 @@ static void jump_to_prepared(Ctx *cx, uint32_t target, int back) {
     t = &g_jit.iver[h >> (64 - IVER_BITS)];
   }
   uint8_t *nv = t;
-  if ((ve == NULL) && (js->entry == (uint8_t)0) && (has_any_green(js) == 0) && ((int)nv[0] >= jit_cap)) {
+  if ((ve == NULL) && (js->entry == (uint8_t)0) && ((int)nv[0] >= jit_cap)) {
     widen_generic(cx);
     normalize(js);
     g_jit.st.generic = g_jit.st.generic + (uint64_t)1;
@@ -20318,9 +20244,9 @@ static void jump_to_prepared(Ctx *cx, uint32_t target, int back) {
       rec_commit();
     }
     if (rec_should_record(js) != 0) {
-      rec_begin_mode(nve, (int)((has_any_green(js) == 0) && (g_jit.st.promotes == (uint64_t)0)));
+      rec_begin_mode(nve, (int)(g_jit.st.promotes == (uint64_t)0));
     }
-    if ((widened == 0) && (has_any_green(js) == 0) && (nv[0] < (uint8_t)255)) {
+    if ((widened == 0) && (nv[0] < (uint8_t)255)) {
       nv[0] = nv[0] + (uint8_t)1;
     }
   }
@@ -20507,10 +20433,7 @@ static int taken_backedge_needs_jump(const JitState *kt, uint32_t target) {
   int vlim = (int)REG_T0 + (int)kt->depth;
   for (int i = 0; i < vlim; i++) {
     if (kt->v[i].loc == (uint8_t)LOC_CONST) {
-      if ((kt->v[i].flags & (uint8_t)VF_GREEN) != (uint8_t)0) {
-        continue;
-      }
-      if ((hve_1 != NULL) && (i < ((int)REG_T0 + (int)hjs.depth)) && (hjs.v[i].loc == (uint8_t)LOC_CONST) && (((hjs.v[i].flags & (uint8_t)VF_GREEN) != (uint8_t)0) || (hjs.v[i].kval == kt->v[i].kval))) {
+      if ((hve_1 != NULL) && (i < ((int)REG_T0 + (int)hjs.depth)) && (hjs.v[i].loc == (uint8_t)LOC_CONST) && (hjs.v[i].kval == kt->v[i].kval)) {
         continue;
       }
       return 1;
@@ -20530,10 +20453,7 @@ static int taken_backedge_needs_jump(const JitState *kt, uint32_t target) {
   }
   for (int i = 0; i < (((kt->proto != NULL) && ((int)kt->proto->nlocals < NLOC)) ? (int)kt->proto->nlocals : NLOC); i++) {
     if (kt->loc[i].loc == (uint8_t)LOC_CONST) {
-      if ((kt->loc[i].flags & (uint8_t)VF_GREEN) != (uint8_t)0) {
-        continue;
-      }
-      if ((hve_1 != NULL) && (i < ((((&hjs)->proto != NULL) && ((int)(&hjs)->proto->nlocals < NLOC)) ? (int)(&hjs)->proto->nlocals : NLOC)) && (hjs.loc[i].loc == (uint8_t)LOC_CONST) && (((hjs.loc[i].flags & (uint8_t)VF_GREEN) != (uint8_t)0) || (hjs.loc[i].kval == kt->loc[i].kval))) {
+      if ((hve_1 != NULL) && (i < ((((&hjs)->proto != NULL) && ((int)(&hjs)->proto->nlocals < NLOC)) ? (int)(&hjs)->proto->nlocals : NLOC)) && (hjs.loc[i].loc == (uint8_t)LOC_CONST) && (hjs.loc[i].kval == kt->loc[i].kval)) {
         continue;
       }
       return 1;
@@ -21221,7 +21141,7 @@ static int try_inline_meta(Ctx *c, ObjClosure *hook, const int *args, int nargs,
           uint32_t qn = proto_body_words(q);
           int has_loop = (int)((q->code != NULL) && (q->leader != NULL) && (q->ncode > (uint32_t)0) && (memchr(q->leader, 2, (size_t)q->ncode) != NULL));
           int thops = false ? (int)js->istack[(int)js->idepth - 1].tail_hops : 0;
-          uint32_t occ = (has_any_green(js) != 0) ? (uint32_t)1 : ((uint32_t)inl_site_slot(js)[0] + (uint32_t)1);
+          uint32_t occ = (uint32_t)inl_site_slot(js)[0] + (uint32_t)1;
           int eff_d = 2 * (int)js->idepth + (u32_log2(occ) >> 1) + 2 * self_k + thops + 2 * (int)((has_loop != 0) && (spec_f == 0));
           if ((eff_d < 12) && ((uint64_t)qn * (uint64_t)INLINE_FIB[eff_d] <= (uint64_t)jit_inline_budget)) {
             res = 1;
@@ -21343,7 +21263,7 @@ static int try_inline_meta(Ctx *c, ObjClosure *hook, const int *args, int nargs,
     }
   }
   uint32_t base_caller = (uint32_t)js_1->bias + (uint32_t)js_1->proto->nlocals + (uint32_t)js_1->vspill;
-  if ((is_lazy() != 0) && (has_any_green(js_1) == 0)) {
+  if (is_lazy() != 0) {
     uint8_t *islot = inl_site_slot(js_1);
     if (islot[0] < (uint8_t)255) {
       islot[0] = islot[0] + (uint8_t)1;
@@ -21563,7 +21483,7 @@ static int try_inline_call(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, in
           uint32_t qn = proto_body_words(q);
           int has_loop = (int)((q->code != NULL) && (q->leader != NULL) && (q->ncode > (uint32_t)0) && (memchr(q->leader, 2, (size_t)q->ncode) != NULL));
           int thops = (tail_f != 0) ? (int)js->istack[(int)js->idepth - 1].tail_hops : 0;
-          uint32_t occ = (has_any_green(js) != 0) ? (uint32_t)1 : ((uint32_t)inl_site_slot(js)[0] + (uint32_t)1);
+          uint32_t occ = (uint32_t)inl_site_slot(js)[0] + (uint32_t)1;
           int eff_d = 2 * (int)js->idepth + (u32_log2(occ) >> 1) + 2 * self_k + thops + 2 * (int)((has_loop != 0) && (spec_f == 0));
           if ((eff_d < 12) && ((uint64_t)qn * (uint64_t)INLINE_FIB[eff_d] <= (uint64_t)jit_inline_budget)) {
             res = 1;
@@ -21743,7 +21663,7 @@ static int try_inline_call(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, in
     }
   }
   uint32_t base_caller = (uint32_t)js_1->bias + (uint32_t)js_1->proto->nlocals + (uint32_t)js_1->vspill;
-  if ((is_lazy() != 0) && (has_any_green(js_1) == 0) && !((is_tail != 0) && (P == q))) {
+  if ((is_lazy() != 0) && !((is_tail != 0) && (P == q))) {
     uint8_t *islot = inl_site_slot(js_1);
     if (islot[0] < (uint8_t)255) {
       islot[0] = islot[0] + (uint8_t)1;
@@ -23675,13 +23595,9 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
   for (int i = 0; i < m; i++) {
     int d = i;
     VVal sv = ((self_first != 0) && (i == 0)) ? js->v[self_slot] : js->v[i - self_first];
-    if ((jit_nofacts == 0) && (d < pcount) && (sv.loc == (uint8_t)LOC_CONST) && (((sv.flags & (uint8_t)VF_GREEN) != (uint8_t)0) || (IS_PTR(sv.kval) && ((((ObjHeader *)AS_PTR(sv.kval))->flags & (uint8_t)OF_SEALED) != (uint8_t)0))) && (jit_may_pin_val(sv.kval) != 0)) {
+    if ((jit_nofacts == 0) && (d < pcount) && (sv.loc == (uint8_t)LOC_CONST) && IS_PTR(sv.kval) && ((((ObjHeader *)AS_PTR(sv.kval))->flags & (uint8_t)OF_SEALED) != (uint8_t)0) && (jit_may_pin_val(sv.kval) != 0)) {
       gc_pin_val(sv.kval);
-      VVal gv = v_const(sv.kval);
-      if ((sv.flags & (uint8_t)VF_GREEN) != (uint8_t)0) {
-        gv.flags = (uint8_t)VF_GREEN;
-      }
-      vval_set(&ek, &ek.v[d], gv);
+      vval_set(&ek, &ek.v[d], v_const(sv.kval));
     } else {
       int idx = nitems;
       nitems = nitems + 1;
@@ -26147,7 +26063,6 @@ static void prim2(Ctx *cx, int p, PrimDst pd, int a, int b, Val bimm) {
     t_unwind = unw.prev;
     gc_immortal_end();
     if (folded != 0) {
-      int keep_green = (int)((((js->v[a].flags & (uint8_t)VF_GREEN) != (uint8_t)0) || ((b >= 0) && ((js->v[b].flags & (uint8_t)VF_GREEN) != (uint8_t)0))) && IS_INT(r));
       JitState *js_1 = cx->js;
       int cur_top = (int)REG_T0 + (int)js_1->depth;
       for (int i = pop_from; i < cur_top; i++) {
@@ -26155,9 +26070,6 @@ static void prim2(Ctx *cx, int p, PrimDst pd, int a, int b, Val bimm) {
         vval_set(js_1, &js_1->v[(int)REG_T0 + (int)js_1->depth], v_dead());
       }
       set_vconst(cx, dst_slot, r);
-      if (keep_green != 0) {
-        js->v[dst_slot].flags = js->v[dst_slot].flags | (uint8_t)VF_GREEN;
-      }
       return;
     }
   }
@@ -27399,11 +27311,8 @@ static int emit_schema_val_guard(Ctx *cx, int v, const FieldSpec *sp) {
 }
 
 static void set_vconst_keep_green(Ctx *c, int slot, Val fv, uint8_t parent_flags) {
-  int keep = (int)(((parent_flags & (uint8_t)VF_GREEN) != (uint8_t)0) && ((IS_PTR(fv) && (((ObjHeader *)AS_PTR(fv))->type == OBJ_GROW)) || (IS_PTR(fv) && (((ObjHeader *)AS_PTR(fv))->type == OBJ_TABLE))) && ((((ObjHeader *)AS_PTR(fv))->flags & (uint8_t)OF_SEALED) != (uint8_t)0));
+  (void)parent_flags;
   set_vconst(c, slot, fv);
-  if (keep != 0) {
-    c->js->v[slot].flags = c->js->v[slot].flags | (uint8_t)VF_GREEN;
-  }
 }
 
 static void getf(Ctx *c, uint32_t sym, uint32_t next) {
@@ -29259,64 +29168,32 @@ static int try_fold_builtin(Ctx *cx, Proto *q, int nargs, int pop_callee, int is
 }
 
 static int try_lower_meta_builtin(Ctx *cx, Proto *q, int nargs, int pop_callee, int is_tail) {
-  if (q->cfunc == NULL) {
-    return 0;
-  }
-  int is_prom = (int)((q->cfunc == vm_stable_builtin) && (nargs == 1));
-  int is_merge = (int)((q->cfunc == vm_interpret_builtin) && ((nargs == 1) || (nargs == 2)));
-  if ((is_prom == 0) && (is_merge == 0)) {
+  if ((q->cfunc == NULL) || (q->cfunc != vm_stable_builtin) || (nargs != 1)) {
     return 0;
   }
   JitState *js = cx->js;
   int can_spec = (int)((jit_nofacts == 0) && (cx->force_generic == 0) && (is_unit_region() == 0) && (qbin_is_recording() == 0));
-  Val pvals[2] = {0};
-  int need_prom[2] = {0};
-  if (can_spec != 0) {
-    for (int i = 0; i < nargs; i++) {
-      if (js->v[i].loc != (uint8_t)LOC_CONST) {
-        int pk = peek_val_boxed(cx, i, &pvals[i]);
-        if (pk == 0) {
-          StubInfo *si = new_stub(SK_PEEK, cx->js);
-          if (si != NULL) {
-            si->aux = (uint8_t)cx->force_dbl;
-          }
-          stub_site(si, emit_jmp(NULL));
-          cx->ended = 1;
-          return 1;
-        }
-        if ((pk > 0) && (jit_may_pin_val(pvals[i]) != 0)) {
-          need_prom[i] = 1;
-        }
+  if ((can_spec != 0) && (js->v[0].loc != (uint8_t)LOC_CONST)) {
+    Val pval = V_NIL;
+    int pk = peek_val_boxed(cx, 0, &pval);
+    if (pk == 0) {
+      StubInfo *si = new_stub(SK_PEEK, cx->js);
+      if (si != NULL) {
+        si->aux = (uint8_t)cx->force_dbl;
+      }
+      stub_site(si, emit_jmp(NULL));
+      cx->ended = 1;
+      return 1;
+    }
+    if ((pk > 0) && (jit_may_pin_val(pval) != 0)) {
+      int orig_fp = (js->v[0].loc == (uint8_t)LOC_FP) ? (int)js->v[0].fp_slot : -1;
+      int r = to_box(cx, 0, (uint32_t)0);
+      gc_pin_val(pval);
+      emit_val_guard(cx, 0, r, pval, 0);
+      if (orig_fp >= 0) {
+        promote_fp_const(js, (uint8_t)orig_fp, pval, 0);
       }
     }
-    for (int i = 0; i < nargs; i++) {
-      if (need_prom[i] != 0) {
-        uint32_t pin = ((nargs == 2) && (i == 0)) ? ((vval_uses_reg(&js->v[1]) != 0) ? ((uint32_t)1 << (int)js->v[1].reg) : (uint32_t)0) : (uint32_t)0;
-        int orig_fp = (js->v[i].loc == (uint8_t)LOC_FP) ? (int)js->v[i].fp_slot : -1;
-        int r = to_box(cx, i, pin);
-        gc_pin_val(pvals[i]);
-        emit_val_guard(cx, i, r, pvals[i], is_merge);
-        if (orig_fp >= 0) {
-          promote_fp_const(js, (uint8_t)orig_fp, pvals[i], is_merge);
-        }
-      } else {
-        if ((js->v[i].loc == (uint8_t)LOC_CONST) && (is_merge != 0) && (jit_may_pin_val(js->v[i].kval) != 0)) {
-          js->v[i].flags = js->v[i].flags | (uint8_t)VF_GREEN;
-          g_jit.rec_vec_only = (uint8_t)0;
-          if ((nargs == 2) && (i == 0)) {
-            int nloc = ((js->proto != NULL) && ((int)js->proto->nlocals < NLOC)) ? (int)js->proto->nlocals : NLOC;
-            for (int i_1 = 0; i_1 < nloc; i_1++) {
-              if ((js->loc[i_1].loc == (uint8_t)LOC_CONST) && (js->loc[i_1].kval == js->v[0].kval)) {
-                js->loc[i_1].flags = js->loc[i_1].flags | (uint8_t)VF_GREEN;
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-  if (nargs == 2) {
-    load_vval(cx, 0, cx->js->v[1]);
   }
   if (pop_callee != 0) {
     js->depth = js->depth - (uint8_t)1;
@@ -34458,11 +34335,7 @@ static void compile_step(Ctx *c) {
       }
       int skip_not_fold = (((int)bi->prim == PRIM_NOT) && (aconst0 != 0)) ? (int)(res != 0) : 0;
       if ((jit_nofacts == 0) && (aconst0 != 0) && (skip_not_fold == 0) && (prim_fold1((int)bi->prim, av0, &r) != 0)) {
-        int keep_green = (int)(((js_1->v[REG_T0 + (int)js->depth - 1 - 0].flags & (uint8_t)VF_GREEN) != (uint8_t)0) && IS_INT(r));
         set_vconst(c, REG_T0 + (int)js->depth - 1 - 0, r);
-        if (keep_green != 0) {
-          js_1->v[REG_T0 + (int)js->depth - 1 - 0].flags = js_1->v[REG_T0 + (int)js->depth - 1 - 0].flags | (uint8_t)VF_GREEN;
-        }
         done = 1;
       }
       int ta = 0;
@@ -48770,7 +48643,6 @@ static int region_extract_dag(LoopCtx *lc, VEntry *v0, int is_func) {
   lc->norig_ves = 0;
   lc->v0 = v0;
   js_unpack(&lc->v0_js, v0->snap);
-  int v0_green = has_any_green(&lc->v0_js);
   VEntry *fwd[LOOP_MAX_BLOCKS] = {0};
   int nfwd = 1;
   fwd[0] = v0;
@@ -48786,7 +48658,7 @@ static int region_extract_dag(LoopCtx *lc, VEntry *v0, int is_func) {
       int sid = (int)rop->id;
       if ((rop->t_kind == (uint8_t)RL_VE) && (rop->t_ptr != NULL) && (is_func_call_id(sid) == 0)) {
         VEntry *nxt = (VEntry *)rop->t_ptr;
-        if (region_in_scope(v0, v0_green, nxt, is_func) != 0) {
+        if (region_in_scope(v0, 0, nxt, is_func) != 0) {
           int seen = 0;
           for (int i_1 = 0; i_1 < nfwd; i_1++) {
             if (fwd[i_1] == nxt) {
@@ -48804,7 +48676,7 @@ static int region_extract_dag(LoopCtx *lc, VEntry *v0, int is_func) {
         GuardTree *gt = (GuardTree *)rop->b_ptr;
         for (int i_1 = 0; i_1 < (int)gt->n; i_1++) {
           VEntry *nxt = gt->target_ves[i_1];
-          if (region_in_scope(v0, v0_green, nxt, is_func) != 0) {
+          if (region_in_scope(v0, 0, nxt, is_func) != 0) {
             int seen = 0;
             for (int i_2 = 0; i_2 < nfwd; i_2++) {
               if (fwd[i_2] == nxt) {
@@ -71524,7 +71396,7 @@ static void sbbv_compile_stub(StubInfo *si) {
         }
       }
       uint8_t *start = *g_jit.ecur;
-      if ((sjs.entry == (uint8_t)0) && (has_any_green(&sjs) == 0) && ((int)nv[0] >= jit_cap)) {
+      if ((sjs.entry == (uint8_t)0) && ((int)nv[0] >= jit_cap)) {
         Ctx wc = {0};
         wc.js = &sjs;
         widen_generic(&wc);
@@ -71544,7 +71416,7 @@ static void sbbv_compile_stub(StubInfo *si) {
         target = start;
       } else {
         (void)vinsert_entry(&sjs, start);
-        if ((has_any_green(&sjs) == 0) && (nv[0] < (uint8_t)255)) {
+        if (nv[0] < (uint8_t)255) {
           nv[0] = nv[0] + (uint8_t)1;
         }
         g_jit.st.sbbv_blocks = g_jit.st.sbbv_blocks + (uint64_t)1;
@@ -72557,7 +72429,7 @@ static size_t qbin_pack_js(const JitState *k, uint8_t *b) {
         if ((n + (size_t)1) > (size_t)JS_SCRATCH_CAP) {
           fatal("qbin snapshot buffer overflow");
         }
-        b[n] = (uint8_t)(((const VVal *)&k->v[i])->flags & (uint8_t)VF_GREEN);
+        b[n] = (uint8_t)(uint8_t)0;
         n = n + (size_t)1;
         break;
       }
@@ -72738,7 +72610,7 @@ static size_t qbin_pack_js(const JitState *k, uint8_t *b) {
       if ((n + (size_t)1) > (size_t)JS_SCRATCH_CAP) {
         fatal("qbin snapshot buffer overflow");
       }
-      b[n] = (uint8_t)(((const VVal *)&k->clo)->flags & (uint8_t)VF_GREEN);
+      b[n] = (uint8_t)(uint8_t)0;
       n = n + (size_t)1;
       break;
     }
@@ -72921,7 +72793,7 @@ static size_t qbin_pack_js(const JitState *k, uint8_t *b) {
           if ((n + (size_t)1) > (size_t)JS_SCRATCH_CAP) {
             fatal("qbin snapshot buffer overflow");
           }
-          b[n] = (uint8_t)(((const VVal *)&k->loc[i])->flags & (uint8_t)VF_GREEN);
+          b[n] = (uint8_t)(uint8_t)0;
           n = n + (size_t)1;
           break;
         }
@@ -73105,7 +72977,7 @@ static size_t qbin_pack_js(const JitState *k, uint8_t *b) {
           if ((n + (size_t)1) > (size_t)JS_SCRATCH_CAP) {
             fatal("qbin snapshot buffer overflow");
           }
-          b[n] = (uint8_t)(((const VVal *)&k->ret[i])->flags & (uint8_t)VF_GREEN);
+          b[n] = (uint8_t)(uint8_t)0;
           n = n + (size_t)1;
           break;
         }
@@ -73272,8 +73144,14 @@ static size_t qbin_pack_js(const JitState *k, uint8_t *b) {
     }
   }
   for (int i = 0; i < (int)k->nksh; i++) {
-    uint32_t kobj = qbin_intern_const_obj((ObjHeader *)(uintptr_t)(&k->ksh[i])->obj);
-    uint32_t ksh = qbin_intern_shape((&k->ksh[i])->shape);
+    ObjHeader *oh = (ObjHeader *)(uintptr_t)(&k->ksh[i])->obj;
+    uint32_t kobj = qbin_intern_const_obj(oh);
+    uint32_t ksh = (uint32_t)0;
+    if (oh->type == (uint8_t)OBJ_GROW) {
+      ksh = qbin_intern_grow_aux((&k->ksh[i])->shape);
+    } else {
+      ksh = qbin_intern_shape((&k->ksh[i])->shape);
+    }
     if ((n + sizeof(kobj)) > (size_t)JS_SCRATCH_CAP) {
       fatal("qbin snapshot buffer overflow");
     }
@@ -73339,7 +73217,7 @@ static size_t qbin_pack_js(const JitState *k, uint8_t *b) {
         if ((n + (size_t)1) > (size_t)JS_SCRATCH_CAP) {
           fatal("qbin snapshot buffer overflow");
         }
-        b[n] = (uint8_t)(((const VVal *)&f->clo)->flags & (uint8_t)VF_GREEN);
+        b[n] = (uint8_t)(uint8_t)0;
         n = n + (size_t)1;
         break;
       }
@@ -73532,7 +73410,7 @@ static size_t qbin_pack_js(const JitState *k, uint8_t *b) {
             if ((n + (size_t)1) > (size_t)JS_SCRATCH_CAP) {
               fatal("qbin snapshot buffer overflow");
             }
-            b[n] = (uint8_t)(((const VVal *)&f->saved[i_1])->flags & (uint8_t)VF_GREEN);
+            b[n] = (uint8_t)(uint8_t)0;
             n = n + (size_t)1;
             break;
           }
@@ -73716,7 +73594,7 @@ static size_t qbin_pack_js(const JitState *k, uint8_t *b) {
           if ((n + (size_t)1) > (size_t)JS_SCRATCH_CAP) {
             fatal("qbin snapshot buffer overflow");
           }
-          b[n] = (uint8_t)(((const VVal *)&f->loc[i_1])->flags & (uint8_t)VF_GREEN);
+          b[n] = (uint8_t)(uint8_t)0;
           n = n + (size_t)1;
           break;
         }
@@ -75482,11 +75360,22 @@ static int qbin_unpack_js(JitState *d, const uint8_t *b, const QLoadTables *lt) 
     n = n + sizeof(ci);
     memcpy(&si, b + n, sizeof(si));
     n = n + sizeof(si);
-    if ((ci >= lt->nconsts) || (si >= lt->nshapes)) {
+    if (ci >= lt->nconsts) {
       return 0;
     }
-    (&d->ksh[i])->obj = (uint64_t)(uintptr_t)(ObjHeader *)AS_PTR(lt->consts[ci]);
-    (&d->ksh[i])->shape = lt->shapes[si];
+    ObjHeader *oh = (ObjHeader *)AS_PTR(lt->consts[ci]);
+    (&d->ksh[i])->obj = (uint64_t)(uintptr_t)oh;
+    if (oh->type == (uint8_t)OBJ_GROW) {
+      if (si >= lt->ngrow_aux) {
+        return 0;
+      }
+      (&d->ksh[i])->shape = lt->grow_auxs[si];
+    } else {
+      if (si >= lt->nshapes) {
+        return 0;
+      }
+      (&d->ksh[i])->shape = lt->shapes[si];
+    }
   }
   for (int i = 0; i < (int)d->idepth; i++) {
     IFrame *f = &d->istack[i];
@@ -79133,7 +79022,7 @@ static void *resolve_gtree(StubInfo *si, JitState *sjs, Val *regs, Val *fp, doub
   VEntry *arm_ve = (rec_should_record(&bjs) != 0) ? rec_alloc_anon_ve(&bjs) : (VEntry *)NULL;
   if (arm_ve != NULL) {
     arm_ve->code = body;
-    rec_begin_mode(arm_ve, (int)((has_any_green(&bjs) == 0) && (g_jit.st.promotes == (uint64_t)0)));
+    rec_begin_mode(arm_ve, (int)(g_jit.st.promotes == (uint64_t)0));
   }
   compile(&bjs, regs, fp, fregs, fdbl);
   rec_commit();
@@ -79612,7 +79501,7 @@ static void *resolve_gtree_miss(StubInfo *si, Val *regs, Val *fp, double *fregs,
   VEntry *arm_ve = (rec_should_record(&bjs) != 0) ? rec_alloc_anon_ve(&bjs) : (VEntry *)NULL;
   if (arm_ve != NULL) {
     arm_ve->code = body;
-    rec_begin_mode(arm_ve, (int)((has_any_green(&bjs) == 0) && (g_jit.st.promotes == (uint64_t)0)));
+    rec_begin_mode(arm_ve, (int)(g_jit.st.promotes == (uint64_t)0));
   }
   compile(&bjs, regs, fp, fregs, fdbl);
   rec_commit();
@@ -81570,7 +81459,7 @@ void *jit_resolve(void *stub, Val *regs, Val *fp, double *fregs) {
           rec_commit();
           g_jit.last_ve = rve;
         } else {
-          if ((js.entry == (uint8_t)0) && (has_any_green(&js) == 0) && ((int)nv[0] >= jit_cap)) {
+          if ((js.entry == (uint8_t)0) && ((int)nv[0] >= jit_cap)) {
             Ctx wc = {0};
             wc.js = &js;
             VEntry *ave = ((ssi != NULL) && (ssi->rec_ve != NULL)) ? rec_alloc_anon_ve(kp) : (VEntry *)NULL;
@@ -81607,11 +81496,11 @@ void *jit_resolve(void *stub, Val *regs, Val *fp, double *fregs) {
             if (ssi != NULL) {
               rec_patch_stub_link(ssi, (uint8_t)RL_VE, (void *)ve_1);
             }
-            if ((js.entry == (uint8_t)0) && (has_any_green(&js) == 0) && (nv[0] < (uint8_t)255)) {
+            if ((js.entry == (uint8_t)0) && (nv[0] < (uint8_t)255)) {
               nv[0] = nv[0] + (uint8_t)1;
             }
             if (rec_should_record(&js) != 0) {
-              rec_begin_mode(ve_1, (int)((has_any_green(&js) == 0) && (g_jit.st.promotes == (uint64_t)0)));
+              rec_begin_mode(ve_1, (int)(g_jit.st.promotes == (uint64_t)0));
             }
             compile(&js, NULL, NULL, NULL, 0);
             rec_commit();
@@ -82141,7 +82030,7 @@ void *jit_resolve(void *stub, Val *regs, Val *fp, double *fregs) {
                 rec_commit();
                 g_jit.last_ve = rve;
               } else {
-                if ((js.entry == (uint8_t)0) && (has_any_green(&js) == 0) && ((int)nv[0] >= jit_cap)) {
+                if ((js.entry == (uint8_t)0) && ((int)nv[0] >= jit_cap)) {
                   Ctx wc = {0};
                   wc.js = &js;
                   VEntry *ave = ((ssi != NULL) && (ssi->rec_ve != NULL)) ? rec_alloc_anon_ve(kp) : (VEntry *)NULL;
@@ -82178,11 +82067,11 @@ void *jit_resolve(void *stub, Val *regs, Val *fp, double *fregs) {
                   if (ssi != NULL) {
                     rec_patch_stub_link(ssi, (uint8_t)RL_VE, (void *)ve_1);
                   }
-                  if ((js.entry == (uint8_t)0) && (has_any_green(&js) == 0) && (nv[0] < (uint8_t)255)) {
+                  if ((js.entry == (uint8_t)0) && (nv[0] < (uint8_t)255)) {
                     nv[0] = nv[0] + (uint8_t)1;
                   }
                   if (rec_should_record(&js) != 0) {
-                    rec_begin_mode(ve_1, (int)((has_any_green(&js) == 0) && (g_jit.st.promotes == (uint64_t)0)));
+                    rec_begin_mode(ve_1, (int)(g_jit.st.promotes == (uint64_t)0));
                   }
                   compile(&js, NULL, NULL, NULL, 0);
                   rec_commit();
@@ -82226,7 +82115,7 @@ void *jit_resolve(void *stub, Val *regs, Val *fp, double *fregs) {
               t_1 = &g_jit.iver[h >> (64 - IVER_BITS)];
             }
             uint8_t *nv = t_1;
-            if ((has_any_green(&sjs) == 0) && (nv[0] < (uint8_t)255)) {
+            if (nv[0] < (uint8_t)255) {
               nv[0] = nv[0] + (uint8_t)1;
             }
             if ((inplace != 0) && (si->kind == (uint8_t)SK_PEEK) && (g_jit.tail_valid != (uint8_t)0) && (g_jit.tail_end == si->site0.insn) && (g_jit.tail_frames_n == (sjs.idepth + (uint8_t)1)) && (g_jit.tail_proto == sjs.proto)) {
@@ -82258,7 +82147,7 @@ void *jit_resolve(void *stub, Val *regs, Val *fp, double *fregs) {
             VEntry *cont_ve = ((si->rec_ve != NULL) && (si->rec_slot == (uint8_t)1) && (rec_should_record(&sjs) != 0)) ? rec_alloc_anon_ve(&sjs) : (VEntry *)NULL;
             if (cont_ve != NULL) {
               rec_patch_stub_link(si, (uint8_t)RL_VE, (void *)cont_ve);
-              rec_begin_mode(cont_ve, (int)((has_any_green(&sjs) == 0) && (g_jit.st.promotes == (uint64_t)0)));
+              rec_begin_mode(cont_ve, (int)(g_jit.st.promotes == (uint64_t)0));
             }
             if (si->kind == (uint8_t)SK_PEEK) {
               g_jit.st.peeks = g_jit.st.peeks + (uint64_t)1;

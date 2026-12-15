@@ -2031,7 +2031,6 @@ ProtoQir *qir_detach_proto(QBuilder *qb, uint8_t nparams, uint16_t nfixed, const
   pq->nfixed = nfixed;
   pq->nparams = nparams;
   uint8_t fl = (threaded != 0) ? (uint8_t)PQIR_THREADED : (uint8_t)0;
-  uint32_t sym_interp = sym_intern("interpret");
   uint32_t sym_stable = sym_intern("stable");
   for (uint32_t i = (uint32_t)0; i < qb->nnodes; i++) {
     QirNode *np = &qb->nodes[i];
@@ -2039,14 +2038,14 @@ ProtoQir *qir_detach_proto(QBuilder *qb, uint8_t nparams, uint16_t nfixed, const
     if (op == Q_LOOP) {
       fl = fl | (uint8_t)PQIR_HAS_LOOP;
     }
-    if ((op == Q_GETF) && ((np->c == sym_interp) || (np->c == sym_stable))) {
+    if ((op == Q_GETF) && (np->c == sym_stable)) {
       fl = fl | (uint8_t)PQIR_HAS_GREEN;
     }
     if (((op == Q_CALL_S) || (op == Q_TAIL_S)) && (consts != NULL) && (np->c < nconsts)) {
       const Val cv = consts[np->c];
       if (IS_PTR(cv) && (((ObjHeader *)AS_PTR(cv))->type == OBJ_CLOSURE)) {
         Val (*cf)(Val *, int, GcRoots *) = ((ObjClosure *)AS_PTR(cv))->proto->cfunc;
-        if ((cf == vm_interpret_builtin) || (cf == vm_stable_builtin)) {
+        if (cf == vm_stable_builtin) {
           fl = fl | (uint8_t)PQIR_HAS_GREEN;
         }
       }
@@ -8547,13 +8546,9 @@ static QPeSymVal pe_call_cfunc(QPeFrame *fr, Proto *q, QPeSymVal *args, int narg
   g_pe.last_nrets = (int8_t)1;
   g_pe.last_nrets_dyn = (uint8_t)0;
   int emit_tail = (int)((is_tail != 0) && (fr->inlined == 0));
-  if ((q->cfunc == vm_interpret_builtin) || (q->cfunc == vm_stable_builtin)) {
-    int vidx = ((q->cfunc == vm_interpret_builtin) && (nargs == 2)) ? 1 : 0;
-    if (args[vidx].kind == (uint8_t)QSV_CONST) {
-      QPeSymVal r = args[vidx];
-      if (q->cfunc == vm_interpret_builtin) {
-        r.green = (uint8_t)1;
-      }
+  if (q->cfunc == vm_stable_builtin) {
+    if ((nargs >= 1) && (args[0].kind == (uint8_t)QSV_CONST)) {
+      QPeSymVal r = args[0];
       if (is_tail != 0) {
         if (emit_tail != 0) {
           uint16_t rsl = pe_demand_sv(fr, &r);

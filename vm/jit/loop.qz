@@ -502,7 +502,7 @@ fun emit_loop_dag () = c.within do
     lc.norig_ves = 0
     lc.v0 = v0
     js_unpack(ref (lc.v0_js), v0.snap)
-    let v0_green = has_any_green (ref (lc.v0_js))
+    let v0_green = 0
 
     -- Forward BFS over `VEntry`s reachable from `v0` (intra-function only when `is_func != 0`)
     var (arr (ptr VEntry) LOOP_MAX_BLOCKS) fwd = zero

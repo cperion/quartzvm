@@ -54,7 +54,6 @@ static Val vm_sym_name_fn(Val *args, int nargs, GcRoots *r);
 static Val vm_fields_fn(Val *args, int nargs, GcRoots *r);
 static Val vm_spread_fn(Val *args, int nargs, GcRoots *r);
 Val vm_freeze_builtin(Val *a, int n, GcRoots *r);
-Val vm_interpret_builtin(Val *a, int n, GcRoots *r);
 Val vm_stable_builtin(Val *a, int n, GcRoots *r);
 void control_init(ObjTable *dot);
 
@@ -561,14 +560,6 @@ Val vm_freeze_builtin(Val *a, int n, GcRoots *r) {
   return v;
 }
 
-Val vm_interpret_builtin(Val *a, int n, GcRoots *r) {
-  (void)r;
-  if ((n < 1) || (n > 2)) {
-    vm_error("@.interpret expects 1 or 2 arguments");
-  }
-  return a[n - 1];
-}
-
 Val vm_stable_builtin(Val *a, int n, GcRoots *r) {
   (void)n; (void)r;
   return a[0];
@@ -587,7 +578,6 @@ void control_init(ObjTable *dot) {
   vm_set_field(dot, "trap_return", MKPTR(vm_mk_builtin("@.trap_return", 2, (BuiltinFn)vm_trap_return_builtin, 0)));
   vm_set_field(dot, "apply", MKPTR(vm_mk_builtin("@.apply", 255, (BuiltinFn)vm_apply_builtin, 0)));
   vm_set_field(dot, "freeze", MKPTR(vm_mk_builtin("@.freeze", 1, (BuiltinFn)vm_freeze_builtin, 0)));
-  vm_set_field(dot, "interpret", MKPTR(vm_mk_builtin("@.interpret", 255, (BuiltinFn)vm_interpret_builtin, 0)));
   vm_set_field(dot, "stable", MKPTR(vm_mk_builtin("@.stable", 1, (BuiltinFn)vm_stable_builtin, 0)));
 }
 

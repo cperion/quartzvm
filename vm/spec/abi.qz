@@ -979,7 +979,6 @@ let VM_FNS_RT = [
   [ "str_at_eq",         fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
   [ "vm_apply_builtin",     fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
   [ "vm_freeze_builtin",    fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
-  [ "vm_interpret_builtin", fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
   [ "vm_stable_builtin",   fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
   [ "meta_of_fn",        fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
   [ "vm_arity_fn",       fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],

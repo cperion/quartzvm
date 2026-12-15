@@ -1159,7 +1159,6 @@ fun query_module () =
     var slot = 0
     var pc = 0
     for pc >= 0 do
-      pc = @.interpret(code, pc)
       let op = code[pc]; let a = code[pc + 1]; let b = code[pc + 2]
       if op == M_ROW then row = []; pc = pc + 3 end
       if op == M_LOAD then row[aux[a]] = colv[b][i]; pc = pc + 3 end

@@ -54,7 +54,6 @@ fun vm_meta(code, n: int): int =
   r[0] = 0; r[1] = n; r[2] = 1; r[3] = 0; r[4] = 500; r[5] = 0
   var pc = 0
   for true do
-    pc = @.interpret(code, pc)
     let op = code[pc]; let a = code[pc + 1]; let b = code[pc + 2]; let c = code[pc + 3]
     if op == OP_LOADI then r[a] = b; pc = pc + 4
     else if op == OP_ADD then r[a] = r[b] + r[c]; pc = pc + 4
@@ -115,7 +114,6 @@ fun lex_count(dfa_tbl, s: str): int =
   var idents = 0
   var nums = 0
   for st != ST_DONE do
-    st = @.interpret(dfa_tbl, st)
     if i >= n then
       st = ST_DONE
     else
@@ -159,7 +157,6 @@ fun run_pipeline(plan, data: grow): int =
   var acc = 0
   var pc  = 0
   for row < n do
-    pc = @.interpret(plan, pc)
     if pc == 0 then
       val = data[row]
     end
@@ -219,7 +216,6 @@ fun decode_frames(pkt: grow): int =
   var rem = 0
   var acc = 0
   for i < n do
-    st = @.interpret st
     if st == P_TAG then
       let tag = pkt[i]
       if tag == 0 then return acc end
@@ -275,7 +271,6 @@ fun eval_tree_batch(tree, f0s: grow, f1s: grow, scale_arg: int): int =
   var acc = 0
   var pc  = 0
   for row < n do
-    pc = @.interpret(tree, pc)
     let feat = tree[pc]
     if feat < 0 then
       acc = acc + tree[pc + 1] * scale

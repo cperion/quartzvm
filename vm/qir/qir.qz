@@ -637,18 +637,17 @@ fun emit_qir_core () = c.within do
     pq.nfixed = nfixed
     pq.nparams = nparams
     var u8 fl = select(threaded != 0, u8 PQIR_THREADED, u8 0)
-    let sym_interp = sym_intern "interpret"
     let sym_stable = sym_intern "stable"
     for i in range(u32 0, qb.nnodes) do
       let np = ref (qb.nodes[i])
       let op = int (np.op)
       if op == Q_LOOP then fl = fl | u8 PQIR_HAS_LOOP end
-      if op == Q_GETF and (np.c == sym_interp or np.c == sym_stable) then fl = fl | u8 PQIR_HAS_GREEN end
+      if op == Q_GETF and np.c == sym_stable then fl = fl | u8 PQIR_HAS_GREEN end
       if (op == Q_CALL_S or op == Q_TAIL_S) and consts != null and np.c < nconsts then
         let cv = consts[np.c]
         if is_obj cv OBJ_CLOSURE then
           let cf = (as_ptr ObjClosure cv).proto.cfunc
-          if cf == vm_interpret_builtin or cf == vm_stable_builtin then fl = fl | u8 PQIR_HAS_GREEN end
+          if cf == vm_stable_builtin then fl = fl | u8 PQIR_HAS_GREEN end
         end
       end
     end

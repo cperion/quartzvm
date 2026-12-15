@@ -1006,7 +1006,7 @@ fun vt_build_flat_trace(M, hdr: str, s_list: grow, s_set, entry_arity: int) =
     end
     ri = ri + 1
   end
-  put ("  var __st = @.interpret " .. str (st_of[hdr]) .. "\n  for true do\n    __st = @.interpret __st\n")
+  put ("  var __st = " .. str (st_of[hdr]) .. "\n  for true do\n")
 
   let uid_box = [ 0 ]
   fun emit_flat_edge(edge, id_map, inline_exprs, ind: str) =

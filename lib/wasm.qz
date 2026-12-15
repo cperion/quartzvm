@@ -1,4 +1,4 @@
--- lib/wasm.qz — WebAssembly on Quartz via Metatraced Bytecode VM (@.freeze + @.interpret + RegGSlot)
+-- lib/wasm.qz — WebAssembly on Quartz via Metatraced Bytecode VM (@.freeze + + RegGSlot)
 --
 -- Decodes a `.wasm` binary, lowers Wasm's structured stack bytecode into flat typed register
 -- instructions (`code: grow.i32` over `ri: grow.i32` and `rf: grow.f64`, with fused compare-branch,
@@ -356,14 +356,13 @@ end
 -- No dynamic indexing on `ri` (`GK_I32`) or `rf` (`GK_F64`) in functions with `<= 8` slots,
 -- keeping all hot Wasm locals/temps promoted in hardware GPRs/XMMs inside Version Cycles.
 fun exec_wasm(mod_funcs: grow, entry_fn, globals: grow, mem, ri: grow.i32, rf: grow.f64, cs) =
-  let fn = @.interpret entry_fn
-  var pc = @.interpret 0
+  let fn = entry_fn
+  var pc = 0
   var mbuf = if fn.has_mem then mem.buf else nil end
   var mptr = if fn.has_mem then mem.ptr else nil end
   var mlen = if fn.has_mem then mem.len else 0 end
 
   for true do
-    pc = @.interpret(fn, pc)
     let code = fn.code
     let op = code[pc]
     let a  = code[pc + 1]
@@ -416,7 +415,7 @@ fun exec_wasm(mod_funcs: grow, entry_fn, globals: grow, mem, ri: grow.i32, rf: g
     else if op == OP_BR_Z then
       if ri[a] == 0 then pc = c else pc = pc + 4 end
     else if op == OP_JMP then
-      pc = @.interpret c
+      pc = c
     else if op == OP_MOV_I then
       ri[a] = ri[b]
       pc = pc + 4
@@ -510,7 +509,7 @@ fun exec_wasm(mod_funcs: grow, entry_fn, globals: grow, mem, ri: grow.i32, rf: g
         if npf <= 5 and nlf > 5 then rf[5] = 0.0 end
         if npf <= 6 and nlf > 6 then rf[6] = 0.0 end
         if npf <= 7 and nlf > 7 then rf[7] = 0.0 end
-        rv = exec_wasm(mod_funcs, @.interpret callee, globals, mem, ri, rf, cs)
+        rv = exec_wasm(mod_funcs, callee, globals, mem, ri, rf, cs)
         if ni >= 1 then ri[0] = s0 end
         if ni >= 2 then ri[1] = s1 end
         if ni >= 3 then ri[2] = s2 end
@@ -533,7 +532,7 @@ fun exec_wasm(mod_funcs: grow, entry_fn, globals: grow, mem, ri: grow.i32, rf: g
         let cvals = cs.vals
         cs.csp = ocsp + ni + nf
         wasm_call_spill(ri, rf, cvals, ocsp, fn, callee, site)
-        rv = exec_wasm(mod_funcs, @.interpret callee, globals, mem, ri, rf, cs)
+        rv = exec_wasm(mod_funcs, callee, globals, mem, ri, rf, cs)
         wasm_ret_restore(ri, rf, cvals, ocsp, ni, nf)
         cs.csp = ocsp
       end
@@ -551,7 +550,7 @@ fun exec_wasm(mod_funcs: grow, entry_fn, globals: grow, mem, ri: grow.i32, rf: g
     else if op == OP_BR_TBL then
       let idx = ri[a]
       let k = if idx >= 0 and idx < c then idx else c end
-      pc = @.interpret (fn.br_tbl[b + k])
+      pc = (fn.br_tbl[b + k])
     else if op == OP_F_ADD then
       rf[a] = rf[b] + rf[c]
       pc = pc + 4
@@ -2051,7 +2050,7 @@ fun wasm_module () =
         k = k + 1
       end
       if use_meta then
-        exec_wasm(@.interpret mod_funcs, @.interpret fn, globals, mem, ri, rf, cs)
+        exec_wasm(mod_funcs, fn, globals, mem, ri, rf, cs)
       else
         exec_wasm_base(mod_funcs, fn, globals, mem, ri, rf, cs)
       end

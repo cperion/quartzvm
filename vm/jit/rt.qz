@@ -145,7 +145,7 @@ fun emit_rt_gtree () = c.within do
     end
     g_jit.st.peeks = g_jit.st.peeks + u64 1
     let arm_ve = select(rec_should_record (ref bjs) != 0, rec_alloc_anon_ve (ref bjs), (ptr VEntry) null)
-    if arm_ve != null then arm_ve.code = body; rec_begin_mode(arm_ve, int (has_any_green (ref bjs) == 0 and g_jit.st.promotes == u64 0)) end
+    if arm_ve != null then arm_ve.code = body; rec_begin_mode(arm_ve, int (g_jit.st.promotes == u64 0)) end
     compile(ref bjs, regs, fp, fregs, fdbl)
     rec_commit ()
     ubuf_flush ()
@@ -238,7 +238,7 @@ fun emit_rt_gtree () = c.within do
     end
     g_jit.st.peeks = g_jit.st.peeks + u64 1
     let arm_ve = select(rec_should_record (ref bjs) != 0, rec_alloc_anon_ve (ref bjs), (ptr VEntry) null)
-    if arm_ve != null then arm_ve.code = body; rec_begin_mode(arm_ve, int (has_any_green (ref bjs) == 0 and g_jit.st.promotes == u64 0)) end
+    if arm_ve != null then arm_ve.code = body; rec_begin_mode(arm_ve, int (g_jit.st.promotes == u64 0)) end
     compile(ref bjs, regs, fp, fregs, fdbl)
     rec_commit ()
     ubuf_flush ()
@@ -288,7 +288,7 @@ fun emit_rt_resolve () = c.within do
       emit_edge_to_ve(ref js, rve, is_back)
       rec_commit ()
       g_jit.last_ve = rve
-    else if js.entry == u8 0 and has_any_green (ref js) == 0 and int (nv[0]) >= jit_cap then
+    else if js.entry == u8 0 and int (nv[0]) >= jit_cap then
       var Ctx wc = zero; wc.js = ref js
       let ave = select(ssi != null and ssi.rec_ve != null, rec_alloc_anon_ve kp, (ptr VEntry) null)
       if ave != null then rec_patch_stub_link(ssi, u8 RL_VE, (ptr void) ave); rec_begin ave end
@@ -313,8 +313,8 @@ fun emit_rt_resolve () = c.within do
     else
       let ve = vinsert_entry(ref js, g_jit.code_cur)
       if ssi != null then rec_patch_stub_link(ssi, u8 RL_VE, (ptr void) ve) end
-      if js.entry == u8 0 and has_any_green (ref js) == 0 and nv[0] < u8 255 then nv[0] = nv[0] + u8 1 end
-      if rec_should_record (ref js) != 0 then rec_begin_mode(ve, int (has_any_green (ref js) == 0 and g_jit.st.promotes == u64 0)) end
+      if js.entry == u8 0 and nv[0] < u8 255 then nv[0] = nv[0] + u8 1 end
+      if rec_should_record (ref js) != 0 then rec_begin_mode(ve, int (g_jit.st.promotes == u64 0)) end
       compile(ref js, null, null, null, 0)
       rec_commit ()
       g_jit.last_ve = ve
@@ -901,7 +901,7 @@ fun emit_rt_resolve () = c.within do
                 if g_jit.code_cur > g_jit.tail_block_start then g_jit.tail_block_start = g_jit.code_cur end
               end
               let nv = vcount(ref sjs, sjs.pc)
-              if has_any_green (ref sjs) == 0 and nv[0] < u8 255 then nv[0] = nv[0] + u8 1 end
+              if nv[0] < u8 255 then nv[0] = nv[0] + u8 1 end
               if inplace != 0 and si.kind == u8 SK_PEEK and
                  g_jit.tail_valid != u8 0 and g_jit.tail_end == si.site0.insn and
                  g_jit.tail_frames_n == sjs.idepth + u8 1 and g_jit.tail_proto == sjs.proto then
@@ -913,7 +913,7 @@ fun emit_rt_resolve () = c.within do
               target = g_jit.code_cur
               -- Link `defer_compile` (`rec_slot == 1`) continuations directly into the `RecOp` DAG!
               let cont_ve = select(si.rec_ve != null and si.rec_slot == u8 1 and rec_should_record (ref sjs) != 0, rec_alloc_anon_ve (ref sjs), (ptr VEntry) null)
-              if cont_ve != null then rec_patch_stub_link(si, u8 RL_VE, (ptr void) cont_ve); rec_begin_mode(cont_ve, int (has_any_green (ref sjs) == 0 and g_jit.st.promotes == u64 0)) end
+              if cont_ve != null then rec_patch_stub_link(si, u8 RL_VE, (ptr void) cont_ve); rec_begin_mode(cont_ve, int (g_jit.st.promotes == u64 0)) end
               if si.kind == u8 SK_PEEK then
                 g_jit.st.peeks = g_jit.st.peeks + u64 1
                 compile(ref sjs, regs, fp, fregs, int (si.aux))

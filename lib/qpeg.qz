@@ -1523,7 +1523,7 @@ fun qpeg_module () =
   end
 
   fun peg_run(prog_in, s: str, init: int, st): int =
-    let prog = @.interpret prog_in
+    let prog = prog_in
     let code = prog.code
     let aux  = prog.aux
     let bt_pc: grow  = st.bt_pc
@@ -1533,17 +1533,16 @@ fun qpeg_module () =
     let cap_p: grow  = st.cap_p
     let cap_a: grow  = st.cap_a
     let n = s.len
-    var pc = @.interpret 0
+    var pc = 0
     var pos = init
     var sp = 0
     var cp = 0
     for true do
-      pc = @.interpret(prog, pc)
       if pc < 0 then
         for sp > 0 and bt_pos[sp - 1] < 0 do sp = sp - 1 end
         if sp == 0 then return -1 end
         sp = sp - 1
-        pc = @.interpret (bt_pc[sp])
+        pc = (bt_pc[sp])
         pos = bt_pos[sp]
         cp = bt_cap[sp]
       else
@@ -1647,7 +1646,7 @@ fun qpeg_module () =
           pc = a
         else if op == F_RET then
           sp = sp - 1
-          pc = @.interpret (bt_pc[sp])
+          pc = (bt_pc[sp])
         else if op == F_OPENCAP or op == F_SIMPLECAP then
           if cp >= cap_k.len then grow_cap(cap_k, cap_p, cap_a) end
           cap_k[cp] = a

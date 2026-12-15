@@ -384,18 +384,17 @@ end
 
 -- ── Pure-PE CSV VM: green (p, pc) + dynamic byte cursor i ────────────────────
 fun run_csv_vm(prog_in, s: str, start: int, n: int, out) =
-  let p = @.interpret prog_in
-  var pc = @.interpret 0
+  let p = prog_in
+  var pc = 0
   var i = start
   for true do
-    pc = @.interpret(p, pc)
     let op = p.ops[pc]
     if op == OP_PUTK then
       out:put (p.ks[pc])
       pc = pc + 1
     else if op == OP_PUTK_JMP then
       out:put (p.ks[pc])
-      pc = @.interpret 1
+      pc = 1
     else if op == OP_COMMA then
       i = emit_field(out, s, i, n)
       if i < n and s[i] == 44 then
@@ -412,11 +411,11 @@ fun run_csv_vm(prog_in, s: str, start: int, n: int, out) =
         i = i + 1
         if i < n and s[i] == 10 then i = i + 1 end
         if i >= n then return nil end
-        pc = @.interpret (p.arg[pc])
+        pc = (p.arg[pc])
       else if c == 10 then
         i = i + 1
         if i >= n then return nil end
-        pc = @.interpret (p.arg[pc])
+        pc = (p.arg[pc])
       else if c == 44 then
         fail_more_fields(s, i)
       else

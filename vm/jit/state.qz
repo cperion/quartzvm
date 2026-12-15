@@ -876,29 +876,9 @@ fun emit_state () = c.within do
     int (jit_nofacts == 0)
   end
 
-  static fun has_any_green(js: ptr (const JitState)): int =
-    let vlim = int REG_T0 + int (js.depth)
-    for i in range(0, vlim) do
-      if js.v[i].loc == u8 LOC_CONST and (js.v[i].flags & u8 VF_GREEN) != u8 0 then return 1 end
-    end
-    let nloc = js_nloc js
-    for l in range(0, nloc) do
-      if js.loc[l].loc == u8 LOC_CONST and (js.loc[l].flags & u8 VF_GREEN) != u8 0 then return 1 end
-    end
-    for fi in range(0, int (js.idepth)) do
-      for k in range(0, 8) do
-        if js.istack[fi].saved[k].loc == u8 LOC_CONST and (js.istack[fi].saved[k].flags & u8 VF_GREEN) != u8 0 then return 1 end
-      end
-      for l in range(0, proto_nloc(js.istack[fi].proto, INLOC)) do
-        if js.istack[fi].loc[l].loc == u8 LOC_CONST and (js.istack[fi].loc[l].flags & u8 VF_GREEN) != u8 0 then return 1 end
-      end
-    end
-    0
-  end
-
   inline static fun jit_may_speculate(cx: ptr (const Ctx)): int =
     int (cx.force_generic == 0 and jit_nofacts == 0 and not (is_unit_region() != 0 and jit_aot_strict != 0) and
-         (has_any_green (cx.js) != 0 or int ((vcount(cx.js, cx.js.pc))[0]) < jit_cap))
+         int ((vcount(cx.js, cx.js.pc))[0]) < jit_cap)
   end
 
   inline static fun obj_hdr_to_tag(h: ptr (const ObjHeader)): int =
@@ -1181,7 +1161,7 @@ fun emit_state () = c.within do
     switch (int (v.loc)):
       case(LOC_DEAD)  do v[0] = v_dead () end
       case(LOC_CONST) do
-        let fl = v.flags & u8 VF_GREEN
+        let fl = u8 0
         v[0] = v_const (v.kval); v.flags = fl
       end
       case(LOC_REG)   do
@@ -1735,7 +1715,6 @@ fun emit_state () = c.within do
     let js = cx.js
     if u.loc == u8 LOC_CONST then
       set_vconst(cx, dst_idx, u.kval)
-      if jit_nofacts == 0 then js.v[dst_idx].flags = js.v[dst_idx].flags | (u.flags & u8 VF_GREEN) end
       return
     end
     if u.loc == u8 LOC_REG or u.loc == u8 LOC_VVIEW then
@@ -1777,7 +1756,6 @@ fun emit_state () = c.within do
       store_fp_imm_slot cx (u32 home) (cur.kval)
       var Fact nf = select(widen != 0 or jit_nofacts != 0, fk_any (), fact_of_val (cur.kval))
       var VVal nv = v_fp(home, nf)
-      if widen == 0 and jit_nofacts == 0 then nv.flags = cur.flags & u8 VF_GREEN end
       vval_set(js, vp, nv)
     else if cur.loc == u8 LOC_REG then
       store_fp_slot cx (int (cur.reg)) (u32 home)
@@ -1804,7 +1782,6 @@ fun emit_state () = c.within do
       let l = js.loc[loc_idx]
       if l.loc == u8 LOC_CONST then
         set_vconst(cx, dst_idx, l.kval)
-        js.v[dst_idx].flags = js.v[dst_idx].flags | (l.flags & u8 VF_GREEN)
         return
       end
       if l.loc == u8 LOC_REG then
@@ -1868,7 +1845,6 @@ fun emit_state () = c.within do
       let kv = sv.kval
       if jit_nofacts == 0 and loc_idx < NLOC then
         var VVal nv = v_const kv
-        nv.flags = sv.flags & u8 VF_GREEN
         vval_set(js, ref (js.loc[loc_idx]), nv)
       else
         store_fp_imm_slot cx (u32 (js.bias) + u32 loc_idx) kv
@@ -2068,7 +2044,8 @@ fun emit_state () = c.within do
         if js.ksh[i].obj == a and js.ksh[i].shape == sh then return end
       end
     end
-    tAK UOP_GUARD_SHAPE_K sh a; bind_stub BAIL (bail_stub cx)
+    let qh = u8 (select(((ptr ObjHeader) obj).type == u8 OBJ_GROW, QH_GROW_AUX, QH_DEFAULT))
+    tAK_h UOP_GUARD_SHAPE_K sh a qh; bind_stub BAIL (bail_stub cx)
     if jit_nofacts == 0 then
       var int updated = 0
       for i in range(u8 0, js.nksh) do
@@ -2108,8 +2085,8 @@ fun emit_state () = c.within do
   end
 
   static fun promote_reg_const(js: ptr JitState, r: int, val: Val, is_green: int): void =
+    void is_green
     var VVal cv = v_const val
-    if is_green != 0 and jit_may_pin_val val != 0 then cv.flags = u8 VF_GREEN end
     let sl = js.phys[r].sloc
     each_vval js (fun (vp) do
       if vp.loc == u8 LOC_REG and int (vp.reg) == r then vval_set(js, vp, cv) end
@@ -2130,8 +2107,8 @@ fun emit_state () = c.within do
   end
 
   static fun promote_fp_const(js: ptr JitState, fp_sl: u8, val: Val, is_green: int): void =
+    void is_green
     var VVal cv = v_const val
-    if is_green != 0 and jit_may_pin_val val != 0 then cv.flags = u8 VF_GREEN end
     each_vval js (fun (vp) do
       if vp.loc == u8 LOC_FP and vp.fp_slot == fp_sl then vval_set(js, vp, cv) end
     end)

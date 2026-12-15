@@ -738,7 +738,6 @@ Val io_append_fn(Val *, int, GcRoots *);
 Val str_at_eq(Val *, int, GcRoots *);
 Val vm_apply_builtin(Val *, int, GcRoots *);
 Val vm_freeze_builtin(Val *, int, GcRoots *);
-Val vm_interpret_builtin(Val *, int, GcRoots *);
 Val vm_stable_builtin(Val *, int, GcRoots *);
 Val meta_of_fn(Val *, int, GcRoots *);
 Val vm_arity_fn(Val *, int, GcRoots *);
