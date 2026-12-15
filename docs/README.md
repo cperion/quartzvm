@@ -35,7 +35,7 @@ QuartzVM is built around **one partial evaluator over QIR** (`vm/qir/pe.qz`), **
 
 ## Guides & Subsystems
 
-- **[VM_GUIDE.md](guides/VM_GUIDE.md)** — Automatic metatracing in plain Quartz via direct-threaded tailcall closures (`@.freeze` + `@.stable`, QIR PE closure-cycle fusion & grow promotion; companions: [`examples/metatrace.qz`](../examples/metatrace.qz), [`examples/wasm.qz`](../examples/wasm.qz)).
+- **[VM_GUIDE.md](guides/VM_GUIDE.md)** — Automatic metatracing in plain Quartz: frozen bytecode loops vs. curried tailcall monad VMs (`@.freeze` + `@.stable`, QIR PE closure-cycle fusion & grow promotion; companions: [`examples/monad_vm.qz`](../examples/monad_vm.qz), [`examples/lua55_monad.qz`](../examples/lua55_monad.qz), [`examples/csv2json.qz`](../examples/csv2json.qz), [`examples/metatrace.qz`](../examples/metatrace.qz), [`examples/wasm.qz`](../examples/wasm.qz)).
 - **[VTRACE_GUIDE.md](guides/VTRACE_GUIDE.md)** — Pure-Quartz Version-Cycle Tracing (`lib/vtrace.qz` + `lib/vtrace_ast.qz` → `@.loadstring`) for virtual-stack VMs, recursive parsers, and custom abstract semantics.
 - **[CODEC.md](guides/CODEC.md)** — Schema-driven binary codec (`lib/codec.qz`) built on `@.freeze`.
 - **[TUI.md](guides/TUI.md)** — Terminal UI library & inspector notes.
