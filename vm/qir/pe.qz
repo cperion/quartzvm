@@ -1,7 +1,7 @@
 -- vm/qir/pe.qz — Single Unified 37-Op `QIR -> QIR` Partial Evaluator, Checker & Cycle Fuser
 --
--- Replaces both `vm/sym/*` (~5.5k LOC flat-bytecode PE) and `vm/jit/sreg.qz` (~3.6k LOC RecOp PE)
--- with ONE structural partial evaluator over `QirNode` governed by ONE `pe_budget` (`QPeBudget`).
+-- Single unified 37-Op `QIR -> QIR` partial evaluator, checker, and cycle fuser
+-- over `QirNode` governed by one shared `pe_budget` (`QPeBudget`).
 -- All residual output goes back through `qir_mark_counted` + `qir_lower_qb` onto the single Wordcode ISA.
 
 import lib.c
@@ -3812,6 +3812,15 @@ fun emit_qir_pe () = c.within do
       end
       pe_diag(SEV_ERR, DK_ARITY, mb, u64 0, null)
       return pe_poison_sv ()
+    end
+
+    if callee.qir == null and callee.code != null and callee.cfunc == null then
+      var QBuilder bqb = zero
+      if qir_bind_wordcode(callee, ref bqb) != 0 then
+        let nf = select(callee.vararg != u8 0 and callee.nargs > u8 0, callee.nargs - u8 1, callee.nargs)
+        callee.qir = qir_detach_proto(ref bqb, callee.nargs, nf, callee.consts, callee.nconsts)
+        qir_b_free (ref bqb)
+      end
     end
 
     let pq = callee.qir

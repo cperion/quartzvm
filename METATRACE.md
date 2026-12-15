@@ -1,6 +1,8 @@
 # Version Cycles & Metatracing in QuartzVM
 
-QuartzVM compiles programs through two transitions:
+> **Historical design note:** Describes the pre-QIR-PE metatracing design (when `vm/sym/` and JIT `LOC_VOBJ` existed). For unified QIR PE + `L(W)` guarded cycle composition, see [QIR_PE.md](QIR_PE.md) and [QIR_PE_REMEDIATION.md](QIR_PE_REMEDIATION.md).
+
+QuartzVM previously compiled programs through two transitions:
 
 1. **Transition 1 — Static Partial Evaluation (`vm/sym/`):** specializes a guest interpreter against a *known* guest program ahead of time (First Futamura Projection).
 2. **Transition 2 — Runtime Code Generation (`vm/jit/`):** compiles residual wordcode into a unified micro-op stream (`UOP_*`) executed either as direct-threaded words (**Tier 1**, `--tier=interp`) or copy-and-patched native x86-64 stencils (**Tier 0**, `--tier=jit` — literally Tier 1 minus `jmpq *(%r13)` dispatch between micro-ops).

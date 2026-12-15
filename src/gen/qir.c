@@ -2186,6 +2186,7 @@ int qir_mark_counted(QBuilder *qb) {
     if ((int)ln->op != Q_LOOP) {
       continue;
     }
+    ln->flags = ln->flags & (uint8_t)~(int)QLF_COUNTED;
     uint32_t end_id = ln->c;
     if ((end_id <= (i + (uint32_t)1)) || (end_id > qb->nnodes)) {
       continue;
@@ -2499,7 +2500,7 @@ int qir_selftest(void) {
   }
   qir_b_free(&qb);
   qir_b_init(&qb, (uint16_t)4);
-  uint32_t nl = qir_b_begin_loop(&qb, (uint8_t)0);
+  uint32_t nl = qir_b_begin_loop(&qb, (uint8_t)QLF_COUNTED);
   (void)qir_b_emit(&qb, (uint8_t)Q_BIN, (uint8_t)PRIM_LT, (uint16_t)2, (uint16_t)0, (uint16_t)1, (uint32_t)0);
   uint32_t nif1 = qir_b_begin_if(&qb, (uint16_t)2);
   (void)qir_b_emit_break(&qb, (uint16_t)0);
@@ -8929,6 +8930,14 @@ static QPeSymVal pe_call_known_k(QPeFrame *fr, QPeCallTarget *tgt, QPeSymVal *ar
     }
     pe_diag(SEV_ERR, DK_ARITY, mb, (uint64_t)0, NULL);
     return pe_poison_sv();
+  }
+  if ((callee->qir == NULL) && (callee->code != NULL) && (callee->cfunc == NULL)) {
+    QBuilder bqb = {0};
+    if (qir_bind_wordcode(callee, &bqb) != 0) {
+      uint8_t nf = ((callee->vararg != (uint8_t)0) && (callee->nargs > (uint8_t)0)) ? (callee->nargs - (uint8_t)1) : callee->nargs;
+      callee->qir = qir_detach_proto(&bqb, callee->nargs, nf, callee->consts, callee->nconsts);
+      qir_b_free(&bqb);
+    }
   }
   ProtoQir *pq = callee->qir;
   if ((g_pe.obs_on != 0) && (obs_active() != 0) && (callee->dbg != NULL) && (callee->dbg->code_hash != (uint64_t)0)) {

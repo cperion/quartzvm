@@ -15,7 +15,7 @@ let QUARTZ_FE = [
   [ usage = "-o FILE", desc = "Write emitted .qasm or .qbin output to FILE",
     kind = "next", flags = ["-o", "--output"],
     action = fun st v do c.set_ref(st.out_path, v) end ],
-  [ usage = "--pe", desc = "Run Transition 1 symbolic PE (default for run/aot/emit; implied by --pe-budget)",
+  [ usage = "--pe", desc = "Run QIR partial evaluation (default for run/aot/emit; implied by --pe-budget)",
     kind = "exact", flags = ["--pe"],
     action = fun st v do
       if st.pe_budget == 0 then
@@ -24,7 +24,7 @@ let QUARTZ_FE = [
       end
       c.set_ref(st.pe_override, 1)
     end ],
-  [ usage = "--no-pe", desc = "Emit/run the plain lowering without Transition 1 PE (default for check)",
+  [ usage = "--no-pe", desc = "Disable guest QIR partial evaluation (default for check)",
     kind = "exact", flags = ["--no-pe"],
     action = fun st v do
       c.set_ref(st.pe_override, 0)
@@ -50,7 +50,7 @@ let unit = CLI_SPEC.build [
   unit_name = "quartz_main",
   prog      = "quartz",
   is_quartz = true,
-  title     = "Quartz — two-transition partial-evaluating language on embedded QuartzVM (qvm)",
+  title     = "Quartz — partial-evaluating language on embedded QuartzVM (qvm)",
   usage     = "quartz [run|emit|aot|check|lsp] [options] <file.qz>",
   sections  = [
     [ title = "Commands",                                items = QUARTZ_CMDS ],

@@ -771,6 +771,7 @@ fun emit_qir_core () = c.within do
     for L in range(u32 0, qb.nnodes) do
       let ln = ref (qb.nodes[L])
       if int (ln.op) != Q_LOOP then continue () end
+      ln.flags = ln.flags & u8 (~int QLF_COUNTED)
       let end_id = ln.c
       if end_id <= L + u32 1 or end_id > qb.nnodes then continue () end
       var int ex_cnt = 0; var u32 ex_brk = u32 0; var int bad = 0
@@ -994,7 +995,7 @@ fun emit_qir_core () = c.within do
     qir_b_free (ref qb)
 
     qir_b_init(ref qb, u16 4)
-    let nl = qir_b_begin_loop(ref qb, u8 0)
+    let nl = qir_b_begin_loop(ref qb, u8 QLF_COUNTED)
     void (qir_b_emit(ref qb, u8 Q_BIN, u8 PRIM_LT, u16 2, u16 0, u16 1, u32 0))
     let nif1 = qir_b_begin_if(ref qb, u16 2)
     void (qir_b_emit_break(ref qb, u16 0))

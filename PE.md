@@ -1,6 +1,8 @@
 # Partial evaluation: the symbolic sibling of each VM
 
-Status: implemented (Transition 1 Symbolic Stack VM in [`vm/sym/`](vm/sym/unit.qz), [`vm/exec/svm.qz`](vm/exec/svm.qz), and [`vm/gen/semantics.qz`](vm/gen/semantics.qz); companion to [SPEC.md §7](SPEC.md#7-transition-1-scope-allocation--symbolic-stack-vm-partial-evaluation)). The old AST partial evaluator (`boot/lang.qz`), JIT comptime sandbox, and oracle (`boot/oracle.qz`) have been removed.
+> **Historical design note:** This document describes the earlier Transition-1 Symbolic Stack VM (`vm/sym/*` + `ss_*` handlers), which has been replaced by unified QIR PE ([vm/qir/pe.qz](vm/qir/pe.qz)) and Wordcode interpreter PE ([vm/qir/wc_pe.qz](vm/qir/wc_pe.qz)). See [QIR_PE.md](QIR_PE.md) and [QIR_PE_REMEDIATION.md](QIR_PE_REMEDIATION.md).
+
+Status: superseded by unified QIR PE in [QIR_PE.md](QIR_PE.md) (companion to [SPEC.md §7](SPEC.md#7-transition-1-scope-allocation--symbolic-stack-vm-partial-evaluation)). The old AST partial evaluator (`boot/lang.qz`), JIT comptime sandbox, and oracle (`boot/oracle.qz`) have been removed.
 
 ## 1. The principle
 

@@ -234,8 +234,6 @@ Val asm_fn_const_at(int fid, int i);
 int asm_fn_nitems(int fid);
 int asm_fn_item_global(int fid, int i);
 void asm_drop_proto(Proto *p);
-int asm_fn_mark(int fid);
-void asm_fn_rewind(int fid, int mark);
 void asm_fn_op(int fid, int op, int32_t a);
 void asm_fn_op_raw(int fid, int op, int32_t a, int line);
 void asm_fn_opr(int fid, int op, int reg, int32_t a);
@@ -298,7 +296,6 @@ static inline void CStrs_free(CStrs *g);
 static inline void U8Vec_free(U8Vec *g);
 static inline void GlobalIndex_free(GlobalIndex *m);
 static inline void FnSrcs_push(FnSrcs *g, FnSrc v);
-static inline void PbItems_trunc(PbItems *g, int32_t n);
 static inline void PbItems_push(PbItems *g, PbItem v);
 static inline void Ints_push(Ints *g, int v);
 static inline void Labels_push(Labels *g, Label v);
@@ -1860,15 +1857,6 @@ void asm_drop_proto(Proto *p) {
   pthread_mutex_unlock(mp);
 }
 
-int asm_fn_mark(int fid) {
-  return (int)g_fns.data[fid].items.len;
-}
-
-void asm_fn_rewind(int fid, int mark) {
-  PbItems_trunc(&g_fns.data[fid].items, (int32_t)(int32_t)mark);
-  g_fns.data[fid].nlend = 0;
-}
-
 void asm_fn_op(int fid, int op, int32_t a) {
   FnSrc *f = &g_fns.data[fid];
   if ((op == BC_SCOPE_EXIT) && (f->nlend == 0) && (f->items.len > (int32_t)0) && (f->items.data[f->items.len - (int32_t)1].op == BC_SCOPE_ENTER) && (f->items.data[f->items.len - (int32_t)1].a == a)) {
@@ -2640,7 +2628,12 @@ int asm_fn_open_fresh(const char *base_name, int nargs, int nupv, int vararg, in
   g_priv_seq = g_priv_seq + (uint64_t)1;
   char nm[40] = {0};
   const char *bn = ((base_name != NULL) && (base_name[0] != (char)0)) ? base_name : (const char *)"fn";
-  snprintf(nm, sizeof(nm), "%.24s__s%lld", bn, (long long)(int64_t)g_priv_seq);
+  if (bn[0] == '@') {
+    const char *sub = (bn[1] != (char)0) ? (bn + 1) : (const char *)"fn";
+    snprintf(nm, sizeof(nm), "p_%.22s__s%lld", sub, (long long)(int64_t)g_priv_seq);
+  } else {
+    snprintf(nm, sizeof(nm), "%.24s__s%lld", bn, (long long)(int64_t)g_priv_seq);
+  }
   char *nm_1 = nm;
   FnSrc z = {0};
   z.items.stk = (int32_t)-1;
@@ -3492,13 +3485,6 @@ static inline void FnSrcs_push(FnSrcs *g, FnSrc v) {
   }
   g->data[g->len] = v;
   g->len = g->len + (int32_t)1;
-}
-
-static inline void PbItems_trunc(PbItems *g, int32_t n) {
-  const int32_t nn = (n < (int32_t)0) ? (int32_t)0 : n;
-  if (nn < g->len) {
-    g->len = nn;
-  }
 }
 
 static inline void PbItems_push(PbItems *g, PbItem v) {

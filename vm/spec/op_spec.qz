@@ -1,6 +1,6 @@
 -- vm/spec/op_spec.qz — Shared Operation, Type-Tag, Fold & Intrinsic Descriptors
 --
--- Single source of truth shared between Transition-1 PE (`vm/sym/ops.qz`) and
+-- Single source of truth shared between QIR PE (`vm/qir/pe.qz`) and
 -- the LBBV JIT (`vm/jit/ops.qz`): primitive type-to-tag mapping, nominal and
 -- structural table-type predicates, `@eq`/`@ne` fold guard, and inlined builtins.
 

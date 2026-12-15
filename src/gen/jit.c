@@ -1392,7 +1392,7 @@ typedef struct SbbvCtx {
 } SbbvCtx;
 
 #define QBIN_MAGIC 0x4E494251u
-#define QBIN_VERSION 6
+#define QBIN_VERSION 7
 #define QBIN_HYBRID 1
 #define QBIN_STRICT 2
 #define QBIN_FEAT_AVX2_FMA 4
@@ -1524,15 +1524,6 @@ typedef struct QProtoRec {
   uint32_t dbg_body_len;
   uint32_t dbg_pcrel_off;
   uint32_t dbg_loc0;
-  uint32_t qir_nodes_off;
-  uint32_t qir_args_off;
-  uint32_t qir_nnodes;
-  uint32_t qir_nargs_pool;
-  uint16_t qir_nslots;
-  uint16_t qir_nfixed;
-  uint8_t qir_flags;
-  uint8_t _qir_pad0;
-  uint16_t _qir_pad1;
 } QProtoRec;
 
 typedef struct QReloc {
@@ -72636,7 +72627,7 @@ static uint32_t qbin_intern_proto(Proto *q) {
     return p[0];
   }
   uint32_t idx = (uint32_t)g_qbin.protos.len;
-  QProtoVec_push(&g_qbin.protos, (QProtoRec){ .kind = (uint8_t)QP_USER, .nargs = q->nargs, .vararg = q->vararg, .nlocals = q->nlocals, .nupv = q->nupv, .wmask = q->wmask, .shape_pure = q->shape_pure, .mutates_upv = q->mutates_upv, .over = q->over, .pure = q->pure, .has_dbg = (uint8_t)0, ._pad = (uint8_t)0, .base_idx = (uint32_t)0, .name_sym = qbin_intern_cstr(q->name), .entry_off = UINT32_MAX, .code_off = (uint32_t)0, .lmark_off = UINT32_MAX, .ncode = q->ncode, .const0 = (uint32_t)0, .nconsts = q->nconsts, .dbg_file_sym = (uint32_t)0, .dbg_decl_len = (uint16_t)0, .dbg_nloc = (uint16_t)0, .dbg_decl_line = (uint32_t)0, .dbg_anchor = (uint32_t)0, .dbg_body_len = (uint32_t)0, .dbg_pcrel_off = (uint32_t)0, .dbg_loc0 = (uint32_t)0, .qir_nodes_off = UINT32_MAX, .qir_args_off = UINT32_MAX, .qir_nnodes = (uint32_t)0, .qir_nargs_pool = (uint32_t)0, .qir_nslots = (uint16_t)0, .qir_nfixed = (uint16_t)0, .qir_flags = (uint8_t)0, ._qir_pad0 = (uint8_t)0, ._qir_pad1 = (uint16_t)0 });
+  QProtoVec_push(&g_qbin.protos, (QProtoRec){ .kind = (uint8_t)QP_USER, .nargs = q->nargs, .vararg = q->vararg, .nlocals = q->nlocals, .nupv = q->nupv, .wmask = q->wmask, .shape_pure = q->shape_pure, .mutates_upv = q->mutates_upv, .over = q->over, .pure = q->pure, .has_dbg = (uint8_t)0, ._pad = (uint8_t)0, .base_idx = (uint32_t)0, .name_sym = qbin_intern_cstr(q->name), .entry_off = UINT32_MAX, .code_off = (uint32_t)0, .lmark_off = UINT32_MAX, .ncode = q->ncode, .const0 = (uint32_t)0, .nconsts = q->nconsts, .dbg_file_sym = (uint32_t)0, .dbg_decl_len = (uint16_t)0, .dbg_nloc = (uint16_t)0, .dbg_decl_line = (uint32_t)0, .dbg_anchor = (uint32_t)0, .dbg_body_len = (uint32_t)0, .dbg_pcrel_off = (uint32_t)0, .dbg_loc0 = (uint32_t)0 });
   QPtrMap_put(&g_qbin.proto_map, qp, idx);
   if (q->cfunc != NULL) {
     QProtoRec *pr = &g_qbin.protos.data[idx];
@@ -72717,39 +72708,6 @@ static uint32_t qbin_intern_proto(Proto *q) {
         QLocDbgVec_push(&g_qbin.locdbgs, (QLocalDbgRec){ .sym = qbin_intern_sym(ld->sym), .decl_rel = ld->decl_rel, .start_pc = ld->start_pc, .end_pc = ld->end_pc, .home_reg = ld->home_reg, .slot_idx = ld->slot_idx, ._pad = (uint16_t)0 });
       }
     }
-  }
-  if ((q->qir != NULL) && (q->qir->nnodes > (uint32_t)0) && (q->qir->nodes != NULL)) {
-    ProtoQir *pq = q->qir;
-    QirNode *qtmp = (QirNode *)malloc((size_t)pq->nnodes * sizeof(QirNode));
-    if (qtmp == NULL) {
-      fprintf(stderr, "out of memory\n");
-      exit(3);
-    }
-    memcpy(qtmp, pq->nodes, (size_t)pq->nnodes * sizeof(QirNode));
-    for (uint32_t i = (uint32_t)0; i < pq->nnodes; i++) {
-      int qop = (int)qtmp[i].op;
-      if ((qop == Q_GETF) || (qop == Q_SETF) || (qop == Q_HOLE)) {
-        qtmp[i].c = qbin_intern_sym(qtmp[i].c);
-      } else {
-        if ((qop == Q_GETG) || (qop == Q_SETG)) {
-          qtmp[i].c = qbin_intern_global(qtmp[i].c);
-        }
-      }
-    }
-    uint32_t noff = qbin_blob_append(qtmp, (size_t)pq->nnodes * sizeof(QirNode));
-    free(qtmp);
-    uint32_t aoff = UINT32_MAX;
-    if ((pq->nargs_pool > (uint32_t)0) && (pq->args != NULL)) {
-      aoff = qbin_blob_append(pq->args, (size_t)pq->nargs_pool * sizeof(uint16_t));
-    }
-    QProtoRec *pr = &g_qbin.protos.data[idx];
-    pr->qir_nodes_off = noff;
-    pr->qir_args_off = aoff;
-    pr->qir_nnodes = pq->nnodes;
-    pr->qir_nargs_pool = pq->nargs_pool;
-    pr->qir_nslots = pq->nslots;
-    pr->qir_nfixed = pq->nfixed;
-    pr->qir_flags = pq->flags;
   }
   return idx;
 }
@@ -77040,46 +76998,6 @@ static ObjClosure *qbin_load_buf_ex(const uint8_t *buf, size_t len, QLoadArgs *a
           out_l->home_reg = lr->home_reg;
           out_l->slot_idx = lr->slot_idx;
         }
-      }
-    }
-    if ((pr->qir_nnodes > (uint32_t)0) && (pr->qir_nodes_off != UINT32_MAX)) {
-      if ((pr->qir_nodes_off + pr->qir_nnodes * (uint32_t)sizeof(QirNode)) <= hdr->blob_len) {
-        ProtoQir *pq = (ProtoQir *)calloc((size_t)1, sizeof(ProtoQir));
-        if (pq == NULL) {
-          fprintf(stderr, "out of memory\n");
-          exit(3);
-        }
-        pq->nnodes = pr->qir_nnodes;
-        pq->nargs_pool = pr->qir_nargs_pool;
-        pq->nslots = pr->qir_nslots;
-        pq->nfixed = pr->qir_nfixed;
-        pq->nparams = pr->nargs;
-        pq->flags = pr->qir_flags;
-        pq->nodes = (QirNode *)malloc((size_t)pr->qir_nnodes * sizeof(QirNode));
-        if (pq->nodes == NULL) {
-          fprintf(stderr, "out of memory\n");
-          exit(3);
-        }
-        memcpy(pq->nodes, blob + pr->qir_nodes_off, (size_t)pr->qir_nnodes * sizeof(QirNode));
-        for (uint32_t i_1 = (uint32_t)0; i_1 < pq->nnodes; i_1++) {
-          int qop = (int)pq->nodes[i_1].op;
-          if (((qop == Q_GETF) || (qop == Q_SETF) || (qop == Q_HOLE)) && (pq->nodes[i_1].c < hdr->nsyms)) {
-            pq->nodes[i_1].c = l_syms[pq->nodes[i_1].c];
-          } else {
-            if (((qop == Q_GETG) || (qop == Q_SETG)) && (pq->nodes[i_1].c < hdr->nglobal_rec)) {
-              pq->nodes[i_1].c = l_globals[pq->nodes[i_1].c];
-            }
-          }
-        }
-        if ((pr->qir_nargs_pool > (uint32_t)0) && (pr->qir_args_off != UINT32_MAX) && ((pr->qir_args_off + pr->qir_nargs_pool * (uint32_t)sizeof(uint16_t)) <= hdr->blob_len)) {
-          pq->args = (uint16_t *)malloc((size_t)pr->qir_nargs_pool * sizeof(uint16_t));
-          if (pq->args == NULL) {
-            fprintf(stderr, "out of memory\n");
-            exit(3);
-          }
-          memcpy(pq->args, blob + pr->qir_args_off, (size_t)pr->qir_nargs_pool * sizeof(uint16_t));
-        }
-        q->qir = pq;
       }
     }
     bc_verify_proto(q, g_prog->nglobals);

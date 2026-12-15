@@ -6,7 +6,7 @@
 --   * `@core.io.exec`: `(true, out_str, exit_code)` (`nrets = 3`) / `(false, err_str)`
 --   * `@core.fs.stat`: `(true, size, kind_str, mtime)` (`nrets = 4`) / `(false, err_str)`
 -- All `Result` types/methods, curried surfaces, record wrappers, and `File` stream iterators live in
--- `vm/prelude/prelude.qz` so PE and the LBBV JIT inline and virtualize (`VK_OBJ`, `VK_CLO`, `VK_LIST`) them.
+-- `vm/prelude/prelude.qz` so QIR PE inlines and folds them across calls and residual blocks.
 
 import lib.c
 import vm.spec.abi

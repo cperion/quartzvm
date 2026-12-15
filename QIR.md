@@ -1,6 +1,8 @@
 # QIR: Structured Compiler Middle-IR Lowered to Wordcode + Exact Structural Metadata
 
-Status: **Done (QIR Middle-IR -> Wordcode Hard-Yank Complete, Verified & At Parity)**
+> **Historical design note:** This document describes the earlier QIR -> Wordcode cutover milestone, before QIR PE replaced `vm/sym/*` and `vm/jit/sreg.qz`. For the unified target architecture, see [QIR_PE.md](QIR_PE.md) and [QIR_PE_REMEDIATION.md](QIR_PE_REMEDIATION.md).
+
+Status: **Done (superseded by [QIR_PE.md](QIR_PE.md) for unified QIR PE & Wordcode interpreter PE)**
 
 ---
 

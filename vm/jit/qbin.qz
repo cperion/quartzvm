@@ -47,7 +47,7 @@ fun emit_qbin () = c.within do
   raw.decl "extern const uint8_t qz_prelude_qbin_end[];"
 
   define QBIN_MAGIC          = lit(u32, "0x4E494251u")
-  define QBIN_VERSION        = 6
+  define QBIN_VERSION        = 7
   define QBIN_HYBRID         = 1
   define QBIN_STRICT         = 2
   define QBIN_FEAT_AVX2_FMA  = 4
@@ -187,16 +187,7 @@ fun emit_qbin () = c.within do
     dbg_anchor   = u32,
     dbg_body_len = u32,
     dbg_pcrel_off = u32,
-    dbg_loc0     = u32,
-    qir_nodes_off  = u32,
-    qir_args_off   = u32,
-    qir_nnodes     = u32,
-    qir_nargs_pool = u32,
-    qir_nslots     = u16,
-    qir_nfixed     = u16,
-    qir_flags      = u8,
-    _qir_pad0      = u8,
-    _qir_pad1      = u16
+    dbg_loc0     = u32
   ]
 
   struct QReloc = [
@@ -626,11 +617,7 @@ fun emit_qbin () = c.within do
       code_off = u32 0, lmark_off = UINT32_MAX, ncode = q.ncode, const0 = u32 0, nconsts = q.nconsts,
       dbg_file_sym = u32 0, dbg_decl_len = u16 0, dbg_nloc = u16 0,
       dbg_decl_line = u32 0, dbg_anchor = u32 0, dbg_body_len = u32 0,
-      dbg_pcrel_off = u32 0, dbg_loc0 = u32 0,
-      qir_nodes_off = UINT32_MAX, qir_args_off = UINT32_MAX,
-      qir_nnodes = u32 0, qir_nargs_pool = u32 0,
-      qir_nslots = u16 0, qir_nfixed = u16 0,
-      qir_flags = u8 0, _qir_pad0 = u8 0, _qir_pad1 = u16 0
+      dbg_pcrel_off = u32 0, dbg_loc0 = u32 0
     ])
     g_qbin.proto_map:put(qp, idx)
     if q.cfunc != null then
@@ -711,34 +698,6 @@ fun emit_qbin () = c.within do
           ])
         end
       end
-    end
-    if q.qir != null and q.qir.nnodes > u32 0 and q.qir.nodes != null then
-      let pq = q.qir
-      let qtmp = (ptr QirNode) (malloc (usize (pq.nnodes) * sizeof QirNode))
-      oom_check qtmp
-      memcpy(qtmp, pq.nodes, usize (pq.nnodes) * sizeof QirNode)
-      for qi in range(u32 0, pq.nnodes) do
-        let qop = int (qtmp[qi].op)
-        if qop == Q_GETF or qop == Q_SETF or qop == Q_HOLE then
-          qtmp[qi].c = qbin_intern_sym (qtmp[qi].c)
-        else if qop == Q_GETG or qop == Q_SETG then
-          qtmp[qi].c = qbin_intern_global (qtmp[qi].c)
-        end
-      end
-      let noff = qbin_blob_append(qtmp, usize (pq.nnodes) * sizeof QirNode)
-      free qtmp
-      var u32 aoff = UINT32_MAX
-      if pq.nargs_pool > u32 0 and pq.args != null then
-        aoff = qbin_blob_append(pq.args, usize (pq.nargs_pool) * sizeof u16)
-      end
-      let pr = ref (g_qbin.protos.data[idx])
-      pr.qir_nodes_off = noff
-      pr.qir_args_off = aoff
-      pr.qir_nnodes = pq.nnodes
-      pr.qir_nargs_pool = pq.nargs_pool
-      pr.qir_nslots = pq.nslots
-      pr.qir_nfixed = pq.nfixed
-      pr.qir_flags = pq.flags
     end
     idx
   end
@@ -2143,36 +2102,6 @@ fun emit_qbin () = c.within do
               out_l.start_pc = lr.start_pc; out_l.end_pc = lr.end_pc
               out_l.home_reg = lr.home_reg; out_l.slot_idx = lr.slot_idx
             end
-          end
-        end
-        if pr.qir_nnodes > u32 0 and pr.qir_nodes_off != UINT32_MAX then
-          if pr.qir_nodes_off + pr.qir_nnodes * u32 (sizeof QirNode) <= hdr.blob_len then
-            let pq = (ptr ProtoQir) (calloc(usize 1, sizeof ProtoQir))
-            oom_check pq
-            pq.nnodes = pr.qir_nnodes
-            pq.nargs_pool = pr.qir_nargs_pool
-            pq.nslots = pr.qir_nslots
-            pq.nfixed = pr.qir_nfixed
-            pq.nparams = pr.nargs
-            pq.flags = pr.qir_flags
-            pq.nodes = (ptr QirNode) (malloc (usize (pr.qir_nnodes) * sizeof QirNode))
-            oom_check (pq.nodes)
-            memcpy(pq.nodes, blob + pr.qir_nodes_off, usize (pr.qir_nnodes) * sizeof QirNode)
-            for qi in range(u32 0, pq.nnodes) do
-              let qop = int (pq.nodes[qi].op)
-              if (qop == Q_GETF or qop == Q_SETF or qop == Q_HOLE) and pq.nodes[qi].c < hdr.nsyms then
-                pq.nodes[qi].c = l_syms[pq.nodes[qi].c]
-              else if (qop == Q_GETG or qop == Q_SETG) and pq.nodes[qi].c < hdr.nglobal_rec then
-                pq.nodes[qi].c = l_globals[pq.nodes[qi].c]
-              end
-            end
-            if pr.qir_nargs_pool > u32 0 and pr.qir_args_off != UINT32_MAX and
-               pr.qir_args_off + pr.qir_nargs_pool * u32 (sizeof u16) <= hdr.blob_len then
-              pq.args = (ptr u16) (malloc (usize (pr.qir_nargs_pool) * sizeof u16))
-              oom_check (pq.args)
-              memcpy(pq.args, blob + pr.qir_args_off, usize (pr.qir_nargs_pool) * sizeof u16)
-            end
-            q.qir = pq
           end
         end
         bc_verify_proto(q, g_prog.nglobals)

@@ -1173,13 +1173,6 @@ c.unit bc_build = do
     end
   end
 
-  export fun asm_fn_mark(fid: int): int = int (g_fns.data[fid].items.len)
-
-  export fun asm_fn_rewind(fid: int, mark: int): void =
-    g_fns.data[fid].items:trunc (i32 mark)
-    g_fns.data[fid].nlend = 0
-  end
-
   export fun asm_fn_op(fid: int, op: int, a: i32): void =
     let f = ref (g_fns.data[fid])
     if op == BC_SCOPE_EXIT and f.nlend == 0 and f.items.len > i32 0 and
@@ -1403,8 +1396,13 @@ c.unit bc_build = do
   export fun asm_fn_open_fresh(base_name: cstr, nargs: int, nupv: int, vararg: int, over: int): int =
     g_priv_seq = g_priv_seq + u64 1
     var (arr char 40) nm = zero
-    let bn = select(base_name != null and base_name[0] != char 0, base_name, cstr "fn")
-    snprintf(nm, sizeof nm, "%.24s__s%lld", bn, llong (i64 g_priv_seq))
+    var cstr bn = select(base_name != null and base_name[0] != char 0, base_name, cstr "fn")
+    if bn[0] == char "@" then
+      let sub = select(bn[1] != char 0, bn + 1, cstr "fn")
+      snprintf(nm, sizeof nm, "p_%.22s__s%lld", sub, llong (i64 g_priv_seq))
+    else
+      snprintf(nm, sizeof nm, "%.24s__s%lld", bn, llong (i64 g_priv_seq))
+    end
     let id = alloc_new_fn nm
     let f = ref (g_fns.data[id])
     f.nargs = nargs; f.nupv = nupv; f.vararg = vararg; f.over = over

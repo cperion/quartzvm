@@ -11,7 +11,7 @@ QuartzVM's **Backward-Residual Loop Compiler** ([vm/jit/loop.qz](vm/jit/loop.qz)
 > - **[examples/csv2json.qz](examples/csv2json.qz)** — RFC 4180 CSV → JSON converter designed from the JIT hooks outward as a 4-opcode schema bytecode VM (`134.6 MB/s`)
 > - **[lib/qpeg.qz](lib/qpeg.qz)** & **[examples/qpeg.qz](examples/qpeg.qz)** — Real-world LPeg-style parser VM built purely on `@.freeze` + `@.interpret`
 > - **[VTRACE_GUIDE.md](VTRACE_GUIDE.md)** & **[lib/vtrace.qz](lib/vtrace.qz)** — Companion pure-Quartz **Version-Cycle Tracer** (`lib.vtrace` -> `@.loadstring`) for virtual-stack VMs, recursive parsers on the native call stack, and custom `fact`-driven specialization
-> - **[METATRACE.md](METATRACE.md)** & **[BACKWARD_RESIDUAL_LBBV.md](BACKWARD_RESIDUAL_LBBV.md)** — Architecture notes on Backward-Residual Loop Compilation (`vm/jit/loop.qz`), loop-gated `RecOp` capture, exhaustive `SCALAR_UOP_RULES` (`vm/spec/jit_spec.qz`), frame-slot & `LHeap` homing, `LOC_VOBJ`, `GuardTree(GT_VAL)`, and green propagation
+> - **[METATRACE.md](METATRACE.md)** & **[BACKWARD_RESIDUAL_LBBV.md](BACKWARD_RESIDUAL_LBBV.md)** — Historical notes on Backward-Residual Loop Compilation (`vm/jit/loop.qz`), superseded by unified QIR PE + `L(W)` guarded cycle composition ([QIR_PE.md](QIR_PE.md)).
 
 ---
 
@@ -48,10 +48,10 @@ end
 3. **Backward-Residual Loop Compilation (`LOOP_THRESH_GREEN = 8`):** Forward LBBV stays lean (`LOC_FP` locals) while recording pre-fusion `RecOp`s on `VEntry`s for code carrying a green value. Only loops marked by `@.interpret` are compiled this way; plain Quartz loops stay in ordinary LBBV. Once a loop header's shared counter reaches threshold, [`vm/jit/loop.qz`](vm/jit/loop.qz) walks $\mathcal{G}(v_0) = \text{Reach}_{\text{fwd}}(v_0) \cap \text{Reach}_{\text{bwd}}(v_0)$, runs `LVal` value numbering, backward demand dead-store elimination, and register home packing, and emits `[Preheader -> Loop Body -> Cold Exit Trampolines]` attached directly to `v0.cycle_code` (without overwriting `v0.code` for cold callers):
    - **Direct hardware branches** across consecutive guest instructions and internal diamonds (zero dispatch tax, zero deoptimizer, zero-deopt off-cycle LBBV exits).
    - **Frame-slot homes (`lc.home`) & single-base-per-kind constant-indexed `grow` homes (`LHeap`):** Hot frame slots and constant-indexed `grow` elements are homed directly in GPRs/XMMs across the loop (collapsing temporary save/restore copies, hoisting bounds/kind checks to the preheader, forwarding `LOAD_FP`/`GROW_GET` via `LA_FWD`, and flushing dirty homes only on cold exit/bail trampolines).
-   - **Loop-scoped non-escape (`LOC_VOBJ`):** Non-escaping per-iteration table allocations stay virtualized in forward LBBV traces and materialize lazily only on cold side exits (`lua55_meta.qz` runs `alloc` with `0` GC collections).
+   - **Loop-scoped non-escape (QIR PE):** Non-escaping per-iteration table/closure allocations are scalar-replaced by QIR PE (`QPeVObj`) and materialized lazily only when escaping to heap or cold exits.
    - **Unified AVX2+FMA vectorization:** Straight-line counted loops in plain JIT code (`loop_try_vec_plain`), metatraced `@.interpret` loops (`loop_compile`), and `--sbbv` / QBIN (`loop_try_vec_sbbv`) all share the single [`vm/jit/vec.qz`](vm/jit/vec.qz) (`vec_try_emit_loop`) backend consuming `RecOp` + `LoopCtx`.
 4. **Chained `GuardTree(GT_VAL)` for dynamic targets:** When `pc` comes from memory (`RETURN`, backtrack pop, indirect branch) or multiple frozen programs share one loop, LBBV builds an adaptive bit-splitting `GuardTree` (`TEST_VAL_BIT`) routing dynamic values straight back into specialized green versions.
-5. **Default `--pe` compatibility:** Stage-1 PE ([vm/sym/ops.qz](vm/sym/ops.qz) `enter` + [vm/sym/unit.qz](vm/sym/unit.qz) `eval_rf`) skips rewriting `RF_GENERIC` functions that contain `@.interpret` or dynamic loops under normal runtime PE (`check_mode == 0 and chunk_min_pid == 0`), keeping `regalloc.qz`'s register allocation intact for dense VM loops while running full Transition-1 PE on `RF_MAIN`, `RF_SPEC`, `@check`, and straight-line code.
+5. **Default `--pe` compatibility:** QIR PE ([vm/qir/pe.qz](vm/qir/pe.qz)) and `L(W)` cycle composition ([vm/qir/wc_pe.qz](vm/qir/wc_pe.qz)) cooperate directly with `@.interpret` loops under `--pe`.
 
 ---
 
@@ -119,7 +119,7 @@ Pure Quartz bytecode VM decoding official Lua 5.5.1 `.luac` chunks with `@.freez
 | `loop` (100M int) | `904.0 ms` | `378 ms` | **`65 ms`** (**13.9×** vs C) | **5.8×** | `1` cycle, `0` FP loads/stores |
 | `dbl` (50M float) | `669.5 ms` | `375 ms` | **`104 ms`** (**6.4×** vs C) | **3.6×** | Float regs unboxed in `LOC_REG` |
 | `field` (50M field) | `797.9 ms` | `236 ms` | **`35 ms`** (**22.8×** vs C) | **6.7×** | Table field IC inside cycle |
-| `alloc` (10M alloc) | `928.1 ms` | `47 ms` | **`7 ms`** (**132×** vs C) | **6.7×** | `0` GC collections (`LOC_VOBJ`) |
+| `alloc` (10M alloc) | `928.1 ms` | `47 ms` | **`7 ms`** (**132×** vs C) | **6.7×** | `0` GC collections |
 | `inline` (100M calls) | `2199.4 ms` | `1339 ms` | **`77 ms`** (**28.6×** vs C) | **17.4×** | Leaf Lua call folded into cycle |
 | `fib(32)` | `122.7 ms` | `126 ms` | **`94 ms`** (**1.3×** vs C) | **1.34×** | `5` cycles, in-loop call stack |
 
@@ -163,16 +163,16 @@ All five patterns live as runnable, self-verifying code in **[examples/metatrace
    To trace-inline helper calls (like [`examples/lua55_meta.qz`](examples/lua55_meta.qz)), keep `var ret_proto = @.interpret nil`, `var ret_pc = @.interpret (-1)`, `var ret_a = @.interpret (-1)` plus save locals `s0..s4`. On a leaf call, save caller locals, set `ret_*`, and jump to `(sub_p, @.interpret 0)`; on return, restore `s0..s4`, reset `ret_*` via `@.interpret`, and clear `s0..s4 = nil`. Materialize the virtual frame lazily **only** on cold exits (`ret_pc >= 0` folds away at PE time).
 4. **Keep hot register arrays clean (constant indices auto-promote via `LHeap`).**
    Inside hot loops, constant-indexed `grow.i32`/`grow.f64`/`grow.u8`/`grow.val` elements on one invariant base per element kind auto-promote into hardware GPRs/XMMs (`LHeap` with preheader `VGUARD_BOUNDS_K`), dropping cleanly on dynamic indices or multiple bases and flushing only in cold exit/bail trampolines.
-5. **Run metatraced VMs with default `--pe` (clean Stage-1 `RF_GENERIC` boundary).**
-   [vm/sym/ops.qz](vm/sym/ops.qz) and [vm/sym/unit.qz](vm/sym/unit.qz) bypass both `RF_SPEC` specialization on `@.interpret` functions and `RF_GENERIC` bytecode rewriting on functions containing `@.interpret` or dynamic loops under normal runtime PE — keeping `regalloc.qz`'s register allocation intact for dense VM loops and helpers while still running full Transition-1 PE on `RF_MAIN`, `RF_SPEC`, `@check`, and straight-line code.
+5. **Run metatraced VMs with default `--pe`.**
+   Unified QIR PE ([vm/qir/pe.qz](vm/qir/pe.qz)) and Wordcode `L(W)` cycle composition ([vm/qir/wc_pe.qz](vm/qir/wc_pe.qz)) handle `@.interpret` functions directly alongside dense VM helpers.
 6. **Keep `pc`, `pos`, and accumulators as plain uncaptured locals.**
    Never capture `pc` or loop counters in inner nested closures (`fun do_fail () = ... pc = ...`); captured variables heap-box into upvalues and block `VF_GREEN` folding and `LOC_REG` promotion. Keep cold error paths as top-level helpers taking arguments.
 7. **Pack instructions into flat frozen `grow.i32` / `grow.val` + pre-baked frozen strings/tables.**
    Pre-scale branch targets (`pc + STRIDE`), pre-bake prefixes (like `"},\n  {\"k0\": "`), and use frozen 256-byte `grow.u8` lookup tables (`SAFE_PLAIN`, `FIRST_CLS`) to turn multi-branch byte classification into 1 load.
 8. **Avoid `==` / `!=` on `grow`s for identity checks.**
    In Quartz, `==`/`!=` on `grow` performs **deep structural equality (`GENERIC2`)**, not pointer identity. Never write `st.R != old_R` or `callee.upvs == st.upvs` in a hot handler—assign directly or compare integer/tag fields.
-9. **Keep hot loop logic inside the cycle or small inlineable helpers (`LOC_VOBJ`), and `@.freeze` callback plans.**
-   Non-escaping small table allocations inside LBBV stay virtualized (`LOC_VOBJ`) and cost zero GC. Storing pipeline callbacks in a `@.freeze` table (`plan = @.freeze [ pred = ..., map = ... ]`) lets LBBV fold and inline known closures (with GC pinning) directly inside the cycle; use `loadstring` staging when you need arbitrary schema-specialized codegen or AoS-to-SoA structural layout transforms.
+9. **Keep hot loop logic inside the cycle or small inlineable helpers, and `@.freeze` callback plans.**
+   Non-escaping small table allocations inside PE-specialized loops stay scalar-replaced in QIR PE (`QPeVObj`) and cost zero GC. Storing pipeline callbacks in a `@.freeze` table (`plan = @.freeze [ pred = ..., map = ... ]`) lets PE/JIT fold and inline known closures (with GC pinning) directly inside the cycle; use `loadstring` staging when you need arbitrary schema-specialized codegen or AoS-to-SoA structural layout transforms.
 10. **Verify compilation with `--uops --stats` and benchmark against `--no-cycle` / `--profile-uops`.**
     ```bash
     ./quartz --uops --stats examples/metatrace.qz

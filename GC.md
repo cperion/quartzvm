@@ -120,8 +120,8 @@ referenced from a stack, because it scans both stacks as roots.
 1. **Runtime ([`vm/rt/gc.qz`](vm/rt/gc.qz), [`vm/rt/grow.qz`](vm/rt/grow.qz), [`vm/rt/control.qz`](vm/rt/control.qz)):** `g_sstk[2]`, `g_sdepth[2]`, `vm_salloc`, `gc_alloc_for`, `gc_sextend`, `sstack_trace`, `NlRec` save/restore, and `vm_sexit_audit` (`0xDD` poisoning).
 2. **Verifier ([`vm/bc/verify.qz`](vm/bc/verify.qz)):** Balanced `sdep` across CFG merges and `sdep == 0` at every `RET*` / `TAILCALL*`.
 3. **Frontend & Codegen ([`vm/lang/scope_alloc.qz`](vm/lang/scope_alloc.qz), [`vm/lang/{cg_emit,cg_stage,codegen,cg_fn}.qz`](vm/lang/codegen.qz)):** `sa_pass` escape summaries, `sa_version` destination specialization, and emission of `SCOPE_ENTER`/`SCOPE_EXIT`/`NEWOBJ_S`/`NEWGROW_S`/`NEWCLO_S0`/`NEWCLO_S1` and `@._s{0,1}_*` builtins (`s0_g*`/`s1_g*`/`h_g*` sized-grow intrinsics in `vm/spec/op_spec.qz`).
-4. **Transition 1 & Transition 2 ([`vm/sym/`](vm/sym/unit.qz), [`vm/jit/`](vm/jit/unit.qz)):** Symbolic tracking/reclamation of scoped `Rec`s (`scid`/`sop`) and native `ALLOC_*_S{0,1}` / `ALLOC_G{VAL,RAW}_S{0,1}` / `ALLOC_G{VAL,RAW}_H` / `SCOPE_ENTER_{0,1}` / `SCOPE_EXIT_{0,1}` / `SCOPE_EXIT_AUD_{0,1}` micro-op lowering (plus `VK_OBJ` `stk` demotion across `SCOPE_ENTER`/`SCOPE_EXIT` to prevent out-of-scope slab emission).
+4. **QIR PE & Tier-0/Tier-1 Lowering ([`vm/qir/`](vm/qir/unit.qz), [`vm/jit/`](vm/jit/unit.qz)):** Symbolic lifetime tracking (`QSC_S0`/`QSC_S1` promotion/demotion in `vm/qir/pe.qz`) and native `ALLOC_*_S{0,1}` / `ALLOC_G{VAL,RAW}_S{0,1}` / `ALLOC_G{VAL,RAW}_H` / `SCOPE_ENTER_{0,1}` / `SCOPE_EXIT_{0,1}` / `SCOPE_EXIT_AUD_{0,1}` micro-op lowering.
 
 ## 7. Possible future extensions
 
-- **Polymorphic / open-type stack allocation in Tier 0 JIT** (using inline-cache devirtualization + speculative `VK_OBJ`/scope allocation for open OOP hierarchies such as `JsonValue` / `Constraint`).
+- **Polymorphic / open-type stack allocation in QIR PE + LBBV** (combining guarded inline-cache devirtualization with scoped allocation for open OOP hierarchies such as `JsonValue` / `Constraint`).

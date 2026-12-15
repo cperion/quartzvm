@@ -136,7 +136,14 @@ fun qm_bin(prim, dst, a, b)  = [ op = "Q_BIN", prim = prim, dst = dst, a = a, b 
 fun qm_bini(prim, dst, a, c) = [ op = "Q_BINI", prim = prim, dst = dst, a = a, c = c ]
 fun qm_un(prim, dst, a)      = [ op = "Q_UN", prim = prim, dst = dst, a = a ]
 fun qm_wbin32(wop, dst, a, b) = [ op = "M_WBIN32", wop = wop, dst = dst, a = a, b = b ]
+fun qm_wsh32(wop, dst, a, b)  = [ op = "M_WSH32", wop = wop, dst = dst, a = a, b = b ]
 fun qm_wneg32(dst, a)        = [ op = "M_WNEG32", dst = dst, a = a ]
+fun qm_wbnot32(dst, a)       = [ op = "M_WBNOT32", dst = dst, a = a ]
+fun qm_conv(ck, dst, a)      = [ op = "M_CONV", ck = ck, dst = dst, a = a ]
+fun qm_load_fp(fk, dst)      = [ op = "M_LOAD_FP", fk = fk, dst = dst ]
+fun qm_store_fp(fk, a)       = [ op = "M_STORE_FP", fk = fk, a = a ]
+fun qm_br_falsy(neg, a)      = [ op = "M_BR_FALSY", neg = neg, a = a ]
+fun qm_guard(gk, a)          = [ op = "M_GUARD", gk = gk, a = a ]
 
 fun qir_op_expr_c x =
   if x.k == "reg" then "$" .. x.r
@@ -158,11 +165,13 @@ fun emit_qir_tpl_c qops =
   for q in qops do
     let d = q.dst
     var lhs = ""
-    if d.k == "tmp" and not (sem_list_has(decls, d.nm)) then
-      decls:push (d.nm)
-      lhs = "Val " .. d.nm .. " = "
-    else
-      lhs = qir_op_expr_c d .. " = "
+    if d != nil then
+      if d.k == "tmp" and not (sem_list_has(decls, d.nm)) then
+        decls:push (d.nm)
+        lhs = "Val " .. d.nm .. " = "
+      else
+        lhs = qir_op_expr_c d .. " = "
+      end
     end
     if out.len > 0 then buf_put(out, " ") end
     if q.op == "Q_MOV" then
@@ -183,8 +192,55 @@ fun emit_qir_tpl_c qops =
                    ", regs, fp, (uint32_t)(uintptr_t)HOLE_B, (uint32_t)(uintptr_t)HOLE_C, (uint32_t)K64());")
     else if q.op == "M_WBIN32" then
       buf_put(out, lhs .. "(uint32_t)(" .. qir_warg32_c (q.a) .. " " .. q.wop .. " " .. qir_warg32_c (q.b) .. ");")
+    else if q.op == "M_WSH32" then
+      buf_put(out, lhs .. "(uint32_t)(" .. qir_warg32_c (q.a) .. " " .. q.wop .. " (" .. qir_warg32_c (q.b) .. " & 31u));")
     else if q.op == "M_WNEG32" then
       buf_put(out, lhs .. "(uint32_t)(0u - " .. qir_warg32_c (q.a) .. ");")
+    else if q.op == "M_WBNOT32" then
+      buf_put(out, lhs .. "(uint32_t)(~" .. qir_warg32_c (q.a) .. ");")
+    else if q.op == "M_CONV" then
+      let sx = if q.a != nil then qir_op_expr_c (q.a) else "" end
+      let ce = if q.ck == "box_int" then "V_INTBASE | (uint32_t)" .. sx
+               else if q.ck == "box_ptr" then "V_PTRBASE | " .. sx
+               else if q.ck == "unbox_ptr" then sx .. " & PTR_MASK"
+               else if q.ck == "g2f" then "AS_DBL(" .. sx .. ")"
+               else if q.ck == "f2g" then "DBITS(" .. sx .. ")"
+               else if q.ck == "fmov_imm" then "AS_DBL(K64())"
+               else if q.ck == "i2f" then "i2d(AS_INT(" .. sx .. "))"
+               else if q.ck == "f2i" then "(uint32_t)(int32_t)" .. sx
+               else die ("unknown M_CONV kind: " .. str (q.ck)) end
+      buf_put(out, lhs .. ce .. ";")
+    else if q.op == "M_LOAD_FP" then
+      let le = if q.fk == "f" then "*(double*)((char*)fp + (intptr_t)HOLE_A)"
+               else if q.fk == "p" then "FPSLOT(HOLE_A) & PTR_MASK"
+               else "FPSLOT(HOLE_A)" end
+      buf_put(out, lhs .. le .. ";")
+    else if q.op == "M_STORE_FP" then
+      let se = if q.fk == "i" then "V_INTBASE | (uint32_t)" .. qir_op_expr_c (q.a)
+               else if q.fk == "p" then "V_PTRBASE | " .. qir_op_expr_c (q.a)
+               else if q.fk == "f" then "DBITS(" .. qir_op_expr_c (q.a) .. ")"
+               else if q.fk == "imm" then "K64()"
+               else qir_op_expr_c (q.a) end
+      buf_put(out, "FPSLOT(HOLE_A) = " .. se .. ";")
+    else if q.op == "M_BR_FALSY" then
+      let sx = qir_op_expr_c (q.a)
+      let cond = if q.neg then "!IS_FALSY(" .. sx .. ")" else "IS_FALSY(" .. sx .. ")" end
+      buf_put(out, "if (" .. cond .. ") TARGET();")
+    else if q.op == "M_GUARD" then
+      let sx = qir_op_expr_c (q.a)
+      let cond = if q.gk == "int" then "TAG_OF(" .. sx .. ") != TAG_INT"
+                 else if q.gk == "dbl" then "!IS_DBL(" .. sx .. ")"
+                 else if q.gk == "nil" then sx .. " != V_NIL"
+                 else if q.gk == "bool" then sx .. " - V_FALSE > 1"
+                 else if q.gk == "closure" then "TAG_OF(" .. sx .. ") != TAG_PTR || ((ObjHeader*)AS_PTR(" .. sx .. "))->type != OBJ_CLOSURE"
+                 else if q.gk == "table" then "TAG_OF(" .. sx .. ") != TAG_PTR || ((ObjHeader*)AS_PTR(" .. sx .. "))->type != OBJ_TABLE"
+                 else if q.gk == "grow" then "TAG_OF(" .. sx .. ") != TAG_PTR || ((ObjHeader*)AS_PTR(" .. sx .. "))->type != OBJ_GROW"
+                 else if q.gk == "actor" then "TAG_OF(" .. sx .. ") != TAG_PTR || ((ObjHeader*)AS_PTR(" .. sx .. "))->type != OBJ_ACTOR"
+                 else if q.gk == "cptr" then "TAG_OF(" .. sx .. ") != TAG_CPTR"
+                 else if q.gk == "eq_k" then sx .. " != K64()"
+                 else if q.gk == "bit" then "(" .. sx .. " & K64()) != 0ull"
+                 else die ("unknown M_GUARD kind: " .. str (q.gk)) end
+      buf_put(out, "if (" .. cond .. ") BAIL();")
     else
       die ("unsupported qir template op: " .. str (q.op))
     end
@@ -281,15 +337,15 @@ for p in PRIMS:
     else if r.kind == "ibit" then
       r.rr = P .. "_RR"; r.ri = P .. "_RI"
       if (r.kern == "<<" or r.kern == ">>") then
-        tpl(r.rr, "das", "$D = (uint32_t)((uint32_t)AS_INT($A) " .. r.kern .. " ((uint32_t)AS_INT($B) & 31u)); NEXT();")
-        tpl(r.ri, "da",  "$D = (uint32_t)((uint32_t)AS_INT($A) " .. r.kern .. " ((uint32_t)A32 & 31u)); NEXT();")
+        qtpl(r.rr, "das", "scalar", [ qm_wsh32(r.kern, qreg "D", qreg "A", qreg "B") ])
+        qtpl(r.ri, "da",  "scalar", [ qm_wsh32(r.kern, qreg "D", qreg "A", qa32 ()) ])
       else
-        tpl(r.rr, "das", "$D = (uint32_t)((uint32_t)AS_INT($A) " .. r.kern .. " (uint32_t)AS_INT($B)); NEXT();")
-        tpl(r.ri, "da",  "$D = (uint32_t)((uint32_t)AS_INT($A) " .. r.kern .. " (uint32_t)A32); NEXT();")
+        qtpl(r.rr, "das", "scalar", [ qm_wbin32(r.kern, qreg "D", qreg "A", qreg "B") ])
+        qtpl(r.ri, "da",  "scalar", [ qm_wbin32(r.kern, qreg "D", qreg "A", qa32 ()) ])
       end
     else if r.kind == "ibnot" then
       r.rr = "BNOT_R"
-      tpl(r.rr, "da", "$D = (uint32_t)(~(uint32_t)AS_INT($A)); NEXT();")
+      qtpl(r.rr, "da", "scalar", [ qm_wbnot32(qreg "D", qreg "A") ])
     end
   end
 end
@@ -306,33 +362,33 @@ qtpl("WNEG_R",  "da",  "raw", [ qm_wneg32(qreg "D", qreg "A") ])
 
 -- Movement, representations, guards, FFI, grow, objects, closures, calls, returns, prologues
 qtpl("MOV_RR",         "ds",    "raw", [ qm_mov(qreg "D", qreg "S") ])
-tpl("BOX_INT",        "d",     "$D = V_INTBASE | (uint32_t)$D; NEXT();")
-tpl("BOX_PTR",        "d",     "$D = V_PTRBASE | $D; NEXT();")
-tpl("UNBOX_PTR",      "d",     "$D = $D & PTR_MASK; NEXT();")
-tpl("G2F",            "Df S",  "$D = AS_DBL($S); NEXT();")
-tpl("F2G",            "D Sf",  "$D = DBITS($S); NEXT();")
-tpl("FMOV",           "Df Sf", "$D = $S; NEXT();")
-tpl("FMOV_IMM",       "Df",    "$D = AS_DBL(K64()); NEXT();")
-tpl("I2F",            "Df S",  "$D = i2d(AS_INT($S)); NEXT();")
-tpl("F2I",            "D Sf",  "$D = (uint32_t)(int32_t)$S; NEXT();")
-tpl("STORE_FP_I",     "d",     "FPSLOT(HOLE_A) = V_INTBASE | (uint32_t)$D; NEXT();")
-tpl("STORE_FP_P",     "d",     "FPSLOT(HOLE_A) = V_PTRBASE | $D; NEXT();")
-tpl("STORE_FP_F",     "Df",    "FPSLOT(HOLE_A) = DBITS($D); NEXT();")
+qtpl("BOX_INT",        "d",     "raw", [ qm_conv("box_int", qreg "D", qreg "D") ])
+qtpl("BOX_PTR",        "d",     "raw", [ qm_conv("box_ptr", qreg "D", qreg "D") ])
+qtpl("UNBOX_PTR",      "d",     "raw", [ qm_conv("unbox_ptr", qreg "D", qreg "D") ])
+qtpl("G2F",            "Df S",  "raw", [ qm_conv("g2f", qreg "D", qreg "S") ])
+qtpl("F2G",            "D Sf",  "raw", [ qm_conv("f2g", qreg "D", qreg "S") ])
+qtpl("FMOV",           "Df Sf", "raw", [ qm_mov(qreg "D", qreg "S") ])
+qtpl("FMOV_IMM",       "Df",    "raw", [ qm_conv("fmov_imm", qreg "D", nil) ])
+qtpl("I2F",            "Df S",  "raw", [ qm_conv("i2f", qreg "D", qreg "S") ])
+qtpl("F2I",            "D Sf",  "raw", [ qm_conv("f2i", qreg "D", qreg "S") ])
+qtpl("STORE_FP_I",     "d",     "raw", [ qm_store_fp("i", qreg "D") ])
+qtpl("STORE_FP_P",     "d",     "raw", [ qm_store_fp("p", qreg "D") ])
+qtpl("STORE_FP_F",     "Df",    "raw", [ qm_store_fp("f", qreg "D") ])
 qtpl("MOV_IMM",        "d",     "raw", [ qm_const(qreg "D", qk64 ()) ])
 qtpl("SWAP_RR",        "ds",    "raw", [ qm_mov(qtmp "tmp", qreg "D"), qm_mov(qreg "D", qreg "S"), qm_mov(qreg "S", qtmp "tmp") ])
-tpl("LOAD_FP",        "d",     "$D = FPSLOT(HOLE_A); NEXT();")
-tpl("LOAD_FP_F",      "Df",    "$D = *(double*)((char*)fp + (intptr_t)HOLE_A); NEXT();")
-tpl("LOAD_FP_P",      "d",     "$D = FPSLOT(HOLE_A) & PTR_MASK; NEXT();")
+qtpl("LOAD_FP",        "d",     "raw", [ qm_load_fp("val", qreg "D") ])
+qtpl("LOAD_FP_F",      "Df",    "raw", [ qm_load_fp("f", qreg "D") ])
+qtpl("LOAD_FP_P",      "d",     "raw", [ qm_load_fp("p", qreg "D") ])
 tpl("BUMP_EPOCH",     "",      "g_vm.shape_epoch++; NEXT();")
 tpl("SAVE_EPOCH_FP",  "",      "FPSLOT(HOLE_A) = MKINT(g_vm.shape_epoch); NEXT();")
 set_fam "control"
 tpl("CHECK_EPOCH_FP", "",      "if (__builtin_expect(FPSLOT(HOLE_A) != MKINT(g_vm.shape_epoch), 0)) BAIL(); NEXT();")
 set_fam "raw"
-tpl("STORE_FP",       "d",     "FPSLOT(HOLE_A) = $D; NEXT();")
-tpl("STORE_FP_IMM",   "",      "FPSLOT(HOLE_A) = K64(); NEXT();")
+qtpl("STORE_FP",       "d",     "raw", [ qm_store_fp("val", qreg "D") ])
+qtpl("STORE_FP_IMM",   "",      "raw", [ qm_store_fp("imm", nil) ])
 set_fam "control"
-tpl("BR_TRUTHY",      "d",     "if (!IS_FALSY($D)) TARGET(); NEXT();")
-tpl("BR_FALSY",       "d",     "if (IS_FALSY($D)) TARGET(); NEXT();")
+qtpl("BR_TRUTHY",      "d",     "control", [ qm_br_falsy(true, qreg "D") ])
+qtpl("BR_FALSY",       "d",     "control", [ qm_br_falsy(false, qreg "D") ])
 tpl("BR_TAG",         "d",     "if (jit_val_tag($D) == (int)AU) TARGET(); NEXT();")
 tpl("BR_NTAG",        "d",     "if (jit_val_tag($D) != (int)AU) TARGET(); NEXT();")
 tpl("BR_GKIND",       "d",     "if (TAG_OF($D) == TAG_PTR && ((ObjHeader*)AS_PTR($D))->type == OBJ_GROW && (((ObjHeader*)AS_PTR($D))->aux & 255u) == AU) TARGET(); NEXT();")
@@ -343,23 +399,23 @@ tpl("BR_META",        "d",     "if (TAG_OF($D) == TAG_PTR && ((((ObjHeader*)AS_P
 tpl("BR_NMETA",       "d",     "if (!(TAG_OF($D) == TAG_PTR && ((((ObjHeader*)AS_PTR($D))->type == OBJ_TABLE && g_shape_metas[((ObjHeader*)AS_PTR($D))->aux] == (ObjTable*)K64()) || (((ObjHeader*)AS_PTR($D))->type == OBJ_GROW && ((ObjGrow*)AS_PTR($D))->meta == (ObjTable*)K64())))) TARGET(); NEXT();")
 tpl("BR_META_P",      "d",     "if (g_shape_metas[((ObjHeader*)(uintptr_t)$D)->aux] == (ObjTable*)K64()) TARGET(); NEXT();")
 tpl("BR_NMETA_P",     "d",     "if (g_shape_metas[((ObjHeader*)(uintptr_t)$D)->aux] != (ObjTable*)K64()) TARGET(); NEXT();")
-tpl("GUARD_INT",      "d",     "if (TAG_OF($D) != TAG_INT) BAIL(); NEXT();")
-tpl("GUARD_DBL",      "d",     "if (!IS_DBL($D)) BAIL(); NEXT();")
-tpl("GUARD_NIL",      "d",     "if ($D != V_NIL) BAIL(); NEXT();")
-tpl("GUARD_BOOL",     "d",     "if ($D - V_FALSE > 1) BAIL(); NEXT();")
-tpl("GUARD_CLOSURE",  "d",     "if (TAG_OF($D) != TAG_PTR || ((ObjHeader*)AS_PTR($D))->type != OBJ_CLOSURE) BAIL(); NEXT();")
-tpl("GUARD_TABLE",    "d",     "if (TAG_OF($D) != TAG_PTR || ((ObjHeader*)AS_PTR($D))->type != OBJ_TABLE) BAIL(); NEXT();")
-tpl("GUARD_GROW",     "d",     "if (TAG_OF($D) != TAG_PTR || ((ObjHeader*)AS_PTR($D))->type != OBJ_GROW) BAIL(); NEXT();")
-tpl("GUARD_ACTOR",    "d",     "if (TAG_OF($D) != TAG_PTR || ((ObjHeader*)AS_PTR($D))->type != OBJ_ACTOR) BAIL(); NEXT();")
-tpl("GUARD_CPTR",     "d",     "if (TAG_OF($D) != TAG_CPTR) BAIL(); NEXT();")
+qtpl("GUARD_INT",      "d",     "control", [ qm_guard("int", qreg "D") ])
+qtpl("GUARD_DBL",      "d",     "control", [ qm_guard("dbl", qreg "D") ])
+qtpl("GUARD_NIL",      "d",     "control", [ qm_guard("nil", qreg "D") ])
+qtpl("GUARD_BOOL",     "d",     "control", [ qm_guard("bool", qreg "D") ])
+qtpl("GUARD_CLOSURE",  "d",     "control", [ qm_guard("closure", qreg "D") ])
+qtpl("GUARD_TABLE",    "d",     "control", [ qm_guard("table", qreg "D") ])
+qtpl("GUARD_GROW",     "d",     "control", [ qm_guard("grow", qreg "D") ])
+qtpl("GUARD_ACTOR",    "d",     "control", [ qm_guard("actor", qreg "D") ])
+qtpl("GUARD_CPTR",     "d",     "control", [ qm_guard("cptr", qreg "D") ])
 tpl("GUARD_GKIND",    "d",     "if ((((ObjHeader*)AS_PTR($D))->aux & 255u) != AU) BAIL(); NEXT();")
 tpl("GUARD_GKIND_P",  "d",     "if ((((ObjHeader*)(uintptr_t)$D)->aux & 255u) != AU) BAIL(); NEXT();")
 tpl("GUARD_META",     "d",     "if (g_shape_metas[((ObjHeader*)AS_PTR($D))->aux] != (ObjTable*)K64()) BAIL(); NEXT();")
 tpl("GUARD_META_P",   "d",     "if (g_shape_metas[((ObjHeader*)(uintptr_t)$D)->aux] != (ObjTable*)K64()) BAIL(); NEXT();")
 tpl("GUARD_ACTOR_K",  "d",     "if ($D != K64()) BAIL(); NEXT();")
 -- a boxed value specialized on: the register still holds exactly this constant
-tpl("GUARD_EQ_K",     "d",     "if ($D != K64()) BAIL(); NEXT();")
-tpl("TEST_VAL_BIT",   "d",     "if (($D & K64()) != 0ull) BAIL(); NEXT();")
+qtpl("GUARD_EQ_K",     "d",     "control", [ qm_guard("eq_k", qreg "D") ])
+qtpl("TEST_VAL_BIT",   "d",     "control", [ qm_guard("bit", qreg "D") ])
 
 -- Universal zero-spill SysV x86-64 C ABI call templates (r3..t0 = rdi,rsi,rdx,rcx,r8,r9; f0..f7 = xmm0..xmm7; r0..r2 preserved in r13..r15)
 set_fam "call"

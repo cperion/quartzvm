@@ -4,7 +4,7 @@ A fast x86-64 VM, JIT, and programming language in which **execution is tiling a
 
 The repository builds two cleanly separated executables:
 - **`quartzvm` (`qvm`)** — the standalone **QuartzVM** bytecode engine. Executes Quartz-DSL stack wordcode (`.qasm` — a strict valid-Quartz DSL subset with zero string names) on Tier 0 (copy-and-patch x86-64 JIT), Tier 1 (threaded micro-op interpreter), or the stack VM (direct-threaded wordcode handlers generated from [`vm/gen/semantics.qz`](vm/gen/semantics.qz)). Links **zero** frontend code.
-- **`quartz`** — the **Quartz** language CLI (`run`, `emit`, `check`, `lsp`). Lowers `.qz` source with static scope-stack escape analysis (`S0`/`S1`) and embeds **QuartzVM**: `run`, `aot` and `emit` run one layer of **Transition-1 Symbolic Stack VM Partial Evaluation** ([`vm/sym/`](vm/sym/unit.qz)) by default (`--no-pe` skips it); `run` then executes through Transition-2 LBBV JIT, `aot` compiles the residue to a `.qbin`, and `emit` writes portable residual `.qasm`; `check` runs multi-error parsing (`BC_HOLE` recovery), lowering, bytecode verification, and symbolic checking (`sym_check`, opt-out via `--no-pe`), and `lsp` starts the built-in LSP server ([`lib/lsp.qz`](lib/lsp.qz)).
+- **`quartz`** — the **Quartz** language CLI (`run`, `emit`, `aot`, `check`, `lsp`). Lowers `.qz` source via AST -> QIR ([`vm/lang/qir_gen.qz`](vm/lang/qir_gen.qz)) with static scope-stack escape analysis (`S0`/`S1`) and unified **QIR Partial Evaluation** ([`vm/qir/pe.qz`](vm/qir/pe.qz)) by default (`--no-pe` skips it), then lowers verified QIR via [`vm/qir/lower.qz`](vm/qir/lower.qz) to QuartzVM Wordcode: `run` executes on Tier 0 JIT / Tier 1 / stack VM (with Wordcode interpreter PE [`L(W)`](vm/qir/wc_pe.qz) and guarded cycle fusion), `aot` compiles to relocatable `.qbin` (persisting verified Wordcode without frontend QIR), `emit` writes portable residual `.qasm`, `check` runs error-recovering checking + symbolic QIR PE diagnostics, and `lsp` starts the built-in LSP server ([`lib/lsp.qz`](lib/lsp.qz)).
 
 ---
 
@@ -87,33 +87,31 @@ Each of these is an ordinary Quartz library or program built from the features a
 
 ---
 
-## Architecture: Two-Transition Staging & Execution
+## Architecture: Unified QIR Partial Evaluation & Wordcode Execution
 
 ```
 Quartz source (.qz)
-   │  [vm/lang/]     lex, parse, AST lowering, sa_* scope-stack escape proof (S0 / S1)
+   │  [vm/lang/]     lex, parse, AST -> QIR (`qir_gen.qz`), `sa_*` scope-stack escape proof (S0 / S1)
    ▼
-   ├──► Transition 1 — Symbolic Stack VM (vm/sym/ + ss_* handlers on Tier 1)
-   │       Default for `quartz run`, `aot` and `emit`, plus `sym_check` in `quartz check`; `--no-pe` skips it
-   │       Words:    known (Val) | unknown SYM_U / SYM_U_FAC (0x7FFC, UFact/UF_POISON) | virtual SYM_V (0x7FFD)
-   │       Reduces:  prim_fold1/2, branches, loop generalization / specialization (RF_SPEC),
-   │                 scalar-replaced tables/grows/closures, serialized constant heaps (`data` / `set.*`)
-   │       Emits:    Residual Stack Wordcode (.qasm)
+   ├──► Unified QIR Partial Evaluator (`vm/qir/pe.qz`)
+   │       Default for `quartz run`, `aot`, `emit`, and `check`; `--no-pe` / `--pe-budget=0` disables guest PE
+   │       Single symbolic heap: `Constant | Dynamic | Ref` (`QPeVObj` scalar replacement for tables,
+   │                             grows, closures, alias tracking, shape/type/range specialization)
+   │       Lowers via (`vm/qir/lower.qz`): `qir_analyze` -> `qir_regalloc` -> verified Stack Wordcode (.qasm / .qbin)
    │
    ▼  Standalone boundary (`quartz emit file.qz -o out.qasm`  -->  `qvm out.qasm`)
    │
-   ▼  Transition 2 — `quartzvm` / `qvm` LBBV compiler (vm/jit/)
-      Lattice:  Orthogonal (Fact, VVal, PhysReg) over unified js.v[0..10] with exact O(1)
-                refcounts (`each_vval` / `verify_js`), locals, VObj (VK_CLO virtual closures,
-                VK_LIST variadic lists, & VK_OBJ virtual tables, flat bottom-up cycle-safe materialization),
-                LOC_VVIEW (zero-alloc C-struct views over GK_CARRAY), KShape, and VRet
+   ▼  `quartzvm` / `qvm` LBBV compiler + `L(W)` cycle composer (`vm/jit/` + `vm/qir/wc_pe.qz`)
+      State:    Orthogonal `(Fact, VVal, PhysReg)` over `js.v[0..10]` with exact O(1)
+                refcounts (`each_vval` / `verify_js`), locals, `LOC_VVIEW` (zero-alloc C-struct views
+                over `GK_CARRAY`), `KShape`, and `VRet` (zero duplicate JIT virtual object heap)
       Reduces:  runtime types/shapes/representations (BOX, INT, PTR, F in xmm0..7), shape-epoch
                 preservation across calls, symbolic length intervals (`FK_RANGE`: unchecked
                 `_NB` grow accesses & overflow-free `i32` ops), Patricia guard trees (`SK_GTREE`),
                 `GK_CARRAY:push`/sized-grow/`string:clear` intrinsics, F2I/I2F tiling, unified
                 LogicalKey -> VEntry continuations, ONE universal parallel mover (`emit_abi_moves`),
-                zero-copy inlining (separate self-tail loop + tiny/virtual/path-budget rule),
-                O(1)-stack TAILCALL, 2–4-op superinstruction fusion (8-op window, 59 rules), and
+                inlining, O(1)-stack TAILCALL, Wordcode interpreter PE (`qir_specialize_wordcode`),
+                guarded multi-gen cycle composition (`vm/qir/wc_pe.qz`), superinstruction fusion, and
                 typed TraceOp AVX2+FMA loop vectorization (`vm/jit/vec.qz`)
       Emits:    Residual 3-Address Micro-op Program
                   ├── Tier 0 (`--tier=jit`):    133,451 copy-and-patch x86-64 stencils (510 templates)
@@ -151,8 +149,8 @@ The VM and the Quartz front end are written in staged Quartz in `vm/` (using `li
 ### Quartz Language CLI (`./quartz`)
 
 ```bash
-./quartz examples/tour.qz                       # run on Tier 0 JIT (default, no Transition-1 PE)
-./quartz run --pe examples/tour.qz              # run with Transition-1 symbolic PE first
+./quartz examples/tour.qz                       # run with QIR PE (default) on Tier 0 JIT
+./quartz run --pe examples/tour.qz              # run with unlimited QIR PE budget first
 ./quartz run --tier=interp examples/tour.qz     # run on Tier 1 threaded interpreter
 ./quartz run --tier=stack examples/tour.qz      # run on the stack VM
 ./quartz emit examples/tour.qz                  # run PE and emit residual .qasm to stdout
@@ -167,7 +165,7 @@ The VM and the Quartz front end are written in staged Quartz in `vm/` (using `li
 | `run` / `emit` / `check` / `lsp` | Subcommands (`run` is default; `--emit-bc` / `--qasm` aliases `emit`) |
 | `--tier=jit\|interp\|stack` | Select QuartzVM execution tier (`--jit`, `--interp`, `--stack` shorthands) |
 | `-o FILE`, `--output FILE` | Write emitted residual wordcode (`.qasm`) to `FILE` |
-| `--pe`, `--no-pe` | Enable or disable Transition-1 symbolic PE (on by default for `run`, `aot` and `emit`; `check` runs `sym_check` by default unless `--no-pe`) |
+| `--pe`, `--no-pe` | Enable or disable QIR partial evaluation (on by default for `run`, `aot` and `emit`; `check` runs symbolic checks unless `--no-pe`) |
 | `--pe-budget=N` | Cap PE loop/rec unroll steps (default `8` for `run`, `aot` and `emit`; `-1` = unlimited); implies `--pe`. Inlining depth is bounded by a native stack guard |
 | `--no-facts`, `--no-super`, `--no-vec` | Disable Tier-2 LBBV tile removal, peephole superinstruction fusion, or AVX2+FMA loop vectorization |
 | `--cap=N` | Max versions per bytecode position before generic fallback (`1..255`, default `255`) |
@@ -399,15 +397,16 @@ luajit bench/awfy/run.lua 5        # all 14 AWFY benchmarks: interp, JIT, AOT vs
 
 - **[DESIGN.md](DESIGN.md)** — Opinionated guide to designing and writing idiomatic Quartz programs (vocabularies, `..` spread, `let ..`, activities, `defer`/outcomes, builders, DSLs, states, PE/LBBV design, style, and anti-patterns — all code blocks runnable end to end).
 - **[SYNTAX.md](SYNTAX.md)** — Complete Quartz language syntax, staging, and [PE adapter & fast-path guide](SYNTAX.md#12-partial-evaluation-frontend-adapters--avoiding-slow-paths).
-- **[SPEC.md](SPEC.md)** — Normative QuartzVM & Quartz architecture specification (including Transition-1 symbolic PE, scope-stack GC, and §15 departures from the paper).
-- **[PE.md](PE.md)** — Design & conceptual walkthrough of Transition-1 symbolic stack-VM partial evaluation.
+- **[QIR_PE.md](QIR_PE.md)** & **[QIR_PE_REMEDIATION.md](QIR_PE_REMEDIATION.md)** — Unified QIR PE architecture (`H` / `lower` / `L(W)` / guarded cycle composition) and implementation plan.
+- **[SPEC.md](SPEC.md)** — Normative QuartzVM & Quartz architecture specification.
+- **[PE.md](PE.md)** — Historical design walkthrough of the earlier Transition-1 symbolic stack VM.
 - **[GC.md](GC.md)** — Design & proof notes for the `S0`/`S1` scope-stack escape analysis and destination specialization.
 - **[VM_GUIDE.md](VM_GUIDE.md)** — Practical guide ("Everything Is a VM with a `pc`") to turning interpreters, parsers, pipelines, and state machines into compiled loops with `@.freeze`, `@.interpret`, and `@.stable` (runnable companion: [examples/metatrace.qz](examples/metatrace.qz)).
 - **[VTRACE_GUIDE.md](VTRACE_GUIDE.md)** — Practitioner guide to pure-Quartz **Version-Cycle Tracing** (`lib/vtrace.qz` + `lib/vtrace_ast.qz` -> `@.loadstring`): API reference (`vtrace.with`, `arity`, `stack`, `spec_type`), 5 VM modeling blueprints (register VM, `v.guard` polymorphic VM, virtual-stack Forth, native-stack PEG, direct AST walker), `cap` tuning, and benchmarks.
-- **[METATRACE.md](METATRACE.md)** & **[BACKWARD_RESIDUAL_LBBV.md](BACKWARD_RESIDUAL_LBBV.md)** — Internal LBBV design for Backward-Residual Loop Compilation (`vm/jit/loop.qz`), loop-gated `RecOp` capture, frame-slot & `LHeap` homing, `GuardTree(GT_VAL)`, and green state specialization.
+- **[METATRACE.md](METATRACE.md)** & **[BACKWARD_RESIDUAL_LBBV.md](BACKWARD_RESIDUAL_LBBV.md)** — Historical LBBV loop-compiler design notes.
 - **[CODEC.md](CODEC.md)** — Schema-driven binary codec showcase (`lib/codec.qz`) built on `@.freeze` + `@.interpret` with composable sinks.
 - **[immdb/IMMDB.md](immdb/IMMDB.md)** — Internals & persistence layout of the pure-Quartz Immix-on-mmap KV database ([`immdb/`](immdb/immdb.qz)).
-- **[vm/prelude/BOUNDARY.md](vm/prelude/BOUNDARY.md)** — C / Quartz runtime boundary (L0 `@core` leaves, L1 PE-staged resident prelude, `core_spec.qz`, and `VK_OBJ` virtual tables).
+- **[vm/prelude/BOUNDARY.md](vm/prelude/BOUNDARY.md)** — C / Quartz runtime boundary (L0 `@core` leaves, L1 PE-staged resident prelude, and `core_spec.qz`).
 
 | Path | What |
 |---|---|
@@ -431,8 +430,8 @@ luajit bench/awfy/run.lua 5        # all 14 AWFY benchmarks: interp, JIT, AOT vs
 | `lib/qasm.qz` | Dual-backend zero-string `.qasm` DSL (`qasm.text` -> `.qasm` for `qvm`, `qasm.jit` -> live `@micro` closures) |
 | `vm/main/{quartz,qvm}.qz` | The **Quartz (`quartz`)** CLI (`run` / `emit` / `check` / `lsp`, tier & PE/JIT options, embedded QuartzVM) and standalone **QuartzVM (`quartzvm` / `qvm`)** CLI (no front end linked) |
 | `vm/lang/*.qz` | Modular frontend (`ctx`, `lex`, `parse`, `inst`, `lower`, `scope_alloc`, `regalloc`, `cg_emit`, `cg_stage`, `codegen`, `cg_fn`, `load`, `unit`): flat `grow_vec` compiler on `S0`/`S1`, `BC_HOLE` recovery, `sa_*` escape proof & destination specialization, Option-A pure-op DCE + backward linear-scan register allocator, destination-driven codegen, `@load*` compiler -> `lang.c` |
-| `vm/sym/*.qz` | Transition-1 Symbolic Stack VM (`ctx`, `state`, `ops`, `merge`, `emit`, `unit`): `SYM_TAG_U`/`SYM_U_FAC`/`SYM_TAG_V` words, `once`/`oid`, `RF_SPEC`/`RF_GENERIC`, loop generalization, `.qasm` `data`/`set.*` materialization, `sym_check` -> `sym.c` |
-| `vm/jit/*.qz` | Transition-2 LBBV compiler (`ctx`, `state`, `emit`, `vec`, `inline`, `ops`, `ffi`, `region`, `sbbv`, `rt`, `unit`): orthogonal `(Fact, VVal, PhysReg)` over `js.v[0..10]` with `O(1)` exact refcounts & `verify_js` (`--gc-audit`), unified `Region` engine (`CompileMode` + `RegionKind` + single `js_join` shared by `RK_UNIT` SBBV and `RK_SCC` Version Cycles), `FK_RANGE` symbolic length intervals (unchecked `_NB` grow indexing, overflow-free `i32` arithmetic, edge coarsening & backedge widening), Patricia guard trees (`SK_GTREE`/`TEST_SHAPE_BIT`/`TEST_VAL_BIT`), unified `VObj` (`VK_CLO`, `VK_LIST`, & `VK_OBJ` virtual tables) with flat bottom-up cycle-safe materialization, constant-folded `meta.of`/`@.arity` & `@check` inlining, `LOC_VVIEW` C-struct views + inline `carray:push`, sized-grow & `string:clear` intrinsics, unified `LogicalKey -> VEntry` continuations, ONE universal parallel mover (`emit_abi_moves`), zero-copy inlining (separate self-tail loop & tiny/virtual/path-budget rule), `KShape`, shape-epoch preservation, `F2I`/`I2F` tiling, superinstruction fusion, typed `TraceOp` AVX2+FMA loop vectorization (including straight-line `RK_SCC` metatraced cycles), Trie-Leaf multi-path SCC Version Cycles (Wave-2 `LOC_REG` + automatic `RegGSlot` `grow[k]` promotion & adaptive Pure-PE stepping), SysV FFI erasure, lazy stubs, `CodeSpan`/`SK_ERR_*` traces, Tier-0 & Tier-1 emitters -> `jit.c` |
+| `vm/qir/*.qz` | Unified QIR infrastructure (`qir.qz`), Wordcode registerizer/lowering (`lower.qz`), single `QIR -> QIR` partial evaluator & checker (`pe.qz`), and Wordcode interpreter PE (`L(W)`) + multi-generation guarded cycle composer (`wc_pe.qz`) -> `qir.c` |
+| `vm/jit/*.qz` | LBBV compiler & `.qbin` codec (`ctx`, `state`, `emit`, `vec`, `inline`, `ops`, `ffi`, `region`, `sbbv`, `loop`, `qbin`, `rt`, `unit`): orthogonal `(Fact, VVal, PhysReg)` over `js.v[0..10]` with `O(1)` exact refcounts & `verify_js` (`--gc-audit`), `FK_RANGE` symbolic length intervals, Patricia guard trees, `LOC_VVIEW` C-struct views, `KShape`/shape-epoch guards, superinstruction fusion, typed `TraceOp` AVX2+FMA loop vectorization, SysV FFI erasure, lazy stubs, and Tier-0/Tier-1 emitters -> `jit.c` |
 | `vm/bc/*.qz` | Unified bytecode builder (`build.qz`), static verifier & liveness (`verify.qz`), `.qasm` arena parser/serializer (`qasm.qz`), and `@micro` Proto builder (`micro.qz`) |
 | `vm/exec/{runtime,svm}.qz` | `runtime.qz` (TLS VM globals `g_vm`, `g_globals`, `g_r7`, `g_vsave` and `preserve_none` asm trampolines `vm_dispatch`, `vm_tailcall_dyn`, `vm_sym_jmp`, `vm_resolve_tramp`, `vm_prof_tramp`) and `svm.qz` (`svm_thread`, `svm_pc_of_ip`, `svm_thread_sym`, `svm_load`) |
 | `vm/rt/*.qz` | Focused runtime subsystems: `gc.qz` (Immix + `S0`/`S1` scope stacks), `shape.qz`, `symtab.qz`, `diag.qz` (`SrcFile`/`Span`/`Diag` structured diagnostics), `obs.qz` (Salsa-style incremental observation engine), `value.qz` + `proto_lookup.qz`, `grow.qz`, `types.qz`, `control.qz` (`NlRec`/`defer`), `io.qz` (L0 `@core.{string,io,fs,sys,File}.*` leaves, raw `VmFile` handles, `@.iter`/`@.iter_next`, direct `string` intrinsics/methods; `Result` and curried/streaming surfaces live in `vm/prelude/prelude.qz`), `actor.qz`, and `ffi.qz` |

@@ -1028,8 +1028,6 @@ let VM_FNS_UPPER = [
   [ "asm_fn_nitems", fun (c.int): c.int ],
   [ "asm_fn_item_global", fun (c.int, c.int): c.int ],
   [ "asm_drop_proto", fun (c.ptr T_Proto): c.void ],
-  [ "asm_fn_mark",   fun (c.int): c.int ],
-  [ "asm_fn_rewind", fun (c.int, c.int): c.void ],
   [ "asm_fn_finish", fun (c.int, c.int): c.ptr T_Proto ],
   [ "asm_fn_jmp_lm", fun (c.int, c.int, c.int, c.int): c.void ],
   [ "asm_dump",      fun (c.ptr T_Program, c.ptr T_FILE): c.void ],
