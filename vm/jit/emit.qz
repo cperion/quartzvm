@@ -325,6 +325,13 @@ fun emit_emit () = c.within do
         if (vv.flags & u8 VF_GREEN) != u8 0 then out_has_g[0] = u8 1 end
       else if fc.kind == u8 FK_SHAPE then
         cs.kind = u8 QCTX_SHAPE; cs.tag = fc.tag; cs.shape = fc.aux
+        if fc.tag == u8 TG_TABLE then
+          let mt = shape_meta (fc.aux)
+          if mt != null and (mt.h.flags & u8 OF_SEALED) != u8 0 and g_meta_type != null and
+             shape_meta (mt.h.aux) == g_meta_type and shape_find(mt.h.aux, SYM_AT_CHECK) < 0 then
+            out_has_strong[0] = u8 1
+          end
+        end
       else if fc.kind == u8 FK_GKIND then
         cs.kind = u8 QCTX_GROW; cs.tag = u8 TG_GROW; cs.aux8 = u8 (fc.aux)
       else
@@ -366,8 +373,11 @@ fun emit_emit () = c.within do
     let cns = select(int (ctx.nslots) < lim, int (ctx.nslots), lim)
     for k in range(0, cns) do
       let cs = (ptr (const QPeCtxSlot)) (ref (ctx.slots[k]))
+      let smt = select(cs.kind == u8 QCTX_SHAPE and cs.tag == u8 TG_TABLE, shape_meta (cs.shape), (ptr ObjTable) null)
       if cs.kind == u8 QCTX_GREEN_CONST or
-         (cs.kind == u8 QCTX_CLO and cs.proto != null and cs.proto.nupv == u8 0 and cs.proto.closure != null) then
+         (cs.kind == u8 QCTX_CLO and cs.proto != null and cs.proto.nupv == u8 0 and cs.proto.closure != null) or
+         (smt != null and (smt.h.flags & u8 OF_SEALED) != u8 0 and g_meta_type != null and
+          shape_meta (smt.h.aux) == g_meta_type and shape_find(smt.h.aux, SYM_AT_CHECK) < 0) then
         return 1
       end
     end
@@ -393,6 +403,17 @@ fun emit_emit () = c.within do
         cs[0] = QPeCtxSlot [
           kind = u8 QCTX_CLO, tag = u8 TG_CLOSURE, aux8 = u8 0, _pad = u8 0,
           shape = u32 0, val = V_NIL, proto = cp
+        ]
+        return 1
+      end
+    else if is_obj rv OBJ_TABLE and cs.kind != u8 QCTX_SHAPE then
+      let sh = (as_ptr ObjTable rv).h.aux
+      let mt = shape_meta sh
+      if mt != null and (mt.h.flags & u8 OF_SEALED) != u8 0 and g_meta_type != null and
+         shape_meta (mt.h.aux) == g_meta_type and shape_find(mt.h.aux, SYM_AT_CHECK) < 0 then
+        cs[0] = QPeCtxSlot [
+          kind = u8 QCTX_SHAPE, tag = u8 TG_TABLE, aux8 = u8 0, _pad = u8 0,
+          shape = sh, val = V_NIL, proto = null
         ]
         return 1
       end
@@ -2074,7 +2095,7 @@ fun emit_edges () = c.within do
   -- Hoist spilled `LOC_FP` bank values into free `0..7` GPRs at loop headers so loops stay register-resident.
   static fun canonicalize_loop_header(cx: ptr Ctx, target: u32): void =
     let js = cx.js
-    if proto_is_loop_hdr(js.proto, target) == 0 then return end
+    if proto_is_any_loop_hdr(js.proto, target) == 0 then return end
     for i in range(int REG_T0, int REG_T0 + int (js.depth)) do
       if (js.v[i].loc == u8 LOC_REG or js.v[i].loc == u8 LOC_VVIEW) and int (js.v[i].reg) != i and js.phys[i].refs == u8 0 then
         copy_phys_to_slot(cx, i, i)
@@ -2110,7 +2131,7 @@ fun emit_edges () = c.within do
       return
     end
     if g_jit.ecur != ref (g_jit.code_cur) or
-            (proto_is_loop_hdr(js.proto, target) != 0 and ((g_jit.has_avx2 != 0 and jit_novec == 0) or jit_nocycle == 0) and jit_nofacts == 0 and jit_profile == 0) then
+            (proto_is_any_loop_hdr(js.proto, target) != 0 and ((g_jit.has_avx2 != 0 and jit_novec == 0) or jit_nocycle == 0) and jit_nofacts == 0 and jit_profile == 0) then
       let s = emit_jmp null
       let esi = new_stub(SK_EDGE, js)
       if esi != null then esi.aux = u8 back end
@@ -2209,7 +2230,7 @@ fun emit_edges () = c.within do
   end
 
   static fun taken_backedge_needs_jump(kt: ptr (const JitState), target: u32): int =
-    if proto_is_loop_hdr(kt.proto, target) != 0 then
+    if proto_is_any_loop_hdr(kt.proto, target) != 0 then
       for b in range(0, 8) do if kt.v[b].loc == u8 LOC_FP then return 1 end end
       for i in range(int REG_T0, int REG_T0 + int (kt.depth)) do
         if (kt.v[i].loc == u8 LOC_REG or kt.v[i].loc == u8 LOC_VVIEW) and int (kt.v[i].reg) != i and kt.phys[i].refs == u8 0 then
@@ -2360,7 +2381,7 @@ fun emit_edges () = c.within do
           if ave != null then ave.code = t_code; rec_commit_slice(ave, sub_start); t_rec_ve = ave else g_jit.rec_n = sub_start end
         else
           t_code = emit_edge_adapter_rec(ref kt, tve, taken_back, ref t_rec_ve)
-          if t_code == tve.code and proto_is_loop_hdr(tve.proto, tve.pc) != 0 and
+          if t_code == tve.code and proto_is_any_loop_hdr(tve.proto, tve.pc) != 0 and
              (tve.flags & u8 VE_IS_VEC) == u8 0 then
             tve_direct = tve
           end
@@ -2387,7 +2408,7 @@ fun emit_edges () = c.within do
 
     if fall_back != 0 and is_lazy() != 0 and g_jit.ecur == ref (g_jit.code_cur) and
        jit_nocycle == 0 and jit_nofacts == 0 and jit_profile == 0 and g_multithreaded == 0 and qbin_is_recording() == 0 and
-       proto_is_loop_hdr(js.proto, fall) != 0 then
+       proto_is_any_loop_hdr(js.proto, fall) != 0 then
       for i in range(0, npop) do pop_slot js end
       apply_branch_rn(js, rn, 0)
       jump_to(cx, fall, 1)

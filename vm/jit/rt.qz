@@ -261,7 +261,7 @@ fun emit_rt_resolve () = c.within do
     let sip = si
     var int ok = 0
     if g_multithreaded == 0 and jit_profile == 0 then
-      if not (sip.kind == u8 SK_EDGE and proto_is_loop_hdr(sip.proto, sip.pc) != 0 and ((g_jit.has_avx2 != 0 and jit_novec == 0) or jit_nocycle == 0) and jit_nofacts == 0) then
+      if not (sip.kind == u8 SK_EDGE and proto_is_any_loop_hdr(sip.proto, sip.pc) != 0 and ((g_jit.has_avx2 != 0 and jit_novec == 0) or jit_nocycle == 0) and jit_nofacts == 0) then
         let s = ref (sip.site0)
         ok = int (sip.nsites == u8 1 and s.is_jmp != u8 0 and s.insn_end == g_jit.code_cur)
       end

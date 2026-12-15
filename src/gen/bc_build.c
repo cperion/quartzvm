@@ -1320,6 +1320,57 @@ void asm_begin(const char *path) {
   if (getenv("QUARTZ_NO_PRELUDE") == NULL) {
     if (qbin_try_load_prelude() == 0) {
       asm_prelude(qz_prelude_qasm);
+      int has_op_hook = 0;
+      if (P.has_meta != (uint8_t)0) {
+        for (int32_t i = (int32_t)0; i < g_fns.len; i++) {
+          Proto *q = g_fns.data[i].proto;
+          if ((q == NULL) || (q->code == NULL)) {
+            continue;
+          }
+          uint32_t pc = 0;
+          while (pc < q->ncode) {
+            Ins ins = bc_decode(q->code, pc);
+            if ((ins.op == (uint8_t)BC_SETF) && (ins.a >= (int32_t)SYM_AT_ADD) && (ins.a < (int32_t)SYM__META_COUNT) && (ins.a != (int32_t)SYM_AT_CALL) && (ins.a != (int32_t)SYM_AT_CHECK) && (ins.a != (int32_t)SYM_AT_ITER) && (ins.a != (int32_t)SYM_AT_SET)) {
+              has_op_hook = 1;
+              break;
+            }
+            pc = pc + (uint32_t)ins.len;
+          }
+          if (has_op_hook != 0) {
+            break;
+          }
+        }
+        if (has_op_hook == 0) {
+          for (int32_t i = (int32_t)0; i < g_fns.len; i++) {
+            Proto *q = g_fns.data[i].proto;
+            if ((q == NULL) || (q->consts == NULL)) {
+              continue;
+            }
+            for (uint32_t i_1 = (uint32_t)0; i_1 < q->nconsts; i_1++) {
+              Val kv = q->consts[i_1];
+              if (IS_PTR(kv) && (((ObjHeader *)AS_PTR(kv))->type == OBJ_TABLE) && (kv != g_globals[0])) {
+                ObjTable *t = (ObjTable *)AS_PTR(kv);
+                if ((t != g_meta_type) && (t != g_string_meta)) {
+                  uint32_t nf = shape_nfields(t->h.aux);
+                  for (uint32_t i_2 = (uint32_t)0; i_2 < nf; i_2++) {
+                    uint32_t fs = shape_field_sym(t->h.aux, (int)i_2);
+                    if ((fs >= (uint32_t)SYM_AT_ADD) && (fs < (uint32_t)SYM__META_COUNT) && (fs != (uint32_t)SYM_AT_CALL) && (fs != (uint32_t)SYM_AT_CHECK) && (fs != (uint32_t)SYM_AT_ITER) && (fs != (uint32_t)SYM_AT_SET)) {
+                      has_op_hook = 1;
+                      break;
+                    }
+                  }
+                }
+              }
+              if (has_op_hook != 0) {
+                break;
+              }
+            }
+            if (has_op_hook != 0) {
+              break;
+            }
+          }
+        }
+      }
       for (int32_t i = (int32_t)0; i < g_fns.len; i++) {
         if (g_fns.data[i].proto != NULL) {
           g_fns.data[i].proto->shape_pure = (uint8_t)1;
@@ -1340,7 +1391,7 @@ void asm_begin(const char *path) {
           while (pc < q->ncode) {
             Ins ins = bc_decode(q->code, pc);
             int cls = (int)bc_info[ins.op].cls;
-            bool bad = (cls == CLS_CALL_S) || (cls == CLS_TAILCALL_S) || (cls == CLS_ITER) || (cls == CLS_SETF) || (cls == CLS_SETI) || (cls == CLS_PUSH) || ((P.has_meta != (uint8_t)0) && ((cls == CLS_REG_PRIM) || (cls == CLS_BINOP_S) || (cls == CLS_BINOP_SI) || (cls == CLS_UNOP_S) || (cls == CLS_GETF) || (cls == CLS_PRINT))) || (((cls == CLS_CALL_STATIC) || (cls == CLS_TAILCALL_STATIC)) && (((ObjClosure *)AS_PTR(q->consts[ins.a]))->proto->shape_pure == (uint8_t)0));
+            bool bad = (cls == CLS_CALL_S) || (cls == CLS_TAILCALL_S) || (cls == CLS_ITER) || (cls == CLS_SETF) || (cls == CLS_SETI) || (cls == CLS_PUSH) || ((has_op_hook != 0) && ((cls == CLS_REG_PRIM) || (cls == CLS_BINOP_S) || (cls == CLS_BINOP_SI) || (cls == CLS_UNOP_S) || (cls == CLS_GETF) || (cls == CLS_PRINT))) || (((cls == CLS_CALL_STATIC) || (cls == CLS_TAILCALL_STATIC)) && (((ObjClosure *)AS_PTR(q->consts[ins.a]))->proto->shape_pure == (uint8_t)0));
             if (bad) {
               q->shape_pure = (uint8_t)0;
               changed = 1;
@@ -2376,6 +2427,57 @@ Program *asm_finish(const char *entry) {
       die("function '%s' declared but never defined", g_fns.data[i].name);
     }
   }
+  int has_op_hook = 0;
+  if (P.has_meta != (uint8_t)0) {
+    for (int32_t i = (int32_t)0; i < g_fns.len; i++) {
+      Proto *q = g_fns.data[i].proto;
+      if ((q == NULL) || (q->code == NULL)) {
+        continue;
+      }
+      uint32_t pc = 0;
+      while (pc < q->ncode) {
+        Ins ins = bc_decode(q->code, pc);
+        if ((ins.op == (uint8_t)BC_SETF) && (ins.a >= (int32_t)SYM_AT_ADD) && (ins.a < (int32_t)SYM__META_COUNT) && (ins.a != (int32_t)SYM_AT_CALL) && (ins.a != (int32_t)SYM_AT_CHECK) && (ins.a != (int32_t)SYM_AT_ITER) && (ins.a != (int32_t)SYM_AT_SET)) {
+          has_op_hook = 1;
+          break;
+        }
+        pc = pc + (uint32_t)ins.len;
+      }
+      if (has_op_hook != 0) {
+        break;
+      }
+    }
+    if (has_op_hook == 0) {
+      for (int32_t i = (int32_t)0; i < g_fns.len; i++) {
+        Proto *q = g_fns.data[i].proto;
+        if ((q == NULL) || (q->consts == NULL)) {
+          continue;
+        }
+        for (uint32_t i_1 = (uint32_t)0; i_1 < q->nconsts; i_1++) {
+          Val kv = q->consts[i_1];
+          if (IS_PTR(kv) && (((ObjHeader *)AS_PTR(kv))->type == OBJ_TABLE) && (kv != g_globals[0])) {
+            ObjTable *t = (ObjTable *)AS_PTR(kv);
+            if ((t != g_meta_type) && (t != g_string_meta)) {
+              uint32_t nf = shape_nfields(t->h.aux);
+              for (uint32_t i_2 = (uint32_t)0; i_2 < nf; i_2++) {
+                uint32_t fs = shape_field_sym(t->h.aux, (int)i_2);
+                if ((fs >= (uint32_t)SYM_AT_ADD) && (fs < (uint32_t)SYM__META_COUNT) && (fs != (uint32_t)SYM_AT_CALL) && (fs != (uint32_t)SYM_AT_CHECK) && (fs != (uint32_t)SYM_AT_ITER) && (fs != (uint32_t)SYM_AT_SET)) {
+                  has_op_hook = 1;
+                  break;
+                }
+              }
+            }
+          }
+          if (has_op_hook != 0) {
+            break;
+          }
+        }
+        if (has_op_hook != 0) {
+          break;
+        }
+      }
+    }
+  }
   for (int32_t i = (int32_t)0; i < g_fns.len; i++) {
     if (g_fns.data[i].proto != NULL) {
       g_fns.data[i].proto->shape_pure = (uint8_t)1;
@@ -2396,7 +2498,7 @@ Program *asm_finish(const char *entry) {
       while (pc < q->ncode) {
         Ins ins = bc_decode(q->code, pc);
         int cls = (int)bc_info[ins.op].cls;
-        bool bad = (cls == CLS_CALL_S) || (cls == CLS_TAILCALL_S) || (cls == CLS_ITER) || (cls == CLS_SETF) || (cls == CLS_SETI) || (cls == CLS_PUSH) || ((P.has_meta != (uint8_t)0) && ((cls == CLS_REG_PRIM) || (cls == CLS_BINOP_S) || (cls == CLS_BINOP_SI) || (cls == CLS_UNOP_S) || (cls == CLS_GETF) || (cls == CLS_PRINT))) || (((cls == CLS_CALL_STATIC) || (cls == CLS_TAILCALL_STATIC)) && (((ObjClosure *)AS_PTR(q->consts[ins.a]))->proto->shape_pure == (uint8_t)0));
+        bool bad = (cls == CLS_CALL_S) || (cls == CLS_TAILCALL_S) || (cls == CLS_ITER) || (cls == CLS_SETF) || (cls == CLS_SETI) || (cls == CLS_PUSH) || ((has_op_hook != 0) && ((cls == CLS_REG_PRIM) || (cls == CLS_BINOP_S) || (cls == CLS_BINOP_SI) || (cls == CLS_UNOP_S) || (cls == CLS_GETF) || (cls == CLS_PRINT))) || (((cls == CLS_CALL_STATIC) || (cls == CLS_TAILCALL_STATIC)) && (((ObjClosure *)AS_PTR(q->consts[ins.a]))->proto->shape_pure == (uint8_t)0));
         if (bad) {
           q->shape_pure = (uint8_t)0;
           changed = 1;
@@ -2448,6 +2550,57 @@ uint64_t asm_prelude_hash(void) {
 
 void asm_run_prelude_qasm(void) {
   asm_prelude(qz_prelude_qasm);
+  int has_op_hook = 0;
+  if (P.has_meta != (uint8_t)0) {
+    for (int32_t i = (int32_t)0; i < g_fns.len; i++) {
+      Proto *q = g_fns.data[i].proto;
+      if ((q == NULL) || (q->code == NULL)) {
+        continue;
+      }
+      uint32_t pc = 0;
+      while (pc < q->ncode) {
+        Ins ins = bc_decode(q->code, pc);
+        if ((ins.op == (uint8_t)BC_SETF) && (ins.a >= (int32_t)SYM_AT_ADD) && (ins.a < (int32_t)SYM__META_COUNT) && (ins.a != (int32_t)SYM_AT_CALL) && (ins.a != (int32_t)SYM_AT_CHECK) && (ins.a != (int32_t)SYM_AT_ITER) && (ins.a != (int32_t)SYM_AT_SET)) {
+          has_op_hook = 1;
+          break;
+        }
+        pc = pc + (uint32_t)ins.len;
+      }
+      if (has_op_hook != 0) {
+        break;
+      }
+    }
+    if (has_op_hook == 0) {
+      for (int32_t i = (int32_t)0; i < g_fns.len; i++) {
+        Proto *q = g_fns.data[i].proto;
+        if ((q == NULL) || (q->consts == NULL)) {
+          continue;
+        }
+        for (uint32_t i_1 = (uint32_t)0; i_1 < q->nconsts; i_1++) {
+          Val kv = q->consts[i_1];
+          if (IS_PTR(kv) && (((ObjHeader *)AS_PTR(kv))->type == OBJ_TABLE) && (kv != g_globals[0])) {
+            ObjTable *t = (ObjTable *)AS_PTR(kv);
+            if ((t != g_meta_type) && (t != g_string_meta)) {
+              uint32_t nf = shape_nfields(t->h.aux);
+              for (uint32_t i_2 = (uint32_t)0; i_2 < nf; i_2++) {
+                uint32_t fs = shape_field_sym(t->h.aux, (int)i_2);
+                if ((fs >= (uint32_t)SYM_AT_ADD) && (fs < (uint32_t)SYM__META_COUNT) && (fs != (uint32_t)SYM_AT_CALL) && (fs != (uint32_t)SYM_AT_CHECK) && (fs != (uint32_t)SYM_AT_ITER) && (fs != (uint32_t)SYM_AT_SET)) {
+                  has_op_hook = 1;
+                  break;
+                }
+              }
+            }
+          }
+          if (has_op_hook != 0) {
+            break;
+          }
+        }
+        if (has_op_hook != 0) {
+          break;
+        }
+      }
+    }
+  }
   for (int32_t i = (int32_t)0; i < g_fns.len; i++) {
     if (g_fns.data[i].proto != NULL) {
       g_fns.data[i].proto->shape_pure = (uint8_t)1;
@@ -2468,7 +2621,7 @@ void asm_run_prelude_qasm(void) {
       while (pc < q->ncode) {
         Ins ins = bc_decode(q->code, pc);
         int cls = (int)bc_info[ins.op].cls;
-        bool bad = (cls == CLS_CALL_S) || (cls == CLS_TAILCALL_S) || (cls == CLS_ITER) || (cls == CLS_SETF) || (cls == CLS_SETI) || (cls == CLS_PUSH) || ((P.has_meta != (uint8_t)0) && ((cls == CLS_REG_PRIM) || (cls == CLS_BINOP_S) || (cls == CLS_BINOP_SI) || (cls == CLS_UNOP_S) || (cls == CLS_GETF) || (cls == CLS_PRINT))) || (((cls == CLS_CALL_STATIC) || (cls == CLS_TAILCALL_STATIC)) && (((ObjClosure *)AS_PTR(q->consts[ins.a]))->proto->shape_pure == (uint8_t)0));
+        bool bad = (cls == CLS_CALL_S) || (cls == CLS_TAILCALL_S) || (cls == CLS_ITER) || (cls == CLS_SETF) || (cls == CLS_SETI) || (cls == CLS_PUSH) || ((has_op_hook != 0) && ((cls == CLS_REG_PRIM) || (cls == CLS_BINOP_S) || (cls == CLS_BINOP_SI) || (cls == CLS_UNOP_S) || (cls == CLS_GETF) || (cls == CLS_PRINT))) || (((cls == CLS_CALL_STATIC) || (cls == CLS_TAILCALL_STATIC)) && (((ObjClosure *)AS_PTR(q->consts[ins.a]))->proto->shape_pure == (uint8_t)0));
         if (bad) {
           q->shape_pure = (uint8_t)0;
           changed = 1;

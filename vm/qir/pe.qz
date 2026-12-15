@@ -2796,6 +2796,14 @@ fun emit_qir_pe () = c.within do
         return pe_poison_sv ()
       end
     end
+    if g_pe.check_mode == 0 and o_sv.ufac >= u16 2 and i32 (o_sv.ufac) < g_pe.ufacts.len and sym != SYM_META then
+      let uf = ref (g_pe.ufacts.data[o_sv.ufac])
+      if uf.meta != null and (uf.meta.h.flags & u8 OF_SEALED) != u8 0 and
+         table_get(uf.meta, SYM_AT_GET) == V_NIL then
+        let mv = table_get(uf.meta, sym)
+        if is_obj mv OBJ_CLOSURE then return pe_const_sv(mv, u8 0) end
+      end
+    end
     -- Residual `Q_GETF`
     if g_pe.check_mode == 0 and g_pe.once != 0 and g_pe.dyn_depth == 0 then
       var QPeSymVal hsv = pe_top_sv ()
@@ -2980,7 +2988,13 @@ fun emit_qir_pe () = c.within do
       pe_mem_clear ()
       if sym == SYM_META then
         for s in range(0, fr.env_n) do
-          if fr.env[s].kind != u8 QSV_CONST then fr.env[s].neg_tags = fr.env[s].neg_tags & u16 32767 end
+          if fr.env[s].kind != u8 QSV_CONST then
+            fr.env[s].neg_tags = fr.env[s].neg_tags & u16 32767
+            if fr.env[s].ufac >= u16 2 and i32 (fr.env[s].ufac) < g_pe.ufacts.len and
+               g_pe.ufacts.data[fr.env[s].ufac].schema_id == u32 0 then
+              fr.env[s].ufac = u16 0
+            end
+          end
         end
       end
     else
@@ -3959,7 +3973,7 @@ fun emit_qir_pe () = c.within do
         do_inline = int (g_pe.bud.call_steps < i32 0 or g_pe.steps < g_pe.bud.call_steps)
       else if (is_vclo != 0 or pe_has_spec_reason(args, nargs, upvs, nupv) != 0 or
                (g_pe.check_mode != 0 and nargs > 0) or
-               (is_static == 0 and g_pe.once == 0 and g_pe.check_mode == 0 and pq != null and pq.nnodes <= u32 48 and (pq.flags & u8 PQIR_HAS_LOOP) == u8 0)) and
+               (g_pe.priv_fid >= 0 and pe_call_nwant(fr, call_nid, is_tail) <= 1)) and
               g_pe.inline_d < int (g_pe.bud.inline_depth) and
               (g_pe.bud.call_steps < i32 0 or g_pe.steps < g_pe.bud.call_steps) then
         var int rec_cnt = 0

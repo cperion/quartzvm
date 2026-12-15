@@ -338,7 +338,17 @@ fun emit_ops_helpers () = c.within do
             let rd = pick_dst_reg(cx, dst_slot, select(K.op, 1, 0), pin, pop_from)
             if K.op and FHOME[rd] >= i8 0 then
               let fd = int (FHOME[rd])
-              if kform != 0 then tK (UFF (sel.xfk) fd fa_) (dbits (select(swapped != 0, av, bv)))
+              if kform != 0 then
+                var int xop = sel.xfk
+                var u64 kb = dbits (select(swapped != 0, av, bv))
+                if xop == UOP_XDIV_FFK and swapped == 0 and (kb & lit(u64, "0x000fffffffffffffull")) == u64 0 then
+                  let ex = int ((kb >> 52) & u64 2047)
+                  if ex >= 512 and ex <= 1534 then
+                    xop = UOP_XMUL_FFK
+                    kb = (kb & lit(u64, "0x8000000000000000ull")) | (u64 (2046 - ex) << 52)
+                  end
+                end
+                tK (UFF xop fd fa_) kb
               else t0 (UFFF (sel.xff) fd fa_ fb_) end
               commit_dst_reg(cx, dst_slot, pop_from, rd, u8 REP_F, fk_typed TG_DBL)
               return

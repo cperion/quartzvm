@@ -7721,6 +7721,15 @@ static QPeSymVal pe_getf(QPeFrame *fr, QPeSymVal *o_sv, uint32_t sym, uint32_t c
       return pe_poison_sv();
     }
   }
+  if ((g_pe.check_mode == 0) && (o_sv->ufac >= (uint16_t)2) && ((int32_t)o_sv->ufac < g_pe.ufacts.len) && (sym != SYM_META)) {
+    QPeUFact *uf = &g_pe.ufacts.data[o_sv->ufac];
+    if ((uf->meta != NULL) && ((uf->meta->h.flags & (uint8_t)OF_SEALED) != (uint8_t)0) && (table_get(uf->meta, SYM_AT_GET) == V_NIL)) {
+      Val mv = table_get(uf->meta, sym);
+      if (IS_PTR(mv) && (((ObjHeader *)AS_PTR(mv))->type == OBJ_CLOSURE)) {
+        return pe_const_sv(mv, (uint8_t)0);
+      }
+    }
+  }
   if ((g_pe.check_mode == 0) && (g_pe.once != 0) && (g_pe.dyn_depth == 0)) {
     QPeSymVal hsv = pe_top_sv();
     if (pe_lookup_meta_hook(o_sv, SYM_AT_GET, &hsv) == 1) {
@@ -7932,6 +7941,9 @@ static void pe_setf(QPeFrame *fr, QPeSymVal *o_sv, QPeSymVal *val_sv, uint32_t s
       for (int i = 0; i < fr->env_n; i++) {
         if (fr->env[i].kind != (uint8_t)QSV_CONST) {
           fr->env[i].neg_tags = fr->env[i].neg_tags & (uint16_t)32767;
+          if ((fr->env[i].ufac >= (uint16_t)2) && ((int32_t)fr->env[i].ufac < g_pe.ufacts.len) && (g_pe.ufacts.data[fr->env[i].ufac].schema_id == (uint32_t)0)) {
+            fr->env[i].ufac = (uint16_t)0;
+          }
         }
       }
     }
@@ -9119,7 +9131,7 @@ static QPeSymVal pe_call_known_k(QPeFrame *fr, QPeCallTarget *tgt, QPeSymVal *ar
     if ((all_k != 0) && (g_pe.once != 0) && (g_pe.dyn_depth == 0)) {
       do_inline = (int)((g_pe.bud.call_steps < (int32_t)0) || (g_pe.steps < g_pe.bud.call_steps));
     } else {
-      if (((is_vclo != 0) || (pe_has_spec_reason(args, nargs, upvs, nupv) != 0) || ((g_pe.check_mode != 0) && (nargs > 0)) || ((is_static == 0) && (g_pe.once == 0) && (g_pe.check_mode == 0) && (pq != NULL) && (pq->nnodes <= (uint32_t)48) && ((pq->flags & (uint8_t)PQIR_HAS_LOOP) == (uint8_t)0))) && (g_pe.inline_d < (int)g_pe.bud.inline_depth) && ((g_pe.bud.call_steps < (int32_t)0) || (g_pe.steps < g_pe.bud.call_steps))) {
+      if (((is_vclo != 0) || (pe_has_spec_reason(args, nargs, upvs, nupv) != 0) || ((g_pe.check_mode != 0) && (nargs > 0)) || ((g_pe.priv_fid >= 0) && (pe_call_nwant(fr, call_nid, is_tail) <= 1))) && (g_pe.inline_d < (int)g_pe.bud.inline_depth) && ((g_pe.bud.call_steps < (int32_t)0) || (g_pe.steps < g_pe.bud.call_steps))) {
         int rec_cnt = 0;
         for (int i = 0; i < g_pe.nframes; i++) {
           if (g_pe.frames[i].proto == callee) {
@@ -16008,7 +16020,12 @@ static void wc_push_guard_for_slot(int s, const QPeCtxSlot *cs, QPeGuardSpec *ou
       io_ng[0] = ng + 1;
     } else {
       if (cs->kind == (uint8_t)QCTX_SHAPE) {
-        out_guards[ng] = (QPeGuardSpec){ .kind = (uint8_t)QGS_IS_PRIM, ._pad0 = (uint8_t)0, .slot = (uint16_t)s, .shape = (uint32_t)TG_TABLE, .kval = V_NIL };
+        ObjTable *mt = (cs->tag == (uint8_t)TG_TABLE) ? shape_meta(cs->shape) : (ObjTable *)NULL;
+        if ((mt != NULL) && ((mt->h.flags & (uint8_t)OF_SEALED) != (uint8_t)0) && (g_meta_type != NULL) && (shape_meta(mt->h.aux) == g_meta_type) && (shape_find(mt->h.aux, SYM_AT_CHECK) < 0)) {
+          out_guards[ng] = (QPeGuardSpec){ .kind = (uint8_t)QGS_IS_PRIM, ._pad0 = (uint8_t)0, .slot = (uint16_t)s, .shape = (uint32_t)TG_TABLE, .kval = MKPTR(mt) };
+        } else {
+          out_guards[ng] = (QPeGuardSpec){ .kind = (uint8_t)QGS_IS_PRIM, ._pad0 = (uint8_t)0, .slot = (uint16_t)s, .shape = (uint32_t)((cs->tag != (uint8_t)0) ? (int)cs->tag : TG_TABLE), .kval = V_NIL };
+        }
         io_ng[0] = ng + 1;
       } else {
         if (cs->kind == (uint8_t)QCTX_GROW) {
@@ -16067,7 +16084,8 @@ Proto *qir_fuse_cycle(Proto *head_proto, const QPeCtx *ctx, const QVerFrame *sta
   int has_strong = 0;
   for (int i = 0; i < cns; i++) {
     const QPeCtxSlot *cs = (const QPeCtxSlot *)&ctx->slots[i];
-    if ((cs->kind == (uint8_t)QCTX_GREEN_CONST) || ((cs->kind == (uint8_t)QCTX_CLO) && (cs->proto != NULL) && (cs->proto->nupv == (uint8_t)0) && (cs->proto->closure != NULL))) {
+    ObjTable *smt = ((cs->kind == (uint8_t)QCTX_SHAPE) && (cs->tag == (uint8_t)TG_TABLE)) ? shape_meta(cs->shape) : (ObjTable *)NULL;
+    if ((cs->kind == (uint8_t)QCTX_GREEN_CONST) || ((cs->kind == (uint8_t)QCTX_CLO) && (cs->proto != NULL) && (cs->proto->nupv == (uint8_t)0) && (cs->proto->closure != NULL)) || ((smt != NULL) && ((smt->h.flags & (uint8_t)OF_SEALED) != (uint8_t)0) && (g_meta_type != NULL) && (shape_meta(smt->h.aux) == g_meta_type) && (shape_find(smt->h.aux, SYM_AT_CHECK) < 0))) {
       has_strong = 1;
       break;
     }
@@ -16475,6 +16493,9 @@ Proto *qir_fuse_loop_cont(Proto *p, uint32_t hdr_pc, const QPeCtx *ctx, const ui
     }
   }
   for (int i = ng; i-- > 0; ) {
+    if (arm_failed != 0) {
+      break;
+    }
     qir_b_else(&gqb, if_ids[i]);
     if ((arm_failed != 0) || ((int)gqb.nnodes >= 1800)) {
       arm_failed = 1;
@@ -16496,6 +16517,9 @@ Proto *qir_fuse_loop_cont(Proto *p, uint32_t hdr_pc, const QPeCtx *ctx, const ui
           (void)qir_b_emit_ret(&gqb, rv, (uint16_t)1);
         }
       }
+    }
+    if (arm_failed != 0) {
+      break;
     }
     qir_b_end_if(&gqb, if_ids[i]);
     if (meta_ids[i] != Q_END) {
@@ -16521,6 +16545,9 @@ Proto *qir_fuse_loop_cont(Proto *p, uint32_t hdr_pc, const QPeCtx *ctx, const ui
           }
         }
       }
+      if (arm_failed != 0) {
+        break;
+      }
       qir_b_end_if(&gqb, meta_ids[i]);
     }
     if (ty_ids[i] != Q_END) {
@@ -16545,6 +16572,9 @@ Proto *qir_fuse_loop_cont(Proto *p, uint32_t hdr_pc, const QPeCtx *ctx, const ui
             (void)qir_b_emit_ret(&gqb, rv, (uint16_t)1);
           }
         }
+      }
+      if (arm_failed != 0) {
+        break;
       }
       qir_b_end_if(&gqb, ty_ids[i]);
     }

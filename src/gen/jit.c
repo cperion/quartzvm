@@ -9084,6 +9084,12 @@ static void qpe_fill_ctx_slot(const VVal *vv, QPeCtxSlot *cs, uint8_t *out_has_g
           cs->kind = (uint8_t)QCTX_SHAPE;
           cs->tag = fc.tag;
           cs->shape = fc.aux;
+          if (fc.tag == (uint8_t)TG_TABLE) {
+            ObjTable *mt = shape_meta(fc.aux);
+            if ((mt != NULL) && ((mt->h.flags & (uint8_t)OF_SEALED) != (uint8_t)0) && (g_meta_type != NULL) && (shape_meta(mt->h.aux) == g_meta_type) && (shape_find(mt->h.aux, SYM_AT_CHECK) < 0)) {
+              out_has_strong[0] = (uint8_t)1;
+            }
+          }
         } else {
           if (fc.kind == (uint8_t)FK_GKIND) {
             cs->kind = (uint8_t)QCTX_GROW;
@@ -9134,7 +9140,8 @@ static int qpe_ctx_has_strong(const QPeCtx *ctx, int lim) {
   int cns = ((int)ctx->nslots < lim) ? (int)ctx->nslots : lim;
   for (int i = 0; i < cns; i++) {
     const QPeCtxSlot *cs = (const QPeCtxSlot *)&ctx->slots[i];
-    if ((cs->kind == (uint8_t)QCTX_GREEN_CONST) || ((cs->kind == (uint8_t)QCTX_CLO) && (cs->proto != NULL) && (cs->proto->nupv == (uint8_t)0) && (cs->proto->closure != NULL))) {
+    ObjTable *smt = ((cs->kind == (uint8_t)QCTX_SHAPE) && (cs->tag == (uint8_t)TG_TABLE)) ? shape_meta(cs->shape) : (ObjTable *)NULL;
+    if ((cs->kind == (uint8_t)QCTX_GREEN_CONST) || ((cs->kind == (uint8_t)QCTX_CLO) && (cs->proto != NULL) && (cs->proto->nupv == (uint8_t)0) && (cs->proto->closure != NULL)) || ((smt != NULL) && ((smt->h.flags & (uint8_t)OF_SEALED) != (uint8_t)0) && (g_meta_type != NULL) && (shape_meta(smt->h.aux) == g_meta_type) && (shape_find(smt->h.aux, SYM_AT_CHECK) < 0))) {
       return 1;
     }
   }
@@ -9157,6 +9164,15 @@ static int qpe_discover_live_slot(Val rv, QPeCtxSlot *cs, uint8_t *io_has_g) {
       if ((cp != NULL) && (cp->nupv == (uint8_t)0) && (cp->closure != NULL)) {
         cs[0] = (QPeCtxSlot){ .kind = (uint8_t)QCTX_CLO, .tag = (uint8_t)TG_CLOSURE, .aux8 = (uint8_t)0, ._pad = (uint8_t)0, .shape = (uint32_t)0, .val = V_NIL, .proto = cp };
         return 1;
+      }
+    } else {
+      if (IS_PTR(rv) && (((ObjHeader *)AS_PTR(rv))->type == OBJ_TABLE) && (cs->kind != (uint8_t)QCTX_SHAPE)) {
+        uint32_t sh = ((ObjTable *)AS_PTR(rv))->h.aux;
+        ObjTable *mt = shape_meta(sh);
+        if ((mt != NULL) && ((mt->h.flags & (uint8_t)OF_SEALED) != (uint8_t)0) && (g_meta_type != NULL) && (shape_meta(mt->h.aux) == g_meta_type) && (shape_find(mt->h.aux, SYM_AT_CHECK) < 0)) {
+          cs[0] = (QPeCtxSlot){ .kind = (uint8_t)QCTX_SHAPE, .tag = (uint8_t)TG_TABLE, .aux8 = (uint8_t)0, ._pad = (uint8_t)0, .shape = sh, .val = V_NIL, .proto = NULL };
+          return 1;
+        }
       }
     }
   }
@@ -20300,7 +20316,7 @@ static void generalize_backedge_consts(Ctx *cx, uint32_t target) {
 
 static void canonicalize_loop_header(Ctx *cx, uint32_t target) {
   JitState *js = cx->js;
-  if ((((js->proto == NULL) || (js->proto->code == NULL)) ? 0 : (int)((js->proto->leader != NULL) && (target < js->proto->ncode) && (js->proto->leader[target] == (uint8_t)2))) == 0) {
+  if ((((js->proto == NULL) || (js->proto->code == NULL)) ? 0 : (int)((target < js->proto->ncode) && (((js->proto->leader != NULL) && (js->proto->leader[target] >= (uint8_t)2)) || ((js->proto->lmark != NULL) && ((js->proto->lmark[target] & (uint8_t)LMARK_HDR) != (uint8_t)0))))) == 0) {
     return;
   }
   for (int i = (int)REG_T0; i < ((int)REG_T0 + (int)js->depth); i++) {
@@ -20372,7 +20388,7 @@ static void jump_to_prepared(Ctx *cx, uint32_t target, int back) {
     cx->ended = 1;
     return;
   }
-  if ((g_jit.ecur != &g_jit.code_cur) || (((((js->proto == NULL) || (js->proto->code == NULL)) ? 0 : (int)((js->proto->leader != NULL) && (target < js->proto->ncode) && (js->proto->leader[target] == (uint8_t)2))) != 0) && (((g_jit.has_avx2 != 0) && (jit_novec == 0)) || (jit_nocycle == 0)) && (jit_nofacts == 0) && (jit_profile == 0))) {
+  if ((g_jit.ecur != &g_jit.code_cur) || (((((js->proto == NULL) || (js->proto->code == NULL)) ? 0 : (int)((target < js->proto->ncode) && (((js->proto->leader != NULL) && (js->proto->leader[target] >= (uint8_t)2)) || ((js->proto->lmark != NULL) && ((js->proto->lmark[target] & (uint8_t)LMARK_HDR) != (uint8_t)0))))) != 0) && (((g_jit.has_avx2 != 0) && (jit_novec == 0)) || (jit_nocycle == 0)) && (jit_nofacts == 0) && (jit_profile == 0))) {
     Site s = emit_jmp(NULL);
     StubInfo *esi = new_stub(SK_EDGE, js);
     if (esi != NULL) {
@@ -20633,7 +20649,7 @@ static void jump_folded(Ctx *cx, uint32_t dest, int back) {
 }
 
 static int taken_backedge_needs_jump(const JitState *kt, uint32_t target) {
-  if ((((kt->proto == NULL) || (kt->proto->code == NULL)) ? 0 : (int)((kt->proto->leader != NULL) && (target < kt->proto->ncode) && (kt->proto->leader[target] == (uint8_t)2))) != 0) {
+  if ((((kt->proto == NULL) || (kt->proto->code == NULL)) ? 0 : (int)((target < kt->proto->ncode) && (((kt->proto->leader != NULL) && (kt->proto->leader[target] >= (uint8_t)2)) || ((kt->proto->lmark != NULL) && ((kt->proto->lmark[target] & (uint8_t)LMARK_HDR) != (uint8_t)0))))) != 0) {
     for (int i = 0; i < 8; i++) {
       if (kt->v[i].loc == (uint8_t)LOC_FP) {
         return 1;
@@ -20996,7 +21012,7 @@ static void branch_ex(Ctx *cx, int st_id, uint64_t A, int npop, uint32_t taken, 
           }
         } else {
           t_code = emit_edge_adapter_rec(&kt, tve, taken_back, &t_rec_ve);
-          if ((t_code == tve->code) && ((((tve->proto == NULL) || (tve->proto->code == NULL)) ? 0 : (int)((tve->proto->leader != NULL) && (tve->pc < tve->proto->ncode) && (tve->proto->leader[tve->pc] == (uint8_t)2))) != 0) && ((tve->flags & (uint8_t)VE_IS_VEC) == (uint8_t)0)) {
+          if ((t_code == tve->code) && ((((tve->proto == NULL) || (tve->proto->code == NULL)) ? 0 : (int)((tve->pc < tve->proto->ncode) && (((tve->proto->leader != NULL) && (tve->proto->leader[tve->pc] >= (uint8_t)2)) || ((tve->proto->lmark != NULL) && ((tve->proto->lmark[tve->pc] & (uint8_t)LMARK_HDR) != (uint8_t)0))))) != 0) && ((tve->flags & (uint8_t)VE_IS_VEC) == (uint8_t)0)) {
             tve_direct = tve;
           }
         }
@@ -21109,7 +21125,7 @@ static void branch_ex(Ctx *cx, int st_id, uint64_t A, int npop, uint32_t taken, 
       }
     }
   }
-  if ((fall_back != 0) && (is_lazy() != 0) && (g_jit.ecur == &g_jit.code_cur) && (jit_nocycle == 0) && (jit_nofacts == 0) && (jit_profile == 0) && (g_multithreaded == 0) && (qbin_is_recording() == 0) && ((((js->proto == NULL) || (js->proto->code == NULL)) ? 0 : (int)((js->proto->leader != NULL) && (fall < js->proto->ncode) && (js->proto->leader[fall] == (uint8_t)2))) != 0)) {
+  if ((fall_back != 0) && (is_lazy() != 0) && (g_jit.ecur == &g_jit.code_cur) && (jit_nocycle == 0) && (jit_nofacts == 0) && (jit_profile == 0) && (g_multithreaded == 0) && (qbin_is_recording() == 0) && ((((js->proto == NULL) || (js->proto->code == NULL)) ? 0 : (int)((fall < js->proto->ncode) && (((js->proto->leader != NULL) && (js->proto->leader[fall] >= (uint8_t)2)) || ((js->proto->lmark != NULL) && ((js->proto->lmark[fall] & (uint8_t)LMARK_HDR) != (uint8_t)0))))) != 0)) {
     for (int i = 0; i < npop; i++) {
       js->depth = js->depth - (uint8_t)1;
       vval_set(js, &js->v[(int)REG_T0 + (int)js->depth], v_dead());
@@ -27116,7 +27132,16 @@ static void prim2(Ctx *cx, int p, PrimDst pd, int a, int b, Val bimm) {
         if (FHOME[rd] >= (int8_t)0) {
           int fd = (int)FHOME[rd];
           if (kform != 0) {
-            tile_h(sel.xfk + fd * NFREGS + fa_, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)val_mkdbl(val_todbl((swapped != 0) ? av : bv)), (uint64_t)0, (uint8_t)QH_DEFAULT);
+            int xop = sel.xfk;
+            uint64_t kb = val_mkdbl(val_todbl((swapped != 0) ? av : bv));
+            if ((xop == UOP_XDIV_FFK) && (swapped == 0) && ((kb & 0x000fffffffffffffull) == (uint64_t)0)) {
+              int ex = (int)((kb >> 52) & (uint64_t)2047);
+              if ((ex >= 512) && (ex <= 1534)) {
+                xop = UOP_XMUL_FFK;
+                kb = (kb & 0x8000000000000000ull) | ((uint64_t)(2046 - ex) << 52);
+              }
+            }
+            tile_h(xop + fd * NFREGS + fa_, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)kb, (uint64_t)0, (uint8_t)QH_DEFAULT);
           } else {
             tile_h(sel.xff + (fd * NFREGS + fa_) * NFREGS + fb_, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint64_t)0, (uint8_t)QH_DEFAULT);
           }
@@ -82414,7 +82439,7 @@ void *jit_resolve(void *stub, Val *regs, Val *fp, double *fregs) {
       uint8_t *saved_cur = g_jit.code_cur;
       int ok = 0;
       if ((g_multithreaded == 0) && (jit_profile == 0)) {
-        if (!((si->kind == (uint8_t)SK_EDGE) && ((((si->proto == NULL) || (si->proto->code == NULL)) ? 0 : (int)((si->proto->leader != NULL) && (si->pc < si->proto->ncode) && (si->proto->leader[si->pc] == (uint8_t)2))) != 0) && (((g_jit.has_avx2 != 0) && (jit_novec == 0)) || (jit_nocycle == 0)) && (jit_nofacts == 0))) {
+        if (!((si->kind == (uint8_t)SK_EDGE) && ((((si->proto == NULL) || (si->proto->code == NULL)) ? 0 : (int)((si->pc < si->proto->ncode) && (((si->proto->leader != NULL) && (si->proto->leader[si->pc] >= (uint8_t)2)) || ((si->proto->lmark != NULL) && ((si->proto->lmark[si->pc] & (uint8_t)LMARK_HDR) != (uint8_t)0))))) != 0) && (((g_jit.has_avx2 != 0) && (jit_novec == 0)) || (jit_nocycle == 0)) && (jit_nofacts == 0))) {
           Site *s = &si->site0;
           ok = (int)((si->nsites == (uint8_t)1) && (s->is_jmp != (uint8_t)0) && (s->insn_end == g_jit.code_cur));
         }
@@ -82905,7 +82930,7 @@ void *jit_resolve(void *stub, Val *regs, Val *fp, double *fregs) {
                 } else {
                   int ok = 0;
                   if ((g_multithreaded == 0) && (jit_profile == 0)) {
-                    if (!((si->kind == (uint8_t)SK_EDGE) && ((((si->proto == NULL) || (si->proto->code == NULL)) ? 0 : (int)((si->proto->leader != NULL) && (si->pc < si->proto->ncode) && (si->proto->leader[si->pc] == (uint8_t)2))) != 0) && (((g_jit.has_avx2 != 0) && (jit_novec == 0)) || (jit_nocycle == 0)) && (jit_nofacts == 0))) {
+                    if (!((si->kind == (uint8_t)SK_EDGE) && ((((si->proto == NULL) || (si->proto->code == NULL)) ? 0 : (int)((si->pc < si->proto->ncode) && (((si->proto->leader != NULL) && (si->proto->leader[si->pc] >= (uint8_t)2)) || ((si->proto->lmark != NULL) && ((si->proto->lmark[si->pc] & (uint8_t)LMARK_HDR) != (uint8_t)0))))) != 0) && (((g_jit.has_avx2 != 0) && (jit_novec == 0)) || (jit_nocycle == 0)) && (jit_nofacts == 0))) {
                       Site *s = &si->site0;
                       ok = (int)((si->nsites == (uint8_t)1) && (s->is_jmp != (uint8_t)0) && (s->insn_end == g_jit.code_cur));
                     }
@@ -83054,7 +83079,7 @@ void *jit_resolve(void *stub, Val *regs, Val *fp, double *fregs) {
             } else {
               int ok = 0;
               if ((g_multithreaded == 0) && (jit_profile == 0)) {
-                if (!((si->kind == (uint8_t)SK_EDGE) && ((((si->proto == NULL) || (si->proto->code == NULL)) ? 0 : (int)((si->proto->leader != NULL) && (si->pc < si->proto->ncode) && (si->proto->leader[si->pc] == (uint8_t)2))) != 0) && (((g_jit.has_avx2 != 0) && (jit_novec == 0)) || (jit_nocycle == 0)) && (jit_nofacts == 0))) {
+                if (!((si->kind == (uint8_t)SK_EDGE) && ((((si->proto == NULL) || (si->proto->code == NULL)) ? 0 : (int)((si->pc < si->proto->ncode) && (((si->proto->leader != NULL) && (si->proto->leader[si->pc] >= (uint8_t)2)) || ((si->proto->lmark != NULL) && ((si->proto->lmark[si->pc] & (uint8_t)LMARK_HDR) != (uint8_t)0))))) != 0) && (((g_jit.has_avx2 != 0) && (jit_novec == 0)) || (jit_nocycle == 0)) && (jit_nofacts == 0))) {
                   Site *s = &si->site0;
                   ok = (int)((si->nsites == (uint8_t)1) && (s->is_jmp != (uint8_t)0) && (s->insn_end == g_jit.code_cur));
                 }
@@ -83264,7 +83289,7 @@ void *jit_resolve(void *stub, Val *regs, Val *fp, double *fregs) {
           } else {
             int ok = 0;
             if ((g_multithreaded == 0) && (jit_profile == 0)) {
-              if (!((si->kind == (uint8_t)SK_EDGE) && ((((si->proto == NULL) || (si->proto->code == NULL)) ? 0 : (int)((si->proto->leader != NULL) && (si->pc < si->proto->ncode) && (si->proto->leader[si->pc] == (uint8_t)2))) != 0) && (((g_jit.has_avx2 != 0) && (jit_novec == 0)) || (jit_nocycle == 0)) && (jit_nofacts == 0))) {
+              if (!((si->kind == (uint8_t)SK_EDGE) && ((((si->proto == NULL) || (si->proto->code == NULL)) ? 0 : (int)((si->pc < si->proto->ncode) && (((si->proto->leader != NULL) && (si->proto->leader[si->pc] >= (uint8_t)2)) || ((si->proto->lmark != NULL) && ((si->proto->lmark[si->pc] & (uint8_t)LMARK_HDR) != (uint8_t)0))))) != 0) && (((g_jit.has_avx2 != 0) && (jit_novec == 0)) || (jit_nocycle == 0)) && (jit_nofacts == 0))) {
                 Site *s = &si->site0;
                 ok = (int)((si->nsites == (uint8_t)1) && (s->is_jmp != (uint8_t)0) && (s->insn_end == g_jit.code_cur));
               }

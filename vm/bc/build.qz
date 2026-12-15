@@ -871,6 +871,47 @@ c.unit bc_build = do
   end
 
   fun compute_shape_pure () = c.within do
+    var int has_op_hook = 0
+    if P.has_meta != u8 0 then
+      for i in range(i32 0, g_fns.len) do
+        let q = g_fns.data[i].proto
+        if q == null or q.code == null then continue () end
+        var u32 pc = 0
+        for pc < q.ncode do
+          let ins = bc_decode(q.code, pc)
+          if ins.op == u8 BC_SETF and ins.a >= i32 SYM_AT_ADD and ins.a < i32 SYM__META_COUNT and
+             ins.a != i32 SYM_AT_CALL and ins.a != i32 SYM_AT_CHECK and ins.a != i32 SYM_AT_ITER and ins.a != i32 SYM_AT_SET then
+            has_op_hook = 1; break ()
+          end
+          pc = pc + u32 (ins.len)
+        end
+        if has_op_hook != 0 then break () end
+      end
+      if has_op_hook == 0 then
+        for i in range(i32 0, g_fns.len) do
+          let q = g_fns.data[i].proto
+          if q == null or q.consts == null then continue () end
+          for ci in range(u32 0, q.nconsts) do
+            let kv = q.consts[ci]
+            if is_obj kv OBJ_TABLE and kv != g_globals[0] then
+              let t = as_ptr ObjTable kv
+              if t != g_meta_type and t != g_string_meta then
+                let nf = shape_nfields (t.h.aux)
+                for fi in range(u32 0, nf) do
+                  let fs = shape_field_sym(t.h.aux, int fi)
+                  if fs >= u32 SYM_AT_ADD and fs < u32 SYM__META_COUNT and
+                     fs != u32 SYM_AT_CALL and fs != u32 SYM_AT_CHECK and fs != u32 SYM_AT_ITER and fs != u32 SYM_AT_SET then
+                    has_op_hook = 1; break ()
+                  end
+                end
+              end
+            end
+            if has_op_hook != 0 then break () end
+          end
+          if has_op_hook != 0 then break () end
+        end
+      end
+    end
     for i in range(i32 0, g_fns.len) do
       if g_fns.data[i].proto != null then g_fns.data[i].proto.shape_pure = u8 1 end
     end
@@ -889,7 +930,7 @@ c.unit bc_build = do
           let cls = int (bc_info[ins.op].cls)
           let bad =
             cls_where cls (do(k) k.shape == "mutates" or k.shape == "calls") or
-            (P.has_meta != u8 0 and cls_where cls (do(k) k.shape == "hook")) or
+            (has_op_hook != 0 and cls_where cls (do(k) k.shape == "hook")) or
             (cls_where cls (do(k) k.shape == "callee") and (as_ptr ObjClosure (q.consts[ins.a])).proto.shape_pure == u8 0)
           if bad then q.shape_pure = u8 0; changed = 1; break () end
           pc = pc + u32 (ins.len)
