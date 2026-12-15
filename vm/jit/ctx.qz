@@ -33,7 +33,7 @@ fun emit_ctx () = c.within do
   enum LocKind  = [ LOC_DEAD = 0, LOC_CONST = 1, LOC_REG = 2, LOC_VVIEW = 3, LOC_FP = 4, LOC_RET = 5 ]
   enum RepKind  = [ REP_BOX = 0, REP_INT = 1, REP_PTR = 2, REP_F = 3 ]
   enum EmitTarget = [ EMIT_REAL = 0, EMIT_DISCARD = 1 ]
-  enum CompileMode = [ CM_LAZY = 0, CM_ANALYZE = 1, CM_EMIT = 2 ]
+  enum CompileMode = [ CM_LAZY = 0, CM_EMIT = 1 ]
   enum RegionKind  = [ RK_NONE = 0, RK_UNIT = 1 ]
   enum RecLinkKind = [ RL_NONE = 0, RL_VE = 1, RL_STUB = 2, RL_GTREE = 3, RL_CODE = 4 ]
   enum UopCls = [
@@ -147,7 +147,7 @@ fun emit_ctx () = c.within do
     resolves = u64, generic = u64, inplace = u64, capped = u64, words = u64,
     ns = u64, splits = u64, fused = u64, vec_loops = u64, cycles = u64,
     gtrees = u64, promotes = u64, bounds_elided = u64, ovf_elided = u64,
-    sbbv_blocks = u64, sbbv_merges = u64, sbbv_pruned = u64,
+    sbbv_blocks = u64,
     lm_agree = u64, lm_heur_only = u64, lm_mark_only = u64, lm_nomark = u64, lm_nomark_back = u64
   ]
 
@@ -405,8 +405,6 @@ fun emit_ctx () = c.within do
     end
     0
   end
-  inline static fun is_analyze(): int = int (g_jit.compile_mode == u8 CM_ANALYZE)
-  inline static fun is_emit(): int = int (g_jit.compile_mode == u8 CM_EMIT)
   inline static fun set_region_mode(cm: int, rk: int): void =
     g_jit.compile_mode = u8 cm
     g_jit.region_kind  = u8 rk
@@ -428,6 +426,7 @@ fun emit_ctx () = c.within do
   fun jit_ctx_ensure () = c.within do
     if g_jit.inited == 0 then
       g_jit.inited = 1
+      raw.stmt "{ pthread_mutexattr_t _a; pthread_mutexattr_init(&_a); pthread_mutexattr_settype(&_a, PTHREAD_MUTEX_RECURSIVE); pthread_mutex_init(&g_jit_mu, &_a); pthread_mutexattr_destroy(&_a); }"
       g_jit.meta_chunks.stk    = i32 (-1)
       g_jit.vmap.entries.stk   = i32 (-1)
       g_jit.hdrmap.entries.stk = i32 (-1)
@@ -531,26 +530,15 @@ fun emit_ctx () = c.within do
 
   raw.decl "static void ubuf_flush(void);"
   raw.decl "static uint8_t* loop_try_vec_plain(VEntry* v0);"
-  raw.decl "static uint8_t* loop_try_vec_sbbv(VEntry* v0);"
-  raw.decl "static uint32_t sbbv_cur_ver_ord(void);"
-  raw.decl "static void sbbv_record_edge(JitState* dst_js, int kind);"
-  raw.decl "static void sbbv_record_entry(const JitState* ek);"
+  raw.decl "static void sbbv_enqueue_stub(StubInfo* si);"
   raw.decl "static int sbbv_want_tag(Ctx* cx, int idx, uint32_t pin_mask);"
-  raw.decl "static void sbbv_emit_jump_to(Ctx* cx, JitState* dst_js);"
-  raw.decl "static uint8_t* sbbv_emit_branch_target(JitState* dst_js, StubInfo** out_si, VEntry** out_ve);"
-  raw.decl "static void sbbv_bind_site(Ctx* cx, JitState* dst_js, int site_kind);"
-  raw.decl "static void sbbv_bind_entry_edge(const JitState* ek, int site_kind);"
   raw.decl "static void sbbv_compile_program(Program* p);"
-  raw.decl "static uint8_t** sbbv_cold_cur(void);"
-  raw.decl "static uint8_t** sbbv_cold_end(void);"
-  raw.decl "static int sbbv_is_main_buf(void);"
   raw.decl "static int qbin_is_recording(void);"
   raw.decl "static void qbin_on_emit_jit(const uint8_t* dst, int id, const uint64_t* hv, uint8_t qhint);"
   raw.decl "static void qbin_on_patch_site(const Site* s, const void* target);"
   raw.decl "static void qbin_on_stub_site(const StubInfo* si, const Site* s);"
   raw.decl "static void qbin_record_span(uintptr_t lo, uintptr_t hi);"
   raw.decl "static int has_any_green(const JitState* js);"
-  raw.decl "static void js_join(JitState* out, const JitState* a, const JitState* b);"
   raw.decl "static void recount_phys(JitState* js);"
   raw.decl "static Site emit_jmp(const void* target);"
   raw.decl "static void stub_site(StubInfo* si, Site s);"

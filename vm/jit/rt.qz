@@ -1189,8 +1189,8 @@ fun emit_rt_trace () = c.within do
             ullong (gc_stats.collections), ullong (gc_stats.bytes_alloc),
             ullong (gc_stats.blocks), ullong (gc_stats.max_blocks), shape_count ())
     if jit_sbbv != 0 then
-      fprintf(f, "sbbv: %llu blocks, %llu merges, %llu pruned (limit %d)\n",
-              ullong (g_jit.st.sbbv_blocks), ullong (g_jit.st.sbbv_merges), ullong (g_jit.st.sbbv_pruned), jit_sbbv_limit)
+      fprintf(f, "sbbv: %llu blocks (cap %d)\n",
+              ullong (g_jit.st.sbbv_blocks), jit_sbbv_limit)
     end
   end
 

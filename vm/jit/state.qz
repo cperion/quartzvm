@@ -1992,13 +1992,9 @@ fun emit_state () = c.within do
   end
 
   fun defer_compile cx = c.within do
-    if is_analyze() != 0 then
-      cx.ended = 1
-    else
-      let si = new_stub(SK_PEEK, cx.js)
-      if si != null then si.aux = u8 (cx.force_dbl) end
-      stub_site(si, emit_jmp null); cx.ended = 1
-    end
+    let si = new_stub(SK_PEEK, cx.js)
+    if si != null then si.aux = u8 (cx.force_dbl) end
+    stub_site(si, emit_jmp null); cx.ended = 1
     nil
   end
 

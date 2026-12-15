@@ -1736,8 +1736,4 @@ fun emit_loop_vec () = c.within do
   static fun loop_try_vec_plain(v0: ptr VEntry): ptr u8 =
     loop_try_vec_core(v0, 1)
   end
-
-  static fun loop_try_vec_sbbv(v0: ptr VEntry): ptr u8 =
-    loop_try_vec_core(v0, 0)
-  end
 end

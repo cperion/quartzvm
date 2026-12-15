@@ -810,7 +810,10 @@ fun emit_emit () = c.within do
     end
     var (arr u64 9) hv = zero
     hv[H_K64] = u64 (uintptr si)
-    if qbin_is_recording() == 0 then
+    let eager_q = int (is_unit_region() != 0 and (kind == SK_EDGE or kind == SK_RETURN))
+    if eager_q != 0 then
+      sbbv_enqueue_stub si
+    else if qbin_is_recording() == 0 then
       if g_jit.ecur == ref (g_jit.stub_cur) then ubuf_flush () end
       si.code = emit_at(ref (g_jit.stub_cur), g_jit.stub_end, UOP_LAZY_STUB, hv, 0, u8 QH_DEFAULT)
     end
@@ -826,7 +829,8 @@ fun emit_emit () = c.within do
         rop.t_kind = u8 RL_STUB; rop.t_ptr = (ptr void) si
       end
     end
-    if qbin_is_recording() != 0 then qbin_on_stub_site(si, ref s); return end
+    let eager_q = int (is_unit_region() != 0 and (si.kind == u8 SK_EDGE or si.kind == u8 SK_RETURN))
+    if eager_q == 0 and qbin_is_recording() != 0 then qbin_on_stub_site(si, ref s); return end
     if si.nsites == u8 MAX_STUB_SITES then fatal "stub site overflow" end
     if si.nsites == u8 0 then
       si.site0 = s
@@ -837,7 +841,7 @@ fun emit_emit () = c.within do
       si.more_sites[int (si.nsites) - 1] = s
     end
     si.nsites = si.nsites + u8 1
-    patch_site(ref s, si.code)
+    if eager_q == 0 then patch_site(ref s, si.code) end
   end
 
   -- Required by `vm/spec/jit_spec.qz` (`is_jmp_res`, `same_bail`)
@@ -1931,48 +1935,39 @@ fun emit_edges () = c.within do
   end
 
   fun bind_edge key k = c.within do
-    if is_unit_region() != 0 then
-      if is_analyze() != 0 then
-        if key.entry != u8 0 then sbbv_record_entry key else sbbv_record_edge(key, 1) end
-      else
-        if key.entry != u8 0 then sbbv_bind_entry_edge(key, c.name (k.sym))
-        else sbbv_bind_site(null, key, c.name (k.sym)) end
-      end
-    else
-      let ve = vlookup_entry key
-      if ve != null then
-        let tc = emit_edge_adapter(key, ve)
-        if k.sym == "H_TARGET" and key.entry != u8 0 then
-          var QPeCtx ectx = zero
-          var u32 hpos = u32 0
-          let want_cyc = int ((ve.flags & u8 VE_IS_ENTRY) != u8 0 and ve.cycle_code == null and
-                              int (ve.loop_ver) < LOOP_MAX_VER and pe_budget != 0 and jit_tier == 0 and
-                              jit_nocycle == 0 and jit_nofacts == 0 and jit_profile == 0 and
-                              g_multithreaded == 0 and is_lazy() != 0 and qbin_is_recording() == 0 and
-                              not (g_jit.cur_proto != null and g_jit.cur_proto.pe_gen > u8 0) and
-                              qpe_build_fn_cycle_ctx(key, ref ectx) != 0 and
-                              vstack_lookup_cycle(ve.proto, ref ectx, ref hpos) != 0 and
-                              tc == ve.code)
-          if want_cyc != 0 then
-            let rsi = emit_revisit_stub(ve, ve.code, g_jit.rec_ve, ref ectx)
-            rsi.aux_val = u64 hpos
-            bind_stub k rsi
-            rec_set_last_target(u8 RL_VE, (ptr void) ve)
-          else
-            rec_set_last_target(u8 RL_VE, (ptr void) ve)
-            bind_code k tc
-            if (ve.flags & u8 VE_IS_ENTRY) != u8 0 and ve.cycle_code == null and tc == ve.code then
-              ubuf_flush ()
-              for i in range(0, g_jit.nsites) do
-                if int (g_jit.sites[i].sym) == H_TARGET then ve_add_in_site(ve, g_jit.sites[i]) end
-              end
+    let ve = vlookup_entry key
+    if ve != null then
+      let tc = emit_edge_adapter(key, ve)
+      if k.sym == "H_TARGET" and key.entry != u8 0 then
+        var QPeCtx ectx = zero
+        var u32 hpos = u32 0
+        let want_cyc = int ((ve.flags & u8 VE_IS_ENTRY) != u8 0 and ve.cycle_code == null and
+                            int (ve.loop_ver) < LOOP_MAX_VER and pe_budget != 0 and jit_tier == 0 and
+                            jit_nocycle == 0 and jit_nofacts == 0 and jit_profile == 0 and
+                            g_multithreaded == 0 and is_lazy() != 0 and qbin_is_recording() == 0 and
+                            not (g_jit.cur_proto != null and g_jit.cur_proto.pe_gen > u8 0) and
+                            qpe_build_fn_cycle_ctx(key, ref ectx) != 0 and
+                            vstack_lookup_cycle(ve.proto, ref ectx, ref hpos) != 0 and
+                            tc == ve.code)
+        if want_cyc != 0 then
+          let rsi = emit_revisit_stub(ve, ve.code, g_jit.rec_ve, ref ectx)
+          rsi.aux_val = u64 hpos
+          bind_stub k rsi
+          rec_set_last_target(u8 RL_VE, (ptr void) ve)
+        else
+          rec_set_last_target(u8 RL_VE, (ptr void) ve)
+          bind_code k tc
+          if (ve.flags & u8 VE_IS_ENTRY) != u8 0 and ve.cycle_code == null and tc == ve.code then
+            ubuf_flush ()
+            for i in range(0, g_jit.nsites) do
+              if int (g_jit.sites[i].sym) == H_TARGET then ve_add_in_site(ve, g_jit.sites[i]) end
             end
           end
-        else
-          bind_code k tc
         end
-      else bind_stub k (new_stub(SK_EDGE, key)) end
-    end
+      else
+        bind_code k tc
+      end
+    else bind_stub k (new_stub(SK_EDGE, key)) end
     nil
   end
 
@@ -2113,10 +2108,6 @@ fun emit_edges () = c.within do
   static fun jump_to_prepared(cx: ptr Ctx, target: u32, back: int): void =
     let js = cx.js
     cx.jumped = 1; cx.block_start = 1; touch_state cx
-    if is_unit_region() != 0 then
-      if is_analyze() != 0 then sbbv_record_edge(js, 0) else sbbv_emit_jump_to(cx, js) end
-      cx.ended = 1; return
-    end
     normalize js
     var (ptr VEntry) ve = vlookup_with_cap(js, target)
     var int widened = 0
@@ -2329,33 +2320,11 @@ fun emit_edges () = c.within do
     apply_branch_rn(ref kt, rn, 1)
     prep_branch_edge(ref kt, 0, taken)
 
-    if is_unit_region() != 0 and is_analyze() != 0 then
-      sbbv_record_edge(ref kt, 1)
-      for i in range(0, npop) do pop_slot js end
-      apply_branch_rn(js, rn, 0)
-      scrub_vrets(js, proto_ret_live(js.proto, fall))
-      let flv = live_mask(js, fall)
-      scrub(js, flv)
-      scrub_locs(js, proto_loc_live(js.proto, fall))
-      canonicalize_loop_header(cx, fall)
-      coarsen_ranges_for_edge js
-      js.pc = fall
-      normalize js
-      sbbv_record_edge(js, 0)
-      cx.ended = 1; touch_state cx
-      return
-    end
-
     var (ptr u8) t_code = null
     var (ptr StubInfo) t_si = null
     var (ptr VEntry) tve_direct = null
     var (ptr VEntry) t_rec_ve = null
-    if is_unit_region() != 0 and is_emit() != 0 then
-      t_code = sbbv_emit_branch_target(ref kt, ref t_si, ref t_rec_ve)
-      if t_rec_ve != null and t_code == t_rec_ve.code and (t_rec_ve.flags & u8 VE_IS_VEC) == u8 0 then
-        tve_direct = t_rec_ve
-      end
-    else if taken_back != 0 and taken_backedge_needs_jump(ref kt, taken) != 0 then
+    if taken_back != 0 and taken_backedge_needs_jump(ref kt, taken) != 0 then
       g_jit.st.splits = g_jit.st.splits + u64 1
       let sub_start = g_jit.rec_n
       let ave = select(g_jit.rec_ve != null, rec_alloc_anon_ve js, (ptr VEntry) null)
@@ -2418,13 +2387,6 @@ fun emit_edges () = c.within do
 
     advance_branch_state(cx, fall, npop, fall_back, rn, 0)
     normalize js
-
-    if is_unit_region() != 0 and is_emit() != 0 then
-      ubuf_flush ()
-      sbbv_emit_jump_to(cx, js)
-      cx.ended = 1; touch_state cx
-      return
-    end
 
     var (ptr VEntry) fve = vlookup_with_cap(js, fall)
     if fve != null then

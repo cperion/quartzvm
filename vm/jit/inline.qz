@@ -155,7 +155,7 @@ fun emit_inline () = c.within do
           let qn = proto_body_words q
           let has_loop = int (q.code != null and q.leader != null and q.ncode > u32 0 and memchr(q.leader, 2, usize (q.ncode)) != null)
           let thops = select(tail_f != 0, int (js.istack[int (js.idepth) - 1].tail_hops), 0)
-          let occ = select(is_unit_region() != 0, sbbv_cur_ver_ord (), select(has_any_green js != 0, u32 1, u32 ((inl_site_slot js)[0]) + u32 1))
+          let occ = select(has_any_green js != 0, u32 1, u32 ((inl_site_slot js)[0]) + u32 1)
           let eff_d = 2 * int (js.idepth) + (u32_log2 occ >> 1) + 2 * self_k + thops + 2 * int (has_loop != 0 and spec_f == 0)
           if eff_d < 12 and u64 qn * u64 (INLINE_FIB[eff_d]) <= u64 jit_inline_budget then
             res = 1
@@ -205,16 +205,12 @@ fun emit_inline () = c.within do
 
   fun return_edge(cx, next) = c.within do
     var JitState rk = undef; ret_key(ref rk, cx.js, next)
-    if is_unit_region() != 0 then
-      if is_analyze() != 0 then sbbv_record_edge(ref rk, 3) else sbbv_emit_jump_to(cx, ref rk) end
+    let ve = vlookup_entry (ref rk)
+    if ve != null then
+      emit_edge_to_ve(ref rk, ve, 0)
     else
-      let ve = vlookup_entry (ref rk)
-      if ve != null then
-        emit_edge_to_ve(ref rk, ve, 0)
-      else
-        let rsi = new_stub(SK_RETURN, ref rk)
-        stub_site(rsi, emit_jmp null)
-      end
+      let rsi = new_stub(SK_RETURN, ref rk)
+      stub_site(rsi, emit_jmp null)
     end
     cx.ended = 1; touch_state cx
     nil
@@ -946,7 +942,7 @@ fun emit_inline () = c.within do
 
   fun emit_meta_tail_stub(cr, nargs, ext, lm, rm) = c.within do
     var (ptr u8) entry = null
-    with_code_buf (sbbv_cold_cur ()) (sbbv_cold_end ()):
+    with_code_buf (ref (g_jit.stub_cur)) (ref (g_jit.stub_end)):
       entry = deref (g_jit.ecur)
       tile((U1 UOP_CALL_META cr), u64 nargs, u64 ext, u64 lm, u64 rm, u64 0)
       t0 UOP_RET_PASS
@@ -956,7 +952,7 @@ fun emit_inline () = c.within do
 
   fun emit_meta_dyn_stub(cr, nargs, ext, lm, rm, ret_target, ret_stub) = c.within do
     var (ptr u8) entry = null
-    with_code_buf (sbbv_cold_cur ()) (sbbv_cold_end ()):
+    with_code_buf (ref (g_jit.stub_cur)) (ref (g_jit.stub_end)):
       entry = deref (g_jit.ecur)
       tile((U1 UOP_CALL_META cr), u64 nargs, u64 ext, u64 lm, u64 rm, u64 0)
       if ret_target != null then void (emit_jmp ret_target) else stub_site(ret_stub, emit_jmp null) end
@@ -1043,7 +1039,7 @@ fun emit_inline () = c.within do
         vval_set(ref mk, ref (mk.v[0]), v_reg(0, fk_any ()))
         widen_saved (ref mk); invalidate_all_gids (ref mk); clear_vrets (ref mk)
         var (ptr u8) ret_code = null
-        with_code_buf (sbbv_cold_cur ()) (sbbv_cold_end ()):
+        with_code_buf (ref (g_jit.stub_cur)) (ref (g_jit.stub_end)):
           ret_code = deref (g_jit.ecur)
           var Ctx mc = zero; mc.js = ref mk
           inline_ret(ref mc, 1, -1)
@@ -1051,15 +1047,9 @@ fun emit_inline () = c.within do
         meta_st = emit_meta_dyn_stub(int REG_T0, nargs, ep_slot + u32 save_ep, lm, rm, ret_code, null)
       else
         var JitState rk = undef; js_copy(ref rk, js); widen_saved (ref rk); invalidate_all_gids (ref rk); ret_key(ref rk, ref rk, next)
-        var (ptr u8) rtarget = null
-        var (ptr StubInfo) rstub = null
-        if is_unit_region() != 0 and is_emit() != 0 then
-          rtarget = sbbv_emit_branch_target(ref rk, ref rstub, null)
-        else
-          let ve = vlookup_entry (ref rk)
-          rtarget = select(ve != null, emit_edge_adapter(ref rk, ve), (ptr u8) null)
-          rstub   = select(ve == null, new_stub(SK_RETURN, ref rk), (ptr StubInfo) null)
-        end
+        let ve = vlookup_entry (ref rk)
+        let rtarget = select(ve != null, emit_edge_adapter(ref rk, ve), (ptr u8) null)
+        let rstub   = select(ve == null, new_stub(SK_RETURN, ref rk), (ptr StubInfo) null)
         meta_st = emit_meta_dyn_stub(int REG_T0, nargs, ep_slot + u32 save_ep, lm, rm, rtarget, rstub)
       end
     end

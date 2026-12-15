@@ -1,123 +1,29 @@
--- vm/jit/sbbv.qz — Static Basic Block Versioning (SBBV, Slice 1)
+-- vm/jit/sbbv.qz — Eager LBBV (AOT) Driver
 --
--- Two-phase whole-unit AOT compiler over `vm/jit/`'s UOP + copy-and-patch backend:
---   Phase 1 (`phase == 1`): Abstract BFS CFG fixed-point over `(proto, pc, istack)`
---     with `VERSION_LIMIT`, delayed `BlockMergeSome` (`Θ₂` similarity + `join_js` ⊔△),
---     BFS reachability pruning, and speculative scalar guard splitting (`sbbv_want_tag`).
---   Phase 2 (`phase == 2`): Single-pass Reverse-Post-Order UOP + stencil emission into
---     `g_jit.code_cur`, inserting `emit_edge_reconcile` edge adapters on merged targets,
---     backpatching forward `RK_PC32` jumps, registering `VEntry`s for hybrid stubs,
---     and binding `Proto.entry` directly.
+-- AOT is simply LBBV run eagerly: seed each active proto's universal entry onto a
+-- worklist, drain every `SK_EDGE` / `SK_RETURN` stub through the exact same
+-- `compile()` + `vlookup_with_cap()` + `jit_cap` machinery used by lazy JIT, and
+-- backpatch each stub's sites directly to the compiled `VEntry` (or edge adapter).
+-- No separate 2-phase ANALYZE/EMIT pass or lattice join (`region.qz`).
 
 import lib.c
 import lib.c_arena
-import vm.kit.c_kit
-import vm.spec.abi
-import vm.spec.bc_spec
-import vm.spec.jit_spec
-import vm.jit.ctx
-import vm.jit.emit
-import vm.jit.state
-import vm.jit.inline
-import vm.jit.ops
 
 fun emit_sbbv () = c.within do
-  define SBBV_HEADER_LIMIT = 4
-  define SBBV_ENTRY_LIMIT  = 4
-  define SBBV_MAX_BLOCKS   = 65536
-
-  define SB_REACHABLE   = 1
-  define SB_SPECIALIZED = 2
-  define SB_MERGED      = 4
-  define SB_HEADER      = 8
-  define SB_VISITED     = 16
-
-  define SE_FALL     = 0
-  define SE_BRANCH   = 1
-  define SE_BAIL     = 2
-  define SE_CALL_RET = 3
-
-  struct SbbvEdge = [
-    kind      = u8,
-    _pad0     = u8,
-    _pad1     = u16,
-    target    = u32,
-    next_edge = i32
-  ]
-
-  struct SbbvBlock = [
-    id        = u32,
-    proto     = ptr Proto,
-    pc        = u32,
-    idepth    = u8,
-    flags     = u8,
-    _pad      = u16,
-    merge_to  = i32,
-    pc_idx    = u32,
-    next_ver  = i32,
-    edge_head = i32,
-    code      = ptr u8,
-    snap      = ptr u8,
-    snap_len  = u32,
-    rpo_mark  = u8,
-    ver_ord   = u8,
-    _pad2     = arr u8 2,
-    ve        = ptr VEntry
-  ]
-
-  struct SbbvPC = [
-    limit    = u8,
-    ncreated = u8,
-    _pad     = arr u8 2,
-    ver_head = i32
-  ]
-
-  struct SbbvFixup = [
-    site      = Site,
-    target_bs = u32
-  ]
-
-  hash_map SbbvMap = [
-    key  = VKey,
-    val  = u32,
-    hash = fun k do k.hash end,
-    eq   = fun a b do a.hash == b.hash and a.len == b.len and memcmp(a.p, b.p, usize (a.len)) == 0 end
-  ]
-
-  hash_map SbbvPCMap = [
-    key  = u64,
-    val  = u32,
-    hash = fun k do u32 (k ^ (k >> 32)) end,
-    eq   = fun a b do a == b end
-  ]
-
   struct SbbvColdJob = [
     site = Site,
     snap = ptr u8
   ]
 
-  grow_vec SbbvBlocks   = SbbvBlock
-  grow_vec SbbvEdges    = SbbvEdge
-  grow_vec SbbvPCs      = SbbvPC
-  grow_vec SbbvFixups   = SbbvFixup
-  grow_vec SbbvColdJobs = SbbvColdJob
-  grow_vec SbbvU32      = u32
+  grow_vec SbbvU32     = u32
+  grow_vec SbbvWqArr   = ptr StubInfo
+  grow_vec SbbvColdArr = SbbvColdJob
 
   struct SbbvCtx = [
-    cur_bs      = u32,
-    blocks      = SbbvBlocks,
-    edges       = SbbvEdges,
-    pcs         = SbbvPCs,
-    wq          = SbbvU32,
+    wq          = SbbvWqArr,
     wq_head     = i32,
-    roots       = SbbvU32,
-    rpo         = SbbvU32,
-    fixups      = SbbvFixups,
-    cold_jobs   = SbbvColdJobs,
-    bmap        = SbbvMap,
-    pcmap       = SbbvPCMap,
-    entry_map   = SbbvPCMap,
-    need_prune  = int,
+    cold_jobs   = SbbvColdArr,
+    cold_head   = i32,
     qbin_rec    = int,
     main_base   = ptr u8,
     main_cur    = ptr u8,
@@ -125,316 +31,38 @@ fun emit_sbbv () = c.within do
     adap_base   = ptr u8,
     adap_cur    = ptr u8,
     adap_end    = ptr u8,
-    need_vec_rec = int
+    cur_prog    = ptr Program,
+    start_proto = int,
+    active_mask = ptr (const u8)
   ]
 
   var SbbvCtx g_sbbv = zero
 
-  static fun sbbv_cur_ver_ord(): u32 =
-    if is_unit_region() == 0 or g_sbbv.cur_bs >= u32 (g_sbbv.blocks.len) then return u32 1 end
-    let vo = u32 (g_sbbv.blocks.data[g_sbbv.cur_bs].ver_ord)
-    select(vo > u32 0, vo, u32 1)
-  end
-
   static fun sbbv_reset(): void =
+    g_sbbv.wq:clear ()
+    g_sbbv.wq_head = i32 0
+    g_sbbv.cold_jobs:clear ()
+    g_sbbv.cold_head = i32 0
     clear_region_mode ()
-    g_jit.emit_target = u8 EMIT_REAL
-    g_sbbv.cur_bs = u32 0
-    g_sbbv.blocks.stk = i32 (-1); g_sbbv.blocks.len = i32 0
-    g_sbbv.edges.stk  = i32 (-1); g_sbbv.edges.len  = i32 0
-    g_sbbv.pcs.stk    = i32 (-1); g_sbbv.pcs.len    = i32 0
-    g_sbbv.wq.stk     = i32 (-1); g_sbbv.wq.len     = i32 0; g_sbbv.wq_head = i32 0
-    g_sbbv.roots.stk  = i32 (-1); g_sbbv.roots.len  = i32 0
-    g_sbbv.rpo.stk    = i32 (-1); g_sbbv.rpo.len    = i32 0
-    g_sbbv.fixups.stk    = i32 (-1); g_sbbv.fixups.len    = i32 0
-    g_sbbv.cold_jobs.stk = i32 (-1); g_sbbv.cold_jobs.len = i32 0
-    g_sbbv.bmap       = map_on HEAP SbbvMap 2048
-    g_sbbv.pcmap      = map_on HEAP SbbvPCMap 1024
-    g_sbbv.entry_map  = map_on HEAP SbbvPCMap 256
-    g_sbbv.need_prune = 0
-    g_sbbv.need_vec_rec = 0
   end
 
-  static fun sbbv_block_live(id: u32): u32 =
-    var u32 cur = id
-    for cur < u32 (g_sbbv.blocks.len) do
-      let mt = g_sbbv.blocks.data[cur].merge_to
-      if mt < i32 0 then break () end
-      let next = u32 mt
-      let next_mt = g_sbbv.blocks.data[next].merge_to
-      if next_mt >= i32 0 then g_sbbv.blocks.data[cur].merge_to = next_mt end
-      cur = next
-    end
-    cur
+  static fun sbbv_enqueue_stub(si: ptr StubInfo): void =
+    if si != null then g_sbbv.wq:push si end
   end
 
-  static fun sbbv_pc_key(js: ptr (const JitState)): u64 =
-    var u64 h = hdr_hash(js, js.pc)
-    h = (h ^ u64 (js.depth) ^ (u64 (js.bias) << 8)) * lit(u64, "0xD6E8FEB86659FD93ull")
-    if js.entry != u8 0 then h = h ^ lit(u64, "0x9E3779B97F4A7C15ull") end
-    if js.clo.loc != u8 LOC_DEAD then h = h ^ lit(u64, "0x517CC1B727220A95ull") end
-    for i in range(0, int (js.idepth)) do
-      let f = (ptr (const IFrame)) (ref (js.istack[i]))
-      var u64 fm = u64 0
-      var int sh = 0
-      for fld in JIT_SPEC.IFRAME_HDR_FIELDS do
-        if fld.logical and fld.name != "proto" and fld.name != "ret_pc" and fld.name != "call_pc" then
-          fm = fm ^ (u64 (u8 (f[fld.name])) << u64 sh)
-          sh = sh + 8
-        end
-      end
-      fm = fm ^ (u64 (f.tail_hops) << u64 24) ^ (u64 (int (f.clo.loc != u8 LOC_DEAD)) << u64 32)
-      h = (h ^ fm) * lit(u64, "0x94D049BB133111EBull")
-    end
-    select(h == u64 0, u64 1, h)
-  end
-
-  static fun sbbv_get_pc(js: ptr (const JitState)): u32 =
-    let pk = sbbv_pc_key js
-    let p = g_sbbv.pcmap:get_ptr pk
-    if p != null then return p[0] end
-    let idx = u32 (g_sbbv.pcs.len)
-    var int lim = jit_sbbv_limit
-    if lim < 1 then lim = 1 end
-    if lim > 255 then lim = 255 end
-    if js.entry != u8 0 and lim < SBBV_ENTRY_LIMIT + 1 then
-      lim = SBBV_ENTRY_LIMIT + 1
-    else if proto_is_loop_hdr(js.proto, js.pc) != 0 and lim < SBBV_HEADER_LIMIT then
-      lim = SBBV_HEADER_LIMIT
-    end
-    var SbbvPC npc = zero
-    npc.limit = u8 lim; npc.ver_head = i32 (-1)
-    g_sbbv.pcs:push npc
-    g_sbbv.pcmap:put(pk, idx)
-    idx
-  end
-
-  static fun sbbv_new_version(js: ptr (const JitState), is_root: int): u32 =
-    let n = ser_logical(js, g_jit.vcache_buf)
-    let h = fnv(g_jit.vcache_buf, n)
-    let vk = VKey [ p = g_jit.vcache_buf, len = u16 n, hash = u32 (h ^ (h >> 32)) ]
-    let ep = g_sbbv.bmap:get_ptr vk
-    if ep != null then
-      let live = sbbv_block_live (ep[0])
-      let bp = ref (g_sbbv.blocks.data[live])
-      if (bp.flags & u8 SB_REACHABLE) == u8 0 then
-        bp.flags = bp.flags | u8 SB_REACHABLE
-        if (bp.flags & u8 SB_SPECIALIZED) == u8 0 then g_sbbv.wq:push live end
-      end
-      if is_root != 0 then
-        var int seen_root = 0
-        for i in range(i32 0, g_sbbv.roots.len) do
-          if sbbv_block_live (g_sbbv.roots.data[i]) == live then seen_root = 1; break () end
-        end
-        if seen_root == 0 then g_sbbv.roots:push live end
-      end
-      return live
-    end
-    if g_sbbv.blocks.len >= SBBV_MAX_BLOCKS then fatal "sbbv block limit exceeded" end
-    let id = u32 (g_sbbv.blocks.len)
-    let kp = (ptr u8) (jit_alloc n)
-    memcpy(kp, g_jit.vcache_buf, n)
-    let plen = js_pack(js, g_jit.pack_buf)
-    let sp = (ptr u8) (jit_alloc plen)
-    memcpy(sp, g_jit.pack_buf, plen)
-    let pc_idx = sbbv_get_pc js
-    var u8 fl = u8 SB_REACHABLE
-    if js.entry == u8 0 and proto_is_loop_hdr(js.proto, js.pc) != 0 then
-      fl = fl | u8 SB_HEADER
-    end
-    let pc_p = ref (g_sbbv.pcs.data[pc_idx])
-    if pc_p.ncreated < u8 255 then pc_p.ncreated = pc_p.ncreated + u8 1 end
-    var SbbvBlock blk = zero
-    blk.id = id; blk.proto = js.proto; blk.pc = js.pc; blk.idepth = js.idepth; blk.flags = fl
-    blk.merge_to = i32 (-1); blk.pc_idx = pc_idx; blk.next_ver = pc_p.ver_head
-    blk.edge_head = i32 (-1); blk.code = null; blk.snap = sp; blk.snap_len = u32 plen; blk.rpo_mark = u8 0; blk.ver_ord = pc_p.ncreated
-    g_sbbv.blocks:push blk
-    g_sbbv.pcs.data[pc_idx].ver_head = i32 id
-    let stored_vk = VKey [ p = kp, len = u16 n, hash = vk.hash ]
-    g_sbbv.bmap:put(stored_vk, id)
-    g_sbbv.wq:push id
-    g_jit.st.sbbv_blocks = g_jit.st.sbbv_blocks + u64 1
-    if is_root != 0 then g_sbbv.roots:push id end
-    id
-  end
-
-  static fun sbbv_lookup_live(js: ptr (const JitState)): i32 =
-    let n = ser_logical(js, g_jit.vcache_buf)
-    let h = fnv(g_jit.vcache_buf, n)
-    let vk = VKey [ p = g_jit.vcache_buf, len = u16 n, hash = u32 (h ^ (h >> 32)) ]
-    let ep = g_sbbv.bmap:get_ptr vk
-    if ep == null then return i32 (-1) end
-    i32 (sbbv_block_live (ep[0]))
-  end
-
-  static fun sbbv_add_edge(from_id: u32, target_id: u32, kind: int): void =
-    let live_t = sbbv_block_live target_id
-    var i32 cur_e = g_sbbv.blocks.data[from_id].edge_head
-    for cur_e >= i32 0 do
-      let ep = ref (g_sbbv.edges.data[cur_e])
-      if ep.kind == u8 kind and sbbv_block_live (ep.target) == live_t then return end
-      cur_e = ep.next_edge
-    end
-    let eid = i32 (g_sbbv.edges.len)
-    g_sbbv.edges:push (SbbvEdge [
-      kind = u8 kind, _pad0 = u8 0, _pad1 = u16 0,
-      target = live_t, next_edge = g_sbbv.blocks.data[from_id].edge_head
-    ])
-    g_sbbv.blocks.data[from_id].edge_head = eid
-  end
-
-  static fun sbbv_record_edge(dst_js: ptr JitState, kind: int): void =
-    if not (is_unit_region() != 0 and is_analyze() != 0) then return end
-    let tid = sbbv_new_version(dst_js, 0)
-    sbbv_add_edge(g_sbbv.cur_bs, tid, kind)
-  end
-
-  static fun sbbv_record_entry(ek: ptr (const JitState)): void =
-    if not (is_unit_region() != 0 and is_analyze() != 0) or ek.proto == null then return end
-    let pq = u64 (uintptr (ek.proto))
-    let existing = sbbv_lookup_live ek
-    if existing >= i32 0 then
-      let root = u32 existing
-      if (g_sbbv.blocks.data[root].flags & u8 SB_REACHABLE) == u8 0 then
-        g_sbbv.blocks.data[root].flags = g_sbbv.blocks.data[root].flags | u8 SB_REACHABLE
-      end
-      var int seen_root = 0
-      for i in range(i32 0, g_sbbv.roots.len) do
-        if sbbv_block_live (g_sbbv.roots.data[i]) == root then seen_root = 1; break () end
-      end
-      if seen_root == 0 then g_sbbv.roots:push root end
-      return
-    end
-    let cp = g_sbbv.entry_map:get_ptr pq
-    var u32 cnt = select(cp != null, cp[0], u32 0)
-    if cnt >= u32 SBBV_ENTRY_LIMIT then return end
-    g_sbbv.entry_map:put(pq, cnt + u32 1)
-    void (sbbv_new_version(ek, 1))
-  end
-
-  static fun sbbv_prune_reachability(): void =
-    var SbbvU32 bfs = zero; bfs.stk = i32 (-1)
-    for i in range(i32 0, g_sbbv.roots.len) do
-      let rid = sbbv_block_live (g_sbbv.roots.data[i])
-      g_sbbv.roots.data[i] = rid
-      let bp = ref (g_sbbv.blocks.data[rid])
-      if (bp.flags & u8 (SB_MERGED | SB_VISITED)) == u8 0 then
-        bp.flags = bp.flags | u8 SB_VISITED
-        bfs:push rid
+  static fun sbbv_proto_active(p: ptr Proto): int =
+    if g_sbbv.qbin_rec == 0 then return 1 end
+    if p == null or g_sbbv.cur_prog == null then return 0 end
+    let prog = g_sbbv.cur_prog
+    for i in range(g_sbbv.start_proto, prog.nprotos) do
+      if prog.protos[i] == p then
+        return int (g_sbbv.active_mask == null or g_sbbv.active_mask[i] != u8 0)
       end
     end
-    var i32 hd = i32 0
-    for hd < bfs.len do
-      let b = bfs.data[hd]; hd = hd + i32 1
-      var i32 e = g_sbbv.blocks.data[b].edge_head
-      for e >= i32 0 do
-        let ep = ref (g_sbbv.edges.data[e])
-        let t = sbbv_block_live (ep.target)
-        ep.target = t
-        let tp = ref (g_sbbv.blocks.data[t])
-        if (tp.flags & u8 (SB_MERGED | SB_VISITED)) == u8 0 then
-          tp.flags = tp.flags | u8 SB_VISITED
-          bfs:push t
-        end
-        e = ep.next_edge
-      end
-    end
-    for i in range(i32 0, g_sbbv.blocks.len) do
-      let bp = ref (g_sbbv.blocks.data[i])
-      if (bp.flags & u8 SB_MERGED) == u8 0 then
-        if (bp.flags & u8 SB_VISITED) != u8 0 then
-          bp.flags = bp.flags | u8 SB_REACHABLE
-          if (bp.flags & u8 SB_SPECIALIZED) == u8 0 then g_sbbv.wq:push (u32 i) end
-        else
-          bp.flags = bp.flags & u8 (~SB_REACHABLE)
-        end
-      end
-      bp.flags = bp.flags & u8 (~SB_VISITED)
-    end
-    bfs:free ()
+    0
   end
 
-  -- ── Similarity Heuristic Θ₂ & BlockMergeSome ───────────────────────────────
-
-  static fun sbbv_similarity(a: ptr (const JitState), b: ptr (const JitState)): int =
-    var int score = 0
-    JIT_SPEC.visit_vvals_pair a b (jit_schema_env ()) [
-      const_ptr = true, v_limit = "depth", include_locals = true, skip_entry_loc = true,
-      include_ret = false, frame_src = "none", flocal_proto = "a"
-    ] (fun (va, vb, role, idx, fi) do
-      if role == "bank" or role == "stack" then
-        if va.loc == u8 LOC_CONST and vb.loc == u8 LOC_CONST and va.kval == vb.kval then score = score + 5 end
-        if va.loc == vb.loc and va.fact.kind == vb.fact.kind then score = score + 2 end
-        if va.fact.tag == vb.fact.tag and va.fact.tag != u8 0 then score = score + 3 end
-        if sbbv_is_int_rep(va, a) != 0 and sbbv_is_int_rep(vb, b) != 0 then score = score + 4
-        else if sbbv_is_dbl_rep(va, a) != 0 and sbbv_is_dbl_rep(vb, b) != 0 then score = score + 4
-        else if sbbv_is_ptr_rep(va, a) != 0 and sbbv_is_ptr_rep(vb, b) != 0 then score = score + 4 end
-        if va.fact.kind == u8 FK_RANGE and vb.fact.kind == u8 FK_RANGE then
-          if range_hi_kind (va.fact) == range_hi_kind (vb.fact) then score = score + 2 end
-        end
-      else if role == "local" then
-        if va.loc == u8 LOC_CONST and vb.loc == u8 LOC_CONST and va.kval == vb.kval then score = score + 3 end
-        if va.fact.tag == vb.fact.tag and va.fact.tag != u8 0 then score = score + 2 end
-        if va.fact.kind == u8 FK_RANGE and vb.fact.kind == u8 FK_RANGE then score = score + 2 end
-      end
-    end)
-    score
-  end
-
-  static fun sbbv_merge_replace(obs: u32, mbs: u32): void =
-    if obs == mbs then return end
-    let op = ref (g_sbbv.blocks.data[obs])
-    op.flags = op.flags | u8 SB_MERGED
-    op.merge_to = i32 mbs
-    g_jit.st.sbbv_merges = g_jit.st.sbbv_merges + u64 1
-  end
-
-  static fun sbbv_merge_some(pc_idx: u32): void =
-    var (arr u32 64) cand = zero
-    var int nc = 0
-    var i32 cur = g_sbbv.pcs.data[pc_idx].ver_head
-    for cur >= i32 0 and nc < 64 do
-      let bp = ref (g_sbbv.blocks.data[cur])
-      if (bp.flags & u8 SB_MERGED) == u8 0 and (bp.flags & u8 SB_REACHABLE) != u8 0 then
-        cand[nc] = u32 cur
-        nc = nc + 1
-      end
-      cur = bp.next_ver
-    end
-    if nc < 2 then return end
-    var JitState s1 = undef; var JitState s2 = undef
-    var int best_i = 0; var int best_j = 1
-    var int best_sc = -1000000
-    for i in range(0, nc) do
-      js_unpack(ref s1, g_sbbv.blocks.data[cand[i]].snap)
-      for j in range(i + 1, nc) do
-        js_unpack(ref s2, g_sbbv.blocks.data[cand[j]].snap)
-        let sc = sbbv_similarity(ref s1, ref s2)
-        if sc > best_sc then best_sc = sc; best_i = i; best_j = j end
-      end
-    end
-    js_unpack(ref s1, g_sbbv.blocks.data[cand[best_i]].snap)
-    js_unpack(ref s2, g_sbbv.blocks.data[cand[best_j]].snap)
-    var JitState mjs = undef
-    js_join(ref mjs, ref s1, ref s2)
-    let mb = sbbv_new_version(ref mjs, 0)
-    sbbv_merge_replace(cand[best_i], mb)
-    sbbv_merge_replace(cand[best_j], mb)
-    sbbv_prune_reachability ()
-  end
-
-  static fun sbbv_live_count(pc_idx: u32): int =
-    var int cnt = 0
-    var i32 cur = g_sbbv.pcs.data[pc_idx].ver_head
-    for cur >= i32 0 do
-      let bp = ref (g_sbbv.blocks.data[cur])
-      if (bp.flags & u8 SB_MERGED) == u8 0 and (bp.flags & u8 SB_REACHABLE) != u8 0 then cnt = cnt + 1 end
-      cur = bp.next_ver
-    end
-    cnt
-  end
-
-  -- ── Speculative Tag Splitting (`sbbv_want_tag`) ────────────────────────────
+  -- ── Speculative Tag Guarding (`sbbv_want_tag`, when `cx.peek == null` in AOT) ─
 
   static fun sbbv_pick_spec_tag(cx: ptr (const Ctx), idx: int): int =
     let js = cx.js
@@ -481,27 +109,19 @@ fun emit_sbbv () = c.within do
     if t1 != 0 then return t1 end
 
     if jit_aot_strict == 0 then
-      if is_unit_region() != 0 and is_emit() != 0 then
-        t0 (U1 (guard_of_tag[spec_t]) r)
-        bind_stub BAIL (bail_stub cx)
-      end
+      t0 (U1 (guard_of_tag[spec_t]) r)
+      bind_stub BAIL (bail_stub cx)
     else
       var JitState bjs = undef; js_copy(ref bjs, js); normalize (ref bjs)
-      if is_unit_region() != 0 and is_analyze() != 0 then
-        var Ctx gc = zero; gc.js = ref bjs; gc.force_generic = 1; gc.block_start = 1
-        compile_step (ref gc)
-        if gc.ended == 0 then jump_to(ref gc, bjs.pc, 0) end
-      else
-        t0 (U1 (guard_of_tag[spec_t]) r)
-        if g_jit.emit_target == u8 EMIT_REAL then
-          ubuf_flush ()
-          let plen = js_pack(ref bjs, g_jit.pack_buf)
-          let sp = (ptr u8) (jit_alloc plen)
-          memcpy(sp, g_jit.pack_buf, plen)
-          for i in range(0, g_jit.nsites) do
-            if int (g_jit.sites[i].sym) == H_BAIL then
-              g_sbbv.cold_jobs:push (SbbvColdJob [ site = g_jit.sites[i], snap = sp ])
-            end
+      t0 (U1 (guard_of_tag[spec_t]) r)
+      if g_jit.emit_target == u8 EMIT_REAL then
+        ubuf_flush ()
+        let plen = js_pack(ref bjs, g_jit.pack_buf)
+        let sp = (ptr u8) (jit_alloc plen)
+        memcpy(sp, g_jit.pack_buf, plen)
+        for i in range(0, g_jit.nsites) do
+          if int (g_jit.sites[i].sym) == H_BAIL then
+            g_sbbv.cold_jobs:push (SbbvColdJob [ site = g_jit.sites[i], snap = sp ])
           end
         end
       end
@@ -510,180 +130,91 @@ fun emit_sbbv () = c.within do
     spec_t
   end
 
-  -- ── Phase 2: Edge Reconciliation, Adapters & Fixup Backpatching ────────────
+  -- ── Eager LBBV Worklist Driver ──────────────────────────────────────────────
 
-  static fun sbbv_emit_adapter_to(src_js: ptr (const JitState), tid: u32, out_ve: ptr (ptr VEntry)): ptr u8 =
-    let bp = ref (g_sbbv.blocks.data[tid])
-    var JitState djs = undef; js_unpack(ref djs, bp.snap)
-    var JitState src = undef; js_copy(ref src, src_js)
-
-    -- Preserve outer `ubuf`/`sites` because `with_code_buf` flushes `g_jit.ubuf`.
-    var (arr PendingOp UBUF_CAP) saved_ubuf = zero
-    let saved_uhead = g_jit.uhead
-    let saved_unbuf = g_jit.unbuf
-    for i in range(0, saved_unbuf) do saved_ubuf[i] = g_jit.ubuf[saved_uhead + i] end
-    var (arr Site 16) saved_sites = zero
-    let saved_nsites = g_jit.nsites
-    for i in range(0, saved_nsites) do saved_sites[i] = g_jit.sites[i] end
-    g_jit.uhead = 0; g_jit.unbuf = 0; g_jit.nsites = 0
-
-    var (ptr u8) adapter = null
-    let need_rec = needs_edge_reconcile(ref src, ref djs)
-    let rec_adap = int (need_rec != 0 and out_ve != null and bp.ve != null and g_jit.rec_ve != null)
-    let saved_rec = g_jit.rec_ve
-    let sub_start = g_jit.rec_n
-    var (ptr VEntry) ave = null
-    if rec_adap != 0 then
-      ave = rec_alloc_anon_ve src_js
-    else
-      g_jit.rec_ve = null
-    end
-    let acur_p = select(g_sbbv.qbin_rec != 0, ref (g_sbbv.adap_cur), ref (g_jit.stub_cur))
-    let aend_p = select(g_sbbv.qbin_rec != 0, ref (g_sbbv.adap_end), ref (g_jit.stub_end))
-    with_code_buf acur_p aend_p:
-      adapter = deref acur_p
-      if need_rec != 0 then
-        emit_edge_reconcile(ref src, ref djs)
+  static fun sbbv_compile_stub(si: ptr StubInfo): void =
+    if si == null or si.result != null then return end
+    var JitState sjs = undef; js_unpack(ref sjs, si.snap)
+    if g_sbbv.qbin_rec != 0 and sbbv_proto_active (sjs.proto) == 0 then
+      var JitState uk = undef; entry_key(ref uk, sjs.proto, null)
+      let ext = sjs.proto.entry
+      var (ptr u8) dst = ext
+      if needs_edge_reconcile(ref sjs, ref uk) != 0 then
+        with_code_buf (ref (g_jit.stub_cur)) (ref (g_jit.stub_end)):
+          dst = g_jit.stub_cur
+          emit_edge_reconcile(ref sjs, ref uk)
+          void (emit_jmp ext)
+        end
       end
-      if bp.code != null then
-        let s = emit_jmp (bp.code)
-        if ave != null then rec_set_last_target(u8 RL_VE, (ptr void) (bp.ve)) end
-        if bp.ve != null and (bp.ve.flags & u8 VE_IS_VEC) == u8 0 then ve_add_in_site(bp.ve, s) end
-      else
-        let s = emit_jmp null
-        if ave != null then rec_set_last_target(u8 RL_VE, (ptr void) (bp.ve)) end
-        g_sbbv.fixups:push (SbbvFixup [ site = s, target_bs = tid ])
-      end
-    end
-    g_jit.rec_ve = saved_rec
-    if ave != null then
-      ave.code = adapter; rec_commit_slice(ave, sub_start); out_ve[0] = ave
-    else if rec_adap == 0 and need_rec == 0 and out_ve != null and bp.ve != null then
-      out_ve[0] = bp.ve
-    end
-
-    g_jit.uhead = saved_uhead
-    g_jit.unbuf = saved_unbuf
-    for i in range(0, saved_unbuf) do g_jit.ubuf[saved_uhead + i] = saved_ubuf[i] end
-    g_jit.nsites = saved_nsites
-    for i in range(0, saved_nsites) do g_jit.sites[i] = saved_sites[i] end
-    adapter
-  end
-
-  static fun sbbv_is_main_buf(): int =
-    int (g_jit.ecur == ref (g_sbbv.main_cur))
-  end
-
-  static fun sbbv_emit_jump_to(cx: ptr Ctx, src_js: ptr JitState): void =
-    raw.stmt "(void)cx;"
-    let tid = sbbv_lookup_live src_js
-    if tid < i32 0 then
-      stub_site(new_stub(SK_EDGE, src_js), emit_jmp null)
+      for j in range(0, int (si.nsites)) do patch_site(stub_get_site(si, j), dst) end
+      si.result = dst
       return
     end
-    let bp = ref (g_sbbv.blocks.data[tid])
-    var JitState djs = undef; js_unpack(ref djs, bp.snap)
-    if needs_edge_reconcile(src_js, ref djs) != 0 then
-      emit_edge_reconcile(src_js, ref djs)
-    end
-    if bp.code != null then
-      let js_site = emit_jmp (bp.code)
-      if bp.ve != null then
-        rec_set_last_target(u8 RL_VE, (ptr void) (bp.ve))
-        if (bp.ve.flags & u8 VE_IS_VEC) == u8 0 then ve_add_in_site(bp.ve, js_site) end
-      end
+    var (ptr u8) target = null
+    let ve0 = vlookup_entry (ref sjs)
+    if ve0 != null then
+      target = emit_edge_adapter(ref sjs, ve0)
     else
-      let s = emit_jmp null
-      if bp.ve != null then rec_set_last_target(u8 RL_VE, (ptr void) (bp.ve)) end
-      g_sbbv.fixups:push (SbbvFixup [ site = s, target_bs = u32 tid ])
-    end
-  end
-
-  static fun sbbv_emit_branch_target(dst_js: ptr JitState, out_si: ptr (ptr StubInfo), out_ve: ptr (ptr VEntry)): ptr u8 =
-    out_si[0] = null
-    if out_ve != null then out_ve[0] = null end
-    let tid = sbbv_lookup_live dst_js
-    if tid < i32 0 then
-      out_si[0] = new_stub(SK_EDGE, dst_js)
-      return null
-    end
-    let bp = ref (g_sbbv.blocks.data[tid])
-    var JitState djs = undef; js_unpack(ref djs, bp.snap)
-    if needs_edge_reconcile(dst_js, ref djs) == 0 then
-      if out_ve != null and bp.ve != null then out_ve[0] = bp.ve end
-      if bp.code != null then return bp.code end
-    end
-    sbbv_emit_adapter_to(dst_js, u32 tid, out_ve)
-  end
-
-  static fun sbbv_bind_target(site_sym: int, code: ptr u8, si: ptr StubInfo): void =
-    if g_jit.unbuf > 0 then
-      let op = ref (g_jit.ubuf[g_jit.uhead + g_jit.unbuf - 1])
-      if site_sym == H_TARGET then
-        if code != null then op.t_code = code else op.t_stub = si end
-      else if site_sym == H_BAIL then
-        if code != null then op.b_code = code else op.b_stub = si end
-      else
-        if code != null then op.b2_code = code else op.b2_stub = si end
+      let nv = vcount(ref sjs, sjs.pc)
+      if sjs.entry != u8 0 and int (nv[0]) >= jit_cap then
+        var JitState uk = undef; entry_key(ref uk, sjs.proto, null)
+        let uve = vlookup_entry (ref uk)
+        if uve != null then
+          target = emit_edge_adapter(ref sjs, uve)
+        end
       end
-    else
-      for i in range(0, g_jit.nsites) do
-        if int (g_jit.sites[i].sym) == site_sym then
-          if code != null then patch_site(ref (g_jit.sites[i]), code)
-          else stub_site(si, g_jit.sites[i]) end
+      if target == null then
+        ubuf_flush ()
+        if sjs.entry != u8 0 or proto_is_any_loop_hdr(sjs.proto, sjs.pc) != 0 then
+          align_code(g_jit.ecur, deref (g_jit.eend))
+        end
+        let start = deref (g_jit.ecur)
+        if sjs.entry == u8 0 and has_any_green (ref sjs) == 0 and int (nv[0]) >= jit_cap then
+          var Ctx wc = zero; wc.js = ref sjs
+          widen_generic (ref wc); normalize (ref sjs); g_jit.st.generic = g_jit.st.generic + u64 1
+          let ve = vlookup_entry (ref sjs)
+          if ve != null then
+            emit_edge_to_ve(ref sjs, ve, 0)
+            ubuf_flush ()
+          else
+            ubuf_flush ()
+            void (vinsert_entry(ref sjs, deref (g_jit.ecur)))
+            g_jit.st.sbbv_blocks = g_jit.st.sbbv_blocks + u64 1
+            compile(ref sjs, null, null, null, 0)
+            ubuf_flush ()
+          end
+          target = start
+        else
+          void (vinsert_entry(ref sjs, start))
+          if has_any_green (ref sjs) == 0 and nv[0] < u8 255 then nv[0] = nv[0] + u8 1 end
+          g_jit.st.sbbv_blocks = g_jit.st.sbbv_blocks + u64 1
+          compile(ref sjs, null, null, null, 0)
+          ubuf_flush ()
+          target = start
         end
       end
     end
-  end
-
-  static fun sbbv_bind_site(cx: ptr Ctx, dst_js: ptr JitState, site_sym: int): void =
-    raw.stmt "(void)cx;"
-    var (ptr StubInfo) si = null
-    let code = sbbv_emit_branch_target(dst_js, ref si, null)
-    sbbv_bind_target(site_sym, code, si)
-  end
-
-  static fun sbbv_bind_entry_edge(ek: ptr (const JitState), site_sym: int): void =
-    var JitState tmp = undef; js_copy(ref tmp, ek)
-    var i32 tid = sbbv_lookup_live (ref tmp)
-    if tid < i32 0 and ek.entry != u8 0 and ek.proto != null and ek.clo.loc == u8 LOC_DEAD then
-      var JitState uk = undef; entry_key(ref uk, ek.proto, null)
-      js_copy(ref tmp, ref uk)
-      tid = sbbv_lookup_live (ref tmp)
-    end
-    if tid >= i32 0 then
-      let bp = ref (g_sbbv.blocks.data[tid])
-      var JitState djs = undef; js_unpack(ref djs, bp.snap)
-      var (ptr u8) code = bp.code
-      if needs_edge_reconcile(ek, ref djs) != 0 or code == null then
-        code = sbbv_emit_adapter_to(ek, u32 tid, null)
-      end
-      sbbv_bind_target(site_sym, code, null)
-    else
-      sbbv_bind_target(site_sym, null, new_stub(SK_EDGE, ek))
-    end
-  end
-
-  static fun sbbv_dfs_rpo(id: u32): void =
-    let live = sbbv_block_live id
-    let bp = ref (g_sbbv.blocks.data[live])
-    if (bp.flags & u8 SB_MERGED) != u8 0 or (bp.flags & u8 SB_REACHABLE) == u8 0 or bp.rpo_mark != u8 0 then return end
-    bp.rpo_mark = u8 1
-    var i32 e = bp.edge_head
-    for e >= i32 0 do
-      sbbv_dfs_rpo (g_sbbv.edges.data[e].target)
-      e = g_sbbv.edges.data[e].next_edge
-    end
-    g_sbbv.rpo:push live
+    for j in range(0, int (si.nsites)) do patch_site(stub_get_site(si, j), target) end
+    si.result = target
   end
 
   static fun sbbv_compile_internal(p: ptr Program, start_proto: int, active_mask: ptr (const u8), is_qbin: int,
                                      out_entry_offs: ptr u32, out_main_len: ptr u32, out_adap_len: ptr u32): void =
     let t0_ = nsnow ()
+    jit_ctx_ensure ()
     sbbv_reset ()
     g_sbbv.qbin_rec = is_qbin
+    g_sbbv.cur_prog = p
+    g_sbbv.start_proto = start_proto
+    g_sbbv.active_mask = active_mask
+
+    let saved_ecur = g_jit.ecur; let saved_eend = g_jit.eend
+    let saved_scur = g_jit.stub_cur; let saved_send = g_jit.stub_end
+    let saved_cap = jit_cap
+    var VMap saved_vmap = g_jit.vmap
+    if jit_sbbv_limit > 0 then jit_cap = jit_sbbv_limit else jit_cap = 2 end
+
     if is_qbin != 0 then
-      jit_ctx_ensure ()
       g_sbbv.main_base = g_jit.code_end - (usize 32 << 20)
       if g_jit.code_cur > g_sbbv.main_base then fatal "code arena overlaps qbin scratch" end
       g_sbbv.main_cur = g_sbbv.main_base
@@ -691,180 +222,90 @@ fun emit_sbbv () = c.within do
       g_sbbv.adap_base = g_jit.code_end - (usize 16 << 20)
       g_sbbv.adap_cur = g_sbbv.adap_base
       g_sbbv.adap_end = g_jit.code_end
+      g_jit.ecur = ref (g_sbbv.main_cur)
+      g_jit.eend = ref (g_sbbv.main_end)
+      g_jit.stub_cur = g_sbbv.adap_base
+      g_jit.stub_end = g_sbbv.adap_end
+      memset(ref (g_jit.vmap), 0, sizeof (g_jit.vmap))
+      for i in range(start_proto, p.nprotos) do
+        let q = p.protos[i]
+        if q != null and q.nver != null and q.ncode > u32 0 then
+          memset(q.nver, 0, usize (q.ncode))
+        end
+      end
     else
       g_sbbv.main_base = null; g_sbbv.main_cur = null; g_sbbv.main_end = null
       g_sbbv.adap_base = null; g_sbbv.adap_cur = null; g_sbbv.adap_end = null
+      g_jit.ecur = ref (g_jit.code_cur)
+      g_jit.eend = ref (g_jit.code_end)
     end
-    set_region_mode(CM_ANALYZE, RK_UNIT)
-    g_jit.emit_target = u8 EMIT_DISCARD
-    var (arr u32 256) univ_roots_buf = zero
-    var (ptr u32) univ_roots = univ_roots_buf
-    if p.nprotos > 256 then univ_roots = (ptr u32) (jit_alloc (usize (p.nprotos) * sizeof u32)) end
-    for i in range(0, p.nprotos) do univ_roots[i] = UINT32_MAX end
+
+    set_region_mode(CM_EMIT, RK_UNIT)
+    g_jit.emit_target = u8 EMIT_REAL
+
+    var (arr (ptr StubInfo) 256) univ_buf = zero
+    var (ptr (ptr StubInfo)) univ_stubs = univ_buf
+    if p.nprotos > 256 then univ_stubs = (ptr (ptr StubInfo)) (jit_alloc (usize (p.nprotos) * sizeof (ptr StubInfo))) end
+    for i in range(0, p.nprotos) do univ_stubs[i] = null end
     for i in range(start_proto, p.nprotos) do
       if active_mask != null and active_mask[i] == u8 0 then continue () end
       var JitState k = undef; entry_key(ref k, p.protos[i], null)
-      univ_roots[i] = sbbv_new_version(ref k, 1)
+      univ_stubs[i] = new_stub(SK_EDGE, ref k)
     end
 
-    -- Phase 1: BFS Fixed-Point Worklist
-    var int phase1_done = 0
-    for phase1_done == 0 do
+    var int done = 0
+    for done == 0 do
       for g_sbbv.wq_head < g_sbbv.wq.len do
-        let bid = g_sbbv.wq.data[g_sbbv.wq_head]; g_sbbv.wq_head = g_sbbv.wq_head + i32 1
-        let bp = ref (g_sbbv.blocks.data[bid])
-        if (bp.flags & u8 SB_MERGED) != u8 0 or (bp.flags & u8 SB_REACHABLE) == u8 0 then continue () end
-        if (bp.flags & u8 SB_SPECIALIZED) != u8 0 then continue () end
-
-        let pc_idx = bp.pc_idx
-        let lim = int (g_sbbv.pcs.data[pc_idx].limit)
-        for sbbv_live_count pc_idx > lim do
-          let prev_cnt = sbbv_live_count pc_idx
-          sbbv_merge_some pc_idx
-          if sbbv_live_count pc_idx >= prev_cnt then break () end
+        let si = g_sbbv.wq.data[g_sbbv.wq_head]; g_sbbv.wq_head = g_sbbv.wq_head + i32 1
+        sbbv_compile_stub si
+      end
+      if g_sbbv.cold_head < g_sbbv.cold_jobs.len then
+        let cj = ref (g_sbbv.cold_jobs.data[g_sbbv.cold_head])
+        g_sbbv.cold_head = g_sbbv.cold_head + i32 1
+        with_code_buf (ref (g_jit.stub_cur)) (ref (g_jit.stub_end)):
+          ubuf_flush ()
+          let cold_addr = deref (g_jit.ecur)
+          var JitState bjs = undef; js_unpack(ref bjs, cj.snap)
+          var Ctx gc = zero; gc.js = ref bjs; gc.force_generic = 1; gc.block_start = 1
+          code_span_sync (ref bjs)
+          compile_step (ref gc)
+          if gc.ended == 0 then jump_to(ref gc, bjs.pc, 0) end
+          ubuf_flush ()
+          g_jit.cur_frames_n = u8 0
+          patch_site(ref (cj.site), cold_addr)
         end
-        if (g_sbbv.blocks.data[bid].flags & u8 SB_MERGED) == u8 0 and (g_sbbv.blocks.data[bid].flags & u8 SB_REACHABLE) != u8 0 then
-          g_sbbv.blocks.data[bid].flags = g_sbbv.blocks.data[bid].flags | u8 SB_SPECIALIZED
-          g_sbbv.cur_bs = bid
-          var JitState js = undef; js_unpack(ref js, g_sbbv.blocks.data[bid].snap)
-          compile(ref js, null, null, null, 0)
-        end
+      else
+        done = 1
       end
-      sbbv_prune_reachability ()
-      if g_sbbv.wq_head >= g_sbbv.wq.len then phase1_done = 1 end
-    end
-    for i in range(i32 0, g_sbbv.blocks.len) do
-      let bp = ref (g_sbbv.blocks.data[i])
-      if (bp.flags & u8 SB_MERGED) == u8 0 and (bp.flags & u8 SB_REACHABLE) == u8 0 then
-        g_jit.st.sbbv_pruned = g_jit.st.sbbv_pruned + u64 1
-      end
-    end
-
-    -- Build Reverse Post-Order over reachable unmerged blocks
-    for i in range(i32 0, g_sbbv.roots.len) do sbbv_dfs_rpo (g_sbbv.roots.data[i]) end
-
-    -- Phase 2: Linear RPO Emission into `out_cur` (`main_cur` when recording QBIN, else `g_jit.code_cur`)
-    set_region_mode(CM_EMIT, RK_UNIT)
-    g_jit.emit_target = u8 EMIT_REAL
-    let out_cur = select(is_qbin != 0, ref (g_sbbv.main_cur), ref (g_jit.code_cur))
-    let out_end = select(is_qbin != 0, ref (g_sbbv.main_end), ref (g_jit.code_end))
-    g_jit.ecur = out_cur
-    g_jit.eend = out_end
-    g_sbbv.need_vec_rec = int (g_jit.has_avx2 != 0 and jit_novec == 0 and jit_nofacts == 0 and jit_profile == 0)
-    if g_sbbv.need_vec_rec != 0 then
-      for k in down(int (g_sbbv.rpo.len), 0) do
-        let bid = g_sbbv.rpo.data[k]
-        let bp = ref (g_sbbv.blocks.data[bid])
-        if (bp.flags & u8 SB_MERGED) != u8 0 or (bp.flags & u8 SB_REACHABLE) == u8 0 then continue () end
-        var JitState js = undef; js_unpack(ref js, bp.snap)
-        if js_in_loop(ref js, js.pc) != 0 then
-          if is_qbin == 0 then
-            bp.ve = vinsert_entry(ref js, null)
-          else
-            let slen = usize (bp.snap_len)
-            let nve = (ptr VEntry) (jit_alloc (offsetof (VEntry.snap) + slen))
-            memset(nve, 0, offsetof (VEntry.snap))
-            nve.proto = js.proto; nve.pc = js.pc; nve.idepth = js.idepth
-            memcpy(nve.snap, bp.snap, slen)
-            bp.ve = nve
-          end
-        end
-      end
-    end
-    for k in down(int (g_sbbv.rpo.len), 0) do
-      let bid = g_sbbv.rpo.data[k]
-      let bp = ref (g_sbbv.blocks.data[bid])
-      if (bp.flags & u8 SB_MERGED) != u8 0 or (bp.flags & u8 SB_REACHABLE) == u8 0 then continue () end
-      g_sbbv.cur_bs = bid
-      ubuf_flush ()
-      if bp.pc == u32 0 or (bp.flags & u8 SB_HEADER) != u8 0 then align_code(out_cur, deref out_end) end
-      bp.code = deref out_cur
-      var JitState js = undef; js_unpack(ref js, bp.snap)
-      if is_qbin == 0 and bp.ve == null then void (vinsert_entry(ref js, bp.code)) end
-      if bp.ve != null then
-        bp.ve.code = bp.code
-        rec_begin_mode(bp.ve, 1)
-      end
-      compile(ref js, null, null, null, 0)
-      ubuf_flush ()
-      rec_commit ()
-      if bp.ve != null and bp.ve.nops > u16 0 then
-        for oi in range(0, int (bp.ve.nops)) do
-          let rop = ref (bp.ve.ops[oi])
-          if rop.t_kind == u8 RL_VE and rop.t_ptr != null then
-            let tve = (ptr VEntry) (rop.t_ptr)
-            if tve.code != null then
-              var (ptr VEntry) cand = tve
-              var int hdr_idx = -1
-              for hop in range(0, 2) do
-                for bj in down(int (g_sbbv.rpo.len), k) do
-                  let ob = ref (g_sbbv.blocks.data[g_sbbv.rpo.data[bj]])
-                  if ob.ve == cand then hdr_idx = bj; break () end
-                end
-                if hdr_idx >= 0 or cand.nops == u16 0 then break () end
-                let last_r = ref (cand.ops[int (cand.nops) - 1])
-                if last_r.t_kind == u8 RL_VE and last_r.t_ptr != null then
-                  cand = (ptr VEntry) (last_r.t_ptr)
-                else break () end
-              end
-              if hdr_idx >= 0 and (cand.flags & u8 (VE_IS_VEC | VE_VEC_TRIED)) == u8 0 then
-                let ve_code = loop_try_vec_sbbv cand
-                if ve_code != null then g_sbbv.blocks.data[g_sbbv.rpo.data[hdr_idx]].code = ve_code end
-              end
-            end
-          end
-        end
-      end
-    end
-
-    -- Emit deferred cold generic adapters for strict AOT guards before backpatching
-    for i in range(i32 0, g_sbbv.cold_jobs.len) do
-      let cj = ref (g_sbbv.cold_jobs.data[i])
-      ubuf_flush ()
-      let cold_addr = deref out_cur
-      var JitState bjs = undef; js_unpack(ref bjs, cj.snap)
-      var Ctx gc = zero; gc.js = ref bjs; gc.force_generic = 1; gc.block_start = 1
-      code_span_sync (ref bjs)
-      compile_step (ref gc)
-      if gc.ended == 0 then jump_to(ref gc, bjs.pc, 0) end
-      ubuf_flush ()
-      g_jit.cur_frames_n = u8 0
-      patch_site(ref (cj.site), cold_addr)
-    end
-
-    -- Backpatch all forward inter-block jumps & stub adapters
-    for i in range(i32 0, g_sbbv.fixups.len) do
-      let fx = ref (g_sbbv.fixups.data[i])
-      let t = sbbv_block_live (fx.target_bs)
-      let tcode = g_sbbv.blocks.data[t].code
-      if tcode == null then fatal "sbbv fixup target missing" end
-      patch_site(ref (fx.site), tcode)
     end
 
     if is_qbin != 0 then
+      g_sbbv.adap_cur = g_jit.stub_cur
       for i in range(0, p.nprotos) do
         if out_entry_offs != null then
-          if univ_roots[i] == UINT32_MAX then
+          if univ_stubs[i] == null or univ_stubs[i].result == null then
             out_entry_offs[i] = UINT32_MAX
           else
-            let eid = sbbv_block_live (univ_roots[i])
-            let ecode = g_sbbv.blocks.data[eid].code
-            out_entry_offs[i] = select(ecode != null, u32 (ecode - g_sbbv.main_base), UINT32_MAX)
+            out_entry_offs[i] = u32 ((ptr u8) (univ_stubs[i].result) - g_sbbv.main_base)
           end
         end
       end
       if out_main_len != null then out_main_len[0] = u32 (g_sbbv.main_cur - g_sbbv.main_base) end
       if out_adap_len != null then out_adap_len[0] = u32 (g_sbbv.adap_cur - g_sbbv.adap_base) end
-      g_jit.ecur = ref (g_jit.code_cur)
-      g_jit.eend = ref (g_jit.code_end)
+      g_jit.stub_cur = saved_scur; g_jit.stub_end = saved_send
+      g_jit.vmap:free ()
+      g_jit.vmap = saved_vmap
+      for i in range(start_proto, p.nprotos) do
+        let q = p.protos[i]
+        if q != null and q.nver != null and q.ncode > u32 0 then
+          memset(q.nver, 0, usize (q.ncode))
+        end
+      end
     else
-      -- Bind `q.entry` directly to emitted entry block (0 `SK_ENTRY` stubs!)
       for i in range(0, p.nprotos) do
         let q = p.protos[i]
-        let eid = sbbv_block_live (univ_roots[i])
-        let ecode = g_sbbv.blocks.data[eid].code
-        if ecode != null then
-          q.entry = ecode
+        if univ_stubs[i] != null and univ_stubs[i].result != null then
+          q.entry = (ptr u8) (univ_stubs[i].result)
         else
           var JitState k = undef; entry_key(ref k, q, null)
           let si = new_stub(SK_ENTRY, ref k); si.entry_proto = q; q.entry = si.code
@@ -872,18 +313,12 @@ fun emit_sbbv () = c.within do
       end
     end
 
+    jit_cap = saved_cap
+    g_jit.ecur = saved_ecur; g_jit.eend = saved_eend
     g_jit.st.ns = g_jit.st.ns + (nsnow () - t0_)
     g_sbbv.qbin_rec = 0
     clear_region_mode ()
     g_jit.emit_target = u8 EMIT_REAL
-  end
-
-  static fun sbbv_cold_cur(): ptr (ptr u8) =
-    select(g_sbbv.qbin_rec != 0, ref (g_sbbv.adap_cur), ref (g_jit.stub_cur))
-  end
-
-  static fun sbbv_cold_end(): ptr (ptr u8) =
-    select(g_sbbv.qbin_rec != 0, ref (g_sbbv.adap_end), ref (g_jit.stub_end))
   end
 
   static fun sbbv_compile_program(p: ptr Program): void =
