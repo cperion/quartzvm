@@ -776,37 +776,46 @@ static void run_phase5_commit_tests(Program* prog) {
     exit(1);
   }
 
+  int nprotos_commit = prog->nprotos;
+
   /* 2. Lock ownership: caller holds jit_lock(), calls jit_install_candidate_locked without deadlock */
   Proto* cand1 = qir_fuse_cycle(gl, &ctx1, vstk, 0, 2, bud);
-  if (!cand1 || prog->nprotos != nprotos0) {
-    fprintf(stderr, "FAIL phase5: expected clean private cand1\n");
+  if (!cand1 || prog->nprotos != nprotos_commit) {
+    fprintf(stderr, "FAIL phase5: expected clean private cand1 (cand1=%p nprotos=%d/%d cache=%d)\n",
+            (void*)cand1, prog->nprotos, nprotos_commit, qpe_cache_len(gl));
     exit(1);
   }
   jit_lock();
   Proto* pub1 = jit_install_candidate_locked(gl, &ctx1, cand1, bud.ver_cap);
   jit_unlock();
-  if (!pub1 || !pub1->entry || !pub1->closure || prog->nprotos != nprotos0 + 1 || qpe_cache_len(gl) != 1) {
-    fprintf(stderr, "FAIL phase5: pub1 commit failed (nprotos=%d len=%d)\n", prog->nprotos, qpe_cache_len(gl));
+  if (!pub1 || !pub1->entry || !pub1->closure || !pub1->qir || !pub1->qir->consts ||
+      prog->nprotos != nprotos_commit + 1 || qpe_cache_len(gl) != 1) {
+    fprintf(stderr, "FAIL phase5: pub1 commit failed (nprotos=%d len=%d qir=%p)\n",
+            prog->nprotos, qpe_cache_len(gl), (void*)(pub1 ? pub1->qir : NULL));
     exit(1);
   }
-  if (jit_run_closure(pub1->closure, orig_args, 3) != MKINT(50)) {
-    fprintf(stderr, "FAIL phase5: pub1 execution mismatch\n");
+  Val miss_args[3] = { MKINT(7), MKINT(0), MKINT(5) };
+  if (jit_run_closure(pub1->closure, orig_args, 3) != MKINT(50) ||
+      jit_run_closure(pub1->closure, miss_args, 3) != MKINT(35)) {
+    fprintf(stderr, "FAIL phase5: pub1 execution or guard-miss fallback mismatch\n");
     exit(1);
   }
 
   /* 3. Distinct second context & cache reuse */
+  int nprotos_before2 = prog->nprotos;
   vstk[0].ctx = &ctx2;
   vstk[0].ctx_hash = ctx2.hash;
   vstk[1].ctx = &ctx2;
   vstk[1].ctx_hash = ctx2.hash;
   Proto* cand2 = qir_fuse_cycle(gl, &ctx2, vstk, 0, 2, bud);
-  if (!cand2 || prog->nprotos != nprotos0 + 1) {
-    fprintf(stderr, "FAIL phase5: expected clean private cand2\n");
+  if (!cand2 || prog->nprotos != nprotos_before2) {
+    fprintf(stderr, "FAIL phase5: expected clean private cand2 (cand2=%p nprotos=%d/%d)\n",
+            (void*)cand2, prog->nprotos, nprotos_before2);
     exit(1);
   }
   Proto* pub2 = jit_install_candidate(gl, &ctx2, cand2, bud.ver_cap);
   if (!pub2 || pub2 == pub1 || strcmp(pub1->name, pub2->name) == 0 ||
-      prog->nprotos != nprotos0 + 2 || qpe_cache_len(gl) != 2) {
+      prog->nprotos != nprotos_before2 + 1 || qpe_cache_len(gl) != 2) {
     fprintf(stderr, "FAIL phase5: pub2 commit/identity check failed\n");
     exit(1);
   }
@@ -821,12 +830,13 @@ static void run_phase5_commit_tests(Program* prog) {
   }
 
   /* 4. Capacity cap before allocation (ver_cap == 2 already full) */
+  int nprotos_before3 = prog->nprotos;
   vstk[0].ctx = &ctx3;
   vstk[0].ctx_hash = ctx3.hash;
   vstk[1].ctx = &ctx3;
   vstk[1].ctx_hash = ctx3.hash;
   Proto* cand3 = qir_fuse_cycle(gl, &ctx3, vstk, 0, 2, bud);
-  if (cand3 != NULL || prog->nprotos != nprotos0 + 2 || qpe_cache_len(gl) != 2) {
+  if (cand3 != NULL || prog->nprotos != nprotos_before3 || qpe_cache_len(gl) != 2) {
     fprintf(stderr, "FAIL phase5: ver_cap=2 allowed allocation past cap\n");
     exit(1);
   }
@@ -1669,6 +1679,198 @@ static int run_phase6b_qasm_tests_pass(void) {
     }
     printf("qir_phase6b_qasm: standalone .qasm L(W) (stack elim, spill promo, patch decline) + 2-gen V0->W1->V1->W2->V2 (eq0=%u eq1=%u) PASSED\n",
            eq0, eq1);
+  }
+
+  /* 4. Phase 6C: standalone .qasm cross-proto mutual-tail-call cycle via qir_fuse_cycle
+   *    (p->qir == NULL, interior tick_cnt effect, mid-run key flip guard miss after effects,
+   *     bounded unchanged-cycle cache hit, and Gen 2 feedback). */
+  {
+    const char* q4 =
+      "module:\n"
+      "  global tick_cnt = 0\n"
+      "  proto cyc_a = 3\n"
+      "  proto cyc_b = 3\n"
+      "  proto get_ticks = 0\n"
+      "  proto reset_ticks = 0\n"
+      "  proto main = 0\n"
+      "  define cyc_a:\n"
+      "    label cont_lbl = ()\n"
+      "    label else_lbl = ()\n"
+      "    label aft_tag = ()\n"
+      "    label no_flip = ()\n"
+      "    push.r r2\n"
+      "    push.i 0\n"
+      "    gt.s ()\n"
+      "    jt cont_lbl\n"
+      "    push.r r1\n"
+      "    pop.r r0\n"
+      "    ret.s ()\n"
+      "    bind cont_lbl\n"
+      "    global.get tick_cnt\n"
+      "    add.si 1\n"
+      "    global.set.s tick_cnt\n"
+      "    push.r r0\n"
+      "    push.i 3\n"
+      "    eq.s ()\n"
+      "    jf else_lbl\n"
+      "    push.r r1\n"
+      "    push.i 13\n"
+      "    add.s ()\n"
+      "    pop.r r1\n"
+      "    jmp aft_tag\n"
+      "    bind else_lbl\n"
+      "    push.r r1\n"
+      "    push.i 1\n"
+      "    add.s ()\n"
+      "    pop.r r1\n"
+      "    bind aft_tag\n"
+      "    push.r r2\n"
+      "    push.i 3\n"
+      "    eq.s ()\n"
+      "    jf no_flip\n"
+      "    mov.i r0 7\n"
+      "    bind no_flip\n"
+      "    reg.dec r2\n"
+      "    tailcall cyc_b\n"
+      "  end\n"
+      "  define cyc_b:\n"
+      "    tailcall cyc_a\n"
+      "  end\n"
+      "  define get_ticks:\n"
+      "    global.get tick_cnt\n"
+      "    pop.r r0\n"
+      "    ret.s ()\n"
+      "  end\n"
+      "  define reset_ticks:\n"
+      "    push.i 0\n"
+      "    global.set.s tick_cnt\n"
+      "    mov.i r0 0\n"
+      "    ret.s ()\n"
+      "  end\n"
+      "  define main:\n"
+      "    mov.i r0 0\n"
+      "    ret.s ()\n"
+      "  end\n"
+      "  entry main\n"
+      "end\n";
+    Program* prog = load_qasm_str(q4);
+    Proto* cyc_a = prog ? find_proto_by_name(prog, "cyc_a") : NULL;
+    Proto* cyc_b = prog ? find_proto_by_name(prog, "cyc_b") : NULL;
+    Proto* get_t = prog ? find_proto_by_name(prog, "get_ticks") : NULL;
+    Proto* rst_t = prog ? find_proto_by_name(prog, "reset_ticks") : NULL;
+    if (!cyc_a || !cyc_b || !get_t || !rst_t || cyc_a->qir != NULL || cyc_b->qir != NULL) {
+      fprintf(stderr, "FAIL phase6c 4: missing .qasm protos or non-NULL frontend qir\n");
+      return 1;
+    }
+    QPeBudget bud = qir_budget_from(8);
+    QPeCtx ctx;
+    memset(&ctx, 0, sizeof ctx);
+    ctx.nslots = 3;
+    ctx.has_green = 1;
+    ctx.slots[0].kind = QCTX_GREEN_CONST;
+    ctx.slots[0].tag = 0;
+    ctx.slots[0].val = MKINT(3);
+    ctx.hash = 0x6C01ULL;
+    QVerFrame vstk[2];
+    memset(vstk, 0, sizeof vstk);
+    vstk[0].proto = cyc_a; vstk[0].ctx = &ctx; vstk[0].ctx_hash = ctx.hash;
+    vstk[1].proto = cyc_b; vstk[1].ctx = &ctx; vstk[1].ctx_hash = ctx.hash;
+
+    Proto* w1 = qir_fuse_cycle(cyc_a, &ctx, vstk, 0, 2, bud);
+    if (!w1 || !w1->qir || !w1->qir->consts || count_qir_op(w1->qir, Q_LOOP) < 1) {
+      fprintf(stderr, "FAIL phase6c 4: qir_fuse_cycle on standalone .qasm mutual cycle failed (w1=%p)\n", (void*)w1);
+      return 1;
+    }
+    Proto* pub1 = jit_install_candidate(cyc_a, &ctx, w1, 4);
+    if (!pub1 || !pub1->closure || !pub1->qir || !pub1->qir->consts) {
+      fprintf(stderr, "FAIL phase6c 4: pub1 install failed\n");
+      return 1;
+    }
+    /* Bounded repetition: identical context cache hit returns NULL from qir_fuse_cycle */
+    if (qir_fuse_cycle(cyc_a, &ctx, vstk, 0, 2, bud) != NULL) {
+      fprintf(stderr, "FAIL phase6c 4: unchanged cycle recompiled past cache hit\n");
+      return 1;
+    }
+
+    Val a_flip[3] = { MKINT(3), MKINT(0), MKINT(5) };
+    Val a_miss[3] = { MKINT(7), MKINT(0), MKINT(5) };
+    HookCallFn saved = g_hook_call;
+
+    /* Run all JIT + Gen 2 composition while cyc_a->qir == NULL && cyc_b->qir == NULL */
+    (void)jit_run_closure(rst_t->closure, NULL, 0);
+    Val j1 = jit_run_closure(pub1->closure, a_flip, 3);
+    Val jt1 = jit_run_closure(get_t->closure, NULL, 0);
+    (void)jit_run_closure(rst_t->closure, NULL, 0);
+    Val j_miss = jit_run_closure(pub1->closure, a_miss, 3);
+    Val jt_miss = jit_run_closure(get_t->closure, NULL, 0);
+
+    QPeGuardSpec g2;
+    memset(&g2, 0, sizeof g2);
+    g2.kind = QGS_EQ_CONST;
+    g2.slot = 0;
+    g2.kval = MKINT(7);
+    Proto* w2 = qir_compose_guarded_gen(cyc_a, pub1->qir, pub1->qir, &g2, 1, 1, bud);
+    if (!w2 || !w2->qir || !w2->qir->consts) {
+      fprintf(stderr, "FAIL phase6c 4: Gen 2 feedback from pub1->qir failed\n");
+      return 1;
+    }
+    QPeCtx ctx2;
+    memset(&ctx2, 0, sizeof ctx2);
+    ctx2.nslots = 3;
+    ctx2.hash = 0x6C02ULL;
+    Proto* pub2 = jit_install_candidate(cyc_a, &ctx2, w2, 4);
+    if (!pub2 || !pub2->closure || !pub2->qir) {
+      fprintf(stderr, "FAIL phase6c 4: pub2 install failed\n");
+      return 1;
+    }
+    (void)jit_run_closure(rst_t->closure, NULL, 0);
+    Val j2 = jit_run_closure(pub2->closure, a_flip, 3);
+    Val jt2 = jit_run_closure(get_t->closure, NULL, 0);
+    (void)jit_run_closure(rst_t->closure, NULL, 0);
+    Val j2m = jit_run_closure(pub2->closure, a_miss, 3);
+    Val jt2m = jit_run_closure(get_t->closure, NULL, 0);
+
+    /* Concrete oracle checks (attach L(W) to .qasm fallback targets for qir_concrete_exec only) */
+    ProtoQir* va = qir_specialize_wordcode(cyc_a, -1);
+    ProtoQir* vb = qir_specialize_wordcode(cyc_b, -1);
+    if (!va || !vb) {
+      fprintf(stderr, "FAIL phase6c 4: qir_specialize_wordcode on cyc_a/cyc_b failed\n");
+      if (va) qir_free_proto(va);
+      if (vb) qir_free_proto(vb);
+      return 1;
+    }
+    cyc_a->qir = va;
+    cyc_b->qir = vb;
+    (void)jit_run_closure(rst_t->closure, NULL, 0);
+    g_hook_call = NULL;
+    Val c1 = qir_concrete_exec(pub1, a_flip, 3);
+    g_hook_call = saved;
+    Val ct1 = jit_run_closure(get_t->closure, NULL, 0);
+    (void)jit_run_closure(rst_t->closure, NULL, 0);
+    g_hook_call = NULL;
+    Val c_miss = qir_concrete_exec(pub1, a_miss, 3);
+    g_hook_call = saved;
+    Val ct_miss = jit_run_closure(get_t->closure, NULL, 0);
+    (void)jit_run_closure(rst_t->closure, NULL, 0);
+    g_hook_call = NULL;
+    Val c2 = qir_concrete_exec(pub2, a_flip, 3);
+    Val c2m = qir_concrete_exec(pub2, a_miss, 3);
+    g_hook_call = saved;
+    cyc_a->qir = NULL;
+    cyc_b->qir = NULL;
+    qir_free_proto(va);
+    qir_free_proto(vb);
+
+    if (j1 != MKINT(41) || jt1 != MKINT(5) || c1 != MKINT(41) || ct1 != MKINT(5) ||
+        j_miss != MKINT(5) || jt_miss != MKINT(5) || c_miss != MKINT(5) || ct_miss != MKINT(5) ||
+        j2 != MKINT(41) || jt2 != MKINT(5) || j2m != MKINT(5) || jt2m != MKINT(5) ||
+        c2 != MKINT(41) || c2m != MKINT(5)) {
+      fprintf(stderr, "FAIL phase6c 4: execution/ticks mismatch (j1=%lld jt1=%lld c1=%lld ct1=%lld jm=%lld j2=%lld c2=%lld)\n",
+              (long long)AS_INT(j1), (long long)AS_INT(jt1), (long long)AS_INT(c1), (long long)AS_INT(ct1),
+              (long long)AS_INT(j_miss), (long long)AS_INT(j2), (long long)AS_INT(c2));
+      return 1;
+    }
+    printf("qir_phase6c_qasm: mutual-tailcall cycle V0->W1->V1->W2->V2 (mid-run flip=41 ticks=5, miss=5) PASSED\n");
   }
   return 0;
 }

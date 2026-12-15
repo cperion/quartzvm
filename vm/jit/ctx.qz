@@ -247,7 +247,7 @@ fun emit_ctx () = c.within do
     kind = u8, nsites = u8, aux = u8, aux2 = u8, has_js = u8, rec_slot = u8, rec_idx = u16,
     code = ptr u8, result = ptr u8, site0 = Site, more_sites = ptr Site,
     entry_proto = ptr Proto, proto = ptr Proto, pc = u32, aux_val = Val,
-    vhead = ptr void, fallback = ptr u8, rec_ve = ptr VEntry, snap = arr u8 1
+    vhead = ptr void, fallback = ptr u8, rec_ve = ptr VEntry, edge_ctx = ptr QPeCtx, snap = arr u8 1
   ]
 
   struct GuardTree = [

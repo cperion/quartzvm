@@ -474,7 +474,9 @@ fun emit_rt_resolve () = c.within do
     var QPeCtx ctx = zero
     var (ptr Proto) fused = null
     var u32 h_idx = u32 (si.aux_val)
-    if qpe_build_ctx_from_js(ref vjs, ref ctx) != 0 and v0.proto != null then
+    let has_ctx = select(si.edge_ctx != null, 1, qpe_build_ctx_from_js(ref vjs, ref ctx))
+    if si.edge_ctx != null then ctx = si.edge_ctx[0] end
+    if has_ctx != 0 and v0.proto != null then
       fused = qpe_cache_lookup(v0.proto, ref ctx)
       if fused == null and qpe_cache_len (v0.proto) < bud.ver_cap then
         if h_idx >= g_jit.vsp or g_jit.vstack[h_idx].ve != (ptr void) v0 then
@@ -505,7 +507,7 @@ fun emit_rt_resolve () = c.within do
       if h_idx < g_jit.vsp and g_jit.vstack[h_idx].ve == (ptr void) v0 then
         let cp = g_jit.vstack[h_idx].ctx
         g_jit.vstack[h_idx] = QVerFrame [
-          proto = fused, ve = (ptr void) v0, ctx = cp, ctx_hash = ctx.hash, fused = u8 1
+          proto = fused, ve = (ptr void) v0, ctx = cp, ctx_hash = ctx.hash, fused = u8 0
         ]
         g_jit.vsp = h_idx + u32 1
       end
@@ -687,7 +689,7 @@ fun emit_rt_resolve () = c.within do
                   target = select(use_cyc != 0, ve.cycle_code, ve.code)
                 else if want_fn_rev != 0 and need_rec == 0 then
                   rec_patch_stub_link(si, u8 RL_VE, (ptr void) ve)
-                  fn_rev_si = emit_revisit_stub(ve, ve.code, si.rec_ve)
+                  fn_rev_si = emit_revisit_stub(ve, ve.code, si.rec_ve, ref rctx)
                   fn_rev_si.aux_val = u64 rhpos
                   target = fn_rev_si.code
                 else
@@ -710,7 +712,7 @@ fun emit_rt_resolve () = c.within do
                     if ave != null then rec_patch_stub_link(si, u8 RL_VE, (ptr void) ave); rec_begin ave end
                     if want_fn_rev != 0 then
                       emit_edge_reconcile(ref sjs, ref vjs)
-                      let rsi = emit_revisit_stub(ve, ve.code, si.rec_ve)
+                      let rsi = emit_revisit_stub(ve, ve.code, si.rec_ve, ref rctx)
                       rsi.aux_val = u64 rhpos
                       let js_site = emit_jmp (rsi.code)
                       let saved_rec = g_jit.rec_ve; g_jit.rec_ve = null

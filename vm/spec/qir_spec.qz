@@ -44,8 +44,7 @@ let QINFO_FLAGS = [
 
 let PQIR_FLAGS = [
   [ name = "PQIR_HAS_LOOP",   val = 1 ],
-  [ name = "PQIR_HAS_GREEN",  val = 2 ],
-  [ name = "PQIR_FUSED",      val = 4 ]
+  [ name = "PQIR_HAS_GREEN",  val = 2 ]
 ]
 
 let QCTX_KINDS = [

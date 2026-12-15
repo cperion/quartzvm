@@ -289,9 +289,7 @@ fun emit_emit () = c.within do
   end
 
   static fun qpe_build_ctx_from_js(js: ptr (const JitState), out_ctx: ptr QPeCtx): int =
-    if js == null or js.entry == u8 0 or js.proto == null or js.proto.qir == null then return 0 end
-    let fl = js.proto.qir.flags
-    if (fl & u8 PQIR_FUSED) != u8 0 or (fl & u8 PQIR_HAS_GREEN) == u8 0 then return 0 end
+    if js == null or js.entry == u8 0 or js.proto == null or js.proto.code == null then return 0 end
     memset(out_ctx, 0, sizeof QPeCtx)
     let na = select(int (js.proto.nargs) <= QPE_MAX_CTX_SLOTS, int (js.proto.nargs), QPE_MAX_CTX_SLOTS)
     out_ctx.nslots = u8 na
@@ -304,12 +302,12 @@ fun emit_emit () = c.within do
         has_g = u8 1
       else if vv.loc == u8 LOC_CONST and is_obj (vv.kval) OBJ_CLOSURE then
         cs.kind = u8 QCTX_CLO; cs.tag = u8 TG_CLOSURE; cs.proto = (as_ptr ObjClosure (vv.kval)).proto
-        if cs.proto != null and cs.proto.qir != null and (cs.proto.qir.flags & u8 PQIR_HAS_GREEN) != u8 0 then has_g = u8 1 end
+        if (vv.flags & u8 VF_GREEN) != u8 0 then has_g = u8 1 end
       else
         let fc = vv.fact
         if fc.kind == u8 FK_CLOSURE and g_prog != null and i32 (fc.aux) < g_prog.nprotos then
           cs.kind = u8 QCTX_CLO; cs.tag = u8 TG_CLOSURE; cs.proto = g_prog.protos[fc.aux]
-          if cs.proto != null and cs.proto.qir != null and (cs.proto.qir.flags & u8 PQIR_HAS_GREEN) != u8 0 then has_g = u8 1 end
+          if (vv.flags & u8 VF_GREEN) != u8 0 then has_g = u8 1 end
         else if fc.kind == u8 FK_SHAPE then
           cs.kind = u8 QCTX_SHAPE; cs.tag = fc.tag; cs.shape = fc.aux
         else if fc.kind == u8 FK_GKIND then
@@ -382,7 +380,7 @@ fun emit_emit () = c.within do
           g_jit.vsp = keep
         end
         if g_jit.vsp < g_jit.vstack_cap then
-          let is_f = u8 (select(k.proto != null and k.proto.qir != null and (k.proto.qir.flags & u8 PQIR_FUSED) != u8 0, 1, 0))
+          let is_f = u8 0
           g_jit.vstack[g_jit.vsp] = QVerFrame [
             proto = k.proto, ve = (ptr void) ve, ctx = cp, ctx_hash = ec.hash, fused = is_f
           ]
@@ -1328,27 +1326,46 @@ fun emit_edges () = c.within do
     1
   end
 
-  -- Emit or reuse the one-shot `SK_REVISIT` stub for `ve` (`fallback` = `run_dst`), zero counter ops.
-  static fun emit_revisit_stub(ve: ptr VEntry, run_dst: ptr u8, src_ve: ptr VEntry): ptr StubInfo =
+  -- Emit or reuse the one-shot `SK_REVISIT` stub for `ve` (`fallback` = `run_dst`), zero counter ops,
+  -- never overwriting a predecessor's distinct `(fallback, rec_ve, edge_ctx)` contract.
+  static fun emit_revisit_stub(ve: ptr VEntry, run_dst: ptr u8, src_ve: ptr VEntry, edge_ctx: ptr (const QPeCtx)): ptr StubInfo =
     var (ptr StubInfo) csi = (ptr StubInfo) (ve.cyc_si)
-    let fresh = int (csi == null or atomic.load_acq (csi.result) != null or csi.nsites == u8 MAX_STUB_SITES)
+    let ctx_match = int (csi != null and
+                         ((csi.edge_ctx == null and edge_ctx == null) or
+                          (csi.edge_ctx != null and edge_ctx != null and qpe_ctx_eq(csi.edge_ctx, edge_ctx) != 0)))
+    let fresh = int (csi == null or atomic.load_acq (csi.result) != null or csi.nsites == u8 MAX_STUB_SITES or
+                     csi.fallback != run_dst or csi.rec_ve != src_ve or ctx_match == 0)
     if fresh != 0 then
       csi = (ptr StubInfo) (jit_alloc (offsetof (StubInfo.snap)))
       memset(csi, 0, offsetof (StubInfo.snap))
       csi.kind = u8 SK_REVISIT; csi.vhead = (ptr void) ve; csi.fallback = run_dst; csi.rec_ve = src_ve
+      if edge_ctx != null then
+        let ecp = (ptr QPeCtx) (jit_alloc (sizeof QPeCtx))
+        ecp[0] = edge_ctx[0]
+        for k in range(0, int (ecp.nslots)) do
+          if ecp.slots[k].kind == u8 QCTX_GREEN_CONST and is_ptr (ecp.slots[k].val) then
+            gc_pin_val (ecp.slots[k].val)
+          end
+        end
+        for k in range(0, int (ecp.nupv)) do
+          if ecp.upvs[k].kind == u8 QCTX_GREEN_CONST and is_ptr (ecp.upvs[k].val) then
+            gc_pin_val (ecp.upvs[k].val)
+          end
+        end
+        csi.edge_ctx = ecp
+      end
       g_jit.st.stubs = g_jit.st.stubs + u64 1
       ve.cyc_si = (ptr void) csi
       var (arr u64 9) shv = zero
       shv[H_K64] = u64 (uintptr csi)
       csi.code = emit_at(ref (g_jit.stub_cur), g_jit.stub_end, UOP_LAZY_STUB, shv, 0, u8 QH_DEFAULT)
-    else
-      csi.fallback = run_dst
-      if src_ve != null then csi.rec_ve = src_ve end
     end
     csi
   end
 
   static fun emit_edge_to_ve(js: ptr JitState, ve: ptr VEntry, back: int): void =
+    var QPeCtx ec = zero
+    let has_ec = qpe_build_ctx_from_js(js, ref ec)
     var JitState vjs = undef; js_unpack(ref vjs, ve.snap)
     emit_edge_reconcile(js, ref vjs)
     let can_rev = loop_edge_can_tick_from(ve, g_jit.rec_ve, js, back)
@@ -1378,7 +1395,7 @@ fun emit_edges () = c.within do
     end
     ubuf_flush ()
     -- Count-1 one-shot `SK_REVISIT`: zero runtime counters, disappears permanently after compiling `V0'`.
-    let rsi = emit_revisit_stub(ve, run_dst, g_jit.rec_ve)
+    let rsi = emit_revisit_stub(ve, run_dst, g_jit.rec_ve, select(has_ec != 0, ref ec, (ptr (const QPeCtx)) null))
     let js_site = emit_jmp (rsi.code)
     let saved_rec = g_jit.rec_ve; g_jit.rec_ve = null
     stub_site(rsi, js_site)
@@ -1566,7 +1583,7 @@ fun emit_edges () = c.within do
                               vstack_lookup_cycle(ve.proto, ref ectx, ref hpos) != 0 and
                               tc == ve.code)
           if want_cyc != 0 then
-            let rsi = emit_revisit_stub(ve, ve.code, g_jit.rec_ve)
+            let rsi = emit_revisit_stub(ve, ve.code, g_jit.rec_ve, ref ectx)
             rsi.aux_val = u64 hpos
             bind_stub k rsi
             rec_set_last_target(u8 RL_VE, (ptr void) ve)

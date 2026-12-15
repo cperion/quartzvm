@@ -502,6 +502,7 @@ typedef struct StubInfo {
   void *vhead;
   uint8_t *fallback;
   VEntry *rec_ve;
+  QPeCtx *edge_ctx;
   uint8_t snap[1];
 } StubInfo;
 
@@ -2116,7 +2117,7 @@ static void edge_add_move_item(const JitState *wjs, const JitState *dst_js, cons
 static void emit_edge_reconcile(const JitState *cur_js, const JitState *dst_js);
 static void ve_add_in_site(VEntry *ve, Site s);
 static int loop_edge_can_tick_from(VEntry *ve, VEntry *src_ve, const JitState *js, int back);
-static StubInfo *emit_revisit_stub(VEntry *ve, uint8_t *run_dst, VEntry *src_ve);
+static StubInfo *emit_revisit_stub(VEntry *ve, uint8_t *run_dst, VEntry *src_ve, const QPeCtx *edge_ctx);
 static void emit_edge_to_ve(JitState *js, VEntry *ve, int back);
 static VEntry *vlookup_with_cap(JitState *js, uint32_t target);
 static int invert_branch_uop(int id);
@@ -10210,11 +10211,7 @@ static VEntry *vlookup_entry(const JitState *k) {
 }
 
 static int qpe_build_ctx_from_js(const JitState *js, QPeCtx *out_ctx) {
-  if ((js == NULL) || (js->entry == (uint8_t)0) || (js->proto == NULL) || (js->proto->qir == NULL)) {
-    return 0;
-  }
-  uint8_t fl = js->proto->qir->flags;
-  if (((fl & (uint8_t)PQIR_FUSED) != (uint8_t)0) || ((fl & (uint8_t)PQIR_HAS_GREEN) == (uint8_t)0)) {
+  if ((js == NULL) || (js->entry == (uint8_t)0) || (js->proto == NULL) || (js->proto->code == NULL)) {
     return 0;
   }
   memset(out_ctx, 0, sizeof(QPeCtx));
@@ -10234,7 +10231,7 @@ static int qpe_build_ctx_from_js(const JitState *js, QPeCtx *out_ctx) {
         cs->kind = (uint8_t)QCTX_CLO;
         cs->tag = (uint8_t)TG_CLOSURE;
         cs->proto = ((ObjClosure *)AS_PTR(vv->kval))->proto;
-        if ((cs->proto != NULL) && (cs->proto->qir != NULL) && ((cs->proto->qir->flags & (uint8_t)PQIR_HAS_GREEN) != (uint8_t)0)) {
+        if ((vv->flags & (uint8_t)VF_GREEN) != (uint8_t)0) {
           has_g = (uint8_t)1;
         }
       } else {
@@ -10243,7 +10240,7 @@ static int qpe_build_ctx_from_js(const JitState *js, QPeCtx *out_ctx) {
           cs->kind = (uint8_t)QCTX_CLO;
           cs->tag = (uint8_t)TG_CLOSURE;
           cs->proto = g_prog->protos[fc.aux];
-          if ((cs->proto != NULL) && (cs->proto->qir != NULL) && ((cs->proto->qir->flags & (uint8_t)PQIR_HAS_GREEN) != (uint8_t)0)) {
+          if ((vv->flags & (uint8_t)VF_GREEN) != (uint8_t)0) {
             has_g = (uint8_t)1;
           }
         } else {
@@ -10442,7 +10439,7 @@ static VEntry *vinsert_entry(const JitState *k, uint8_t *code) {
         g_jit.vsp = keep;
       }
       if (g_jit.vsp < g_jit.vstack_cap) {
-        uint8_t is_f = (uint8_t)(((k->proto != NULL) && (k->proto->qir != NULL) && ((k->proto->qir->flags & (uint8_t)PQIR_FUSED) != (uint8_t)0)) ? 1 : 0);
+        uint8_t is_f = (uint8_t)0;
         g_jit.vstack[g_jit.vsp] = (QVerFrame){ .proto = k->proto, .ve = (void *)ve, .ctx = cp, .ctx_hash = ec.hash, .fused = is_f };
         g_jit.vsp = g_jit.vsp + (uint32_t)1;
       }
@@ -22342,9 +22339,10 @@ static int loop_edge_can_tick_from(VEntry *ve, VEntry *src_ve, const JitState *j
   return 1;
 }
 
-static StubInfo *emit_revisit_stub(VEntry *ve, uint8_t *run_dst, VEntry *src_ve) {
+static StubInfo *emit_revisit_stub(VEntry *ve, uint8_t *run_dst, VEntry *src_ve, const QPeCtx *edge_ctx) {
   StubInfo *csi = (StubInfo *)ve->cyc_si;
-  int fresh = (int)((csi == NULL) || (__atomic_load_n(&csi->result, __ATOMIC_ACQUIRE) != NULL) || (csi->nsites == (uint8_t)MAX_STUB_SITES));
+  int ctx_match = (int)((csi != NULL) && (((csi->edge_ctx == NULL) && (edge_ctx == NULL)) || ((csi->edge_ctx != NULL) && (edge_ctx != NULL) && (qpe_ctx_eq(csi->edge_ctx, edge_ctx) != 0))));
+  int fresh = (int)((csi == NULL) || (__atomic_load_n(&csi->result, __ATOMIC_ACQUIRE) != NULL) || (csi->nsites == (uint8_t)MAX_STUB_SITES) || (csi->fallback != run_dst) || (csi->rec_ve != src_ve) || (ctx_match == 0));
   if (fresh != 0) {
     if (g_jit.inited == 0) {
       g_jit.inited = 1;
@@ -22377,6 +22375,46 @@ static StubInfo *emit_revisit_stub(VEntry *ve, uint8_t *run_dst, VEntry *src_ve)
     csi->vhead = (void *)ve;
     csi->fallback = run_dst;
     csi->rec_ve = src_ve;
+    if (edge_ctx != NULL) {
+      if (g_jit.inited == 0) {
+        g_jit.inited = 1;
+        g_jit.meta_chunks.stk = (int32_t)-1;
+        g_jit.vmap.entries.stk = (int32_t)-1;
+        g_jit.hdrmap.entries.stk = (int32_t)-1;
+        g_jit.code_spans.stk = (int32_t)-1;
+        g_jit.stub_spans.stk = (int32_t)-1;
+        g_jit.prof_recs.stk = (int32_t)-1;
+        g_jit.ecur = &g_jit.code_cur;
+        g_jit.eend = &g_jit.code_end;
+        g_jit.prof_last_idx = (int32_t)-1;
+      }
+      size_t nv_1 = (sizeof(QPeCtx) + (size_t)7) & ~(size_t)7;
+      if ((g_jit.meta_cur == NULL) || (((uintptr_t)g_jit.meta_end - (uintptr_t)g_jit.meta_cur) < (uintptr_t)nv_1)) {
+        size_t chunk = (nv_1 > ((size_t)1 << 20)) ? nv_1 : ((size_t)1 << 20);
+        uint8_t *p_1 = (uint8_t *)malloc(chunk);
+        if (p_1 == NULL) {
+          fatal("out of memory");
+        }
+        MetaChunks_push(&g_jit.meta_chunks, p_1);
+        g_jit.meta_cur = p_1;
+        g_jit.meta_end = p_1 + chunk;
+      }
+      void *p_1 = (void *)g_jit.meta_cur;
+      g_jit.meta_cur = g_jit.meta_cur + nv_1;
+      QPeCtx *ecp = (QPeCtx *)p_1;
+      ecp[0] = edge_ctx[0];
+      for (int i = 0; i < (int)ecp->nslots; i++) {
+        if ((ecp->slots[i].kind == (uint8_t)QCTX_GREEN_CONST) && IS_PTR(ecp->slots[i].val)) {
+          gc_pin_val(ecp->slots[i].val);
+        }
+      }
+      for (int i = 0; i < (int)ecp->nupv; i++) {
+        if ((ecp->upvs[i].kind == (uint8_t)QCTX_GREEN_CONST) && IS_PTR(ecp->upvs[i].val)) {
+          gc_pin_val(ecp->upvs[i].val);
+        }
+      }
+      csi->edge_ctx = ecp;
+    }
     g_jit.st.stubs = g_jit.st.stubs + (uint64_t)1;
     ve->cyc_si = (void *)csi;
     uint64_t shv[9] = {0};
@@ -22607,16 +22645,13 @@ static StubInfo *emit_revisit_stub(VEntry *ve, uint8_t *run_dst, VEntry *src_ve)
       }
     }
     csi->code = p_1;
-  } else {
-    csi->fallback = run_dst;
-    if (src_ve != NULL) {
-      csi->rec_ve = src_ve;
-    }
   }
   return csi;
 }
 
 static void emit_edge_to_ve(JitState *js, VEntry *ve, int back) {
+  QPeCtx ec = {0};
+  int has_ec = qpe_build_ctx_from_js(js, &ec);
   JitState vjs;
   js_unpack(&vjs, ve->snap);
   emit_edge_reconcile(js, &vjs);
@@ -22647,7 +22682,7 @@ static void emit_edge_to_ve(JitState *js, VEntry *ve, int back) {
     return;
   }
   ubuf_flush();
-  StubInfo *rsi = emit_revisit_stub(ve, run_dst, g_jit.rec_ve);
+  StubInfo *rsi = emit_revisit_stub(ve, run_dst, g_jit.rec_ve, (has_ec != 0) ? &ec : (const QPeCtx *)NULL);
   Site js_site = emit_jmp(rsi->code);
   VEntry *saved_rec = g_jit.rec_ve;
   g_jit.rec_ve = NULL;
@@ -27533,7 +27568,7 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
           uint32_t hpos = (uint32_t)0;
           int want_cyc = (int)(((ve->flags & (uint8_t)VE_IS_ENTRY) != (uint8_t)0) && (ve->cycle_code == NULL) && ((int)ve->loop_ver < LOOP_MAX_VER) && (pe_budget != 0) && (jit_nocycle == 0) && (jit_nofacts == 0) && (jit_profile == 0) && (g_multithreaded == 0) && (is_lazy() != 0) && (qbin_is_recording() == 0) && (qpe_build_ctx_from_js(&ek, &ectx) != 0) && (vstack_lookup_cycle(ve->proto, &ectx, &hpos) != 0) && (tc == ve->code));
           if (want_cyc != 0) {
-            StubInfo *rsi = emit_revisit_stub(ve, ve->code, g_jit.rec_ve);
+            StubInfo *rsi = emit_revisit_stub(ve, ve->code, g_jit.rec_ve, &ectx);
             rsi->aux_val = (uint64_t)hpos;
             if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
               if ((g_jit.rec_ve != NULL) && (g_jit.rec_n > 0) && (rsi != NULL)) {
@@ -27848,7 +27883,7 @@ static void emit_call_direct(Ctx *c, ObjClosure *const_clo, Proto *q, int mode, 
         uint32_t hpos = (uint32_t)0;
         int want_cyc = (int)(((ve->flags & (uint8_t)VE_IS_ENTRY) != (uint8_t)0) && (ve->cycle_code == NULL) && ((int)ve->loop_ver < LOOP_MAX_VER) && (pe_budget != 0) && (jit_nocycle == 0) && (jit_nofacts == 0) && (jit_profile == 0) && (g_multithreaded == 0) && (is_lazy() != 0) && (qbin_is_recording() == 0) && (qpe_build_ctx_from_js(&ek, &ectx) != 0) && (vstack_lookup_cycle(ve->proto, &ectx, &hpos) != 0) && (tc == ve->code));
         if (want_cyc != 0) {
-          StubInfo *rsi = emit_revisit_stub(ve, ve->code, g_jit.rec_ve);
+          StubInfo *rsi = emit_revisit_stub(ve, ve->code, g_jit.rec_ve, &ectx);
           rsi->aux_val = (uint64_t)hpos;
           if (g_jit.emit_target == (uint8_t)EMIT_REAL) {
             if ((g_jit.rec_ve != NULL) && (g_jit.rec_n > 0) && (rsi != NULL)) {
@@ -89084,7 +89119,11 @@ static void *resolve_revisit(StubInfo *si, Val *regs, Val *fp, double *fregs, ui
   QPeCtx ctx = {0};
   Proto *fused = NULL;
   uint32_t h_idx = (uint32_t)si->aux_val;
-  if ((qpe_build_ctx_from_js(&vjs, &ctx) != 0) && (v0->proto != NULL)) {
+  int has_ctx = (si->edge_ctx != NULL) ? 1 : qpe_build_ctx_from_js(&vjs, &ctx);
+  if (si->edge_ctx != NULL) {
+    ctx = si->edge_ctx[0];
+  }
+  if ((has_ctx != 0) && (v0->proto != NULL)) {
     fused = qpe_cache_lookup(v0->proto, &ctx);
     if ((fused == NULL) && (qpe_cache_len(v0->proto) < bud.ver_cap)) {
       if ((h_idx >= g_jit.vsp) || (g_jit.vstack[h_idx].ve != (void *)v0)) {
@@ -89212,7 +89251,7 @@ static void *resolve_revisit(StubInfo *si, Val *regs, Val *fp, double *fregs, ui
     }
     if ((h_idx < g_jit.vsp) && (g_jit.vstack[h_idx].ve == (void *)v0)) {
       QPeCtx *cp = g_jit.vstack[h_idx].ctx;
-      g_jit.vstack[h_idx] = (QVerFrame){ .proto = fused, .ve = (void *)v0, .ctx = cp, .ctx_hash = ctx.hash, .fused = (uint8_t)1 };
+      g_jit.vstack[h_idx] = (QVerFrame){ .proto = fused, .ve = (void *)v0, .ctx = cp, .ctx_hash = ctx.hash, .fused = (uint8_t)0 };
       g_jit.vsp = h_idx + (uint32_t)1;
     }
     v0->cycle_code = entry;
@@ -89992,7 +90031,7 @@ void *jit_resolve(void *stub, Val *regs, Val *fp, double *fregs) {
               } else {
                 if ((want_fn_rev != 0) && (need_rec == 0)) {
                   rec_patch_stub_link(si, (uint8_t)RL_VE, (void *)ve);
-                  fn_rev_si = emit_revisit_stub(ve, ve->code, si->rec_ve);
+                  fn_rev_si = emit_revisit_stub(ve, ve->code, si->rec_ve, &rctx);
                   fn_rev_si->aux_val = (uint64_t)rhpos;
                   target = fn_rev_si->code;
                 } else {
@@ -90127,7 +90166,7 @@ void *jit_resolve(void *stub, Val *regs, Val *fp, double *fregs) {
                     }
                     if (want_fn_rev != 0) {
                       emit_edge_reconcile(&sjs, &vjs);
-                      StubInfo *rsi = emit_revisit_stub(ve, ve->code, si->rec_ve);
+                      StubInfo *rsi = emit_revisit_stub(ve, ve->code, si->rec_ve, &rctx);
                       rsi->aux_val = (uint64_t)rhpos;
                       Site js_site = emit_jmp(rsi->code);
                       VEntry *saved_rec = g_jit.rec_ve;
