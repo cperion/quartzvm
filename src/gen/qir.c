@@ -825,6 +825,14 @@ static void emit_scope_exits(QLower *ql, int n);
 static int range_ends_term(const QBuilder *qb, uint32_t lo, uint32_t hi);
 static void emit_call_or_tail(QLower *ql, uint32_t nid);
 static void emit_bini_node(QLower *ql, uint32_t nid);
+static int ql_is_struct(int op);
+static uint32_t ql_last_top(const QBuilder *qb, uint32_t lo, uint32_t hi, uint32_t *out_prev);
+static int ql_thread_slot(QLower *ql, uint16_t cs, uint32_t use);
+static int ql_arm_defines(const QBuilder *qb, uint32_t lo, uint32_t hi, uint16_t cs);
+static uint32_t ql_threadable_if(const QBuilder *qb, uint32_t p, uint16_t cs);
+static void ql_emit_if_cond(QLower *ql, const QirNode *n, int l_false);
+static void ql_emit_arm_branch(QLower *ql, uint32_t lo, uint32_t hi, uint16_t cs, int lt, int lf, int lt_next);
+static void ql_emit_if_thread(QLower *ql, uint32_t p, uint32_t q, uint16_t cs, int lt, int lf, int lt_next);
 static void emit_range(QLower *ql, uint32_t lo, uint32_t hi);
 Proto *qir_lower_qb(int fid, int nparams, QBuilder *qb, const uint8_t *is_named, uint64_t decl_span, LocalDbg *ldbg, int nldbg);
 static int64_t pe_clamp_i64(int64_t x, int64_t lo, int64_t hi);
@@ -1106,12 +1114,12 @@ int qir_loop_has_static_call(const Proto *p, uint32_t hdr_pc);
 Proto *qir_fuse_loop_cont(Proto *p, uint32_t hdr_pc, const QPeCtx *ctx, const uint8_t *in_kind, const uint8_t *in_idx, int n_in, QPeBudget bud);
 static inline U64s U64s_new(int stk, int32_t cap);
 static inline void U64s_resize_zero(U64s *g, int32_t n);
+static inline I32s I32s_new(int stk, int32_t cap);
 static inline U8s U8s_new(int stk, int32_t cap);
+static inline void I32s_resize_zero(I32s *g, int32_t n);
 static inline void U8s_resize_zero(U8s *g, int32_t n);
 static inline I64s I64s_new(int stk, int32_t cap);
-static inline I32s I32s_new(int stk, int32_t cap);
 static inline void I64s_resize_zero(I64s *g, int32_t n);
-static inline void I32s_resize_zero(I32s *g, int32_t n);
 static inline U32s U32s_new(int stk, int32_t cap);
 static inline void U32s_resize_zero(U32s *g, int32_t n);
 static inline I8s I8s_new(int stk, int32_t cap);
@@ -1137,9 +1145,9 @@ static inline void PeSpecs_free(PeSpecs *g);
 static inline void PeU8s_free(PeU8s *g);
 static inline void PeU8s_resize_zero(PeU8s *g, int32_t n);
 __attribute__((noinline)) static void U64s_grow(U64s *g, int32_t need);
+__attribute__((noinline)) static void I32s_grow(I32s *g, int32_t need);
 __attribute__((noinline)) static void U8s_grow(U8s *g, int32_t need);
 __attribute__((noinline)) static void I64s_grow(I64s *g, int32_t need);
-__attribute__((noinline)) static void I32s_grow(I32s *g, int32_t need);
 __attribute__((noinline)) static void U32s_grow(U32s *g, int32_t need);
 __attribute__((noinline)) static void I8s_grow(I8s *g, int32_t need);
 __attribute__((noinline)) static void U16s_grow(U16s *g, int32_t need);
@@ -1192,6 +1200,8 @@ const QirInfo qir_info[QIR_OP_COUNT] = {
   { "hole", 2084u, 0 },
   { "print", 32u, 0 }
 };
+static void emit_range(QLower* ql, uint32_t lo, uint32_t hi);
+static void ql_emit_if_thread(QLower* ql, uint32_t p, uint32_t q, uint16_t cs, int lt, int lf, int lt_next);
 #include <stddef.h>
 int pe_budget = -1;
 int qpe_no_inline = 0;
@@ -3187,64 +3197,28 @@ static void ql_try_promote_stack(QLower *ql) {
       ql->home_kind[cond] = (uint8_t)QH_HOOK;
     }
   }
+  CStackMark mark = cstk_mark(1);
+  I32s tree_lo = I32s_new(1, nn);
+  U8s su_need = U8s_new(1, nn);
+  I32s_resize_zero(&tree_lo, (int32_t)nn);
+  U8s_resize_zero(&su_need, (int32_t)nn);
+  for (int i = 0; i < nn; i++) {
+    tree_lo.data[i] = (int32_t)i;
+    int k = (int)qb->nodes[i].op;
+    int t;
+    if ((k == Q_BIN) || (k == Q_BINI) || (k == Q_GETI) || (k == Q_IS)) {
+      t = 2;
+    } else {
+      t = 1;
+    }
+    su_need.data[i] = (uint8_t)t;
+  }
   for (int i = 1; i < nn; i++) {
     QirNode *un = &qb->nodes[i];
     int uop = (int)un->op;
     int p1 = prev_emit_nid(ql, i);
     if (p1 < 0) {
       continue;
-    }
-    if (op_is_2op_consumer(uop) != 0) {
-      int p2 = prev_emit_nid(ql, p1);
-      int sa = (int)un->a;
-      int sb = (int)un->b;
-      int t_1;
-      if ((sa >= ql->nparams) && (ql->pin_fp[sa] == (uint8_t)0) && (ql->is_named[sa] == (uint8_t)0) && (ql_skip_alloc(ql->home_kind[sa]) == 0) && (ql->def_cnt[sa] == (uint32_t)1) && (ql->use_cnt[sa] == (uint32_t)1)) {
-        uint32_t d = ql->def_nid[sa];
-        uint32_t u = ql->use_nid[sa];
-        int t;
-        if ((u > d) && (u < (uint32_t)nn) && (op_is_stack_producer((int)qb->nodes[d].op) != 0) && (ql_bit_get(ql->live_out, words, (int)u, sa) == 0)) {
-          t = 1;
-        } else {
-          t = 0;
-        }
-        t_1 = t;
-      } else {
-        t_1 = 0;
-      }
-      int t_2;
-      if ((sb >= ql->nparams) && (ql->pin_fp[sb] == (uint8_t)0) && (ql->is_named[sb] == (uint8_t)0) && (ql_skip_alloc(ql->home_kind[sb]) == 0) && (ql->def_cnt[sb] == (uint32_t)1) && (ql->use_cnt[sb] == (uint32_t)1)) {
-        uint32_t d = ql->def_nid[sb];
-        uint32_t u = ql->use_nid[sb];
-        int t;
-        if ((u > d) && (u < (uint32_t)nn) && (op_is_stack_producer((int)qb->nodes[d].op) != 0) && (ql_bit_get(ql->live_out, words, (int)u, sb) == 0)) {
-          t = 1;
-        } else {
-          t = 0;
-        }
-        t_2 = t;
-      } else {
-        t_2 = 0;
-      }
-      if ((p2 >= 0) && (sa != sb) && (t_1 != 0) && (t_2 != 0) && (ql->def_nid[sa] == (uint32_t)p2) && (ql->def_nid[sb] == (uint32_t)p1) && (ql->home_kind[sa] != (uint8_t)QH_STACK) && (ql->home_kind[sb] != (uint8_t)QH_STACK)) {
-        int p1_uses_stack = 0;
-        QirNode *dbn = &qb->nodes[p1];
-        int dbfl = (int)qir_info[(int)dbn->op].flags;
-        if (((dbfl & QF_A_SLOT) != 0) && (ql->home_kind[dbn->a] == (uint8_t)QH_STACK)) {
-          p1_uses_stack = 1;
-        }
-        if (((dbfl & QF_B_SLOT) != 0) && (ql->home_kind[dbn->b] == (uint8_t)QH_STACK)) {
-          p1_uses_stack = 1;
-        }
-        if (((dbfl & QF_C_SLOT) != 0) && (dbn->c < (uint32_t)ns) && (ql->home_kind[dbn->c] == (uint8_t)QH_STACK)) {
-          p1_uses_stack = 1;
-        }
-        if (p1_uses_stack == 0) {
-          ql->home_kind[sa] = (uint8_t)QH_STACK;
-          ql->home_kind[sb] = (uint8_t)QH_STACK;
-          continue;
-        }
-      }
     }
     if (uop == Q_IF) {
       int ncand = (int)un->a;
@@ -3282,12 +3256,191 @@ static void ql_try_promote_stack(QLower *ql) {
           } else {
             t_2 = 0;
           }
-          if ((p2 >= 0) && (x >= 0) && (t_2 != 0) && (ql->def_nid[x] == (uint32_t)p2) && (ql_skip_alloc(ql->home_kind[x]) == 0)) {
+          if ((p2 >= 0) && (x >= 0) && (t_2 != 0) && (ql->def_nid[x] == (uint32_t)p2) && (ql_skip_alloc(ql->home_kind[x]) == 0) && ((int)su_need.data[p2] <= 3)) {
             ql->home_kind[x] = (uint8_t)QH_STACK;
           }
           continue;
         }
       }
+    }
+    if (uop == Q_SETI) {
+      int sa = (int)un->a;
+      int sb = (int)un->b;
+      int sc = (int)un->c;
+      int t_1;
+      if ((sc >= ql->nparams) && (ql->pin_fp[sc] == (uint8_t)0) && (ql->is_named[sc] == (uint8_t)0) && (ql_skip_alloc(ql->home_kind[sc]) == 0) && (ql->def_cnt[sc] == (uint32_t)1) && (ql->use_cnt[sc] == (uint32_t)1)) {
+        uint32_t d = ql->def_nid[sc];
+        uint32_t u = ql->use_nid[sc];
+        int t;
+        if ((u > d) && (u < (uint32_t)nn) && (op_is_stack_producer((int)qb->nodes[d].op) != 0) && (ql_bit_get(ql->live_out, words, (int)u, sc) == 0)) {
+          t = 1;
+        } else {
+          t = 0;
+        }
+        t_1 = t;
+      } else {
+        t_1 = 0;
+      }
+      if ((sc < ns) && (t_1 != 0) && (ql->def_nid[sc] == (uint32_t)p1) && ((int)su_need.data[p1] <= 1)) {
+        int p2 = prev_emit_nid(ql, (int)tree_lo.data[p1]);
+        int t_2;
+        if ((sb >= ql->nparams) && (ql->pin_fp[sb] == (uint8_t)0) && (ql->is_named[sb] == (uint8_t)0) && (ql_skip_alloc(ql->home_kind[sb]) == 0) && (ql->def_cnt[sb] == (uint32_t)1) && (ql->use_cnt[sb] == (uint32_t)1)) {
+          uint32_t d = ql->def_nid[sb];
+          uint32_t u = ql->use_nid[sb];
+          int t;
+          if ((u > d) && (u < (uint32_t)nn) && (op_is_stack_producer((int)qb->nodes[d].op) != 0) && (ql_bit_get(ql->live_out, words, (int)u, sb) == 0)) {
+            t = 1;
+          } else {
+            t = 0;
+          }
+          t_2 = t;
+        } else {
+          t_2 = 0;
+        }
+        if ((p2 >= 0) && (t_2 != 0) && (ql->def_nid[sb] == (uint32_t)p2) && ((int)su_need.data[p2] <= 2)) {
+          int p3 = prev_emit_nid(ql, (int)tree_lo.data[p2]);
+          int t_3;
+          if ((sa >= ql->nparams) && (ql->pin_fp[sa] == (uint8_t)0) && (ql->is_named[sa] == (uint8_t)0) && (ql_skip_alloc(ql->home_kind[sa]) == 0) && (ql->def_cnt[sa] == (uint32_t)1) && (ql->use_cnt[sa] == (uint32_t)1)) {
+            uint32_t d = ql->def_nid[sa];
+            uint32_t u = ql->use_nid[sa];
+            int t;
+            if ((u > d) && (u < (uint32_t)nn) && (op_is_stack_producer((int)qb->nodes[d].op) != 0) && (ql_bit_get(ql->live_out, words, (int)u, sa) == 0)) {
+              t = 1;
+            } else {
+              t = 0;
+            }
+            t_3 = t;
+          } else {
+            t_3 = 0;
+          }
+          if ((p3 >= 0) && (t_3 != 0) && (ql->def_nid[sa] == (uint32_t)p3) && ((int)su_need.data[p3] <= 3) && (sa != sb) && (sa != sc) && (sb != sc)) {
+            ql->home_kind[sa] = (uint8_t)QH_STACK;
+            ql->home_kind[sb] = (uint8_t)QH_STACK;
+            ql->home_kind[sc] = (uint8_t)QH_STACK;
+            continue;
+          }
+        }
+      }
+      int t_2;
+      if ((sb >= ql->nparams) && (ql->pin_fp[sb] == (uint8_t)0) && (ql->is_named[sb] == (uint8_t)0) && (ql_skip_alloc(ql->home_kind[sb]) == 0) && (ql->def_cnt[sb] == (uint32_t)1) && (ql->use_cnt[sb] == (uint32_t)1)) {
+        uint32_t d = ql->def_nid[sb];
+        uint32_t u = ql->use_nid[sb];
+        int t;
+        if ((u > d) && (u < (uint32_t)nn) && (op_is_stack_producer((int)qb->nodes[d].op) != 0) && (ql_bit_get(ql->live_out, words, (int)u, sb) == 0)) {
+          t = 1;
+        } else {
+          t = 0;
+        }
+        t_2 = t;
+      } else {
+        t_2 = 0;
+      }
+      if ((t_2 != 0) && (ql->def_nid[sb] == (uint32_t)p1) && ((int)su_need.data[p1] <= 2)) {
+        int p2 = prev_emit_nid(ql, (int)tree_lo.data[p1]);
+        int t_3;
+        if ((sa >= ql->nparams) && (ql->pin_fp[sa] == (uint8_t)0) && (ql->is_named[sa] == (uint8_t)0) && (ql_skip_alloc(ql->home_kind[sa]) == 0) && (ql->def_cnt[sa] == (uint32_t)1) && (ql->use_cnt[sa] == (uint32_t)1)) {
+          uint32_t d = ql->def_nid[sa];
+          uint32_t u = ql->use_nid[sa];
+          int t;
+          if ((u > d) && (u < (uint32_t)nn) && (op_is_stack_producer((int)qb->nodes[d].op) != 0) && (ql_bit_get(ql->live_out, words, (int)u, sa) == 0)) {
+            t = 1;
+          } else {
+            t = 0;
+          }
+          t_3 = t;
+        } else {
+          t_3 = 0;
+        }
+        if ((p2 >= 0) && (t_3 != 0) && (ql->def_nid[sa] == (uint32_t)p2) && ((int)su_need.data[p2] <= 3) && (sa != sb) && (sa != sc) && (sb != sc)) {
+          ql->home_kind[sa] = (uint8_t)QH_STACK;
+          ql->home_kind[sb] = (uint8_t)QH_STACK;
+          continue;
+        }
+      }
+      int t_3;
+      if ((sa >= ql->nparams) && (ql->pin_fp[sa] == (uint8_t)0) && (ql->is_named[sa] == (uint8_t)0) && (ql_skip_alloc(ql->home_kind[sa]) == 0) && (ql->def_cnt[sa] == (uint32_t)1) && (ql->use_cnt[sa] == (uint32_t)1)) {
+        uint32_t d = ql->def_nid[sa];
+        uint32_t u = ql->use_nid[sa];
+        int t;
+        if ((u > d) && (u < (uint32_t)nn) && (op_is_stack_producer((int)qb->nodes[d].op) != 0) && (ql_bit_get(ql->live_out, words, (int)u, sa) == 0)) {
+          t = 1;
+        } else {
+          t = 0;
+        }
+        t_3 = t;
+      } else {
+        t_3 = 0;
+      }
+      if ((t_3 != 0) && (ql->def_nid[sa] == (uint32_t)p1) && ((int)su_need.data[p1] <= 3) && (sa != sb) && (sa != sc)) {
+        ql->home_kind[sa] = (uint8_t)QH_STACK;
+      }
+      continue;
+    }
+    if (op_is_2op_consumer(uop) != 0) {
+      int sa = (int)un->a;
+      int sb = (int)un->b;
+      int t_1;
+      if ((sb >= ql->nparams) && (ql->pin_fp[sb] == (uint8_t)0) && (ql->is_named[sb] == (uint8_t)0) && (ql_skip_alloc(ql->home_kind[sb]) == 0) && (ql->def_cnt[sb] == (uint32_t)1) && (ql->use_cnt[sb] == (uint32_t)1)) {
+        uint32_t d = ql->def_nid[sb];
+        uint32_t u = ql->use_nid[sb];
+        int t;
+        if ((u > d) && (u < (uint32_t)nn) && (op_is_stack_producer((int)qb->nodes[d].op) != 0) && (ql_bit_get(ql->live_out, words, (int)u, sb) == 0)) {
+          t = 1;
+        } else {
+          t = 0;
+        }
+        t_1 = t;
+      } else {
+        t_1 = 0;
+      }
+      if ((sa != sb) && (t_1 != 0) && (ql->def_nid[sb] == (uint32_t)p1) && ((int)su_need.data[p1] <= 2)) {
+        int p2 = prev_emit_nid(ql, (int)tree_lo.data[p1]);
+        int t_2;
+        if ((sa >= ql->nparams) && (ql->pin_fp[sa] == (uint8_t)0) && (ql->is_named[sa] == (uint8_t)0) && (ql_skip_alloc(ql->home_kind[sa]) == 0) && (ql->def_cnt[sa] == (uint32_t)1) && (ql->use_cnt[sa] == (uint32_t)1)) {
+          uint32_t d = ql->def_nid[sa];
+          uint32_t u = ql->use_nid[sa];
+          int t;
+          if ((u > d) && (u < (uint32_t)nn) && (op_is_stack_producer((int)qb->nodes[d].op) != 0) && (ql_bit_get(ql->live_out, words, (int)u, sa) == 0)) {
+            t = 1;
+          } else {
+            t = 0;
+          }
+          t_2 = t;
+        } else {
+          t_2 = 0;
+        }
+        if ((p2 >= 0) && (t_2 != 0) && (ql->def_nid[sa] == (uint32_t)p2) && ((int)su_need.data[p2] <= 3) && (ql->home_kind[sa] != (uint8_t)QH_STACK) && (ql->home_kind[sb] != (uint8_t)QH_STACK)) {
+          ql->home_kind[sa] = (uint8_t)QH_STACK;
+          ql->home_kind[sb] = (uint8_t)QH_STACK;
+          tree_lo.data[i] = tree_lo.data[p2];
+          int na = (int)su_need.data[p2];
+          int nb = 1 + (int)su_need.data[p1];
+          int pk = (na > nb) ? na : nb;
+          su_need.data[i] = (uint8_t)((pk > (int)su_need.data[i]) ? pk : (int)su_need.data[i]);
+          continue;
+        }
+      }
+      int t_2;
+      if ((sa >= ql->nparams) && (ql->pin_fp[sa] == (uint8_t)0) && (ql->is_named[sa] == (uint8_t)0) && (ql_skip_alloc(ql->home_kind[sa]) == 0) && (ql->def_cnt[sa] == (uint32_t)1) && (ql->use_cnt[sa] == (uint32_t)1)) {
+        uint32_t d = ql->def_nid[sa];
+        uint32_t u = ql->use_nid[sa];
+        int t;
+        if ((u > d) && (u < (uint32_t)nn) && (op_is_stack_producer((int)qb->nodes[d].op) != 0) && (ql_bit_get(ql->live_out, words, (int)u, sa) == 0)) {
+          t = 1;
+        } else {
+          t = 0;
+        }
+        t_2 = t;
+      } else {
+        t_2 = 0;
+      }
+      if ((sa != sb) && (t_2 != 0) && (ql->def_nid[sa] == (uint32_t)p1) && (ql->home_kind[sa] != (uint8_t)QH_STACK) && ((int)su_need.data[p1] <= 3)) {
+        ql->home_kind[sa] = (uint8_t)QH_STACK;
+        tree_lo.data[i] = tree_lo.data[p1];
+        int na = (int)su_need.data[p1];
+        su_need.data[i] = (uint8_t)((na > (int)su_need.data[i]) ? na : (int)su_need.data[i]);
+      }
+      continue;
     }
     int cand = -1;
     if ((uop == Q_IF) || (uop == Q_UN) || (uop == Q_BINI) || (uop == Q_SETG) || (uop == Q_PRINT) || (uop == Q_GETF) || (uop == Q_ITER) || (uop == Q_HOLE) || (uop == Q_MOV)) {
@@ -3296,21 +3449,9 @@ static void ql_try_promote_stack(QLower *ql) {
       if ((uop == Q_CALL) || (uop == Q_TAIL)) {
         cand = (int)un->c;
       } else {
-        if (op_is_2op_consumer(uop) != 0) {
-          if ((int)un->a != (int)un->b) {
-            cand = (int)un->a;
-          }
-        } else {
-          if (uop == Q_SETI) {
-            if (((int)un->a != (int)un->b) && ((uint32_t)un->a != un->c)) {
-              cand = (int)un->a;
-            }
-          } else {
-            if ((uop == Q_CALL_S) || (uop == Q_RET) || ((uop == Q_TAIL_S) && (un->c != Q_END))) {
-              if ((un->b == (uint16_t)1) && (qb->args != NULL) && (qb->args[un->a] != 65535)) {
-                cand = (int)qb->args[un->a];
-              }
-            }
+        if ((uop == Q_CALL_S) || (uop == Q_RET) || ((uop == Q_TAIL_S) && (un->c != Q_END))) {
+          if ((un->b == (uint16_t)1) && (qb->args != NULL) && (qb->args[un->a] != 65535)) {
+            cand = (int)qb->args[un->a];
           }
         }
       }
@@ -3330,10 +3471,14 @@ static void ql_try_promote_stack(QLower *ql) {
     } else {
       t_1 = 0;
     }
-    if ((cand >= 0) && (t_1 != 0) && (ql->def_nid[cand] == (uint32_t)p1) && (ql->home_kind[cand] != (uint8_t)QH_STACK)) {
+    if ((cand >= 0) && (t_1 != 0) && (ql->def_nid[cand] == (uint32_t)p1) && (ql->home_kind[cand] != (uint8_t)QH_STACK) && ((int)su_need.data[p1] <= 3)) {
       ql->home_kind[cand] = (uint8_t)QH_STACK;
+      tree_lo.data[i] = tree_lo.data[p1];
+      int na = (int)su_need.data[p1];
+      su_need.data[i] = (uint8_t)((na > (int)su_need.data[i]) ? na : (int)su_need.data[i]);
     }
   }
+  cstk_rewind(1, mark);
 }
 
 static void ql_add_edge(QLower *ql, int a, int b) {
@@ -4022,6 +4167,138 @@ static void emit_bini_node(QLower *ql, uint32_t nid) {
   emit_store_tos(ql, n->dst);
 }
 
+static int ql_is_struct(int op) {
+  return (int)((op == Q_IF) || (op == Q_LOOP) || (op == Q_BLOCK) || (op == Q_SCOPE));
+}
+
+static uint32_t ql_last_top(const QBuilder *qb, uint32_t lo, uint32_t hi, uint32_t *out_prev) {
+  uint32_t k = lo;
+  uint32_t last = Q_END;
+  uint32_t prev = Q_END;
+  while (k < hi) {
+    prev = last;
+    last = k;
+    k = (ql_is_struct((int)qb->nodes[k].op) != 0) ? qb->nodes[k].c : (k + (uint32_t)1);
+  }
+  if (out_prev != NULL) {
+    out_prev[0] = prev;
+  }
+  return last;
+}
+
+static int ql_thread_slot(QLower *ql, uint16_t cs, uint32_t use) {
+  int si = (int)cs;
+  if ((cs == 65535) || (si < ql->nparams) || (si >= ql->nslots)) {
+    return 0;
+  }
+  return (int)((ql->pin_fp[si] == (uint8_t)0) && (ql->is_named[si] == (uint8_t)0) && (ql->def_cnt[si] == (uint32_t)2) && (ql->use_cnt[si] == (uint32_t)1) && (ql->use_nid[si] == use) && (ql->home_kind[si] != (uint8_t)QH_NOT) && (ql->home_kind[si] != (uint8_t)QH_HOOK));
+}
+
+static int ql_arm_defines(const QBuilder *qb, uint32_t lo, uint32_t hi, uint16_t cs) {
+  if (lo >= hi) {
+    return 0;
+  }
+  uint32_t last = ql_last_top(qb, lo, hi, NULL);
+  int op = (int)qb->nodes[last].op;
+  return (int)((ql_is_struct(op) == 0) && (qb->nodes[last].dst == cs) && ((op == Q_LIT) || (op == Q_MOV) || ((qir_info[op].flags & (uint16_t)QF_WRITES_DST) != (uint16_t)0)));
+}
+
+static uint32_t ql_threadable_if(const QBuilder *qb, uint32_t p, uint16_t cs) {
+  QirNode *n = &qb->nodes[p];
+  uint32_t q = p;
+  if ((int)n->op == Q_BLOCK) {
+    for (uint32_t i = p + (uint32_t)1; i < n->c; i++) {
+      if ((int)qb->nodes[i].op == Q_BREAK) {
+        return Q_END;
+      }
+    }
+    q = ql_last_top(qb, p + (uint32_t)1, n->c, NULL);
+    if ((q == Q_END) || ((int)qb->nodes[q].op != Q_IF) || (qb->nodes[q].c != n->c)) {
+      return Q_END;
+    }
+  } else {
+    if ((int)n->op != Q_IF) {
+      return Q_END;
+    }
+  }
+  QirNode *qn = &qb->nodes[q];
+  uint32_t eid = qir_if_else(qn[0]);
+  if (eid >= qn->c) {
+    return Q_END;
+  }
+  if ((ql_arm_defines(qb, q + (uint32_t)1, eid, cs) == 0) || (ql_arm_defines(qb, eid, qn->c, cs) == 0)) {
+    return Q_END;
+  }
+  return q;
+}
+
+static void ql_emit_if_cond(QLower *ql, const QirNode *n, int l_false) {
+  QBuilder *qb = ql->qb;
+  if (((int)n->a < ql->nslots) && (ql->home_kind[n->a] == (uint8_t)QH_NOT)) {
+    emit_push_slot(ql, qb->nodes[ql->def_nid[n->a]].a);
+    asm_fn_jmp(ql->fid, BC_JT, l_false);
+  } else {
+    emit_push_slot(ql, n->a);
+    asm_fn_jmp(ql->fid, BC_JF, l_false);
+  }
+}
+
+static void ql_emit_arm_branch(QLower *ql, uint32_t lo, uint32_t hi, uint16_t cs, int lt, int lf, int lt_next) {
+  QBuilder *qb = ql->qb;
+  int fid = ql->fid;
+  uint32_t prev = Q_END;
+  uint32_t last = ql_last_top(qb, lo, hi, &prev);
+  QirNode *d = &qb->nodes[last];
+  if ((int)d->op == Q_LIT) {
+    if (last > lo) {
+      emit_range(ql, lo, last);
+    }
+    int tgt = ((int)d->flags == QLIT_TRUE) ? lt : lf;
+    if (!((tgt == lt) && (lt_next != 0))) {
+      asm_fn_jmp(fid, BC_JMP, tgt);
+    }
+    return;
+  }
+  if ((int)d->op == Q_MOV) {
+    if (ql_thread_slot(ql, d->a, last) != 0) {
+      uint32_t q = (prev != Q_END) ? ql_threadable_if(qb, prev, d->a) : Q_END;
+      if (q != Q_END) {
+        if (prev > lo) {
+          emit_range(ql, lo, prev);
+        }
+        ql_emit_if_thread(ql, prev, q, d->a, lt, lf, lt_next);
+        return;
+      }
+    }
+    if (last > lo) {
+      emit_range(ql, lo, last);
+    }
+    emit_push_slot(ql, d->a);
+  } else {
+    emit_range(ql, lo, hi);
+    emit_push_slot(ql, cs);
+  }
+  asm_fn_jmp(fid, BC_JF, lf);
+  if (lt_next == 0) {
+    asm_fn_jmp(fid, BC_JMP, lt);
+  }
+}
+
+static void ql_emit_if_thread(QLower *ql, uint32_t p, uint32_t q, uint16_t cs, int lt, int lf, int lt_next) {
+  QBuilder *qb = ql->qb;
+  if ((p != q) && (q > (p + (uint32_t)1))) {
+    emit_range(ql, p + (uint32_t)1, q);
+  }
+  QirNode *n = &qb->nodes[q];
+  uint32_t eid = qir_if_else(n[0]);
+  int l_arm2 = ql_new_lbl(ql);
+  asm_set_span(qb->spans[q]);
+  ql_emit_if_cond(ql, n, l_arm2);
+  ql_emit_arm_branch(ql, q + (uint32_t)1, eid, cs, lt, lf, 0);
+  asm_fn_bind(ql->fid, l_arm2);
+  ql_emit_arm_branch(ql, eid, n->c, cs, lt, lf, lt_next);
+}
+
 static void emit_range(QLower *ql, uint32_t lo, uint32_t hi) {
   QBuilder *qb = ql->qb;
   int fid = ql->fid;
@@ -4030,6 +4307,33 @@ static void emit_range(QLower *ql, uint32_t lo, uint32_t hi) {
     QirNode *n = &qb->nodes[i];
     int op = (int)n->op;
     asm_set_span(qb->spans[i]);
+    if (((op == Q_IF) || (op == Q_BLOCK)) && (n->c < hi) && ((int)qb->nodes[n->c].op == Q_IF)) {
+      uint32_t k = n->c;
+      QirNode *kn = &qb->nodes[k];
+      uint32_t q = (ql_thread_slot(ql, kn->a, k) != 0) ? ql_threadable_if(qb, i, kn->a) : Q_END;
+      if (q != Q_END) {
+        uint32_t keid = qir_if_else(kn[0]);
+        int k_else = (int)(keid < kn->c);
+        int lt = ql_new_lbl(ql);
+        int lend = ql_new_lbl(ql);
+        int lf = (k_else != 0) ? ql_new_lbl(ql) : lend;
+        ql_emit_if_thread(ql, i, q, kn->a, lt, lf, 1);
+        asm_fn_bind(fid, lt);
+        if (keid > (k + (uint32_t)1)) {
+          emit_range(ql, k + (uint32_t)1, keid);
+        }
+        if (k_else != 0) {
+          if (range_ends_term(qb, k + (uint32_t)1, keid) == 0) {
+            asm_fn_jmp(fid, BC_JMP, lend);
+          }
+          asm_fn_bind(fid, lf);
+          emit_range(ql, keid, kn->c);
+        }
+        asm_fn_bind(fid, lend);
+        i = kn->c;
+        continue;
+      }
+    }
     switch (op) {
       case Q_IF: {
         uint32_t eid = qir_if_else(n[0]);
@@ -4234,21 +4538,25 @@ static void emit_range(QLower *ql, uint32_t lo, uint32_t hi) {
         break;
       }
       case Q_NEWCLO: {
-        int qsc = (int)n->flags;
-        int cop = (qsc == QSC_HEAP) ? BC_NEWCLO : (qsc == QSC_S0) ? BC_NEWCLO_S0 : BC_NEWCLO_S1;
-        asm_fn_op(fid, cop, (int32_t)n->c);
-        for (uint32_t i_1 = (uint32_t)0; i_1 < (uint32_t)n->b; i_1++) {
-          uint16_t us = qb->args[(uint32_t)n->a + i_1];
-          asm_fn_op(fid, BC_DUP, (int32_t)0);
-          if (us == 65535) {
+        if (((int)n->dst < ql->nslots) && (ql->home_kind[n->dst] == (uint8_t)QH_DEAD)) {
+          i = i + (uint32_t)1;
+        } else {
+          int qsc = (int)n->flags;
+          int cop = (qsc == QSC_HEAP) ? BC_NEWCLO : (qsc == QSC_S0) ? BC_NEWCLO_S0 : BC_NEWCLO_S1;
+          asm_fn_op(fid, cop, (int32_t)n->c);
+          for (uint32_t i_1 = (uint32_t)0; i_1 < (uint32_t)n->b; i_1++) {
+            uint16_t us = qb->args[(uint32_t)n->a + i_1];
             asm_fn_op(fid, BC_DUP, (int32_t)0);
-          } else {
-            emit_push_slot(ql, us);
+            if (us == 65535) {
+              asm_fn_op(fid, BC_DUP, (int32_t)0);
+            } else {
+              emit_push_slot(ql, us);
+            }
+            asm_fn_op(fid, BC_SETU, (int32_t)i_1);
           }
-          asm_fn_op(fid, BC_SETU, (int32_t)i_1);
+          emit_store_tos(ql, n->dst);
+          i = i + (uint32_t)1;
         }
-        emit_store_tos(ql, n->dst);
-        i = i + (uint32_t)1;
         break;
       }
       case Q_NEWOBJ: {
@@ -18108,6 +18416,23 @@ static inline void U64s_resize_zero(U64s *g, int32_t n) {
   g->len = n;
 }
 
+static inline I32s I32s_new(int stk, int32_t cap) {
+  if (cap <= (int32_t)0) {
+    return (I32s){ .data = NULL, .len = (int32_t)0, .cap = (int32_t)0, .stk = stk };
+  }
+  const size_t nbytes = (size_t)cap * sizeof(int32_t);
+  int32_t *data = NULL;
+  if (stk < 0) {
+    data = (int32_t *)malloc(nbytes);
+    if ((data == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+  } else {
+    data = (int32_t *)cstk_alloc(stk, nbytes);
+  }
+  return (I32s){ .data = data, .len = (int32_t)0, .cap = cap, .stk = stk };
+}
+
 static inline U8s U8s_new(int stk, int32_t cap) {
   if (cap <= (int32_t)0) {
     return (U8s){ .data = NULL, .len = (int32_t)0, .cap = (int32_t)0, .stk = stk };
@@ -18123,6 +18448,19 @@ static inline U8s U8s_new(int stk, int32_t cap) {
     data = (uint8_t *)cstk_alloc(stk, nbytes);
   }
   return (U8s){ .data = data, .len = (int32_t)0, .cap = cap, .stk = stk };
+}
+
+static inline void I32s_resize_zero(I32s *g, int32_t n) {
+  if (n < (int32_t)0) {
+    abort();
+  }
+  if (n > g->cap) {
+    I32s_grow(g, n);
+  }
+  if (n > g->len) {
+    memset(g->data + g->len, 0, (size_t)(n - g->len) * sizeof(int32_t));
+  }
+  g->len = n;
 }
 
 static inline void U8s_resize_zero(U8s *g, int32_t n) {
@@ -18155,23 +18493,6 @@ static inline I64s I64s_new(int stk, int32_t cap) {
   return (I64s){ .data = data, .len = (int32_t)0, .cap = cap, .stk = stk };
 }
 
-static inline I32s I32s_new(int stk, int32_t cap) {
-  if (cap <= (int32_t)0) {
-    return (I32s){ .data = NULL, .len = (int32_t)0, .cap = (int32_t)0, .stk = stk };
-  }
-  const size_t nbytes = (size_t)cap * sizeof(int32_t);
-  int32_t *data = NULL;
-  if (stk < 0) {
-    data = (int32_t *)malloc(nbytes);
-    if ((data == NULL) && (nbytes > (size_t)0)) {
-      abort();
-    }
-  } else {
-    data = (int32_t *)cstk_alloc(stk, nbytes);
-  }
-  return (I32s){ .data = data, .len = (int32_t)0, .cap = cap, .stk = stk };
-}
-
 static inline void I64s_resize_zero(I64s *g, int32_t n) {
   if (n < (int32_t)0) {
     abort();
@@ -18181,19 +18502,6 @@ static inline void I64s_resize_zero(I64s *g, int32_t n) {
   }
   if (n > g->len) {
     memset(g->data + g->len, 0, (size_t)(n - g->len) * sizeof(int64_t));
-  }
-  g->len = n;
-}
-
-static inline void I32s_resize_zero(I32s *g, int32_t n) {
-  if (n < (int32_t)0) {
-    abort();
-  }
-  if (n > g->cap) {
-    I32s_grow(g, n);
-  }
-  if (n > g->len) {
-    memset(g->data + g->len, 0, (size_t)(n - g->len) * sizeof(int32_t));
   }
   g->len = n;
 }
@@ -18497,6 +18805,57 @@ __attribute__((noinline)) static void U64s_grow(U64s *g, int32_t need) {
   g->cap = ncap;
 }
 
+__attribute__((noinline)) static void I32s_grow(I32s *g, int32_t need) {
+  if (need < (int32_t)0) {
+    abort();
+  }
+  if (need <= g->cap) {
+    return;
+  }
+  int32_t ncap = (g->cap > (int32_t)0) ? g->cap : (int32_t)4;
+  while (ncap < need) {
+    if (ncap > (int32_t)1073741823) {
+      ncap = need;
+      break;
+    }
+    ncap = ncap * (int32_t)2;
+  }
+  const size_t nbytes = (size_t)ncap * sizeof(int32_t);
+  if (g->stk < 0) {
+    int32_t *nd = (int32_t *)realloc(g->data, nbytes);
+    if ((nd == NULL) && (nbytes > (size_t)0)) {
+      abort();
+    }
+    g->data = nd;
+    g->cap = ncap;
+    return;
+  }
+  CStack *s = &t_cstk[g->stk];
+  size_t new_aligned = (nbytes + (size_t)15) & ~(size_t)15;
+  if (new_aligned == (size_t)0) {
+    new_aligned = (size_t)16;
+  }
+  if ((g->data != NULL) && (g->cap > (int32_t)0) && (s->slab != NULL)) {
+    size_t old_aligned = ((size_t)g->cap * sizeof(int32_t) + (size_t)15) & ~(size_t)15;
+    if (old_aligned == (size_t)0) {
+      old_aligned = (size_t)16;
+    }
+    const uintptr_t d_addr = (uintptr_t)g->data;
+    const uintptr_t slab_base = (uintptr_t)((uint8_t *)s->slab + sizeof(CSlab));
+    if ((d_addr >= slab_base) && ((d_addr + (uintptr_t)old_aligned) == (uintptr_t)s->cur) && (((uintptr_t)s->endp - d_addr) >= (uintptr_t)new_aligned)) {
+      s->cur = (uint8_t *)g->data + new_aligned;
+      g->cap = ncap;
+      return;
+    }
+  }
+  int32_t *nd = (int32_t *)cstk_alloc(g->stk, nbytes);
+  if (g->len > (int32_t)0) {
+    memcpy(nd, g->data, (size_t)g->len * sizeof(int32_t));
+  }
+  g->data = nd;
+  g->cap = ncap;
+}
+
 __attribute__((noinline)) static void U8s_grow(U8s *g, int32_t need) {
   if (need < (int32_t)0) {
     abort();
@@ -18594,57 +18953,6 @@ __attribute__((noinline)) static void I64s_grow(I64s *g, int32_t need) {
   int64_t *nd = (int64_t *)cstk_alloc(g->stk, nbytes);
   if (g->len > (int32_t)0) {
     memcpy(nd, g->data, (size_t)g->len * sizeof(int64_t));
-  }
-  g->data = nd;
-  g->cap = ncap;
-}
-
-__attribute__((noinline)) static void I32s_grow(I32s *g, int32_t need) {
-  if (need < (int32_t)0) {
-    abort();
-  }
-  if (need <= g->cap) {
-    return;
-  }
-  int32_t ncap = (g->cap > (int32_t)0) ? g->cap : (int32_t)4;
-  while (ncap < need) {
-    if (ncap > (int32_t)1073741823) {
-      ncap = need;
-      break;
-    }
-    ncap = ncap * (int32_t)2;
-  }
-  const size_t nbytes = (size_t)ncap * sizeof(int32_t);
-  if (g->stk < 0) {
-    int32_t *nd = (int32_t *)realloc(g->data, nbytes);
-    if ((nd == NULL) && (nbytes > (size_t)0)) {
-      abort();
-    }
-    g->data = nd;
-    g->cap = ncap;
-    return;
-  }
-  CStack *s = &t_cstk[g->stk];
-  size_t new_aligned = (nbytes + (size_t)15) & ~(size_t)15;
-  if (new_aligned == (size_t)0) {
-    new_aligned = (size_t)16;
-  }
-  if ((g->data != NULL) && (g->cap > (int32_t)0) && (s->slab != NULL)) {
-    size_t old_aligned = ((size_t)g->cap * sizeof(int32_t) + (size_t)15) & ~(size_t)15;
-    if (old_aligned == (size_t)0) {
-      old_aligned = (size_t)16;
-    }
-    const uintptr_t d_addr = (uintptr_t)g->data;
-    const uintptr_t slab_base = (uintptr_t)((uint8_t *)s->slab + sizeof(CSlab));
-    if ((d_addr >= slab_base) && ((d_addr + (uintptr_t)old_aligned) == (uintptr_t)s->cur) && (((uintptr_t)s->endp - d_addr) >= (uintptr_t)new_aligned)) {
-      s->cur = (uint8_t *)g->data + new_aligned;
-      g->cap = ncap;
-      return;
-    }
-  }
-  int32_t *nd = (int32_t *)cstk_alloc(g->stk, nbytes);
-  if (g->len > (int32_t)0) {
-    memcpy(nd, g->data, (size_t)g->len * sizeof(int32_t));
   }
   g->data = nd;
   g->cap = ncap;

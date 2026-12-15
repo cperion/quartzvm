@@ -521,67 +521,129 @@ fun emit_qir_lower () = c.within do
       else 0 end
     end
 
-    for uid in range(1, nn) do
-      let un = ref (qb.nodes[uid])
-      let uop = int (un.op)
-      let p1 = prev_emit_nid(ql, uid)
-      if p1 < 0 then continue () end
-      -- 2-op LIFO contiguous pair: `(p2 -> u.a, p1 -> u.b)` skipping elided QH_CONST nodes
-      if op_is_2op_consumer uop != 0 then
-        let p2 = prev_emit_nid(ql, p1)
-        let sa = int (un.a); let sb = int (un.b)
-        if p2 >= 0 and sa != sb and eligible_single sa != 0 and eligible_single sb != 0 and
-           ql.def_nid[sa] == u32 p2 and ql.def_nid[sb] == u32 p1 and
-           ql.home_kind[sa] != u8 QH_STACK and ql.home_kind[sb] != u8 QH_STACK then
-          -- Ensure `p1` did not already depend on a prior operand being on stack
-          var int p1_uses_stack = 0
-          let dbn = ref (qb.nodes[p1])
-          let dbfl = int (qir_info[int (dbn.op)].flags)
-          if (dbfl & QF_A_SLOT) != 0 and ql.home_kind[dbn.a] == u8 QH_STACK then p1_uses_stack = 1 end
-          if (dbfl & QF_B_SLOT) != 0 and ql.home_kind[dbn.b] == u8 QH_STACK then p1_uses_stack = 1 end
-          if (dbfl & QF_C_SLOT) != 0 and dbn.c < u32 ns and ql.home_kind[dbn.c] == u8 QH_STACK then p1_uses_stack = 1 end
-          if p1_uses_stack == 0 then
-            ql.home_kind[sa] = u8 QH_STACK
-            ql.home_kind[sb] = u8 QH_STACK
-            continue ()
-          end
-        end
+    fun op_base_stack_need op = c.within do
+      let k = op
+      if k == Q_BIN or k == Q_BINI or k == Q_GETI or k == Q_IS then 2 else 1 end
+    end
+
+    -- Sethi-Ullman stack-tree promotion for the 3-slot Wordcode eval stack (`tos_depth <= 3`).
+    -- Tracks each node's contiguous promoted subtree start `tree_lo[nid]` and peak stack need `su_need[nid]`.
+    -- A k-ary consumer promotes contiguous operand subtrees `s_0 .. s_{m-1}` iff `j + su_need[def(s_j)] <= 3`
+    -- for every `j < m`, keeping whole expression trees on `QH_STACK` with zero extra register/fp pressure.
+    activity S0:
+      var tree_lo = tmp I32s nn
+      var su_need = tmp U8s nn
+      tree_lo:resize_zero nn
+      su_need:resize_zero nn
+      for i in range(0, nn) do
+        tree_lo[i] = i32 i
+        su_need[i] = u8 (op_base_stack_need (int (qb.nodes[i].op)))
       end
-      -- Collapse `Q_UN(PRIM_NOT) -> Q_IF` into `QH_NOT` (`BC_JT`)
-      if uop == Q_IF then
-        let ncand = int (un.a)
-        if ncand >= 0 and eligible_single ncand != 0 and ql.def_nid[ncand] == u32 p1 then
-          let pn = ref (qb.nodes[p1])
-          if int (pn.op) == Q_UN and int (pn.flags) == PRIM_NOT then
-            ql.home_kind[ncand] = u8 QH_NOT
-            let p2 = prev_emit_nid(ql, p1)
-            let x = int (pn.a)
-            if p2 >= 0 and x >= 0 and eligible_single x != 0 and ql.def_nid[x] == u32 p2 and
-               ql_skip_alloc (ql.home_kind[x]) == 0 then
-              ql.home_kind[x] = u8 QH_STACK
+
+      for uid in range(1, nn) do
+        let un = ref (qb.nodes[uid])
+        let uop = int (un.op)
+        let p1 = prev_emit_nid(ql, uid)
+        if p1 < 0 then continue () end
+
+        -- Collapse `Q_UN(PRIM_NOT) -> Q_IF` into `QH_NOT` (`BC_JT`)
+        if uop == Q_IF then
+          let ncand = int (un.a)
+          if ncand >= 0 and eligible_single ncand != 0 and ql.def_nid[ncand] == u32 p1 then
+            let pn = ref (qb.nodes[p1])
+            if int (pn.op) == Q_UN and int (pn.flags) == PRIM_NOT then
+              ql.home_kind[ncand] = u8 QH_NOT
+              let p2 = prev_emit_nid(ql, p1)
+              let x = int (pn.a)
+              if p2 >= 0 and x >= 0 and eligible_single x != 0 and ql.def_nid[x] == u32 p2 and
+                 ql_skip_alloc (ql.home_kind[x]) == 0 and int (su_need[p2]) <= 3 then
+                ql.home_kind[x] = u8 QH_STACK
+              end
+              continue ()
             end
-            continue ()
           end
         end
-      end
-      -- Single immediate producer at `p1`: leftmost / sole operand of `un`
-      var int cand = -1
-      if uop == Q_IF or uop == Q_UN or uop == Q_BINI or uop == Q_SETG or uop == Q_PRINT or
-         uop == Q_GETF or uop == Q_ITER or uop == Q_HOLE or uop == Q_MOV then
-        cand = int (un.a)
-      else if uop == Q_CALL or uop == Q_TAIL then
-        cand = int (un.c)
-      else if op_is_2op_consumer uop != 0 then
-        if int (un.a) != int (un.b) then cand = int (un.a) end
-      else if uop == Q_SETI then
-        if int (un.a) != int (un.b) and u32 (un.a) != un.c then cand = int (un.a) end
-      else if uop == Q_CALL_S or uop == Q_RET or (uop == Q_TAIL_S and un.c != Q_END) then
-        if un.b == u16 1 and qb.args != null and qb.args[un.a] != Q_NO_SLOT then
-          cand = int (qb.args[un.a])
+
+        -- 3-op consumer (`Q_SETI a, b, c`): promote contiguous prefix `(a, b, c)`, `(a, b)`, or `(a)`
+        if uop == Q_SETI then
+          let sa = int (un.a); let sb = int (un.b); let sc = int (un.c)
+          if sc < ns and eligible_single sc != 0 and ql.def_nid[sc] == u32 p1 and int (su_need[p1]) <= 1 then
+            let p2 = prev_emit_nid(ql, int (tree_lo[p1]))
+            if p2 >= 0 and eligible_single sb != 0 and ql.def_nid[sb] == u32 p2 and int (su_need[p2]) <= 2 then
+              let p3 = prev_emit_nid(ql, int (tree_lo[p2]))
+              if p3 >= 0 and eligible_single sa != 0 and ql.def_nid[sa] == u32 p3 and int (su_need[p3]) <= 3 and
+                 sa != sb and sa != sc and sb != sc then
+                ql.home_kind[sa] = u8 QH_STACK
+                ql.home_kind[sb] = u8 QH_STACK
+                ql.home_kind[sc] = u8 QH_STACK
+                continue ()
+              end
+            end
+          end
+          if eligible_single sb != 0 and ql.def_nid[sb] == u32 p1 and int (su_need[p1]) <= 2 then
+            let p2 = prev_emit_nid(ql, int (tree_lo[p1]))
+            if p2 >= 0 and eligible_single sa != 0 and ql.def_nid[sa] == u32 p2 and int (su_need[p2]) <= 3 and
+               sa != sb and sa != sc and sb != sc then
+              ql.home_kind[sa] = u8 QH_STACK
+              ql.home_kind[sb] = u8 QH_STACK
+              continue ()
+            end
+          end
+          if eligible_single sa != 0 and ql.def_nid[sa] == u32 p1 and int (su_need[p1]) <= 3 and
+             sa != sb and sa != sc then
+            ql.home_kind[sa] = u8 QH_STACK
+          end
+          continue ()
         end
-      end
-      if cand >= 0 and eligible_single cand != 0 and ql.def_nid[cand] == u32 p1 and ql.home_kind[cand] != u8 QH_STACK then
-        ql.home_kind[cand] = u8 QH_STACK
+
+        -- 2-op consumer (`Q_BIN`, `Q_GETI`, `Q_SETF`, `Q_PUSH`, `Q_CHECK`, `Q_IS`):
+        -- Try both subtrees `(subtree(a), subtree(b))` with `su_need[da] <= 3` and `1 + su_need[db] <= 3`.
+        if op_is_2op_consumer uop != 0 then
+          let sa = int (un.a); let sb = int (un.b)
+          if sa != sb and eligible_single sb != 0 and ql.def_nid[sb] == u32 p1 and int (su_need[p1]) <= 2 then
+            let p2 = prev_emit_nid(ql, int (tree_lo[p1]))
+            if p2 >= 0 and eligible_single sa != 0 and ql.def_nid[sa] == u32 p2 and int (su_need[p2]) <= 3 and
+               ql.home_kind[sa] != u8 QH_STACK and ql.home_kind[sb] != u8 QH_STACK then
+              ql.home_kind[sa] = u8 QH_STACK
+              ql.home_kind[sb] = u8 QH_STACK
+              tree_lo[uid] = tree_lo[p2]
+              let na = int (su_need[p2])
+              let nb = 1 + int (su_need[p1])
+              let pk = select(na > nb, na, nb)
+              su_need[uid] = u8 (select(pk > int (su_need[uid]), pk, int (su_need[uid])))
+              continue ()
+            end
+          end
+          -- Fallback: promote left subtree `sa` alone when contiguous before `uid`
+          if sa != sb and eligible_single sa != 0 and ql.def_nid[sa] == u32 p1 and
+             ql.home_kind[sa] != u8 QH_STACK and int (su_need[p1]) <= 3 then
+            ql.home_kind[sa] = u8 QH_STACK
+            tree_lo[uid] = tree_lo[p1]
+            let na = int (su_need[p1])
+            su_need[uid] = u8 (select(na > int (su_need[uid]), na, int (su_need[uid])))
+          end
+          continue ()
+        end
+
+        -- Single immediate producer at `p1`: leftmost / sole operand of `un`
+        var int cand = -1
+        if uop == Q_IF or uop == Q_UN or uop == Q_BINI or uop == Q_SETG or uop == Q_PRINT or
+           uop == Q_GETF or uop == Q_ITER or uop == Q_HOLE or uop == Q_MOV then
+          cand = int (un.a)
+        else if uop == Q_CALL or uop == Q_TAIL then
+          cand = int (un.c)
+        else if uop == Q_CALL_S or uop == Q_RET or (uop == Q_TAIL_S and un.c != Q_END) then
+          if un.b == u16 1 and qb.args != null and qb.args[un.a] != Q_NO_SLOT then
+            cand = int (qb.args[un.a])
+          end
+        end
+        if cand >= 0 and eligible_single cand != 0 and ql.def_nid[cand] == u32 p1 and
+           ql.home_kind[cand] != u8 QH_STACK and int (su_need[p1]) <= 3 then
+          ql.home_kind[cand] = u8 QH_STACK
+          tree_lo[uid] = tree_lo[p1]
+          let na = int (su_need[p1])
+          su_need[uid] = u8 (select(na > int (su_need[uid]), na, int (su_need[uid])))
+        end
       end
     end
   end
@@ -1121,6 +1183,127 @@ fun emit_qir_lower () = c.within do
     emit_store_tos(ql, n.dst)
   end
 
+  -- ==========================================================================
+  -- Condition threading: `if` on a slot that a preceding `if` defines last in each arm (and nothing else
+  -- reads) branches each arm straight to the consumer's labels instead of materializing the condition
+  -- (inlined predicates such as `a and b`, `else if p(x)` chains)
+  -- ==========================================================================
+  raw.decl "static void emit_range(QLower* ql, uint32_t lo, uint32_t hi);"
+
+  static fun ql_is_struct(op: int): int = int (op == Q_IF or op == Q_LOOP or op == Q_BLOCK or op == Q_SCOPE)
+
+  -- Last top-level node of `[lo, hi)`, and the top-level item right before it (`Q_END` when none)
+  static fun ql_last_top(qb: ptr (const QBuilder), lo: u32, hi: u32, out_prev: ptr u32): u32 =
+    var u32 k = lo
+    var u32 last = Q_END
+    var u32 prev = Q_END
+    for k < hi do
+      prev = last
+      last = k
+      k = select(ql_is_struct (int (qb.nodes[k].op)) != 0, qb.nodes[k].c, k + u32 1)
+    end
+    if out_prev != null then out_prev[0] = prev end
+    last
+  end
+
+  -- `cs` is a condition carried only from its two defining arms to the single `if` at `use`
+  static fun ql_thread_slot(ql: ptr QLower, cs: u16, use: u32): int =
+    let si = int cs
+    if cs == Q_NO_SLOT or si < ql.nparams or si >= ql.nslots then return 0 end
+    int (ql.pin_fp[si] == u8 0 and ql.is_named[si] == u8 0 and ql.def_cnt[si] == u32 2 and
+         ql.use_cnt[si] == u32 1 and ql.use_nid[si] == use and ql.home_kind[si] != u8 QH_NOT and
+         ql.home_kind[si] != u8 QH_HOOK)
+  end
+
+  static fun ql_arm_defines(qb: ptr (const QBuilder), lo: u32, hi: u32, cs: u16): int =
+    if lo >= hi then return 0 end
+    let last = ql_last_top(qb, lo, hi, null)
+    let op = int (qb.nodes[last].op)
+    int (ql_is_struct op == 0 and qb.nodes[last].dst == cs and
+         (op == Q_LIT or op == Q_MOV or (qir_info[op].flags & u16 QF_WRITES_DST) != u16 0))
+  end
+
+  -- The `if` (directly, or as the last item of a break-free block ending with it) whose arms both define `cs`
+  static fun ql_threadable_if(qb: ptr (const QBuilder), p: u32, cs: u16): u32 =
+    let n = ref (qb.nodes[p])
+    var u32 q = p
+    if int (n.op) == Q_BLOCK then
+      for k in range(p + u32 1, n.c) do
+        if int (qb.nodes[k].op) == Q_BREAK then return Q_END end
+      end
+      q = ql_last_top(qb, p + u32 1, n.c, null)
+      if q == Q_END or int (qb.nodes[q].op) != Q_IF or qb.nodes[q].c != n.c then return Q_END end
+    else if int (n.op) != Q_IF then
+      return Q_END
+    end
+    let qn = ref (qb.nodes[q])
+    let eid = qir_if_else qn[0]
+    if eid >= qn.c then return Q_END end
+    if ql_arm_defines(qb, q + u32 1, eid, cs) == 0 or ql_arm_defines(qb, eid, qn.c, cs) == 0 then return Q_END end
+    q
+  end
+
+  -- `if` header: jump to `l_false` when the condition of `if` node `n` is false
+  static fun ql_emit_if_cond(ql: ptr QLower, n: ptr (const QirNode), l_false: int): void =
+    let qb = ql.qb
+    if int (n.a) < ql.nslots and ql.home_kind[n.a] == u8 QH_NOT then
+      emit_push_slot(ql, qb.nodes[ql.def_nid[n.a]].a)
+      asm_fn_jmp(ql.fid, BC_JT, l_false)
+    else
+      emit_push_slot(ql, n.a)
+      asm_fn_jmp(ql.fid, BC_JF, l_false)
+    end
+  end
+
+  raw.decl "static void ql_emit_if_thread(QLower* ql, uint32_t p, uint32_t q, uint16_t cs, int lt, int lf, int lt_next);"
+
+  -- Emit an arm whose last top-level node defines `cs`, branching to `lt`/`lf` on its value
+  static fun ql_emit_arm_branch(ql: ptr QLower, lo: u32, hi: u32, cs: u16, lt: int, lf: int, lt_next: int): void =
+    let qb = ql.qb
+    let fid = ql.fid
+    var u32 prev = Q_END
+    let last = ql_last_top(qb, lo, hi, ref prev)
+    let d = ref (qb.nodes[last])
+    if int (d.op) == Q_LIT then
+      if last > lo then emit_range(ql, lo, last) end
+      let tgt = select(int (d.flags) == QLIT_TRUE, lt, lf)
+      if not (tgt == lt and lt_next != 0) then asm_fn_jmp(fid, BC_JMP, tgt) end
+      return
+    end
+    if int (d.op) == Q_MOV then
+      -- `cs = y`: branch on `y`; when `y` is itself a join carried only into this move, thread it too
+      if ql_thread_slot(ql, d.a, last) != 0 then
+        let q = select(prev != Q_END, ql_threadable_if(qb, prev, d.a), Q_END)
+        if q != Q_END then
+          if prev > lo then emit_range(ql, lo, prev) end
+          ql_emit_if_thread(ql, prev, q, d.a, lt, lf, lt_next)
+          return
+        end
+      end
+      if last > lo then emit_range(ql, lo, last) end
+      emit_push_slot(ql, d.a)
+    else
+      emit_range(ql, lo, hi)
+      emit_push_slot(ql, cs)
+    end
+    asm_fn_jmp(fid, BC_JF, lf)
+    if lt_next == 0 then asm_fn_jmp(fid, BC_JMP, lt) end
+  end
+
+  -- Emit item `p` (the `if` `q`, or the block ending with it) with both arms branching on `cs`
+  static fun ql_emit_if_thread(ql: ptr QLower, p: u32, q: u32, cs: u16, lt: int, lf: int, lt_next: int): void =
+    let qb = ql.qb
+    if p != q and q > p + u32 1 then emit_range(ql, p + u32 1, q) end
+    let n = ref (qb.nodes[q])
+    let eid = qir_if_else n[0]
+    let l_arm2 = ql_new_lbl ql
+    asm_set_span (qb.spans[q])
+    ql_emit_if_cond(ql, n, l_arm2)
+    ql_emit_arm_branch(ql, q + u32 1, eid, cs, lt, lf, 0)
+    asm_fn_bind(ql.fid, l_arm2)
+    ql_emit_arm_branch(ql, eid, n.c, cs, lt, lf, lt_next)
+  end
+
   static fun emit_range(ql: ptr QLower, lo: u32, hi: u32): void =
     let qb = ql.qb
     let fid = ql.fid
@@ -1129,6 +1312,31 @@ fun emit_qir_lower () = c.within do
       let n = ref (qb.nodes[i])
       let op = int (n.op)
       asm_set_span (qb.spans[i])
+
+      -- Condition threading into the `if` that follows this item
+      if (op == Q_IF or op == Q_BLOCK) and n.c < hi and int (qb.nodes[n.c].op) == Q_IF then
+        let k = n.c
+        let kn = ref (qb.nodes[k])
+        let q = select(ql_thread_slot(ql, kn.a, k) != 0, ql_threadable_if(qb, i, kn.a), Q_END)
+        if q != Q_END then
+          let keid = qir_if_else kn[0]
+          let k_else = int (keid < kn.c)
+          let lt = ql_new_lbl ql
+          let lend = ql_new_lbl ql
+          let lf = select(k_else != 0, ql_new_lbl ql, lend)
+          ql_emit_if_thread(ql, i, q, kn.a, lt, lf, 1)
+          asm_fn_bind(fid, lt)
+          if keid > k + u32 1 then emit_range(ql, k + u32 1, keid) end
+          if k_else != 0 then
+            if range_ends_term(qb, k + u32 1, keid) == 0 then asm_fn_jmp(fid, BC_JMP, lend) end
+            asm_fn_bind(fid, lf)
+            emit_range(ql, keid, kn.c)
+          end
+          asm_fn_bind(fid, lend)
+          i = kn.c
+          continue ()
+        end
+      end
 
       switch (op):
         case(Q_IF):
@@ -1298,18 +1506,22 @@ fun emit_qir_lower () = c.within do
           i = i + u32 1
         end
         case(Q_NEWCLO):
-          let qsc = int (n.flags)
-          let cop = select(qsc == QSC_HEAP, BC_NEWCLO, select(qsc == QSC_S0, BC_NEWCLO_S0, BC_NEWCLO_S1))
-          asm_fn_op(fid, cop, i32 (n.c))
-          for k in range(u32 0, u32 (n.b)) do
-            let us = qb.args[u32 (n.a) + k]
-            asm_fn_op(fid, BC_DUP, i32 0)
-            if us == Q_NO_SLOT then asm_fn_op(fid, BC_DUP, i32 0)
-            else emit_push_slot(ql, us) end
-            asm_fn_op(fid, BC_SETU, i32 k)
+          if int (n.dst) < ql.nslots and ql.home_kind[n.dst] == u8 QH_DEAD then
+            i = i + u32 1
+          else
+            let qsc = int (n.flags)
+            let cop = select(qsc == QSC_HEAP, BC_NEWCLO, select(qsc == QSC_S0, BC_NEWCLO_S0, BC_NEWCLO_S1))
+            asm_fn_op(fid, cop, i32 (n.c))
+            for k in range(u32 0, u32 (n.b)) do
+              let us = qb.args[u32 (n.a) + k]
+              asm_fn_op(fid, BC_DUP, i32 0)
+              if us == Q_NO_SLOT then asm_fn_op(fid, BC_DUP, i32 0)
+              else emit_push_slot(ql, us) end
+              asm_fn_op(fid, BC_SETU, i32 k)
+            end
+            emit_store_tos(ql, n.dst)
+            i = i + u32 1
           end
-          emit_store_tos(ql, n.dst)
-          i = i + u32 1
         end
         case(Q_NEWOBJ):
           let qsc = int (n.flags)
