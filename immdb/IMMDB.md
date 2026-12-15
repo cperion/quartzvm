@@ -1,6 +1,6 @@
 # `immdb`: Persistent Immix Object Heap for Quartz
 
-`immdb` is a **universal persistent object heap** on `mmap` (with an interchangeable in-memory backing for tests and ephemeral stores). Rather than treating storage as opaque fixed-size B-tree pages, the database file *is* an immutable, self-describing, garbage-collected **Immix heap** paired with an in-RAM **transaction nursery (`S_tx`)**—mirroring QuartzVM's own Immix + `S0`/`S1` runtime ([GC.md](../GC.md)).
+`immdb` is a **universal persistent object heap** on `mmap` (with an interchangeable in-memory backing for tests and ephemeral stores). Rather than treating storage as opaque fixed-size B-tree pages, the database file *is* an immutable, self-describing, garbage-collected **Immix heap** paired with an in-RAM **transaction nursery (`S_tx`)**—mirroring QuartzVM's own Immix + `S0`/`S1` runtime ([GC.md](../docs/architecture/GC.md)).
 
 Because committed objects are immutable and traced by a single universal GC, **durability, MVCC snapshots, DAG sharing, O(1) Git-like branches/tags, structural-sharing diffs, and arbitrary persistent data structures** all emerge from one layered substrate.
 
@@ -144,7 +144,7 @@ def Schema =
 end
 ```
 - Field reads (`User.score(view, u_ref)`) index directly into the `SUB_REC` slot in `mmap` (**0 allocations**).
-- `User.unpack(view, u_ref)` builds a plain metatable-free table from a known non-recursive function, allowing Quartz's `sa_pass` ([GC.md §2.2](../GC.md)) to **destination-specialize it onto `S0`/`S1`**.
+- `User.unpack(view, u_ref)` builds a plain metatable-free table from a known non-recursive function, allowing Quartz's `sa_pass` ([GC.md §2.2](../docs/architecture/GC.md)) to **destination-specialize it onto `S0`/`S1`**.
 - `User.with(tx, u_ref, patch)` mutates in place if `u_ref < 0` or CoWs into `S_tx` if `u_ref > 0`.
 
 ---
@@ -162,7 +162,7 @@ The catalog at `catalog_ref` is a normal persistent `SUB_CATALOG` slots object:
 
 ---
 
-## 6. Idiomatic Quartz Surface ([DESIGN.md](../DESIGN.md))
+## 6. Idiomatic Quartz Surface ([DESIGN.md](../docs/language/DESIGN.md))
 
 - **Zero module globals:** Policy spines (`immdb.durable:`, `nosync:`, `reserve n:`, `with_mem:` / `open_mem`) thread an immutable config record through opened vocabularies and close cleanly with `endall`.
 - **Activities own boundaries with `defer`:** `with_store`, `tx`, `try_tx`, `read`, `at`, `on_branch` all release locks, pins, and `S_tx` via `defer` (surviving non-local `return`).

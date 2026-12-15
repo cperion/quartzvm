@@ -1,6 +1,6 @@
 # QIR: Structured Compiler Middle-IR Lowered to Wordcode + Exact Structural Metadata
 
-> **Historical design note:** This document describes the earlier QIR -> Wordcode cutover milestone, before QIR PE replaced `vm/sym/*` and `vm/jit/sreg.qz`. For the unified target architecture, see [QIR_PE.md](QIR_PE.md) and [QIR_PE_REMEDIATION.md](QIR_PE_REMEDIATION.md).
+> **Historical design note:** This document describes the earlier QIR -> Wordcode cutover milestone, before QIR PE replaced `vm/sym/*` and `vm/jit/sreg.qz`. For the unified target architecture, see [QIR_PE.md](QIR_PE.md) and [QIR_PE_REMEDIATION.md](../history/QIR_PE_REMEDIATION.md).
 
 Status: **Done (superseded by [QIR_PE.md](QIR_PE.md) for unified QIR PE & Wordcode interpreter PE)**
 
@@ -8,15 +8,15 @@ Status: **Done (superseded by [QIR_PE.md](QIR_PE.md) for unified QIR PE & Wordco
 
 ## 1. Architectural Thesis & Root Causes Found
 
-Direct measurement of the earlier dual-ISA prototype (**M3** `vm/exec/qir_vm.qz` + `vm/jit/qir_ops.qz`, and the halted **M4** `vm/sym/qir_pe.qz` fork) against default Wordcode on [`examples/minilang_ast_jit.qz`](examples/minilang_ast_jit.qz) pinpointed two exact failure modes:
+Direct measurement of the earlier dual-ISA prototype (**M3** `vm/exec/qir_vm.qz` + `vm/jit/qir_ops.qz`, and the halted **M4** `vm/sym/qir_pe.qz` fork) against default Wordcode on [`examples/minilang_ast_jit.qz`](../../examples/minilang_ast_jit.qz) pinpointed two exact failure modes:
 
 1. **Direct QIR execution lost 3–4× on call/recursion-heavy workloads:**
-   - Default Wordcode JIT: `fib(35) = 70.7 ms`, `ack(3, 9) = 23.6 ms` (native Quartz twins in [`examples/minilang_ast_jit.qz`](examples/minilang_ast_jit.qz)).
+   - Default Wordcode JIT: `fib(35) = 70.7 ms`, `ack(3, 9) = 23.6 ms` (native Quartz twins in [`examples/minilang_ast_jit.qz`](../../examples/minilang_ast_jit.qz)).
    - Direct `--qir` JIT: `q_fib(35) = 235.7 ms`, `q_ack(3, 9) = 105.5 ms`.
    - Dumping `--qir --uops` & `--emit-bc` showed why:
-     - `q_fib` lowered into QIR had `nslots=11, nir=46, nloops=2` (because [`vm/lang/qir_gen.qz`](vm/lang/qir_gen.qz) lacked [`cg_stage.qz`](vm/lang/cg_stage.qz)'s fast/cold tail-`@if` split and wrapped staged `@if` returns in fake `Q_LOOP`s), emitting `PROLOGUE A=11` / `PROLOGUE A=18` frame-zeroing loops on every call instead of `PROLOGUE_0` and `r0..r7` coalescing.
+     - `q_fib` lowered into QIR had `nslots=11, nir=46, nloops=2` (because [`vm/lang/qir_gen.qz`](../../vm/lang/qir_gen.qz) lacked `cg_stage.qz`'s fast/cold tail-`@if` split and wrapped staged `@if` returns in fake `Q_LOOP`s), emitting `PROLOGUE A=11` / `PROLOGUE A=18` frame-zeroing loops on every call instead of `PROLOGUE_0` and `r0..r7` coalescing.
 2. **Replacing Wordcode forced duplicating every consumer:**
-   - Wordcode (`Proto.code`) already shares [`vm/gen/semantics.qz`](vm/gen/semantics.qz) across the `sv_*` Stack VM, generated `ss_*` Symbolic Stack VM ([`vm/sym/`](vm/sym/unit.qz)), and `LBBV + sreg + vec + sbbv + loop` JIT ([`vm/jit/`](vm/jit/unit.qz)), plus `.qasm`, `.qbin`, `check`, and `lsp`.
+   - Wordcode (`Proto.code`) already shares [`vm/gen/semantics.qz`](../../vm/gen/semantics.qz) across the `sv_*` Stack VM, generated `ss_*` Symbolic Stack VM (`vm/sym/`), and `LBBV + sreg + vec + sbbv + loop` JIT ([`vm/jit/`](../../vm/jit/unit.qz)), plus `.qasm`, `.qbin`, `check`, and `lsp`.
 
 **The unified solution:** **QIR is Quartz's compile-time structured middle-IR, and Wordcode (`Proto.code`) remains the single execution ISA — receiving producer-stamped back-edge marks (`Proto.lmark[]`) with zero structural guessing.**
 
@@ -51,7 +51,7 @@ Direct measurement of the earlier dual-ISA prototype (**M3** `vm/exec/qir_vm.qz`
 1. **Lower AST once into structured ANF QIR (Seam 1):**
    All language constructs and staging hooks lower once into clean 37-op structured trees with explicit `Q_BLOCK` vs `Q_LOOP` distinction and zero operand stack.
 2. **Lower QIR to Wordcode with zero structural guessing (Seam 2):**
-   Exact liveness, compile-time loop nesting (`QLoopInfo[]`), `QLF_COUNTED`, and register/frame homes are computed cleanly on QIR; loop back-edges are stamped directly into `Proto.lmark[]` (`LMARK_BACK` / `LMARK_COUNTED`). Whenever `p.lmark != null` (`qir_lower`, `vm/sym/` PE residues, marked `.qasm`), [`vm/bc/build.qz`](vm/bc/build.qz) derives `LMARK_HDR`, [`vm/bc/verify.qz`](vm/bc/verify.qz) seeds loop analysis and liveness directly from `lmark[]`, and [`vm/jit/`](vm/jit/unit.qz) queries `lmark[]` instead of guessing loops from `target <= pc` (keeping the `target <= pc` fallback when `p.lmark == null` for unmarked `.qasm` and `@micro`).
+   Exact liveness, compile-time loop nesting (`QLoopInfo[]`), `QLF_COUNTED`, and register/frame homes are computed cleanly on QIR; loop back-edges are stamped directly into `Proto.lmark[]` (`LMARK_BACK` / `LMARK_COUNTED`). Whenever `p.lmark != null` (`qir_lower`, `vm/sym/` PE residues, marked `.qasm`), [`vm/bc/build.qz`](../../vm/bc/build.qz) derives `LMARK_HDR`, [`vm/bc/verify.qz`](../../vm/bc/verify.qz) seeds loop analysis and liveness directly from `lmark[]`, and [`vm/jit/`](../../vm/jit/unit.qz) queries `lmark[]` instead of guessing loops from `target <= pc` (keeping the `target <= pc` fallback when `p.lmark == null` for unmarked `.qasm` and `@micro`).
 3. **One execution ISA (`Proto.code`) & one trace rule (`rec_ve_reaches`):**
    `r0..r7` bank registers, stack cache (`t0..t2`), register call ABI, `PROLOGUE_0`, compact frames, `.qasm`, and `.qbin` are preserved intact across `sv_*`, `ss_*`, and `vm/jit/`, with traces unified as version-graph cycles (`rec_ve_reaches` + count-1 `SK_REVISIT`) on the single wordcode JIT path.
 
@@ -63,28 +63,28 @@ Direct measurement of the earlier dual-ISA prototype (**M3** `vm/exec/qir_vm.qz`
 
 QIR lives strictly inside compile-time `QBuilder` buffers during `finish_fn`, is lowered to Wordcode by `qir_lower.qz`, and is freed immediately (`qir_b_free`). Runtime `Proto` does **not** persist `ir`, `args`, `nir`, `nargs_pool`, `qir_nslots`, `qir_nloops`, `qir_live_words`, or `qir_live`.
 
-To separate true looping back-edges from one-shot forward exit captures cleanly, `QIR_OPS` adds **`Q_BLOCK`** (37 opcodes total in [`vm/spec/qir_spec.qz`](vm/spec/qir_spec.qz)):
+To separate true looping back-edges from one-shot forward exit captures cleanly, `QIR_OPS` adds **`Q_BLOCK`** (37 opcodes total in [`vm/spec/qir_spec.qz`](../../vm/spec/qir_spec.qz)):
 
 | Opcode | Meaning & Container Invariant |
 |---|---|
 | `Q_BLOCK` | One-shot forward-exit lexical container (`c = exit_id`, `next = i + 1`). Fall-through exits at `c` with **no back-edge**. `Q_BREAK` targeting a `Q_BLOCK` jumps forward to `c`; `qir_verify` statically rejects `Q_CONT` targeting a `Q_BLOCK`. Never emits `LMARK_BACK`/`LMARK_HDR`. |
 | `Q_LOOP` | True loop container (`flags = QLF_*` including `QLF_COUNTED`, `c = exit_id`, `next = i + 1`). Fall-through or `Q_CONT` jumps back to `L`; closing jump stamps `LMARK_BACK` (plus `LMARK_COUNTED` when `QLF_COUNTED` is set), and `link_lmarks` derives `LMARK_HDR` (and `LMARK_COUNTED`) at the header PC. |
 
-Eliminates the 4 spurious `Q_LOOP` wrappers currently emitted in [`vm/lang/qir_gen.qz`](vm/lang/qir_gen.qz#L1107-L1415) (`@while`, `@for`, and `@if` then/else `return`-capture wrappers become `qir_b_begin_block` / `qir_b_end_block`).
+Eliminates the 4 spurious `Q_LOOP` wrappers currently emitted in [`vm/lang/qir_gen.qz`](../../vm/lang/qir_gen.qz#L1107-L1415) (`@while`, `@for`, and `@if` then/else `return`-capture wrappers become `qir_b_begin_block` / `qir_b_end_block`).
 
 #### Complete 37-Opcode Set (`QirOp`, `sizeof(QirNode) == 16`)
 - **Control (9):** `Q_IF` (`a=cond`, `else=(dst<<16)|b`, `c=end_id`, `next=fall`), `Q_LOOP` (`flags=QLF_*`, `c=exit_id`), `Q_BLOCK` (`c=exit_id`), `Q_SCOPE` (`flags=sid 0/1`, `dst=mark_slot`, `c=exit_id`), `Q_SCOPE_END` (`flags=sid`, `a=mark_slot`), `Q_BREAK` (`flags=nscopes_unwind`, `a=ctrl_depth`), `Q_CONT` (`flags=nscopes_unwind`, `a=ctrl_depth`), `Q_RET` (`flags=nscopes_unwind`, `a=arg_off`, `b=nrets`), `Q_RET_PASS` (`flags=nscopes_unwind`).
   - `Q_BREAK` and `Q_CONT` share **one unified control stack depth** (`a = ctrl_depth` indexing both `Q_BLOCK` and `Q_LOOP` containers); `qir_verify` statically rejects `Q_CONT` targeting a `Q_BLOCK`, preventing dual-counter skew when `Q_BLOCK` nests inside `Q_LOOP`.
 - **Values (4):** `Q_LIT` (`flags=QLIT_{NIL,FALSE,TRUE}`), `Q_INT` (`c=imm32`), `Q_CONST` (`c=const_idx`), `Q_MOV` (`dst=a`).
 - **Primitives (3):** `Q_BIN` (`flags=prim`, `dst=a op b`), `Q_BINI` (`flags=prim`, `dst=a op imm32(c)`), `Q_UN` (`flags=prim`, `dst=op a`).
-- **Calls (4):** `Q_CALL_S` (`flags=nwant`, `dst[0..nwant-1]=consts[c](args[a..a+b))`), `Q_CALL` (`flags=nwant`, `dst[0..nwant-1]=c(args[a..a+b))`), `Q_TAIL_S` (`flags=nscopes_unwind`, `c==Q_END` marks self-tail recursion), `Q_TAIL` (`flags=nscopes_unwind`, `c=fn_slot`).
+- **Calls (4):** `Q_CALL_S` (`flags=nwant`, `dst[0..nwant-1]=constsc)`), `Q_CALL` (`flags=nwant`, `dst[0..nwant-1]=c(args[a..a+b))`), `Q_TAIL_S` (`flags=nscopes_unwind`, `c==Q_END` marks self-tail recursion), `Q_TAIL` (`flags=nscopes_unwind`, `c=fn_slot`).
 - **Bindings & Closures (4):** `Q_GETG`, `Q_SETG`, `Q_GETU`, `Q_NEWCLO` (`flags=QSC_*`, `c=consts[c]`, upvalues `args[a..a+b)`, `Q_NO_SLOT` for self-upvalue).
 - **Tables & Grows (7):** `Q_NEWOBJ`, `Q_GETF`, `Q_SETF`, `Q_NEWGROW` (`a=gkind`), `Q_GETI`, `Q_SETI`, `Q_PUSH`.
 - **Types, Iter & Misc (6):** `Q_CHECK`, `Q_IS`, `Q_ITER` (`dst=step`, optional `b=st`), `Q_NRETS`, `Q_HOLE` (`flags=hole_kind`, `a=obj`, `c=sym`), `Q_PRINT`.
 
 ### 3.2 Fast/Cold Tail-`@if` Split in `qir_gen.qz`
 
-[`vm/lang/cg_stage.qz`](vm/lang/cg_stage.qz#L322-L351) avoids hook pollution on recursive functions (`q_fib`, `q_ack`) by detecting tail-position `if` trees (`count_tail_ifs <= 4`) under `HK_IF` and emitting a **fast/cold split**:
+`vm/lang/cg_stage.qz` avoids hook pollution on recursive functions (`q_fib`, `q_ack`) by detecting tail-position `if` trees (`count_tail_ifs <= 4`) under `HK_IF` and emitting a **fast/cold split**:
 - `qir_gen.qz` mirrors this in `qgen_if_staged`: when `dst.kind == QD_TAIL && count_tail_ifs(nid, 4) <= 4`:
   1. Test `cond` and check `@meta.@if` once (`Q_IF`).
   2. **Cold branch:** call `@if` phase `0`, wrap `<then>`/`<else>` in `Q_BLOCK` (so internal `return` feeds `@if` phase `1`/`2`), return in tail.
@@ -111,7 +111,7 @@ Eliminates the 4 spurious `Q_LOOP` wrappers currently emitted in [`vm/lang/qir_g
 3. Build **compile-time-only `QLoopInfo[]`** inside `qir_lower.qz` from every `Q_LOOP` node (`start_nid`, `end_nid`, `parent`, `depth`, `flags` including `QLF_COUNTED`), accumulate loop nesting weight **`weight[s] += 10^min(depth, 5)`** per def/use of slot `s`, and mark every `Q_SCOPE.dst` mark slot as **`pin_fp[s] = 1`** (must live in `fp[]` for `BC_SCOPE_ENTER` / `BC_SCOPE_EXIT` / `UnwindFrame` safety). `QLoopInfo[]` is freed with `S0` and never persisted onto `Proto`.
 
 ### Stage 2B: Exact `forbid[s]` from `live_out[nid]` (Wordcode `r0..r7` ABI)
-In Wordcode's register VM, hardware bank registers **`r0..r7` are preserved across calls** except the registers explicitly overwritten to pass arguments and receive `r0` on return (matching [`regalloc.qz`](vm/lang/regalloc.qz#L247-L315) and [`verify.qz`](vm/bc/verify.qz#L343-L348)):
+In Wordcode's register VM, hardware bank registers **`r0..r7` are preserved across calls** except the registers explicitly overwritten to pass arguments and receive `r0` on return (matching `regalloc.qz` and [`verify.qz`](../../vm/bc/verify.qz#L343-L348)):
 - **`Q_CALL_S` / `Q_CALL` (`na` args):** unconditionally overwrites `r0` (even when `nw == 0`, since `BC_CALL_STATIC`/`BC_CALL_S` always clobber `r0`) plus arg registers `r0..r(na-1)` -> forbid **`((1u << na) - 1u) | 1u`** to every slot `s` in **`live_out[nid] \ def(nid)`**. (Additional results `k >= 1` are fetched from `g_vm.rets[k]` via `BC_GET_RET k`, not `r1..r7`.)
 - **Terminal ops (`Q_RET`, `Q_RET_PASS`, `Q_TAIL_S`, `Q_TAIL`):** `live_out[nid] == ∅` -> forbid **`0`** (arg moves at an early-exit `return` or `tail` never forbid `r0..r7` to enclosing loop variables).
 - **All other ops (including `Q_ITER`, hooks, `Q_PRINT`):** `Q_ITER` (`BC_ITER` / `GENERIC_ITER`) pops its container from the operand stack, pushes `step` back onto the stack, writes `st` into `g_vm.rets[1]`, and runs any `@iter` metamethod in a callee frame; other non-call ops target the operand stack (`t*`) or direct `r[home]` operands -> forbid **`0`**.
@@ -140,7 +140,7 @@ Every QIR slot `s` (`0 .. qir_nslots - 1`) is assigned one of three homes:
 
 ### Stage 2D: `qir_to_wordcode` Instruction Selection & Metadata Emission
 
-Lowering walks QIR pre-order (`nid = 0 .. nnodes - 1`) and emits into [`vm/bc/build.qz`](vm/bc/build.qz):
+Lowering walks QIR pre-order (`nid = 0 .. nnodes - 1`) and emits into [`vm/bc/build.qz`](../../vm/bc/build.qz):
 
 #### Structural Instruction Idioms & Peepholes
 1. **Compare + Branch Fusion (`Q_BIN(PRIM_LT..PRIM_NE)` followed by `Q_IF`):** when `n.dst` is only used as the condition of `nodes[nid + 1]` (`Q_IF`) and is dead after `Q_IF`, emit operands directly + comparison + `BC_JF` / `BC_JT` without materializing `n.dst` into a register or emitting dead stores.
@@ -156,13 +156,13 @@ Lowering walks QIR pre-order (`nid = 0 .. nnodes - 1`) and emits into [`vm/bc/bu
 4. **Loops, Blocks & Remaining Ops:**
    - **`Q_LOOP`:** bind `hdr_lbl` at loop start; on loop fall-through and `Q_CONT` jumps targeting this `Q_LOOP`, stamp **`LMARK_BACK`** (plus **`LMARK_COUNTED`** if `QLF_COUNTED` is set).
    - **`Q_BLOCK`:** bind `end_lbl` at block end (forward exits jump cleanly to `end_lbl`; falls through if not taken; emits **no back-edge mark**).
-   - Direct 1-to-1 emission onto existing [`vm/spec/bc_spec.qz`](vm/spec/bc_spec.qz) `BC_*` ops for `Q_GETG`, `Q_SETG`, `Q_GETU`, `Q_NEWCLO`, `Q_NEWOBJ`/`Q_NEWOBJ_S`, `Q_GETF`/`Q_SETF`, `Q_NEWGROW`/`Q_NEWGROW_S`, `Q_GETI`/`Q_SETI`/`Q_PUSH`, `Q_CHECK`/`Q_IS`, `Q_ITER` (+ optional `BC_GET_RET 1`), `Q_PUSH_NRETS`, `Q_HOLE`, `Q_PRINT`, and `Q_SCOPE` (`BC_SCOPE_ENTER` / `BC_SCOPE_EXIT` + exact `nscopes_unwind` exits before `Q_BREAK`/`Q_CONT`/`Q_RET`/`Q_RET_PASS`/`Q_TAIL*`).
+   - Direct 1-to-1 emission onto existing [`vm/spec/bc_spec.qz`](../../vm/spec/bc_spec.qz) `BC_*` ops for `Q_GETG`, `Q_SETG`, `Q_GETU`, `Q_NEWCLO`, `Q_NEWOBJ`/`Q_NEWOBJ_S`, `Q_GETF`/`Q_SETF`, `Q_NEWGROW`/`Q_NEWGROW_S`, `Q_GETI`/`Q_SETI`/`Q_PUSH`, `Q_CHECK`/`Q_IS`, `Q_ITER` (+ optional `BC_GET_RET 1`), `Q_PUSH_NRETS`, `Q_HOLE`, `Q_PRINT`, and `Q_SCOPE` (`BC_SCOPE_ENTER` / `BC_SCOPE_EXIT` + exact `nscopes_unwind` exits before `Q_BREAK`/`Q_CONT`/`Q_RET`/`Q_RET_PASS`/`Q_TAIL*`).
 
 ---
 
 ## 5. Exact Structural Metadata Contract (`Proto.lmark[]`)
 
-### 5.1 Minimal 3-Flag `Proto.lmark[pc]` Contract ([`vm/spec/abi.qz`](vm/spec/abi.qz))
+### 5.1 Minimal 3-Flag `Proto.lmark[pc]` Contract ([`vm/spec/abi.qz`](../../vm/spec/abi.qz))
 One byte-sized array per wordcode byte `pc` (no `ProtoLoop[]` table):
 
 | Flag | Value | Origin | Consumer Meaning |
@@ -197,20 +197,20 @@ Because Transition-1 PE (`vm/sym/`) runs by default and transforms loops through
 Execute as **one direct hard-yank architectural transition** (no intermediate throwaway milestones):
 
 1. **Remove Dual-ISA Executor/PE/JIT Code:**
-   - Delete [`vm/exec/qir_vm.qz`](vm/exec/qir_vm.qz), [`vm/jit/qir_ops.qz`](vm/jit/qir_ops.qz), `vm/sym/qir_pe.qz`, `vm/spec/qir_sem.qz`, runtime `qvm` selftests, and all `proto_is_qir` / `qpe` branches in `vm/jit/{emit,ops,rt,state}.qz`, `vm/sym/*`, `vm/exec/runtime.qz`, and `vm/main/quartz.qz` (`qir_vm` removed from `Makefile` `VM_MODS`).
-   - Strip runtime `Proto.{ir,args,nir,nargs_pool,qir_*}` fields from [`vm/spec/abi.qz`](vm/spec/abi.qz) and `vm/jit/qbin.qz`.
+   - Delete `vm/exec/qir_vm.qz`, `vm/jit/qir_ops.qz`, `vm/sym/qir_pe.qz`, `vm/spec/qir_sem.qz`, runtime `qvm` selftests, and all `proto_is_qir` / `qpe` branches in `vm/jit/{emit,ops,rt,state}.qz`, `vm/sym/*`, `vm/exec/runtime.qz`, and `vm/main/quartz.qz` (`qir_vm` removed from `Makefile` `VM_MODS`).
+   - Strip runtime `Proto.{ir,args,nir,nargs_pool,qir_*}` fields from [`vm/spec/abi.qz`](../../vm/spec/abi.qz) and `vm/jit/qbin.qz`.
 2. **Land Seam 1 (`vm/spec/qir_spec.qz`, `vm/qir/qir.qz`, `vm/lang/qir_gen.qz`):**
    - Add `Q_BLOCK`, unified `ctrl_depth` on `Q_BREAK`/`Q_CONT`, `QLocalDbg` tracking, compile-time-only `QBuilder` + `qir_verify`/`qir_liveness`, update `@while`/`@for`/`@if` to `Q_BLOCK`, and implement the fast/cold tail-`@if` split (`count_tail_ifs <= 4`).
 3. **Land Authoritative `Proto.lmark[]` Contract (`vm/spec/abi.qz`, `vm/bc/{build,verify}.qz`, `vm/jit/{emit,qbin}.qz`):**
    - Add `LMARK_COUNTED = 4` in `abi.qz`, guard `link_lmarks` in `build.qz` on `(it.lm & LMARK_BACK) != 0` and propagate `LMARK_COUNTED` to headers, update `verify.qz` to seed `verify_loops` from `LMARK_BACK` when `p.lmark != null` (keeping `t <= pc` fallback for `p.lmark == null`), serialize `lmark` in `qbin.qz`, and make `emit.qz` use `p.lmark[jmp_pc] & LMARK_BACK` authoritatively when `p.lmark != null`.
 4. **Land Seam 2 & Retire Legacy AST->Wordcode Frontend (`vm/lang/qir_lower.qz`, `vm/lang/{cg_fn,load,unit}.qz`):**
    - Implement `vm/lang/qir_lower.qz` (`qir_analyze` + exact `forbid[s]` + `HOME_STACK`/`qir_regalloc` + `qir_to_wordcode` + `LMARK_BACK`/`LMARK_COUNTED`/`LocalDbg` emission) as the **only** `.qz` compiler backend.
-   - Delete legacy `vm/lang/{codegen,cg_emit,cg_stage,regalloc}.qz`, keeping `.qasm` / `@micro` in `vm/bc/`, all `p.lmark == null` fallbacks in `verify.qz`/`sym`/`jit`, and [`vm/jit/loop.qz`](vm/jit/loop.qz) (the Version-Loop Compiler) intact.
+   - Delete legacy `vm/lang/{codegen,cg_emit,cg_stage,regalloc}.qz`, keeping `.qasm` / `@micro` in `vm/bc/`, all `p.lmark == null` fallbacks in `verify.qz`/`sym`/`jit`, and [`vm/jit/loop.qz`](../../vm/jit/loop.qz) (the Version-Loop Compiler) intact.
 5. **Regenerate, Build & Pass Full Verification Gate:**
    - Clean zero-warning build (`-Wall -Wextra -Werror -Wno-unused-function`).
    - Full `make -j$(nproc) test` (`1794 passed, 1 failed`: all `.qz` tests across all JIT/Tier-1/Stack/SBBV/PE-off/GC/check modes, `.qasm`, `.qbin`, `tests/pe/`, and `tests/check/` passed; only `tests/lsp/test_lsp.sh` line 156 failed and is intentionally deferred for a future QIR-based LSP redesign).
    - `./quartz qir-test` -> `qir selftest: all checks passed`; `make verify-fixpoint` -> `verify-fixpoint OK` (self-hosted bootstrap + `build/prelude.qbin` at `QBIN_VERSION = 4`).
-   - **Operand extension (`BC_EXT` chaining):** [`vm/spec/gen_headers.qz`](vm/spec/gen_headers.qz), [`vm/bc/build.qz`](vm/bc/build.qz), and [`vm/jit/qbin.qz`](vm/jit/qbin.qz) chain up to 3 `BC_EXT` prefix words (`0..3` prefixes, full `int32_t` range) while keeping 8/16-bit encodings unchanged, permanently eliminating `jump offset out of range` on large generated functions.
+   - **Operand extension (`BC_EXT` chaining):** [`vm/spec/gen_headers.qz`](../../vm/spec/gen_headers.qz), [`vm/bc/build.qz`](../../vm/bc/build.qz), and [`vm/jit/qbin.qz`](../../vm/jit/qbin.qz) chain up to 3 `BC_EXT` prefix words (`0..3` prefixes, full `int32_t` range) while keeping 8/16-bit encodings unchanged, permanently eliminating `jump offset out of range` on large generated functions.
    - **Relative A/B Performance Gate & Structural Gate (`examples/minilang_ast_jit.qz`, `examples/text_vtrace.qz`):**
      - Deterministic structural verification: `--emit-bc --no-pe` confirms `define q_fib:` and `define q_ack:` both have `0` locals (`PROLOGUE_0`), and `./quartz examples/text_vtrace.qz` preserves all 7 results with `[versions=70, fusions=18, flat=0]`.
      - 5-round interleaved A/B medians against saved pre-yank legacy baseline (`/home/cedric/.gemini/antigravity-cli/brain/061c2f0a-09df-4daf-88ad-25430f6ac713/scratch/quartz_base`):

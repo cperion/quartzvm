@@ -343,7 +343,7 @@ print (s:sub 0 5)                    -- "hello" (curried slice; `s:tail 6` for s
 print (s:find "quartz")              -- 13 (`s:find_from pos pat`, `s:replace pat rep`)
 ```
 
-Built-in OS namespaces and string surfaces are provided by the resident L1 prelude ([`vm/prelude/prelude.qz`](vm/prelude/prelude.qz), see [`vm/prelude/BOUNDARY.md`](vm/prelude/BOUNDARY.md)) over thin C `@core` leaves, using curried low-arity signatures and returning a pure-Quartz `Result` union (`@io.Ok v` / `@io.Err msg`):
+Built-in OS namespaces and string surfaces are provided by the resident L1 prelude ([`vm/prelude/prelude.qz`](../../vm/prelude/prelude.qz), see [`vm/prelude/BOUNDARY.md`](../../vm/prelude/BOUNDARY.md)) over thin C `@core` leaves, using curried low-arity signatures and returning a pure-Quartz `Result` union (`@io.Ok v` / `@io.Err msg`):
 - `@io`: `open path mode`, `popen cmd mode`, `exec cmd`, `read_file path`, `write_file path data`, `eprint msg`, `stdin`/`stdout`/`stderr`, `File` streams (`for line in f`, `lines`, `chunks`, `bytes`, `seek_from whence off`, `close` — using stateless virtualizable `Iter` tables safe to interleave concurrently on one handle)
 - `@fs`: `stat path`, `exists path`, `remove path`, `rename old new`, `mkdir path`, `listdir path`
 - `@sys`: `args`, `env name`, `cwd ()`, `clock ()`, `pid ()`, `exit [code]`
@@ -404,9 +404,9 @@ end
 
 ## 10. `meta`, `@` Hooks, `@micro`, `actor` & `extern`
 
-- **`meta`, `type` & `@` hooks:** `meta Name = def … end` (or anonymous `meta spec`) creates open/mutable metatables; `type Name = def … end` (or `type spec`) creates runtime-sealed (`OF_SEALED`), immutable, unshadowable metatables ([`GC.md §2.3`](GC.md#23-sealed-type-devirtualization-of_sealed-sa_scan_types)); calling `Name target` attaches it to a `table` or `grow` (enforcing `Name@check(Name, target)` first if `@check` is defined) and returns `target`. `x is type` checks whether `x` is a type (primitive, `union`, `meta`, `type`, or any table with `@check`), enabling checked generic constructors like `fun Option(T: type): type = …`. `meta.of x` returns `x`'s metatable (or `nil`, constant-folding in LBBV alongside `@.arity`); `meta.clear x` (or `meta nil x`) removes it. `x is Name` and `x: Name` check nominal `meta.of x == Name` (compiling to `GUARD_SHAPE` or folding statically in LBBV), or delegate to `Name@check(Name, x)` if `Name` defines `@check` (which LBBV inlines on hot `is` checks). Supported `@` hooks: `@add`, `@sub`, `@mul`, `@div`, `@mod`, `@band`, `@bor`, `@bxor`, `@shl`, `@shr`, `@bnot`, `@lt`, `@le`, `@gt`, `@ge`, `@eq`, `@ne`, `@neg`, `@not`, `@and`, `@or`, `@get`, `@set`, `@call`, `@concat`, `@str`, `@check`, `@iter`, `@named`, plus staging hooks (`§11`). Field/string-key reads follow 3-step lookup: (1) own field of `x`, (2) own non-`@` entry on `meta.of x`, (3) fallback `@get` (`fun @get(self, key)` or `@get = delegate_table`). Constant methods and hooks on constant metatables inline directly into the caller in QuartzVM.
-- **`@loadstring`, `@load`, `@loadfile`, `@env` & `lib/staged.qz`:** Lua-style runtime Quartz compilation (`@loadstring(src[, name[, env]])`, `@load(reader_or_str[, name[, env]])`, `@loadfile(path[, env])`) returning 0-arg closures compiled with `sa_pass` (plus Transition-1 PE via `sym_run_chunk` when PE is enabled via `--pe` / `lang_nope == 0`) and QuartzVM's unified LBBV JIT, plus `@env` (`@.env`) exposing the current lexical environment as a table (pass directly as `env` to `@loadstring`/`@load`/`@loadfile`). On top of `@loadstring`, [lib/staged.qz](lib/staged.qz) provides first-class staged Quartz (`staged fun`, `staged.text`, `staged.file`, `staged.jit`) from a single hygienic `.qz` emitter — Quartz's macro system in the same language (see [examples/micro_dsl.qz](examples/micro_dsl.qz)). Low-level binary `Proto` emission remains available via `@micro` (used by `lib/qasm.qz`).
-- **`actor` & `extern`:** concurrent OS-thread actors with isolated Immix heaps and deep-copied `WireVal` message passing, unified with declarative SysV C FFI (`extern libm "libm.so.6" = def hypot = fun (dbl, dbl): dbl end`) whose calls erase to direct unboxed `CALL_SYSV_*` / `CALL_CSTRUCT` machine calls, plus zero-copy `CStructMeta` views and dynamic `GK_CARRAY` struct arrays via [lib/ffi.qz](lib/ffi.qz) (including `:push` — `a:push [x = .., y = ..]` lowers inline via `UOP_CARRAY_PUSH_PTR` without allocating the table) (see [examples/actors.qz](examples/actors.qz)).
+- **`meta`, `type` & `@` hooks:** `meta Name = def … end` (or anonymous `meta spec`) creates open/mutable metatables; `type Name = def … end` (or `type spec`) creates runtime-sealed (`OF_SEALED`), immutable, unshadowable metatables ([`GC.md §2.3`](../architecture/GC.md#23-sealed-type-devirtualization-of_sealed-sa_scan_types)); calling `Name target` attaches it to a `table` or `grow` (enforcing `Name@check(Name, target)` first if `@check` is defined) and returns `target`. `x is type` checks whether `x` is a type (primitive, `union`, `meta`, `type`, or any table with `@check`), enabling checked generic constructors like `fun Option(T: type): type = …`. `meta.of x` returns `x`'s metatable (or `nil`, constant-folding in LBBV alongside `@.arity`); `meta.clear x` (or `meta nil x`) removes it. `x is Name` and `x: Name` check nominal `meta.of x == Name` (compiling to `GUARD_SHAPE` or folding statically in LBBV), or delegate to `Name@check(Name, x)` if `Name` defines `@check` (which LBBV inlines on hot `is` checks). Supported `@` hooks: `@add`, `@sub`, `@mul`, `@div`, `@mod`, `@band`, `@bor`, `@bxor`, `@shl`, `@shr`, `@bnot`, `@lt`, `@le`, `@gt`, `@ge`, `@eq`, `@ne`, `@neg`, `@not`, `@and`, `@or`, `@get`, `@set`, `@call`, `@concat`, `@str`, `@check`, `@iter`, `@named`, plus staging hooks (`§11`). Field/string-key reads follow 3-step lookup: (1) own field of `x`, (2) own non-`@` entry on `meta.of x`, (3) fallback `@get` (`fun @get(self, key)` or `@get = delegate_table`). Constant methods and hooks on constant metatables inline directly into the caller in QuartzVM.
+- **`@loadstring`, `@load`, `@loadfile`, `@env` & `lib/staged.qz`:** Lua-style runtime Quartz compilation (`@loadstring(src[, name[, env]])`, `@load(reader_or_str[, name[, env]])`, `@loadfile(path[, env])`) returning 0-arg closures compiled with `sa_pass` (plus Transition-1 PE via `sym_run_chunk` when PE is enabled via `--pe` / `lang_nope == 0`) and QuartzVM's unified LBBV JIT, plus `@env` (`@.env`) exposing the current lexical environment as a table (pass directly as `env` to `@loadstring`/`@load`/`@loadfile`). On top of `@loadstring`, [lib/staged.qz](../../lib/staged.qz) provides first-class staged Quartz (`staged fun`, `staged.text`, `staged.file`, `staged.jit`) from a single hygienic `.qz` emitter — Quartz's macro system in the same language (see [examples/micro_dsl.qz](../../examples/micro_dsl.qz)). Low-level binary `Proto` emission remains available via `@micro` (used by `lib/qasm.qz`).
+- **`actor` & `extern`:** concurrent OS-thread actors with isolated Immix heaps and deep-copied `WireVal` message passing, unified with declarative SysV C FFI (`extern libm "libm.so.6" = def hypot = fun (dbl, dbl): dbl end`) whose calls erase to direct unboxed `CALL_SYSV_*` / `CALL_CSTRUCT` machine calls, plus zero-copy `CStructMeta` views and dynamic `GK_CARRAY` struct arrays via [lib/ffi.qz](../../lib/ffi.qz) (including `:push` — `a:push [x = .., y = ..]` lowers inline via `UOP_CARRAY_PUSH_PTR` without allocating the table) (see [examples/actors.qz](../../examples/actors.qz)).
 
 ---
 
@@ -416,7 +416,7 @@ A value whose metatable defines staging hooks is **symbolic**: ordinary `if`, `f
 `let`, `x = e`, `return` and call statements on it call the hooks, so a code generator is written as
 plain Quartz and emits code; known values still compute (an `if` on a known value picks its branch at
 generation time). Hooks: `@if`, `@while`, `@for` (phases 0 begin, 1 else, 2 end, 3 return), `@not`, `@and`,
-`@or`, `@let`, `@assign`, `@discard`, `@sig` — see [SPEC.md §11](SPEC.md#11-quartz-language-qz-frontend--staged-metaprogramming) and `tests/t64_lang_staging.qz`:
+`@or`, `@let`, `@assign`, `@discard`, `@sig` — see [SPEC.md §11](../architecture/SPEC.md#11-quartz-language-qz-frontend--staged-metaprogramming) and `tests/t64_lang_staging.qz`:
 ```quartz
 fun body(x, n) =                    -- run with x, n symbolic, this emits C:
   let y = x + 1                     --   int y = (x + 1);
@@ -437,7 +437,7 @@ Otherwise generation stops with an error naming the variable. State that differs
 declared with a type word (`var int r = 0`, whose assignments emit code). The check covers assignments made
 directly in the construct, not in functions called from it, and not mutations of tables.
 
-`lib/c.qz` builds C on this ([SPEC.md §11](SPEC.md#11-quartz-language-qz-frontend--staged-metaprogramming), [DESIGN.md §11.1](DESIGN.md#111-staged-c-as-a-systems-language-libcqz--libc_arenaqz)):
+`lib/c.qz` builds C on this ([SPEC.md §11](../architecture/SPEC.md#11-quartz-language-qz-frontend--staged-metaprogramming), [DESIGN.md §11.1](DESIGN.md#111-staged-c-as-a-systems-language-libcqz--libc_arenaqz)):
 ```quartz
 import lib.c
 c.unit demo = do
@@ -458,7 +458,7 @@ demo:write "build"                           -- build/demo.c
 
 ## 12. Partial Evaluation, Frontend Adapters & Avoiding Slow Paths
 
-Transition 1 is the **symbolic stack VM** ([SPEC.md §7](SPEC.md#7-transition-1-scope-allocation--symbolic-stack-vm-partial-evaluation)): the stack VM's generated symbolic sibling (`ss_*`, from [`vm/gen/semantics.qz`](vm/gen/semantics.qz)) walks the plain-lowered wordcode in program order. One rule: **known code runs, unknown code is emitted.**
+Transition 1 is the **symbolic stack VM** ([SPEC.md §7](../architecture/SPEC.md#7-transition-1-scope-allocation--symbolic-stack-vm-partial-evaluation)): the stack VM's generated symbolic sibling (`ss_*`, from [`vm/gen/semantics.qz`](../../vm/gen/semantics.qz)) walks the plain-lowered wordcode in program order. One rule: **known code runs, unknown code is emitted.**
 
 - **Known values are ordinary `Val`s.** Pure operations whose inputs are all known execute at compile time and emit nothing; unknowns are `SYM_U`, and unescaped compile-time allocations are virtual `SYM_V` records.
 - **Reads, writes and calls on known objects run too** — field sets, `grow`s, and closures included. Only when unknown code touches a `SYM_V` object (global store, dynamic key, world effect, escaped return, cyclic self-capture) does PE materialize it (`NEWOBJ`/`SETF` at the escape point, or static `data`/`set.*` in `.qasm`).
@@ -508,7 +508,7 @@ what the compiler does:
 | Builtin | Claim | Effect |
 |---|---|---|
 | `@.freeze x` | `x` (a `grow`, string, or table) never changes | Writes trap from then on; constant-index reads, `.len`, and fields of `x` fold to constants |
-| `@.interpret(code, pc)` (or `@.interpret pc`) | This loop runs the program `code`, currently at `pc`; returns `pc` | Each `(code, pc)` gets its own compiled versions, so dispatch folds away; hot guest loops compile as version loops ([METATRACE.md](METATRACE.md)) |
+| `@.interpret(code, pc)` (or `@.interpret pc`) | This loop runs the program `code`, currently at `pc`; returns `pc` | Each `(code, pc)` gets its own compiled versions, so dispatch folds away; hot guest loops compile as version loops ([METATRACE.md](../history/METATRACE.md)) |
 | `@.stable x` | `x` rarely changes; returns `x` | Guarded once per value, then a constant in the specialized code; a wrong guess costs a guard miss, never correctness |
 
 ```quartz
@@ -526,7 +526,7 @@ end
 ```
 
 Only loops carrying `@.interpret` are compiled as version loops; plain loops stay in ordinary LBBV. See
-[VM_GUIDE.md](VM_GUIDE.md) for patterns (bytecode VMs, lexers, query plans, state machines).
+[VM_GUIDE.md](../guides/VM_GUIDE.md) for patterns (bytecode VMs, lexers, query plans, state machines).
 
 ### Slow-Path Traps to Avoid
 

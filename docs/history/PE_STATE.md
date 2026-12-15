@@ -1,6 +1,6 @@
 # PE State — Design
 
-> **Historical design note:** Describes the persistent-map state design for the former `vm/sym/` symbolic stack VM, now superseded by [QIR_PE.md](QIR_PE.md) (`vm/qir/pe.qz`).
+> **Historical design note:** Describes the persistent-map state design for the former `vm/sym/` symbolic stack VM, now superseded by [QIR_PE.md](../architecture/QIR_PE.md) (`vm/qir/pe.qz`).
 
 The former partial evaluator's state ([PE.md](PE.md) §6–§7): what it holds, how it is copied, compared and merged, and a
 representation whose cost follows what changed instead of how much is known. Status: historical (`vm/sym/` retired in favor of QIR PE).

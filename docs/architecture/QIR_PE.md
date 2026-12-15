@@ -1,6 +1,6 @@
 # QIR PE: compilation is partial evaluation under guards
 
-**Target architecture, not current implementation.** [The remediation plan](QIR_PE_REMEDIATION.md) owns the cutover and acceptance tests. This replaces Wordcode-level versioning and dual emission of tiles and QIR.
+**Target architecture, not current implementation.** [The remediation plan](../history/QIR_PE_REMEDIATION.md) owns the cutover and acceptance tests. This replaces Wordcode-level versioning and dual emission of tiles and QIR.
 
 > **One partial evaluator, applied twice per generation.** The second result is both the computation we execute and the computation we feed back to the first application. Every fusion goes through the whole chain, including fresh registerization.
 
@@ -43,7 +43,7 @@ Vnext          = V(compose(V₁, …, Vₙ), Fnext, Vprev)   same chain, larger 
 
 ## Write the machine semantics once
 
-A **micro-op is a named QIR computation with a precompiled native implementation**. Define its behavior once in QIR. A Wordcode handler composes these definitions. [semantics.qz](vm/gen/semantics.qz) generates the concrete implementations from that source; the same definitions are input to PE. Do not write a C template and then describe its meaning again for the optimizer.
+A **micro-op is a named QIR computation with a precompiled native implementation**. Define its behavior once in QIR. A Wordcode handler composes these definitions. [semantics.qz](../../vm/gen/semantics.qz) generates the concrete implementations from that source; the same definitions are input to PE. Do not write a C template and then describe its meaning again for the optimizer.
 
 ```text
                   guest QIR + checked assumptions
@@ -81,7 +81,7 @@ POP_R r2          r2 = stack[k]                       ┘
 
 If the temporary stack cells are private and dead, PE forwards through them. `add` still includes every required check and alternative. Knowing **where** `r0` lives does not prove **what** it contains. The right column names the remaining computation, not a promise of one tile. Raw arithmetic, checked guest arithmetic and overloaded addition have distinct meanings.
 
-The correspondence is by definition: one named micro-op, one QIR body. A body can contain several QIR operations. The [backend contract](QIR_PE_REMEDIATION.md#44-wordcode-handlers-are-qir-programs-m1) specifies how to preserve exact leaves and check the residual.
+The correspondence is by definition: one named micro-op, one QIR body. A body can contain several QIR operations. The [backend contract](../history/QIR_PE_REMEDIATION.md#44-wordcode-handlers-are-qir-programs-m1) specifies how to preserve exact leaves and check the residual.
 
 ## Registers are variables again
 
@@ -116,7 +116,7 @@ Stores remain wherever an external call, alias, safepoint root, or side exit can
 
 ## QIR is the semantic vocabulary
 
-`Q_BIN`, `Q_GETF`, `Q_CALL` and `Q_IF` name the computations. Associate executable definitions with the existing [QIR descriptors](vm/spec/qir_spec.qz) and reuse the ordered primitive rules. Generate two bindings, not a third optimizing machine.
+`Q_BIN`, `Q_GETF`, `Q_CALL` and `Q_IF` name the computations. Associate executable definitions with the existing [QIR descriptors](../../vm/spec/qir_spec.qz) and reuse the ordered primitive rules. Generate two bindings, not a third optimizing machine.
 
 ```text
                     QIR_OPS + primitive rules
@@ -140,11 +140,11 @@ if raw_int(x) then            if raw_int(x) then          test or miss
 else fallback(x)
 ```
 
-The first test proves the second. It does not prove that `x + 1` fits. PE preserves the overflow alternative. If `x` is instead proved exactly 3, PE can bind 4 before placement. Only the surviving computation goes through [the existing lowering](vm/qir/lower.qz): `ql_analyze`, `ql_regalloc`, parameter moves and Wordcode emission. No block-specific allocator.
+The first test proves the second. It does not prove that `x + 1` fits. PE preserves the overflow alternative. If `x` is instead proved exactly 3, PE can bind 4 before placement. Only the surviving computation goes through [the existing lowering](../../vm/qir/lower.qz): `ql_analyze`, `ql_regalloc`, parameter moves and Wordcode emission. No block-specific allocator.
 
 ## What LBBV schedules
 
-[VTrace](lib/vtrace.qz) is the precedent. The motivating observation was that some guests written on VTrace ran faster than handwritten Quartz. That suggested giving Quartz itself the same opportunity to recompile a larger computation. It is not a performance result for this target.
+[VTrace](../../lib/vtrace.qz) is the precedent. The motivating observation was that some guests written on VTrace ran faster than handwritten Quartz. That suggested giving Quartz itself the same opportunity to recompile a larger computation. It is not a performance result for this target.
 
 ```text
                          VTrace                     QuartzVM
@@ -325,7 +325,7 @@ C   return_to_loop(t.x)                     return_to_loop(y)
 
 `return_to_loop` denotes the same loop-carried transfer on both sides. A describes an identity, B updates its symbolic field, and C consumes only that field. No runtime table is demanded. The addition keeps its normal overflow and error behavior. If an exit exposes `t`, materialize it there when legal; if an opaque call can mutate it, preserve the call and reload as required.
 
-If block PE already removed that allocation, this example offers no further win. Compare against **the same LBBV with region PE disabled**, not an interpreter. Count the work removed and the cost of getting there. See the [performance experiment](QIR_PE_REMEDIATION.md#why-recompile-a-fallthrough-path).
+If block PE already removed that allocation, this example offers no further win. Compare against **the same LBBV with region PE disabled**, not an interpreter. Count the work removed and the cost of getting there. See the [performance experiment](../history/QIR_PE_REMEDIATION.md#why-recompile-a-fallthrough-path).
 
 ### A real object can have symbolic contents
 
@@ -344,4 +344,4 @@ This is the same reasoning that removed the temporary stack traffic in the handl
 
 No semantic Wordcode LBBV, parallel `VVal` evaluator, tile-to-QIR recorder, symbolic execution of `RecOp[]`, hidden PE context, `fuse_mode`, permanent fused-proto veto or second recording lap. Keep live edge bindings, continuations, scope ownership, roots, cache validity and failure paths.
 
-**Acceptance:** start with standalone `.qasm` and no frontend QIR. Show that interpreter PE produces the version bodies. Compose those bodies, eliminate a previous placement transfer, reallocate, run interpreter PE again and execute the result. Repeat from that result. Check both guard outcomes and the [post-peel transfer](QIR_PE_REMEDIATION.md#82-first-closure-and-the-pre-jump-transfer-c1).
+**Acceptance:** start with standalone `.qasm` and no frontend QIR. Show that interpreter PE produces the version bodies. Compose those bodies, eliminate a previous placement transfer, reallocate, run interpreter PE again and execute the result. Repeat from that result. Check both guard outcomes and the [post-peel transfer](../history/QIR_PE_REMEDIATION.md#82-first-closure-and-the-pre-jump-transfer-c1).

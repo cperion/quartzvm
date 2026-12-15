@@ -1,0 +1,46 @@
+# QuartzVM & Quartz Documentation
+
+QuartzVM is built around **one partial evaluator over QIR** (`vm/qir/pe.qz`), **one intermediate placement representation** (Stack Wordcode, lowered by `vm/qir/lower.qz`), **one versioning engine** (LBBV — lazy for JIT, eager for `.qbin` AOT), and **one copy-and-patch micro-op backend** generated from a single semantic source (`vm/gen/semantics.qz`).
+
+```text
+          ┌──────────── QIR ◄───────────────────────┐
+          ▼                                         │
+     Guarded PE (`vm/qir/pe.qz`)                    │
+          ▼                                         │
+     Registerization (`vm/qir/lower.qz`)            │
+          ▼                                         │
+       Wordcode (`.qasm` / `.qbin` boundary)        │
+          ▼                                         │
+   LBBV (`vm/jit/`) — lazy (JIT) or eager (AOT)     │
+          ▼                                         │
+   Copy-and-Patch Micro-ops (Tier 0 / Tier 1)       │
+          ▼                                         │
+   Version Cycle Closure ──► `L(W)` (`wc_pe.qz`) ───┘
+```
+
+---
+
+## Architecture
+
+- **[QIR_PE.md](architecture/QIR_PE.md)** — The complete recursive architecture: unified `QIR -> QIR` partial evaluation, Wordcode as a temporary registerization/placement boundary, `L(W)` Wordcode interpreter specialization, guarded multi-generation cycle composition, and dual-branch (`if guards then NEW else OLD`) specialization.
+- **[QIR.md](architecture/QIR.md)** — QIR instruction set, SSA/slot representation, symbolic heap (`Constant | Dynamic | Ref`), analysis, and lowering to Wordcode.
+- **[SPEC.md](architecture/SPEC.md)** — Normative QuartzVM & Quartz architecture specification (value representation, ABI, Wordcode opcodes, micro-op templates, and execution tiers).
+- **[GC.md](architecture/GC.md)** — Per-actor Immix mark-region collector and static `S0`/`S1` lexical scope-stack escape analysis & destination specialization.
+
+## Language
+
+- **[SYNTAX.md](language/SYNTAX.md)** — Complete Quartz language reference (grammar, currying, metatables & `@` staging hooks, types, `grow`, actors, FFI, and PE fast-path patterns).
+- **[DESIGN.md](language/DESIGN.md)** — Idiomatic Quartz style guide (vocabularies, `..` spread, activities, `defer`/outcomes, DSLs, PE/LBBV-friendly design, and anti-patterns).
+
+## Guides & Subsystems
+
+- **[VM_GUIDE.md](guides/VM_GUIDE.md)** — *"Everything Is a VM with a `pc`"*: building metatraced interpreters, parsers, pipelines, and state machines with `@.freeze`, `@.interpret`, and `@.stable` (companion: [`examples/metatrace.qz`](../examples/metatrace.qz)).
+- **[VTRACE_GUIDE.md](guides/VTRACE_GUIDE.md)** — Pure-Quartz Version-Cycle Tracing (`lib/vtrace.qz` + `lib/vtrace_ast.qz` → `@.loadstring`) for virtual-stack VMs, recursive parsers, and custom abstract semantics.
+- **[CODEC.md](guides/CODEC.md)** — Schema-driven binary codec (`lib/codec.qz`) built on `@.freeze` + `@.interpret`.
+- **[TUI.md](guides/TUI.md)** — Terminal UI library & inspector notes.
+- **[immdb/IMMDB.md](../immdb/IMMDB.md)** — Persistent Immix-on-mmap B+Tree KV database (`lib/immdb.qz`).
+- **[vm/prelude/BOUNDARY.md](../vm/prelude/BOUNDARY.md)** — C / Quartz runtime boundary (L0 `@core` leaves vs. L1 PE-staged resident prelude).
+
+## Historical Design Notes
+
+- **[history/README.md](history/README.md)** — Superseded and completed design documents kept for architectural provenance (early symbolic stack VM PE, 2-phase SBBV, Backward-Residual LBBV, and the completed QIR PE remediation plan).

@@ -2,16 +2,16 @@
 
 QuartzVM does **not** require a staging DSL, a user-space stencil compiler, or a separate tracing JIT to turn an interpreter into compiled machine code. You write an ordinary flat loop in plain Quartz and mark the parts that are static per trace (`code`, `pc`, or config) with three built-ins: **`@.freeze`**, **`@.interpret`**, and **`@.stable`**.
 
-QuartzVM's **Backward-Residual Loop Compiler** ([vm/jit/loop.qz](vm/jit/loop.qz), designed in [BACKWARD_RESIDUAL_LBBV.md](BACKWARD_RESIDUAL_LBBV.md)) keeps forward LBBV lean (`LOC_FP` locals + `KField` shape-fact cache + loop-gated `RecOp` capture) and compiles hot closed interpreter loops by analyzing the already-emitted `RecOp` DAG: promoting hot frame slots (`lc.home`) and single-base-per-kind constant-indexed `grow` elements (`LHeap`) into host GPRs/XMMs, hoisting invariant guards (`VGUARD_BOUNDS_K` + type/shape guards) and invariant pure ops into a zero-deopt preheader (`bail -> v0.code`), eliminating dead stores and copies via backward demand, and running the exact same micro-op stream on **both** Tier 0 (`--jit`) and Tier 1 (`--tier=interp` / `--interp`).
+QuartzVM's **Unified QIR Partial Evaluator + `L(W)` Cycle Composer** ([vm/qir/pe.qz](../../vm/qir/pe.qz) + [vm/qir/wc_pe.qz](../../vm/qir/wc_pe.qz), designed in [QIR_PE.md](../architecture/QIR_PE.md)) keeps forward LBBV lean and compiles hot closed version cycles by lifting the cycle back through QIR PE (`if guards then NEW else OLD`): scalar-replacing non-escaping objects, folding `@.freeze` reads and sealed-type method dispatch, propagating symbolic memory/facts across loop boundaries, re-registerizing into fresh Wordcode, and running the exact same micro-op stream on **both** Tier 0 (`--jit`) and Tier 1 (`--tier=interp` / `--interp`).
 
 > **Companion files**
-> - **[examples/metatrace.qz](examples/metatrace.qz)** — Runnable 5-chapter tour (Bytecode VM, DFA Lexer, Query Pipeline, Frame FSM, Decision Tree): `./quartz examples/metatrace.qz` / `./quartz --tier=interp examples/metatrace.qz`
-> - **[examples/wasm.qz](examples/wasm.qz)** & **[lib/wasm.qz](lib/wasm.qz)** — Complete WebAssembly VM (`i32`/`f64`, linear memory, `br_table`, globals, in-loop guest call stack; up to `23.7×` over baseline interpreter)
-> - **[examples/lua55_meta.qz](examples/lua55_meta.qz)** — Complete Lua 5.5.1 `.luac` bytecode VM (`@.freeze` + `@.interpret` + `@.stable`, green trace-inlining, in-loop guest call stack)
-> - **[examples/csv2json.qz](examples/csv2json.qz)** — RFC 4180 CSV → JSON converter designed from the JIT hooks outward as a 4-opcode schema bytecode VM (`~100 MB/s`)
-> - **[lib/qpeg.qz](lib/qpeg.qz)** & **[examples/qpeg.qz](examples/qpeg.qz)** — Real-world LPeg-style parser VM built purely on `@.freeze` + `@.interpret`
-> - **[VTRACE_GUIDE.md](VTRACE_GUIDE.md)** & **[lib/vtrace.qz](lib/vtrace.qz)** — Companion pure-Quartz **Version-Cycle Tracer** (`lib.vtrace` -> `@.loadstring`) for virtual-stack VMs, recursive parsers on the native call stack, and custom `fact`-driven specialization
-> - **[METATRACE.md](METATRACE.md)** & **[BACKWARD_RESIDUAL_LBBV.md](BACKWARD_RESIDUAL_LBBV.md)** — Historical notes on Backward-Residual Loop Compilation (`vm/jit/loop.qz`), superseded by unified QIR PE + `L(W)` guarded cycle composition ([QIR_PE.md](QIR_PE.md)).
+> - **[examples/metatrace.qz](../../examples/metatrace.qz)** — Runnable 5-chapter tour (Bytecode VM, DFA Lexer, Query Pipeline, Frame FSM, Decision Tree): `./quartz examples/metatrace.qz` / `./quartz --tier=interp examples/metatrace.qz`
+> - **[examples/wasm.qz](../../examples/wasm.qz)** & **[lib/wasm.qz](../../lib/wasm.qz)** — Complete WebAssembly VM (`i32`/`f64`, linear memory, `br_table`, globals, in-loop guest call stack; up to `23.7×` over baseline interpreter)
+> - **[examples/lua55_meta.qz](../../examples/lua55_meta.qz)** — Complete Lua 5.5.1 `.luac` bytecode VM (`@.freeze` + `@.interpret` + `@.stable`, green trace-inlining, in-loop guest call stack)
+> - **[examples/csv2json.qz](../../examples/csv2json.qz)** — RFC 4180 CSV → JSON converter designed from the JIT hooks outward as a 4-opcode schema bytecode VM (`~100 MB/s`)
+> - **[lib/qpeg.qz](../../lib/qpeg.qz)** & **[examples/qpeg.qz](../../examples/qpeg.qz)** — Real-world LPeg-style parser VM built purely on `@.freeze` + `@.interpret`
+> - **[VTRACE_GUIDE.md](VTRACE_GUIDE.md)** & **[lib/vtrace.qz](../../lib/vtrace.qz)** — Companion pure-Quartz **Version-Cycle Tracer** (`lib.vtrace` -> `@.loadstring`) for virtual-stack VMs, recursive parsers on the native call stack, and custom `fact`-driven specialization
+> - **[QIR_PE.md](../architecture/QIR_PE.md)** — Full architectural reference for unified QIR PE and `L(W)` guarded cycle composition (historical predecessors: [METATRACE.md](../history/METATRACE.md), [BACKWARD_RESIDUAL_LBBV.md](../history/BACKWARD_RESIDUAL_LBBV.md)).
 
 ---
 
@@ -45,13 +45,12 @@ end
 
 1. **Green propagation (`VF_GREEN`):** Both `proto` and `pc` retain `LOC_CONST | VF_GREEN` across host loop backedges (whereas ordinary loop variables generalize to registers/stack slots at loop headers).
 2. **Pure Partial Evaluation (PE) folding:** Because `proto` is `@.freeze` and `pc` is `LOC_CONST`, `proto.code[pc]`, operands, constant-pool loads `proto.ks[...]`, and the entire `if op == ... else if ...` dispatch ladder fold away to **0 micro-ops**. Only the body of that single guest opcode remains.
-3. **Backward-Residual Loop Compilation (`LOOP_THRESH_GREEN = 8`):** Forward LBBV stays lean (`LOC_FP` locals) while recording pre-fusion `RecOp`s on `VEntry`s for code carrying a green value. Only loops marked by `@.interpret` are compiled this way; plain Quartz loops stay in ordinary LBBV. Once a loop header's shared counter reaches threshold, [`vm/jit/loop.qz`](vm/jit/loop.qz) walks $\mathcal{G}(v_0) = \text{Reach}_{\text{fwd}}(v_0) \cap \text{Reach}_{\text{bwd}}(v_0)$, runs `LVal` value numbering, backward demand dead-store elimination, and register home packing, and emits `[Preheader -> Loop Body -> Cold Exit Trampolines]` attached directly to `v0.cycle_code` (without overwriting `v0.code` for cold callers):
+3. **Guarded Cycle Composition via Unified QIR PE (`vm/qir/wc_pe.qz`):** Forward LBBV stays lean (zero hotness counters — version-cycle edges use one-shot `SK_REVISIT` stubs). When a version cycle closes on a loop header or recursive entry, [`vm/qir/wc_pe.qz`](../../vm/qir/wc_pe.qz) feeds the cycle back through the exact same `QIR -> QIR` partial evaluator (`vm/qir/pe.qz`) in dual-branch form (`if guards then NEW else OLD`), re-registerizes via `vm/qir/lower.qz`, and attaches the compiled residual directly to `v0.cycle_code` (without overwriting `v0.code` for cold callers):
    - **Direct hardware branches** across consecutive guest instructions and internal diamonds (zero dispatch tax, zero deoptimizer, zero-deopt off-cycle LBBV exits).
-   - **Frame-slot homes (`lc.home`) & single-base-per-kind constant-indexed `grow` homes (`LHeap`):** Hot frame slots and constant-indexed `grow` elements are homed directly in GPRs/XMMs across the loop (collapsing temporary save/restore copies, hoisting bounds/kind checks to the preheader, forwarding `LOAD_FP`/`GROW_GET` via `LA_FWD`, and flushing dirty homes only on cold exit/bail trampolines).
-   - **Loop-scoped non-escape (QIR PE):** Non-escaping per-iteration table/closure allocations are scalar-replaced by QIR PE (`QPeVObj`) and materialized lazily only when escaping to heap or cold exits.
-   - **Unified AVX2+FMA vectorization:** Straight-line counted loops in plain JIT code (`loop_try_vec_plain`), metatraced `@.interpret` loops (`loop_compile`), and `--sbbv` / QBIN (`loop_try_vec_sbbv`) all share the single [`vm/jit/vec.qz`](vm/jit/vec.qz) (`vec_try_emit_loop`) backend consuming `RecOp` + `LoopCtx`.
+   - **Fresh registerization & symbolic memory promotion:** Hot frame slots, constant-indexed `grow` reads, and non-escaping table/closure allocations (`QPeVObj`) are simplified by QIR PE and re-registerized cleanly into host GPRs/XMMs.
+   - **Unified AVX2+FMA vectorization:** Straight-line counted loops in plain JIT code (`loop_try_vec_plain`) and metatraced loops share the single [`vm/jit/vec.qz`](../../vm/jit/vec.qz) (`vec_try_emit_loop`) backend.
 4. **Chained `GuardTree(GT_VAL)` for dynamic targets:** When `pc` comes from memory (`RETURN`, backtrack pop, indirect branch) or multiple frozen programs share one loop, LBBV builds an adaptive bit-splitting `GuardTree` (`TEST_VAL_BIT`) routing dynamic values straight back into specialized green versions.
-5. **Default `--pe` compatibility:** QIR PE ([vm/qir/pe.qz](vm/qir/pe.qz)) and `L(W)` cycle composition ([vm/qir/wc_pe.qz](vm/qir/wc_pe.qz)) cooperate directly with `@.interpret` loops under `--pe`.
+5. **Default `--pe` & Eager LBBV AOT compatibility:** QIR PE ([vm/qir/pe.qz](../../vm/qir/pe.qz)), Wordcode `L(W)` cycle composition ([vm/qir/wc_pe.qz](../../vm/qir/wc_pe.qz)), and Eager LBBV `.qbin` AOT ([vm/jit/sbbv.qz](../../vm/jit/sbbv.qz)) all share the same versioning engine and cooperate directly with `@.interpret` loops.
 
 ---
 
@@ -59,7 +58,7 @@ end
 
 Do not write an imperative loop with extra bookkeeping flags and try to plug `@.freeze` / `@.interpret` in afterwards. Ask: **"What minimal frozen program describes this problem, and what 1–2 variables make a small cyclic `pc`?"**
 
-### Case Study: CSV → JSON as a 4-Opcode Bytecode VM ([examples/csv2json.qz](examples/csv2json.qz))
+### Case Study: CSV → JSON as a 4-Opcode Bytecode VM ([examples/csv2json.qz](../../examples/csv2json.qz))
 
 An imperative CSV reader carries mutable `col`, `ncols`, `rows`, `line`, `if col == 0`, `if rows == 0`, and trailing-comma-at-EOF checks on every field.
 
@@ -98,7 +97,7 @@ end
 
 ## 4. Observed Performance
 
-### WebAssembly Bytecode VM ([lib/wasm.qz](lib/wasm.qz) & [examples/wasm.qz](examples/wasm.qz))
+### WebAssembly Bytecode VM ([lib/wasm.qz](../../lib/wasm.qz) & [examples/wasm.qz](../../examples/wasm.qz))
 
 Decodes `.wasm` modules, lowers structured stack code into flat stride-4 register bytecode over `ri: grow.i32` / `rf: grow.f64`, freezes the module (`@.freeze`), and runs a single `exec_wasm` loop with `@.interpret(fn, pc)` and an in-loop guest call stack (`7` PE loops, `41 bounds + 221 ovf elided`, `0` GC collections on the showcase suite):
 
@@ -110,7 +109,7 @@ Decodes `.wasm` modules, lowers structured stack code into flat stride-4 registe
 | `fib(28)` (`317811`) | `134.5 ms` | `45.5 ms` | **`46.3 ms`** | **2.9×** |
 | `state_vm(100000)` (`461228720`) | `91.9 ms` | `17.5 ms` | **`14.9 ms`** | **6.1×** |
 
-### Full Language VM: Lua 5.5.1 `.luac` Interpreter ([examples/lua55_meta.qz](examples/lua55_meta.qz))
+### Full Language VM: Lua 5.5.1 `.luac` Interpreter ([examples/lua55_meta.qz](../../examples/lua55_meta.qz))
 
 Pure Quartz bytecode VM decoding official Lua 5.5.1 `.luac` chunks with `@.freeze` + `@.interpret` + `@.stable`, running 5 pinned registers (`reg0..reg4`), 1-level green trace-inlining, and an explicit in-loop guest call stack (`--no-pe --time`, best of 5 VM time) — beating official C Lua 5.5.1 across **all 6** benchmarks and showing where Version Cycles pay off (`--no-cycle` vs default on the same build):
 
@@ -134,7 +133,7 @@ Pure Quartz bytecode VM decoding official Lua 5.5.1 `.luac` chunks with `@.freez
 | **Quartz `--tier=interp` (`@.freeze` + `@.interpret`)** | **108.0 ms** | **167 M ops/s** | **5.04×** (2.8× LuaJIT JIT, 6.1× LuaJIT `-joff`) |
 | Quartz `--tier=interp` (baseline, no hints) | 544.0 ms | 33 M ops/s | 1.0× |
 
-### LPeg-style PEG Parser VM ([lib/qpeg.qz](lib/qpeg.qz) on [examples/qpeg.qz](examples/qpeg.qz), 124 PEG ops on 11 KB JSON)
+### LPeg-style PEG Parser VM ([lib/qpeg.qz](../../lib/qpeg.qz) on [examples/qpeg.qz](../../examples/qpeg.qz), 124 PEG ops on 11 KB JSON)
 
 - **Tier 0 (`--jit`):** `23.6 ms` cold, **`1.0 ms` warm JSON parse** (`114.5×` `qpeg.interpret`), **`0.2 ms` JSON validator (~46.4 MB/s)**.
 - **Tier 1 (`--tier=interp`):** **`2.5 ms` warm JSON parse** (`50.0×` `qpeg.interpret`), **`0.9 ms` JSON validator (~12.0 MB/s)**.
@@ -143,11 +142,11 @@ Pure Quartz bytecode VM decoding official Lua 5.5.1 `.luac` chunks with `@.freez
 
 ## 5. Five Structural Patterns ("Everything Is a VM with a `pc`")
 
-All five patterns live as runnable, self-verifying code in **[examples/metatrace.qz](examples/metatrace.qz)**:
+All five patterns live as runnable, self-verifying code in **[examples/metatrace.qz](../../examples/metatrace.qz)**:
 
 1. **Bytecode Interpreter (`pc` = flat `grow.i32` offset):** Freeze `code`, loop on `pc = @.interpret(code, pc)` with pre-scaled targets (`pc + 4`).
 2. **DFA Lexer / Backtracking Parser (`pc` = state / grammar PC):** Freeze transition tables or PEG ops and merge on `(dfa, pc)`; even `RET` / backtrack stack pops re-enter green states via `GuardTree`.
-3. **Data-Driven Query Pipeline (`pc` = plan step) / Schema Compiler ([examples/csv2json.qz](examples/csv2json.qz)):** Compile the header/query plan into frozen opcodes and reset `pc` at end-of-row.
+3. **Data-Driven Query Pipeline (`pc` = plan step) / Schema Compiler ([examples/csv2json.qz](../../examples/csv2json.qz)):** Compile the header/query plan into frozen opcodes and reset `pc` at end-of-row.
 4. **Protocol / Binary Frame State Machine (`pc` = state enum):** Even 1-arg `@.interpret st` turns a frame decoder (`P_TAG`, `P_SUM`, `P_XOR`) into specialized state handlers jumping directly to each other until EOF.
 5. **Decision Trees & Config Routing (`pc` = node index + `@.stable`):** Freeze `[feat, thresh, left, right]` and add `let scale = @.stable scale_arg` outside the loop.
 
@@ -160,11 +159,11 @@ All five patterns live as runnable, self-verifying code in **[examples/metatrace
 2. **Tag green state *before* `for true do` and on jump targets.**
    Write `var proto = @.interpret proto_in` and `var pc = @.interpret pc_in` before entering `for true do`, and re-tag indirect jump targets loaded from memory (`pc = @.interpret (p.arg[pc])`). Pre-loop and indirect-target tagging preserves `VF_GREEN`, preventing `GUARD_EQ_K` inside the cycle and allowing `loop_edge_can_tick_from` to close cycles through green `leader != 2` VM merges as well as bytecode loop headers.
 3. **Green return continuations fold calls straight into the caller's cycle.**
-   To trace-inline helper calls (like [`examples/lua55_meta.qz`](examples/lua55_meta.qz)), keep `var ret_proto = @.interpret nil`, `var ret_pc = @.interpret (-1)`, `var ret_a = @.interpret (-1)` plus save locals `s0..s4`. On a leaf call, save caller locals, set `ret_*`, and jump to `(sub_p, @.interpret 0)`; on return, restore `s0..s4`, reset `ret_*` via `@.interpret`, and clear `s0..s4 = nil`. Materialize the virtual frame lazily **only** on cold exits (`ret_pc >= 0` folds away at PE time).
-4. **Keep hot register arrays clean (constant indices auto-promote via `LHeap`).**
-   Inside hot loops, constant-indexed `grow.i32`/`grow.f64`/`grow.u8`/`grow.val` elements on one invariant base per element kind auto-promote into hardware GPRs/XMMs (`LHeap` with preheader `VGUARD_BOUNDS_K`), dropping cleanly on dynamic indices or multiple bases and flushing only in cold exit/bail trampolines.
+   To trace-inline helper calls (like [`examples/lua55_meta.qz`](../../examples/lua55_meta.qz)), keep `var ret_proto = @.interpret nil`, `var ret_pc = @.interpret (-1)`, `var ret_a = @.interpret (-1)` plus save locals `s0..s4`. On a leaf call, save caller locals, set `ret_*`, and jump to `(sub_p, @.interpret 0)`; on return, restore `s0..s4`, reset `ret_*` via `@.interpret`, and clear `s0..s4 = nil`. Materialize the virtual frame lazily **only** on cold exits (`ret_pc >= 0` folds away at PE time).
+4. **Keep hot register arrays clean (constant indices simplify under QIR PE).**
+   Inside hot loops, constant-indexed `grow.i32`/`grow.f64`/`grow.u8`/`grow.val` elements on invariant bases simplify cleanly during guarded QIR PE cycle composition and re-registerize into host GPRs/XMMs.
 5. **Run metatraced VMs with default `--pe`.**
-   Unified QIR PE ([vm/qir/pe.qz](vm/qir/pe.qz)) and Wordcode `L(W)` cycle composition ([vm/qir/wc_pe.qz](vm/qir/wc_pe.qz)) handle `@.interpret` functions directly alongside dense VM helpers.
+   Unified QIR PE ([vm/qir/pe.qz](../../vm/qir/pe.qz)) and Wordcode `L(W)` cycle composition ([vm/qir/wc_pe.qz](../../vm/qir/wc_pe.qz)) handle `@.interpret` functions directly alongside dense VM helpers.
 6. **Keep `pc`, `pos`, and accumulators as plain uncaptured locals.**
    Never capture `pc` or loop counters in inner nested closures (`fun do_fail () = ... pc = ...`); captured variables heap-box into upvalues and block `VF_GREEN` folding and `LOC_REG` promotion. Keep cold error paths as top-level helpers taking arguments.
 7. **Pack instructions into flat frozen `grow.i32` / `grow.val` + pre-baked frozen strings/tables.**
@@ -183,16 +182,16 @@ All five patterns live as runnable, self-verifying code in **[examples/metatrace
 
 ---
 
-## 7. Metatracing vs. Version-Cycle Tracing ([lib/vtrace.qz](lib/vtrace.qz)) vs. Staging ([lib/staged.qz](lib/staged.qz))
+## 7. Metatracing vs. Version-Cycle Tracing ([lib/vtrace.qz](../../lib/vtrace.qz)) vs. Staging ([lib/staged.qz](../../lib/staged.qz))
 
 Metatracing, version-cycle tracing, and `loadstring` staging complement each other (see **[VTRACE_GUIDE.md §6](VTRACE_GUIDE.md#6-choosing-between-libvtrace-interpret-metatracing-and-libstaged)** for full side-by-side blueprints):
 
 | Approach | What it eliminates | Cold compile cost | Measured payoff | Use it when… |
 | --- | --- | ---: | --- | --- |
-| **Plain Quartz (LBBV + QIR PE)** | Type checks, shape checks, boxing, sealed-type method dispatch, local non-escape allocs | ~0 ms | Baseline (AWFY `1.60×` JIT / `1.64×` AOT vs LuaJIT, `1.47×` / `1.50×` vs Node at scale 10) | Regular application code and polymorphic object graphs. |
+| **Plain Quartz (LBBV + QIR PE)** | Type checks, shape checks, boxing, sealed-type method dispatch, local non-escape allocs | ~0 ms | Baseline (AWFY `1.69×` JIT / `1.74×` AOT vs LuaJIT, `1.46×` / `1.50×` vs Node at scale 10) | Regular application code and polymorphic object graphs. |
 | **Metatracing** (`@.freeze` + `@.interpret` + `@.stable`) | **Interpreter dispatch**, `@.freeze` table closures & plan lookups, guarded QIR PE cycle fusion, dead stores/copies | ~1–11 ms | **5–93×** (`wasm`, `lua55_meta`, `metatrace`, `csv2json` ~100 MB/s, `codec`) | Production VM/FSM/parser needing sub-10 ms warmup, `--tier=interp`, or `.qbin` AOT / standalone `qvm`. |
-| **Version-Cycle Tracing** ([lib/vtrace.qz](lib/vtrace.qz) -> `@.loadstring`) | Dispatch, **virtual stacks (`sp`/`rp`, `bt`/`cs`)**, `pack_flat`/`F_*` opcodes, type tags (`v.guard`), nested loops & DAGs | 20–250 ms | **1.0× native Quartz** (`forth_vtrace` `54.8 ms` sieve vs `79.9 ms` `forth_direct`; `qpeg_vtrace` `229 MB/s` JSON validator) | Pure-Quartz JITs, stack languages, recursive parsers (`entry_cell_with` + `fuse_entry`), or custom abstract semantics with zero C/VM hooks ([VTRACE_GUIDE.md](VTRACE_GUIDE.md)). |
-| **Staging** (`loadstring` / [lib/staged.qz](lib/staged.qz)) | **AoS→SoA layout reshaping** & multi-stage compile-time code specialization | 10–50 ms (parse + lower + PE) | **30–75×** (`Q1` 1.7 ms vs 9.0 ms meta; `Q2–Q4` 1.8–4.5 ms vs 108–133 ms meta) | Hot queries need AoS→SoA memory reorganization or bespoke multi-kernel fusion across long-running datasets. |
+| **Version-Cycle Tracing** ([lib/vtrace.qz](../../lib/vtrace.qz) -> `@.loadstring`) | Dispatch, **virtual stacks (`sp`/`rp`, `bt`/`cs`)**, `pack_flat`/`F_*` opcodes, type tags (`v.guard`), nested loops & DAGs | 20–250 ms | **1.0× native Quartz** (`forth_vtrace` `54.8 ms` sieve vs `79.9 ms` `forth_direct`; `qpeg_vtrace` `229 MB/s` JSON validator) | Pure-Quartz JITs, stack languages, recursive parsers (`entry_cell_with` + `fuse_entry`), or custom abstract semantics with zero C/VM hooks ([VTRACE_GUIDE.md](VTRACE_GUIDE.md)). |
+| **Staging** (`loadstring` / [lib/staged.qz](../../lib/staged.qz)) | **AoS→SoA layout reshaping** & multi-stage compile-time code specialization | 10–50 ms (parse + lower + PE) | **30–75×** (`Q1` 1.7 ms vs 9.0 ms meta; `Q2–Q4` 1.8–4.5 ms vs 108–133 ms meta) | Hot queries need AoS→SoA memory reorganization or bespoke multi-kernel fusion across long-running datasets. |
 
 **Rule of thumb:**
 - Use **metatracing** (`@.freeze` + `@.interpret`) when *"my program is an interpreter, parser, state machine, or pipeline that should also run fast in `--tier=interp` or `.qbin` AOT with tiny warmup."*

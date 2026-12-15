@@ -1,8 +1,8 @@
 # Partial evaluation: the symbolic sibling of each VM
 
-> **Historical design note:** This document describes the earlier Transition-1 Symbolic Stack VM (`vm/sym/*` + `ss_*` handlers), which has been replaced by unified QIR PE ([vm/qir/pe.qz](vm/qir/pe.qz)) and Wordcode interpreter PE ([vm/qir/wc_pe.qz](vm/qir/wc_pe.qz)). See [QIR_PE.md](QIR_PE.md) and [QIR_PE_REMEDIATION.md](QIR_PE_REMEDIATION.md).
+> **Historical design note:** This document describes the earlier Transition-1 Symbolic Stack VM (`vm/sym/*` + `ss_*` handlers), which has been replaced by unified QIR PE ([vm/qir/pe.qz](../../vm/qir/pe.qz)) and Wordcode interpreter PE ([vm/qir/wc_pe.qz](../../vm/qir/wc_pe.qz)). See [QIR_PE.md](../architecture/QIR_PE.md) and [QIR_PE_REMEDIATION.md](QIR_PE_REMEDIATION.md).
 
-Status: superseded by unified QIR PE in [QIR_PE.md](QIR_PE.md) (companion to [SPEC.md §7](SPEC.md#7-transition-1-scope-allocation--symbolic-stack-vm-partial-evaluation)). The old AST partial evaluator (`boot/lang.qz`), JIT comptime sandbox, and oracle (`boot/oracle.qz`) have been removed.
+Status: superseded by unified QIR PE in [QIR_PE.md](../architecture/QIR_PE.md) (companion to [SPEC.md §7](../architecture/SPEC.md#7-transition-1-scope-allocation--symbolic-stack-vm-partial-evaluation)). The old AST partial evaluator (`boot/lang.qz`), JIT comptime sandbox, and oracle (`boot/oracle.qz`) have been removed.
 
 ## 1. The principle
 
@@ -70,7 +70,7 @@ CALL f: f known: enter f and keep evaluating, with whatever is known
 `residue(v)` materializes what the evaluator knows. If `v` is known, it emits `v` as a constant into its slot. If
 `v` is unknown, it is already in its slot.
 
-**Known inputs are not enough to run.** Each op in [`vm/spec/bc_spec.qz`](vm/spec/bc_spec.qz) / [`vm/gen/semantics.qz`](vm/gen/semantics.qz) carries its effect class (`eff`: `""`, `r`, `w`, `a`, `c`, `e`, `W`) as data:
+**Known inputs are not enough to run.** Each op in [`vm/spec/bc_spec.qz`](../../vm/spec/bc_spec.qz) / [`vm/gen/semantics.qz`](../../vm/gen/semantics.qz) carries its effect class (`eff`: `""`, `r`, `w`, `a`, `c`, `e`, `W`) as data:
 
 | effect | runs at compile time when its inputs are known and… |
 |---|---|
@@ -361,9 +361,9 @@ stored if it has a pending value and then forgotten. A `let` global (`gonce`) is
 definition in main, so a concretely known binding stays known; only the object it holds escapes. This is what
 keeps a continuation-threaded guest (SYNTAX.md) specializing after the program has parsed its arguments.
 A top-level `var` that no function references is not a global at all: lowering makes it a local of main
-(`localize_top_vars` in [`vm/lang/lower.qz`](vm/lang/lower.qz)), so it lives in a slot and is never forgotten.
+(`localize_top_vars` in [`vm/lang/lower.qz`](../../vm/lang/lower.qz)), so it lives in a slot and is never forgotten.
 
-**Scope allocation keeps the region proof's decision.** The region proof ([`GC.md`](GC.md)) runs before wordcode emission (`sa_pass` in [`vm/lang/scope_alloc.qz`](vm/lang/scope_alloc.qz)) and marks non-escaping allocations `NEWOBJ_S`, `NEWGROW_S`, and `NEWCLO_S0`/`NEWCLO_S1` on a scope stack (`S0`/`S1`) between `SCOPE_ENTER` and `SCOPE_EXIT`. The symbolic evaluator treats an `_S` allocation like `NEWOBJ`: a real GC object on a `once && RF_MAIN` path, or a virtual `Rec` recording `sop` and `scid` otherwise. On `CLS_SCOPE_EXIT`, virtual `Rec`s with `scid == closed` are cleared; if an object's identity escapes earlier, `mat_rec` emits the corresponding `_S`/`_S0`/`_S1` op, and `SCOPE_ENTER`/`SCOPE_EXIT` pass through unchanged. The proof stays valid: partial evaluation only removes allocations or moves their fields into slots, it never makes an object outlive its scope.
+**Scope allocation keeps the region proof's decision.** The region proof ([`GC.md`](../architecture/GC.md)) runs before wordcode emission (`sa_pass` in [`vm/lang/scope_alloc.qz`](../../vm/lang/scope_alloc.qz)) and marks non-escaping allocations `NEWOBJ_S`, `NEWGROW_S`, and `NEWCLO_S0`/`NEWCLO_S1` on a scope stack (`S0`/`S1`) between `SCOPE_ENTER` and `SCOPE_EXIT`. The symbolic evaluator treats an `_S` allocation like `NEWOBJ`: a real GC object on a `once && RF_MAIN` path, or a virtual `Rec` recording `sop` and `scid` otherwise. On `CLS_SCOPE_EXIT`, virtual `Rec`s with `scid == closed` are cleared; if an object's identity escapes earlier, `mat_rec` emits the corresponding `_S`/`_S0`/`_S1` op, and `SCOPE_ENTER`/`SCOPE_EXIT` pass through unchanged. The proof stays valid: partial evaluation only removes allocations or moves their fields into slots, it never makes an object outlive its scope.
 
 **Aliases survive forks and joins.** Values refer to the evaluator's object records, not to copies. A fork
 copies the records together, so two values pointing to the same object still point to the same record on each
@@ -417,7 +417,7 @@ The levels share one semantics and differ in where their knowledge comes from, a
 joins (§6).
 
 1. **AST to wordcode (`vm/sym/`, default for `quartz emit`, opt-in `--pe` for `quartz run`, `sym_check` in `quartz check`):** The front end lowers the AST to wordcode plainly (with `sa_pass` scope proof). The symbolic stack VM (`vm/sym/` + generated `ss_*` handlers) runs that wordcode with compile-time knowledge: literals, results of known code, known callees and arguments. All of it is the same on every execution, so specializing on it is safe (`pow(x, 3)`: 3 is 3 on every run). Level 1 makes no basic-block versions (§6). Its residue is portable, generic wordcode.
-2. **Wordcode to micro-ops (`vm/jit/`, lazy at runtime):** The single-pass LBBV compiler in [`vm/jit/`](vm/jit/unit.qz) (including AVX2+FMA loop vectorization in [`vm/jit/vec.qz`](vm/jit/vec.qz)) lazily specializes wordcode using runtime tags, shapes (`shape_epoch`), representations, and virtual closures, variadic lists, and tables (`VK_CLO`, `VK_LIST`, `VK_OBJ`, `LOC_VVIEW`), emitting residual micro-ops directly to Tier 0 stencils or Tier 1 threaded handlers (there is no separate Level-3 symbolic register VM). Transition-1 PE also stages the resident runtime prelude at build time ([`vm/prelude/prelude.qz`](vm/prelude/prelude.qz) → `build/prelude_gen.h`, see [`vm/prelude/BOUNDARY.md`](vm/prelude/BOUNDARY.md)).
+2. **Wordcode to micro-ops (`vm/jit/`, lazy at runtime):** The single-pass LBBV compiler in [`vm/jit/`](../../vm/jit/unit.qz) (including AVX2+FMA loop vectorization in [`vm/jit/vec.qz`](../../vm/jit/vec.qz)) lazily specializes wordcode using runtime tags, shapes (`shape_epoch`), representations, and virtual closures, variadic lists, and tables (`VK_CLO`, `VK_LIST`, `VK_OBJ`, `LOC_VVIEW`), emitting residual micro-ops directly to Tier 0 stencils or Tier 1 threaded handlers (there is no separate Level-3 symbolic register VM). Transition-1 PE also stages the resident runtime prelude at build time ([`vm/prelude/prelude.qz`](../../vm/prelude/prelude.qz) → `build/prelude_gen.h`, see [`vm/prelude/BOUNDARY.md`](../../vm/prelude/BOUNDARY.md)).
 
 Consequences:
 - **Wordcode stays the generic ISA.** It never expresses fast paths or variants. The stack VM's handlers are
@@ -441,7 +441,7 @@ The design of level 2 (which facts to peek, guard placement, versions) is done w
 
 ## 9. Generated, not written
 
-[`vm/gen/semantics.qz`](vm/gen/semantics.qz) and [`vm/spec/bc_spec.qz`](vm/spec/bc_spec.qz) are the single source of truth. The micro-op templates are the primitive semantics, and each wordcode op is a composition of micro-ops. From that one source the generator produces:
+[`vm/gen/semantics.qz`](../../vm/gen/semantics.qz) and [`vm/spec/bc_spec.qz`](../../vm/spec/bc_spec.qz) are the single source of truth. The micro-op templates are the primitive semantics, and each wordcode op is a composition of micro-ops. From that one source the generator produces:
 
 | Level | Real handler | Symbolic sibling |
 |---|---|---|
@@ -484,7 +484,7 @@ Conceptually, the tower uses micro-ops to partially evaluate interpreters:
 - Tier 0 (copy-and-patch) is the register interpreter partially evaluated on a micro-op program (§2), Futamura's first projection;
 - the LBBV partially evaluates programs over the register VM with runtime facts.
 
-In the current codebase, `svm_thread_sym` ([`vm/exec/svm.qz`](vm/exec/svm.qz)) threads wordcode into `SymCode` (`svm_sym_fn[492]` + `svm_sym_leader` + `svm_sym_exit`), which [`vm/sym/`](vm/sym/unit.qz) executes directly on Tier 1 `vm_dispatch` (the symbolic VM itself is not currently run through LBBV versioning):
+In the current codebase, `svm_thread_sym` ([`vm/exec/svm.qz`](../../vm/exec/svm.qz)) threads wordcode into `SymCode` (`svm_sym_fn[492]` + `svm_sym_leader` + `svm_sym_exit`), which `vm/sym/` executes directly on Tier 1 `vm_dispatch` (the symbolic VM itself is not currently run through LBBV versioning):
 - **Threading is the specialization key.** Before *P*'s wordcode is evaluated, it is threaded, as the real stack
   VM's loader does it: each instruction becomes its symbolic handler with its operands. The wordcode location is
   then a code position, not a value in a register. Copy-and-patch on that threaded sequence removes the symbolic
@@ -520,7 +520,7 @@ same tiers as any program, without a sandbox, because what the real VM runs is t
 
 ## 10. Correctness
 
-Correctness comes from the design and from expected results, not from comparing against an oracle. There is one compiler and one semantics (`boot/oracle.qz` was removed). Every test in [`tests/`](tests/run.sh) (`31` `.qasm`, `113` `t*.qz`, `3` `tests/check/*.qz`) and [`tests/pe/`](tests/pe/run.sh) (`9` `.qz`) states what it expects:
+Correctness comes from the design and from expected results, not from comparing against an oracle. There is one compiler and one semantics (`boot/oracle.qz` was removed). Every test in [`tests/`](../../tests/run.sh) (`31` `.qasm`, `113` `t*.qz`, `3` `tests/check/*.qz`) and [`tests/pe/`](../../tests/pe/run.sh) (`9` `.qz`) states what it expects:
 
 - `.expect`: the program's output;
 - `.emit`: substrings the residue must contain, and `!`-prefixed ones it must not;
@@ -548,7 +548,7 @@ Correctness comes from the design and from expected results, not from comparing 
 
 ## 13. Acceptance tests
 
-In [`tests/pe/`](tests/pe/run.sh), run by `./tests/pe/run.sh` (14 passed, 0 failed checks). Each test has a `.expect` (output); `.emit` lists required and `!`-forbidden substrings in `quartz emit`; `.roundtrip` checks that `qvm` on the emitted `.qasm` prints `.expect`; `.emitflags` gives extra `emit` arguments (`p01` and `p14` use `--pe-budget=-1` to test full compile-time execution). Unknown values come from the world (`@.args`), the source of unknowns in a closed program (§12). (Static symbolic checking via `sym_check` / `SYM_U_FAC` / `UF_POISON` is additionally covered in [`tests/check/`](tests/run.sh) `c01`..`c03`.)
+In [`tests/pe/`](../../tests/pe/run.sh), run by `./tests/pe/run.sh` (14 passed, 0 failed checks). Each test has a `.expect` (output); `.emit` lists required and `!`-forbidden substrings in `quartz emit`; `.roundtrip` checks that `qvm` on the emitted `.qasm` prints `.expect`; `.emitflags` gives extra `emit` arguments (`p01` and `p14` use `--pe-budget=-1` to test full compile-time execution). Unknown values come from the world (`@.args`), the source of unknowns in a closed program (§12). (Static symbolic checking via `sym_check` / `SYM_U_FAC` / `UF_POISON` is additionally covered in [`tests/check/`](../../tests/run.sh) `c01`..`c03`.)
 
 | test | checks |
 |---|---|

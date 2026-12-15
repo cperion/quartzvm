@@ -10,16 +10,16 @@ part of the compiler exists to get the tree back:
 
 | What the AST states | Where the compiler reconstructs it today |
 |---|---|
-| a loop: `N_LOOP`, its header, its exit, its back edge | `taken <= pc` back-edge guess ([`vm/jit/emit.qz`](vm/jit/emit.qz) `branch_ex`), `rec_ve_reaches` BFS, `loop_dfs_rpo` + dominators + `region_rebuild_cfg` ([`vm/jit/loop.qz`](vm/jit/loop.qz)), `sreg_discover_region` BFS ([`vm/jit/sreg.qz`](vm/jit/sreg.qz)), `loop_s`/`loop_e` ([`vm/lang/regalloc.qz`](vm/lang/regalloc.qz)) |
+| a loop: `N_LOOP`, its header, its exit, its back edge | `taken <= pc` back-edge guess ([`vm/jit/emit.qz`](../../vm/jit/emit.qz) `branch_ex`), `rec_ve_reaches` BFS, `loop_dfs_rpo` + dominators + `region_rebuild_cfg` ([`vm/jit/loop.qz`](../../vm/jit/loop.qz)), `sreg_discover_region` BFS (`vm/jit/sreg.qz`), `loop_s`/`loop_e` (`vm/lang/regalloc.qz`) |
 | an expression is a tree | value numbering and the backward tree builder over register moves (`loop.qz`), `SVal` links in `sreg` |
 | a variable is one slot | `STORE_FP`/`LOAD_FP` forwarding, MOV-chain collapsing, header alias discovery |
 | a variable has one representation per path | box/unbox and `G2F`/`F2G` ping-pong removal after the fact |
 | a call is a subtree to walk | inlining gates, splicing recorded callee ops |
 
-Codegen knows all of this exactly ([`vm/lang/codegen.qz`](vm/lang/codegen.qz) `gen_while_loop`,
+Codegen knows all of this exactly (`vm/lang/codegen.qz` `gen_while_loop`,
 `gen_state_loop`, `gen_iter_loop`: `lt`, `le`, the final `BC_JMP lt`), and emits it as plain jumps.
 
-[`lib/vtrace_ast.qz`](lib/vtrace_ast.qz) shows the alternative works: MiniLang, a tree-walking interpreter run
+[`lib/vtrace_ast.qz`](../../lib/vtrace_ast.qz) shows the alternative works: MiniLang, a tree-walking interpreter run
 through vtrace's lazy versioning, reaches the speed of hand-written Quartz on every benchmark
 (`examples/minilang_ast_jit.qz`: primes, sieve, polymorphic sum, fib, ack, mutual recursion), with no bytecode
 and no IR.
@@ -95,9 +95,9 @@ visits with the same green key; the walker builds it as it goes, so nothing has 
 
 The walker is not a second evaluator. Its rules come from what already exists:
 
-- **node kinds**: `NODE_KINDS` in [`vm/spec/lang_spec.qz`](vm/spec/lang_spec.qz) (44 kinds);
+- **node kinds**: `NODE_KINDS` in [`vm/spec/lang_spec.qz`](../../vm/spec/lang_spec.qz) (44 kinds);
 - **operators**: `BINOPS` / `UNOP_FOLDS` already map node operators to primitives (`B_ADD → PRIM_ADD`, ...);
-- **primitive semantics**: [`vm/gen/semantics.qz`](vm/gen/semantics.qz) at its three binding times: `const`
+- **primitive semantics**: [`vm/gen/semantics.qz`](../../vm/gen/semantics.qz) at its three binding times: `const`
   (`prim_fold1/2`), `typed` (micro-op templates), `dyn` (`vm_prim1/2`).
 
 A node's rule is its codegen lowering read as a composition: what codegen would emit for the node, executed in
@@ -139,10 +139,10 @@ to the pc where `n` ends. The exit stubs are what level 2 emits today; only thei
 ## 8. What changes, what goes away
 
 Goes away once the walker owns a region:
-- `taken <= pc` back-edge classification and `rec_ve_reaches` ([`vm/jit/emit.qz`](vm/jit/emit.qz));
-- `loop_extract_dag`, `region_rebuild_cfg`, `loop_dfs_rpo`, dominator computation ([`vm/jit/loop.qz`](vm/jit/loop.qz));
+- `taken <= pc` back-edge classification and `rec_ve_reaches` ([`vm/jit/emit.qz`](../../vm/jit/emit.qz));
+- `loop_extract_dag`, `region_rebuild_cfg`, `loop_dfs_rpo`, dominator computation ([`vm/jit/loop.qz`](../../vm/jit/loop.qz));
 - `sreg_discover_region` and the reconstruction parts of `sreg_step` (forwarding, alias, coercion links)
-  ([`vm/jit/sreg.qz`](vm/jit/sreg.qz));
+  (`vm/jit/sreg.qz`);
 - regalloc's private loop discovery (`loop_s`/`loop_e`).
 
 Stays:

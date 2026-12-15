@@ -6,9 +6,9 @@
 
 ## 1. The Core Insight: Exact Futamura Symmetry Across Both Levels
 
-Transition 1 ([`PE.md`](PE.md), [`vm/sym/`](vm/sym/unit.qz), [`vm/gen/semantics.qz`](vm/gen/semantics.qz)) proved a simple principle: you do not need a pass pipeline (constant folding, dead-branch elimination, inlining heuristics, GVN, scalar replacement) to compile a language cleanly. You take the interpreter itself, build its **symbolic sibling** from the exact same semantics source of truth, and run it in its head over abstract `(known | virtual | unknown)` values. What can run runs; what cannot run is emitted as the residue.
+Transition 1 ([`PE.md`](PE.md), `vm/sym/`, [`vm/gen/semantics.qz`](../../vm/gen/semantics.qz)) proved a simple principle: you do not need a pass pipeline (constant folding, dead-branch elimination, inlining heuristics, GVN, scalar replacement) to compile a language cleanly. You take the interpreter itself, build its **symbolic sibling** from the exact same semantics source of truth, and run it in its head over abstract `(known | virtual | unknown)` values. What can run runs; what cannot run is emitted as the residue.
 
-Looking closely at our runtime compiler ([`vm/jit/`](vm/jit/unit.qz)), all remaining complexity came from **breaking that symmetry at Level 2**:
+Looking closely at our runtime compiler ([`vm/jit/`](../../vm/jit/unit.qz)), all remaining complexity came from **breaking that symmetry at Level 2**:
 
 ```text
 Level 1 (Static PE — already pure & generated):
@@ -24,7 +24,7 @@ Level 2 (Runtime PE — exact mirror):
                (vm/jit/sreg_lower.qz)          (`ih_*` Tier 1 or `st_*` Tier 0)
 ```
 
-Because **everything in Level 2 is already lowered to micro-ops**—tag/shape/meta guards, branches, `LOAD_FP*`/`STORE_FP*`, `BOX_*`/`UNBOX_*`, `G2F`/`F2G`/`I2F`/`F2I`, `GET_FIELD`/`SET_FIELD`, `GROW_*`, `ALLOC_*`, `SAVE_EPOCH_FP`/`CHECK_EPOCH_FP`, `PROLOGUE_*`, `CALL_*`, and `RET*`—evaluating those recorded micro-ops symbolically with the **Symbolic Register VM** collapses **every** manual pass in [`vm/jit/loop.qz`](vm/jit/loop.qz) and [`vm/jit/inline.qz`](vm/jit/inline.qz) into pure partial evaluation:
+Because **everything in Level 2 is already lowered to micro-ops**—tag/shape/meta guards, branches, `LOAD_FP*`/`STORE_FP*`, `BOX_*`/`UNBOX_*`, `G2F`/`F2G`/`I2F`/`F2I`, `GET_FIELD`/`SET_FIELD`, `GROW_*`, `ALLOC_*`, `SAVE_EPOCH_FP`/`CHECK_EPOCH_FP`, `PROLOGUE_*`, `CALL_*`, and `RET*`—evaluating those recorded micro-ops symbolically with the **Symbolic Register VM** collapses **every** manual pass in [`vm/jit/loop.qz`](../../vm/jit/loop.qz) and [`vm/jit/inline.qz`](../../vm/jit/inline.qz) into pure partial evaluation:
 
 | Classic Compiler Problem / Prior Ad-Hoc Fix | How the Symbolic Register VM Solves It by Pure PE |
 |---|---|
@@ -43,7 +43,7 @@ Because **everything in Level 2 is already lowered to micro-ops**—tag/shape/me
 
 ## 2. Zero Counters: Count-1 One-Shot `SK_REVISIT` on Cycle-Closing Edges
 
-Today, [`vm/jit/emit.qz`](vm/jit/emit.qz#L1273-L1356) injects `UOP_LOOP_TICK` (`LOOP_THRESH_GREEN = 8`, regular `64` / exponential backoff `LOOP_THRESH_GREEN << (2 * loop_ver)` in [`vm/jit/loop.qz:3023`](vm/jit/loop.qz#L3023)) backed by runtime counter memory (`csi.aux_val`), which both burns hot-loop instructions on countdown iterations and complicates invalidation.
+Today, [`vm/jit/emit.qz`](../../vm/jit/emit.qz#L1273-L1356) injects `UOP_LOOP_TICK` (`LOOP_THRESH_GREEN = 8`, regular `64` / exponential backoff `LOOP_THRESH_GREEN << (2 * loop_ver)` in [`vm/jit/loop.qz:3023`](../../vm/jit/loop.qz#L3023)) backed by runtime counter memory (`csi.aux_val`), which both burns hot-loop instructions on countdown iterations and complicates invalidation.
 
 With the **peel-first + count-1 revisit** architecture, runtime counters disappear completely:
 
@@ -53,7 +53,7 @@ With the **peel-first + count-1 revisit** architecture, runtime counters disappe
 
 Whenever plain online LBBV (`CM_LAZY`) emits a control transfer closing a cycle back to an already-visited `VEntry` `V0`:
 
-1. **Loop Closing Edge (`Vk -> V0` where `V0` reaches `Vk`, [`emit_edge_to_ve`](vm/jit/emit.qz#L1323)):**
+1. **Loop Closing Edge (`Vk -> V0` where `V0` reaches `Vk`, [`emit_edge_to_ve`](../../vm/jit/emit.qz#L1323)):**
    - First time `Vk -> V0` runs (end of Iteration 0 = end of the peel): control hits the unpatched edge (`SK_REVISIT` stub in `stub_cur` — just `LAZY_STUB` with `csi`, zero counter decrement!).
    - **`SK_REVISIT` runs once** (`sreg_compile_cycle`), builds the steady-state `V0'` (starting from `Vk`'s post-peel symbolic state `S_peel`), emits the entry bridge if any registers must be initialized on `Vk -> V0'`, patches `Vk`'s jump site to jump **directly** to `bridge -> V0'`, and deletes itself forever:
      - **0-iteration loop:** never enters `V0`, 0 overhead.
@@ -82,9 +82,9 @@ Whenever plain online LBBV (`CM_LAZY`) emits a control transfer closing a cycle 
 
 ## 3. Single Source of Truth: Generating the Symbolic Register VM from `SEM.T`
 
-In [`vm/gen/semantics.qz`](vm/gen/semantics.qz#L1470-L1509), `ss_pieces` wraps each Stack VM micro-op composition automatically so Stack VM and Symbolic Stack VM can never diverge. For the Register VM, [`vm/spec/jit_spec.qz`](vm/spec/jit_spec.qz#L830-L1082) **already imports `SEM.T` as the single source of truth** and fails at build/staging time (`@.error`) if any scalar template in `SEM.T` is missing from `SCALAR_UOP_RULES`!
+In [`vm/gen/semantics.qz`](../../vm/gen/semantics.qz#L1470-L1509), `ss_pieces` wraps each Stack VM micro-op composition automatically so Stack VM and Symbolic Stack VM can never diverge. For the Register VM, [`vm/spec/jit_spec.qz`](../../vm/spec/jit_spec.qz#L830-L1082) **already imports `SEM.T` as the single source of truth** and fails at build/staging time (`@.error`) if any scalar template in `SEM.T` is missing from `SCALAR_UOP_RULES`!
 
-Right now `SCALAR_UOPS` decodes structure (`cls`, `dst`, `s0`, `s1`, `s2`, `dst_rep`, `s*_dem`, `UF_HAS_BAIL`, `UF_HAS_GC`, `UF_HOIST`). We extend `SCALAR_UOP_RULES` in [`vm/spec/jit_spec.qz`](vm/spec/jit_spec.qz#L869-L951) with **exact symbolic semantics** per template:
+Right now `SCALAR_UOPS` decodes structure (`cls`, `dst`, `s0`, `s1`, `s2`, `dst_rep`, `s*_dem`, `UF_HAS_BAIL`, `UF_HAS_GC`, `UF_HOIST`). We extend `SCALAR_UOP_RULES` in [`vm/spec/jit_spec.qz`](../../vm/spec/jit_spec.qz#L869-L951) with **exact symbolic semantics** per template:
 
 1. **`sym_kind` (how the Symbolic Register VM steps the op):**
    - `SYM_MOV`, `SYM_MOV_IMM`, `SYM_FMOV_IMM`
@@ -102,7 +102,7 @@ Right now `SCALAR_UOPS` decodes structure (`cls`, `dst`, `s0`, `s1`, `s2`, `dst_
    - `SYM_OPAQUE` (escaped fallback / side-effecting barriers like `PRINT`, `ERROR_*`, `SCOPE_*`)
 
 2. **Generated Step Dispatcher (`JIT_SPEC.emit_sreg_step`):**
-   - Just like `emit_uop_decode` ([`vm/spec/jit_spec.qz:993`](vm/spec/jit_spec.qz#L993)) and `emit_uop_encode` ([`vm/spec/jit_spec.qz:1046`](vm/spec/jit_spec.qz#L1046)), `vm/spec/jit_spec.qz` generates the C `switch (tpl_idx)` inside `vm/jit/sreg.qz` with every `sym_kind` and `PRIM_*` bound automatically from `SEM.T` and `SEM.PRIMS`.
+   - Just like `emit_uop_decode` ([`vm/spec/jit_spec.qz:993`](../../vm/spec/jit_spec.qz#L993)) and `emit_uop_encode` ([`vm/spec/jit_spec.qz:1046`](../../vm/spec/jit_spec.qz#L1046)), `vm/spec/jit_spec.qz` generates the C `switch (tpl_idx)` inside `vm/jit/sreg.qz` with every `sym_kind` and `PRIM_*` bound automatically from `SEM.T` and `SEM.PRIMS`.
    - Any new scalar template added to `vm/gen/semantics.qz` forces `jit_spec.qz` to give it a `sym_kind` at compile time — **impossible to miss or drift**.
 
 3. **Unfusing During Recording (`RecOp`):**
@@ -269,7 +269,7 @@ Every recorded `RecOp` in a block is stepped sequentially against the current `S
 7. **`ALLOC_*`, `GET_FIELD*`, `SET_FIELD*`, `GROW_LEN`, `GROW_GET_*`, `GROW_SET_*` (Exact `vm/sym/` `VObj` + `heap` Model):**
    - `ALLOC_TABLE*` / `ALLOC_GROW*`: allocate a fresh virtual `SVObj` in `S.vobjs[]` and put `SV_VOBJ(vid)` in `gpr[dst]` (**0 ops emitted**).
    - `GET_FIELD` / `SET_FIELD` on un-escaped `SV_VOBJ`: read/write `vobjs[vid].flds` in symbolic state (**0 ops emitted**).
-   - Escape of `SV_VOBJ` (passed to uninlined `CALL_*`, stored into global or escaped heap, returned from function region, dynamic `SETI` if needed): materialize `alloc_op` + `SET_FIELD` ops once, set `vobjs[vid].escaped = 1`, set `vobjs[vid].mat_val = res_sval`, so cycles terminate cleanly (exact twin of [`mat_rec` in `vm/sym/emit.qz:256`](vm/sym/emit.qz#L256-L310)).
+   - Escape of `SV_VOBJ` (passed to uninlined `CALL_*`, stored into global or escaped heap, returned from function region, dynamic `SETI` if needed): materialize `alloc_op` + `SET_FIELD` ops once, set `vobjs[vid].escaped = 1`, set `vobjs[vid].mat_val = res_sval`, so cycles terminate cleanly (exact twin of `mat_rec` in `vm/sym/emit.qz:256`).
    - On non-virtual `SVal` (parameter / escaped table / grow):
      - `GET_FIELD` / `GROW_GET_*` / `GROW_LEN` checks `S.heap[(base_v, off)]`: if already known in the current `heap_gen` (or if `base_v` is immutable/`@.freeze` such as Lua's `Proto` constants or frozen upvalues!), reuse that `SValId` (**0 ops emitted!**). Otherwise emit virtual load `SResOp` and record the loaded `SValId` in `S.heap` so subsequent loads of the same invariant field (e.g., `proto.code` or frozen `callee.upvs`) fold away too!
      - `SET_FIELD` / `GROW_SET_*`: invalidate potentially aliasing non-frozen entries in `S.heap`, bump `heap_gen` for dynamic writes, store known constant offset write into `S.heap`, and emit the virtual store `SResOp` (unless the object never escapes!).
@@ -279,7 +279,7 @@ Every recorded `RecOp` in a block is stepped sequentially against the current `S
    - `BUMP_EPOCH`: increments `S.epoch_ver`.
    - `CHECK_EPOCH_FP(slot)`: if `S.fp[fp_base + slot]` is `SV_EPOCH(v)` with `v == S.epoch_ver`, **emits NOTHING**! That means inside any loop or recursive callee that never bumps `shape_epoch`, both `SAVE_EPOCH_FP` and `CHECK_EPOCH_FP` collapse to zero instructions!
 
-9. **`CALL_STATIC` / `TAILCALL_STATIC` / `CALL_CLO` / `PROLOGUE_*` / `RET*` (Exact Twin of Transition 1's [`enter()`](vm/sym/ops.qz#L728)):**
+9. **`CALL_STATIC` / `TAILCALL_STATIC` / `CALL_CLO` / `PROLOGUE_*` / `RET*` (Exact Twin of Transition 1's `enter()`):**
    - First check if `target` resolves to a compiled `VEntry *tve` (via `op.t_ptr` when `RL_VE`, or `vlookup` when `callee` register is `SV_CONST(clo)`).
    - **Rule A — Active Cycle (Recursive Call):**
      Is `tve` equal to `root_v0` or already present on `S.frames[0..S.depth-1]` (matching `(tve, green_const_args)`)?
@@ -317,7 +317,7 @@ Notice how **loops** and **functions** share **95% of the exact same code**:
     4. Call `sreg_eval_region(V0, S_peel, 1)`.
 
 - **Loop Header Widening / Fixed Point (Inside `sreg_eval_region` when `is_loop == 1`):**
-  Exactly mirroring [`back_edge` in `vm/sym/merge.qz:855-915`](vm/sym/merge.qz#L855-L915):
+  Exactly mirroring `back_edge` in `vm/sym/merge.qz:855-915`:
   1. Snapshot header checkpoint `(H = S_init, res_ckpt)`. Allocate header `SV_PHI` placeholders for every register / virtual `fp` slot / non-constant value live at `V0`.
   2. Evaluate `V0`'s region (traversing internal diamonds in RPO order, stepping into non-recursive calls as described in §4.2 Rule B, and emitting cold `SExit`s for untaken stubs).
   3. Whenever execution reaches a back-edge jumping back to `V0` with state `S_back`:
@@ -407,7 +407,7 @@ Strict ordering rule: **architecture doc approved first → build cleanly in coh
    - Wire `vec.qz` cleanly over straight-line `SResOp[]` loops.
 
 3. **Phase 3 — Delete All Obsolete Machinery (`vm/jit/loop.qz`, `vm/jit/inline.qz`, `vm/jit/ctx.qz`):**
-   - Remove [`vm/jit/loop.qz`](vm/jit/loop.qz) (the 3,076-line forward-blind pass pile: `loop_discover_aliases`, `loop_avail`, `loop_hoist`, `loop_hoist_pure`, `func_compact_frame`, `func_save_summary`, `region_extract_dag`).
+   - Remove [`vm/jit/loop.qz`](../../vm/jit/loop.qz) (the 3,076-line forward-blind pass pile: `loop_discover_aliases`, `loop_avail`, `loop_hoist`, `loop_hoist_pure`, `func_compact_frame`, `func_save_summary`, `region_extract_dag`).
    - Remove `UOP_LOOP_TICK` (`vm/gen/semantics.qz` + `vm/spec/jit_spec.qz`), `LOOP_THRESH_GREEN`, `VE_FUNC_LEAF` / `VE_FUNC_PURE` / `VE_FUNC_SELF_REC` hacks (keeping only `VE_FUNC_EPOCH_PURE` if still used, or generalizing cleanly), and predictive `proto_body_words` bloat checks on compiled call targets.
 
 4. **Phase 4 — Native `SResOp` Vectorization (`vm/jit/vec.qz`):**

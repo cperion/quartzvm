@@ -1,12 +1,12 @@
 # Designing and Writing Quartz
 
-**An opinionated guide to designing and writing programs in Quartz, beside [SYNTAX.md](SYNTAX.md) (which owns the syntax rules) and [SPEC.md](SPEC.md) (which owns the VM and partial evaluator).**
+**An opinionated guide to designing and writing programs in Quartz, beside [SYNTAX.md](SYNTAX.md) (which owns the syntax rules) and [SPEC.md](../architecture/SPEC.md) (which owns the VM and partial evaluator).**
 
 This guide is about discovering a clear, fast program rather than deriving one mechanically from a theory. Quartz's mechanisms shape the design questions (§1); concrete scenarios, diagrams, small prototypes, and code answer them. At the center sit three ideas:
 
 - **Vocabularies first, types on demand.** Tables (`def` / `[...]`), spread (`..base`), and lexical opening (`let ..vocab`, `do … end`) let you group and compose behavior by name; progressive types (`: T`, `@check`) and `union` commit invariants and closed sets where boundaries demand them (§3).
 - **Activities own boundaries.** Bounded work belongs in an activity function that owns setup, completion, and cleanup (`defer`), while its body speaks instructions in an opened block (§4–§5).
-- **Describe, then specialize.** A description is plain data; an engine consumes it; Transition-1 partial evaluation (`quartz emit` / `--pe`) and staging (`@` hooks, [lib/staged.qz](lib/staged.qz)) erase the abstraction boundary before hot code runs (§10–§11).
+- **Describe, then specialize.** A description is plain data; an engine consumes it; Transition-1 partial evaluation (`quartz emit` / `--pe`) and staging (`@` hooks, [lib/staged.qz](../../lib/staged.qz)) erase the abstraction boundary before hot code runs (§10–§11).
 
 All `quartz` code blocks below form **one runnable program**, read top to bottom: later sections build on earlier definitions. You can extract and run every block together with `./quartz` (and `./quartz run --pe`) to verify the examples directly. Diagrams use Mermaid.
 
@@ -504,7 +504,7 @@ ensure(editor_keys.len == 3 and editor_keys[0].key == "h", "builder returns insp
 
 ### 5.7 Word declarations and `@named`
 
-When a DSL declares named things that other code should reference as real lexical variables (schemas, fields, routes, FFI bindings, C declarations as in [lib/c.qz](lib/c.qz)), prefer **word declarations** (`<word> <name> <args…> = <expr>`) with `@named` over string-keyed registration tables. The compiler checks every reference statically, and the word still learns the declared name:
+When a DSL declares named things that other code should reference as real lexical variables (schemas, fields, routes, FFI bindings, C declarations as in [lib/c.qz](../../lib/c.qz)), prefer **word declarations** (`<word> <name> <args…> = <expr>`) with `@named` over string-keyed registration tables. The compiler checks every reference statically, and the word still learns the declared name:
 
 ```quartz
 fun named_word f =
@@ -534,7 +534,7 @@ Follow this order before reaching for staging hooks:
    - **Declarative builder** (`keymap:`, `router:`): constructs checked data descriptions.
    - **Word declaration (`@named`)**: introduces lexical bindings with domain metadata.
    - **Instruction activity** (`edit doc:`, `with_lock m:`): runs bounded work with setup/completion.
-   - **Staging hooks (`@if`, `@for`, `@let`, [lib/staged.qz](lib/staged.qz))**: only when ordinary Quartz control flow itself must emit code or a graph.
+   - **Staging hooks (`@if`, `@for`, `@let`, [lib/staged.qz](../../lib/staged.qz))**: only when ordinary Quartz control flow itself must emit code or a graph.
 2. **Write the sentences first.** Draft the user-facing call site, then derive the verbs from it.
 3. **Validate in the builder.** Reject malformed sentences immediately with `@error` rather than failing later inside an engine.
 4. **Extend dialects by spread.** Build a dialect by spreading the base token/verb vocabulary (`[..Methods, propfind = 7]`) into the same builder.
@@ -670,7 +670,7 @@ flowchart LR
     root --> Core
 ```
 
-- **Keep effects at the edges.** `@io`, `@fs`, `@sys`, `extern` C libraries, and `actor` messaging belong in thin edge modules; pass data or small capability vocabularies inward so the core runs deterministically in tests. Following [`vm/prelude/BOUNDARY.md`](vm/prelude/BOUNDARY.md), C `@core` leaves (`vm/rt/io.qz`) return flat primitives + status (`(true, v...)` / `(false, err)`), while pure-Quartz `Result` (`@io.Ok` / `@io.Err`), stateless `File` iterators (`for line in f`, `lines`, `chunks`, `bytes`), and curried surfaces live in the PE-staged L1 prelude (`vm/prelude/prelude.qz`) so LBBV inlines and scalar-replaces `Result` chains and iterators via `VK_OBJ` with zero heap allocation; meanwhile, direct `string` methods (`b:put`, `b:byte`) devirtualize via unified grow-class `ObjHeader.aux` (`UOP_GUARD_SHAPE(_P)`) and inline intrinsic lowering (`UOP_GROW_APPEND_U8` / `gpush_slots`).
+- **Keep effects at the edges.** `@io`, `@fs`, `@sys`, `extern` C libraries, and `actor` messaging belong in thin edge modules; pass data or small capability vocabularies inward so the core runs deterministically in tests. Following [`vm/prelude/BOUNDARY.md`](../../vm/prelude/BOUNDARY.md), C `@core` leaves (`vm/rt/io.qz`) return flat primitives + status (`(true, v...)` / `(false, err)`), while pure-Quartz `Result` (`@io.Ok` / `@io.Err`), stateless `File` iterators (`for line in f`, `lines`, `chunks`, `bytes`), and curried surfaces live in the PE-staged L1 prelude (`vm/prelude/prelude.qz`) so LBBV inlines and scalar-replaces `Result` chains and iterators via `VK_OBJ` with zero heap allocation; meanwhile, direct `string` methods (`b:put`, `b:byte`) devirtualize via unified grow-class `ObjHeader.aux` (`UOP_GUARD_SHAPE(_P)`) and inline intrinsic lowering (`UOP_GROW_APPEND_U8` / `gpush_slots`).
 - **Swap backends with vocabularies.** A storage backend, renderer, or clock is a table of functions. Testing a module against a fake means passing a different table—or `[..RealOps, write = fake_write]`—with no interface boilerplate.
 - **One module, one vocabulary.** Write helpers as module locals and return (or expose) a clean vocabulary at the bottom (`def Api = .fn_a, .fn_b end`), or compose platform layers with `..Base`.
 - **Isolate concurrency with `actor`s.** Quartz actors own separate Immix heaps and communicate by message passing (serializing scalars, tables, grows, and actor handles via `WireVal`; closures cannot be sent). Actors may read immutable top-level `let` globals, while mutable (`var`) globals are forbidden in actors; keep shared mutable state out of globals and make message protocols explicit `union`s or plain records.
@@ -777,7 +777,7 @@ ensure(target_doc.length == 8 and inserts_seen == 1, "union handler tables compo
 
 ## 11. Designing for Quartz's Execution Model (PE, LBBV, and Scope Stacks)
 
-Quartz is designed so clean abstractions cost nothing—provided you respect three boundaries documented in [SYNTAX.md §12](SYNTAX.md#12-partial-evaluation-frontend-adapters--avoiding-slow-paths), [PE.md](PE.md), and [GC.md](GC.md):
+Quartz is designed so clean abstractions cost nothing—provided you respect three boundaries documented in [SYNTAX.md §12](SYNTAX.md#12-partial-evaluation-frontend-adapters--avoiding-slow-paths), [PE.md](../history/PE.md), and [GC.md](../architecture/GC.md):
 
 1. **Known code runs; unknown code is emitted.** Under `quartz emit` / `--pe`, known vocabularies, `..` table spreads, curried calls, and unescaped tables (`SYM_V`) fold away completely.
 2. **Avoid the four hot-path traps:**
@@ -795,7 +795,7 @@ Quartz is designed so clean abstractions cost nothing—provided you respect thr
 When a subsystem needs standalone C (native binaries, shared libraries, FFI kernels, embedded targets) with **zero GC and zero Immix**, do not write C-flavored Quartz full of `static fun`s and explicit C types. Write **Quartz**—and pay C's syntax *only* at the ABI edge:
 
 1. **Plain Quartz `fun`s for 95% of the code.** Internal helpers (`filter`, `map`, `fold`, domain pipelines) are ordinary untyped, polymorphic, higher-order Quartz functions taking lambdas (`do(x) …`), types, and stacks. At C-generation time they inline completely—zero function pointers, zero template boilerplate, zero C signatures.
-2. **Trailing-`:` activities + `on_exit` for deterministic memory.** Use [lib/c_arena.qz](lib/c_arena.qz) (`c_arena.setup ()`, `grow_vec`, `with_stacks`, `scoped S0:`, `activity D:`) so dual bump-pointer stacks (`S0`/`S1`) manage all allocations. Scratch goes on `T`, returned values go on `D`, and `on_exit` automatically rewinds `T` on normal exit, plain `return`, `break ()`, and `continue ()`.
+2. **Trailing-`:` activities + `on_exit` for deterministic memory.** Use [lib/c_arena.qz](../../lib/c_arena.qz) (`c_arena.setup ()`, `grow_vec`, `with_stacks`, `scoped S0:`, `activity D:`) so dual bump-pointer stacks (`S0`/`S1`) manage all allocations. Scratch goes on `T`, returned values go on `D`, and `on_exit` automatically rewinds `T` on normal exit, plain `return`, `break ()`, and `continue ()`.
 3. **C types *only* at the ABI boundary.** Only `export fun` entry points (and `struct` layouts crossing that boundary) declare C types. Reach for `static fun …(k: known, …)` only when you genuinely want a shared out-of-line C function (e.g. recursion or avoiding code bloat).
 
 ```quartz
@@ -841,7 +841,7 @@ end
 ensure(arena_guide.text.len > 0, "staged C unit emits standalone C with dual-stack arenas")
 ```
 
-See [examples/c_scope_grow.qz](examples/c_scope_grow.qz) for a complete runnable program (verified with `clang -O2 -Wall -Wextra -Werror -fsanitize=address,undefined`).
+See [examples/c_scope_grow.qz](../../examples/c_scope_grow.qz) for a complete runnable program (verified with `clang -O2 -Wall -Wextra -Werror -fsanitize=address,undefined`).
 
 ### 11.2 The Plain Way Is the Fast Way
 

@@ -1,6 +1,6 @@
 # `lib/tui.qz` — Design
 
-A small library for full-screen terminal tools, built on [DESIGN.md](DESIGN.md)'s process (`lib/tui.qz`, `examples/top.qz`, `tests/tui/test_tui.sh`).
+A small library for full-screen terminal tools, built on [DESIGN.md](../language/DESIGN.md)'s process (`lib/tui.qz`, `examples/top.qz`, `tests/tui/test_tui.sh`).
 
 ## 0. Frame
 
@@ -261,7 +261,7 @@ flowchart LR
 
 ## 5. Thin slice
 
-The slice is the monitor, as [examples/top.qz](examples/top.qz): a root that owns one `List` and wires its output.
+The slice is the monitor, as [examples/top.qz](../../examples/top.qz): a root that owns one `List` and wires its output.
 
 ```quartz
 import lib.tui

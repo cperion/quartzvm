@@ -1,6 +1,6 @@
 # The C / Quartz Runtime Boundary
 
-**Where runtime functionality lives — C cores, the resident Quartz prelude, or the library — and how values and calls cross between them. Beside [DESIGN.md](../../DESIGN.md) and [SPEC.md](../../SPEC.md).**
+**Where runtime functionality lives — C cores, the resident Quartz prelude, or the library — and how values and calls cross between them. Beside [DESIGN.md](../../docs/language/DESIGN.md) and [SPEC.md](../../docs/architecture/SPEC.md).**
 
 ## 1. The Rule
 
@@ -121,4 +121,4 @@ The last row is the key lesson. A move pays off when a whole **cluster** (type, 
 
 ## 5. JIT & Reflection Architecture
 
-> For unified structural virtualization (`QPeVObj`), escape analysis, and `L(W)` compilation, see [`QIR_PE.md`](../../QIR_PE.md). The former duplicate JIT virtual object heap has been retired from `vm/jit/` in favor of QIR PE + `vm/qir/lower.qz` + `try_fold_builtin` (`meta.of` / `@.arity` constant folding in `vm/jit/ops.qz`) and layout/shape guards across branches and `SCOPE_ENTER`/`SCOPE_EXIT`.
+> For unified structural virtualization (`QPeVObj`), escape analysis, and `L(W)` compilation, see [`QIR_PE.md`](../../docs/architecture/QIR_PE.md). The former duplicate JIT virtual object heap has been retired from `vm/jit/` in favor of QIR PE + `vm/qir/lower.qz` + `try_fold_builtin` (`meta.of` / `@.arity` constant folding in `vm/jit/ops.qz`) and layout/shape guards across branches and `SCOPE_ENTER`/`SCOPE_EXIT`.

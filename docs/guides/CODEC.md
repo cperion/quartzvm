@@ -1,10 +1,10 @@
 # `lib/codec.qz` — Design
 
 A binary codec built as an opcode machine: the canonical example of running a computation as a stream of
-orthogonal ops, and of machines nested inside machines. Designed with [DESIGN.md](DESIGN.md)'s process.
+orthogonal ops, and of machines nested inside machines. Designed with [DESIGN.md](../language/DESIGN.md)'s process.
 
-**Status:** slice 1 is implemented in [`lib/codec.qz`](lib/codec.qz) (`u8`, `i32`, `f64`, `varint`, `zigzag`,
-`text`, `f64s`, `i32s`, `msg`; decode, encode, size), tested by [`tests/t160_codec.qz`](tests/t160_codec.qz), and
+**Status:** slice 1 is implemented in [`lib/codec.qz`](../../lib/codec.qz) (`u8`, `i32`, `f64`, `varint`, `zigzag`,
+`text`, `f64s`, `i32s`, `msg`; decode, encode, size), tested by [`tests/t160_codec.qz`](../../tests/t160_codec.qz), and
 measured in §9. §4's sketch was the starting point; §10 lists what changed while building it.
 
 ## 0. Frame
@@ -197,7 +197,7 @@ It exercises every lever at once, on a problem people actually have:
 
 ## 9. Measured (slice 1, 2026-12-13, low-power profile)
 
-300,000 framed `Trade` records, 20.3 MB ([`bench/codec/`](bench/codec/): `gen.qz` writes the file; every decoder
+300,000 framed `Trade` records, 20.3 MB ([`bench/codec/`](../../bench/codec): `gen.qz` writes the file; every decoder
 builds the same records and checksums every field; best of 3 runs of best-of-5):
 
 | Decoder | Time | Throughput |
@@ -216,7 +216,7 @@ builds the same records and checksums every field; best of 3 runs of best-of-5):
 - **Version loops do not apply here** (`--no-cycle` gives the same time): a record is a straight path through the
   program, and the loop that repeats is the caller's loop over records.
 
-**Sinks** ([`bench/codec/sinks.qz`](bench/codec/sinks.qz), same file, JIT):
+**Sinks** ([`bench/codec/sinks.qz`](../../bench/codec/sinks.qz), same file, JIT):
 
 | Job | With a sink | Without (baseline) |
 |---|---:|---:|

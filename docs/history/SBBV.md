@@ -1,23 +1,23 @@
 # Static Basic Block Versioning (SBBV) & `.qbin` AOT Compilation
 
-Status: architectural design (`vm/jit/sbbv.qz`, `vm/jit/qbin.qz`; companion to [SPEC.md](SPEC.md), [PE.md](PE.md), and [GC.md](GC.md)).
+Status: architectural design (`vm/jit/sbbv.qz`, `vm/jit/qbin.qz`; companion to [SPEC.md](../architecture/SPEC.md), [PE.md](PE.md), and [GC.md](../architecture/GC.md)).
 
-QuartzVM already compiles wordcode to native x86-64 in one pass via Lazy Basic-Block Versioning ([`vm/jit/`](vm/jit/unit.qz)). **Static Basic Block Versioning (SBBV)**—adapted from Melançon, Feeley & Serrano (*Static Basic Block Versioning*, ECOOP 2024)—turns that same `vm/jit/` UOP + `stencils.bin` pipeline into an **Ahead-of-Time (AOT) native compiler** (`quartz aot`) backed by compact, directly loadable `.qbin` native images (`@loadbin`).
+QuartzVM already compiles wordcode to native x86-64 in one pass via Lazy Basic-Block Versioning ([`vm/jit/`](../../vm/jit/unit.qz)). **Static Basic Block Versioning (SBBV)**—adapted from Melançon, Feeley & Serrano (*Static Basic Block Versioning*, ECOOP 2024)—turns that same `vm/jit/` UOP + `stencils.bin` pipeline into an **Ahead-of-Time (AOT) native compiler** (`quartz aot`) backed by compact, directly loadable `.qbin` native images (`@loadbin`).
 
 ---
 
 ## 1. Why SBBV Over QuartzVM UOPs
 
 ### Elimination of Cold-Start Compilation Cost
-- QuartzVM's steady-state Tier-0 JIT code is already competitive with or faster than LuaJIT (`1.29×` geomean on AWFY at standard sizes, `2.23×` in steady state; with `quartz aot` the standard-size geomean rises to `1.44×`, see [README](README.md#benchmarks-are-we-fast-yet--all-14-benchmarks-vs-luajit-and-node)), yet startup-heavy workloads pay LBBV compilation time on every run (`deltablue`: `26 ms` compile overhead on `17,620` bytecode words; runtime PEG grammar compilation in [DESIGN.md §11.2](DESIGN.md#112-the-plain-way-is-the-fast-way): `235 ms` cold).
-- Running SBBV ahead of time pre-compiles hot libraries, user-defined [`lbbv.peg`](lbbv/peg.qz) parsers, standalone `.qasm` prototypes, and Quartz's own resident [`vm/prelude/prelude.qz`](vm/prelude/prelude.qz) directly into native x86-64 machine code serialized as `.qbin`.
+- QuartzVM's steady-state Tier-0 JIT code is already competitive with or faster than LuaJIT (`1.29×` geomean on AWFY at standard sizes, `2.23×` in steady state; with `quartz aot` the standard-size geomean rises to `1.44×`, see [README](README.md#benchmarks-are-we-fast-yet--all-14-benchmarks-vs-luajit-and-node)), yet startup-heavy workloads pay LBBV compilation time on every run (`deltablue`: `26 ms` compile overhead on `17,620` bytecode words; runtime PEG grammar compilation in [DESIGN.md §11.2](../language/DESIGN.md#112-the-plain-way-is-the-fast-way): `235 ms` cold).
+- Running SBBV ahead of time pre-compiles hot libraries, user-defined `lbbv.peg` parsers, standalone `.qasm` prototypes, and Quartz's own resident [`vm/prelude/prelude.qz`](../../vm/prelude/prelude.qz) directly into native x86-64 machine code serialized as `.qbin`.
 
 ### Zero ABI / Runtime Impedance Mismatch
 Because SBBV emits the **exact same `UOP_*` stream and ELF64 copy-and-patch stencils (`stencils.bin`)** used by Tier-0 LBBV rather than inventing a separate C-ABI calling convention:
-1. **Shared machine register convention (`VM_CC`):** `preserve_none` pinned `r0..r7` / `r8..r10` GPRs, `f0..f7` SSE/XMM doubles, `fp`, `sp`, `globals`, and `nrets` ([SPEC.md §3](SPEC.md#3-machine-model-and-calling-convention)).
-2. **Shared runtime model:** Same NaN-boxed `Val`, per-actor Immix + `S0`/`S1` scope stacks, `g_vm.shape_epoch`, and the 36 `RT_SYM_LIST` runtime helpers ([`vm/jit/ctx.qz`](vm/jit/ctx.qz)).
+1. **Shared machine register convention (`VM_CC`):** `preserve_none` pinned `r0..r7` / `r8..r10` GPRs, `f0..f7` SSE/XMM doubles, `fp`, `sp`, `globals`, and `nrets` ([SPEC.md §3](../architecture/SPEC.md#3-machine-model-and-calling-convention)).
+2. **Shared runtime model:** Same NaN-boxed `Val`, per-actor Immix + `S0`/`S1` scope stacks, `g_vm.shape_epoch`, and the 36 `RT_SYM_LIST` runtime helpers ([`vm/jit/ctx.qz`](../../vm/jit/ctx.qz)).
 3. **Seamless bidirectional calls:** An AOT `.qbin` module can call live JIT-compiled Quartz closures and vice versa without marshaling wrappers, FFI glue, or separate stacks.
-4. **Reuses ~90% of `vm/jit/`:** `JitState`, `Fact` (`FK_RANGE` included), `VVal`, `PhysReg`, `VObj`, `emit_abi_moves`, [`vm/jit/ops.qz`](vm/jit/ops.qz), [`vm/jit/inline.qz`](vm/jit/inline.qz), the `PendingOp` superinstruction window (`59` rules), [`vm/jit/vec.qz`](vm/jit/vec.qz), and `emit_jit` stencils already exist.
+4. **Reuses ~90% of `vm/jit/`:** `JitState`, `Fact` (`FK_RANGE` included), `VVal`, `PhysReg`, `VObj`, `emit_abi_moves`, [`vm/jit/ops.qz`](../../vm/jit/ops.qz), [`vm/jit/inline.qz`](../../vm/jit/inline.qz), the `PendingOp` superinstruction window (`59` rules), [`vm/jit/vec.qz`](../../vm/jit/vec.qz), and `emit_jit` stencils already exist.
 
 ### Architecture Overview
 
@@ -56,13 +56,13 @@ In normal Quartz execution, `fun match(s: str, pos: int)` emits a `BC_CHECK` pro
 
 ## 3. Phase 1 — Abstract SBBV Fixed-Point (`SbbvGraph`)
 
-In LBBV ([`vm/jit/emit.qz`](vm/jit/emit.qz)), native bytes are written eagerly as each block is visited because an existing `VEntry` is never retracted. In SBBV, `BlockMergeSome` can merge two *already-visited* specialized blocks into a single more conservative version and redirect incoming edges—making code emission during traversal invalid.
+In LBBV ([`vm/jit/emit.qz`](../../vm/jit/emit.qz)), native bytes are written eagerly as each block is visited because an existing `VEntry` is never retracted. In SBBV, `BlockMergeSome` can merge two *already-visited* specialized blocks into a single more conservative version and redirect incoming edges—making code emission during traversal invalid.
 
 SBBV therefore separates **Phase 1 (Abstract CFG Fixed-Point, zero bytes emitted)** from **Phase 2 (Single-Pass UOP + Stencil Emission)**.
 
 ### 3.1 Core Data Structures (`vm/jit/sbbv.qz`)
 
-Reuses [`vm/jit/ctx.qz`](vm/jit/ctx.qz) value/fact types (`Fact`, `VVal`, `PhysReg`, `VObj`, `IFrame`, `JitState`) verbatim:
+Reuses [`vm/jit/ctx.qz`](../../vm/jit/ctx.qz) value/fact types (`Fact`, `VVal`, `PhysReg`, `VObj`, `IFrame`, `JitState`) verbatim:
 
 ```quartz
 enum SbbvBlockFlags = [
@@ -161,8 +161,8 @@ During Phase 1, `BlockSpecialize` executes abstractly over `bs.ctx`:
   - `ADD_S` / arithmetic on `FK_ANY`: splits into `ctx_int` (`TG_INT`, `REP_INT` if both operands may be int) → `ctx_dbl` (`TG_DBL`, `REP_F`) → `ctx_bail` (`vm_prim2_m` generic fallback). Notice with `VERSION_LIMIT >= 2`, hot numeric types stay unboxed while the `ctx_bail` arm stays out-of-line at cold offset!
   - `GETI` / `SETI` on `TG_GROW` with unknown `GK_*`: if `--aot-strict` is unset (Hybrid Mode), attaches a `QStub` (`SK_PEEK`) so the exact element kind (`GK_U8`/`GK_I32`/`GK_F64`) is lazily learned once at runtime on first hit—avoiding 4-way static grow-kind duplication on every untyped array access!
   - `CHECK`: narrows fallthrough `ctx` cleanly (`s: str` → `TG_STR`, `GK_U8`) and routes the bail edge to a cold `SK_ERR_TYPE` stub.
-  - `JF` / `JT` / `compare_branch`: applies `RangeNarrow` ([`vm/jit/state.qz`](vm/jit/state.qz)) on both arms and scrubs liveness (`live_mask`, `loc_live`, `ret_live`) + `range_coarsen_edge` before calling `BlockNewVersion`.
-- **Aliasing Propagation (§3.1):** Moves (`PUSH_R`, `POP_R`, `LDL_R`, `STL_R`, `DUP`) update `equiv[slot]` so narrowing `t0` in `if x < a.len` propagates the narrowed `Fact` (and `gid`) back to the canonical local/register slot—matching [`apply_range_narrow`](vm/jit/state.qz#L450-L470) across `LOC_REG` + `js.phys[r].sloc` while also handling `equiv` register aliases across stack ops.
+  - `JF` / `JT` / `compare_branch`: applies `RangeNarrow` ([`vm/jit/state.qz`](../../vm/jit/state.qz)) on both arms and scrubs liveness (`live_mask`, `loc_live`, `ret_live`) + `range_coarsen_edge` before calling `BlockNewVersion`.
+- **Aliasing Propagation (§3.1):** Moves (`PUSH_R`, `POP_R`, `LDL_R`, `STL_R`, `DUP`) update `equiv[slot]` so narrowing `t0` in `if x < a.len` propagates the narrowed `Fact` (and `gid`) back to the canonical local/register slot—matching [`apply_range_narrow`](../../vm/jit/state.qz#L450-L470) across `LOC_REG` + `js.phys[r].sloc` while also handling `equiv` register aliases across stack ops.
 
 ---
 
@@ -188,7 +188,7 @@ Merging two `SbbvCtx`s (`c1 ⊔△ c2`) MUST produce a sound over-approximation 
        - Both `RHI_SYM`/`RHI_SYM_EQ` with same canonical `gid` → `fk_range_sym(lo, gid, min(off1, off2), 0)`;
        - Both `RHI_CONST` → `fk_range_const(lo, max(hi1, hi2))`;
        - Otherwise → `RHI_MAX`.
-   - **Canonical widening (`range_coarsen_edge` from [`vm/jit/state.qz`](vm/jit/state.qz#L450)):**
+   - **Canonical widening (`range_coarsen_edge` from [`vm/jit/state.qz`](../../vm/jit/state.qz#L450)):**
      - `lo` collapses immediately to `{ INT32_MIN, -1 (only when paired with RHI_SYM*), 0 }`.
      - `hi` collapses to `{ RHI_CONST(255) [when lo >= 0 && hi <= 255], RHI_SYM_EQ(g, off <= 8), RHI_SYM(g, 0|1|4), RHI_MAX }`.
      - If widened to `[INT32_MIN..RHI_MAX]`, returns `fk_typed TG_INT`.
@@ -251,7 +251,7 @@ With `VERSION_LIMIT = 2` (paper default) or `4` (at loop headers), this pairs e.
    - Every reachable `Proto` gets one universal polymorphic entry `(q, pc=0, all args FK_ANY)` bound to `q.entry` so dynamic callers (`CALL_S`, external JIT code) can always enter safely.
    - Whenever a static call site (`CALL_STATIC`/`TAILCALL_STATIC`) is not inlined and passes known arg facts (e.g., `pos: TG_INT`, `s: TG_STR`), SBBV registers a typed internal entry `(q, pc=0, arg_facts)` (up to `ENTRY_LIMIT = 4` per `Proto`) so `CALL_STATIC` jumps straight past entry checks.
 2. **Zero-Copy Inlining:** Reuses `can_inline_args_spec` (`size × occurrences × Fib(d) ≤ INLINE_BUDGET = 256`, with `occurrences` the version's ordinal at its pc; `MAX_INLINE_DEPTH = 6`, `MAX_SELF_INLINE = 2`) inside Phase 1. Helper wrappers (`Result` methods, `@check` hooks, `lbbv.peg` combinator helpers) inline and simplify *before* version limits apply.
-3. **Static AVX2+FMA Loop Vectorization ([`vm/jit/vec.qz`](vm/jit/vec.qz)):**
+3. **Static AVX2+FMA Loop Vectorization ([`vm/jit/vec.qz`](../../vm/jit/vec.qz)):**
    - For natural loop headers (`proto.leader[pc] == 2`) whose SBBV Phase-1 subgraph forms a clean counted loop over `GK_F64`/`GK_I32`/`GK_U8` grows, Phase 2 records `VHead` + `TraceOp` steps during block lowering and calls `vec_try_emit` statically.
    - Emits `[preheader -> AVX2+FMA vector loop -> scalar epilogue]` directly into `.qbin` (setting `QBIN_FEAT_AVX2_FMA` in the image header so non-AVX2 hosts transparently reject or fall back to JIT!).
 
@@ -263,7 +263,7 @@ Once `SBBV_RUN` finishes, Phase 2 emits native machine code in **one linear pass
 
 1. **Block Emission Loop:**
    - Align loop headers (`SB_HEADER`) to 16/64 bytes (`align_code`), record `bs.code_off = cur - aot_base`.
-   - Set `g_jit` cursor to `aot_code_buf` (`jit_aot_mode = 1`), initialize `js` from `bs.ctx.js`, and feed `bs`'s bytecode instructions through [`vm/jit/ops.qz`](vm/jit/ops.qz) + `PendingOp` (`UBUF_SLOTS = 64`, 59 fusion rules) + [`emit_jit`](vm/jit/emit.qz#L534-L558).
+   - Set `g_jit` cursor to `aot_code_buf` (`jit_aot_mode = 1`), initialize `js` from `bs.ctx.js`, and feed `bs`'s bytecode instructions through [`vm/jit/ops.qz`](../../vm/jit/ops.qz) + `PendingOp` (`UBUF_SLOTS = 64`, 59 fusion rules) + [`emit_jit`](../../vm/jit/emit.qz#L534-L558).
    - Because RPO places hot fallthrough successors immediately after their predecessor, `emit_jit`'s stripped trailing `E9 <NEXT>` tail jumps fall through directly with zero jump overhead!
 2. **Edge Adapters for Merged Targets:**
    - Along any outgoing edge `(bs_src → bs_dst)`:
@@ -271,7 +271,7 @@ Once `SBBV_RUN` finishes, Phase 2 emits native machine code in **one linear pass
      - If `needs_state_transition(src_exit_js, dst.ctx.js) != 0` (e.g., an unboxed `REP_INT` branch joining a merged `REP_BOX` block), emit an edge adapter into the block's tail via `emit_state_transition` (which invokes `emit_abi_moves`) followed by `UOP_JMP`.
      - If `dst` is already the immediately following RPO block and needs no state transition, emit **zero bytes**!
 3. **Internal PC32 Backpatching & External Relocation Recording:**
-   - Instead of invoking `write_reloc` with live runtime pointers for external symbols, AOT emission inspects each [`StencilHole`](vm/jit/ctx.qz#L25) emitted by `emit_jit`:
+   - Instead of invoking `write_reloc` with live runtime pointers for external symbols, AOT emission inspects each [`StencilHole`](../../vm/jit/ctx.qz#L25) emitted by `emit_jit`:
      - **`H_NEXT`:** resolved immediately inside `aot_code_buf`.
      - **Internal `H_TARGET` / `H_BAIL` (`SbbvBlock` target):** recorded in an internal fixup list `(patch_off, kind, add, target_bs_id)` and backpatched with `RK_PC32` once all `bs.code_off`s are assigned.
      - **External / runtime target:** emitted into the `.qbin` `QReloc[]` section (§7).
@@ -340,7 +340,7 @@ struct QReloc = [
 ]
 ```
 
-> **Note on TLS relocations (`RK_TPOFF32`):** Because [`write_reloc`](vm/jit/emit.qz#L506-L510) computes `rt_addr[idx] - g_jit.main_tls_base + add`, all 6 TLS VM variables (`g_vm`, `g_alloc`, `g_sstk`, `g_sdepth`, `g_is_actor`, `g_vsave`) relocate cleanly via `QR_RT_SYM` + `RK_TPOFF32` with zero special cases!
+> **Note on TLS relocations (`RK_TPOFF32`):** Because [`write_reloc`](../../vm/jit/emit.qz#L506-L510) computes `rt_addr[idx] - g_jit.main_tls_base + add`, all 6 TLS VM variables (`g_vm`, `g_alloc`, `g_sstk`, `g_sdepth`, `g_is_actor`, `g_vsave`) relocate cleanly via `QR_RT_SYM` + `RK_TPOFF32` with zero special cases!
 
 #### Cold Stubs (`QStub`) & Snapshots
 - Only emitted for bailouts (`SK_ERR_*`), hybrid `SK_PEEK`/`SK_GTREE`/`SK_PATCH` points, and cold `SK_RETURN`/`SK_EDGE` paths.
@@ -371,10 +371,10 @@ Loading a `.qbin` file executes in one linear pass (~50–200 µs):
   - `qvm <file.qbin>` — executes a `.qbin` image directly via `qbin_load`.
 - **Language / DSL Integration:**
   - `@loadbin(path[, env])`: loads a `.qbin` module at runtime and returns its 0-arg entry closure (matching `@loadfile` semantics!).
-  - [`lbbv/peg.qz`](lbbv/peg.qz) & [`lib/qasm.qz`](lib/qasm.qz): `grammar:save_qbin path` lowers a compiled PEG grammar / `.qasm` arena once to `.qbin` so scripts load complex parsers in microseconds rather than re-compiling on every run.
+  - `lbbv/peg.qz` & [`lib/qasm.qz`](../../lib/qasm.qz): `grammar:save_qbin path` lowers a compiled PEG grammar / `.qasm` arena once to `.qbin` so scripts load complex parsers in microseconds rather than re-compiling on every run.
 - **Precompiled Resident Prelude (`build/prelude_qbin.h`):**
   - During `make bootstrap`, `$(QZGEN) aot vm/prelude/prelude.qz -o build/prelude.qbin` pre-compiles `Result`, `File`, `@io`, `@fs`, `@sys`, and `string` into a seeded `.qbin` blob linked via `.incbin` (just like `stencils.bin`). Every `quartz` startup runs `qbin_load` in `< 100 µs` with `0` JIT warmup on prelude wrappers.
-- **Multithreading & Actors ([`vm/rt/actor.qz`](vm/rt/actor.qz)):**
+- **Multithreading & Actors ([`vm/rt/actor.qz`](../../vm/rt/actor.qz)):**
   - Once `qbin_load` finishes, all emitted code bytes are strictly read-only (`g_jit_mu` + `atomic.store_rel` protect any hybrid lazy stub patching), and every `RK_TPOFF32` TLS relocation automatically resolves against each actor thread's `%fs:0` block.
 
 ---

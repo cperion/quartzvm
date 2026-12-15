@@ -1,6 +1,6 @@
 # Version-Cycle Tracing (`lib/vtrace.qz`): Model the Right VM, Get a Native JIT for Free
 
-**`lib.vtrace`** ([lib/vtrace.qz](lib/vtrace.qz)) is a self-contained, single-file meta-JIT library written entirely in pure Quartz on top of `@.loadstring`—with **zero C code, zero VM tracing hooks, and zero trace-recording counters**.
+**`lib.vtrace`** ([lib/vtrace.qz](../../lib/vtrace.qz)) is a self-contained, single-file meta-JIT library written entirely in pure Quartz on top of `@.loadstring`—with **zero C code, zero VM tracing hooks, and zero trace-recording counters**.
 
 Its central insight is simple: **a trace is just a cycle (or hot reachable subgraph) in a lazily specialized version graph.** Instead of building a separate interpreter profiler, trace recorder, IR, register allocator, and machine-code backend, you translate instructions into an abstract register/fact model:
 - `lib.vtrace` specializes basic blocks on demand over `(pc, const, tag, fact)` (`v.pc`, constants, type/domain tags, and structural facts),
@@ -8,15 +8,15 @@ Its central insight is simple: **a trace is just a cycle (or hot reachable subgr
 - fuses that subgraph via `@.loadstring` into plain structured Quartz `for` loops, `if`/`else` branches, scalar `var g0..gN` locals, and direct early `return`s—which QuartzVM's native JIT immediately lowers to machine code at **~1.0× hand-written native speed**.
 
 > **Companion files**
-> - **[lib/vtrace.qz](lib/vtrace.qz)** — The complete single-file library (idiomatic `@`-hook `vtrace.machine:` & CPS `state`/`label`/`goto`, low-level `vtrace.make`, version-graph SCC/DAG fusion, `ipdom` join-point factoring, stub warmup, `arity` narrowing `0..nreg`, `@named` `fact`/`stack`, `spec_type`, dual-mode callable `Func`)
-> - **[lib/vtrace_ast.qz](lib/vtrace_ast.qz)** — Minimal zero-string companion library built on `lib.vtrace` (`vtrace_ast.slot`, `vtrace_ast.define`, `vtrace_ast.fn`) for nested AST trees or integer arenas (`seq`, `branch`, `loop`, `loop_for`, `break_loop`, `continue_loop`, implicit `done ()`, `let ..w` opening)
-> - **[examples/vtrace_showcase.qz](examples/vtrace_showcase.qz)** — 4-workload tutorial & benchmark (`sum_loop`, nested `primes`, live `two_phase` re-fusion, polymorphic `int`/`dbl` `dyn_arith` matching native Quartz at `0.9x–1.0x`)
-> - **[examples/forth_vtrace.qz](examples/forth_vtrace.qz)** — Virtual-stack Forth JIT (`DS_CAP=6`, `RS_CAP=4`, `sp`/`rp` in `v.fact`, `cap = 4..128` sweep) plus recursive Forth `fib(35)` (`1.0×` native Quartz, `3.8×` faster than `forth_direct`) & `ack(3, 9)` (`1.3×` native Quartz, `4.3×` faster than `forth_direct`) built with the `@`-hook API
-> - **[examples/qpeg_vtrace.qz](examples/qpeg_vtrace.qz)** — Ground-up PEG engine using Quartz's **native call stack** for recursive grammar rules (`fuse_entry = true`) and a virtualized `v.fact` choice stack (`201.7–229.2 MB/s` JSON validator, `0.5–0.6 ms` JSON parser)
-> - **[examples/ast_jit_vtrace.qz](examples/ast_jit_vtrace.qz)** — Direct AST-walking JIT on **`lib/vtrace_ast.qz`** using nested AST tables (`Break`/`For`, `spec_type` across `int`/`dbl`/`str`, `arity = 1` `fib(35)`, `ack(3, 9)`, and forward-declared `let` slots for mutually recursive `is_even`/`is_odd`)
-> - **[examples/minilang_ast_jit.qz](examples/minilang_ast_jit.qz)** — Complete end-to-end MiniLang guest language: source text -> lexer + RD parser -> nested AST tables -> reference AST tree-walker + direct `lib/vtrace_ast.qz` JIT (`0.7×–1.0×` native Quartz, `>200×` over AST interp, zero bytecode)
-> - **[examples/lex_parse_vtrace.qz](examples/lex_parse_vtrace.qz)** — Nested coroutine VM (`lex_next` `>>=` parser states) via Stage-0 CPS (`state`, `label`, `goto`, `fact`) + native-stack `(...)` recursion (`vtrace.slot`/`m:bind`), deforesting token arrays cleanly (`106.2 MB/s`, `2.3×` vs 2-pass and `0.4×` time / `2.8×` faster than native 1-pass closure parser)
-> - **[tests/t163_vtrace.qz](tests/t163_vtrace.qz)** — Automated regression tests covering loops, nested 3-level/sequential loops, refusion, `v.host`, `v.guard`, `v.fact`, `v.swap`, `nreg = 10`, idiomatic `@`-hook DSL, `vtrace.with`, `arity = 0` & `arity < nreg`, `stack`, 3-tier `spec_type`, `lib.vtrace_ast`, and first-class CPS `State` continuations (`state`/`label`/`goto`/`fact`/`stack`/`m:bind`)
+> - **[lib/vtrace.qz](../../lib/vtrace.qz)** — The complete single-file library (idiomatic `@`-hook `vtrace.machine:` & CPS `state`/`label`/`goto`, low-level `vtrace.make`, version-graph SCC/DAG fusion, `ipdom` join-point factoring, stub warmup, `arity` narrowing `0..nreg`, `@named` `fact`/`stack`, `spec_type`, dual-mode callable `Func`)
+> - **[lib/vtrace_ast.qz](../../lib/vtrace_ast.qz)** — Minimal zero-string companion library built on `lib.vtrace` (`vtrace_ast.slot`, `vtrace_ast.define`, `vtrace_ast.fn`) for nested AST trees or integer arenas (`seq`, `branch`, `loop`, `loop_for`, `break_loop`, `continue_loop`, implicit `done ()`, `let ..w` opening)
+> - **[examples/vtrace_showcase.qz](../../examples/vtrace_showcase.qz)** — 4-workload tutorial & benchmark (`sum_loop`, nested `primes`, live `two_phase` re-fusion, polymorphic `int`/`dbl` `dyn_arith` matching native Quartz at `0.9x–1.0x`)
+> - **[examples/forth_vtrace.qz](../../examples/forth_vtrace.qz)** — Virtual-stack Forth JIT (`DS_CAP=6`, `RS_CAP=4`, `sp`/`rp` in `v.fact`, `cap = 4..128` sweep) plus recursive Forth `fib(35)` (`1.0×` native Quartz, `3.8×` faster than `forth_direct`) & `ack(3, 9)` (`1.3×` native Quartz, `4.3×` faster than `forth_direct`) built with the `@`-hook API
+> - **[examples/qpeg_vtrace.qz](../../examples/qpeg_vtrace.qz)** — Ground-up PEG engine using Quartz's **native call stack** for recursive grammar rules (`fuse_entry = true`) and a virtualized `v.fact` choice stack (`201.7–229.2 MB/s` JSON validator, `0.5–0.6 ms` JSON parser)
+> - **[examples/ast_jit_vtrace.qz](../../examples/ast_jit_vtrace.qz)** — Direct AST-walking JIT on **`lib/vtrace_ast.qz`** using nested AST tables (`Break`/`For`, `spec_type` across `int`/`dbl`/`str`, `arity = 1` `fib(35)`, `ack(3, 9)`, and forward-declared `let` slots for mutually recursive `is_even`/`is_odd`)
+> - **[examples/minilang_ast_jit.qz](../../examples/minilang_ast_jit.qz)** — Complete end-to-end MiniLang guest language: source text -> lexer + RD parser -> nested AST tables -> reference AST tree-walker + direct `lib/vtrace_ast.qz` JIT (`0.7×–1.0×` native Quartz, `>200×` over AST interp, zero bytecode)
+> - **[examples/lex_parse_vtrace.qz](../../examples/lex_parse_vtrace.qz)** — Nested coroutine VM (`lex_next` `>>=` parser states) via Stage-0 CPS (`state`, `label`, `goto`, `fact`) + native-stack `(...)` recursion (`vtrace.slot`/`m:bind`), deforesting token arrays cleanly (`106.2 MB/s`, `2.3×` vs 2-pass and `0.4×` time / `2.8×` faster than native 1-pass closure parser)
+> - **[tests/t163_vtrace.qz](../../tests/t163_vtrace.qz)** — Automated regression tests covering loops, nested 3-level/sequential loops, refusion, `v.host`, `v.guard`, `v.fact`, `v.swap`, `nreg = 10`, idiomatic `@`-hook DSL, `vtrace.with`, `arity = 0` & `arity < nreg`, `stack`, 3-tier `spec_type`, `lib.vtrace_ast`, and first-class CPS `State` continuations (`state`/`label`/`goto`/`fact`/`stack`/`m:bind`)
 > - **[VM_GUIDE.md](VM_GUIDE.md)** — Companion guide to QuartzVM's built-in metatracing hooks (`@.freeze` + `@.interpret` + `@.stable`, needed for `.qbin` AOT / standalone `qvm`)
 
 ---
@@ -117,7 +117,7 @@ m:show ()
 
 ### 2.2 Companion Zero-String AST-Walker Library (`lib/vtrace_ast.qz`)
 
-**`lib.vtrace_ast`** ([lib/vtrace_ast.qz](lib/vtrace_ast.qz)) builds directly on `vtrace.with`, `arity`, `stack "k"`, `call_args`, `tailcall_args`, `spec_type`, `is_const`, and dual-mode `Func` with **zero string registries**:
+**`lib.vtrace_ast`** ([lib/vtrace_ast.qz](../../lib/vtrace_ast.qz)) builds directly on `vtrace.with`, `arity`, `stack "k"`, `call_args`, `tailcall_args`, `spec_type`, `is_const`, and dual-mode `Func` with **zero string registries**:
 
 - **3 Constructors (`walk` opens `w` via `let ..w`):**
   - `vtrace_ast.slot arity` — forward-declare a callable `Func` in a `let` binding (for mutual recursion, just like Lua).
@@ -210,7 +210,7 @@ Non-looping tree walkers, recursive grammars, and backtracking DSLs fail under p
 1. A software return stack (`Call`/`Ret`) cannot jump back through `lib.vtrace` if callers return to dynamic PCs.
 2. Acyclic `Alt`/`Opt` dispatch graphs don't close SCC cycles on their own, leaving cold chains of block closures.
 
-**The right model** solves both cleanly ([examples/qpeg_vtrace.qz](examples/qpeg_vtrace.qz)):
+**The right model** solves both cleanly ([examples/qpeg_vtrace.qz](../../examples/qpeg_vtrace.qz)):
 - **Greedy rule-graph cycle breaking (`analyze_rules`):** Build the call/jump graph between rules and pick minimal `native_rule` cut vertices (e.g., `value` in JSON, `expr` in Calc). Non-recursive rules inline completely via a compile-time `v.fact "cs"` return-PC stack (`Call` pushes `v.pc + 1`, `Ret` pops and jumps)!
 - **Native Quartz recursion:** Compile each `native_rule` as its own `lib.vtrace` machine using **`m.entry_cell_with(rule_pc, ...)`** + **`[ fuse_entry = true, fuse_subloops = false, fuse_after = 8 ]`**. Calls to `native_rule` emit `(H_cell[0])(args...)` directly onto Quartz's **native call stack** (and tail-call directly when stacks are empty!). `fuse_entry = true` fuses the entire acyclic dispatch DAG + inner loops of that rule into **one** self-contained Quartz function (`ipdom` factoring keeps `Opt`/`Alt` diamonds linear!).
 - **Virtualized backtracking with edge restoration:** Store the active fail-PC stack in `v.fact "bt"` and the saved call-stack snapshot in `v.fact "cs_bt"`, saving `pos`/`cp` in `r3..r{N-1}` up to `BT_CAP` (spilling deeper frames to `v.host bt_pos`/`bt_cap`). On conditional failure, `v.branch_as(cond, fail_pc, fun tv do ... end)` restores `pos`, `cp`, `bt`, `cs`, and `cs_bt` **only along the backtrack edge**—leaving the hot success path completely free of save/restore overhead.
@@ -231,7 +231,7 @@ Non-looping tree walkers, recursive grammars, and backtracking DSLs fail under p
 
 All numbers below were directly measured on this codebase using `./quartz --no-pe ...` (with comparisons against interpreters, ahead-of-time staged compilation, and hand-written native Quartz):
 
-### A. Register VM Showcase ([examples/vtrace_showcase.qz](examples/vtrace_showcase.qz))
+### A. Register VM Showcase ([examples/vtrace_showcase.qz](../../examples/vtrace_showcase.qz))
 
 | Workload | Interpreter | `vtrace` Blocks Only (`fuse_after = -1`) | `vtrace` Steady Trace | Native Quartz | Ratio vs Native |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -240,7 +240,7 @@ All numbers below were directly measured on this codebase using `./quartz --no-p
 | `two_phase` (20M iters, live refusion) | `485.7 ms` | `177.0 ms` | **`18.6 ms`** | `18.5 ms` | **`1.0×`** |
 | `dyn_arith` (`int` + `dbl` via `v.guard`) | `876.1 ms` | — | **`13.7` / `18.5 ms`** | `12.4` / `18.5 ms` | **`1.0×`** |
 
-### B. Virtual-Stack Forth JIT & `cap` Sweep ([examples/forth_vtrace.qz](examples/forth_vtrace.qz))
+### B. Virtual-Stack Forth JIT & `cap` Sweep ([examples/forth_vtrace.qz](../../examples/forth_vtrace.qz))
 
 `cap = 4..128` across all 4 classic Forth benchmarks (`sum_sq=333833500`, `gcd_sum=592724`, `collatz_sum=10753840`, `sieve=1899`, **`flat_fallbacks == 0` everywhere**):
 
@@ -256,14 +256,14 @@ All numbers below were directly measured on this codebase using `./quartz --no-p
 
 #### Recursive Forth (`@`-Hook API + `whole_function` + `self_func` + `tailcall`, `cap=16`)
 
-`compile_forth_rec_vtrace` in [examples/forth_vtrace.qz](examples/forth_vtrace.qz) models Forth `recurse` and `exit` directly on Quartz's native stack using `vtrace.cap`, `eager`, `whole_function`, `machine:`, `regs 3`, `self_func ()`, and `tailcall`:
+`compile_forth_rec_vtrace` in [examples/forth_vtrace.qz](../../examples/forth_vtrace.qz) models Forth `recurse` and `exit` directly on Quartz's native stack using `vtrace.cap`, `eager`, `whole_function`, `machine:`, `regs 3`, `self_func ()`, and `tailcall`:
 
 | Benchmark | Result | Native Quartz | `forth_direct` (AOT) | `lib.vtrace` Cold | **`lib.vtrace` Warm** | Ratio (`v`, `fuse`, `flat`) |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
 | `fib(35)` | `9227465` | `107.3 ms` | `428.6 ms` | `124.9 ms` | **`111.9 ms`** | **`1.0×` native / `3.8×` vs `forth_direct`** (`v=3, fuse=2, flat=0`) |
 | `ack(3, 9)` | `4093` | `30.0 ms` | `170.2 ms` | `47.5 ms` | **`39.7 ms`** | **`1.3×` native / `4.3×` vs `forth_direct`** (`v=5, fuse=4, flat=0`) |
 
-### C. Native-Stack PEG Engine ([examples/qpeg_vtrace.qz](examples/qpeg_vtrace.qz) vs [lib/qpeg.qz](lib/qpeg.qz))
+### C. Native-Stack PEG Engine ([examples/qpeg_vtrace.qz](../../examples/qpeg_vtrace.qz) vs [lib/qpeg.qz](../../lib/qpeg.qz))
 
 | Workload | `qpeg.interpret` | `qpeg.compile` (`@.interpret`) | **`qpeg_vtrace` (`lib.vtrace`)** | Notes (`flat = 0` everywhere) |
 | --- | ---: | --- | --- | --- |
@@ -272,9 +272,9 @@ All numbers below were directly measured on this codebase using `./quartz --no-p
 | **Recursive Arithmetic Calc** (`5` exprs) | exact | exact | **exact (`match=true`)** | `native=1`, `v=63, fuse=2` |
 | **Structured Log Scanner** (`3` lines) | exact | exact | **exact (`match=true`)** | `native=0`, `v=59, fuse=3` |
 
-### D. Direct AST-Walking JIT ([examples/ast_jit_vtrace.qz](examples/ast_jit_vtrace.qz) & [examples/minilang_ast_jit.qz](examples/minilang_ast_jit.qz) on [lib/vtrace_ast.qz](lib/vtrace_ast.qz))
+### D. Direct AST-Walking JIT ([examples/ast_jit_vtrace.qz](../../examples/ast_jit_vtrace.qz) & [examples/minilang_ast_jit.qz](../../examples/minilang_ast_jit.qz) on [lib/vtrace_ast.qz](../../lib/vtrace_ast.qz))
 
-For an end-to-end guest scripting language (source lexer + recursive-descent parser -> plain nested AST -> reference interpreter + `lib/vtrace_ast.qz` JIT, zero bytecode IR), see **[examples/minilang_ast_jit.qz](examples/minilang_ast_jit.qz)** (`primes`, `sieve`, 3-tier `poly_sum`, `fib(35)`, `ack(3, 9)`, mutual `is_even`/`is_odd` parsed from guest source and matching `0.7×–1.2×` of native Quartz with `flat=0`).
+For an end-to-end guest scripting language (source lexer + recursive-descent parser -> plain nested AST -> reference interpreter + `lib/vtrace_ast.qz` JIT, zero bytecode IR), see **[examples/minilang_ast_jit.qz](../../examples/minilang_ast_jit.qz)** (`primes`, `sieve`, 3-tier `poly_sum`, `fib(35)`, `ack(3, 9)`, mutual `is_even`/`is_odd` parsed from guest source and matching `0.7×–1.2×` of native Quartz with `flat=0`).
 
 Zero bytecode compiler and zero string registries: plain nested AST node tables are auto-interned to `pc`, guest locals live in `regs nlocals` with narrow native `arity`, `For`/`Break`/`Continue` lower via `lib/vtrace_ast.qz` continuations (`stack "k"`), `spec_type` guards polymorphism safely across 3 runtime types (`int`, `dbl`, `str` -> `dyn`), and forward `let` bindings (`vtrace_ast.slot` / `define`) wire mutually recursive functions directly onto Quartz's native stack:
 
@@ -287,7 +287,7 @@ Zero bytecode compiler and zero string registries: plain nested AST node tables 
 | `ack(3, 9)` (`tailcall`) | `4093` | — | **`32.5 ms`** | `29.8 ms` | **`1.1×` native** (`v=5, fuse=4, flat=0`) |
 | `even/odd` (`200 x 20`, `slot`/`define`) | `2200` | `~21.1 ms` | **`0.4 ms`** | `0.5 ms` | **`57.4×` interp / `0.8×` native** (`v=23, fuse=6, flat=0`) |
 
-### E. CPS & Nested Coroutine VMs ([examples/lex_parse_vtrace.qz](examples/lex_parse_vtrace.qz))
+### E. CPS & Nested Coroutine VMs ([examples/lex_parse_vtrace.qz](../../examples/lex_parse_vtrace.qz))
 
 For simple linear pull pipelines (`map`/`filter`/`fold`), use Quartz's lazy `@iter` (`lib/io.qz` `stream`). `lib.vtrace` CPS shines when **two stateful VMs compose two ways** (nested coroutines, e.g., **Lexer `>>=` Parser**) or follow a **runtime graph/grammar**:
 - Store bounded/coroutine return continuations as first-class `State` values in `fact`/`stack` (`lex_k = after_num; goto lex_next` and `goto (lex_k:get ())`), so `vtrace` specializes the producer to the consumer's resume state and fuses both loops together with **zero token buffer and zero indirect calls**.
@@ -329,19 +329,19 @@ endall
 ```
 
 Parents have two composition choices per child:
-- **CPS-inlined submachine (`child:to cont` / `child:ret ()` / `child:to (self:pop_k ())`):** `vtrace` specializes the child's private continuation stack `_k` and fuses parent + child into a single trace (`ExprLexer` `>>=` Parser in [examples/lex_parse_vtrace.qz](examples/lex_parse_vtrace.qz), `RowSchema` + `CsvReader`/`JsonWriter` in [examples/csv2json_vtrace.qz](examples/csv2json_vtrace.qz)).
+- **CPS-inlined submachine (`child:to cont` / `child:ret ()` / `child:to (self:pop_k ())`):** `vtrace` specializes the child's private continuation stack `_k` and fuses parent + child into a single trace (`ExprLexer` `>>=` Parser in [examples/lex_parse_vtrace.qz](../../examples/lex_parse_vtrace.qz), `RowSchema` + `CsvReader`/`JsonWriter` in [examples/csv2json_vtrace.qz](../../examples/csv2json_vtrace.qz)).
 - **Outlined child machine (`ChildMachine():func ()`):** runs as its own trace called through a `@.stable`-devirtualized direct call on the native stack — best for recursive submachines or heavy shared kernels.
 
-### G. VM-OOP RFC 4180 CSV -> JSON ([examples/csv2json_vtrace.qz](examples/csv2json_vtrace.qz))
+### G. VM-OOP RFC 4180 CSV -> JSON ([examples/csv2json_vtrace.qz](../../examples/csv2json_vtrace.qz))
 
-Three collaborating VM-objects (`mk_reader`, `mk_writer`, `mk_schema`) with compile-time `fact prof` column specialization (`? -> P|I|N|B|G`), `re_guard` downgrades, `frozen_host` classifiers, and `send` writes. Measured on `300,000` rows (`16.4 MB` -> `42,673,398 B`, byte-identical to [examples/csv2json.qz](examples/csv2json.qz) and [bench/csv2json.lua](bench/csv2json.lua), `--no-pe` same session):
+Three collaborating VM-objects (`mk_reader`, `mk_writer`, `mk_schema`) with compile-time `fact prof` column specialization (`? -> P|I|N|B|G`), `re_guard` downgrades, `frozen_host` classifiers, and `send` writes. Measured on `300,000` rows (`16.4 MB` -> `42,673,398 B`, byte-identical to [examples/csv2json.qz](../../examples/csv2json.qz) and [bench/csv2json.lua](../../bench/csv2json.lua), `--no-pe` same session):
 
 | Implementation | Best-of-5 Time | Throughput | Notes |
 | --- | ---: | ---: | --- |
-| [`examples/csv2json.qz`](examples/csv2json.qz) (`@.freeze` + `@.interpret`) | `279.1 ms` | `59.0 MB/s` | Baseline meta-traced VM |
-| [`examples/csv2json_vtrace.qz`](examples/csv2json_vtrace.qz) (`vtrace-cached`) | **`309.0 ms`** | **`53.3 MB/s`** | `v=37, fuse=2, refuse=0, flat=0` (`--pe`: `327.6 ms`) |
-| [`examples/csv2json_vtrace.qz`](examples/csv2json_vtrace.qz) (`vtrace-fresh`) | `375.2 ms` | `43.9 MB/s` | Includes schema `@.loadstring` compile (`--pe`: `426.3 ms`) |
-| [`bench/csv2json.lua`](bench/csv2json.lua) (`luajit`) | `1011.2 ms` | `16.3 MB/s` | ~`3.3×` slower than `vtrace-cached` |
+| [`examples/csv2json.qz`](../../examples/csv2json.qz) (`@.freeze` + `@.interpret`) | `279.1 ms` | `59.0 MB/s` | Baseline meta-traced VM |
+| [`examples/csv2json_vtrace.qz`](../../examples/csv2json_vtrace.qz) (`vtrace-cached`) | **`309.0 ms`** | **`53.3 MB/s`** | `v=37, fuse=2, refuse=0, flat=0` (`--pe`: `327.6 ms`) |
+| [`examples/csv2json_vtrace.qz`](../../examples/csv2json_vtrace.qz) (`vtrace-fresh`) | `375.2 ms` | `43.9 MB/s` | Includes schema `@.loadstring` compile (`--pe`: `426.3 ms`) |
+| [`bench/csv2json.lua`](../../bench/csv2json.lua) (`luajit`) | `1011.2 ms` | `16.3 MB/s` | ~`3.3×` slower than `vtrace-cached` |
 
 ---
 
@@ -373,7 +373,7 @@ Quartz now gives you **three complementary staging tools** depending on your dep
 | Tool | Mechanism | Cold Cost | Steady-State Speed | Virtual Stacks & Domain Simplifications | Works in `.qbin` AOT / `qvm`? | Best For… |
 | --- | --- | --- | --- | --- | --- | --- |
 | **`@.freeze` + `@.interpret`** ([VM_GUIDE.md](VM_GUIDE.md)) | Built-in Backward-Residual Version Loops (`vm/jit/loop.qz`) | **Very low (`~1–11 ms`)** | **Up to `545 M ops/s`, `134–498 MB/s`**, beats C Lua 5.5 on all 6 benchmarks + **AVX2 vectorizable** | Uses fixed-arity interpreter locals (`reg0..reg4`, `LHeap` constant-index homing) | **Yes** (`--jit`, `--tier=interp`, `quartz aot` / `qvm`) | Full production VMs needing `.qbin` AOT / `--tier=interp` compatibility, sub-10 ms warmup, or huge `>100`-opcode interpreters (`lua55_meta`, `wasm`, `codec`, `qpeg`). |
-| **`lib.vtrace`** ([lib/vtrace.qz](lib/vtrace.qz)) | Pure-Quartz Version-Cycle & DAG Tracing -> `@.loadstring` | Medium (`20–250 ms`) | **Matches native Quartz (`0.9×–1.0×`)**; beats staged Forth (`54.8 vs 79.9 ms`) & `@.interpret` PEG validator (`229 vs 188 MB/s`) | **Maximum control:** virtualized stacks (`sp`/`rp`, `bt`/`cs`), type-tag elision, unrolled `Str`/`Span`/`guard` specialization, native call stack recursion | No (requires frontend `@.loadstring` at runtime) | Custom VMs, compilers, query/regex/PEG engines, & DSLs in pure Quartz where **expressing the abstract semantics** cleanly eliminates stacks, loops, and dispatch with zero C hooks. |
+| **`lib.vtrace`** ([lib/vtrace.qz](../../lib/vtrace.qz)) | Pure-Quartz Version-Cycle & DAG Tracing -> `@.loadstring` | Medium (`20–250 ms`) | **Matches native Quartz (`0.9×–1.0×`)**; beats staged Forth (`54.8 vs 79.9 ms`) & `@.interpret` PEG validator (`229 vs 188 MB/s`) | **Maximum control:** virtualized stacks (`sp`/`rp`, `bt`/`cs`), type-tag elision, unrolled `Str`/`Span`/`guard` specialization, native call stack recursion | No (requires frontend `@.loadstring` at runtime) | Custom VMs, compilers, query/regex/PEG engines, & DSLs in pure Quartz where **expressing the abstract semantics** cleanly eliminates stacks, loops, and dispatch with zero C hooks. |
 | **`lib.staged`** | Multi-stage `@` AST/text staging -> `@loadstring` | Low–Medium (`10–50 ms`) | Native Quartz + **AVX2+FMA** (`lib/query.qz`) | Explicit AoS $\to$ SoA column layout transforms and compile-time formula specialization | Yes via `staged.text` / `staged.file` codegen (`staged.jit` uses `@loadstring`) | Long-lived columnar queries, AoS $\to$ SoA transformations, statically known pipelines (`lib/immdb.qz`, `lib/query.qz`). |
 
 **Rule of thumb:**

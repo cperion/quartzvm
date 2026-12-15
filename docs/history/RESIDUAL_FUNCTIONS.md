@@ -16,17 +16,17 @@ Head-to-head Lua 5.5 benchmarks (`examples/lua55_meta.qz` vs. LuaJIT `2.1.178576
 | `inline` | 120.1 ms | 100.5 ms | 1.20× | Yes |
 | **`fib`** | **165.8 ms** | **19.6 ms** | **8.47×** | **No (0 loops)** |
 
-Native Quartz [`bench/fib.qz`](bench/fib.qz) already runs `fib(32)` in **33.0 ms** (`1.68×` of LuaJIT), proving that `CALL_STATIC`/`RET` itself is fast when frames are tiny and recursion is unrolled. Inspecting `./quartz --no-pe --uops examples/lua55_meta.qz /tmp/lua55_bench/fib.luac` reveals why `exec_loop(fib_proto, ...)` spends ~23.5 ns/call (~85 micro-ops per recursive call instead of ~10):
+Native Quartz [`bench/fib.qz`](../../bench/fib.qz) already runs `fib(32)` in **33.0 ms** (`1.68×` of LuaJIT), proving that `CALL_STATIC`/`RET` itself is fast when frames are tiny and recursion is unrolled. Inspecting `./quartz --no-pe --uops examples/lua55_meta.qz /tmp/lua55_bench/fib.luac` reveals why `exec_loop(fib_proto, ...)` spends ~23.5 ns/call (~85 micro-ops per recursive call instead of ~10):
 
 1. **Uncompacted AOT Interpreter Frame (`PROLOGUE A=28`):** allocates and nil-fills **28 FP slots (224 bytes)** per call (`proto`, `pc`, `reg0..4`, `upvs`, `ret_proto`, `ret_pc`, `ret_a`, `inl`, `ireg0..4`, `bail`, etc.), even though `fib` only touches 3 live values across calls.
-2. **Inter-block FP roundtrips (~28 `LOAD_FP`/`STORE_FP`):** forward LBBV leaves locals in canonical `LOC_FP` across blocks; unlike loop benchmarks, `fib` never enters [`vm/jit/loop.qz`](vm/jit/loop.qz) so cross-block FP stores/loads and dead writes (`reg3=nil`, `reg4=nil`) are never eliminated or homed.
+2. **Inter-block FP roundtrips (~28 `LOAD_FP`/`STORE_FP`):** forward LBBV leaves locals in canonical `LOC_FP` across blocks; unlike loop benchmarks, `fib` never enters [`vm/jit/loop.qz`](../../vm/jit/loop.qz) so cross-block FP stores/loads and dead writes (`reg3=nil`, `reg4=nil`) are never eliminated or homed.
 3. **2× `SAVE_EPOCH_FP` + `CHECK_EPOCH_FP`:** raw `exec_loop` has `NEWTABLE`/`SETFIELD` in other opcode arms, forcing conservative epoch barriers around both recursive `CALL_STATIC`s even though `fib` executes zero shape writes.
 4. **2× `GETUPVAL` + `CALL` dispatch chains (~15 ops each):** `upvs[0] -> u.open -> u.v -> callee.proto -> GUARD_SHAPE -> GUARD_EQ_K` repeats on both `fib(n-1)` and `fib(n-2)`.
-5. **Zero recursive inlining / manual `Path A` split:** `try_inline_call` in [`vm/jit/inline.qz`](vm/jit/inline.qz#L55-L91) gates on unspecialized bytecode size `proto_body_words(q) <= 256` (`exec_loop` is ~8000 words) and raw `js.proto == q`, so it is blind to the fact that `exec_loop(fib_proto)` specializes down to ~15 ops and `exec_loop(add3_proto)` to ~3 ops. Meanwhile, [`examples/lua55_meta.qz`](examples/lua55_meta.qz) still carries manual 1-level `Path A` (`inl`, `ireg0..ireg4`, `ret_proto`, `ret_pc`, `ret_a`) across 40 opcodes just to inline leaf guest calls.
+5. **Zero recursive inlining / manual `Path A` split:** `try_inline_call` in [`vm/jit/inline.qz`](../../vm/jit/inline.qz#L55-L91) gates on unspecialized bytecode size `proto_body_words(q) <= 256` (`exec_loop` is ~8000 words) and raw `js.proto == q`, so it is blind to the fact that `exec_loop(fib_proto)` specializes down to ~15 ops and `exec_loop(add3_proto)` to ~3 ops. Meanwhile, [`examples/lua55_meta.qz`](../../examples/lua55_meta.qz) still carries manual 1-level `Path A` (`inl`, `ireg0..ireg4`, `ret_proto`, `ret_pc`, `ret_a`) across 40 opcodes just to inline leaf guest calls.
 
 ### The Pure-PE Unification
 
-Forward LBBV already specializes a guest call entry `exec_loop(proto=fib_proto, pc=0, fast=true)` via green entry specialization (`VF_GREEN`). Right now, **only cycles (`V_0 -> ... -> V_0`)** get promoted to a closed-world residual region in [`vm/jit/loop.qz`](vm/jit/loop.qz), while **specialized function entries (`V_entry -> ... -> RET`)** remain permanently fragmented across raw `VEntry` blocks.
+Forward LBBV already specializes a guest call entry `exec_loop(proto=fib_proto, pc=0, fast=true)` via green entry specialization (`VF_GREEN`). Right now, **only cycles (`V_0 -> ... -> V_0`)** get promoted to a closed-world residual region in [`vm/jit/loop.qz`](../../vm/jit/loop.qz), while **specialized function entries (`V_entry -> ... -> RET`)** remain permanently fragmented across raw `VEntry` blocks.
 
 Elevating a specialized function entry to a **Function Region (`RK_FUNC`)** inside the *exact same* `RecOp[]` backward-residual engine unifies four optimizations under one mechanism:
 - **Demand-driven frame compaction** (`PROLOGUE A=28` -> `PROLOGUE_K`) and cross-block store/load elimination & homing,
@@ -120,7 +120,7 @@ In `compile()` (`vm/jit/ops.qz:3337`):
 #### Incoming Call-Site Tracking (`vm/jit/emit.qz`)
 - Extend `ve_add_in_site(ve, s)` (`vm/jit/emit.qz:1209`): allow either `ve.proto.leader[ve.pc] == u8 2` **or** `(ve.flags & u8 VE_IS_ENTRY) != u8 0`.
 - In `bind_edge(key, k)` (`vm/jit/emit.qz:1487`) when `key.entry != u8 0`:
-  - `CALL_STATIC` / `TAILCALL_STATIC` call `bind_edge(ref ek, TARGET)` immediately after `tile(...)` ([`vm/jit/inline.qz:1037,1043`](vm/jit/inline.qz#L1037-L1043)).
+  - `CALL_STATIC` / `TAILCALL_STATIC` call `bind_edge(ref ek, TARGET)` immediately after `tile(...)` ([`vm/jit/inline.qz:1037,1043`](../../vm/jit/inline.qz#L1037-L1043)).
   - Right now, `rec_push_op` records `H_TARGET` via `bind_code` as `RL_CODE`, which erases the `VEntry*` link!
   - Fix: when `ve != null` in `bind_edge`:
     1. If `g_jit.rec_ve != null and g_jit.rec_n > 0`, patch the last `rec_buf` op's `t_kind = u8 RL_VE`, `t_ptr = (ptr void) ve` (preserving the exact `callee_ve` for `region_extract_func` and Stage 2!).
@@ -217,7 +217,7 @@ After `loop_demand(lc)` finishes marking `defs[].need`, `mats[]`, and `exits[]`,
 Cold exits in `RK_FUNC` jump back to uncompacted forward-LBBV code (`exec_loop` slow paths, error stubs, guard misses), which expects the **full uncompacted frame `fp[0 .. orig_ext - 1]`**.
 
 #### Why Cold Frame Expansion is 100% GC-Safe and Memory-Safe
-- In [`vm/jit/rt.qz`](vm/jit/rt.qz#L785), `g_vm.stack_limit = dstack + int DATA_STACK_SLOTS - 1024`: **there are always at least 1024 spare `Val` slots above `fp`** whenever `PROLOGUE` / `CALL_STATIC` passes its `stack_limit` check, whereas `MAX_FP_SLOTS = 256` (`orig_ext <= 240`, `K <= orig_ext`).
+- In [`vm/jit/rt.qz`](../../vm/jit/rt.qz#L785), `g_vm.stack_limit = dstack + int DATA_STACK_SLOTS - 1024`: **there are always at least 1024 spare `Val` slots above `fp`** whenever `PROLOGUE` / `CALL_STATIC` passes its `stack_limit` check, whereas `MAX_FP_SLOTS = 256` (`orig_ext <= 240`, `K <= orig_ext`).
 - Therefore, scratch slots `fp[orig_ext .. orig_ext + K]` are always strictly in bounds inside `t_data_stack`!
 - Because `loop_emit_trampolines` executes pure FP/register loads and stores with **zero allocations and zero GC safepoints**, writing into `fp[orig_ext .. orig_ext + K]` is 100% GC-safe.
 
@@ -286,7 +286,7 @@ All specialization decisions for a call site must happen **on the first compile 
 ### 4.3 Part A — First-Pass Pure Green-Callee Probe (`EMIT_DISCARD` + `force_generic=1`)
 
 **Why `try_inline_call` skips `exec_loop(add3_proto, ...)` today:**
-`can_inline_args_spec` in [`vm/jit/inline.qz`](vm/jit/inline.qz#L55-L91) gates on unspecialized `proto_body_words(q) <= 256` (`exec_loop` is ~8,000 words), so `exec_loop(sub_p, 0, ...)` is never inlined without manual `Path A` — even when `@.interpret sub_p` specializes it down to ~3 micro-ops (`add3`).
+`can_inline_args_spec` in [`vm/jit/inline.qz`](../../vm/jit/inline.qz#L55-L91) gates on unspecialized `proto_body_words(q) <= 256` (`exec_loop` is ~8,000 words), so `exec_loop(sub_p, 0, ...)` is never inlined without manual `Path A` — even when `@.interpret sub_p` specializes it down to ~3 micro-ops (`add3`).
 
 **Mechanism:** When `try_inline_call` sees a direct non-variadic, non-tail call to `q` (`q.cfunc == null`) carrying at least one `VF_GREEN` constant argument (`gmask != 0`) where `can_inline_args_spec` rejected *only* due to bytecode size:
 
@@ -314,7 +314,7 @@ All specialization decisions for a call site must happen **on the first compile 
 ### 4.4 Part B — Slot-to-Slot Alias Hoisting (`slot_alias[]`) in `vm/jit/loop.qz`
 
 Even with `add3` inlined into `main` on Iteration 0, Lua's bytecode convention moves the callee closure into a scratch register (`R2 = R0`, i.e., `fp[32] = fp[56]`) right before `OP_CALL`, then reuses `fp[32]` (`R2`) inside the loop while restoring `fp[32] = fp[56]` before the backedge:
-- At the loop header (`pc 147`), `reg2` (`fp[32]`) holds a copy of invariant `fp[56]` (`f`) on every iteration, yet [`loop_discover_aliases`](vm/jit/loop.qz#L1797-L1823) currently only aliases **header registers (`r0..r8`)** to invariant slots (`alias_slot[L] = s`).
+- At the loop header (`pc 147`), `reg2` (`fp[32]`) holds a copy of invariant `fp[56]` (`f`) on every iteration, yet [`loop_discover_aliases`](../../vm/jit/loop.qz#L1797-L1823) currently only aliases **header registers (`r0..r8`)** to invariant slots (`alias_slot[L] = s`).
 - Consequently, the 4 invariant callee checks (`BR_NTAG f`, `GUARD_SHAPE f`, `UNBOX_PTR_GET_FIELD f.proto`, `GUARD_SHAPE proto`, `GUARD_EQ_K proto`) remain inside the 1-block loop body instead of hoisting to the preheader.
 
 **Extension (`slot_alias[s]` in `LoopCtx`):**
@@ -332,12 +332,12 @@ Even with `add3` inlined into `main` on Iteration 0, Lua's bytecode convention m
 
 Even after Stage 1 & Stage 2, `fib.lua`'s recursive calls execute `OP_GETUPVAL` (`upvs[0]` -> `u.open -> u.v -> callee.proto -> GUARD_EQ_K`) because Lua upvalue cells are currently mutable tables (`[ open = false, v = clo, f_R = nil, reg = 0 ]`).
 
-1. **Static `OP_SETUPVAL` Scan in `pack_proto` ([`examples/lua55_meta.qz:139`](examples/lua55_meta.qz#L139)):**
+1. **Static `OP_SETUPVAL` Scan in `pack_proto` ([`examples/lua55_meta.qz:139`](../../examples/lua55_meta.qz#L139)):**
    - During `pack_proto`, scan `raw_code` for `OP_SETUPVAL` (`op == 10`) and record which upvalues of child/sibling protos are ever written (`upv_mut[idx]`).
-2. **Freeze Immutable Cells & Closures ([`examples/lua55_meta.qz:471`](examples/lua55_meta.qz#L471)):**
+2. **Freeze Immutable Cells & Closures ([`examples/lua55_meta.qz:471`](../../examples/lua55_meta.qz#L471)):**
    - When `OP_CLOSURE` instantiates a closure whose upvalues are already closed (`!open` or self-rec) and never written by `OP_SETUPVAL`:
      - Freeze the upvalue cell `@.freeze [ open = false, v = val, ... ]`, the `cupvs` vector, and the closure table (`@.freeze`) when all its upvalues are frozen!
-   - In `exec_loop`, pass `@.interpret upvs_in` only when `st.upvs` is frozen (`OF_SEALED`? Or rely on existing `VF_GREEN` + `OF_SEALED` propagation in [`vm/jit/ops.qz:920`](vm/jit/ops.qz#L920), which automatically propagates `VF_GREEN` across `getf` / `geti` on `@.freeze` containers!).
+   - In `exec_loop`, pass `@.interpret upvs_in` only when `st.upvs` is frozen (`OF_SEALED`? Or rely on existing `VF_GREEN` + `OF_SEALED` propagation in [`vm/jit/ops.qz:920`](../../vm/jit/ops.qz#L920), which automatically propagates `VF_GREEN` across `getf` / `geti` on `@.freeze` containers!).
 3. **Zero-Cost Result:**
    - `upvs[0].open`, `upvs[0].v`, `callee.proto`, and `GUARD_EQ_K callee == fib_clo` all constant-fold to **0 instructions** in forward LBBV!
    - Because `upvs` ceases to carry a non-green dynamic table shape across `CALL_STATIC`, `has_surviving_shapes` drops to `0`, eliminating `SAVE_EPOCH_FP` / `CHECK_EPOCH_FP` automatically as well.
