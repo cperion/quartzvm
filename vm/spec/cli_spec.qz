@@ -140,7 +140,7 @@ fun build_cli cfg =
         jit_sbbv = jit_sbbv, jit_sbbv_limit = jit_sbbv_limit, jit_aot_strict = jit_aot_strict,
         gc_stress = gc_stress, gc_audit = gc_audit, lang_nope = lang_nope,
         lang_check_mode = lang_check_mode, diag_pretty = diag_pretty,
-        pe_budget = pe_budget,
+        pe_budget = pe_budget, pe_load_inline = pe_load_inline,
         atoi = atoi, atol = atol,
         parse_pe_budget = parse_pe_budget
       ]

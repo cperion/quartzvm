@@ -1,15 +1,16 @@
--- lib/wasm.qz — WebAssembly on Quartz via Metatraced Bytecode VM (@.freeze + + RegGSlot)
+-- lib/wasm.qz — WebAssembly on Quartz via Direct-Threaded Tailcall Closures
 --
 -- Decodes a `.wasm` binary, lowers Wasm's structured stack bytecode into flat typed register
 -- instructions (`code: grow.i32` over `ri: grow.i32` and `rf: grow.f64`, with fused compare-branch,
--- zero-copy `local.get`/`i32.const`, and `local.set` destination coalescing), freezes the module
--- with `@.freeze`, and executes in a flat loop specialized via `@.interpret`.
+-- zero-copy `local.get`/`i32.const`, and `local.set` destination coalescing), and threads each
+-- instruction into a frozen closure dispatch table (`jump`) whose hot loops are automatically
+-- metatraced by QuartzVM's QIR PE closure-cycle fusion and loop-carried grow promotion.
 --
 -- Usage:
 --   import lib.wasm
 --   let inst = wasm.load "kernels.wasm"
---   let fib = inst.export "fib"           -- metatraced execution (`@.freeze` + `@.interpret`)
---   let slow = inst.interpret "fib"       -- identical un-annotated bytecode interpreter baseline
+--   let fib = inst.export "fib"           -- direct-threaded tailcall closures (auto-metatraced)
+--   let slow = inst.interpret "fib"       -- flat bytecode loop baseline
 --   print (fib 30)
 --
 -- Supported: i32 and f64 arithmetic, comparisons, bitwise ops, and conversions; arbitrary locals
@@ -351,101 +352,145 @@ fun wasm_ret_restore(ri: grow.i32, rf: grow.f64, cs_vals: grow.val, ocsp: int, n
   for k < nf do rf[k] = cs_vals[ocsp + ni + k]; k = k + 1 end
 end
 
--- ── Metatraced WebAssembly VM Loop (`@.freeze` + `@.interpret` + `RegGSlot`) ─
--- `mod_funcs` is a `@.freeze` grow of frozen function tables; `fn` and `pc` are green keys.
--- No dynamic indexing on `ri` (`GK_I32`) or `rf` (`GK_F64`) in functions with `<= 8` slots,
--- keeping all hot Wasm locals/temps promoted in hardware GPRs/XMMs inside Version Cycles.
-fun exec_wasm(mod_funcs: grow, entry_fn, globals: grow, mem, ri: grow.i32, rf: grow.f64, cs) =
-  let fn = entry_fn
-  var pc = 0
-  var mbuf = if fn.has_mem then mem.buf else nil end
-  var mptr = if fn.has_mem then mem.ptr else nil end
-  var mlen = if fn.has_mem then mem.len else 0 end
-
-  for true do
-    let code = fn.code
+-- ── Direct-Threaded Tailcall Closure Compiler (auto-metatraced by QIR PE) ───
+-- Compiles a lowered Wasm function's stride-4 bytecode into a frozen `jump` table of
+-- small tail-calling closures over `(ri: grow.i32, rf: grow.f64)`. Hot cycles fuse via
+-- QIR PE closure-cycle fusion and promote `ri`/`rf` slots into hardware registers.
+fun compile_wasm_func(fn, mod_funcs: grow, entries: grow, globals: grow, mem, cs) =
+  let code = fn.code
+  let n = int (code.len / 4)
+  if n == 0 then return fun (ri: grow.i32, rf: grow.f64) do nil end end
+  let jump = grow n
+  var i = 0
+  for i < n do
+    let pc = i * 4
     let op = code[pc]
     let a  = code[pc + 1]
     let b  = code[pc + 2]
     let c  = code[pc + 3]
+    let nxt = i + 1
+    let tgt = int (c / 4)
 
     if op == OP_I_ADDI then
-      let r = ri[b] + c
-      ri[a] = if r is int then r else wrap32 r end
-      pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do
+        let r = ri[b] + c
+        ri[a] = if r is int then r else wrap32 r end
+        jump[nxt](ri, rf)
+      end
     else if op == OP_I_SUBI then
-      let r = ri[b] - c
-      ri[a] = if r is int then r else wrap32 r end
-      pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do
+        let r = ri[b] - c
+        ri[a] = if r is int then r else wrap32 r end
+        jump[nxt](ri, rf)
+      end
     else if op == OP_I_ADD then
-      let r = ri[b] + ri[c]
-      ri[a] = if r is int then r else wrap32 r end
-      pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do
+        let r = ri[b] + ri[c]
+        ri[a] = if r is int then r else wrap32 r end
+        jump[nxt](ri, rf)
+      end
     else if op == OP_I_SUB then
-      let r = ri[b] - ri[c]
-      ri[a] = if r is int then r else wrap32 r end
-      pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do
+        let r = ri[b] - ri[c]
+        ri[a] = if r is int then r else wrap32 r end
+        jump[nxt](ri, rf)
+      end
     else if op == OP_I_MUL then
-      let x = ri[b]; let y = ri[c]
-      let r = x * y
-      ri[a] = if r is int then r else mul32(x, y) end
-      pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do
+        let x = ri[b]; let y = ri[c]
+        let r = x * y
+        ri[a] = if r is int then r else mul32(x, y) end
+        jump[nxt](ri, rf)
+      end
     else if op == OP_BR_LT_S then
-      if ri[a] < ri[b] then pc = c else pc = pc + 4 end
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do
+        if ri[a] < ri[b] then jump[tgt](ri, rf) else jump[nxt](ri, rf) end
+      end
     else if op == OP_BR_LE_S then
-      if ri[a] <= ri[b] then pc = c else pc = pc + 4 end
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do
+        if ri[a] <= ri[b] then jump[tgt](ri, rf) else jump[nxt](ri, rf) end
+      end
     else if op == OP_BR_GT_S then
-      if ri[a] > ri[b] then pc = c else pc = pc + 4 end
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do
+        if ri[a] > ri[b] then jump[tgt](ri, rf) else jump[nxt](ri, rf) end
+      end
     else if op == OP_BR_GE_S then
-      if ri[a] >= ri[b] then pc = c else pc = pc + 4 end
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do
+        if ri[a] >= ri[b] then jump[tgt](ri, rf) else jump[nxt](ri, rf) end
+      end
     else if op == OP_BR_EQ then
-      if ri[a] == ri[b] then pc = c else pc = pc + 4 end
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do
+        if ri[a] == ri[b] then jump[tgt](ri, rf) else jump[nxt](ri, rf) end
+      end
     else if op == OP_BR_NE then
-      if ri[a] != ri[b] then pc = c else pc = pc + 4 end
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do
+        if ri[a] != ri[b] then jump[tgt](ri, rf) else jump[nxt](ri, rf) end
+      end
     else if op == OP_BR_LT_U then
-      if (ri[a] ^ SBIT32) < (ri[b] ^ SBIT32) then pc = c else pc = pc + 4 end
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do
+        if (ri[a] ^ SBIT32) < (ri[b] ^ SBIT32) then jump[tgt](ri, rf) else jump[nxt](ri, rf) end
+      end
     else if op == OP_BR_LE_U then
-      if (ri[a] ^ SBIT32) <= (ri[b] ^ SBIT32) then pc = c else pc = pc + 4 end
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do
+        if (ri[a] ^ SBIT32) <= (ri[b] ^ SBIT32) then jump[tgt](ri, rf) else jump[nxt](ri, rf) end
+      end
     else if op == OP_BR_GT_U then
-      if (ri[a] ^ SBIT32) > (ri[b] ^ SBIT32) then pc = c else pc = pc + 4 end
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do
+        if (ri[a] ^ SBIT32) > (ri[b] ^ SBIT32) then jump[tgt](ri, rf) else jump[nxt](ri, rf) end
+      end
     else if op == OP_BR_GE_U then
-      if (ri[a] ^ SBIT32) >= (ri[b] ^ SBIT32) then pc = c else pc = pc + 4 end
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do
+        if (ri[a] ^ SBIT32) >= (ri[b] ^ SBIT32) then jump[tgt](ri, rf) else jump[nxt](ri, rf) end
+      end
     else if op == OP_BR_NZ then
-      if ri[a] != 0 then pc = c else pc = pc + 4 end
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do
+        if ri[a] != 0 then jump[tgt](ri, rf) else jump[nxt](ri, rf) end
+      end
     else if op == OP_BR_Z then
-      if ri[a] == 0 then pc = c else pc = pc + 4 end
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do
+        if ri[a] == 0 then jump[tgt](ri, rf) else jump[nxt](ri, rf) end
+      end
     else if op == OP_JMP then
-      pc = c
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do jump[tgt](ri, rf) end
     else if op == OP_MOV_I then
-      ri[a] = ri[b]
-      pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do ri[a] = ri[b]; jump[nxt](ri, rf) end
     else if op == OP_CONST_I then
-      ri[a] = b
-      pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do ri[a] = b; jump[nxt](ri, rf) end
     else if op == OP_LD8_U then
-      let base = ri[b]
-      if c < 0 or base < 0 or base > mlen - 1 - c then wasm_trap 3 end
-      ri[a] = mbuf[base + c]
-      pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do
+        let base = ri[b]
+        if c < 0 or base < 0 or base > mem.len - 1 - c then wasm_trap 3 end
+        let mbuf = mem.buf
+        ri[a] = mbuf[base + c]
+        jump[nxt](ri, rf)
+      end
     else if op == OP_ST8 then
-      let base = ri[a]
-      if c < 0 or base < 0 or base > mlen - 1 - c then wasm_trap 3 end
-      mbuf[base + c] = ri[b] & 255
-      pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do
+        let base = ri[a]
+        if c < 0 or base < 0 or base > mem.len - 1 - c then wasm_trap 3 end
+        let mbuf = mem.buf
+        mbuf[base + c] = ri[b] & 255
+        jump[nxt](ri, rf)
+      end
     else if op == OP_LD_I32 then
-      let base = ri[b]
-      if c < 0 or base < 0 or base > mlen - 4 - c then wasm_trap 3 end
-      ri[a] = ACT.c_read(mptr, base + c, CT_I32)
-      pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do
+        let base = ri[b]
+        if c < 0 or base < 0 or base > mem.len - 4 - c then wasm_trap 3 end
+        ri[a] = ACT.c_read(mem.ptr, base + c, CT_I32)
+        jump[nxt](ri, rf)
+      end
     else if op == OP_ST_I32 then
-      let base = ri[a]; let v = ri[b]
-      if c < 0 or base < 0 or base > mlen - 4 - c then wasm_trap 3 end
-      let ea = base + c
-      mbuf[ea]     = v & 255
-      mbuf[ea + 1] = (v >> 8) & 255
-      mbuf[ea + 2] = (v >> 16) & 255
-      mbuf[ea + 3] = (v >> 24) & 255
-      pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do
+        let base = ri[a]; let v = ri[b]
+        if c < 0 or base < 0 or base > mem.len - 4 - c then wasm_trap 3 end
+        let mbuf = mem.buf
+        let ea = base + c
+        mbuf[ea]     = v & 255
+        mbuf[ea + 1] = (v >> 8) & 255
+        mbuf[ea + 2] = (v >> 16) & 255
+        mbuf[ea + 3] = (v >> 24) & 255
+        jump[nxt](ri, rf)
+      end
     else if op == OP_CALL then
       let site = fn.calls[b]
       let callee = mod_funcs[a]
@@ -453,294 +498,254 @@ fun exec_wasm(mod_funcs: grow, entry_fn, globals: grow, mem, ri: grow.i32, rf: g
       let npi = callee.npi; let nli = callee.nli
       let npf = callee.npf; let nlf = callee.nlf
       let ai = site.ai; let af = site.af
-      var rv = nil
-      if ni <= 8 and nf <= 8 and npi <= 4 and npf <= 4 and nli <= 8 and nlf <= 8 then
-        var i0 = 0; var i1 = 0; var i2 = 0; var i3 = 0
-        if npi >= 1 then i0 = ri[ai[0]] end
-        if npi >= 2 then i1 = ri[ai[1]] end
-        if npi >= 3 then i2 = ri[ai[2]] end
-        if npi >= 4 then i3 = ri[ai[3]] end
-        var f0 = 0.0; var f1 = 0.0; var f2 = 0.0; var f3 = 0.0
-        if npf >= 1 then f0 = rf[af[0]] end
-        if npf >= 2 then f1 = rf[af[1]] end
-        if npf >= 3 then f2 = rf[af[2]] end
-        if npf >= 4 then f3 = rf[af[3]] end
-        var s0 = 0; var s1 = 0; var s2 = 0; var s3 = 0
-        var s4 = 0; var s5 = 0; var s6 = 0; var s7 = 0
-        if ni >= 1 then s0 = ri[0] end
-        if ni >= 2 then s1 = ri[1] end
-        if ni >= 3 then s2 = ri[2] end
-        if ni >= 4 then s3 = ri[3] end
-        if ni >= 5 then s4 = ri[4] end
-        if ni >= 6 then s5 = ri[5] end
-        if ni >= 7 then s6 = ri[6] end
-        if ni >= 8 then s7 = ri[7] end
-        var sf0 = 0.0; var sf1 = 0.0; var sf2 = 0.0; var sf3 = 0.0
-        var sf4 = 0.0; var sf5 = 0.0; var sf6 = 0.0; var sf7 = 0.0
-        if nf >= 1 then sf0 = rf[0] end
-        if nf >= 2 then sf1 = rf[1] end
-        if nf >= 3 then sf2 = rf[2] end
-        if nf >= 4 then sf3 = rf[3] end
-        if nf >= 5 then sf4 = rf[4] end
-        if nf >= 6 then sf5 = rf[5] end
-        if nf >= 7 then sf6 = rf[6] end
-        if nf >= 8 then sf7 = rf[7] end
-        if npi >= 1 then ri[0] = i0 end
-        if npi >= 2 then ri[1] = i1 end
-        if npi >= 3 then ri[2] = i2 end
-        if npi >= 4 then ri[3] = i3 end
-        if npi <= 0 and nli > 0 then ri[0] = 0 end
-        if npi <= 1 and nli > 1 then ri[1] = 0 end
-        if npi <= 2 and nli > 2 then ri[2] = 0 end
-        if npi <= 3 and nli > 3 then ri[3] = 0 end
-        if npi <= 4 and nli > 4 then ri[4] = 0 end
-        if npi <= 5 and nli > 5 then ri[5] = 0 end
-        if npi <= 6 and nli > 6 then ri[6] = 0 end
-        if npi <= 7 and nli > 7 then ri[7] = 0 end
-        if npf >= 1 then rf[0] = f0 end
-        if npf >= 2 then rf[1] = f1 end
-        if npf >= 3 then rf[2] = f2 end
-        if npf >= 4 then rf[3] = f3 end
-        if npf <= 0 and nlf > 0 then rf[0] = 0.0 end
-        if npf <= 1 and nlf > 1 then rf[1] = 0.0 end
-        if npf <= 2 and nlf > 2 then rf[2] = 0.0 end
-        if npf <= 3 and nlf > 3 then rf[3] = 0.0 end
-        if npf <= 4 and nlf > 4 then rf[4] = 0.0 end
-        if npf <= 5 and nlf > 5 then rf[5] = 0.0 end
-        if npf <= 6 and nlf > 6 then rf[6] = 0.0 end
-        if npf <= 7 and nlf > 7 then rf[7] = 0.0 end
-        rv = exec_wasm(mod_funcs, callee, globals, mem, ri, rf, cs)
-        if ni >= 1 then ri[0] = s0 end
-        if ni >= 2 then ri[1] = s1 end
-        if ni >= 3 then ri[2] = s2 end
-        if ni >= 4 then ri[3] = s3 end
-        if ni >= 5 then ri[4] = s4 end
-        if ni >= 6 then ri[5] = s5 end
-        if ni >= 7 then ri[6] = s6 end
-        if ni >= 8 then ri[7] = s7 end
-        if nf >= 1 then rf[0] = sf0 end
-        if nf >= 2 then rf[1] = sf1 end
-        if nf >= 3 then rf[2] = sf2 end
-        if nf >= 4 then rf[3] = sf3 end
-        if nf >= 5 then rf[4] = sf4 end
-        if nf >= 6 then rf[5] = sf5 end
-        if nf >= 7 then rf[6] = sf6 end
-        if nf >= 8 then rf[7] = sf7 end
-      else
-        let ocsp = cs.csp
-        if ocsp + ni + nf > cs.vals.len then wasm_grow_cs(cs, 0, ocsp + ni + nf) end
-        let cvals = cs.vals
-        cs.csp = ocsp + ni + nf
-        wasm_call_spill(ri, rf, cvals, ocsp, fn, callee, site)
-        rv = exec_wasm(mod_funcs, callee, globals, mem, ri, rf, cs)
-        wasm_ret_restore(ri, rf, cvals, ocsp, ni, nf)
-        cs.csp = ocsp
-      end
       let rdst = site.dst
-      if site.ret_ty == RK_I32 then ri[rdst] = rv
-      else if site.ret_ty == RK_F64 then rf[rdst] = rv end
-      if fn.has_mem and mem.len != mlen then mbuf = mem.buf; mptr = mem.ptr; mlen = mem.len end
-      pc = site.ret_pc
+      let ret_ty = site.ret_ty
+      let ret_i = int (site.ret_pc / 4)
+      if ni <= 4 and nf == 0 and npi == 1 and npf == 0 and nli <= 4 and nlf == 0 then
+        let a0 = ai[0]
+        let z1 = nli > 1; let z2 = nli > 2; let z3 = nli > 3
+        jump[i] = fun (ri: grow.i32, rf: grow.f64) do
+          let s0 = ri[0]; let s1 = ri[1]; let s2 = ri[2]; let s3 = ri[3]
+          ri[0] = ri[a0]
+          if z1 then ri[1] = 0 end
+          if z2 then ri[2] = 0 end
+          if z3 then ri[3] = 0 end
+          let rv = entries[a](ri, rf)
+          ri[0] = s0; ri[1] = s1; ri[2] = s2; ri[3] = s3
+          if ret_ty == RK_I32 then ri[rdst] = rv
+          else if ret_ty == RK_F64 then rf[rdst] = rv end
+          jump[ret_i](ri, rf)
+        end
+      else
+        jump[i] = fun (ri: grow.i32, rf: grow.f64) do
+          let ocsp = cs.csp
+          if ocsp + ni + nf > cs.vals.len then wasm_grow_cs(cs, 0, ocsp + ni + nf) end
+          let cvals = cs.vals
+          cs.csp = ocsp + ni + nf
+          wasm_call_spill(ri, rf, cvals, ocsp, fn, callee, site)
+          let rv = entries[a](ri, rf)
+          wasm_ret_restore(ri, rf, cvals, ocsp, ni, nf)
+          cs.csp = ocsp
+          if ret_ty == RK_I32 then ri[rdst] = rv
+          else if ret_ty == RK_F64 then rf[rdst] = rv end
+          jump[ret_i](ri, rf)
+        end
+      end
     else if op == OP_RET_I32 then
-      return ri[a]
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do ri[a] end
     else if op == OP_RET_F64 then
-      return rf[a]
-    else if op == OP_RET_VOID then
-      return nil
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do rf[a] end
+    else if op == OP_RET_VOID or op == OP_HALT then
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do nil end
     else if op == OP_BR_TBL then
-      let idx = ri[a]
-      let k = if idx >= 0 and idx < c then idx else c end
-      pc = (fn.br_tbl[b + k])
+      let tbl = grow.i32 (c + 1)
+      var k = 0
+      for k <= c do tbl[k] = int (fn.br_tbl[b + k] / 4); k = k + 1 end
+      @.freeze tbl
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do
+        let idx = ri[a]
+        let j = if idx >= 0 and idx < c then idx else c end
+        jump[tbl[j]](ri, rf)
+      end
     else if op == OP_F_ADD then
-      rf[a] = rf[b] + rf[c]
-      pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do rf[a] = rf[b] + rf[c]; jump[nxt](ri, rf) end
     else if op == OP_F_SUB then
-      rf[a] = rf[b] - rf[c]
-      pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do rf[a] = rf[b] - rf[c]; jump[nxt](ri, rf) end
     else if op == OP_F_MUL then
-      rf[a] = rf[b] * rf[c]
-      pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do rf[a] = rf[b] * rf[c]; jump[nxt](ri, rf) end
     else if op == OP_F_DIV then
-      rf[a] = rf[b] / rf[c]
-      pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do rf[a] = rf[b] / rf[c]; jump[nxt](ri, rf) end
     else if op == OP_CONST_F then
-      rf[a] = fn.fk[b]
-      pc = pc + 4
+      let fk_val = fn.fk[b]
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do rf[a] = fk_val; jump[nxt](ri, rf) end
     else if op == OP_MOV_F then
-      rf[a] = rf[b]
-      pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do rf[a] = rf[b]; jump[nxt](ri, rf) end
     else if op == OP_F_LT then
-      ri[a] = if rf[b] < rf[c] then 1 else 0 end
-      pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do ri[a] = if rf[b] < rf[c] then 1 else 0 end; jump[nxt](ri, rf) end
     else if op == OP_F_GT then
-      ri[a] = if rf[b] > rf[c] then 1 else 0 end
-      pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do ri[a] = if rf[b] > rf[c] then 1 else 0 end; jump[nxt](ri, rf) end
     else if op == OP_F_LE then
-      ri[a] = if rf[b] <= rf[c] then 1 else 0 end
-      pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do ri[a] = if rf[b] <= rf[c] then 1 else 0 end; jump[nxt](ri, rf) end
     else if op == OP_F_GE then
-      ri[a] = if rf[b] >= rf[c] then 1 else 0 end
-      pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do ri[a] = if rf[b] >= rf[c] then 1 else 0 end; jump[nxt](ri, rf) end
     else if op == OP_F_EQ then
-      ri[a] = if rf[b] == rf[c] then 1 else 0 end
-      pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do ri[a] = if rf[b] == rf[c] then 1 else 0 end; jump[nxt](ri, rf) end
     else if op == OP_F_NE then
-      ri[a] = if rf[b] != rf[c] then 1 else 0 end
-      pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do ri[a] = if rf[b] != rf[c] then 1 else 0 end; jump[nxt](ri, rf) end
     else if op == OP_LD_F64 then
-      let base = ri[b]
-      if c < 0 or base < 0 or base > mlen - 8 - c then wasm_trap 3 end
-      rf[a] = ACT.c_read(mptr, base + c, CT_F64)
-      pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do
+        let base = ri[b]
+        if c < 0 or base < 0 or base > mem.len - 8 - c then wasm_trap 3 end
+        rf[a] = ACT.c_read(mem.ptr, base + c, CT_F64)
+        jump[nxt](ri, rf)
+      end
     else if op == OP_ST_F64 then
-      let base = ri[a]
-      if c < 0 or base < 0 or base > mlen - 8 - c then wasm_trap 3 end
-      wasm_wr_f64(mptr, base + c, rf[b])
-      pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do
+        let base = ri[a]
+        if c < 0 or base < 0 or base > mem.len - 8 - c then wasm_trap 3 end
+        wasm_wr_f64(mem.ptr, base + c, rf[b])
+        jump[nxt](ri, rf)
+      end
     else if op == OP_I_AND then
-      ri[a] = ri[b] & ri[c]; pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do ri[a] = ri[b] & ri[c]; jump[nxt](ri, rf) end
     else if op == OP_I_OR then
-      ri[a] = ri[b] | ri[c]; pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do ri[a] = ri[b] | ri[c]; jump[nxt](ri, rf) end
     else if op == OP_I_XOR then
-      ri[a] = ri[b] ^ ri[c]; pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do ri[a] = ri[b] ^ ri[c]; jump[nxt](ri, rf) end
     else if op == OP_I_SHL then
-      ri[a] = ri[b] << (ri[c] & 31); pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do ri[a] = ri[b] << (ri[c] & 31); jump[nxt](ri, rf) end
     else if op == OP_I_SHR_S then
-      let x = ri[b]; let k = ri[c] & 31
-      ri[a] = if k == 0 or x >= 0 then x >> k else (x >> k) | (-1 << (32 - k)) end
-      pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do
+        let x = ri[b]; let k = ri[c] & 31
+        ri[a] = if k == 0 or x >= 0 then x >> k else (x >> k) | (-1 << (32 - k)) end
+        jump[nxt](ri, rf)
+      end
     else if op == OP_I_SHR_U then
-      ri[a] = ri[b] >> (ri[c] & 31); pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do ri[a] = ri[b] >> (ri[c] & 31); jump[nxt](ri, rf) end
     else if op == OP_I_ROTL then
-      ri[a] = wasm_rotl(ri[b], ri[c]); pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do ri[a] = wasm_rotl(ri[b], ri[c]); jump[nxt](ri, rf) end
     else if op == OP_I_ROTR then
-      ri[a] = wasm_rotr(ri[b], ri[c]); pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do ri[a] = wasm_rotr(ri[b], ri[c]); jump[nxt](ri, rf) end
     else if op == OP_I_DIV_S then
-      let x = ri[b]; let y = ri[c]
-      if y == 0 then wasm_trap 1 end
-      if x == (-2147483647 - 1) and y == -1 then wasm_trap 2 end
-      ri[a] = int (x / y); pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do
+        let x = ri[b]; let y = ri[c]
+        if y == 0 then wasm_trap 1 end
+        if x == (-2147483647 - 1) and y == -1 then wasm_trap 2 end
+        ri[a] = int (x / y); jump[nxt](ri, rf)
+      end
     else if op == OP_I_DIV_U then
-      ri[a] = wasm_div_u(ri[b], ri[c]); pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do ri[a] = wasm_div_u(ri[b], ri[c]); jump[nxt](ri, rf) end
     else if op == OP_I_REM_S then
-      let x = ri[b]; let y = ri[c]
-      if y == 0 then wasm_trap 1 end
-      ri[a] = if y == -1 then 0 else x % y end
-      pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do
+        let x = ri[b]; let y = ri[c]
+        if y == 0 then wasm_trap 1 end
+        ri[a] = if y == -1 then 0 else x % y end
+        jump[nxt](ri, rf)
+      end
     else if op == OP_I_REM_U then
-      ri[a] = wasm_rem_u(ri[b], ri[c]); pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do ri[a] = wasm_rem_u(ri[b], ri[c]); jump[nxt](ri, rf) end
     else if op == OP_I_EQZ then
-      ri[a] = if ri[b] == 0 then 1 else 0 end; pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do ri[a] = if ri[b] == 0 then 1 else 0 end; jump[nxt](ri, rf) end
     else if op == OP_I_EQ then
-      ri[a] = if ri[b] == ri[c] then 1 else 0 end; pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do ri[a] = if ri[b] == ri[c] then 1 else 0 end; jump[nxt](ri, rf) end
     else if op == OP_I_NE then
-      ri[a] = if ri[b] != ri[c] then 1 else 0 end; pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do ri[a] = if ri[b] != ri[c] then 1 else 0 end; jump[nxt](ri, rf) end
     else if op == OP_I_LT_S then
-      ri[a] = if ri[b] < ri[c] then 1 else 0 end; pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do ri[a] = if ri[b] < ri[c] then 1 else 0 end; jump[nxt](ri, rf) end
     else if op == OP_I_LT_U then
-      ri[a] = if (ri[b] ^ SBIT32) < (ri[c] ^ SBIT32) then 1 else 0 end; pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do ri[a] = if (ri[b] ^ SBIT32) < (ri[c] ^ SBIT32) then 1 else 0 end; jump[nxt](ri, rf) end
     else if op == OP_I_GT_S then
-      ri[a] = if ri[b] > ri[c] then 1 else 0 end; pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do ri[a] = if ri[b] > ri[c] then 1 else 0 end; jump[nxt](ri, rf) end
     else if op == OP_I_GT_U then
-      ri[a] = if (ri[b] ^ SBIT32) > (ri[c] ^ SBIT32) then 1 else 0 end; pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do ri[a] = if (ri[b] ^ SBIT32) > (ri[c] ^ SBIT32) then 1 else 0 end; jump[nxt](ri, rf) end
     else if op == OP_I_LE_S then
-      ri[a] = if ri[b] <= ri[c] then 1 else 0 end; pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do ri[a] = if ri[b] <= ri[c] then 1 else 0 end; jump[nxt](ri, rf) end
     else if op == OP_I_LE_U then
-      ri[a] = if (ri[b] ^ SBIT32) <= (ri[c] ^ SBIT32) then 1 else 0 end; pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do ri[a] = if (ri[b] ^ SBIT32) <= (ri[c] ^ SBIT32) then 1 else 0 end; jump[nxt](ri, rf) end
     else if op == OP_I_GE_S then
-      ri[a] = if ri[b] >= ri[c] then 1 else 0 end; pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do ri[a] = if ri[b] >= ri[c] then 1 else 0 end; jump[nxt](ri, rf) end
     else if op == OP_I_GE_U then
-      ri[a] = if (ri[b] ^ SBIT32) >= (ri[c] ^ SBIT32) then 1 else 0 end; pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do ri[a] = if (ri[b] ^ SBIT32) >= (ri[c] ^ SBIT32) then 1 else 0 end; jump[nxt](ri, rf) end
     else if op == OP_I_CLZ then
-      ri[a] = wasm_clz (ri[b]); pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do ri[a] = wasm_clz (ri[b]); jump[nxt](ri, rf) end
     else if op == OP_I_CTZ then
-      ri[a] = wasm_ctz (ri[b]); pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do ri[a] = wasm_ctz (ri[b]); jump[nxt](ri, rf) end
     else if op == OP_I_POPCNT then
-      ri[a] = wasm_popcnt (ri[b]); pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do ri[a] = wasm_popcnt (ri[b]); jump[nxt](ri, rf) end
     else if op == OP_GETG_I then
-      ri[a] = globals[b]; pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do ri[a] = globals[b]; jump[nxt](ri, rf) end
     else if op == OP_GETG_F then
-      rf[a] = globals[b]; pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do rf[a] = globals[b]; jump[nxt](ri, rf) end
     else if op == OP_SETG_I then
-      globals[a] = ri[b]; pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do globals[a] = ri[b]; jump[nxt](ri, rf) end
     else if op == OP_SETG_F then
-      globals[a] = rf[b]; pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do globals[a] = rf[b]; jump[nxt](ri, rf) end
     else if op == OP_SELECT_I then
-      ri[a] = if ri[a] != 0 then ri[b] else ri[c] end; pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do ri[a] = if ri[a] != 0 then ri[b] else ri[c] end; jump[nxt](ri, rf) end
     else if op == OP_SELECT_F then
-      rf[a] = if ri[a] != 0 then rf[b] else rf[c] end; pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do rf[a] = if ri[a] != 0 then rf[b] else rf[c] end; jump[nxt](ri, rf) end
     else if op == OP_LD8_S then
-      let base = ri[b]
-      if c < 0 or base < 0 or base > mlen - 1 - c then wasm_trap 3 end
-      let v = mbuf[base + c]
-      ri[a] = if v >= 128 then v - 256 else v end
-      pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do
+        let base = ri[b]
+        if c < 0 or base < 0 or base > mem.len - 1 - c then wasm_trap 3 end
+        let mbuf = mem.buf
+        let v = mbuf[base + c]
+        ri[a] = if v >= 128 then v - 256 else v end
+        jump[nxt](ri, rf)
+      end
     else if op == OP_LD16_S then
-      let base = ri[b]
-      if c < 0 or base < 0 or base > mlen - 2 - c then wasm_trap 3 end
-      let ea = base + c
-      let v = mbuf[ea] | (mbuf[ea + 1] << 8)
-      ri[a] = if v >= 32768 then v - 65536 else v end
-      pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do
+        let base = ri[b]
+        if c < 0 or base < 0 or base > mem.len - 2 - c then wasm_trap 3 end
+        let mbuf = mem.buf
+        let ea = base + c
+        let v = mbuf[ea] | (mbuf[ea + 1] << 8)
+        ri[a] = if v >= 32768 then v - 65536 else v end
+        jump[nxt](ri, rf)
+      end
     else if op == OP_LD16_U then
-      let base = ri[b]
-      if c < 0 or base < 0 or base > mlen - 2 - c then wasm_trap 3 end
-      let ea = base + c
-      ri[a] = mbuf[ea] | (mbuf[ea + 1] << 8)
-      pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do
+        let base = ri[b]
+        if c < 0 or base < 0 or base > mem.len - 2 - c then wasm_trap 3 end
+        let mbuf = mem.buf
+        let ea = base + c
+        ri[a] = mbuf[ea] | (mbuf[ea + 1] << 8)
+        jump[nxt](ri, rf)
+      end
     else if op == OP_ST16 then
-      let base = ri[a]; let v = ri[b]
-      if c < 0 or base < 0 or base > mlen - 2 - c then wasm_trap 3 end
-      let ea = base + c
-      mbuf[ea] = v & 255
-      mbuf[ea + 1] = (v >> 8) & 255
-      pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do
+        let base = ri[a]; let v = ri[b]
+        if c < 0 or base < 0 or base > mem.len - 2 - c then wasm_trap 3 end
+        let mbuf = mem.buf
+        let ea = base + c
+        mbuf[ea] = v & 255
+        mbuf[ea + 1] = (v >> 8) & 255
+        jump[nxt](ri, rf)
+      end
     else if op == OP_MEM_SIZE then
-      ri[a] = mem.pages; pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do ri[a] = mem.pages; jump[nxt](ri, rf) end
     else if op == OP_MEM_GROW then
-      ri[a] = wasm_mem_grow(mem, ri[b])
-      mbuf = mem.buf; mptr = mem.ptr; mlen = mem.len
-      pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do ri[a] = wasm_mem_grow(mem, ri[b]); jump[nxt](ri, rf) end
     else if op == OP_F_ABS then
-      let x = rf[b]
-      rf[a] = if x < 0.0 then -x else x end
-      pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do let x = rf[b]; rf[a] = if x < 0.0 then -x else x end; jump[nxt](ri, rf) end
     else if op == OP_F_NEG then
-      rf[a] = -(rf[b]); pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do rf[a] = -(rf[b]); jump[nxt](ri, rf) end
     else if op == OP_F_CEIL then
-      rf[a] = LIBM.ceil (rf[b]); pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do rf[a] = LIBM.ceil (rf[b]); jump[nxt](ri, rf) end
     else if op == OP_F_FLOOR then
-      rf[a] = LIBM.floor (rf[b]); pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do rf[a] = LIBM.floor (rf[b]); jump[nxt](ri, rf) end
     else if op == OP_F_TRUNC then
-      rf[a] = LIBM.trunc (rf[b]); pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do rf[a] = LIBM.trunc (rf[b]); jump[nxt](ri, rf) end
     else if op == OP_F_NEAREST then
-      rf[a] = LIBM.rint (rf[b]); pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do rf[a] = LIBM.rint (rf[b]); jump[nxt](ri, rf) end
     else if op == OP_F_SQRT then
-      rf[a] = LIBM.sqrt (rf[b]); pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do rf[a] = LIBM.sqrt (rf[b]); jump[nxt](ri, rf) end
     else if op == OP_F_MIN then
-      rf[a] = wasm_f_min(rf[b], rf[c]); pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do rf[a] = wasm_f_min(rf[b], rf[c]); jump[nxt](ri, rf) end
     else if op == OP_F_MAX then
-      rf[a] = wasm_f_max(rf[b], rf[c]); pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do rf[a] = wasm_f_max(rf[b], rf[c]); jump[nxt](ri, rf) end
     else if op == OP_F_COPYSIGN then
-      rf[a] = wasm_f_copysign(rf[b], rf[c]); pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do rf[a] = wasm_f_copysign(rf[b], rf[c]); jump[nxt](ri, rf) end
     else if op == OP_I_TRUNC_F_S then
-      ri[a] = wasm_trunc_s (rf[b]); pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do ri[a] = wasm_trunc_s (rf[b]); jump[nxt](ri, rf) end
     else if op == OP_I_TRUNC_F_U then
-      ri[a] = wasm_trunc_u (rf[b]); pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do ri[a] = wasm_trunc_u (rf[b]); jump[nxt](ri, rf) end
     else if op == OP_F_CONV_I_S then
-      rf[a] = dbl (ri[b]); pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do rf[a] = dbl (ri[b]); jump[nxt](ri, rf) end
     else if op == OP_F_CONV_I_U then
-      rf[a] = wasm_u32 (ri[b]); pc = pc + 4
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do rf[a] = wasm_u32 (ri[b]); jump[nxt](ri, rf) end
     else if op == OP_TRAP then
-      wasm_trap a
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do wasm_trap a end
     else
-      wasm_bad_op op
+      jump[i] = fun (ri: grow.i32, rf: grow.f64) do wasm_bad_op op end
     end
+    i = i + 1
   end
-  nil
+  @.freeze jump
+  jump[0]
 end
 
--- Un-annotated reference interpreter (exact same lowered bytecode & loop, zero `@.interpret`)
+-- Un-annotated reference interpreter (flat bytecode dispatch loop baseline)
 fun exec_wasm_base(mod_funcs: grow, entry_fn, globals: grow, mem, ri: grow.i32, rf: grow.f64, cs) =
   var fn = entry_fn
   var pc = 0
@@ -2035,12 +2040,19 @@ fun wasm_module () =
       raw_funcs:push lf
     end
     let mod_funcs = freeze_val raw_funcs
+    let threaded_cs = [ fn = grow.val 64, meta = grow.val 128, vals = grow.val 512, csp = 0 ]
+    let entries = grow (mod_funcs.len)
+    var fi = 0
+    for fi < mod_funcs.len do
+      entries[fi] = compile_wasm_func(mod_funcs[fi], mod_funcs, entries, globals, mem, threaded_cs)
+      fi = fi + 1
+    end
+    @.freeze entries
 
     fun call_entry(idx, use_meta, args) =
       let fn = mod_funcs[idx]
       let ri = grow.i32 max_ni
       let rf = grow.f64 max_nf
-      let cs = [ fn = grow.val 64, meta = grow.val 128, vals = grow.val 512, csp = 0 ]
       let lt = fn.loc_ty
       let ls = fn.loc_slot
       var k = 0
@@ -2050,8 +2062,10 @@ fun wasm_module () =
         k = k + 1
       end
       if use_meta then
-        exec_wasm(mod_funcs, fn, globals, mem, ri, rf, cs)
+        threaded_cs.csp = 0
+        entries[idx](ri, rf)
       else
+        let cs = [ fn = grow.val 64, meta = grow.val 128, vals = grow.val 512, csp = 0 ]
         exec_wasm_base(mod_funcs, fn, globals, mem, ri, rf, cs)
       end
     end

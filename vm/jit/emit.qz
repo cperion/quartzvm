@@ -1699,7 +1699,7 @@ fun emit_edges () = c.within do
       let vv = select(lk[k] == u8 0, (ptr (const VVal)) (ref (js.v[li[k]])), (ptr (const VVal)) (ref (js.loc[li[k]])))
       if qpe_slot_may_discover_green vv != 0 then may_d = 1; break () end
     end
-    may_d
+    int (may_d != 0 or qir_loop_has_static_call(ve.proto, ve.pc) != 0)
   end
 
   -- Emit or reuse the one-shot `SK_REVISIT` stub for `ve` (`fallback` = `run_dst`), zero counter ops,

@@ -1065,7 +1065,7 @@ fun query_module () =
 
   fun run_interp_on(q, tbl: Table, params_opt) = scan(q, tbl, params_opt, interp_chunk)
 
-  -- ── Metatraced Plan Interpreter (`@.freeze` + `@.interpret`, VM_GUIDE.md) ───
+  -- ── Plan Interpreter (`@.freeze`, VM_GUIDE.md) ───
   -- A plan lowers to a flat program of 3-word instructions `op, a, b`, run once per row. The user's closures
   -- and column names sit in a frozen `aux`; aggregates live in guest register files (`accf` / `acci`, indexed
   -- by constants) so `KSlot` keeps them in host registers; each row is a fresh table the inlined closures read

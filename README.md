@@ -313,7 +313,7 @@ single-threaded client and is likely the limit at ~110k req/s. (The script also 
 scale from 1 to 4 workers in this setup; they are left out until that is understood.)
 
 **Strings and objects: CSV → JSON.** [`examples/csv2json.qz`](examples/csv2json.qz) is an RFC 4180 reader that compiles
-the header row into a frozen 4-opcode schema bytecode VM (`@.freeze` + `@.interpret`) and writes JSON straight from the source bytes, against
+the header row into a frozen 4-opcode schema bytecode VM (`@.freeze`) and writes JSON straight from the source bytes, against
 [`bench/csv2json.lua`](bench/csv2json.lua) and [`bench/csv2json.js`](bench/csv2json.js). Input: 300,000 rows, 16.4 MB
 from [`bench/gen_csv.lua`](bench/gen_csv.lua) (quoted fields with commas, doubled quotes and line breaks, empty fields,
 non-ASCII text); best of 5 conversions in one process, byte-identical output (2026-12-11, performance profile):
@@ -357,7 +357,7 @@ luajit bench/gen_log.lua > /tmp/access.log
 
 ```bash
 ./quartz examples/tour.qz          # Quartz language tour
-./quartz examples/metatrace.qz     # metatracing guide: 5 VMs with @.freeze/@.interpret/@.stable
+./quartz examples/metatrace.qz     # auto-metatracing guide: direct-threaded tailcall VMs + @.freeze/@.stable
 ./quartz examples/qpeg.qz          # LPeg-style PEG VM built on metatracing (lib/qpeg.qz)
 ./quartz --no-pe examples/vtrace_showcase.qz  # Version-Cycle Tracing showcase (lib/vtrace.qz)
 ./quartz --no-pe examples/forth_vtrace.qz     # Virtual-stack & recursive Forth JIT via lib/vtrace.qz
@@ -379,7 +379,7 @@ luajit bench/gen_log.lua > /tmp/access.log
 ./quartz examples/forth.qz         # Forth interpreter with register-pinned tailcall dispatch + PE
 ./quartz examples/forth_direct.qz  # direct-threaded Forth variant
 ./quartz examples/lua_vm.qz        # Lua 5.4.8 bytecode VM (+ examples/lua2qz.qz transpiler)
-./quartz --no-pe examples/lua55_meta.qz # Lua 5.5.1 .luac bytecode VM (@.freeze/@.interpret/@.stable)
+./quartz --no-pe examples/lua55_meta.qz # Lua 5.5.1 .luac bytecode VM (@.freeze/@.stable)
 ./quartz examples/quartz_rails.qz  # epoll-actor web framework + pull streams + ImmDB
 ./quartz examples/onebrc.qz        # Pure-Quartz 1BRC actor + tail-call parser
 ./quartz examples/futamura_staged.qz # staged Futamura projection walkthrough
@@ -411,9 +411,9 @@ See **[docs/README.md](docs/README.md)** for the full index.
 - **[docs/language/DESIGN.md](docs/language/DESIGN.md)** — Opinionated guide to designing and writing idiomatic Quartz programs (vocabularies, `..` spread, `let ..`, activities, `defer`/outcomes, builders, DSLs, states, PE/LBBV design, style, and anti-patterns — all code blocks runnable end to end).
 
 ### Guides & Subsystems
-- **[docs/guides/VM_GUIDE.md](docs/guides/VM_GUIDE.md)** — Practical guide (*"Everything Is a VM with a `pc`"*) to turning interpreters, parsers, pipelines, and state machines into compiled loops with `@.freeze`, `@.interpret`, and `@.stable` (runnable companion: [examples/metatrace.qz](examples/metatrace.qz)).
+- **[docs/guides/VM_GUIDE.md](docs/guides/VM_GUIDE.md)** — Practical guide to automatic metatracing in plain Quartz via direct-threaded tailcall closures (`@.freeze` + `@.stable`, QIR PE closure-cycle fusion & grow promotion; runnable companions: [examples/metatrace.qz](examples/metatrace.qz), [examples/wasm.qz](examples/wasm.qz)).
 - **[docs/guides/VTRACE_GUIDE.md](docs/guides/VTRACE_GUIDE.md)** — Practitioner guide to pure-Quartz **Version-Cycle Tracing** (`lib/vtrace.qz` + `lib/vtrace_ast.qz` -> `@.loadstring`).
-- **[docs/guides/CODEC.md](docs/guides/CODEC.md)** — Schema-driven binary codec showcase (`lib/codec.qz`) built on `@.freeze` + `@.interpret` with composable sinks.
+- **[docs/guides/CODEC.md](docs/guides/CODEC.md)** — Schema-driven binary codec showcase (`lib/codec.qz`) built on `@.freeze` with composable sinks.
 - **[docs/guides/TUI.md](docs/guides/TUI.md)** — Terminal UI library & inspector notes.
 - **[immdb/IMMDB.md](immdb/IMMDB.md)** — Internals & persistence layout of the pure-Quartz Immix-on-mmap KV database ([`immdb/`](immdb/immdb.qz)).
 - **[vm/prelude/BOUNDARY.md](vm/prelude/BOUNDARY.md)** — C / Quartz runtime boundary (L0 `@core` leaves, L1 PE-staged resident prelude, and `core_spec.qz`).

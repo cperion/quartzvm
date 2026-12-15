@@ -1,9 +1,9 @@
--- examples/csv2json.qz — CSV -> JSON compiled from the JIT hooks outward (@.freeze + @.interpret)
+-- examples/csv2json.qz — CSV -> JSON compiled as a frozen 4-opcode schema VM (`@.freeze`)
 --
 -- Input: RFC 4180 CSV — comma-separated, LF or CRLF line ends, a quoted field may hold commas and line
 -- breaks, and `""` inside quotes is a quote. The first row is compiled once into a frozen 4-opcode
 -- bytecode program (`OP_PUTK`, `OP_COMMA`, `OP_EOL`, `OP_PUTK_JMP`), and `run_csv_vm` executes data rows
--- over just two loop variables: a green `pc` (`@.interpret(p, pc)`) and the byte cursor `i`.
+-- over just two loop variables: the schema `pc` and the byte cursor `i`.
 -- Output: a JSON array with one object per row (keys from the header), one object per line. Values: an
 -- empty field is null; `true` and `false` are booleans; a JSON number is that number; else a string.
 

@@ -1,13 +1,9 @@
-fun mut_str s =
-  s:put "d"
-  nil
-end
 let s = string.new 8
 s:put "abc"
 @.freeze s
 var i = 0
 for i < 20 do
-  if i == 19 then mut_str s end
+  if i == 19 then s:put "d" end
   i = i + 1
 end
 print "unreachable"

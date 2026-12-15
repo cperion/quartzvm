@@ -31,6 +31,9 @@ let QUARTZ_FE = [
       c.set_ref(st.pe_budget, 0)
       c.set_ref(st.pe_budget_set, 1)
     end ],
+  [ usage = "--load-inline", desc = "Load pass also inlines known calls (default: it only erases placement; LBBV fusion inlines hot calls)",
+    kind = "exact", flags = ["--load-inline"],
+    action = fun st v do c.set_ref(st.pe_load_inline, 1) end ],
   [ usage = "--pe-budget=N", desc = "Max PE loop/rec unroll steps per function (implies --pe; default: 8 for run/aot/emit, -1 = unlimited)",
     kind = "prefix", prefix = "--pe-budget=",
     action = fun st v do

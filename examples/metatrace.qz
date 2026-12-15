@@ -1,17 +1,18 @@
--- examples/metatrace.qz — "Everything Is a VM with a pc": Metatracing in Quartz
+-- examples/metatrace.qz — "Everything Is a VM": Automatic Metatracing in Quartz
 --
--- Five compact, self-verifying engines that use `@.freeze`, `@.interpret`, and `@.stable`
--- to specialize flat state-machine loops identically on both `--jit` (Tier 0) and `--interp` (Tier 1):
+-- Five compact, self-verifying engines showing how plain-Quartz direct-threaded
+-- tailcall closures + `@.freeze` and `@.stable` automatically metatrace through
+-- QIR PE closure-cycle fusion and loop-carried grow promotion (no annotations):
 --
---   1. Bytecode VM          — `pc` = instruction offset in frozen `grow.i32` bytecode
---   2. DFA Lexer            — `pc` = automaton state in a frozen transition table
---   3. Query Pipeline Plan  — `pc` = operator step in a frozen filter/map/emit plan
---   4. Frame State Machine  — `pc` = protocol state ID for binary frame decoding
---   5. Decision Tree Router — `pc` = tree node + `@.stable` runtime mode multiplier
+--   1. Bytecode VM          — direct-threaded tailcall closures over frozen `jump` table
+--   2. DFA Lexer            — automaton state in a frozen transition table
+--   3. Query Pipeline Plan  — operator step in a frozen filter/map/emit plan
+--   4. Frame State Machine  — protocol state ID for binary frame decoding
+--   5. Decision Tree Router — tree node + `@.stable` runtime mode multiplier
 --
 -- Run:
 --   ./quartz examples/metatrace.qz
---   ./quartz --no-pe --interp examples/metatrace.qz
+--   ./quartz --no-pe --stack examples/metatrace.qz
 
 fun ensure(ok: bool, msg: str) =
   if not ok then @.error ("metatrace.qz failed: " .. msg) end
@@ -49,20 +50,38 @@ fun vm_base(code, n: int): int =
   0
 end
 
-fun vm_meta(code, n: int): int =
+fun compile_vm(code: grow.i32) =
+  let n = int (code.len / 4)
+  let jump = grow n
+  var i = 0
+  for i < n do
+    let pc = i * 4
+    let op = code[pc]; let a = code[pc + 1]; let b = code[pc + 2]; let c = code[pc + 3]
+    let nxt = i + 1
+    let tgt = int (c / 4)
+    if op == OP_LOADI then
+      jump[i] = fun (r: grow.i32) do r[a] = b; jump[nxt](r) end
+    else if op == OP_ADD then
+      jump[i] = fun (r: grow.i32) do r[a] = r[b] + r[c]; jump[nxt](r) end
+    else if op == OP_ADDI then
+      jump[i] = fun (r: grow.i32) do r[a] = r[b] + c; jump[nxt](r) end
+    else if op == OP_LE_JMP then
+      jump[i] = fun (r: grow.i32) do if r[a] <= r[b] then jump[tgt](r) else jump[nxt](r) end end
+    else if op == OP_HALT then
+      jump[i] = fun (r: grow.i32) do r[a] end
+    else
+      jump[i] = fun (r: grow.i32) do -1 end
+    end
+    i = i + 1
+  end
+  @.freeze jump
+  jump[0]
+end
+
+fun vm_meta(entry, n: int): int =
   let r = grow.i32 6
   r[0] = 0; r[1] = n; r[2] = 1; r[3] = 0; r[4] = 500; r[5] = 0
-  var pc = 0
-  for true do
-    let op = code[pc]; let a = code[pc + 1]; let b = code[pc + 2]; let c = code[pc + 3]
-    if op == OP_LOADI then r[a] = b; pc = pc + 4
-    else if op == OP_ADD then r[a] = r[b] + r[c]; pc = pc + 4
-    else if op == OP_ADDI then r[a] = r[b] + c; pc = pc + 4
-    else if op == OP_LE_JMP then if r[a] <= r[b] then pc = c else pc = pc + 4 end
-    else if op == OP_HALT then return r[a]
-    else return -1 end
-  end
-  0
+  entry r
 end
 
 let prog1 = freeze_i32 [
@@ -79,11 +98,12 @@ let prog1 = freeze_i32 [
   OP_HALT,   5, 0, 0
 ]
 
+let prog1_entry = compile_vm prog1
 let t0 = @sys.clock ()
 let r1_base = vm_base(prog1, 500)
 let dt1_base = @sys.clock () - t0
 let t1 = @sys.clock ()
-let r1_meta = vm_meta(prog1, 500)
+let r1_meta = vm_meta(prog1_entry, 500)
 let dt1_meta = @sys.clock () - t1
 ensure(r1_base == 62625000 and r1_meta == 62625000, "chapter 1 checksum")
 print ("1. Bytecode VM: checksum=" .. str r1_meta ..

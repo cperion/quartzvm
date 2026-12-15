@@ -29329,6 +29329,7 @@ static ObjClosure *lang_compile_chunk(const char *src, const char *chunk_name, V
   saved.slot[0] = saved.old;
   if ((run_pe != 0) && (lang_nope == 0) && (pe_budget != 0)) {
     qir_pe_chunk(m_proto, chunk_p0);
+    qir_regen_protos(chunk_p0);
   }
   if (g_prog != NULL) {
     for (int i = (chunk_p0 > 0) ? chunk_p0 : 0; i < g_prog->nprotos; i++) {
@@ -29923,6 +29924,7 @@ Program *lang_load(const char *path, FILE *qasm) {
     if (lang_nope == 0) {
       qir_pe_program(p);
       p = asm_finish("main");
+      qir_regen_protos(0);
     }
   }
   t_unwind = unw_3.prev;

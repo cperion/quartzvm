@@ -478,7 +478,7 @@ fun emit_rt_resolve () = c.within do
               n_params = n_params + 1
             end
           end
-          if has_lctx != 0 and n_params <= 8 then
+          if (has_lctx != 0 or qir_loop_has_static_call(v0.proto, v0.pc) != 0) and n_params <= 8 then
             var (ptr Proto) fused = qpe_cache_lookup(v0.proto, ref lctx)
             if fused == null and qpe_cache_len (v0.proto) < bud_l.ver_cap then
               let cand = qir_fuse_loop_cont(v0.proto, v0.pc, ref lctx, in_kind, in_idx, n_in, bud_l)

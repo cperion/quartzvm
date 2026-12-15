@@ -19252,7 +19252,7 @@ static int loop_edge_can_tick_from(VEntry *ve, VEntry *src_ve, const JitState *j
       break;
     }
   }
-  return may_d;
+  return (int)((may_d != 0) || (qir_loop_has_static_call(ve->proto, ve->pc) != 0));
 }
 
 static StubInfo *emit_revisit_stub(VEntry *ve, uint8_t *run_dst, VEntry *src_ve, const QPeCtx *edge_ctx) {
@@ -79869,7 +79869,7 @@ static void *resolve_revisit(StubInfo *si, Val *regs, Val *fp, double *fregs, ui
             n_params = n_params + 1;
           }
         }
-        if ((has_lctx != 0) && (n_params <= 8)) {
+        if (((has_lctx != 0) || (qir_loop_has_static_call(v0->proto, v0->pc) != 0)) && (n_params <= 8)) {
           Proto *fused = qpe_cache_lookup(v0->proto, &lctx);
           if ((fused == NULL) && (qpe_cache_len(v0->proto) < bud_l.ver_cap)) {
             Proto *cand = qir_fuse_loop_cont(v0->proto, v0->pc, &lctx, in_kind, in_idx, n_in, bud_l);

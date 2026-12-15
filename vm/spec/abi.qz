@@ -726,6 +726,8 @@ let VM_VARS = [
   [ "lang_check_mode", c.int ],
   [ "diag_pretty", c.int ],
   [ "pe_budget", c.int ],
+  [ "qpe_no_inline", c.int ],
+  [ "pe_load_inline", c.int ],
   [ "bc_base", c.arr c.u8 256 ],
   [ "bc_info", c.ptr (c.const T_BcInfo), [ hdr = "none" ] ],
   [ "qir_info", c.ptr (c.const T_QirInfo), [ hdr = "none" ] ]
@@ -1196,7 +1198,10 @@ let VM_FNS_UPPER = [
   [ "qbin_try_load_prelude", fun (): c.int ],
   [ "qbin_load_file",        fun (c.cstr, c.ptr (c.ptr T_Program), c.ptr c.char, c.usize): c.ptr T_ObjClosure ],
   [ "qbin_loadbin_fn",   fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
-  [ "qbin_savebin_fn",   fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ],
+  [ "qbin_savebin_fn",   fun (c.ptr T_VAL, c.int, c.ptr T_GcRoots): T_VAL ]
+]
+-- QIR builder, PE and fusion (split from `VM_FNS_UPPER`: one list literal is limited by the frame size)
+let VM_FNS_QIR = [
   [ "qir_if_else",       fun (T_QirNode): c.u32, [ hdr = "none" ] ],
   [ "qir_if_set_else",   fun (c.ptr T_QirNode, c.u32): c.void, [ hdr = "none" ] ],
   [ "qir_b_init",        fun (c.ptr T_QBuilder, c.u16): c.void ],
@@ -1230,6 +1235,8 @@ let VM_FNS_UPPER = [
   [ "qir_lower_qb",      fun (c.int, c.int, c.ptr T_QBuilder, c.ptr (c.const c.u8), c.u64, c.ptr T_LocalDbg, c.int): c.ptr T_Proto ],
   [ "qir_fuse_cycle",    fun (c.ptr T_Proto, c.ptr (c.const T_QPeCtx), c.ptr (c.const T_QVerFrame), c.u32, c.u32, T_QPeBudget): c.ptr T_Proto ],
   [ "qir_fuse_clo_cycle", fun (c.ptr T_Proto, c.ptr T_ObjClosure, c.ptr (c.const T_QPeCtx), T_QPeBudget): c.ptr T_Proto ],
+  [ "qir_loop_has_static_call", fun (c.ptr (c.const T_Proto), c.u32): c.int ],
+  [ "qir_regen_protos",  fun (c.int): c.void ],
   [ "qir_fuse_loop_cont", fun (c.ptr T_Proto, c.u32, c.ptr (c.const T_QPeCtx), c.ptr (c.const c.u8), c.ptr (c.const c.u8), c.int, T_QPeBudget): c.ptr T_Proto ],
   [ "qpe_ctx_eq",        fun (c.ptr (c.const T_QPeCtx), c.ptr (c.const T_QPeCtx)): c.int ],
   [ "qpe_cache_lookup",  fun (c.ptr T_Proto, c.ptr (c.const T_QPeCtx)): c.ptr T_Proto ],
@@ -1243,6 +1250,7 @@ let VM_FNS_UPPER = [
 let VM_FNS = grow ()
 for f in VM_FNS_RT do VM_FNS:push f end
 for f in VM_FNS_UPPER do VM_FNS:push f end
+for f in VM_FNS_QIR do VM_FNS:push f end
 
 init_libc_fns ()
 bind_fn_list VM_FNS

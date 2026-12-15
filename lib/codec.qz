@@ -2,7 +2,7 @@
 --
 -- A message type compiles to a program: one frozen `grow.val` of 3-slot instructions `op, key, child` (the field name
 -- and, for `MSG`, the child's program). One dispatch loop runs any program; with the program frozen and
--- `@.interpret(code, pc)` keeping `pc` green, every operand folds to a constant, so a record decodes as straight-line
+-- Frozen schema bytecode (`@.freeze`) over composable sinks.
 -- loads and constant-key field stores. Nested messages are machines inside the machine: the parent gives a child a
 -- slice of its bytes and attaches the child's record (`ATTACH`) only when the child finishes; all of them run in the
 -- same loop on one frame stack.

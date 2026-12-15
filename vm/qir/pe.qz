@@ -17,6 +17,10 @@ fun emit_qir_pe () = c.within do
   raw.decl "#include <stddef.h>"
 
   export var int pe_budget = -1
+  -- Set while the load pass runs: erase placement but leave inlining to LBBV, which knows what is hot
+  export var int qpe_no_inline = 0
+  -- `--load-inline`: the load pass also inlines known calls
+  export var int pe_load_inline = 0
 
   let QPE_CHECK_BUDGET         = 8192
   let QPE_MAX_FRAMES_SAFE      = 450
@@ -375,7 +379,7 @@ fun emit_qir_pe () = c.within do
     call_is_stat  = u8,
     call_nwant    = u8,
     fb_is_vobj    = u8,
-    _kpad         = u8,
+    saved_cl_act  = u8,
     call_dst      = u16,
     saved_ret_n   = i8,
     s_mark        = u16,
@@ -1051,7 +1055,6 @@ fun emit_qir_pe () = c.within do
       return u16 4094
     end
     qb.nslots = s + u16 1
-    if qb.nslots >= u16 200 and g_pe.once == 0 and g_pe.dyn_depth > 0 then g_pe.top_bail = u8 1 end
     s
   end
 
@@ -1983,7 +1986,7 @@ fun emit_qir_pe () = c.within do
     if ty_sv.kind != u8 QSV_CONST then
       if fr.out_qb != null and dst != Q_NO_SLOT then
         let asl = pe_demand_sv(fr, a_sv); let tsl = pe_demand_sv(fr, ty_sv)
-        void (pe_emit(fr.out_qb, u8 Q_CHECK, u8 0, dst, asl, tsl, u32 0))
+        void (pe_emit(fr.out_qb, u8 Q_CHECK, u8 0, asl, asl, tsl, u32 0))
       end
       return a_sv[0]
     end
@@ -2053,10 +2056,9 @@ fun emit_qir_pe () = c.within do
       if fqb != null then
         let asl = pe_demand_sv(fr, a_sv)
         let tsl = pe_demand_sv(fr, ty_sv)
-        let out_sl = select(dst != Q_NO_SLOT, dst, pe_alloc_slot fqb)
-        void (pe_emit(fqb, u8 Q_CHECK, u8 0, out_sl, asl, tsl, u32 0))
+        void (pe_emit(fqb, u8 Q_CHECK, u8 0, asl, asl, tsl, u32 0))
         var QPeSymVal r = pe_top_sv ()
-        r.rslot = out_sl
+        r.rslot = asl
         return r
       end
       return pe_poison_sv ()
@@ -2093,7 +2095,7 @@ fun emit_qir_pe () = c.within do
     if g_pe.check_mode == 0 and qb != null and dst != Q_NO_SLOT then
       let asl = pe_demand_sv(fr, a_sv)
       let tsl = pe_demand_sv(fr, ty_sv)
-      void (pe_emit(qb, u8 Q_CHECK, u8 0, dst, asl, tsl, u32 0))
+      void (pe_emit(qb, u8 Q_CHECK, u8 0, asl, asl, tsl, u32 0))
       res.rslot = asl
     end
     raw.stmt ("(void)" .. nid._c .. ";")
@@ -2400,8 +2402,9 @@ fun emit_qir_pe () = c.within do
     else
       let ta = pe_sv_known_tag a
       let tb = pe_sv_known_tag b
+      -- `+ - *` on ints promote to `dbl` on int32 overflow: their result tag is not known
       if ta == TG_INT and tb == TG_INT and
-         (pr == PRIM_ADD or pr == PRIM_SUB or pr == PRIM_MUL or pr == PRIM_MOD or pr == PRIM_BAND or pr == PRIM_BOR or pr == PRIM_BXOR or pr == PRIM_SHL or pr == PRIM_SHR) then
+         (pr == PRIM_MOD or pr == PRIM_BAND or pr == PRIM_BOR or pr == PRIM_BXOR or pr == PRIM_SHL or pr == PRIM_SHR) then
         res.kind = u8 QSV_TAG; res.tag = u8 TG_INT
       else if pr == PRIM_DIV and (ta == TG_INT or ta == TG_DBL) and (tb == TG_INT or tb == TG_DBL) then
         res.kind = u8 QSV_TAG; res.tag = u8 TG_DBL
@@ -4193,6 +4196,8 @@ fun emit_qir_pe () = c.within do
         k.call_nwant = kctx.call_nwant
         k.call_is_tail = u8 is_tail
         k.call_is_stat = u8 is_static
+        k.saved_cl_act = g_pe.clo_loop_active
+        if is_tail == 0 then g_pe.clo_loop_active = u8 0 end
         k.blk_id = blk_id
         k.q_mark = q_mark
         k.a_mark = a_mark
@@ -4270,7 +4275,7 @@ fun emit_qir_pe () = c.within do
         if heap_upvs != null then free heap_upvs end
         if is_tail != 0 then
           if fr.inlined != 0 and cfr.inlined != 0 then
-            pe_finish_inlined_tail_res(fr, cfr.ret_slot, out_sv)
+            pe_finish_inlined_tail_res(fr, Q_NO_SLOT, out_sv)
           else
             fr.has_ret = u8 1
           end
@@ -5157,6 +5162,38 @@ fun emit_qir_pe () = c.within do
   end
 
   -- Scan `[lo .. hi)` for modified QIR slots
+  -- Does `[lo, hi)` contain an exit that leaves it: a break/continue to a container outside, or (in an
+  -- inlined frame) a return or tail call, which becomes a break to the call's block?
+  static fun pe_range_has_exit(nodes: ptr (const QirNode), lo: u32, hi: u32, inlined: int): int =
+    var (arr u32 64) ends = zero
+    var int d = 0
+    for k in range(lo, hi) do
+      for d > 0 and k >= ends[d - 1] do d = d - 1 end
+      let op = int (nodes[k].op)
+      if op == Q_LOOP or op == Q_BLOCK then
+        if d >= 64 then return 1 end
+        ends[d] = nodes[k].c; d = d + 1
+      else if op == Q_BREAK or op == Q_CONT then
+        if int (nodes[k].a) >= d then return 1 end
+      else if op == Q_RET or op == Q_RET_PASS or op == Q_TAIL or op == Q_TAIL_S then
+        if inlined != 0 then return 1 end
+      end
+    end
+    0
+  end
+
+  -- Give every virtual object live in any frame its home now, before a region whose own exits would
+  -- bypass the join that reconciles a home created inside it
+  static fun pe_escape_frame_vobjs(fr: ptr QPeFrame): void =
+    for fi in range(0, g_pe.nframes) do
+      let f = ref (g_pe.frames[fi])
+      if f.env == null then continue () end
+      for s in range(0, f.env_n) do
+        if f.env[s].kind == u8 QSV_VOBJ then void (pe_demand_sv(fr, ref (f.env[s]))) end
+      end
+    end
+  end
+
   static fun pe_scan_mod_slots(nodes: ptr (const QirNode), lo: u32, hi: u32, mod: ptr u8, nslots: int): void =
     for k in range(lo, hi) do
       let np = ref (nodes[k])
@@ -5793,6 +5830,7 @@ fun emit_qir_pe () = c.within do
         req.konts.len = idx
         req.ksp = idx
         let cfr = ref (req.frames[k.saved_nframes])
+        req.clo_loop_active = k.saved_cl_act
         req.inline_d = k.saved_inlined
         req.nframes = k.saved_nframes
         fr = k.prev_fr
@@ -5861,13 +5899,12 @@ fun emit_qir_pe () = c.within do
           for rk in range(0, 8) do req.last_rets[rk] = cfr.rets[rk] end
           if req.last_nrets == i8 1 then req.last_rets[0] = out_sv end
           let c_inlined = cfr.inlined
-          let c_ret_slot = cfr.ret_slot
           if cfr.env != null then free (cfr.env); cfr.env = null end
           if cfr.owns_upv != u8 0 and cfr.upv != null then free (cfr.upv); cfr.upv = null; cfr.owns_upv = u8 0 end
           if k.fb_args != null then free (k.fb_args) end
           if k.call_is_tail != u8 0 then
             if fr.inlined != 0 and c_inlined != 0 then
-              pe_finish_inlined_tail_res(fr, c_ret_slot, out_sv)
+              pe_finish_inlined_tail_res(fr, Q_NO_SLOT, out_sv)
             else
               fr.has_ret = u8 1
             end
@@ -6301,6 +6338,7 @@ fun emit_qir_pe () = c.within do
       else if g_pe.check_mode != 0 and cond_copy.kind == u8 QSV_POISON then
         pe_emit_enter(n, fr, end_id, fr.cur_hi)
       else
+        if pe_range_has_exit(fr.pq.nodes, i + u32 1, end_id, int (fr.inlined)) != 0 then pe_escape_frame_vobjs fr end
         let csl = pe_demand_sv(fr, ref (fr.env[a_sl]))
         var QPeSnap pre_sn = pe_snap_take fr
         let saved_has_ret = fr.has_ret
@@ -6363,10 +6401,23 @@ fun emit_qir_pe () = c.within do
     end,
     block_op = fun n do
       let fr = n.fr; let pq = fr.pq; let qb = fr.out_qb
+      -- Find whether any break targets this block and its threaded continuation (`blk_fall`, which may be
+      -- an enclosing loop header or outer join rather than `n.end_pc` when the block ends an arm/loop).
       var int has_brk = 0
+      var int have_fall = 0
+      var u32 blk_fall = n.end_pc
+      var (arr u32 64) b_ends = zero
+      var int bd = 0
       for k in range(n.nid + u32 1, n.end_pc) do
-        if pq.nodes[k].op == u8 Q_BREAK then
+        for bd > 0 and k >= b_ends[bd - 1] do bd = bd - 1 end
+        let op = int (pq.nodes[k].op)
+        if op == Q_LOOP or op == Q_BLOCK then
+          if bd >= 64 then has_brk = 1; have_fall = 0; break () end
+          b_ends[bd] = pq.nodes[k].c; bd = bd + 1
+        else if op == Q_BREAK and int (pq.nodes[k].a) == bd then
           has_brk = 1
+          blk_fall = pq.nodes[k].next
+          have_fall = 1
           break ()
         end
       end
@@ -6392,9 +6443,16 @@ fun emit_qir_pe () = c.within do
         var lc_slot = (ptr u16) (malloc (usize (select(fr.env_n > 0, fr.env_n, 1)) * sizeof u16))
         oom_check mod; oom_check lc_slot
         pe_scan_mod_slots(pq.nodes, n.nid + u32 1, n.end_pc, mod, fr.env_n)
+        -- Breaks and the fall-through meet at `blk_fall`: only slots live there need a join slot
+        let pl = pe_get_pq_live pq
         for s in range(0, fr.env_n) do
           lc_slot[s] = Q_NO_SLOT
-          if mod[s] != u8 0 then
+          var int is_lc = 1
+          if pl != null and have_fall != 0 and s < int (pl.nslots) then
+            is_lc = select(blk_fall < pl.nnodes,
+                           int ((pl.live_in[usize blk_fall * usize (pl.words) + usize (s >> 6)] >> u64 (s & 63)) & u64 1), 0)
+          end
+          if mod[s] != u8 0 and is_lc != 0 then
             let ms = pe_alloc_slot qb
             if fr.env[s].kind == u8 QSV_CONST then pe_emit_val_into(qb, fr.fid, ms, fr.env[s].kval)
             else if fr.env[s].kind == u8 QSV_VOBJ then
@@ -6483,7 +6541,7 @@ fun emit_qir_pe () = c.within do
       if g_pe.unroll_d > 0 and g_pe.dyn_depth == g_pe.unroll_dyn[g_pe.unroll_d - 1] and
          int (n.a) == int (qb.brk_depth) - g_pe.unroll_qbrk[g_pe.unroll_d - 1] then
         g_pe.unroll_broke = u8 1
-      else if int (n.a) >= int (qb.brk_depth) or qb.brk_is_loop[int (qb.brk_depth) - 1 - int (n.a)] == u8 0 then
+      else if int (n.a) >= int (qb.brk_depth) then
         g_pe.top_bail = u8 1
       else
         pe_flush_loop_lc(qb, int (qb.brk_depth) - 1 - int (n.a))
@@ -6508,7 +6566,10 @@ fun emit_qir_pe () = c.within do
       let fr = n.fr; let pq = fr.pq; let qb = fr.out_qb
       let nr = int (n.b)
       var (arr u16 8) rslots = zero
-      if fr.inlined != 0 then
+      -- An inlined frame joins dynamic returns through one slot: other counts keep the call residual
+      if fr.inlined != 0 and nr != 1 and (g_pe.dyn_depth > fr.enter_dyn_depth or fr.dyn_ret != u8 0) then
+        g_pe.top_bail = u8 1
+      else if fr.inlined != 0 then
         fr.has_ret = u8 1
         fr.ret_n = i8 nr
         for k in range(0, select(nr <= 8, nr, 8)) do
@@ -6541,7 +6602,10 @@ fun emit_qir_pe () = c.within do
     end,
     ret_pass_op = fun n do
       let fr = n.fr; let qb = fr.out_qb
-      if fr.inlined != 0 then
+      if fr.inlined != 0 and (g_pe.last_nrets_dyn != u8 0 or g_pe.last_nrets != i8 1) and
+         (g_pe.dyn_depth > fr.enter_dyn_depth or fr.dyn_ret != u8 0) then
+        g_pe.top_bail = u8 1
+      else if fr.inlined != 0 then
         let rv0 = select(g_pe.last_nrets > i8 0, g_pe.last_rets[0], pe_const_sv(V_NIL, u8 0))
         let rs0 = select(g_pe.dyn_depth > fr.enter_dyn_depth, pe_demand_sv(fr, ref (g_pe.last_rets[0])), Q_NO_SLOT)
         pe_finish_inlined_tail_res(fr, rs0, rv0)
@@ -6581,7 +6645,6 @@ fun emit_qir_pe () = c.within do
 
   attr("preserve_none") static fun pe_enter_range(ip: ptr (const QirNode), env: ptr QPeSymVal, out: ptr QBuilder,
                                                   fr: ptr QPeFrame, req: ptr QPeRt, fuel: i64): int =
-    if out.nslots >= u16 200 and req.once == 0 and req.dyn_depth > 0 then req.top_bail = u8 1 end
     if req.top_bail != u8 0 or fuel <= i64 0 or fr.cur_nid >= fr.cur_hi then
       if fuel <= i64 0 then req.top_bail = u8 1 end
       raw.stmt ("VM_MUSTTAIL return pe_k_resume(" .. ip._c .. ", " .. env._c .. ", " .. out._c .. ", " .. fr._c .. ", " .. req._c .. ", " .. fuel._c .. ");")
@@ -7412,7 +7475,9 @@ fun emit_qir_pe () = c.within do
     pe_clear_state ()
     pe_init_state(g_prog, 0, 0, 0)
     if fid >= 0 and asm_fn_is_private fid != 0 then g_pe.priv_fid = fid end
-    g_pe.bud = qir_budget_from bud_nodes
+    -- Limits come from the session budget; `bud_nodes` only caps the residual size
+    g_pe.bud = qir_budget_from pe_budget
+    if qpe_no_inline != 0 then g_pe.bud.inline_depth = i32 0 end
     if bud_nodes > 0 and bud_nodes < int (g_pe.bud.max_nodes) then
       g_pe.bud.max_nodes = i32 bud_nodes
     end
@@ -7450,11 +7515,13 @@ fun emit_qir_pe () = c.within do
         if fid >= 0 then copy_c = asm_fn_copy_lits(fid, ref fid_nc) end
         let base_nc = pq_nconsts(pq, p)
         let nc = select(fid_nc > base_nc, fid_nc, base_nc)
-        if copy_c != null then free copy_c end
+        -- `qir_detach_proto` reads `nc` constants: the fid's literals once PE added any
+        let det_c = select(fid_nc > base_nc, (ptr (const Val)) copy_c, select(pq.consts != null, pq.consts, p.consts))
         var (arr char 256) vmsg = zero
         if qir_verify(ref qb, nc, p.nupv, select(g_prog != null, g_prog.nglobals, u32 0), vmsg, sizeof vmsg) != 0 then
-          res = qir_detach_proto(ref qb, p.nargs, p.nargs, select(pq.consts != null, pq.consts, p.consts), nc)
+          res = qir_detach_proto(ref qb, p.nargs, p.nargs, det_c, nc)
         end
+        if copy_c != null then free copy_c end
       end
     end
     qir_b_free (ref qb)

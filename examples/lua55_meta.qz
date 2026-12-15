@@ -1,7 +1,7 @@
 -- examples/lua55_meta.qz — Metatraced Lua 5.5.1 Bytecode VM (@.freeze + + @.stable)
 --
 -- Decodes official Lua 5.5.1 `.luac` binary chunks into frozen stride-5 wordcode
--- tables (`@.freeze`) and runs a single flat dispatch loop keyed by `@.interpret(proto, pc)`:
+-- tables (`@.freeze`) and runs a single flat dispatch loop:
 --   - Zero `@.loadstring`, zero AST/closure-continuation builder, zero `--pe-budget=-1`.
 --   - `Version Cycles` compile hot Lua loops straight to native code (Tier 0) or
 --     specialized micro-ops (Tier 1 `--tier=interp`).

@@ -37,7 +37,7 @@ static double now_s(void) {
 }
 
 static void show_usage(FILE *f) {
-  fprintf(f, "Quartz — partial-evaluating language on embedded QuartzVM (qvm)\n\nUsage:\n  quartz [run|emit|aot|check|lsp] [options] <file.qz>\n\nCommands:\n  run    (default)           Compile (lowering + partial evaluation) and execute on QuartzVM\n  emit                       Emit residual stack wordcode (.qasm) to stdout or -o FILE\n  aot                        Ahead-of-time SBBV compile to native relocatable .qbin\n  check                      Parse, partially evaluate, and verify bytecode without running\n  lsp                        Start the Language Server Protocol (LSP) stdio server\n\nExecution tier (for `run`):\n  --tier=jit|interp|stack    Select execution tier (default: jit)\n  --jit                      Tier 0: copy-and-patch x86-64 JIT (default)\n  --interp                   Tier 1: threaded micro-op interpreter\n  --stack                    Stack VM: wordcode handlers assembled from micro-ops (no LBBV)\n\nFrontend / partial evaluation options:\n  --emit-bc, --qasm          Emit residual wordcode assembly (shorthand for `quartz emit`)\n  -o FILE                    Write emitted .qasm or .qbin output to FILE\n  --pe                       Run QIR partial evaluation (default for run/aot/emit; implied by --pe-budget)\n  --no-pe                    Disable guest QIR partial evaluation (default for check)\n  --pe-budget=N              Max PE loop/rec unroll steps per function (implies --pe; default: 8 for run/aot/emit, -1 = unlimited)\n\nJIT / VM options:\n  --no-facts                 Disable LBBV tile removal (all DYN, generic tiles)\n  --no-super                 Disable peephole superinstruction fusion\n  --no-vec                   Disable LBBV vectorization\n  --no-cycle                 Disable LBBV version-cycle region compilation\n  --sbbv                     Compile AOT with Static Basic Block Versioning (in-memory)\n  --sbbv-limit=N             Max SBBV versions per block before merge (implies --sbbv; default: 2)\n  --aot-strict               Disable hybrid runtime shape stubs under --sbbv\n  --cap=N                    Max versions per bytecode position before the generic one (1..255, default: 255)\n  --self-inline=N            Max recursive self-inline depth (default: 2)\n  --inline-budget=N          Fibonacci JIT inline budget (0 = disable, default: 0)\n  --gc-stress[=N]            Force GC collection every N allocations (default: 13; 1 = every alloc)\n  --gc-audit                 Poison freed scope-stack memory (catches use after a scope exit)\n\nInspection & profiling:\n  --uops                     Print residual 3-address micro-ops as compiled\n  --uops-qz                  Print residual micro-ops as registerized Quartz syntax\n  --profile-uops             Run Tier 1 and print top micro-ops & pairs\n  --stats                    Print JIT and GC statistics\n  --time                     Print execution time\n  --dump FILE                Dump compiled code arena to FILE\n  --pretty-errors            Render source snippets and carets on errors (auto on TTY)\n  --no-pretty-errors         Use compact single-line error output\n  -V, --version              Show version (0.2.0)\n  -h, --help                 Show this help\n");
+  fprintf(f, "Quartz — partial-evaluating language on embedded QuartzVM (qvm)\n\nUsage:\n  quartz [run|emit|aot|check|lsp] [options] <file.qz>\n\nCommands:\n  run    (default)           Compile (lowering + partial evaluation) and execute on QuartzVM\n  emit                       Emit residual stack wordcode (.qasm) to stdout or -o FILE\n  aot                        Ahead-of-time SBBV compile to native relocatable .qbin\n  check                      Parse, partially evaluate, and verify bytecode without running\n  lsp                        Start the Language Server Protocol (LSP) stdio server\n\nExecution tier (for `run`):\n  --tier=jit|interp|stack    Select execution tier (default: jit)\n  --jit                      Tier 0: copy-and-patch x86-64 JIT (default)\n  --interp                   Tier 1: threaded micro-op interpreter\n  --stack                    Stack VM: wordcode handlers assembled from micro-ops (no LBBV)\n\nFrontend / partial evaluation options:\n  --emit-bc, --qasm          Emit residual wordcode assembly (shorthand for `quartz emit`)\n  -o FILE                    Write emitted .qasm or .qbin output to FILE\n  --pe                       Run QIR partial evaluation (default for run/aot/emit; implied by --pe-budget)\n  --no-pe                    Disable guest QIR partial evaluation (default for check)\n  --load-inline              Load pass also inlines known calls (default: it only erases placement; LBBV fusion inlines hot calls)\n  --pe-budget=N              Max PE loop/rec unroll steps per function (implies --pe; default: 8 for run/aot/emit, -1 = unlimited)\n\nJIT / VM options:\n  --no-facts                 Disable LBBV tile removal (all DYN, generic tiles)\n  --no-super                 Disable peephole superinstruction fusion\n  --no-vec                   Disable LBBV vectorization\n  --no-cycle                 Disable LBBV version-cycle region compilation\n  --sbbv                     Compile AOT with Static Basic Block Versioning (in-memory)\n  --sbbv-limit=N             Max SBBV versions per block before merge (implies --sbbv; default: 2)\n  --aot-strict               Disable hybrid runtime shape stubs under --sbbv\n  --cap=N                    Max versions per bytecode position before the generic one (1..255, default: 255)\n  --self-inline=N            Max recursive self-inline depth (default: 2)\n  --inline-budget=N          Fibonacci JIT inline budget (0 = disable, default: 0)\n  --gc-stress[=N]            Force GC collection every N allocations (default: 13; 1 = every alloc)\n  --gc-audit                 Poison freed scope-stack memory (catches use after a scope exit)\n\nInspection & profiling:\n  --uops                     Print residual 3-address micro-ops as compiled\n  --uops-qz                  Print residual micro-ops as registerized Quartz syntax\n  --profile-uops             Run Tier 1 and print top micro-ops & pairs\n  --stats                    Print JIT and GC statistics\n  --time                     Print execution time\n  --dump FILE                Dump compiled code arena to FILE\n  --pretty-errors            Render source snippets and carets on errors (auto on TTY)\n  --no-pretty-errors         Use compact single-line error output\n  -V, --version              Show version (0.2.0)\n  -h, --help                 Show this help\n");
 }
 
 int main(int argc, char **argv) {
@@ -194,6 +194,11 @@ int main(int argc, char **argv) {
       pe_budget_set = 1;
       continue;
     }
+    bool cond_7 = strcmp(a, "--load-inline") == 0;
+    if (cond_7) {
+      pe_load_inline = 1;
+      continue;
+    }
     if (strncmp(a, "--pe-budget=", (size_t)12) == 0) {
       int bv = 0;
       if (parse_pe_budget(a + 12, &bv) == 0) {
@@ -204,28 +209,28 @@ int main(int argc, char **argv) {
       pe_override = (bv == 0) ? 0 : 1;
       continue;
     }
-    bool cond_7 = strcmp(a, "--no-facts") == 0;
-    if (cond_7) {
+    bool cond_8 = strcmp(a, "--no-facts") == 0;
+    if (cond_8) {
       jit_nofacts = 1;
       continue;
     }
-    bool cond_8 = strcmp(a, "--no-super") == 0;
-    if (cond_8) {
+    bool cond_9 = strcmp(a, "--no-super") == 0;
+    if (cond_9) {
       jit_nosuper = 1;
       continue;
     }
-    bool cond_9 = strcmp(a, "--no-vec") == 0;
-    if (cond_9) {
+    bool cond_10 = strcmp(a, "--no-vec") == 0;
+    if (cond_10) {
       jit_novec = 1;
       continue;
     }
-    bool cond_10 = strcmp(a, "--no-cycle") == 0;
-    if (cond_10) {
+    bool cond_11 = strcmp(a, "--no-cycle") == 0;
+    if (cond_11) {
       jit_nocycle = 1;
       continue;
     }
-    bool cond_11 = strcmp(a, "--sbbv") == 0;
-    if (cond_11) {
+    bool cond_12 = strcmp(a, "--sbbv") == 0;
+    if (cond_12) {
       jit_sbbv = 1;
       continue;
     }
@@ -234,8 +239,8 @@ int main(int argc, char **argv) {
       jit_sbbv_limit = atoi(a + 13);
       continue;
     }
-    bool cond_12 = strcmp(a, "--aot-strict") == 0;
-    if (cond_12) {
+    bool cond_13 = strcmp(a, "--aot-strict") == 0;
+    if (cond_13) {
       jit_aot_strict = 1;
       continue;
     }
@@ -251,8 +256,8 @@ int main(int argc, char **argv) {
       jit_inline_budget = atoi(a + 16);
       continue;
     }
-    bool cond_13 = strcmp(a, "--gc-stress") == 0;
-    if (cond_13) {
+    bool cond_14 = strcmp(a, "--gc-stress") == 0;
+    if (cond_14) {
       gc_stress = 13;
       continue;
     }
@@ -260,51 +265,51 @@ int main(int argc, char **argv) {
       gc_stress = atoi(a + 12);
       continue;
     }
-    bool cond_14 = strcmp(a, "--gc-audit") == 0;
-    if (cond_14) {
+    bool cond_15 = strcmp(a, "--gc-audit") == 0;
+    if (cond_15) {
       gc_audit = 1;
       continue;
     }
-    bool cond_15 = strcmp(a, "--uops") == 0;
-    if (cond_15) {
+    bool cond_16 = strcmp(a, "--uops") == 0;
+    if (cond_16) {
       jit_trace = 1;
       continue;
     }
-    bool cond_16 = strcmp(a, "--uops-qz") == 0;
-    if (cond_16) {
+    bool cond_17 = strcmp(a, "--uops-qz") == 0;
+    if (cond_17) {
       jit_trace = 2;
       continue;
     }
-    bool cond_17 = strcmp(a, "--profile-uops") == 0;
-    if (cond_17) {
+    bool cond_18 = strcmp(a, "--profile-uops") == 0;
+    if (cond_18) {
       jit_profile = 1;
       jit_tier = 1;
       use_stack = 0;
       continue;
     }
-    bool cond_18 = strcmp(a, "--stats") == 0;
-    if (cond_18) {
+    bool cond_19 = strcmp(a, "--stats") == 0;
+    if (cond_19) {
       show_stats = 1;
       continue;
     }
-    bool cond_19 = strcmp(a, "--time") == 0;
-    if (cond_19) {
+    bool cond_20 = strcmp(a, "--time") == 0;
+    if (cond_20) {
       show_time = 1;
       continue;
     }
-    bool cond_20 = strcmp(a, "--dump") == 0;
-    if (cond_20 && ((i + 1) < argc)) {
+    bool cond_21 = strcmp(a, "--dump") == 0;
+    if (cond_21 && ((i + 1) < argc)) {
       i = i + 1;
       dump_path = (const char *)argv[i];
       continue;
     }
-    bool cond_21 = strcmp(a, "--pretty-errors") == 0;
-    if (cond_21) {
+    bool cond_22 = strcmp(a, "--pretty-errors") == 0;
+    if (cond_22) {
       diag_pretty = 1;
       continue;
     }
-    bool cond_22 = strcmp(a, "--no-pretty-errors") == 0;
-    if (cond_22) {
+    bool cond_23 = strcmp(a, "--no-pretty-errors") == 0;
+    if (cond_23) {
       diag_pretty = 0;
       continue;
     }

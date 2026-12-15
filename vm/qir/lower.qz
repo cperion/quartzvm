@@ -39,6 +39,7 @@ fun emit_qir_lower () = c.within do
     words       = int,
     nparams     = int,
     nlocals     = int,
+    failed      = int,              -- private function out of frame locals: declined, not fatal
     next_lbl    = int,
     entry_lbl   = int,
     live_in     = ptr u64,
@@ -797,6 +798,7 @@ fun emit_qir_lower () = c.within do
             lslot = lslot + 1
           end
           if lslot >= int MAX_LOCALS then
+            if asm_fn_is_private (ql.fid) != 0 then ql.failed = 1; return end
             asm_die("function '%s' needs more than %d locals", asm_fn_name (ql.fid), int MAX_LOCALS)
           end
           ql.home_kind[s] = u8 QH_FP
@@ -1497,6 +1499,7 @@ fun emit_qir_lower () = c.within do
 
       ql_analyze (ref ql)
       ql_regalloc (ref ql)
+      if ql.failed != 0 then return null end
 
       -- Emit entry parameter moves (`r[k] -> home(param k)`)
       let prev_sp = asm_get_span ()

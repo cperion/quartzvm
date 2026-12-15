@@ -1,13 +1,13 @@
--- examples/wasm.qz — WebAssembly Showcase & Metatraced vs Baseline Benchmarks (`lib/wasm.qz`)
+-- examples/wasm.qz — WebAssembly Showcase & Auto-Metatraced vs Baseline Benchmarks (`lib/wasm.qz`)
 --
--- Demonstrates that any domain modeled as a flat frozen bytecode loop (`@.freeze` + `@.interpret` +
--- `LHeap` homing) becomes a high-speed JIT/Tier-1 VM automatically — here running full WebAssembly
--- (i32/f64, linear memory, globals, `br_table`, and recursive `call`) purely in Quartz:
+-- Demonstrates that plain-Quartz direct-threaded tailcall closures (`@.freeze jump`) automatically
+-- metatrace through QuartzVM's QIR PE closure-cycle fusion and loop-carried grow promotion — here
+-- running full WebAssembly (i32/f64, linear memory, globals, `br_table`, and recursive `call`):
 --
 --   1. Collatz Sum (`i32` nested loops + bitwise branches)
---   2. Mandelbrot Set (`f64` arithmetic loop in XMM `LHeap` homes)
+--   2. Mandelbrot Set (`f64` arithmetic loop)
 --   3. Sieve of Eratosthenes (100 KB linear memory `i32.load8_u`/`store8`)
---   4. Recursive `fib(28)` (in-loop guest call stack + `GuardTree` return dispatch)
+--   4. Recursive `fib(28)` (direct native closure calls)
 --   5. `br_table` Dispatch VM + Globals + `f64.load`/`store` + Cross-Function Call
 --
 -- Usage:

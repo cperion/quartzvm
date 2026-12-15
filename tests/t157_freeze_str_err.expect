@@ -1,4 +1,3 @@
 error: cannot mutate frozen grow
   at @string.put
-  at mut_str (tests/t157_freeze_str_err.qz:2)
-  at main (tests/t157_freeze_str_err.qz:10)
+  at main (tests/t157_freeze_str_err.qz:6)

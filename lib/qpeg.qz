@@ -1,7 +1,7 @@
 -- lib/qpeg.qz — LPeg-style PEG Parsing VM accelerated via Metatracing
 --
 -- Quartz-idiomatic Parsing Expression Grammars compiled to flat bytecode (`grow.i32`)
--- and automatically specialized by QuartzVM's LBBV via `@.freeze` + `@.interpret(code, pc)`:
+-- and specialized by QuartzVM via `@.freeze`:
 --   1. Describe  — Pure, inspectable pattern/grammar AST (`meta Pat`, `qpeg.grammar:`)
 --   2. Lower     — Optimizing PEG -> bytecode compiler (`qpeg.lower`):
 --                  charset fusion & shape analysis, `(Set):star` -> `Span`, literal fusion -> `Str`,
@@ -1378,7 +1378,7 @@ fun qpeg_module () =
 
   fun interpret(pat_or_prog, s: str): Match = interpret_at(pat_or_prog, s, 0)
 
-  -- ── 11. Metatraced Flat-Bytecode Engine (`@.freeze` + `@.interpret`) ─────
+  -- ── 11. Flat-Bytecode Engine (`@.freeze`) ─────
   let F_CHAR          = 1
   let F_STR           = 2
   let F_SET_RANGE     = 3
