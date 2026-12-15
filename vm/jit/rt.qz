@@ -578,7 +578,8 @@ fun emit_rt_resolve () = c.within do
     var JitState vjs = undef; js_unpack(ref vjs, v0.snap)
     if v0.proto != null and v0.proto.nupv > u8 0 then
       let clo = g_vm.cf.closure
-      if clo != null and (ptr Proto) (clo.proto) == v0.proto and v0.proto.nupv <= u8 16 and
+      if clo != null and jit_may_pin_val (mk_ptr clo) != 0 and
+         (ptr Proto) (clo.proto) == v0.proto and v0.proto.nupv <= u8 16 and
          v0.proto.vararg == u8 0 and v0.proto.pe_gen == u8 0 and int (v0.loop_ver) < LOOP_MAX_VER then
         var QPeCtx cctx = zero
         cctx.nslots = v0.proto.nargs

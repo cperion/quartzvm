@@ -80881,7 +80881,7 @@ static void *resolve_revisit(StubInfo *si, Val *regs, Val *fp, double *fregs, ui
   js_unpack(&vjs, v0->snap);
   if ((v0->proto != NULL) && (v0->proto->nupv > (uint8_t)0)) {
     ObjClosure *clo = g_vm.cf->closure;
-    if ((clo != NULL) && ((Proto *)clo->proto == v0->proto) && (v0->proto->nupv <= (uint8_t)16) && (v0->proto->vararg == (uint8_t)0) && (v0->proto->pe_gen == (uint8_t)0) && ((int)v0->loop_ver < LOOP_MAX_VER)) {
+    if ((clo != NULL) && (jit_may_pin_val(MKPTR(clo)) != 0) && ((Proto *)clo->proto == v0->proto) && (v0->proto->nupv <= (uint8_t)16) && (v0->proto->vararg == (uint8_t)0) && (v0->proto->pe_gen == (uint8_t)0) && ((int)v0->loop_ver < LOOP_MAX_VER)) {
       QPeCtx cctx = {0};
       cctx.nslots = v0->proto->nargs;
       cctx.nupv = v0->proto->nupv;
