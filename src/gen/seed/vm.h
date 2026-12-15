@@ -95,7 +95,8 @@ enum {
 };
 enum {
   QLF_NONE = 0,
-  QLF_COUNTED = 1
+  QLF_COUNTED = 1,
+  QLF_CYCLE = 2
 };
 enum {
   QBK_IF = 1,
@@ -972,6 +973,7 @@ Proto *qir_fuse_clo_cycle(Proto *, ObjClosure *, const QPeCtx *, QPeBudget);
 int qir_loop_has_static_call(const Proto *, uint32_t);
 void qir_regen_protos(int);
 Proto *qir_fuse_loop_cont(Proto *, uint32_t, const QPeCtx *, const uint8_t *, const uint8_t *, int, QPeBudget);
+int qir_proto_loop_dom_scopes(Proto *, uint32_t, int32_t *, int);
 int qpe_ctx_eq(const QPeCtx *, const QPeCtx *);
 Proto *qpe_cache_lookup(Proto *, const QPeCtx *);
 int qpe_cache_len(Proto *);

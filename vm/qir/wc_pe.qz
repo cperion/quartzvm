@@ -110,7 +110,9 @@ fun emit_wc_pe () = c.within do
     lp_sp     = int,
     lp_stk    = arr WcLoopRec WC_MAX_LOOPS,
     steps     = int,
-    failed    = int
+    failed    = int,
+    cyc_hdr_bb_p1 = int,
+    dom_sc    = int
   ]
 
   static inline fun wc_r(ctx: ptr (const WcBindCtx), r: int): u16 =
@@ -734,6 +736,12 @@ fun emit_wc_pe () = c.within do
           let lcls = int (bc_info[lins.op].cls)
           let is_term_u = cls_where lcls (do(k) k.ret != nil or k.tail == true)
           if is_term_u then
+            if ctx.dom_sc > 0 then
+              if lcls != CLS_RET or rem_sc != ctx.sc_sp + ctx.dom_sc then return 0 end
+              if ctx.sc_sp > 0 and wc_unwind_scopes_for_jump(ctx, pc, ctx.sc_sp, 0) == 0 then return 0 end
+              out_unw[0] = ctx.sc_sp
+              return 1
+            end
             if wc_unwind_scopes_for_jump(ctx, pc, rem_sc, 0) == 0 then return 0 end
             out_unw[0] = rem_sc
             return 1
@@ -757,7 +765,10 @@ fun emit_wc_pe () = c.within do
         end
         let sid = u8 (ins.a & i32 1)
         let mfp = u16 (ins.a >> 1)
-        if ctx.sc_sp <= 0 then return 0 end
+        if ctx.sc_sp <= 0 then
+          if ctx.dom_sc > 0 then pc = next; continue () end
+          return 0
+        end
         let top = ref (ctx.sc_stk[ctx.sc_sp - 1])
         if top.sid != sid or top.mfp != mfp or
            qb.ctrl_depth == u16 0 or qb.ctrl_id[int (qb.ctrl_depth) - 1] != top.sc_id then
@@ -779,7 +790,8 @@ fun emit_wc_pe () = c.within do
     if ctx.lp_sp >= WC_MAX_LOOPS or depth >= WC_MAX_REC_DEPTH then return 0 end
     let qb = ctx.qb
     let ex_bb = ctx.loop_exit[hdr]
-    let lid = qir_b_begin_loop(qb, u8 0)
+    let lflags = u8 (select(ctx.cyc_hdr_bb_p1 == hdr + 1, int QLF_CYCLE, 0))
+    let lid = qir_b_begin_loop(qb, lflags)
     let brk_idx = u16 (int (qb.brk_depth) - 1)
     let lpi = ctx.lp_sp
     ctx.lp_stk[lpi] = WcLoopRec [ hdr = hdr, exit_bb = ex_bb, brk_idx = brk_idx, _pad0 = u16 0, entry_sc = ctx.sc_sp ]
@@ -798,6 +810,7 @@ fun emit_wc_pe () = c.within do
     if wc_emit_insn_seq(ctx, hdr, ctx.bb_lo[hdr], seq_hi, ref unw) == 0 then ctx.lp_sp = lpi; return 0 end
     var int ok = 1
     if lcls == CLS_RET or lcls == CLS_RET_N or lcls == CLS_RET_PASS or lcls == CLS_TAILCALL_STATIC or lcls == CLS_TAILCALL_S then
+      if ctx.dom_sc > 0 and lcls != CLS_RET then ctx.lp_sp = lpi; return 0 end
       var (arr u16 8) rv = zero
       if lcls == CLS_RET then
         rv[0] = wc_r(ctx, 0); void (qir_b_emit_ret(qb, rv, u16 1))
@@ -913,6 +926,7 @@ fun emit_wc_pe () = c.within do
       if unw > 0 and unw <= ctx.sc_sp then ctx.sc_sp = ctx.sc_sp - unw end
 
       if lcls == CLS_RET or lcls == CLS_RET_N or lcls == CLS_RET_PASS or lcls == CLS_TAILCALL_STATIC or lcls == CLS_TAILCALL_S then
+        if ctx.dom_sc > 0 and lcls != CLS_RET then return 0 end
         var (arr u16 8) rv = zero
         if lcls == CLS_RET then
           rv[0] = wc_r(ctx, 0); void (qir_b_emit_ret(qb, rv, u16 1))
@@ -1213,6 +1227,22 @@ fun emit_wc_pe () = c.within do
     end
     if nm == null then return V_NIL end
     table_get(as_ptr ObjTable (g_globals[0]), sym_intern nm)
+  end
+
+  static fun guard_grow_type_val(gk: int): Val =
+    let gt = guard_prim_type_val TG_GROW
+    if gt == V_NIL or not (is_obj gt OBJ_TABLE) then return gt end
+    var cstr fnm = null
+    switch gk:
+      case GK_I32 do fnm = "i32" end
+      case GK_F64 do fnm = "f64" end
+      case GK_VAL do fnm = "val" end
+      case GK_U8  do fnm = "u8" end
+      default do fnm = null end
+    end
+    if fnm == null then return gt end
+    let st = table_get(as_ptr ObjTable gt, sym_intern fnm)
+    select(st != V_NIL, st, gt)
   end
 
   static fun guard_emit_fallback(qb: ptr QBuilder, fid: int, head_proto: ptr Proto,
@@ -1921,7 +1951,8 @@ fun emit_wc_pe () = c.within do
       end
       io_ng[0] = ng + 1
     else if cs.kind == u8 QCTX_GROW then
-      out_guards[ng] = QPeGuardSpec [ kind = u8 QGS_IS_PRIM, _pad0 = u8 0, slot = u16 s, shape = u32 TG_GROW, kval = V_NIL ]
+      let gty = guard_grow_type_val (int (cs.aux8))
+      out_guards[ng] = QPeGuardSpec [ kind = u8 QGS_IS_PRIM, _pad0 = u8 0, slot = u16 s, shape = u32 TG_GROW, kval = gty ]
       io_ng[0] = ng + 1
     else if cs.kind == u8 QCTX_TAG and cs.tag != u8 0 then
       out_guards[ng] = QPeGuardSpec [ kind = u8 QGS_IS_PRIM, _pad0 = u8 0, slot = u16 s, shape = u32 (cs.tag), kval = V_NIL ]
@@ -2345,13 +2376,54 @@ fun emit_wc_pe () = c.within do
     0
   end
 
+  static fun wc_collect_dom_scopes(wctx: ptr WcBindCtx, hdr_bb: int, out_a: ptr i32, max_sc: int): int =
+    let p = wctx.p
+    var int sp = 0
+    for b in range(0, wctx.nbb) do
+      if b == hdr_bb or bs_has(ref (wctx.dom[hdr_bb]), b) == 0 then continue () end
+      var u32 ipc = wctx.bb_lo[b]
+      for ipc < wctx.bb_hi[b] do
+        let ins = bc_decode(p.code, ipc)
+        let cls = int (bc_info[ins.op].cls)
+        if cls == CLS_SCOPE_ENTER then
+          if sp >= max_sc then return -1 end
+          if out_a != null then out_a[sp] = ins.a end
+          sp = sp + 1
+        else if cls == CLS_SCOPE_EXIT then
+          if sp <= 0 then return -1 end
+          sp = sp - 1
+        end
+        ipc = ipc + u32 (ins.len)
+      end
+    end
+    sp
+  end
+
+  export fun qir_proto_loop_dom_scopes(p: ptr Proto, hdr_pc: u32, out_a: ptr i32, max_sc: int): int =
+    if p == null or p.code == null or hdr_pc >= p.ncode then return -1 end
+    let wctx = (ptr WcBindCtx) (calloc(usize 1, sizeof WcBindCtx))
+    oom_check wctx
+    wctx.p = p
+    wctx.pc_to_bb = (ptr int) (malloc (usize (p.ncode + u32 1) * sizeof int))
+    oom_check (wctx.pc_to_bb)
+    var int res = -1
+    if wc_build_cfg wctx != 0 then
+      let hdr_bb = wctx.pc_to_bb[hdr_pc]
+      if hdr_bb >= 0 and hdr_bb < wctx.nbb then
+        res = wc_collect_dom_scopes(wctx, hdr_bb, out_a, max_sc)
+      end
+    end
+    free (wctx.pc_to_bb); free wctx
+    res
+  end
+
   export fun qir_fuse_loop_cont(p: ptr Proto, hdr_pc: u32, ctx: ptr (const QPeCtx),
                                 in_kind: ptr (const u8), in_idx: ptr (const u8), n_in: int,
                                 bud: QPeBudget): ptr Proto =
     let nupv = select(p != null, int (p.nupv), 0)
     let upv_ok = int (nupv == 0 or (g_prog != null and g_prog.upv_immutable != u8 0 and nupv <= 16))
     if p == null or ctx == null or p.code == null or hdr_pc == u32 0 or hdr_pc >= p.ncode or
-       in_kind == null or in_idx == null or upv_ok == 0 or p.vararg != u8 0 or p.pe_gen >= u8 1 or
+       in_kind == null or in_idx == null or upv_ok == 0 or p.vararg != u8 0 or p.pe_gen >= u8 4 or
        p.depth == null or p.leader == null or p.ret_live == null or p.depth[hdr_pc] != u8 0 or
        n_in <= 0 or n_in > QPE_MAX_CTX_SLOTS or int (ctx.nslots) != n_in or bud.max_nodes <= i32 0 then
       return null
@@ -2362,7 +2434,7 @@ fun emit_wc_pe () = c.within do
     var (arr int 16) param_of = zero
     var int n_params = 0
     var int n_const_in = 0
-    var (arr QPeGuardSpec 4) entry_guards = zero
+    var (arr QPeGuardSpec 16) entry_guards = zero
     var int ng = 0
     for k in range(0, n_in) do
       let cs = (ptr (const QPeCtxSlot)) (ref (ctx.slots[k]))
@@ -2371,7 +2443,7 @@ fun emit_wc_pe () = c.within do
         n_const_in = n_const_in + 1
       else
         param_of[k] = n_params
-        if ng < 2 then wc_push_guard_for_slot(n_params, cs, entry_guards, ref ng) end
+        if ng < 16 then wc_push_guard_for_slot(n_params, cs, entry_guards, ref ng) end
         n_params = n_params + 1
       end
     end
@@ -2379,10 +2451,6 @@ fun emit_wc_pe () = c.within do
     let total_params = select(hoist_upv != 0, n_params + nupv, n_params)
     let out_nupv = select(hoist_upv != 0, 0, nupv)
     if total_params > 8 or (ng == 0 and n_const_in == 0 and hoist_upv == 0 and qir_loop_has_static_call(p, hdr_pc) == 0) then return null end
-    if ng > 1 and entry_guards[0].kind == u8 QGS_EQ_CONST and
-       (is_obj (entry_guards[0].kval) OBJ_TABLE or is_obj (entry_guards[0].kval) OBJ_GROW) then
-      ng = 1
-    end
 
     let nloc = int (p.nlocals)
     let nslots = total_params + 8 + nloc + 12
@@ -2405,21 +2473,11 @@ fun emit_wc_pe () = c.within do
         free (wctx.pc_to_bb); free wctx; return null
       end
     end
-    var int dom_sc = 0
-    for b in range(0, wctx.nbb) do
-      if b == hdr_bb or bs_has(ref (wctx.dom[hdr_bb]), b) == 0 then continue () end
-      var u32 ipc = wctx.bb_lo[b]
-      for ipc < wctx.bb_hi[b] do
-        let ins = bc_decode(p.code, ipc)
-        let cls = int (bc_info[ins.op].cls)
-        if cls == CLS_SCOPE_ENTER then dom_sc = dom_sc + 1
-        else if cls == CLS_SCOPE_EXIT then dom_sc = dom_sc - 1 end
-        ipc = ipc + u32 (ins.len)
-      end
-    end
-    if dom_sc != 0 then
+    let dom_sc = wc_collect_dom_scopes(wctx, hdr_bb, null, 8)
+    if dom_sc < 0 or (dom_sc > 0 and out_nupv != 0) then
       free (wctx.pc_to_bb); free wctx; return null
     end
+    wctx.dom_sc = dom_sc
 
     var QBuilder gqb = zero
     qir_b_init(ref gqb, u16 nslots)
@@ -2431,6 +2489,7 @@ fun emit_wc_pe () = c.within do
     wctx.slot_stk0 = u16 (total_params + 8 + nloc)
     wctx.slot_ret0 = u16 (total_params + 8 + nloc + 3)
     wctx.slot_tmp = u16 (total_params + 8 + nloc + 11)
+    if n_const_in > 0 then wctx.cyc_hdr_bb_p1 = hdr_bb + 1 end
 
     let p_fid = asm_fn_open_private(p.name, total_params, out_nupv, 0, 0)
     if p_fid < 0 then
@@ -2465,14 +2524,15 @@ fun emit_wc_pe () = c.within do
       nil
     end
 
-    var (arr u32 3) if_ids = zero
-    var (arr u32 3) ty_ids = zero
-    var (arr u32 3) meta_ids = zero
+    var (arr u32 16) if_ids = zero
+    var (arr u32 16) ty_ids = zero
+    var (arr u32 16) meta_ids = zero
     for gi in range(0, ng) do
       let csl = guard_emit_cond(ref gqb, p_fid, ref (entry_guards[gi]), ref (ty_ids[gi]), ref (meta_ids[gi]))
       if_ids[gi] = qir_b_begin_if(ref gqb, csl)
     end
     emit_cont_arm ()
+    wctx.cyc_hdr_bb_p1 = 0
     for gi in down(ng, 0) do
       if arm_failed != 0 then break () end
       qir_b_else(ref gqb, if_ids[gi])

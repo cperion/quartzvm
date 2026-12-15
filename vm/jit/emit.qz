@@ -398,6 +398,15 @@ fun emit_emit () = c.within do
         ]
         return 1
       end
+    else if is_obj rv OBJ_GROW and cs.kind != u8 QCTX_GROW then
+      let gk = u8 ((as_ptr ObjGrow rv).h.aux & u32 255)
+      if gk == u8 GK_I32 or gk == u8 GK_F64 or gk == u8 GK_VAL or gk == u8 GK_U8 then
+        cs[0] = QPeCtxSlot [
+          kind = u8 QCTX_GROW, tag = u8 TG_GROW, aux8 = gk, _pad = u8 0,
+          shape = u32 0, val = V_NIL, proto = null
+        ]
+        return 1
+      end
     else if is_obj rv OBJ_TABLE and cs.kind != u8 QCTX_SHAPE then
       let sh = (as_ptr ObjTable rv).h.aux
       let mt = shape_meta sh
@@ -1690,7 +1699,7 @@ fun emit_edges () = c.within do
     end
     let l_nupv = int (ve.proto.nupv)
     let l_upv_ok = int (l_nupv == 0 or (g_prog != null and g_prog.upv_immutable != u8 0 and l_nupv <= 16))
-    if l_upv_ok == 0 or ve.proto.vararg != u8 0 or ve.proto.pe_gen >= u8 1 or
+    if l_upv_ok == 0 or ve.proto.vararg != u8 0 or
        proto_is_any_loop_hdr(ve.proto, ve.pc) == 0 or ve.proto.depth == null or ve.proto.depth[ve.pc] != u8 0 then
       return 0
     end
@@ -1699,6 +1708,14 @@ fun emit_edges () = c.within do
     var (arr u8 16) li = zero
     let n_in = qpe_collect_hdr_ins(ve.proto, ve.pc, lk, li)
     if n_in <= 0 then return 0 end
+    if ve.proto.pe_gen >= u8 1 then
+      var int has_vf = 0
+      for k in range(0, n_in) do
+        let vv = select(lk[k] == u8 0, (ptr (const VVal)) (ref (js.v[li[k]])), (ptr (const VVal)) (ref (js.loc[li[k]])))
+        if vv.loc == u8 LOC_CONST and (vv.flags & u8 VF_FACT) != u8 0 then has_vf = 1; break () end
+      end
+      if has_vf == 0 then return 0 end
+    end
     var int may_d = 0
     for k in range(0, n_in) do
       let vv = select(lk[k] == u8 0, (ptr (const VVal)) (ref (js.v[li[k]])), (ptr (const VVal)) (ref (js.loc[li[k]])))

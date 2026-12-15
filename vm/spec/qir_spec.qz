@@ -15,7 +15,8 @@ let QLIT_KINDS = [ "QLIT_NIL", "QLIT_FALSE", "QLIT_TRUE" ]
 let QSC_KINDS  = [ "QSC_HEAP", "QSC_S0", "QSC_S1" ]
 let QLF_FLAGS  = [
   [ name = "QLF_NONE",    val = 0 ],
-  [ name = "QLF_COUNTED", val = 1 ]
+  [ name = "QLF_COUNTED", val = 1 ],
+  [ name = "QLF_CYCLE",   val = 2 ]
 ]
 
 let QBUILDER_KINDS = [

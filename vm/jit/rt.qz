@@ -538,6 +538,9 @@ fun emit_rt_resolve () = c.within do
                   tA (U1 UOP_LOAD_UPV (n_params + ui)) off
                 end
               end
+              let ep = extent (ref tjs)
+              var (arr i32 8) dom_a = zero
+              let n_dom = qir_proto_loop_dom_scopes(v0.proto, v0.pc, dom_a, 8)
               rewind_spill (ref tjs)
               var JitState ek = undef; entry_key(ref ek, fused, null)
               for k in range(0, total_params) do
@@ -545,7 +548,17 @@ fun emit_rt_resolve () = c.within do
                 vval_set(ref ek, ref (ek.v[k]), v_reg(k, fk_any ()))
               end
               normalize (ref ek)
-              if fused.nupv == u8 0 then
+              if fused.nupv == u8 0 and n_dom > 0 then
+                tile(UOP_CALL_STATIC, lit(u64, "8ull") * u64 ep, u64 0, u64 0, u64 0, u64 (uintptr (fused.closure)))
+                bind_stub BAIL (new_stub(SK_ERR_STACK, ref tjs))
+                bind_edge (ref ek) TARGET
+                for di in down(n_dom, 0) do
+                  let sk = dom_a[di] & 1; let sl = u32 (dom_a[di] >> 1); let off = fpoff(ref tjs, sl)
+                  if gc_audit != 0 then tA (select(sk == 0, UOP_SCOPE_EXIT_AUD_0, UOP_SCOPE_EXIT_AUD_1)) off
+                  else tA (select(sk == 0, UOP_SCOPE_EXIT_0, UOP_SCOPE_EXIT_1)) off end
+                end
+                t0 UOP_RET
+              else if fused.nupv == u8 0 then
                 tile(UOP_TAILCALL_STATIC, u64 0, u64 0, u64 0, u64 0, u64 (uintptr (fused.closure)))
                 bind_edge (ref ek) TARGET
               else
