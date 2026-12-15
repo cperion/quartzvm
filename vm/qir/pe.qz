@@ -4680,6 +4680,25 @@ fun emit_qir_pe () = c.within do
     0
   end
 
+  -- Materialize `sv` into `fr.out_qb` against `sn.vobjs` rather than live `g_pe.vobjs`.
+  -- Any transitive escapes performed during materialization are recorded back into `sn.vobjs`
+  -- (so subsequent phis on the same branch reuse the emitted slots) without leaking into `g_pe.vobjs`.
+  static fun pe_demand_sv_in_snap(fr: ptr QPeFrame, sn: ptr QPeSnap, sv: ptr QPeSymVal): u16 =
+    let n = select(sn.nvobj < g_pe.vobjs.len, sn.nvobj, g_pe.vobjs.len)
+    for i in range(i32 0, n) do
+      let tmp = g_pe.vobjs.data[i]
+      g_pe.vobjs.data[i] = sn.vobjs[i]
+      sn.vobjs[i] = tmp
+    end
+    let sl = pe_demand_sv(fr, sv)
+    for i in range(i32 0, n) do
+      let tmp = g_pe.vobjs.data[i]
+      g_pe.vobjs.data[i] = sn.vobjs[i]
+      sn.vobjs[i] = tmp
+    end
+    sl
+  end
+
   static fun pe_emit_phi_for_pair(fr: ptr QPeFrame, then_sn: ptr QPeSnap, a: ptr QPeSymVal, b: ptr QPeSymVal,
                                   then_qb: ptr QBuilder, else_qb: ptr QBuilder, fid: int): QPeSymVal =
     if pe_sv_equal(a, b) != 0 then return a[0] end
@@ -4710,14 +4729,10 @@ fun emit_qir_pe () = c.within do
           if tvo.escaped != u8 0 and tvo.rslot != Q_NO_SLOT then
             pe_emit_mov(then_qb, ms, tvo.rslot)
           else
-            let dst_vo = ref (g_pe.vobjs.data[a.vid])
-            let saved_vo = dst_vo[0]
-            dst_vo[0] = tvo[0]
             var QPeFrame tfr = fr[0]
             tfr.out_qb = then_qb
             var QPeSymVal ta = a[0]
-            let asl = pe_demand_sv(ref tfr, ref ta)
-            dst_vo[0] = saved_vo
+            let asl = pe_demand_sv_in_snap(ref tfr, then_sn, ref ta)
             fr.out_qb.nslots = then_qb.nslots
             pe_emit_mov(then_qb, ms, asl)
           end
@@ -4928,6 +4943,13 @@ fun emit_qir_pe () = c.within do
         fr.env[s] = pe_emit_phi_for_pair(fr, then_sn, ref (then_sn.env[s]), ref (else_sn.env[s]), ref phi_then, fr.out_qb, fr.fid)
       end
     end
+    -- Sync any vobjs transitively escaped into `else` during env phi emission into `else_sn`
+    for vi in range(i32 0, else_sn.nvobj) do
+      if vi < g_pe.vobjs.len and else_sn.vobjs[vi].escaped == u8 0 and g_pe.vobjs.data[vi].escaped != u8 0 then
+        else_sn.vobjs[vi].escaped = g_pe.vobjs.data[vi].escaped
+        else_sn.vobjs[vi].rslot = g_pe.vobjs.data[vi].rslot
+      end
+    end
     let min_v = select(then_sn.nvobj < else_sn.nvobj, then_sn.nvobj, else_sn.nvobj)
     for vi in range(i32 0, min_v) do
       let tv = ref (then_sn.vobjs[vi])
@@ -5001,14 +5023,10 @@ fun emit_qir_pe () = c.within do
         tfr.out_qb = ref phi_then
         var u16 t_sl = tv.rslot
         if tv.escaped == u8 0 then
-          let dst_vo = ref (g_pe.vobjs.data[vi])
-          let saved_vo = dst_vo[0]
-          dst_vo[0] = tv[0]
           phi_then.nslots = fr.out_qb.nslots
           var QPeSymVal tsv = pe_vobj_sv(vi, tg, tv.gk)
-          t_sl = pe_demand_sv(ref tfr, ref tsv)
+          t_sl = pe_demand_sv_in_snap(ref tfr, then_sn, ref tsv)
           fr.out_qb.nslots = phi_then.nslots
-          g_pe.vobjs.data[vi] = saved_vo
         end
         var u16 e_sl = ev.rslot
         if ev.escaped == u8 0 then
@@ -5160,24 +5178,20 @@ fun emit_qir_pe () = c.within do
       if tv.kind == ev.kind and
          (tv.escaped != ev.escaped or (tv.escaped != u8 0 and tv.rslot != ev.rslot)) then
         let tg = u8 (select(tv.kind == u8 QVO_TABLE, TG_TABLE, select(tv.kind == u8 QVO_GROW, TG_GROW, TG_CLOSURE)))
-        let saved_vo = g_pe.vobjs.data[vi]
         var u16 t_sl = tv.rslot
         if tv.escaped == u8 0 then
-          g_pe.vobjs.data[vi] = tv[0]
           phi_then.nslots = qb.nslots
           var QPeSymVal tsv = pe_vobj_sv(vi, tg, tv.gk)
-          t_sl = pe_demand_sv(ref tfr, ref tsv)
+          t_sl = pe_demand_sv_in_snap(ref tfr, then_sn, ref tsv)
           qb.nslots = phi_then.nslots
         end
         var u16 e_sl = ev.rslot
         if ev.escaped == u8 0 then
-          g_pe.vobjs.data[vi] = ev[0]
           phi_else.nslots = qb.nslots
           var QPeSymVal esv = pe_vobj_sv(vi, tg, ev.gk)
-          e_sl = pe_demand_sv(ref efr, ref esv)
+          e_sl = pe_demand_sv_in_snap(ref efr, else_sn, ref esv)
           qb.nslots = phi_else.nslots
         end
-        g_pe.vobjs.data[vi] = saved_vo
         let dst_vo = ref (g_pe.vobjs.data[vi])
         dst_vo.real_val = select(tv.real_val == ev.real_val, tv.real_val, V_NIL)
         if g_pe.top_bail != u8 0 then break () end

@@ -977,6 +977,7 @@ static void pe_kont_unwind_to(QPeRt *req, int32_t target_ksp);
 static uint16_t pe_eff_neg_tags(const QPeSymVal *sv);
 static uint16_t pe_join_neg_tags(const QPeSymVal *a, const QPeSymVal *b);
 static int pe_sv_equal(const QPeSymVal *a, const QPeSymVal *b);
+static uint16_t pe_demand_sv_in_snap(QPeFrame *fr, QPeSnap *sn, QPeSymVal *sv);
 static QPeSymVal pe_emit_phi_for_pair(QPeFrame *fr, QPeSnap *then_sn, QPeSymVal *a, QPeSymVal *b, QBuilder *then_qb, QBuilder *else_qb, int fid);
 static void pe_free_pq_lives(void);
 static void pe_invalidate_pq_live(const ProtoQir *pq);
@@ -10457,6 +10458,22 @@ static int pe_sv_equal(const QPeSymVal *a, const QPeSymVal *b) {
   return 0;
 }
 
+static uint16_t pe_demand_sv_in_snap(QPeFrame *fr, QPeSnap *sn, QPeSymVal *sv) {
+  int32_t n = (sn->nvobj < g_pe.vobjs.len) ? sn->nvobj : g_pe.vobjs.len;
+  for (int32_t i = (int32_t)0; i < n; i++) {
+    QPeVObj tmp = g_pe.vobjs.data[i];
+    g_pe.vobjs.data[i] = sn->vobjs[i];
+    sn->vobjs[i] = tmp;
+  }
+  uint16_t sl = pe_demand_sv(fr, sv);
+  for (int32_t i = (int32_t)0; i < n; i++) {
+    QPeVObj tmp = g_pe.vobjs.data[i];
+    g_pe.vobjs.data[i] = sn->vobjs[i];
+    sn->vobjs[i] = tmp;
+  }
+  return sl;
+}
+
 static QPeSymVal pe_emit_phi_for_pair(QPeFrame *fr, QPeSnap *then_sn, QPeSymVal *a, QPeSymVal *b, QBuilder *then_qb, QBuilder *else_qb, int fid) {
   if (pe_sv_equal(a, b) != 0) {
     return a[0];
@@ -10490,14 +10507,10 @@ static QPeSymVal pe_emit_phi_for_pair(QPeFrame *fr, QPeSnap *then_sn, QPeSymVal 
           if ((tvo->escaped != (uint8_t)0) && (tvo->rslot != 65535)) {
             pe_emit_mov(then_qb, ms, tvo->rslot);
           } else {
-            QPeVObj *dst_vo = &g_pe.vobjs.data[a->vid];
-            QPeVObj saved_vo = dst_vo[0];
-            dst_vo[0] = tvo[0];
             QPeFrame tfr = fr[0];
             tfr.out_qb = then_qb;
             QPeSymVal ta = a[0];
-            uint16_t asl = pe_demand_sv(&tfr, &ta);
-            dst_vo[0] = saved_vo;
+            uint16_t asl = pe_demand_sv_in_snap(&tfr, then_sn, &ta);
             fr->out_qb->nslots = then_qb->nslots;
             pe_emit_mov(then_qb, ms, asl);
           }
@@ -10767,6 +10780,12 @@ static void pe_join_if(QPeFrame *fr, uint32_t if_id, uint32_t end_id, QPeSnap *t
       fr->env[i] = pe_emit_phi_for_pair(fr, then_sn, &then_sn->env[i], &else_sn->env[i], &phi_then, fr->out_qb, fr->fid);
     }
   }
+  for (int32_t i = (int32_t)0; i < else_sn->nvobj; i++) {
+    if ((i < g_pe.vobjs.len) && (else_sn->vobjs[i].escaped == (uint8_t)0) && (g_pe.vobjs.data[i].escaped != (uint8_t)0)) {
+      else_sn->vobjs[i].escaped = g_pe.vobjs.data[i].escaped;
+      else_sn->vobjs[i].rslot = g_pe.vobjs.data[i].rslot;
+    }
+  }
   int32_t min_v = (then_sn->nvobj < else_sn->nvobj) ? then_sn->nvobj : else_sn->nvobj;
   for (int32_t i = (int32_t)0; i < min_v; i++) {
     QPeVObj *tv = &then_sn->vobjs[i];
@@ -10838,14 +10857,10 @@ static void pe_join_if(QPeFrame *fr, uint32_t if_id, uint32_t end_id, QPeSnap *t
             tfr.out_qb = &phi_then;
             uint16_t t_sl = tv->rslot;
             if (tv->escaped == (uint8_t)0) {
-              QPeVObj *dst_vo = &g_pe.vobjs.data[i];
-              QPeVObj saved_vo = dst_vo[0];
-              dst_vo[0] = tv[0];
               phi_then.nslots = fr->out_qb->nslots;
               QPeSymVal tsv = pe_vobj_sv(i, tg, tv->gk);
-              t_sl = pe_demand_sv(&tfr, &tsv);
+              t_sl = pe_demand_sv_in_snap(&tfr, then_sn, &tsv);
               fr->out_qb->nslots = phi_then.nslots;
-              g_pe.vobjs.data[i] = saved_vo;
             }
             uint16_t e_sl = ev->rslot;
             if (ev->escaped == (uint8_t)0) {
@@ -11017,24 +11032,20 @@ static void pe_join_escaped_vobjs_one_sided(QPeFrame *fr, uint32_t if_id, QPeSna
     }
     if ((tv->kind == ev->kind) && ((tv->escaped != ev->escaped) || ((tv->escaped != (uint8_t)0) && (tv->rslot != ev->rslot)))) {
       uint8_t tg = (uint8_t)((tv->kind == (uint8_t)QVO_TABLE) ? TG_TABLE : (tv->kind == (uint8_t)QVO_GROW) ? TG_GROW : TG_CLOSURE);
-      QPeVObj saved_vo = g_pe.vobjs.data[i];
       uint16_t t_sl = tv->rslot;
       if (tv->escaped == (uint8_t)0) {
-        g_pe.vobjs.data[i] = tv[0];
         phi_then.nslots = qb->nslots;
         QPeSymVal tsv = pe_vobj_sv(i, tg, tv->gk);
-        t_sl = pe_demand_sv(&tfr, &tsv);
+        t_sl = pe_demand_sv_in_snap(&tfr, then_sn, &tsv);
         qb->nslots = phi_then.nslots;
       }
       uint16_t e_sl = ev->rslot;
       if (ev->escaped == (uint8_t)0) {
-        g_pe.vobjs.data[i] = ev[0];
         phi_else.nslots = qb->nslots;
         QPeSymVal esv = pe_vobj_sv(i, tg, ev->gk);
-        e_sl = pe_demand_sv(&efr, &esv);
+        e_sl = pe_demand_sv_in_snap(&efr, else_sn, &esv);
         qb->nslots = phi_else.nslots;
       }
-      g_pe.vobjs.data[i] = saved_vo;
       QPeVObj *dst_vo = &g_pe.vobjs.data[i];
       dst_vo->real_val = (tv->real_val == ev->real_val) ? tv->real_val : V_NIL;
       if (g_pe.top_bail != (uint8_t)0) {
