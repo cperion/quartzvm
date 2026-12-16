@@ -1675,7 +1675,7 @@ fun emit_wc_pe () = c.within do
                                   inl_depth: int, lo: u32, hi: u32): void =
     if cc.failed != 0 then return end
     let dst_qb = cc.dst_qb
-    if int (dst_qb.nslots) >= 64500 then cc.failed = 1; return end
+    if int (dst_qb.nslots) >= 64500 or dst_qb.nargs >= u32 64500 then cc.failed = 1; return end
     let src_proto = cc.cyc_p[src_idx]
     let src_pq = cc.cyc_v[src_idx]
     let cp = select(src_pq.consts != null, src_pq.consts, src_proto.consts)
@@ -1684,7 +1684,7 @@ fun emit_wc_pe () = c.within do
     let fid = cc.fid
     var u32 i = lo
     for i < hi do
-      if cc.failed != 0 then return end
+      if cc.failed != 0 or int (dst_qb.nslots) >= 64500 or dst_qb.nargs >= u32 64500 then cc.failed = 1; return end
       let n = ref (src_pq.nodes[i])
       let op = int (n.op)
       let sp = select(src_pq.spans != null, src_pq.spans[i], u64 0)
@@ -2199,6 +2199,7 @@ fun emit_wc_pe () = c.within do
     var int new_nspliced = 0
 
     for ai in range(0, n_arms) do
+      if gqb.nslots > u16 55000 or gqb.nargs > u32 55000 then failed = 1; break () end
       var QPeCtx actx = zero
       var (arr (ptr Proto) 16) acyc = zero
       var int ancyc = 0
@@ -2228,11 +2229,14 @@ fun emit_wc_pe () = c.within do
       qir_b_else(ref gqb, if_id)
     end
 
+    if failed == 0 and (gqb.nslots > u16 55000 or gqb.nargs > u32 55000) then failed = 1 end
     if failed == 0 then
       guard_emit_fallback(ref gqb, p_fid, root, v0, inline_orig)
     end
-    for ai in down(n_open, 0) do
-      qir_b_end_if(ref gqb, arm_ifs[ai])
+    if failed == 0 then
+      for ai in down(n_open, 0) do
+        qir_b_end_if(ref gqb, arm_ifs[ai])
+      end
     end
     if arm_ifs_heap != 0 then free arm_ifs end
 
@@ -2420,6 +2424,9 @@ fun emit_wc_pe () = c.within do
   export fun qir_fuse_loop_cont(p: ptr Proto, hdr_pc: u32, ctx: ptr (const QPeCtx),
                                 in_kind: ptr (const u8), in_idx: ptr (const u8), n_in: int,
                                 bud: QPeBudget): ptr Proto =
+    if p != null and p.name[0] == char 98 then
+      fprintf(stderr, "[flc-top] %s n_in=%d pe_gen=%u hdr=%u\n", p.name, n_in, u32 (p.pe_gen), hdr_pc)
+    end
     let nupv = select(p != null, int (p.nupv), 0)
     let upv_ok = int (nupv == 0 or (g_prog != null and g_prog.upv_immutable != u8 0 and nupv <= 16))
     if p == null or ctx == null or p.code == null or hdr_pc == u32 0 or hdr_pc >= p.ncode or
@@ -2453,6 +2460,9 @@ fun emit_wc_pe () = c.within do
     if total_params > 8 or (ng == 0 and n_const_in == 0 and hoist_upv == 0 and qir_loop_has_static_call(p, hdr_pc) == 0) then return null end
 
     let nloc = int (p.nlocals)
+    if n_const_in > 0 then
+      fprintf(stderr, "[flc] %s n_in=%d n_const=%d ng=%d total_params=%d\n", p.name, n_in, n_const_in, ng, total_params)
+    end
     let nslots = total_params + 8 + nloc + 12
     if nslots > WC_MAX_SLOTS then return null end
 
@@ -2533,24 +2543,13 @@ fun emit_wc_pe () = c.within do
     end
     emit_cont_arm ()
     wctx.cyc_hdr_bb_p1 = 0
-    for gi in down(ng, 0) do
-      if arm_failed != 0 then break () end
-      qir_b_else(ref gqb, if_ids[gi])
-      emit_cont_arm ()
-      if arm_failed != 0 then break () end
-      qir_b_end_if(ref gqb, if_ids[gi])
-      if meta_ids[gi] != Q_END then
-        qir_b_else(ref gqb, meta_ids[gi])
-        emit_cont_arm ()
-        if arm_failed != 0 then break () end
-        qir_b_end_if(ref gqb, meta_ids[gi])
+    if arm_failed == 0 then
+      for gi in down(ng, 0) do
+        qir_b_end_if(ref gqb, if_ids[gi])
+        if meta_ids[gi] != Q_END then qir_b_end_if(ref gqb, meta_ids[gi]) end
+        if ty_ids[gi] != Q_END then qir_b_end_if(ref gqb, ty_ids[gi]) end
       end
-      if ty_ids[gi] != Q_END then
-        qir_b_else(ref gqb, ty_ids[gi])
-        emit_cont_arm ()
-        if arm_failed != 0 then break () end
-        qir_b_end_if(ref gqb, ty_ids[gi])
-      end
+      if ng > 0 then emit_cont_arm () end
     end
 
     free (wctx.pc_to_bb)

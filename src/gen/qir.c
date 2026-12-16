@@ -894,6 +894,7 @@ static void pe_undo_push_grow(ObjGrow *g, uint8_t kind, uint32_t idx, Val oldv, 
 static void pe_undo_rollback(int32_t mark);
 static uint16_t pe_alloc_slot(QBuilder *qb);
 static uint32_t pe_emit(QBuilder *qb, uint8_t op, uint8_t flags, uint16_t dst, uint16_t a, uint16_t b, uint32_t c);
+static uint16_t pe_push_args(QBuilder *qb, const uint16_t *slots, uint16_t n);
 static uint32_t pe_emit_ret(QBuilder *qb, const uint16_t *argv, uint16_t nr);
 static uint32_t pe_emit_ret_pass(QBuilder *qb);
 static uint32_t pe_emit_tail_s(QBuilder *qb, const uint16_t *argv, uint16_t nargs, uint32_t kc);
@@ -5988,7 +5989,19 @@ static uint32_t pe_emit(QBuilder *qb, uint8_t op, uint8_t flags, uint16_t dst, u
   return idx;
 }
 
+static uint16_t pe_push_args(QBuilder *qb, const uint16_t *slots, uint16_t n) {
+  if ((qb->nargs + (uint32_t)n) > (uint32_t)65500) {
+    g_pe.top_bail = (uint8_t)1;
+    return (uint16_t)0;
+  }
+  return qir_b_push_args(qb, slots, n);
+}
+
 static uint32_t pe_emit_ret(QBuilder *qb, const uint16_t *argv, uint16_t nr) {
+  if ((qb->nargs + (uint32_t)nr) > (uint32_t)65500) {
+    g_pe.top_bail = (uint8_t)1;
+    return (uint32_t)0;
+  }
   pe_sync_span(g_pe.cur_fr);
   uint32_t idx = qir_b_emit_ret(qb, argv, nr);
   if (qb->nnodes > (uint32_t)g_pe.bud.max_nodes) {
@@ -6007,6 +6020,10 @@ static uint32_t pe_emit_ret_pass(QBuilder *qb) {
 }
 
 static uint32_t pe_emit_tail_s(QBuilder *qb, const uint16_t *argv, uint16_t nargs, uint32_t kc) {
+  if ((qb->nargs + (uint32_t)nargs) > (uint32_t)65500) {
+    g_pe.top_bail = (uint8_t)1;
+    return (uint32_t)0;
+  }
   pe_sync_span(g_pe.cur_fr);
   uint32_t idx = qir_b_emit_tail_s(qb, argv, nargs, kc);
   if (qb->nnodes > (uint32_t)g_pe.bud.max_nodes) {
@@ -6016,6 +6033,10 @@ static uint32_t pe_emit_tail_s(QBuilder *qb, const uint16_t *argv, uint16_t narg
 }
 
 static uint32_t pe_emit_tail(QBuilder *qb, const uint16_t *argv, uint16_t nargs, uint16_t cslot) {
+  if ((qb->nargs + (uint32_t)nargs) > (uint32_t)65500) {
+    g_pe.top_bail = (uint8_t)1;
+    return (uint32_t)0;
+  }
   pe_sync_span(g_pe.cur_fr);
   uint32_t idx = qir_b_emit_tail(qb, argv, nargs, cslot);
   if (qb->nnodes > (uint32_t)g_pe.bud.max_nodes) {
@@ -6095,7 +6116,7 @@ static void pe_splice_nodes(QBuilder *qb, uint32_t pos, const QirNode *src, cons
     QirNode *kp = &qb->nodes[i];
     int fl = (int)qir_info[(int)kp->op].flags;
     if (((fl & QF_USES_ARGS) != 0) && (kp->b > (uint16_t)0) && (src_args != NULL)) {
-      kp->a = qir_b_push_args(qb, src_args + (uint32_t)kp->a, kp->b);
+      kp->a = pe_push_args(qb, src_args + (uint32_t)kp->a, kp->b);
     }
   }
   for (uint32_t i = (uint32_t)0; i < pos; i++) {
@@ -6520,7 +6541,7 @@ static uint16_t pe_demand_sv(QPeFrame *fr, QPeSymVal *sv) {
       g_pe.vobjs.data[vid].escaped = (uint8_t)1;
       g_pe.vobjs.data[vid].rslot = sl;
       sv->rslot = sl;
-      uint16_t ao = qir_b_push_args(qb, uslots, (uint16_t)nu);
+      uint16_t ao = pe_push_args(qb, uslots, (uint16_t)nu);
       uint32_t kc = pe_const_idx(fr, MKPTR(g_pe.vobjs.data[vid].proto->closure));
       (void)pe_emit(qb, (uint8_t)Q_NEWCLO, em_sc, sl, ao, (uint16_t)nu, kc);
       pe_flush_vobj_globals(qb, vid, sl);
@@ -9097,6 +9118,20 @@ static QPeSymVal pe_call_cfunc(QPeFrame *fr, Proto *q, QPeSymVal *args, int narg
   g_pe.last_nrets_dyn = (uint8_t)0;
   int emit_tail = (int)((is_tail != 0) && (fr->inlined == 0));
   if (q->cfunc == vm_stable_builtin) {
+    if ((g_pe.cyc_active != (uint8_t)0) && (nargs >= 1) && (args[0].kind == (uint8_t)QSV_CONST)) {
+      QPeSymVal r = args[0];
+      if (is_tail != 0) {
+        if (emit_tail != 0) {
+          uint16_t rsl = pe_demand_sv(fr, &r);
+          uint16_t ra[1] = { rsl };
+          (void)pe_emit_ret(fr->out_qb, ra, (uint16_t)1);
+          fr->has_ret = (uint8_t)1;
+        } else {
+          pe_finish_inlined_tail_res(fr, 65535, r);
+        }
+      }
+      return r;
+    }
     QBuilder *qb = fr->out_qb;
     uint16_t aslots[8] = {0};
     for (int i = 0; i < nargs; i++) {
@@ -9120,7 +9155,7 @@ static QPeSymVal pe_call_cfunc(QPeFrame *fr, Proto *q, QPeSymVal *args, int narg
       fr->has_ret = (uint8_t)1;
       return pe_top_sv();
     }
-    uint16_t ao = qir_b_push_args(qb, aslots, (uint16_t)nargs);
+    uint16_t ao = pe_push_args(qb, aslots, (uint16_t)nargs);
     uint16_t rsl = pe_alloc_slot(qb);
     if (use_dyn != 0) {
       (void)pe_emit(qb, (uint8_t)Q_CALL, (uint8_t)1, rsl, ao, (uint16_t)nargs, (uint32_t)csl);
@@ -9364,7 +9399,7 @@ static QPeSymVal pe_call_cfunc(QPeFrame *fr, Proto *q, QPeSymVal *args, int narg
     fr->has_ret = (uint8_t)1;
     return pe_top_sv();
   }
-  uint16_t ao = qir_b_push_args(qb, aslots, (uint16_t)nargs);
+  uint16_t ao = pe_push_args(qb, aslots, (uint16_t)nargs);
   int nwant = pe_call_nwant(fr, call_nid, is_tail);
   uint16_t rbase = (nwant > 0) ? qb->nslots : 65535;
   if (nwant > 0) {
@@ -9521,7 +9556,7 @@ static QPeSymVal pe_emit_proto_call_fallback(QPeFrame *fr, ObjClosure *clo, Prot
     fr->has_ret = (uint8_t)1;
     return pe_top_sv();
   }
-  uint16_t ao = qir_b_push_args(qb, aslots, (uint16_t)nargs);
+  uint16_t ao = pe_push_args(qb, aslots, (uint16_t)nargs);
   int nwant = pe_call_nwant(fr, call_nid, is_tail);
   uint16_t rbase = (nwant > 0) ? qb->nslots : 65535;
   if (nwant > 0) {
@@ -9564,7 +9599,7 @@ static QPeSymVal pe_emit_dyn_call_fallback(QPeFrame *fr, QPeSymVal *callee_sv, Q
     fr->has_ret = (uint8_t)1;
     return pe_top_sv();
   }
-  uint16_t ao = qir_b_push_args(qb, aslots, (uint16_t)nargs);
+  uint16_t ao = pe_push_args(qb, aslots, (uint16_t)nargs);
   int nwant = pe_call_nwant(fr, call_nid, is_tail);
   uint16_t rbase = (nwant > 0) ? qb->nslots : 65535;
   if (nwant > 0) {
@@ -9730,7 +9765,7 @@ static QPeSymVal pe_call_known_k(QPeFrame *fr, QPeCallTarget *tgt, QPeSymVal *ar
             fr->has_ret = (uint8_t)1;
             return pe_top_sv();
           }
-          uint16_t ao = qir_b_push_args(fr->out_qb, aslots, (uint16_t)nargs);
+          uint16_t ao = pe_push_args(fr->out_qb, aslots, (uint16_t)nargs);
           uint16_t rsl = pe_alloc_slot(fr->out_qb);
           if (s_dyn != 0) {
             (void)pe_emit(fr->out_qb, (uint8_t)Q_CALL, (uint8_t)1, rsl, ao, (uint16_t)nargs, (uint32_t)scsl);
@@ -9817,7 +9852,7 @@ static QPeSymVal pe_call_known_k(QPeFrame *fr, QPeCallTarget *tgt, QPeSymVal *ar
                   fr->has_ret = (uint8_t)1;
                   return pe_top_sv();
                 }
-                uint16_t ao = qir_b_push_args(fr->out_qb, aslots, (uint16_t)nargs);
+                uint16_t ao = pe_push_args(fr->out_qb, aslots, (uint16_t)nargs);
                 int nwant = pe_call_nwant(fr, call_nid, is_tail);
                 uint16_t rbase = (nwant > 0) ? fr->out_qb->nslots : 65535;
                 if (nwant > 0) {
@@ -11141,7 +11176,7 @@ static void pe_join_escaped_vobjs_one_sided(QPeFrame *fr, uint32_t if_id, QPeSna
         uint16_t arg_a = np->a;
         int fl = (int)qir_info[(int)np->op].flags;
         if (((fl & QF_USES_ARGS) != 0) && (np->b > (uint16_t)0) && (phi_else.args != NULL)) {
-          arg_a = qir_b_push_args(qb, phi_else.args + (uint32_t)np->a, np->b);
+          arg_a = pe_push_args(qb, phi_else.args + (uint32_t)np->a, np->b);
         }
         if (phi_else.spans != NULL) {
           asm_set_span(phi_else.spans[i]);
@@ -12256,6 +12291,9 @@ static int pe_k_pop_loop(QPeRt *req, QPeFrame *cur_fr, QPeFrame **out_fr, uint32
                 pe_sync_span(fr);
                 qir_b_end_loop(qb, k.lid);
                 if ((bail != 0) || (was_fail != (uint8_t)0)) {
+                  if (fr->proto != NULL) {
+                    fprintf(stderr, "[cyc] %s ROLLBACK bail=%d fail=%u closed=%u\n", fr->proto->name, bail, (uint32_t)was_fail, (uint32_t)req->cyc_closed);
+                  }
                   free(k.mod);
                   free(k.lc_slot);
                   if (fuel_out != 0) {
@@ -12287,6 +12325,9 @@ static int pe_k_pop_loop(QPeRt *req, QPeFrame *cur_fr, QPeFrame **out_fr, uint32
                   return 1;
                 }
                 pe_snap_free(&k.lp_sn);
+                if (fr->proto != NULL) {
+                  fprintf(stderr, "[cyc] %s SUCCESS closed=%u nnodes=%u\n", fr->proto->name, (uint32_t)req->cyc_closed, qb->nnodes);
+                }
                 pe_invalidate_mut_globals(NULL);
                 for (int i = 0; i < fr->env_n; i++) {
                   if (k.lc_slot[i] != 65535) {
@@ -18032,7 +18073,7 @@ static void wc_clone_cycle_range(WcCycCtx *cc, int src_idx, uint16_t base_sl, in
     return;
   }
   QBuilder *dst_qb = cc->dst_qb;
-  if ((int)dst_qb->nslots >= 64500) {
+  if (((int)dst_qb->nslots >= 64500) || (dst_qb->nargs >= (uint32_t)64500)) {
     cc->failed = 1;
     return;
   }
@@ -18044,7 +18085,8 @@ static void wc_clone_cycle_range(WcCycCtx *cc, int src_idx, uint16_t base_sl, in
   int fid = cc->fid;
   uint32_t i = lo;
   while (i < hi) {
-    if (cc->failed != 0) {
+    if ((cc->failed != 0) || ((int)dst_qb->nslots >= 64500) || (dst_qb->nargs >= (uint32_t)64500)) {
+      cc->failed = 1;
       return;
     }
     QirNode *n = &src_pq->nodes[i];
@@ -18614,6 +18656,10 @@ Proto *qir_fuse_cycle(Proto *head_proto, const QPeCtx *ctx, const QVerFrame *sta
   int new_nconts = 0;
   int new_nspliced = 0;
   for (int i = 0; i < n_arms; i++) {
+    if ((gqb.nslots > (uint16_t)55000) || (gqb.nargs > (uint32_t)55000)) {
+      failed = 1;
+      break;
+    }
     QPeCtx actx = {0};
     Proto *acyc[16] = {0};
     int ancyc = 0;
@@ -18652,11 +18698,16 @@ Proto *qir_fuse_cycle(Proto *head_proto, const QPeCtx *ctx, const QVerFrame *sta
     }
     qir_b_else(&gqb, if_id);
   }
+  if ((failed == 0) && ((gqb.nslots > (uint16_t)55000) || (gqb.nargs > (uint32_t)55000))) {
+    failed = 1;
+  }
   if (failed == 0) {
     guard_emit_fallback(&gqb, p_fid, root, v0, inline_orig);
   }
-  for (int i = n_open; i-- > 0; ) {
-    qir_b_end_if(&gqb, arm_ifs[i]);
+  if (failed == 0) {
+    for (int i = n_open; i-- > 0; ) {
+      qir_b_end_if(&gqb, arm_ifs[i]);
+    }
   }
   if (arm_ifs_heap != 0) {
     free(arm_ifs);
@@ -18877,6 +18928,9 @@ int qir_proto_loop_dom_scopes(Proto *p, uint32_t hdr_pc, int32_t *out_a, int max
 }
 
 Proto *qir_fuse_loop_cont(Proto *p, uint32_t hdr_pc, const QPeCtx *ctx, const uint8_t *in_kind, const uint8_t *in_idx, int n_in, QPeBudget bud) {
+  if ((p != NULL) && (p->name[0] == (char)98)) {
+    fprintf(stderr, "[flc-top] %s n_in=%d pe_gen=%u hdr=%u\n", p->name, n_in, (uint32_t)p->pe_gen, hdr_pc);
+  }
   int nupv = (p != NULL) ? (int)p->nupv : 0;
   int upv_ok = (int)((nupv == 0) || ((g_prog != NULL) && (g_prog->upv_immutable != (uint8_t)0) && (nupv <= 16)));
   if ((p == NULL) || (ctx == NULL) || (p->code == NULL) || (hdr_pc == (uint32_t)0) || (hdr_pc >= p->ncode) || (in_kind == NULL) || (in_idx == NULL) || (upv_ok == 0) || (p->vararg != (uint8_t)0) || (p->pe_gen >= (uint8_t)4) || (p->depth == NULL) || (p->leader == NULL) || (p->ret_live == NULL) || (p->depth[hdr_pc] != (uint8_t)0) || (n_in <= 0) || (n_in > QPE_MAX_CTX_SLOTS) || ((int)ctx->nslots != n_in) || (bud.max_nodes <= (int32_t)0)) {
@@ -18913,6 +18967,9 @@ Proto *qir_fuse_loop_cont(Proto *p, uint32_t hdr_pc, const QPeCtx *ctx, const ui
     return NULL;
   }
   int nloc = (int)p->nlocals;
+  if (n_const_in > 0) {
+    fprintf(stderr, "[flc] %s n_in=%d n_const=%d ng=%d total_params=%d\n", p->name, n_in, n_const_in, ng, total_params);
+  }
   int nslots = total_params + 8 + nloc + 12;
   if (nslots > 2048) {
     return NULL;
@@ -19012,51 +19069,26 @@ Proto *qir_fuse_loop_cont(Proto *p, uint32_t hdr_pc, const QPeCtx *ctx, const ui
     }
   }
   wctx->cyc_hdr_bb_p1 = 0;
-  for (int i = ng; i-- > 0; ) {
-    if (arm_failed != 0) {
-      break;
-    }
-    qir_b_else(&gqb, if_ids[i]);
-    if (arm_failed != 0) {
-      arm_failed = 1;
-    } else {
-      for (int i_1 = 0; i_1 < n_in; i_1++) {
-        uint16_t dst_sl = (in_kind[i_1] == (uint8_t)0) ? wc_r(wctx, (int)in_idx[i_1]) : wc_fp(wctx, (int)in_idx[i_1]);
-        if (param_of[i_1] >= 0) {
-          (void)qir_b_emit(&gqb, (uint8_t)Q_MOV, (uint8_t)0, dst_sl, (uint16_t)param_of[i_1], (uint16_t)0, (uint32_t)0);
-        } else {
-          guard_emit_val(&gqb, p_fid, dst_sl, ctx->slots[i_1].val);
-        }
+  if (arm_failed == 0) {
+    for (int i = ng; i-- > 0; ) {
+      qir_b_end_if(&gqb, if_ids[i]);
+      if (meta_ids[i] != Q_END) {
+        qir_b_end_if(&gqb, meta_ids[i]);
       }
-      wctx->sc_sp = 0;
-      wctx->lp_sp = 0;
-      wctx->steps = 0;
-      wctx->failed = 0;
-      if ((wc_emit_region(wctx, hdr_bb, -1, -1, 0) == 0) || (wctx->sc_sp != 0) || (wctx->failed != 0)) {
-        arm_failed = 1;
-      } else {
-        if (wctx->loop_exit[hdr_bb] < 0) {
-          (void)qir_b_emit(&gqb, (uint8_t)Q_LIT, (uint8_t)QLIT_NIL, wctx->slot_tmp, (uint16_t)0, (uint16_t)0, (uint32_t)0);
-          uint16_t rv[1] = { wctx->slot_tmp };
-          (void)qir_b_emit_ret(&gqb, rv, (uint16_t)1);
-        }
+      if (ty_ids[i] != Q_END) {
+        qir_b_end_if(&gqb, ty_ids[i]);
       }
     }
-    if (arm_failed != 0) {
-      break;
-    }
-    qir_b_end_if(&gqb, if_ids[i]);
-    if (meta_ids[i] != Q_END) {
-      qir_b_else(&gqb, meta_ids[i]);
+    if (ng > 0) {
       if (arm_failed != 0) {
         arm_failed = 1;
       } else {
-        for (int i_1 = 0; i_1 < n_in; i_1++) {
-          uint16_t dst_sl = (in_kind[i_1] == (uint8_t)0) ? wc_r(wctx, (int)in_idx[i_1]) : wc_fp(wctx, (int)in_idx[i_1]);
-          if (param_of[i_1] >= 0) {
-            (void)qir_b_emit(&gqb, (uint8_t)Q_MOV, (uint8_t)0, dst_sl, (uint16_t)param_of[i_1], (uint16_t)0, (uint32_t)0);
+        for (int i = 0; i < n_in; i++) {
+          uint16_t dst_sl = (in_kind[i] == (uint8_t)0) ? wc_r(wctx, (int)in_idx[i]) : wc_fp(wctx, (int)in_idx[i]);
+          if (param_of[i] >= 0) {
+            (void)qir_b_emit(&gqb, (uint8_t)Q_MOV, (uint8_t)0, dst_sl, (uint16_t)param_of[i], (uint16_t)0, (uint32_t)0);
           } else {
-            guard_emit_val(&gqb, p_fid, dst_sl, ctx->slots[i_1].val);
+            guard_emit_val(&gqb, p_fid, dst_sl, ctx->slots[i].val);
           }
         }
         wctx->sc_sp = 0;
@@ -19073,42 +19105,6 @@ Proto *qir_fuse_loop_cont(Proto *p, uint32_t hdr_pc, const QPeCtx *ctx, const ui
           }
         }
       }
-      if (arm_failed != 0) {
-        break;
-      }
-      qir_b_end_if(&gqb, meta_ids[i]);
-    }
-    if (ty_ids[i] != Q_END) {
-      qir_b_else(&gqb, ty_ids[i]);
-      if (arm_failed != 0) {
-        arm_failed = 1;
-      } else {
-        for (int i_1 = 0; i_1 < n_in; i_1++) {
-          uint16_t dst_sl = (in_kind[i_1] == (uint8_t)0) ? wc_r(wctx, (int)in_idx[i_1]) : wc_fp(wctx, (int)in_idx[i_1]);
-          if (param_of[i_1] >= 0) {
-            (void)qir_b_emit(&gqb, (uint8_t)Q_MOV, (uint8_t)0, dst_sl, (uint16_t)param_of[i_1], (uint16_t)0, (uint32_t)0);
-          } else {
-            guard_emit_val(&gqb, p_fid, dst_sl, ctx->slots[i_1].val);
-          }
-        }
-        wctx->sc_sp = 0;
-        wctx->lp_sp = 0;
-        wctx->steps = 0;
-        wctx->failed = 0;
-        if ((wc_emit_region(wctx, hdr_bb, -1, -1, 0) == 0) || (wctx->sc_sp != 0) || (wctx->failed != 0)) {
-          arm_failed = 1;
-        } else {
-          if (wctx->loop_exit[hdr_bb] < 0) {
-            (void)qir_b_emit(&gqb, (uint8_t)Q_LIT, (uint8_t)QLIT_NIL, wctx->slot_tmp, (uint16_t)0, (uint16_t)0, (uint32_t)0);
-            uint16_t rv[1] = { wctx->slot_tmp };
-            (void)qir_b_emit_ret(&gqb, rv, (uint16_t)1);
-          }
-        }
-      }
-      if (arm_failed != 0) {
-        break;
-      }
-      qir_b_end_if(&gqb, ty_ids[i]);
     }
   }
   free(wctx->pc_to_bb);

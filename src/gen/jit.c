@@ -16032,6 +16032,9 @@ static int loop_edge_can_tick_from(VEntry *ve, VEntry *src_ve, const JitState *j
   if ((ve == NULL) || (ve->proto == NULL)) {
     return 0;
   }
+  if ((ve->proto->name[0] == (char)101) && (ve->proto->name[1] == (char)120) && (ve->proto->name[2] == (char)101) && (back != 0)) {
+    fprintf(stderr, "[can-tick] %s pc=%u lv=%u pg=%u hdr=%d\n", ve->proto->name, ve->pc, (uint32_t)ve->loop_ver, (uint32_t)ve->proto->pe_gen, ((ve->proto == NULL) || (ve->proto->code == NULL)) ? 0 : (int)((ve->pc < ve->proto->ncode) && (((ve->proto->leader != NULL) && (ve->proto->leader[ve->pc] >= (uint8_t)2)) || ((ve->proto->lmark != NULL) && ((ve->proto->lmark[ve->pc] & (uint8_t)LMARK_HDR) != (uint8_t)0)))));
+  }
   if (((ve->flags & (uint8_t)(VE_IS_VEC | VE_IS_ENTRY)) != (uint8_t)0) || ((int)ve->loop_ver >= LOOP_MAX_VER)) {
     return 0;
   }

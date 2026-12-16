@@ -1691,6 +1691,11 @@ fun emit_edges () = c.within do
   static fun loop_edge_can_tick_from(ve: ptr VEntry, src_ve: ptr VEntry, js: ptr (const JitState), back: int): int =
     void src_ve
     if ve == null or ve.proto == null then return 0 end
+    if ve.proto.name[0] == char 101 and ve.proto.name[1] == char 120 and ve.proto.name[2] == char 101 and back != 0 then
+      fprintf(stderr, "[can-tick] %s pc=%u lv=%u pg=%u hdr=%d\n",
+              ve.proto.name, ve.pc, u32 (ve.loop_ver), u32 (ve.proto.pe_gen),
+              proto_is_any_loop_hdr(ve.proto, ve.pc))
+    end
     if (ve.flags & u8 (VE_IS_VEC | VE_IS_ENTRY)) != u8 0 or int (ve.loop_ver) >= LOOP_MAX_VER then return 0 end
     if js != null and js.entry != u8 0 then return 0 end
     if g_jit.emit_target != u8 EMIT_REAL or qbin_is_recording() != 0 or

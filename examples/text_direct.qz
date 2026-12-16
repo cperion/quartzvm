@@ -1,0 +1,770 @@
+-- examples/text_direct.qz — Direct Lex + Parse + Execute from Source Text (Zero AST, Zero Bytecode, Zero @.loadstring)
+--
+-- Pure-Quartz nested machines fused natively by `@.freeze` + `@.stable` (`VF_FACT` + QIR PE `K_LOOP_CYCLE`):
+--   * Lexer machine: scans frozen `src: grow.u8` bytes at constant `pc` (zero string allocations, 100% folded away)
+--   * Expression machine: Pratt parser executing directly on `regs: grow.i32` / `arrs: grow.val`
+--   * Handler machines: small statement handlers (`h_var`, `h_assign`, `h_while`, `h_if`, `h_end`)
+--   * Execute machine: `for true do` with `pc = @.stable entry` delegating to handler machines
+--
+-- Usage:
+--   ./quartz examples/text_direct.qz
+
+-- ============================================================================
+-- 1. Token & Operator Constants
+-- ============================================================================
+
+let TK_EOF    = 0
+let TK_INT    = 1
+let TK_ID     = 2
+let TK_OP     = 3
+let TK_VAR    = 4
+let TK_WHILE  = 5
+let TK_DO     = 6
+let TK_IF     = 7
+let TK_THEN   = 8
+let TK_ELSE   = 9
+let TK_END    = 10
+let TK_RETURN = 11
+let TK_AND    = 12
+let TK_OR     = 13
+let TK_NOT    = 14
+let TK_FN     = 15
+
+let OP_NONE  = 0
+let OP_ADD   = 1
+let OP_SUB   = 2
+let OP_MUL   = 3
+let OP_DIV   = 4
+let OP_MOD   = 5
+let OP_LT    = 6
+let OP_LE    = 7
+let OP_GT    = 8
+let OP_GE    = 9
+let OP_EQ    = 10
+let OP_NE    = 11
+let OP_AND   = 12
+let OP_OR    = 13
+let OP_LP    = 14
+let OP_RP    = 15
+let OP_LB    = 16
+let OP_RB    = 17
+let OP_COMMA = 18
+let OP_SET   = 19
+
+-- ============================================================================
+-- 2. Lexer Machine (pure over frozen `src: grow.u8`, zero allocations)
+-- ============================================================================
+
+fun is_id_start(c: int): bool = (c >= 97 and c <= 122) or (c >= 65 and c <= 90) or c == 95
+fun is_digit(c: int): bool = c >= 48 and c <= 57
+fun is_id_char(c: int): bool = is_id_start c or is_digit c
+
+fun skip_ws(src, p0: int): int =
+  var p = p0
+  let n = src.len
+  for p < n do
+    let c = src[p]
+    if c == 32 or c == 9 or c == 10 or c == 13 or c == 59 then
+      p = p + 1
+    else if c == 45 and p + 1 < n and src[p + 1] == 45 then
+      for p < n and src[p] != 10 do p = p + 1 end
+    else
+      return p
+    end
+  end
+  p
+end
+
+fun match_kw(src, p: int, len: int): int =
+  let c0 = src[p]
+  if len == 2 then
+    if c0 == 102 and src[p + 1] == 110 then return TK_FN end          -- fn
+    if c0 == 100 and src[p + 1] == 111 then return TK_DO end          -- do
+    if c0 == 105 and src[p + 1] == 102 then return TK_IF end          -- if
+    if c0 == 111 and src[p + 1] == 114 then return TK_OR end          -- or
+  else if len == 3 then
+    if c0 == 118 and src[p + 1] == 97 and src[p + 2] == 114 then return TK_VAR end   -- var
+    if c0 == 101 and src[p + 1] == 110 and src[p + 2] == 100 then return TK_END end  -- end
+    if c0 == 97 and src[p + 1] == 110 and src[p + 2] == 100 then return TK_AND end   -- and
+    if c0 == 110 and src[p + 1] == 111 and src[p + 2] == 116 then return TK_NOT end  -- not
+  else if len == 4 then
+    if c0 == 116 and src[p + 1] == 104 and src[p + 2] == 101 and src[p + 3] == 110 then return TK_THEN end -- then
+    if c0 == 101 and src[p + 1] == 108 and src[p + 2] == 115 and src[p + 3] == 101 then return TK_ELSE end -- else
+  else if len == 5 then
+    if c0 == 119 and src[p + 1] == 104 and src[p + 2] == 105 and src[p + 3] == 108 and src[p + 4] == 101 then return TK_WHILE end -- while
+  else if len == 6 then
+    if c0 == 114 and src[p + 1] == 101 and src[p + 2] == 116 and src[p + 3] == 117 and src[p + 4] == 114 and src[p + 5] == 110 then return TK_RETURN end -- return
+  end
+  TK_ID
+end
+
+fun tok_kind(src, p: int): int =
+  let n = src.len
+  if p >= n then return TK_EOF end
+  let c = src[p]
+  if is_digit c then return TK_INT end
+  if is_id_start c then
+    var q = p
+    for q < n and is_id_char (src[q]) do q = q + 1 end
+    return match_kw(src, p, q - p)
+  end
+  TK_OP
+end
+
+fun tok_end(src, p: int): int =
+  let n = src.len
+  if p >= n then return p end
+  let c = src[p]
+  if is_digit c then
+    var q = p
+    for q < n and is_digit (src[q]) do q = q + 1 end
+    return q
+  end
+  if is_id_start c then
+    var q = p
+    for q < n and is_id_char (src[q]) do q = q + 1 end
+    return q
+  end
+  if p + 1 < n and src[p + 1] == 61 and (c == 60 or c == 62 or c == 61 or c == 33) then
+    return p + 2
+  end
+  p + 1
+end
+
+fun tok_int(src, p: int): int =
+  let n = src.len
+  var q = p
+  var v = 0
+  for q < n and is_digit (src[q]) do
+    v = v * 10 + (src[q] - 48)
+    q = q + 1
+  end
+  v
+end
+
+fun tok_op(src, p: int): int =
+  let n = src.len
+  if p >= n then return OP_NONE end
+  let c = src[p]
+  if is_id_start c then
+    let k = tok_kind(src, p)
+    if k == TK_AND then return OP_AND end
+    if k == TK_OR then return OP_OR end
+    return OP_NONE
+  end
+  if c == 43 then return OP_ADD end        -- +
+  if c == 45 then return OP_SUB end        -- -
+  if c == 42 then return OP_MUL end        -- *
+  if c == 47 then return OP_DIV end        -- /
+  if c == 37 then return OP_MOD end        -- %
+  if c == 40 then return OP_LP end         -- (
+  if c == 41 then return OP_RP end         -- )
+  if c == 91 then return OP_LB end         -- [
+  if c == 93 then return OP_RB end         -- ]
+  if c == 44 then return OP_COMMA end      -- ,
+  if p + 1 < n and src[p + 1] == 61 then
+    if c == 60 then return OP_LE end       -- <=
+    if c == 62 then return OP_GE end       -- >=
+    if c == 61 then return OP_EQ end       -- ==
+    if c == 33 then return OP_NE end       -- !=
+  end
+  if c == 60 then return OP_LT end         -- <
+  if c == 62 then return OP_GT end         -- >
+  if c == 61 then return OP_SET end        -- =
+  OP_NONE
+end
+
+fun prec_of(op: int): int =
+  if op == OP_OR then 1
+  else if op == OP_AND then 2
+  else if op >= OP_LT and op <= OP_NE then 3
+  else if op == OP_ADD or op == OP_SUB then 4
+  else if op == OP_MUL or op == OP_DIV or op == OP_MOD then 5
+  else 0 end
+end
+
+-- ============================================================================
+-- 3. Structure Pre-scan (builds frozen index tables — zero AST, zero bytecode)
+-- ============================================================================
+
+fun str_slice(src, p: int, e: int): str =
+  let g = grow.u8 (e - p)
+  var i = 0
+  for i < e - p do g[i] = src[p + i]; i = i + 1 end
+  g
+end
+
+fun prescan_direct(src_str: str) =
+  let slen = src_str.len
+  let src = grow.u8 slen
+  var si = 0
+  for si < slen do src[si] = src_str[si]; si = si + 1 end
+  let _ = @.freeze src
+
+  let n = slen + 8
+  let end_of    = grow.i32 n
+  let opener_of = grow.i32 n
+  let else_of   = grow.i32 n
+  let owner_of  = grow.i32 n
+  let reg_at    = grow.i32 n
+  let fn_at     = grow.i32 n
+  let kind_of   = grow.u8 n
+  var i = 0
+  for i < n do
+    end_of[i] = -1; opener_of[i] = -1; else_of[i] = -1; owner_of[i] = -1
+    reg_at[i] = -1; fn_at[i] = -1; kind_of[i] = 0
+    i = i + 1
+  end
+
+  -- Pass 1: register all function names -> IDs
+  let fn_ids = []
+  let fn_entry = grow.i32 32
+  let fn_arity = grow.i32 32
+  let fn_nvars = grow.i32 32
+  var nfns = 0
+  var p = skip_ws(src, 0)
+  for p < slen do
+    let k = tok_kind(src, p)
+    let e = tok_end(src, p)
+    if k == TK_FN then
+      let np = skip_ws(src, e)
+      let ne = tok_end(src, np)
+      let nm = str_slice(src, np, ne)
+      fn_ids[nm] = nfns
+      nfns = nfns + 1
+      p = skip_ws(src, ne)
+    else
+      p = skip_ws(src, e)
+    end
+  end
+
+  -- Pass 2: match blocks and map every identifier byte offset -> reg index or fn ID
+  let stack = grow ()
+  var cur_fid = -1
+  var cur_regs = nil
+  var cur_nvars = 0
+  fun reg_of(nm: str): int =
+    if cur_regs[nm] == nil then cur_regs[nm] = cur_nvars; cur_nvars = cur_nvars + 1 end
+    cur_regs[nm]
+  end
+
+  p = skip_ws(src, 0)
+  for p < slen do
+    let k = tok_kind(src, p)
+    let e = tok_end(src, p)
+    if k == TK_FN then
+      let np = skip_ws(src, e)
+      let ne = tok_end(src, np)
+      let nm = str_slice(src, np, ne)
+      cur_fid = fn_ids[nm]
+      cur_regs = []
+      cur_nvars = 0
+      var ar = 0
+      var ap = skip_ws(src, ne)     -- "("
+      ap = skip_ws(src, tok_end(src, ap))
+      for tok_kind(src, ap) == TK_ID do
+        let ae = tok_end(src, ap)
+        let _ = reg_of (str_slice(src, ap, ae))
+        ar = ar + 1
+        ap = skip_ws(src, ae)
+        if tok_op(src, ap) == OP_COMMA then ap = skip_ws(src, tok_end(src, ap)) end
+      end
+      fn_entry[cur_fid] = tok_end(src, ap) -- after ")"
+      fn_arity[cur_fid] = ar
+      stack:push p
+      kind_of[p] = 3
+      p = skip_ws(src, tok_end(src, ap))
+    else if k == TK_WHILE or k == TK_IF then
+      stack:push p
+      kind_of[p] = if k == TK_WHILE then 1 else 2 end
+      p = skip_ws(src, e)
+    else if k == TK_ELSE then
+      let o = stack[stack.len - 1]
+      else_of[o] = p; owner_of[p] = o
+      p = skip_ws(src, e)
+    else if k == TK_END then
+      let o = stack:pop ()
+      end_of[o] = p; opener_of[p] = o
+      if kind_of[o] == 3 then
+        fn_nvars[cur_fid] = if cur_nvars > 0 then cur_nvars else 1 end
+        cur_fid = -1; cur_regs = nil
+      end
+      p = skip_ws(src, e)
+    else if k == TK_ID and cur_fid >= 0 then
+      let nm = str_slice(src, p, e)
+      let nx = skip_ws(src, e)
+      if tok_op(src, nx) == OP_LP then
+        if nm == "array" then fn_at[p] = -2
+        else if nm == "len" then fn_at[p] = -3
+        else fn_at[p] = fn_ids[nm] end
+      else
+        reg_at[p] = reg_of nm
+      end
+      p = skip_ws(src, e)
+    else
+      p = skip_ws(src, e)
+    end
+  end
+
+  let _ = @.freeze end_of
+  let _ = @.freeze opener_of
+  let _ = @.freeze else_of
+  let _ = @.freeze owner_of
+  let _ = @.freeze reg_at
+  let _ = @.freeze fn_at
+  let _ = @.freeze kind_of
+  let _ = @.freeze fn_entry
+  let _ = @.freeze fn_arity
+  let _ = @.freeze fn_nvars
+  let ps = [
+    end_of = end_of, opener_of = opener_of, else_of = else_of, owner_of = owner_of,
+    reg_at = reg_at, fn_at = fn_at, kind_of = kind_of,
+    fn_entry = fn_entry, fn_arity = fn_arity, fn_nvars = fn_nvars
+  ]
+  let _ = @.freeze ps
+  [ src = src, ps = ps, fn_ids = fn_ids ]
+end
+
+-- ============================================================================
+-- 4. Expression Machine (pure immutable recursive `fun`s — 100% PE-inlinable!)
+-- ============================================================================
+
+fun expr_end(src, p0: int, min_prec: int): int =
+  let p = skip_ws(src, p0)
+  let k = tok_kind(src, p)
+  let e = tok_end(src, p)
+  var cur_e = e
+  if k == TK_INT then
+    cur_e = e
+  else if k == TK_ID then
+    let nx = skip_ws(src, e)
+    let op = tok_op(src, nx)
+    if op == OP_LP then
+      var q = skip_ws(src, tok_end(src, nx))
+      if tok_op(src, q) == OP_RP then
+        cur_e = tok_end(src, q)
+      else
+        var more = true
+        for more do
+          q = skip_ws(src, expr_end(src, q, 0))
+          let sep = tok_op(src, q)
+          q = tok_end(src, q)
+          if sep == OP_RP then cur_e = q; more = false end
+        end
+      end
+    else if op == OP_LB then
+      let ix_e = expr_end(src, tok_end(src, nx), 0)
+      cur_e = tok_end(src, skip_ws(src, ix_e))
+    else
+      cur_e = e
+    end
+  else if tok_op(src, p) == OP_LP then
+    let ie = expr_end(src, e, 0)
+    cur_e = tok_end(src, skip_ws(src, ie))
+  else if tok_op(src, p) == OP_SUB or k == TK_NOT then
+    cur_e = expr_end(src, e, 6)
+  end
+  for true do
+    let np = skip_ws(src, cur_e)
+    let op = tok_op(src, np)
+    let pr = prec_of op
+    if pr == 0 or pr <= min_prec then return cur_e end
+    cur_e = expr_end(src, tok_end(src, np), pr)
+  end
+  cur_e
+end
+
+fun eval_bin(op: int, a: int, b: int): int =
+  if op == OP_ADD then a + b
+  else if op == OP_SUB then a - b
+  else if op == OP_MUL then a * b
+  else if op == OP_DIV then int (a / b)
+  else if op == OP_MOD then a % b
+  else if op == OP_LT then (if a < b then 1 else 0 end)
+  else if op == OP_LE then (if a <= b then 1 else 0 end)
+  else if op == OP_GT then (if a > b then 1 else 0 end)
+  else if op == OP_GE then (if a >= b then 1 else 0 end)
+  else if op == OP_EQ then (if a == b then 1 else 0 end)
+  else if op == OP_NE then (if a != b then 1 else 0 end)
+  else if op == OP_AND then (if a != 0 and b != 0 then 1 else 0 end)
+  else (if a != 0 or b != 0 then 1 else 0 end) end
+end
+
+fun eval_expr_tail(src, ps, lhs: int, cur_e: int, min_prec: int, regs, arrs, exec_f): int =
+  let np = skip_ws(src, cur_e)
+  let op = tok_op(src, np)
+  let pr = prec_of op
+  if pr == 0 or pr <= min_prec then return lhs end
+  let rhs_p = tok_end(src, np)
+  let rhs = eval_expr(src, ps, rhs_p, pr, regs, arrs, exec_f)
+  eval_expr_tail(src, ps, eval_bin(op, lhs, rhs), expr_end(src, rhs_p, pr), min_prec, regs, arrs, exec_f)
+end
+
+fun eval_expr(src, ps, p0: int, min_prec: int, regs, arrs, exec_f): int =
+  let p = skip_ws(src, p0)
+  let k = tok_kind(src, p)
+  let e = tok_end(src, p)
+  var lhs = 0
+  if k == TK_INT then
+    lhs = tok_int(src, p)
+  else if k == TK_ID then
+    let nx = skip_ws(src, e)
+    let op = tok_op(src, nx)
+    if op == OP_LP then
+      let cfid = ps.fn_at[p]
+      if cfid == -3 then
+        let ap = skip_ws(src, tok_end(src, nx))
+        let arr = arrs[ps.reg_at[ap]]
+        lhs = arr.len
+      else
+        let ar = ps.fn_arity[cfid]
+        var a0 = 0
+        var a1 = 0
+        var q = skip_ws(src, tok_end(src, nx))
+        if ar >= 1 then
+          a0 = eval_expr(src, ps, q, 0, regs, arrs, exec_f)
+          q = skip_ws(src, expr_end(src, q, 0))
+          if ar >= 2 then
+            q = skip_ws(src, tok_end(src, q))
+            a1 = eval_expr(src, ps, q, 0, regs, arrs, exec_f)
+          end
+        end
+        lhs = exec_f(src, ps, cfid, a0, a1)
+      end
+    else
+      let rg = ps.reg_at[p]
+      if op == OP_LB then
+        let ix = eval_expr(src, ps, tok_end(src, nx), 0, regs, arrs, exec_f)
+        let arr = arrs[rg]
+        lhs = arr[ix]
+      else
+        lhs = regs[rg]
+      end
+    end
+  else if tok_op(src, p) == OP_LP then
+    lhs = eval_expr(src, ps, e, 0, regs, arrs, exec_f)
+  else if tok_op(src, p) == OP_SUB then
+    lhs = -(eval_expr(src, ps, e, 6, regs, arrs, exec_f))
+  else if k == TK_NOT then
+    lhs = if eval_expr(src, ps, e, 6, regs, arrs, exec_f) == 0 then 1 else 0 end
+  end
+  eval_expr_tail(src, ps, lhs, expr_end(src, p0, 6), min_prec, regs, arrs, exec_f)
+end
+
+-- ============================================================================
+-- 5. Statement Handler Machines + Execute Machine
+-- ============================================================================
+
+fun h_var(src, ps, p: int, regs, arrs, exec_f): int =
+  let nm_p = skip_ws(src, tok_end(src, p))
+  let rg = ps.reg_at[nm_p]
+  let eq_p = skip_ws(src, tok_end(src, nm_p))
+  let rhs_p = skip_ws(src, tok_end(src, eq_p))
+  if tok_kind(src, rhs_p) == TK_ID and ps.fn_at[rhs_p] == -2 then
+    let lp_p = skip_ws(src, tok_end(src, rhs_p))
+    let sz = eval_expr(src, ps, tok_end(src, lp_p), 0, regs, arrs, exec_f)
+    arrs[rg] = grow.i32 sz
+    return expr_end(src, rhs_p, 6)
+  end
+  regs[rg] = eval_expr(src, ps, rhs_p, 0, regs, arrs, exec_f)
+  expr_end(src, rhs_p, 0)
+end
+
+fun h_assign(src, ps, p: int, regs, arrs, exec_f): int =
+  let e = tok_end(src, p)
+  let nx = skip_ws(src, e)
+  let op = tok_op(src, nx)
+  if op == OP_LP then
+    let _ = eval_expr(src, ps, p, 6, regs, arrs, exec_f)
+    return expr_end(src, p, 6)
+  else if op == OP_LB then
+    let rg = ps.reg_at[p]
+    let ix_p = tok_end(src, nx)
+    let ix = eval_expr(src, ps, ix_p, 0, regs, arrs, exec_f)
+    let cb_p = skip_ws(src, expr_end(src, ix_p, 0))
+    let eq_p = skip_ws(src, tok_end(src, cb_p))
+    let rhs_p = tok_end(src, eq_p)
+    let v = eval_expr(src, ps, rhs_p, 0, regs, arrs, exec_f)
+    let arr = arrs[rg]
+    arr[ix] = v
+    return expr_end(src, rhs_p, 0)
+  else
+    let rg = ps.reg_at[p]
+    let rhs_p = tok_end(src, nx)
+    regs[rg] = eval_expr(src, ps, rhs_p, 0, regs, arrs, exec_f)
+    return expr_end(src, rhs_p, 0)
+  end
+end
+
+fun exec_fn(src_in, ps_in, fid_in: int, a0: int, a1: int): int =
+  let src = @.stable src_in
+  let ps  = @.stable ps_in
+  let fid = @.stable fid_in
+  let nv  = ps.fn_nvars[fid]
+  let regs = grow.i32 nv
+  let arrs = grow.val nv
+  if ps.fn_arity[fid] >= 1 then regs[0] = a0 end
+  if ps.fn_arity[fid] >= 2 then regs[1] = a1 end
+  var pc = @.stable (ps.fn_entry[fid])
+  for true do
+    let p = skip_ws(src, pc)
+    let k = tok_kind(src, p)
+    if k == TK_VAR then
+      pc = h_var(src, ps, p, regs, arrs, exec_fn)
+    else if k == TK_ID then
+      pc = h_assign(src, ps, p, regs, arrs, exec_fn)
+    else if k == TK_WHILE then
+      let cond_p = tok_end(src, p)
+      let do_p = skip_ws(src, expr_end(src, cond_p, 0))
+      let body_pc = tok_end(src, do_p)
+      let after_pc = ps.end_of[p] + 3
+      if eval_expr(src, ps, cond_p, 0, regs, arrs, exec_fn) != 0 then
+        pc = body_pc
+      else
+        pc = after_pc
+      end
+    else if k == TK_IF then
+      let cond_p = tok_end(src, p)
+      let th_p = skip_ws(src, expr_end(src, cond_p, 0))
+      let then_pc = tok_end(src, th_p)
+      let els = ps.else_of[p]
+      let else_pc = if els >= 0 then els + 4 else ps.end_of[p] + 3 end
+      if eval_expr(src, ps, cond_p, 0, regs, arrs, exec_fn) != 0 then
+        pc = then_pc
+      else
+        pc = else_pc
+      end
+    else if k == TK_ELSE then
+      pc = ps.end_of[ps.owner_of[p]] + 3
+    else if k == TK_END then
+      let o = ps.opener_of[p]
+      let ok = ps.kind_of[o]
+      if ok == 1 then pc = o
+      else if ok == 3 then return 0
+      else pc = p + 3 end
+    else if k == TK_RETURN then
+      return eval_expr(src, ps, tok_end(src, p), 0, regs, arrs, exec_fn)
+    else
+      return 0
+    end
+    pc = @.stable pc
+  end
+  0
+end
+
+fun run_direct(prog, name: str, a0: int, a1: int): int =
+  exec_fn(prog.src, prog.ps, prog.fn_ids[name], a0, a1)
+end
+
+-- ============================================================================
+-- 6. Benchmarks (identical to examples/text_vtrace.qz)
+-- ============================================================================
+
+let SRC =
+  "fn sumsq(n)\n" ..
+  "  var s = 0\n" ..
+  "  var i = 0\n" ..
+  "  while i < n do\n" ..
+  "    s = s + ((i % 1000) * (i % 1000)) % 7\n" ..
+  "    i = i + 1\n" ..
+  "  end\n" ..
+  "  return s\n" ..
+  "end\n" ..
+  "\n" ..
+  "fn collatz(n)\n" ..
+  "  var total = 0\n" ..
+  "  var k = 1\n" ..
+  "  while k <= n do\n" ..
+  "    var x = k\n" ..
+  "    var steps = 0\n" ..
+  "    while x > 1 do\n" ..
+  "      if x % 2 == 0 then\n" ..
+  "        x = x / 2\n" ..
+  "      else\n" ..
+  "        x = 3 * x + 1\n" ..
+  "      end\n" ..
+  "      steps = steps + 1\n" ..
+  "    end\n" ..
+  "    total = total + steps\n" ..
+  "    k = k + 1\n" ..
+  "  end\n" ..
+  "  return total\n" ..
+  "end\n" ..
+  "\n" ..
+  "fn primes(lim)\n" ..
+  "  var cnt = 0\n" ..
+  "  var n = 2\n" ..
+  "  while n < lim do\n" ..
+  "    var ok = 1\n" ..
+  "    var d = 2\n" ..
+  "    while d * d <= n and ok == 1 do\n" ..
+  "      if n % d == 0 then\n" ..
+  "        ok = 0\n" ..
+  "      end\n" ..
+  "      d = d + 1\n" ..
+  "    end\n" ..
+  "    if ok == 1 then\n" ..
+  "      cnt = cnt + 1\n" ..
+  "    end\n" ..
+  "    n = n + 1\n" ..
+  "  end\n" ..
+  "  return cnt\n" ..
+  "end\n" ..
+  "\n" ..
+  "fn gcd(a, b)\n" ..
+  "  while b != 0 do\n" ..
+  "    var t = a % b\n" ..
+  "    a = b\n" ..
+  "    b = t\n" ..
+  "  end\n" ..
+  "  return a\n" ..
+  "end\n" ..
+  "\n" ..
+  "fn gcd_sum(n)\n" ..
+  "  var acc = 0\n" ..
+  "  var k = n\n" ..
+  "  while k > 0 do\n" ..
+  "    acc = acc + gcd(k, 1234567)\n" ..
+  "    k = k - 1\n" ..
+  "  end\n" ..
+  "  return acc\n" ..
+  "end\n" ..
+  "\n" ..
+  "fn fib(n)\n" ..
+  "  if n < 2 then return n end\n" ..
+  "  return fib(n - 1) + fib(n - 2)\n" ..
+  "end\n" ..
+  "\n" ..
+  "fn ack(m, n)\n" ..
+  "  if m == 0 then return n + 1 end\n" ..
+  "  if n == 0 then return ack(m - 1, 1) end\n" ..
+  "  return ack(m - 1, ack(m, n - 1))\n" ..
+  "end\n" ..
+  "\n" ..
+  "fn sieve(size, iters)\n" ..
+  "  var flags = array(size)\n" ..
+  "  var count = 0\n" ..
+  "  var it = 0\n" ..
+  "  while it < iters do\n" ..
+  "    var i = 0\n" ..
+  "    while i < size do\n" ..
+  "      flags[i] = 1\n" ..
+  "      i = i + 1\n" ..
+  "    end\n" ..
+  "    count = 0\n" ..
+  "    i = 0\n" ..
+  "    while i < size do\n" ..
+  "      if flags[i] == 1 then\n" ..
+  "        var p = i * 2 + 3\n" ..
+  "        var k = i + p\n" ..
+  "        while k < size do\n" ..
+  "          flags[k] = 0\n" ..
+  "          k = k + p\n" ..
+  "        end\n" ..
+  "        count = count + 1\n" ..
+  "      end\n" ..
+  "      i = i + 1\n" ..
+  "    end\n" ..
+  "    it = it + 1\n" ..
+  "  end\n" ..
+  "  return count\n" ..
+  "end\n"
+
+fun q_sumsq(n: int): int =
+  var s = 0; var i = 0
+  for i < n do s = s + ((i % 1000) * (i % 1000)) % 7; i = i + 1 end
+  s
+end
+
+fun q_collatz(n: int): int =
+  var total = 0; var k = 1
+  for k <= n do
+    var x = k; var steps = 0
+    for x > 1 do
+      if x % 2 == 0 then x = int (x / 2) else x = 3 * x + 1 end
+      steps = steps + 1
+    end
+    total = total + steps; k = k + 1
+  end
+  total
+end
+
+fun q_primes(lim: int): int =
+  var cnt = 0; var n = 2
+  for n < lim do
+    var ok = 1; var d = 2
+    for d * d <= n and ok == 1 do
+      if n % d == 0 then ok = 0 end
+      d = d + 1
+    end
+    if ok == 1 then cnt = cnt + 1 end
+    n = n + 1
+  end
+  cnt
+end
+
+fun q_gcd(a0: int, b0: int): int =
+  var a = a0; var b = b0
+  for b != 0 do let t = a % b; a = b; b = t end
+  a
+end
+
+fun q_gcd_sum(n: int): int =
+  var acc = 0; var k = n
+  for k > 0 do acc = acc + q_gcd(k, 1234567); k = k - 1 end
+  acc
+end
+
+fun q_fib(n: int): int = if n < 2 then n else q_fib (n - 1) + q_fib (n - 2) end
+
+fun q_ack(m: int, n: int): int =
+  if m == 0 then n + 1 else if n == 0 then q_ack(m - 1, 1) else q_ack(m - 1, q_ack(m, n - 1)) end
+end
+
+fun q_sieve(size: int, iters: int): int =
+  let flags = grow.i32 size
+  var count = 0; var it = 0
+  for it < iters do
+    var i = 0
+    for i < size do flags[i] = 1; i = i + 1 end
+    count = 0; i = 0
+    for i < size do
+      if flags[i] == 1 then
+        let p = i * 2 + 3
+        var k = i + p
+        for k < size do flags[k] = 0; k = k + p end
+        count = count + 1
+      end
+      i = i + 1
+    end
+    it = it + 1
+  end
+  count
+end
+
+fun ms(sec: dbl): str =
+  let t = int (sec * 10000.0 + 0.5)
+  str (int (t / 10)) .. "." .. str (t % 10) .. " ms"
+end
+
+fun bench(label: str, prog, name: str, a0: int, a1: int, native) =
+  let _warm = native ()
+  let tn0 = @sys.clock (); let rn = native (); let tn = @sys.clock () - tn0
+  let tc0 = @sys.clock (); let rc = run_direct(prog, name, a0, a1); let tc = @sys.clock () - tc0
+  let tw0 = @sys.clock (); let rw = run_direct(prog, name, a0, a1); let tw = @sys.clock () - tw0
+  if rc != rn or rw != rn then @.error (label .. ": direct " .. str rc .. "/" .. str rw .. " != native " .. str rn) end
+  print ("  " .. label .. " = " .. str rw .. " | cold=" .. ms tc .. " | warm=" .. ms tw .. " | native=" .. ms tn)
+end
+
+print "=== Direct lex + parse + execute (zero AST, zero bytecode, zero @.loadstring) ==="
+let tp0 = @sys.clock ()
+let prog = prescan_direct SRC
+let tp1 = @sys.clock ()
+print ("  prescan: " .. ms (tp1 - tp0))
+bench("sumsq(3000000)      ", prog, "sumsq",    3000000, 0,   fun () do q_sumsq 3000000 end)
+bench("collatz(100000)     ", prog, "collatz",  100000,  0,   fun () do q_collatz 100000 end)
+bench("primes(100000)      ", prog, "primes",   100000,  0,   fun () do q_primes 100000 end)
+bench("gcd_sum(200000)     ", prog, "gcd_sum",  200000,  0,   fun () do q_gcd_sum 200000 end)
+bench("fib(30)             ", prog, "fib",      30,      0,   fun () do q_fib 30 end)
+bench("ack(3, 9)           ", prog, "ack",      3,       9,   fun () do q_ack(3, 9) end)
+bench("sieve(8192 x 500)   ", prog, "sieve",    8192,    500, fun () do q_sieve(8192, 500) end)

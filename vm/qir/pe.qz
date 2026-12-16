@@ -1169,7 +1169,16 @@ fun emit_qir_pe () = c.within do
     idx
   end
 
+  static fun pe_push_args(qb: ptr QBuilder, slots: ptr (const u16), n: u16): u16 =
+    if qb.nargs + u32 n > u32 65500 then
+      g_pe.top_bail = u8 1
+      return u16 0
+    end
+    qir_b_push_args(qb, slots, n)
+  end
+
   static fun pe_emit_ret(qb: ptr QBuilder, argv: ptr (const u16), nr: u16): u32 =
+    if qb.nargs + u32 nr > u32 65500 then g_pe.top_bail = u8 1; return u32 0 end
     pe_sync_span (g_pe.cur_fr)
     let idx = qir_b_emit_ret(qb, argv, nr)
     if qb.nnodes > u32 (g_pe.bud.max_nodes) then g_pe.top_bail = u8 1 end
@@ -1184,6 +1193,7 @@ fun emit_qir_pe () = c.within do
   end
 
   static fun pe_emit_tail_s(qb: ptr QBuilder, argv: ptr (const u16), nargs: u16, kc: u32): u32 =
+    if qb.nargs + u32 nargs > u32 65500 then g_pe.top_bail = u8 1; return u32 0 end
     pe_sync_span (g_pe.cur_fr)
     let idx = qir_b_emit_tail_s(qb, argv, nargs, kc)
     if qb.nnodes > u32 (g_pe.bud.max_nodes) then g_pe.top_bail = u8 1 end
@@ -1191,6 +1201,7 @@ fun emit_qir_pe () = c.within do
   end
 
   static fun pe_emit_tail(qb: ptr QBuilder, argv: ptr (const u16), nargs: u16, cslot: u16): u32 =
+    if qb.nargs + u32 nargs > u32 65500 then g_pe.top_bail = u8 1; return u32 0 end
     pe_sync_span (g_pe.cur_fr)
     let idx = qir_b_emit_tail(qb, argv, nargs, cslot)
     if qb.nnodes > u32 (g_pe.bud.max_nodes) then g_pe.top_bail = u8 1 end
@@ -1251,7 +1262,7 @@ fun emit_qir_pe () = c.within do
       let kp = ref (qb.nodes[k])
       let fl = int (qir_info[int (kp.op)].flags)
       if (fl & QF_USES_ARGS) != 0 and kp.b > u16 0 and src_args != null then
-        kp.a = qir_b_push_args(qb, src_args + u32 (kp.a), kp.b)
+        kp.a = pe_push_args(qb, src_args + u32 (kp.a), kp.b)
       end
     end
     -- Shift `.c` and `if_else` targets that pointed past `pos` (in [0 .. pos)) or `>= pos` (in shifted tail)
@@ -1566,7 +1577,7 @@ fun emit_qir_pe () = c.within do
         g_pe.vobjs.data[vid].escaped = u8 1
         g_pe.vobjs.data[vid].rslot = sl
         sv.rslot = sl
-        let ao = qir_b_push_args(qb, uslots, u16 nu)
+        let ao = pe_push_args(qb, uslots, u16 nu)
         let kc = pe_const_idx(fr, mk_ptr (g_pe.vobjs.data[vid].proto.closure))
         void (pe_emit(qb, u8 Q_NEWCLO, em_sc, sl, ao, u16 nu, kc))
         pe_flush_vobj_globals(qb, vid, sl)
@@ -3572,6 +3583,20 @@ fun emit_qir_pe () = c.within do
     -- Value specialization intrinsic `@.stable`
     -- Always preserve in residual QIR so `VF_FACT` survives rebakes; LBBV folds it with zero runtime cost.
     if q.cfunc == vm_stable_builtin then
+      if g_pe.cyc_active != u8 0 and nargs >= 1 and args[0].kind == u8 QSV_CONST then
+        var QPeSymVal r = args[0]
+        if is_tail != 0 then
+          if emit_tail != 0 then
+            let rsl = pe_demand_sv(fr, ref r)
+            var (arr u16 1) ra = [ rsl ]
+            void (pe_emit_ret(fr.out_qb, ra, u16 1))
+            fr.has_ret = u8 1
+          else
+            pe_finish_inlined_tail_res(fr, Q_NO_SLOT, r)
+          end
+        end
+        return r
+      end
       -- Emit residual builtin call
       let qb = fr.out_qb
       var (arr u16 8) aslots = zero
@@ -3592,7 +3617,7 @@ fun emit_qir_pe () = c.within do
         fr.has_ret = u8 1
         return pe_top_sv ()
       end
-      let ao = qir_b_push_args(qb, aslots, u16 nargs)
+      let ao = pe_push_args(qb, aslots, u16 nargs)
       let rsl = pe_alloc_slot qb
       if use_dyn != 0 then void (pe_emit(qb, u8 Q_CALL, u8 1, rsl, ao, u16 nargs, u32 csl))
       else void (pe_emit(qb, u8 Q_CALL_S, u8 1, rsl, ao, u16 nargs, kc)) end
@@ -3799,7 +3824,7 @@ fun emit_qir_pe () = c.within do
       fr.has_ret = u8 1
       return pe_top_sv ()
     end
-    let ao = qir_b_push_args(qb, aslots, u16 nargs)
+    let ao = pe_push_args(qb, aslots, u16 nargs)
     let nwant = pe_call_nwant(fr, call_nid, is_tail)
     let rbase = select(nwant > 0, qb.nslots, Q_NO_SLOT)
     if nwant > 0 then
@@ -3933,7 +3958,7 @@ fun emit_qir_pe () = c.within do
       fr.has_ret = u8 1
       return pe_top_sv ()
     end
-    let ao = qir_b_push_args(qb, aslots, u16 nargs)
+    let ao = pe_push_args(qb, aslots, u16 nargs)
     let nwant = pe_call_nwant(fr, call_nid, is_tail)
     let rbase = select(nwant > 0, qb.nslots, Q_NO_SLOT)
     if nwant > 0 then
@@ -3966,7 +3991,7 @@ fun emit_qir_pe () = c.within do
       fr.has_ret = u8 1
       return pe_top_sv ()
     end
-    let ao = qir_b_push_args(qb, aslots, u16 nargs)
+    let ao = pe_push_args(qb, aslots, u16 nargs)
     let nwant = pe_call_nwant(fr, call_nid, is_tail)
     let rbase = select(nwant > 0, qb.nslots, Q_NO_SLOT)
     if nwant > 0 then
@@ -4114,7 +4139,7 @@ fun emit_qir_pe () = c.within do
               fr.has_ret = u8 1
               return pe_top_sv ()
             end
-            let ao = qir_b_push_args(fr.out_qb, aslots, u16 nargs)
+            let ao = pe_push_args(fr.out_qb, aslots, u16 nargs)
             let rsl = pe_alloc_slot (fr.out_qb)
             if s_dyn != 0 then void (pe_emit(fr.out_qb, u8 Q_CALL, u8 1, rsl, ao, u16 nargs, u32 scsl))
             else void (pe_emit(fr.out_qb, u8 Q_CALL_S, u8 1, rsl, ao, u16 nargs, kc)) end
@@ -4190,7 +4215,7 @@ fun emit_qir_pe () = c.within do
               fr.has_ret = u8 1
               return pe_top_sv ()
             end
-            let ao = qir_b_push_args(fr.out_qb, aslots, u16 nargs)
+            let ao = pe_push_args(fr.out_qb, aslots, u16 nargs)
             let nwant = pe_call_nwant(fr, call_nid, is_tail)
             let rbase = select(nwant > 0, fr.out_qb.nslots, Q_NO_SLOT)
             if nwant > 0 then
@@ -5259,7 +5284,7 @@ fun emit_qir_pe () = c.within do
           var u16 arg_a = np.a
           let fl = int (qir_info[int (np.op)].flags)
           if (fl & QF_USES_ARGS) != 0 and np.b > u16 0 and phi_else.args != null then
-            arg_a = qir_b_push_args(qb, phi_else.args + u32 (np.a), np.b)
+            arg_a = pe_push_args(qb, phi_else.args + u32 (np.a), np.b)
           end
           if phi_else.spans != null then asm_set_span (phi_else.spans[k]) end
           void (qir_b_emit(qb, np.op, np.flags, np.dst, arg_a, np.b, np.c))
@@ -6127,6 +6152,9 @@ fun emit_qir_pe () = c.within do
         pe_sync_span fr
         qir_b_end_loop(qb, k.lid)
         if bail != 0 or was_fail != u8 0 then
+          if fr.proto != null then
+            fprintf(stderr, "[cyc] %s ROLLBACK bail=%d fail=%u closed=%u\n", fr.proto.name, bail, u32 was_fail, u32 (req.cyc_closed))
+          end
           free (k.mod); free (k.lc_slot)
           if fuel_out != 0 then
             pe_snap_free (ref k.lp_sn)
@@ -6150,6 +6178,9 @@ fun emit_qir_pe () = c.within do
           return 1
         end
         pe_snap_free (ref k.lp_sn)
+        if fr.proto != null then
+          fprintf(stderr, "[cyc] %s SUCCESS closed=%u nnodes=%u\n", fr.proto.name, u32 (req.cyc_closed), qb.nnodes)
+        end
         pe_invalidate_mut_globals null
         for s in range(0, fr.env_n) do
           if k.lc_slot[s] != Q_NO_SLOT then
